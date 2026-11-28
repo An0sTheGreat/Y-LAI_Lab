@@ -4873,6 +4873,8 @@ IMAGE_STYLE_TIPS = {
                            "style; it renders text well, so put any text to render in quotes.",
     "qwen-image-2.1": "Qwen-Image: write natural-language sentences describing the subject, setting, lighting, camera and "
                       "style; it renders text well, so put any text to render in quotes.",
+    "qwen-image-2.1-turbo": "Qwen-Image: write natural-language sentences describing the subject, setting, lighting, camera "
+                            "and style; it renders text well, so put any text to render in quotes.",
     "moss-image-sft": "MOSS-Image: write natural-language sentences describing the subject, setting, lighting, camera and style.",
     "sdxl": "SDXL: write comma-separated tags, most important first, with quality tags (masterpiece, best quality, highly "
             "detailed); it follows short phrases better than long sentences.",
