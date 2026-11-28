@@ -88,7 +88,8 @@ export function rows(page, s) {
       head('Conversation'), sw('centerChat', a.centerChat, 'Center the conversation', 'A readable width in the middle of the column'),
       seg('readingSize', a.readingSize, 'Reading size', [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['large', 'Large']], true),
       seg('emoji', a.emoji, 'Emoji in replies', [['none', 'None'], ['less', 'Less'], ['standard', 'Standard'], ['more', 'More']], true),
-      sw('contextPercent', a.contextPercent, 'Show the context percentage')];
+      sw('contextPercent', a.contextPercent, 'Show the context percentage'),
+      sw('suggestNext', a.suggestNext, 'Suggest a next message', 'After a Chat reply the model suggests what you might send next, as a chip above the box. Needs Keep models loaded.')];
     case 'models': return [
       head('Loading'), sw('keepLoaded', m.keepLoaded, 'Keep models loaded', 'Replies start faster; off frees GPU memory after each reply.'),
       head('Several models at once'), radio('multiModel', m.multiModel, [['never', 'Never', 'One model at a time'],

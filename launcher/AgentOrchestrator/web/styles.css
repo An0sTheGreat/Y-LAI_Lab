@@ -573,6 +573,7 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 
 .selectrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 9px 11px; font-size: 13px; margin-bottom: 4px; }
 .slider { width: 100%; accent-color: var(--accent); margin: 10px 0 0; height: 20px; }
+.fields input.slider { background: none; border: 0; padding: 0; margin-top: 6px; }
 .muted.between { display: flex; justify-content: space-between; font-size: 10.5px; margin: 2px 0 10px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
 .fields.two { grid-template-columns: 1fr 1fr; }

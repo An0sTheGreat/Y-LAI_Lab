@@ -9,9 +9,20 @@ import { longPress, aspectOptions, flipRatio } from './util.js';
 export const SOURCES = [['local', 'This PC'], ['shared', 'Primary PC'], ['remote', 'OpenRouter']];
 // The model picker's groups, in SOURCES order; an empty group is left out.
 export const groupModels = models => SOURCES.map(([src, label]) => [label, models.filter(m => m.source === src)]).filter(([, ms]) => ms.length);
+// What a model runs with: a model with a turbo LoRA (lora: {on, strength, plain}) has its own steps, guidance and negative with the
+// LoRA, plain's without it.
+export const runOf = (model, turbo = true) => model?.lora && !turbo ? model.lora.plain : { steps: model?.steps, cfg: model?.cfg, negative: !!model?.negative };
 // Which fields a model shows: the negative prompt when it takes one; steps, guidance, width/height and seed only for a model run on a
-// PC (OpenRouter is sent the prompt and the nearest aspect ratio, as the desktop's _imgLocalOnly).
-export const fieldsFor = model => ({ negative: !!model?.negative, local: !!model && model.source !== 'remote' });
+// PC (OpenRouter is sent the prompt and the nearest aspect ratio, as the desktop's _imgLocalOnly); the Turbo LoRA switch for a model
+// with one, and its strength while the switch is on.
+export const fieldsFor = (model, turbo = true) => ({ negative: !!runOf(model, turbo).negative, local: !!model && model.source !== 'remote',
+  lora: !!model?.lora, strength: !!model?.lora && turbo });
+// The Turbo LoRA switch flipped (the desktop's TurboFlip): steps and guidance still at the other side's defaults follow it; typed ones stay.
+export function turboFlip(model, on, steps, cfg) {
+  const from = runOf(model, !on), to = runOf(model, on);
+  return { steps: Number(steps) === from.steps ? String(to.steps) : steps, cfg: Number(cfg) === from.cfg ? String(to.cfg) : cfg };
+}
+export const strengthText = v => Number(v).toFixed(2);
 // A locked size: the height for this width at the aspect ratio ("3:2"), a multiple of the model's step; null for Custom.
 export function lockedHeight(aspect, width, multiple = 64) {
   const m = /^(\d+):(\d+)$/.exec(aspect || ''), step = multiple > 0 ? multiple : 1;
@@ -22,14 +33,16 @@ export function lockedHeight(aspect, width, multiple = 64) {
 export const settingsToForm = s => ({
   model: s.model || '', prompt: s.prompt || '', negative: s.negative || '', steps: String(s.steps ?? ''), cfg: String(s.cfg ?? ''),
   aspect: s.aspect || '', width: String(s.width || ''), height: String(s.height || ''), unlocked: !!s.unlocked,
-  count: String(s.count || 1), seed: s.seed >= 0 ? String(s.seed) : '', lowVram: !!s.lowVram });
+  count: String(s.count || 1), seed: s.seed >= 0 ? String(s.seed) : '', lowVram: !!s.lowVram,
+  turbo: s.turbo !== false, loraStrength: String(s.loraStrength ?? 1) });
 
 // The settings to send from the form: numbers, the count kept to 1..maxBatch, an empty or bad seed is random (-1, as ReadSeed),
 // no negative for a model without one.
 export function formToSettings(f, model, maxBatch = 20) {
-  const int = v => parseInt(v, 10), seed = /^\s*\d+\s*$/.test(f.seed) ? int(f.seed) : -1;
-  return {
-    model: f.model, prompt: f.prompt.trim(), negative: fieldsFor(model).negative ? f.negative.trim() : '',
+  const int = v => parseInt(v, 10), seed = /^\s*\d+\s*$/.test(f.seed) ? int(f.seed) : -1, turbo = f.turbo !== false;
+  const lora = model?.lora ? { turbo, loraStrength: Math.min(1.5, Math.max(0.1, parseFloat(f.loraStrength) || 1)) } : {};
+  return { ...lora,
+    model: f.model, prompt: f.prompt.trim(), negative: fieldsFor(model, turbo).negative ? f.negative.trim() : '',
     steps: int(f.steps) || null, cfg: Number.isFinite(parseFloat(f.cfg)) ? parseFloat(f.cfg) : null, /* empty: the model's default */ aspect: f.aspect, width: int(f.width) || 0, height: int(f.height) || 0,
     unlocked: !!f.unlocked, count: Math.min(maxBatch, Math.max(1, int(f.count) || 1)), seed, lowVram: !!f.lowVram };
 }
@@ -56,12 +69,24 @@ if (typeof document !== 'undefined') {
   let aspects = [], models = [], maxBatch = 20, pictures = [], gen = 0, timer = 0, sawBusy = false, viewing = -1;
   const field = name => form.elements[name];
   const model = () => models.find(m => m.id === field('model').value);
-  const lock = $('#imglock'), lowVram = $('#imglowvram');
+  const lock = $('#imglock'), lowVram = $('#imglowvram'), turbo = $('#imgturbo'), strengthVal = $('#imgstrengthval');
+  let loras = {}; // model id -> {on, strength}: each model's Turbo LoRA switch and strength, as the PC remembers them per recipe
+  const turboOn = () => turbo.classList.contains('on');
+  const loraOf = m => loras[m.id] ??= { on: m.lora.on, strength: m.lora.strength };
 
   function showFields() {
-    const f = fieldsFor(model());
+    const f = fieldsFor(model(), turboOn());
     form.querySelectorAll('[data-neg]').forEach(el => { el.hidden = !f.negative; });
     form.querySelectorAll('[data-local]').forEach(el => { el.hidden = !f.local; });
+    form.querySelectorAll('[data-lora]').forEach(el => { el.hidden = !f.lora; });
+    form.querySelectorAll('[data-strength]').forEach(el => { el.hidden = !f.strength; });
+  }
+  // The switch and slider show the picked model's own (on and 1 for a model without a LoRA, where both are hidden).
+  function drawLora() {
+    const m = model(), l = m?.lora ? loraOf(m) : { on: true, strength: 1 };
+    turbo.classList.toggle('on', l.on);
+    field('loraStrength').value = l.strength;
+    strengthVal.textContent = strengthText(l.strength);
   }
   // The presets in the orientation of `current` (portrait shows them flipped, as the desktop's swap).
   function drawAspects(current) {
@@ -72,16 +97,18 @@ if (typeof document !== 'undefined') {
     const height = lock.classList.contains('on') ? null : lockedHeight(field('aspect').value, +field('width').value, model()?.multiple);
     if (height) field('height').value = height;
   }
-  function fill(s) {
+  function fill(s, picture = false) {
     const f = settingsToForm(s);
     drawAspects(f.aspect);
     for (const k of ['model', 'prompt', 'negative', 'steps', 'cfg', 'aspect', 'width', 'height', 'count', 'seed']) field(k).value = f[k];
     lock.classList.toggle('on', f.unlocked); // on: unlocked, any size as typed
     lowVram.classList.toggle('on', f.lowVram);
+    if (picture && model()?.lora) loras[model().id] = { on: f.turbo, strength: +f.loraStrength }; // a picture's own, as the page applies it
+    drawLora();
     showFields();
   }
   const read = () => formToSettings({ ...Object.fromEntries(new FormData(form)), unlocked: lock.classList.contains('on'),
-    lowVram: lowVram.classList.contains('on') }, model(), maxBatch);
+    lowVram: lowVram.classList.contains('on'), turbo: turboOn() }, model(), maxBatch);
 
   function drawGallery() {
     $('#imggallery').replaceChildren(...pictures.map((p, i) => {
@@ -101,6 +128,8 @@ if (typeof document !== 'undefined') {
     maxBatch = r.maxBatch || 20;
     pictures = r.pictures || [];
     if (!all) return drawGallery();
+    loras = {}; // the PC's switches afresh (a gallery-only load keeps the flips made here)
+    $('#imgnomodels').hidden = models.some(m => m.source === 'local');
     field('model').replaceChildren(...groupModels(models).map(([label, ms]) =>
       h('optgroup', { label }, ms.map(m => h('option', { value: m.id }, m.name + (m.note ? ` (${m.note})` : ''))))));
     aspects = r.aspects || []; // {name, ratio} from the server
@@ -207,8 +236,10 @@ if (typeof document !== 'undefined') {
     mount() {
       field('model').addEventListener('change', () => {
         const m = model();
-        if (m?.steps) field('steps').value = m.steps; // a new model brings its own steps and guidance, as on the PC
-        if (m?.cfg != null) field('cfg').value = m.cfg;
+        drawLora();
+        const run = runOf(m, turboOn());
+        if (run.steps) field('steps').value = run.steps; // a new model brings its own steps and guidance, as on the PC
+        if (run.cfg != null) field('cfg').value = run.cfg;
         showFields();
         relock();
       });
@@ -221,6 +252,19 @@ if (typeof document !== 'undefined') {
       field('width').addEventListener('input', relock);
       lock.addEventListener('click', () => { lock.classList.toggle('on'); relock(); });
       lowVram.addEventListener('click', () => lowVram.classList.toggle('on'));
+      turbo.addEventListener('click', () => {
+        const m = model();
+        if (!m?.lora) return;
+        const on = loraOf(m).on = !turboOn();
+        turbo.classList.toggle('on', on);
+        const f = turboFlip(m, on, field('steps').value, field('cfg').value);
+        [field('steps').value, field('cfg').value] = [f.steps, f.cfg];
+        showFields();
+      });
+      field('loraStrength').addEventListener('input', e => {
+        strengthVal.textContent = strengthText(e.target.value);
+        if (model()?.lora) loraOf(model()).strength = +e.target.value;
+      });
       form.addEventListener('submit', async e => {
         e.preventDefault();
         const s = read();
@@ -239,7 +283,7 @@ if (typeof document !== 'undefined') {
         let s;
         try { s = await api.get('/api/images/picture?path=' + encodeURIComponent(pictures[viewing].path)); }
         catch (err) { if (err.status === 404) toast('No settings were saved with this picture'); else fail(err); return; }
-        fill(s);
+        fill(s, true);
         closeViewer();
         view.querySelector('.vbody').scrollTop = 0;
       });

@@ -17,20 +17,26 @@ public partial class MainWindow
     {
         model = ImageKey(s), prompt = s.Prompt, negative = s.Negative, steps = s.Steps, cfg = s.Cfg, aspect = s.Aspect,
         width = s.CustomWidth, height = s.CustomHeight, unlocked = s.SizeUnlocked, count = s.Batch, seed = s.Seed, lowVram = s.LowVram,
+        turbo = s.TurboLora, loraStrength = s.LoraStrength,
     };
 
-    private sealed record WebImageModel(string Id, string Name, string Note, string Source, bool Negative, int Steps, double Cfg, int Multiple, ImageShare.Model? Pick);
+    // Lora: a local recipe with a turbo LoRA (ImageRecipe.Plain): its Turbo LoRA switch and strength, and the numbers it runs with off
+    // (Steps, Cfg and Negative are the ones with it); null otherwise.
+    private sealed record WebImageModel(string Id, string Name, string Note, string Source, bool Negative, int Steps, double Cfg, int Multiple, ImageShare.Model? Pick, object? Lora = null);
 
     // The composer's choices (this PC's, then the primary PC's while connected) with what the form needs of each, then the page's
-    // OpenRouter model when it has one (the composer offers none; choosing another stays on the PC).
+    // OpenRouter model when it has one (the composer offers none; choosing another stays on the PC). As the Images page's list, a
+    // recipe not downloaded (with its Turbo LoRA as switched) is left out, never the page's pick: Model Hub downloads them.
     private List<WebImageModel> WebImageModels(List<ImageShare.Model>? shared)
     {
         ScanImageFolder();
         var own = ImageShare.Models(_imgLocal);
+        var pick = ImageKey(_settings.ImageGen);
         var models = ChatImageChoices(shared)
-            .Select(c => (c, m: (c.Primary ? shared : own)?.FirstOrDefault(m => m.Id == c.Id)))
-            .Where(x => x.m is not null)
-            .Select(x => new WebImageModel(x.c.Key, x.c.Name, x.c.Note, x.c.Primary ? "shared" : "local", x.m!.Negative, x.m.Steps, x.m.Cfg, x.m.Multiple, x.m))
+            .Select(c => (c, m: (c.Primary ? shared : own)?.FirstOrDefault(m => m.Id == c.Id), r: c.Primary ? null : ImageShare.Resolve(c.Id, _imgLocal)))
+            .Where(x => x.m is not null && !(x.r is ({ } recipe, "") && x.c.Key != pick && MissingImageFiles(recipe.Turbo(TurboOn(recipe)), "").Count > 0))
+            .Select(x => new WebImageModel(x.c.Key, x.c.Name, x.c.Note, x.c.Primary ? "shared" : "local", x.m!.Negative, x.m.Steps, x.m.Cfg, x.m.Multiple, x.m,
+                x.r is ({ Plain: { } plain } recipe, _) ? new { on = TurboOn(recipe), strength = LoraStrengthOf(recipe.Id), plain = new { steps = plain.Steps, cfg = plain.Cfg, negative = plain.Negative } } : null))
             .ToList();
         if (_settings.ImageGen.RemoteModel is { Length: > 0 } remote)
             models.Add(new("openrouter:" + remote, remote, "OpenRouter", "remote", false, 0, 0, 16, null));
@@ -40,7 +46,7 @@ public partial class MainWindow
     private (int, object) WebImages(List<ImageShare.Model>? shared) => (200, new
     {
         settings = WebImageSettings(_settings.ImageGen),
-        models = WebImageModels(shared).Select(m => new { id = m.Id, name = m.Name, note = m.Note, source = m.Source, negative = m.Negative, steps = m.Steps, cfg = m.Cfg, multiple = m.Multiple }).ToList(),
+        models = WebImageModels(shared).Select(m => new { id = m.Id, name = m.Name, note = m.Note, source = m.Source, negative = m.Negative, steps = m.Steps, cfg = m.Cfg, multiple = m.Multiple, lora = m.Lora }).ToList(),
         aspects = ImageGen.Presets.Select(p => new { name = p.Name, ratio = p.Ratio.Length > 0 ? p.Ratio : "Custom" }).ToList(),
         maxBatch = ImageGen.MaxBatch,
         pictures = GalleryPictures().Select(p => new { path = p, url = "/api/file?path=" + Uri.EscapeDataString(p), time = File.GetLastWriteTimeUtc(p) }).ToList(),
@@ -101,7 +107,22 @@ public partial class MainWindow
         if (model.Source != "remote")
             run.RemoteProvider = "";
         var typed = (w: (int)Math.Clamp(Number("width") ?? 0, 0, 4096), h: (int)Math.Clamp(Number("height") ?? 0, 0, 4096));
-        (run.Prompt, run.Negative, run.Aspect, run.SizeUnlocked) = (prompt, model.Negative ? WebField(s, "negative").Trim() : "", aspect, Flag("unlocked") ?? false);
+        // a recipe with a turbo LoRA: the phone's switch and strength become the page's for it (as its own switch and slider), and the
+        // page's sampler follows the switch as TurboFlip has it; its negative prompt is the switched recipe's
+        var lora = model.Source == "local" && ImageGen.Recipe(run.RecipeId) is { Plain: not null } loraRecipe ? loraRecipe : null;
+        var negative = model.Negative;
+        run.TurboLora = model.Source == "shared"; // as the page records it: the primary PC runs its own default; false without a LoRA
+        if (lora is not null)
+        {
+            var turbo = Flag("turbo") ?? TurboOn(lora);
+            if (turbo != TurboOn(lora))
+                run.Sampler = ImageGen.TurboFlip(lora, turbo, 0, 0, run.Sampler).Sampler;
+            SetTurbo(lora.Id, turbo);
+            if (Number("loraStrength") is { } strength)
+                _settings.ImageLoraStrength[lora.Id] = Math.Round(Math.Clamp(strength, 0.1, 1.5) * 20) / 20; // the slider's 0.05 steps
+            (run.TurboLora, negative) = (turbo, lora.Turbo(turbo).Negative);
+        }
+        (run.Prompt, run.Negative, run.Aspect, run.SizeUnlocked) = (prompt, negative ? WebField(s, "negative").Trim() : "", aspect, Flag("unlocked") ?? false);
         (run.CustomWidth, run.CustomHeight) = typed;
         (run.Width, run.Height) = (typed.w > 0 ? typed.w : 1024, typed.h > 0 ? typed.h : 1024); // Custom's size; a ratio's comes from it below
         var sized = ImageGen.ChatRun(run, ImageGen.ChatModel(run) is var (paints, _) ? paints : null, "", null, 0, false); // the page's rounding and range
@@ -163,6 +184,7 @@ public partial class MainWindow
         }
         string Seeds(JsonNode? status) => string.Join(",", status?["queue"]?.AsArray().Select(q => q?["seed"]?.ToString()) ?? []);
         var page = JsonSerializer.Serialize(_settings.ImageGen);
+        var (loraOff, loraStrength) = (JsonSerializer.Serialize(_settings.ImageLoraOff), JsonSerializer.Serialize(_settings.ImageLoraStrength));
         Directory.CreateDirectory(ImageGen.ImagesFolder);
         var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==");
         var picture = Path.Combine(ImageGen.ImagesFolder, "smoke-images-fox.png");
@@ -187,6 +209,12 @@ public partial class MainWindow
                 return Fail("the gallery and form: " + (await Call("/api/images")).Body?.ToJsonString());
             if (models[0]?["source"]?.ToString() != "local" || models[0]?["multiple"]?.GetValue<int>() is not > 0)
                 return Fail("a model's fields: " + models[0]?.ToJsonString());
+            // as the page's list: a recipe not downloaded is left out (the page's pick stays); the LoRA fields only for a recipe with one
+            var pick = ImageKey(_settings.ImageGen);
+            foreach (var m in models.Select(m => m!))
+                if (ImageShare.Resolve(m["id"]!.ToString(), _imgLocal) is ({ } recipe, var local) &&
+                    (local == "" && m["id"]!.ToString() != pick && MissingImageFiles(recipe.Turbo(TurboOn(recipe)), "").Count > 0 || (m["lora"] is not null) != (recipe.Plain is not null)))
+                    return Fail("a model listed: " + m.ToJsonString());
             if ((await Call("/api/images/preview")).Status != 404)
                 return Fail("the preview while idle was not 404");
             var model = models[0]!["id"]!.ToString();
@@ -202,6 +230,16 @@ public partial class MainWindow
             if (await Call("/api/images/status") is not (200, { } busy) || busy["busy"]?.GetValue<bool>() != true || Seeds(busy) != "7,8,9" ||
                 busy["queue"]![0]!["prompt"]?.ToString() != "a fox" || busy["latest"]?.ToString() != picture || busy["frame"]?.GetValue<int>() != 0)
                 return Fail("the status while queued: " + (await Call("/api/images/status")).Body?.ToJsonString());
+            // a model with a turbo LoRA: the phone's switch and strength become the page's for it, and the run's
+            if (models.Select(m => m!).FirstOrDefault(m => m["lora"] is not null) is { } loraModel)
+            {
+                var id = ImageShare.Resolve(loraModel["id"]!.ToString(), _imgLocal)!.Value.Recipe.Id;
+                if (await Call("/api/images/generate", new { settings = new { prompt = "a fox", model = loraModel["id"]!.ToString(), turbo = false, loraStrength = 0.7, negative = "blur" } }) is not (200, _) ||
+                    !_settings.ImageLoraOff.Contains(id) || _settings.ImageLoraStrength.GetValueOrDefault(id) != 0.7 ||
+                    _imgQueue[^1].Run is not { TurboLora: false, LoraStrength: 0.7, Negative: "blur" })
+                    return Fail($"generate with the Turbo LoRA off: {JsonSerializer.Serialize(_imgQueue[^1].Run)}");
+                _imgQueue.RemoveAt(_imgQueue.Count - 1);
+            }
             if ((await Call("/api/images/unqueue", new { index = 1 })).Status != 200 || Seeds((await Call("/api/images/status")).Body) != "7,9")
                 return Fail("unqueue the second: " + Seeds((await Call("/api/images/status")).Body));
             if ((await Call("/api/images/unqueue", new { index = 2 })).Status != 404 || (await Call("/api/images/unqueue", new { index = -1 })).Status != 404)
@@ -225,6 +263,7 @@ public partial class MainWindow
             _imgQueue.Clear();
             RefreshQueue();
             _settings.ImageGen = JsonSerializer.Deserialize<ImageSettings>(page)!;
+            (_settings.ImageLoraOff, _settings.ImageLoraStrength) = (JsonSerializer.Deserialize<List<string>>(loraOff)!, JsonSerializer.Deserialize<Dictionary<string, double>>(loraStrength)!);
             _settings.Save();
             foreach (var file in written.SelectMany(f => new[] { f, Path.ChangeExtension(f, ".json") }).Where(File.Exists))
                 File.Delete(file);

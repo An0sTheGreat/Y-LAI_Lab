@@ -331,6 +331,8 @@ public partial class MainWindow
         _settings.SuggestNext = SuggestNextToggle.IsChecked == true;
         _settings.Save();
         DropSuggestion(); // off: the one shown goes too; on: the next reply brings one
+        if (!_settings.SuggestNext)
+            PublishWebEvent(_suggestWebId, JsonSerializer.Serialize(new { e = "suggestion", text = "" })); // and the phone's chip
     }
 
     private void ContextPercent_Click(object sender, RoutedEventArgs e)
