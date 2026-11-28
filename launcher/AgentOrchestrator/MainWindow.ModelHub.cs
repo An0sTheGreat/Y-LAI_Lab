@@ -1024,6 +1024,20 @@ public partial class MainWindow
         return icon;
     }
 
+    // A file's size coloured by its share of the GPU's memory (HubLogic.SizeToneOf): accent, amber, rose; muted when VRAM is
+    // unknown. The tip says the share. Per file only: a total stays muted.
+    private TextBlock HubSizeLabel(long bytes)
+    {
+        var (tone, tip) = HubLogic.SizeToneOf(bytes, _hubFitFor.Vram);
+        var label = RemoteMuted(HubLogic.FormatSize(bytes));
+        label.ToolTip = tip;
+        if (tone == HubLogic.SizeTone.Normal)
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        else if (tone != HubLogic.SizeTone.Neutral)
+            label.Foreground = new SolidColorBrush(HubFitColor(tone == HubLogic.SizeTone.Warning ? Fit.Marginal : Fit.Oom)!.Value);
+        return label;
+    }
+
     private Fit HubFitOf(HubVariant v) => HubLogic.FitOf(v.DownloadBytes, _hubFitFor.Vram, _hubFitFor.Ram);
 
     // The selected model: logo, name, owner, copy id and its Hugging Face page; chips; the download card (weights picker and
@@ -1147,7 +1161,7 @@ public partial class MainWindow
         label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary"); // not the ghost button's muted text
         var gguf = HubPill("GGUF");
         (gguf.Margin, gguf.VerticalAlignment) = (new Thickness(10, 0, 0, 0), VerticalAlignment.Center);
-        var size = RemoteMuted(HubLogic.FormatSize(v.SizeBytes));
+        var size = HubSizeLabel(v.SizeBytes);
         (size.Tag, size.Margin, size.VerticalAlignment) = ("HubWeightsSize", new Thickness(10, 0, 0, 0), VerticalAlignment.Center);
         var chevron = new TextBlock { Text = "", FontFamily = HubIconFont, FontSize = 10, Margin = new Thickness(12, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         chevron.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -1752,6 +1766,9 @@ public partial class MainWindow
             await Show(Mini);
             if (_hubVariant?.Label != "Q4_K_M" || Button() != "Download True")
                 return Fail($"Mini: weights {_hubVariant?.Label}, button {Button()}");
+            // the weights' size in the accent colour (3 MB of a 4 GB GPU), its share in the tip
+            if (Find<TextBlock>("HubWeightsSize") is not { } weightsSize || weightsSize.Foreground != FindResource("Accent") || (weightsSize.ToolTip as string)?.EndsWith(" MB · 0% of your 4 GB GPU", StringComparison.Ordinal) != true)
+                return Fail($"Mini's size colour: {Find<TextBlock>("HubWeightsSize")?.Foreground}, tip {Find<TextBlock>("HubWeightsSize")?.ToolTip}");
             var versionWas = _localModelsVersion;
             SmokeClick(Find<Button>("HubDownload")!);
             await fake.AtGate.Task.WaitAsync(TimeSpan.FromSeconds(10));
