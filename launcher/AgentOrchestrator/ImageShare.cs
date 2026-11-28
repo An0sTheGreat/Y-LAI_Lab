@@ -518,7 +518,7 @@ internal static class ImageShare
         var moss = ImageGen.Recipe("moss-image-sft");
         ImageGen.LocalModel[] locals = [new(moss, @"D:\m\MOSS-Image-SFT-Q8_0.gguf"), new(ImageGen.Recipe("sdxl"), @"E:\x\sd_xl_turbo.safetensors")];
         var models = Models(locals);
-        Assert(models.Count == ImageGen.Recipes.Length + 2 && models[^2] is { Id: "local:MOSS-Image-SFT-Q8_0.gguf", Name: "MOSS-Image-SFT-Q8_0.gguf · MOSS-Image SFT", Negative: true, Steps: 20 },
+        Assert(models.Count == ImageGen.Recipes.Length + 2 && models[^2] is { Id: "local:MOSS-Image-SFT-Q8_0.gguf", Name: "MOSS-Image-SFT-Q8_0.gguf · MOSS-Image SFT", Negative: false, Steps: 8 }, // its Turbo LoRA's numbers
             "the recipes and the local models");
         foreach (var m in models)
             Assert(Resolve(m.Id, locals) is var (recipe, local) && (m.Id.StartsWith("local:") ? local.EndsWith(m.Id[6..]) && recipe == locals.First(l => l.Path == local).Recipe

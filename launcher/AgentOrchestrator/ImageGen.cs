@@ -18,9 +18,15 @@ internal sealed record ImageFile(string Flag, string Repo, string Path, long Siz
 
 // Family: a model file whose name matches it (the user's models folder) is this recipe's main model (Files[0]); the rest of
 // its files come from the folder (ImageFile.Local) or download.
-internal sealed record ImageRecipe(string Id, string Name, string Note, ImageFile[] Files, int Steps, double Cfg, string Sampler, bool Negative, int Multiple, string Family)
+// Plain: a recipe with a turbo LoRA (Steps... are its numbers with it) has a "Turbo LoRA" switch; off, it runs without the LoRA with these.
+internal sealed record ImageRecipe(string Id, string Name, string Note, ImageFile[] Files, int Steps, double Cfg, string Sampler, bool Negative, int Multiple, string Family,
+    (int Steps, double Cfg, string Sampler, bool Negative)? Plain = null)
 {
     public long TotalSize => Files.Sum(f => f.Size);
+
+    // The recipe as run with its Turbo LoRA switch: off leaves the LoRA file out (not sent, not downloaded) and takes the plain numbers.
+    public ImageRecipe Turbo(bool on) => on || Plain is not { } p ? this
+        : this with { Files = [.. Files.Where(f => f.Flag != ImageGen.LoraFlag)], Steps = p.Steps, Cfg = p.Cfg, Sampler = p.Sampler, Negative = p.Negative, Plain = null };
 }
 
 // What one generation used: saved as the last-used settings (AppSettings.ImageGen, Seed -1 = random) and beside each
@@ -51,6 +57,7 @@ internal sealed class ImageSettings
     public string RemoteModel { get; set; } = ""; // "" = local; an OpenRouter image model id otherwise
     public string RemoteProvider { get; set; } = ""; // comma-separated provider tags to pin, "" = OpenRouter chooses
     public string SharedModel { get; set; } = ""; // "" = not shared; a model id from the primary PC's /images/models otherwise (ImageShare.cs)
+    public bool TurboLora { get; set; } = true; // the recipe's turbo LoRA used (ImageRecipe.Turbo); false for a recipe without one
 }
 
 internal sealed record ImageProgress(int Step, int Steps, string Speed, bool Loading);
@@ -102,7 +109,7 @@ internal static class ImageGen
             new("--llm", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf", 5027784800, Local: @"^qwen3-?vl[-_]?8b.*\.(gguf|safetensors)$"),
             new(LoraFlag, "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-LoRA-v0.1", "chatrlabs-omni-turbo-8step-fp32.safetensors", 671148320, Local: @"^chatrlabs-omni-turbo-8step.*\.safetensors$"),
             new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264),
-        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image.*(omni|step90000)"),
+        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image.*(omni|step90000)", Plain: (20, 4.0, "euler", false)),
         new("qwen-image-2.1", "Qwen-Image 2.1", "Large",
         [
             new("--diffusion-model", "leejet/Qwen-Image-2.1-GGUF", "qwen_image_2.1-Q4_K.gguf", 4197494816),
@@ -110,14 +117,15 @@ internal static class ImageGen
             new("--llm", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf", 5027784800, Local: @"^qwen3-?vl-8b.*\.gguf$"),
             new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264),
         ], Steps: 20, Cfg: 6.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image(?!.*(omni|step90000))"),
-        new("moss-image-sft", "MOSS-Image SFT", "",
+        new("moss-image-sft", "MOSS-Image SFT", "Turbo LoRA · 8 steps",
         [
             new("--diffusion-model", "leejet/MOSS-Image-SFT-GGUF", "MOSS-Image-SFT-Q4_K.gguf", 3327400800),
             new("--vae", "Comfy-Org/MOSS-Image", "vae/flux2-vae.safetensors", 336211292),
             new("--llm", "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", 5680522464, Local: @"^qwen3\.5-9b.*\.gguf$"),
             new("--tokenizer", "OpenMOSS-Team/MOSS-Image-Base", "tokenizer/tokenizer.json", 19989325),
+            new(LoraFlag, "DeVilDoNia/HaDeS-MOSS-Turbo", "HaDeS-MOSS-Turbo-8steps-sft-v1.0.safetensors", 3564296, Local: @"^hades-moss-turbo-8steps-sft.*\.safetensors$"),
             new(TaesdFlag, "madebyollin/taef2", "taef2.safetensors", 10723524),
-        ], Steps: 20, Cfg: 3.0, Sampler: "", Negative: true, Multiple: 16, Family: @"moss[-_ ]?image"),
+        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"moss[-_ ]?image", Plain: (20, 3.0, "", true)),
         new("sdxl", "SDXL 1.0", "",
         [
             new("-m", "stabilityai/stable-diffusion-xl-base-1.0", "sd_xl_base_1.0.safetensors", 6938078334),
@@ -333,6 +341,20 @@ internal static class ImageGen
             : f.Local.Length > 0 && folderFiles.FirstOrDefault(p => Regex.IsMatch(System.IO.Path.GetFileName(p), f.Local, RegexOptions.IgnoreCase) &&
                 !Regex.IsMatch(System.IO.Path.GetFileName(p), "mmproj", RegexOptions.IgnoreCase)) is { } found ? found
             : LocalPath(modelsRoot, f))];
+
+    // The Turbo LoRA switch flipped to on: steps, guidance and sampler that are the other side's defaults follow it; edited ones stay.
+    public static (int Steps, double Cfg, string Sampler) TurboFlip(ImageRecipe recipe, bool on, int steps, double cfg, string sampler)
+    {
+        var (from, to) = (recipe.Turbo(!on), recipe.Turbo(on));
+        return (steps == from.Steps ? to.Steps : steps, cfg == from.Cfg ? to.Cfg : cfg, sampler == from.Sampler ? to.Sampler : sampler);
+    }
+
+    // The recipe's files that are neither in the models folder nor downloaded yet (root: where downloads go).
+    public static List<ImageFile> Missing(ImageRecipe recipe, string local, IReadOnlyList<string> folderFiles, string root)
+    {
+        var paths = Paths(recipe, local, folderFiles, root);
+        return [.. recipe.Files.Where((f, i) => paths[i] == LocalPath(root, f) && !HubDownloader.IsDownloaded(root, HubLayout.Flat, f.Repo, f.Path))];
+    }
 
     public static List<string> Args(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths, string output)
     {
@@ -613,6 +635,22 @@ internal static class ImageGen
         Check(!ServerArgs(z, new() { Prompt = "p", LowVram = false }, Paths(z, "", [], root)).Context.SequenceEqual(ServerArgs(z, new() { Prompt = "p" }, Paths(z, "", [], root)).Context) &&
             !ServerArgs(z, new() { Prompt = "p" }, Paths(z, @"C:\x\z-image.gguf", [], root)).Context.SequenceEqual(ServerArgs(z, new() { Prompt = "p" }, Paths(z, "", [], root)).Context),
             "Low VRAM or another model file restarts it");
+        // MOSS's Turbo LoRA switch: on, the LoRA folder and tag at 8 steps, CFG 1; off, neither at 20 steps, CFG 3 with its negative; a new server context
+        var mossRecipe = Recipe("moss-image-sft");
+        string[] Run(ImageRecipe r) => [.. Args(r, new() { Prompt = "p", Negative = "n", Steps = r.Steps, Cfg = r.Cfg, Sampler = r.Sampler, LowVram = false }, Paths(r, "", [], root), "o.png")];
+        Check(Run(mossRecipe.Turbo(true)) is var on && on.Contains(LoraFlag) && on[Array.IndexOf(on, "-p") + 1] == "p <lora:HaDeS-MOSS-Turbo-8steps-sft-v1.0:1>" &&
+            on[Array.IndexOf(on, "--steps") + 1] == "8" && on[Array.IndexOf(on, "--cfg-scale") + 1] == "1" && !on.Contains("-n"),
+            "MOSS Turbo LoRA on: the LoRA folder and tag, 8 steps, CFG 1, no negative");
+        Check(Run(mossRecipe.Turbo(false)) is var off && !off.Contains(LoraFlag) && !off.Any(a => a.Contains("<lora:")) &&
+            off[Array.IndexOf(off, "--steps") + 1] == "20" && off[Array.IndexOf(off, "--cfg-scale") + 1] == "3" && off[Array.IndexOf(off, "-n") + 1] == "n",
+            "MOSS Turbo LoRA off: no LoRA, 20 steps, CFG 3, its negative");
+        Check(!ServerArgs(mossRecipe.Turbo(false), new() { Prompt = "p" }, Paths(mossRecipe.Turbo(false), "", [], root)).Context.SequenceEqual(
+            ServerArgs(mossRecipe, new() { Prompt = "p" }, Paths(mossRecipe, "", [], root)).Context), "the Turbo LoRA switch restarts sd-server");
+        Check(TurboFlip(mossRecipe, false, 8, 1, "euler") == (20, 3.0, "") && TurboFlip(mossRecipe, true, 20, 3, "") == (8, 1.0, "euler") &&
+            TurboFlip(mossRecipe, false, 12, 1, "euler") == (12, 3.0, "") && TurboFlip(mossRecipe, true, 12, 3, "") == (12, 1.0, "euler"),
+            "the switch moves steps, guidance and sampler that are the defaults; hand-edited steps stay");
+        Check(Recipes.Where(r => r.Plain is not null).Select(r => r.Id).SequenceEqual(["qwen-image-2.1-omni", "moss-image-sft"]) &&
+            Recipes.All(r => r.Plain is null == !r.Files.Any(f => f.Flag == LoraFlag)), "the recipes with a LoRA have the switch, no others");
         JsonNode Job(string json) => JsonNode.Parse(json)!;
         Check(JobProgress(Job("""{"status":"generating","progress":{"stage":"sampling","completed":3,"total":8,"stage_elapsed_ms":3690}}"""), true) == new ImageProgress(3, 8, "1.23 s/it", false) &&
             JobProgress(Job("""{"status":"generating","progress":{"stage":"sampling","completed":4,"total":8,"stage_elapsed_ms":1000}}"""), false) is { Speed: "4.00 it/s" } &&
@@ -656,6 +694,15 @@ internal static class ImageGen
             var paths = Paths(moss.Recipe, moss.Path, all, root);
             Check(paths[0] == moss.Path && paths[2] == Path.Combine(folder, @"b\Qwen3.5-9B-Q8_0.gguf") && paths[1] == LocalPath(root, moss.Recipe.Files[1]) &&
                 paths[3] == LocalPath(root, moss.Recipe.Files[3]), "MOSS: its own model, the folder's Qwen3.5-9B, the rest downloaded");
+            // a MOSS downloaded before its LoRA: only the LoRA is missing (the switch off: nothing)
+            var installed = Path.Combine(folder, "dl");
+            foreach (var f in moss.Recipe.Files.Where(f => f.Flag != LoraFlag))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LocalPath(installed, f))!);
+                File.WriteAllBytes(LocalPath(installed, f), [1]);
+            }
+            Check(Missing(moss.Recipe, "", [], installed) is [{ Flag: LoraFlag, Repo: "DeVilDoNia/HaDeS-MOSS-Turbo" }] && Missing(moss.Recipe.Turbo(false), "", [], installed) is [],
+                "an installed MOSS lists only its LoRA as missing");
             // quants: the repo's model files smallest first, not its parts or folders; picking one swaps only the main file
             var zi = Defaults[0];
             var quants = Quants(zi, """[{"type":"file","path":"z_image_turbo-Q8_0.gguf","size":7},{"type":"file","path":"z_image_turbo-Q4_K.gguf","size":4},""" +

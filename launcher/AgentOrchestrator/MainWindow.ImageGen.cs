@@ -33,7 +33,7 @@ public partial class MainWindow
     private TextBlock _imgHeightHint => _imgSize.HeightHint;
     private FrameworkElement _imgNegativeRow = null!;
     private Slider _imgSteps = null!, _imgCfg = null!, _imgStrength = null!;
-    private CheckBox _imgLowVram = null!;
+    private CheckBox _imgLowVram = null!, _imgTurbo = null!;
     private string _imgInit = "";
     private TextBlock _imgRuntimeText = null!, _imgStatus = null!, _imgVramHint = null!, _imgInitText = null!;
     private Border _imgVramHintRow = null!; // the hint's row under the stage: shown for local runs only (the hint itself while llama-server runs)
@@ -224,11 +224,13 @@ public partial class MainWindow
                 return;
             var (recipe, local) = ImageChoice(_imgRecipe.SelectedIndex);
             var now = ReadImageSettings(); // the aspect and sizes stay with a new model; its own steps, guidance and sampler come in
+            var run = recipe.Turbo(TurboOn(recipe));
             ApplyImageSettings(new ImageSettings
             {
                 Aspect = now.Aspect, CustomWidth = now.CustomWidth, CustomHeight = now.CustomHeight, Width = now.Width, Height = now.Height,
-                RecipeId = recipe.Id, LocalModel = local, Prompt = _imgPrompt.Text, Negative = _imgNegative.Text, Steps = recipe.Steps, Cfg = recipe.Cfg, Sampler = recipe.Sampler,
+                RecipeId = recipe.Id, LocalModel = local, Prompt = _imgPrompt.Text, Negative = _imgNegative.Text, Steps = run.Steps, Cfg = run.Cfg, Sampler = run.Sampler,
                 Seed = ReadSeed(), Batch = _imgBatch.SelectedIndex + 1, LowVram = _imgLowVram.IsChecked == true, Strength = _imgStrength.Value, InitImage = _imgInit,
+                TurboLora = TurboOn(recipe),
             });
             RefreshImageQuant();
         };
@@ -261,7 +263,23 @@ public partial class MainWindow
             RefreshImageRecipes(); // the list's Download sizes
         };
         DockPanel.SetDock(_imgQuant, Dock.Right);
-        _imgLocalPanel = new StackPanel { Children = { new DockPanel { Children = { hideMissing, _imgQuant, _imgRecipe } } } }; // beside the list: the page's height stays
+        // a recipe with a turbo LoRA: with it (its few steps) or without (the model's own steps, guidance and negative), remembered per recipe
+        _imgTurbo = new CheckBox { Content = "Turbo LoRA", Tag = "ImagesTurbo", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Runs the model with its turbo LoRA: a few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower)" };
+        _imgTurbo.SetResourceReference(ForegroundProperty, "TextPrimary");
+        _imgTurbo.Click += (_, _) =>
+        {
+            var recipe = ImageChoice(_imgRecipe.SelectedIndex).Recipe;
+            var on = _imgTurbo.IsChecked == true;
+            SetTurbo(recipe.Id, on);
+            _settings.Save();
+            var sampler = _imgSampler.SelectedIndex > 0 ? ImageGen.Samplers[_imgSampler.SelectedIndex - 1] : "";
+            var (steps, cfg, newSampler) = ImageGen.TurboFlip(recipe, on, (int)_imgSteps.Value, _imgCfg.Value, sampler);
+            (_imgSteps.Value, _imgCfg.Value, _imgSampler.SelectedIndex) = (steps, cfg, Array.IndexOf(ImageGen.Samplers, newSampler) + 1);
+            ShowImageSource(); // the negative row
+        };
+        DockPanel.SetDock(_imgTurbo, Dock.Right);
+        _imgLocalPanel = new StackPanel { Children = { new DockPanel { Children = { hideMissing, _imgTurbo, _imgQuant, _imgRecipe } } } }; // beside the list: the page's height stays
         _imgRemoteModelButton = SourceButton("", "ImagesRemoteModelButton", ChooseImageModel);
         _imgRemoteProvidersButton = SourceButton("", "ImagesRemoteProvidersButton", ChooseImageProviders);
         (_imgRemoteModelButton.Margin, _imgRemoteModelButton.FontSize, _imgRemoteProvidersButton.FontSize) = (new Thickness(0), 12, 12);
@@ -710,6 +728,11 @@ public partial class MainWindow
         else // in shared mode RecipeId is the primary PC's id: the local pick stays as it was
             _imgRecipe.SelectedIndex = local >= 0 ? ImageGen.Recipes.Length + local : Array.IndexOf(ImageGen.Recipes, recipe); // the local pick is kept in OpenRouter mode too, for the way back
         RefreshImageQuant();
+        if (recipe.Plain is not null) // a dropped picture's switch too, kept for the recipe
+        {
+            _imgTurbo.IsChecked = s.TurboLora;
+            SetTurbo(recipe.Id, s.TurboLora);
+        }
         ShowImageSource();
         _imgPrompt.Text = s.Prompt;
         _imgNegative.Text = s.Negative;
@@ -729,7 +752,7 @@ public partial class MainWindow
     private ImageSettings ReadImageSettings()
     {
         var (recipe, local) = ImageChoice(_imgRecipe.SelectedIndex);
-        var negative = _imgSharedMode && SharedPick is { } shared ? shared.Negative : recipe.Negative;
+        var negative = _imgSharedMode && SharedPick is { } shared ? shared.Negative : recipe.Turbo(TurboOn(recipe)).Negative;
         var size = _imgSize.Read();
         return new()
         {
@@ -740,7 +763,18 @@ public partial class MainWindow
             Scheduler = _imgScheduler.SelectedIndex > 0 ? ImageGen.Schedulers[_imgScheduler.SelectedIndex - 1] : "",
             Strength = Math.Round(_imgStrength.Value, 2), InitImage = _imgInit,
             RemoteModel = _imgRemoteMode ? _imgRemoteModel.Id.Trim() : "", RemoteProvider = _imgRemoteMode ? string.Join(", ", _imgRemoteProviders) : "",
+            TurboLora = _imgSharedMode || TurboOn(recipe) && recipe.Plain is not null, // the primary PC runs its own default
         };
+    }
+
+    // The recipe's Turbo LoRA switch (AppSettings.ImageLoraOff); on for a recipe without one, which Turbo leaves as it is.
+    private bool TurboOn(ImageRecipe recipe) => !_settings.ImageLoraOff.Contains(recipe.Id);
+
+    private void SetTurbo(string id, bool on)
+    {
+        _settings.ImageLoraOff.Remove(id);
+        if (!on)
+            _settings.ImageLoraOff.Add(id);
     }
 
     // A prompt box fills its cell (the page never scrolls; its own scrollbar reaches the rest): when its text is taller, the bottom
@@ -795,7 +829,8 @@ public partial class MainWindow
         foreach (var control in _imgLocalOnly) // the primary PC takes the settings, but not this PC's runtime
             control.Visibility = Shown(!_imgRemoteMode && !(_imgSharedMode && control == ((FrameworkElement)_imgRuntimeText.Parent).Parent));
         _imgNegativeRow.Visibility = Shown(_imgSharedMode ? SharedPick?.Negative == true
-            : !_imgRemoteMode && _imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe.Negative);
+            : !_imgRemoteMode && _imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe is var picked && picked.Turbo(TurboOn(picked)).Negative);
+        _imgTurbo.Visibility = Shown(_imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe.Plain is not null);
         _imgRemoteModelButton.Content = (_imgRemoteModel.Id.Length == 0 ? "Choose a model…" : _imgRemoteModel.Name.Length > 0 ? _imgRemoteModel.Name : _imgRemoteModel.Id) + " ▾";
         _imgRemoteProvidersButton.Content = "Providers: " + (_imgRemoteProviders.Count == 0 ? "any" : string.Join(", ", _imgRemoteProviders));
     }
@@ -1121,7 +1156,7 @@ public partial class MainWindow
         var index = _imgRecipe.SelectedIndex;
         _imgApplying = true;
         string Gb(long b) => $"{b / (double)(1L << 30):0.0} GB";
-        long Missing(ImageRecipe r, string local) => MissingImageFiles(r, local).Sum(f => f.Size);
+        long Missing(ImageRecipe r, string local) => MissingImageFiles(r.Turbo(TurboOn(r)), local).Sum(f => f.Size);
         // the items keep their places (ImageChoice reads the index): one not downloaded is only collapsed while the switch is on, never the current pick
         _imgRecipe.ItemsSource = ImageGen.Recipes.Select((r, i) =>
             {
@@ -1421,11 +1456,7 @@ public partial class MainWindow
     private bool RecipeCovered(ImageRecipe r) => MissingImageFiles(r, "").Count > 0 && _imgLocal.Any(m => m.Recipe == r && !IsRecipeFile(m));
 
     // The recipe's files that are neither in the models folder nor downloaded yet.
-    private List<ImageFile> MissingImageFiles(ImageRecipe recipe, string local)
-    {
-        var paths = ImageGen.Paths(recipe, local, _imgFolderFiles, ImageGen.ModelsRoot);
-        return [.. recipe.Files.Where((f, i) => paths[i] == ImageGen.LocalPath(ImageGen.ModelsRoot, f) && !HubDownloader.IsDownloaded(ImageGen.ModelsRoot, HubLayout.Flat, f.Repo, f.Path))];
-    }
+    private List<ImageFile> MissingImageFiles(ImageRecipe recipe, string local) => ImageGen.Missing(recipe, local, _imgFolderFiles, ImageGen.ModelsRoot);
 
     // The recipe's missing files from Hugging Face, sizes from the hub's tree listing.
     private async Task DownloadImageModelsAsync(ImageRecipe recipe, string local, CancellationToken ct)
@@ -1606,7 +1637,9 @@ public partial class MainWindow
             return ("ERROR: the image generator is busy", null, false);
         if (ImageGen.ChatModel(_settings.ChatImage) is not var (recipe, name))
             return ("ERROR: no image model is chosen for Image Gen", null, false);
-        var run = ImageGen.ChatRun(_settings.ChatImage, recipe, prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps);
+        var turbo = recipe is null || TurboOn(recipe); // the Images page's switch for the recipe
+        var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps);
+        run.TurboLora = turbo && recipe?.Plain is not null;
         if (run.Prompt.Length == 0)
             return ("ERROR: the prompt is empty", null, false);
         var local = run.SharedModel.Length == 0 && run.RemoteModel.Length == 0;
@@ -1711,7 +1744,7 @@ public partial class MainWindow
     // without Low VRAM: once more with it (onLowVram is told). Returns the pictures' names (ImageGen.OutputNames), not renamed.
     private async Task<List<(string Written, string Final, long Seed)>> GenerateLocalAsync(ImageSettings run, string folder, Action? onLowVram, CancellationToken ct)
     {
-        var recipe = ImageGen.Recipe(run.RecipeId);
+        var recipe = ImageGen.Recipe(run.RecipeId).Turbo(run.TurboLora); // the switch off: no LoRA file, so another server context
         if (!File.Exists(ImageGen.ServerPath))
             await InstallImageRuntimeAsync(ct);
         await DownloadImageModelsAsync(recipe, run.LocalModel, ct);
