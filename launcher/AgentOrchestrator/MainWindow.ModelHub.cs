@@ -1078,6 +1078,7 @@ public partial class MainWindow
         _hubSaveTo = new Border { Tag = "HubSaveTo", Margin = new Thickness(4, 14, 0, 0) };
         HubShowSaveTo();
         (_hubVariant, _hubVariantList, _hubSha) = (null, [], "");
+        (_hubRecipe, _hubEncoders, _hubEncoder, _hubLora) = (null, [], null, null);
         HubFacts();
         _hubDetailTask = Task.WhenAll(HubLoadWeightsAsync(model, ct), HubLoadReadmeAsync(model, ct));
         return new StackPanel
@@ -1128,6 +1129,7 @@ public partial class MainWindow
             var variants = await Task.Run(() => HubLogic.ParseVariants(json), ct);
             _hubSmallest[model.Id] = HubLogic.SmallestWeights(variants);
             var machine = await _hubMachine;
+            await HubLoadImagePartsAsync(model, ct);
             ct.ThrowIfCancellationRequested(); // another row was selected meanwhile
             if (variants.Variants.Count == 0)
             {
@@ -1175,15 +1177,184 @@ public partial class MainWindow
         };
         selector.Click += (_, _) => BuildHubVariantMenu(selector).IsOpen = true;
         _hubDownloadButton = new Button { Content = "Download", Tag = "HubDownload", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(22, 7, 22, 7), VerticalAlignment = VerticalAlignment.Center };
-        _hubDownloadButton.Click += (_, _) =>
-        {
-            if (_hubSelected is { } m && _hubVariant is { } chosen)
-                HubStartDownload(m, _hubSha, chosen);
-        };
+        _hubDownloadButton.Click += (_, _) => HubDownloadChosen();
         _hubDlSlot = new Border { VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(_hubDlSlot, Dock.Right);
-        _hubWeights.Child = new DockPanel { Children = { _hubDlSlot, selector } };
+        if (_hubRecipe is { } recipe)
+            _hubWeights.Child = HubImageCard(recipe, v, selector);
+        else if (_hubSelected is { } image && HubLogic.KindOf(image) == HubKind.Image)
+        {
+            var unknown = RemoteMuted("AO doesn't know this model's family, so it can't tell which extra files it needs. Only the model file downloads.");
+            (unknown.Tag, unknown.TextWrapping, unknown.Margin) = ("HubImageUnknown", TextWrapping.Wrap, new Thickness(12, 8, 12, 4));
+            _hubWeights.Child = new StackPanel { Children = { new DockPanel { Children = { _hubDlSlot, selector } }, unknown } };
+        }
+        else
+            _hubWeights.Child = new DockPanel { Children = { _hubDlSlot, selector } };
         UpdateHubDownloadButton();
+    }
+
+    // The selected image model's family (ImageGen.FamilyOf), its text encoder's quants and the chosen encoder and LoRA; a null
+    // recipe: not an image model, or one AO doesn't know (today's single Download).
+    private ImageRecipe? _hubRecipe;
+    private List<ImageFile> _hubEncoders = [];
+    private ImageFile? _hubEncoder, _hubLora;
+    private TextBlock? _hubImageError;
+
+    // An image model's family and its encoder's quants from the encoder repo's tree (only the recipe's own when that fails).
+    private async Task HubLoadImagePartsAsync(HubModel model, CancellationToken ct)
+    {
+        if (HubLogic.KindOf(model) != HubKind.Image || ImageGen.FamilyOf(model.Id) is not { } recipe)
+            return;
+        List<ImageFile> encoders = [];
+        if (recipe.Files.FirstOrDefault(f => f.Flag == "--llm") is { } llm)
+            try { encoders = ImageGen.Quants(llm, await HubGetTextAsync($"https://huggingface.co/api/models/{llm.Repo}/tree/main", TimeSpan.FromSeconds(15), ct) ?? "[]"); }
+            catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || e is OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                encoders = [llm];
+            }
+        ct.ThrowIfCancellationRequested();
+        (_hubRecipe, _hubEncoders) = (recipe, encoders);
+    }
+
+    // ponytail: a sharded image GGUF downloads its first file only; image models ship as one file.
+    private ImageFile HubImageModel(ImageRecipe recipe, HubVariant v) => recipe.Files[0] with { Repo = _hubSelected!.Id, Path = v.Files[0].Name, Size = v.Files[0].Size };
+
+    private List<(string Repo, HubDownloadFile File, string Target)>? HubImagePlan() =>
+        _hubRecipe is { } r && _hubVariant is { } v ? ImageGen.HubPlan(r, HubImageModel(r, v), _hubEncoder, _hubLora, ImageHubRoot(), _imgFolderFiles, ImageGen.ModelsRoot) : null;
+
+    private bool HubImageInstalled() =>
+        _hubRecipe is { } r && _hubVariant is { } v && File.Exists(ImageGen.ModelFolderPath(ImageHubRoot(), _hubSelected!.Id, HubImageModel(r, v)));
+
+    // A part already on this PC: the plan with it as the encoder leaves it out (HubPlan's own test of what is here).
+    private bool HubPartHere(ImageFile f) =>
+        _hubRecipe is { } r && _hubVariant is { } v && ImageGen.HubPlan(r, HubImageModel(r, v), f, null, ImageHubRoot(), _imgFolderFiles, ImageGen.ModelsRoot)!.All(p => p.Repo != f.Repo || p.File.Name != f.Path);
+
+    private static string HubPartRole(ImageFile f) => f.Flag switch
+    {
+        "--llm" => "Text encoder", ImageGen.LoraFlag => "LoRA", "--vae" => "VAE", ImageGen.TaesdFlag => "Preview decoder", "--tokenizer" => "Tokenizer", _ => "Model",
+    };
+
+    // The download button: the plan, or with no encoder chosen or here, the inline error and nothing starts.
+    private void HubDownloadChosen()
+    {
+        if (_hubSelected is not { } m || _hubVariant is not { } v)
+            return;
+        if (_hubRecipe is null)
+            HubStartDownload(m, _hubSha, v);
+        else if (HubImagePlan() is { } plan)
+            HubStartDownload(m, _hubSha, v, plan);
+        else if (_hubImageError is { } error)
+            error.Visibility = Visibility.Visible;
+    }
+
+    // An image model's card: Model (the weights), Text encoder (required), LoRA (optional) and the parts it includes, each with
+    // its size; a warning while no encoder is chosen or here; what will download, its total and the button.
+    private FrameworkElement HubImageCard(ImageRecipe recipe, HubVariant v, Button selector)
+    {
+        var model = HubImageModel(recipe, v);
+        var plan = HubImagePlan();
+        DockPanel Row(string tag, TextBlock label, UIElement content)
+        {
+            (label.Width, label.VerticalAlignment) = (110, VerticalAlignment.Center);
+            DockPanel.SetDock(label, Dock.Left);
+            return new DockPanel { Tag = tag, Margin = new Thickness(12, 4, 6, 4), Children = { label, content } };
+        }
+        var card = new StackPanel { Children = { Row("HubImageModelRow", RemoteMuted("Model"), selector) } };
+        if (recipe.Files.Any(f => f.Flag == "--llm"))
+        {
+            var label = RemoteMuted("Text encoder");
+            label.Inlines.Add(new Run(" *") { Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value) });
+            label.ToolTip = "Required";
+            card.Children.Add(Row("HubEncoderRow", label, HubPartButton("HubEncoder", _hubEncoder, "Choose a text encoder…", a => BuildHubImageMenu(a, lora: false))));
+            var here = new WrapPanel { Tag = "HubEncodersHere", Margin = new Thickness(122, 2, 0, 0) };
+            foreach (var q in _hubEncoders.Where(HubPartHere))
+                here.Children.Add(HubPill(ImageGen.QuantName(q.Path) + " on this PC", new SolidColorBrush(HubFitColor(Fit.Fits)!.Value)));
+            if (here.Children.Count > 0)
+                card.Children.Add(here);
+        }
+        if (recipe.Files.Any(f => f.Flag == ImageGen.LoraFlag))
+            card.Children.Add(Row("HubLoraRow", RemoteMuted("LoRA"), HubPartButton("HubLora", _hubLora, "None", a => BuildHubImageMenu(a, lora: true))));
+        var included = new WrapPanel();
+        foreach (var f in recipe.Files.Skip(1).Where(f => f.Flag is not "--llm" and not ImageGen.LoraFlag))
+        {
+            var name = new TextBlock { Text = (included.Children.Count > 0 ? "  ·  " : "") + HubPartRole(f), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            var size = HubSizeLabel(f.Size);
+            (size.Margin, size.VerticalAlignment) = (new Thickness(6, 0, 0, 0), VerticalAlignment.Center);
+            included.Children.Add(name);
+            included.Children.Add(size);
+        }
+        card.Children.Add(Row("HubIncludedRow", RemoteMuted("Included"), included));
+        if (_hubEncoder is null && plan is null)
+        {
+            var text = new TextBlock { Text = "You must choose a text encoder. The model can't make pictures without one.", TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            var amber = HubFitColor(Fit.Marginal)!.Value;
+            card.Children.Add(new Border
+            {
+                Tag = "HubEncoderWarning", Child = text, CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(12, 8, 6, 2), BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(amber), Background = new SolidColorBrush(Color.FromArgb(0x1F, amber.R, amber.G, amber.B)),
+            });
+        }
+        _hubImageError = new TextBlock { Tag = "HubImageError", Text = "Choose a text encoder first.", FontSize = 12.5, Margin = new Thickness(12, 6, 6, 0), Visibility = Visibility.Collapsed,
+            Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value) };
+        card.Children.Add(_hubImageError);
+        var parts = new[] { model, _hubEncoder, _hubLora }.OfType<ImageFile>().Concat(recipe.Files.Skip(1)).ToList();
+        var summary = RemoteMuted(plan switch
+        {
+            null => "",
+            [] => "Everything is on this PC",
+            _ => "Downloads " + string.Join(", ", plan.Select(p => HubPartRole(parts.First(f => f.Repo == p.Repo && f.Path == p.File.Name)))) + "  ·  " + HubLogic.FormatSize(plan.Sum(p => p.File.Size)),
+        });
+        (summary.Tag, summary.TextWrapping, summary.VerticalAlignment, summary.Margin) = ("HubImagePlan", TextWrapping.Wrap, VerticalAlignment.Center, new Thickness(12, 0, 12, 0));
+        card.Children.Add(new DockPanel { Margin = new Thickness(0, 10, 0, 0), Children = { _hubDlSlot, summary } });
+        return card;
+    }
+
+    // An encoder or LoRA picker: the chosen part's quant (or the empty choice) and size, chevron; opens its menu.
+    private Button HubPartButton(string tag, ImageFile? chosen, string none, Func<UIElement, ContextMenu> menu)
+    {
+        var label = new TextBlock { Text = chosen is null ? none : ImageGen.QuantName(chosen.Path), Tag = tag + "Label", FontSize = 13.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Children = { label } };
+        if (chosen is not null)
+        {
+            var size = HubSizeLabel(chosen.Size);
+            (size.Tag, size.Margin, size.VerticalAlignment) = (tag + "Size", new Thickness(10, 0, 0, 0), VerticalAlignment.Center);
+            content.Children.Add(size);
+        }
+        var chevron = new TextBlock { Text = "", FontFamily = HubIconFont, FontSize = 10, Margin = new Thickness(12, 1, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        chevron.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        content.Children.Add(chevron);
+        var button = new Button { Tag = tag, Style = (Style)FindResource("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6), Content = content };
+        button.Click += (_, _) => menu(button).IsOpen = true;
+        return button;
+    }
+
+    // The encoder's quants after "Choose a text encoder…", or "None" and the recipe's LoRA; those here marked. --ui-smoke
+    // clicks its items without opening it.
+    private ContextMenu BuildHubImageMenu(UIElement anchor, bool lora)
+    {
+        var menu = NewPresetMenu(anchor);
+        void Pick(ImageFile? f)
+        {
+            if (lora)
+                _hubLora = f;
+            else
+                _hubEncoder = f;
+        }
+        var chosen = lora ? _hubLora : _hubEncoder;
+        var none = PresetItem(lora ? "None" : "Choose a text encoder…", () => { Pick(null); HubShowVariant(); });
+        (none.IsChecked, none.Tag) = (chosen is null, lora ? "hublora:none" : "hubencoder:none");
+        menu.Items.Add(none);
+        foreach (var f in lora ? _hubRecipe!.Files.Where(f => f.Flag == ImageGen.LoraFlag).ToList() : _hubEncoders)
+        {
+            var name = lora ? Path.GetFileNameWithoutExtension(f.Path) : ImageGen.QuantName(f.Path);
+            var item = PresetItem(name + (HubPartHere(f) ? lora ? "  (installed)" : "  (on this PC)" : ""), () => { Pick(f); HubShowVariant(); });
+            (item.IsChecked, item.Tag, item.InputGestureText) = (f == chosen, (lora ? "hublora:" : "hubencoder:") + name, HubLogic.FormatSize(f.Size));
+            menu.Items.Add(item);
+        }
+        return menu;
     }
 
     // Every variant in fit order: fit icon (its tip says why), quant, size on the right; the chosen one checked.
@@ -1234,6 +1405,12 @@ public partial class MainWindow
         DockPanel.SetDock(_hubDlSlot, dl is { State: HubDlState.Running } ? Dock.Bottom : Dock.Right);
         if (dl is { State: HubDlState.Running })
             _hubDlSlot.Child = HubProgressPill();
+        else if (_hubRecipe is not null)
+        {
+            (_hubDownloadButton.Content, _hubDownloadButton.IsEnabled, _hubDownloadButton.ToolTip) =
+                (HubImageInstalled() ? "Download selected files" : "Download model and required files", HubImagePlan() is not { Count: 0 }, null);
+            _hubDlSlot.Child = _hubDownloadButton;
+        }
         else
         {
             var done = HubIsDownloaded(m.Id, v);
@@ -1241,11 +1418,7 @@ public partial class MainWindow
             _hubDownloadButton.ToolTip = done ? null : $"Download {v.Label} ({HubLogic.FormatSize(v.DownloadBytes)})";
             _hubDlSlot.Child = _hubDownloadButton;
         }
-        _hubDlNotice.Child = dl is { State: HubDlState.Failed } ? HubNotice(dl.Error, "HubDownload", () =>
-        {
-            if (_hubSelected is { } sm && _hubVariant is { } sv)
-                HubStartDownload(sm, _hubSha, sv);
-        }) : null;
+        _hubDlNotice.Child = dl is { State: HubDlState.Failed } ? HubNotice(dl.Error, "HubDownload", HubDownloadChosen) : null;
         _hubDlNotice.Visibility = _hubDlNotice.Child is null ? Visibility.Collapsed : Visibility.Visible;
         HubDlShowProgress();
     }
@@ -1296,7 +1469,8 @@ public partial class MainWindow
 
     // One download at a time, off the UI thread, with its own cancel (only Cancel and closing the app stop it). The token
     // comes from the environment only (HF_TOKEN), never stored or shown.
-    private void HubStartDownload(HubModel model, string sha, HubVariant variant)
+    // plan: an image model's parts (ImageGen.HubPlan) into its own folder under ImageHubRoot.
+    private void HubStartDownload(HubModel model, string sha, HubVariant variant, List<(string Repo, HubDownloadFile File, string Target)>? plan = null)
     {
         if (_hubDl is { State: HubDlState.Running })
         {
@@ -1306,6 +1480,8 @@ public partial class MainWindow
         var (root, layout) = HubTarget();
         var files = variant.Files.Concat(variant.Companions).Select(f => new HubDownloadFile(f.Name, f.Size)).ToList();
         var missing = files.Where(f => !HubDownloader.IsDownloaded(root, layout, model.Id, f.Name)).Sum(f => f.Size);
+        if (plan is not null)
+            (root, missing) = (ImageHubRoot(), plan.Sum(p => p.File.Size));
         if (HubDownloader.CheckDiskSpace(root, missing) is { } full)
         {
             _hubDl = new HubDl(model.Id, variant.Label, null, HubDlState.Failed, full);
@@ -1315,11 +1491,12 @@ public partial class MainWindow
         _hubDlCts?.Dispose();
         _hubDlCts = new CancellationTokenSource();
         _hubDl = new HubDl(model.Id, variant.Label, null, HubDlState.Running);
-        _hubDlTask = HubDownloadAsync(model.Id, sha, variant.Label, files, root, layout, _hubDlCts.Token);
+        _hubDlTask = HubDownloadAsync(model.Id, sha, variant.Label, files, root, layout, _hubDlCts.Token, plan);
         UpdateHubDownloadButton();
     }
 
-    private async Task HubDownloadAsync(string repo, string sha, string label, List<HubDownloadFile> files, string root, HubLayout layout, CancellationToken ct)
+    private async Task HubDownloadAsync(string repo, string sha, string label, List<HubDownloadFile> files, string root, HubLayout layout, CancellationToken ct,
+        List<(string Repo, HubDownloadFile File, string Target)>? plan = null)
     {
         var progress = new Progress<HubProgress>(p =>
         {
@@ -1329,14 +1506,17 @@ public partial class MainWindow
                 HubDlShowProgress();
             }
         });
-        var downloader = new HubDownloader(HubDlHttp, root, layout, HubDownloader.EnvToken());
+        var downloader = plan is null ? new HubDownloader(HubDlHttp, root, layout, HubDownloader.EnvToken())
+            : new HubDownloader(HubDlHttp, root, HubLayout.Flat, HubDownloader.EnvToken(), folder: Path.Combine(root, repo.Split('/')[^1]));
         try
         {
-            await Task.Run(() => downloader.DownloadAsync(repo, sha, files, progress, ct), ct);
+            await Task.Run(() => plan is null ? downloader.DownloadAsync(repo, sha, files, progress, ct) : downloader.DownloadAllAsync([.. plan.Select(p => (p.Repo, p.File))], progress, ct), ct);
             _hubDl = new HubDl(repo, label, _hubDl?.Progress, HubDlState.Done);
             if (_hubMachine.IsCompletedSuccessfully)
                 _hubMachine.Result.OnDisk.Add(HubDownloadedKey(repo, layout));
             _localModelsVersion++;
+            if (plan is not null)
+                ScanImageFolder(); // the Images page finds the model and its parts
             Toast($"{repo} {label} downloaded");
             HubShowOnDisk();
             if (_hubSelected?.Id == repo && _hubVariantList.Count > 0)
