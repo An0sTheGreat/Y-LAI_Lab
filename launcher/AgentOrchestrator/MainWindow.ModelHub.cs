@@ -1605,6 +1605,8 @@ public partial class MainWindow
         var cache = Path.Combine(AppSettings.DataRoot, "hub-smoke-cache");
         var (saveDir, modelsDir) = (Path.Combine(AppSettings.DataRoot, "hub-smoke-saveto"), Path.Combine(AppSettings.DataRoot, "hub-smoke-models"));
         var (onDiskDir, tinyCached) = (Path.Combine(AppSettings.DataRoot, "hub-smoke-ondisk"), Path.Combine(cache, "models--zyxlab--Tiny-1B-GGUF"));
+        var (imagesDir, mossAt, imgLocalWas, imgFilesWas) = (Path.Combine(AppSettings.DataRoot, "hub-smoke-images"), Array.FindIndex(ImageGen.Recipes, r => r.Id == "moss-image-sft"), _imgLocal, _imgFolderFiles);
+        var mossWas = ImageGen.Recipes[mossAt];
         string Url(string query, string sort, string? pipelineTag = null) => HubLogic.SearchUrl(query, sort, pipelineTag: pipelineTag).AbsoluteUri;
         string Rows() => string.Join(", ", HubRows().Select(r => ((HubModel)r.DataContext).Id));
         T? Find<T>(string tag) where T : FrameworkElement => SmokeFind<T>(ModelHubView, e => e.Tag as string == tag);
@@ -2073,6 +2075,75 @@ public partial class MainWindow
             if (HubTarget() != (cache, HubLayout.HfCache) || SaveTo() != cache || Chip() != HubShortPath(cache) || Reset() is not null || !Badge() || Button() != "Downloaded ✓ False" ||
                 AppSettings.Load().HubDownloadFolder != "")
                 return Fail($"reset: target {HubTarget()}, line {SaveTo()}, chip {Chip()}, badge {Badge()}, button {Button()}");
+
+            // an image model (MOSS): Text encoder (required) and LoRA rows; no encoder: the warning, and Download only says so
+            const string Moss = HubFakeHandler.Moss;
+            var mossFolder = Path.Combine(imagesDir, "MOSS-Image-SFT-GGUF");
+            if (Directory.Exists(imagesDir))
+                Directory.Delete(imagesDir, recursive: true);
+            ImageGen.Recipes[mossAt] = mossWas with { Files = [.. mossWas.Files.Select(f => f with { Size = HubFakeHandler.ImageFiles.TryGetValue(Path.GetFileName(f.Path), out var b) ? b.Length : f.Size })] };
+            (fake.Images, _imgFolderFiles, _settings.HubDownloadFolder, _settings.HubKinds) = (true, [], imagesDir, (int)(HubKind.Text | HubKind.Image));
+            _hubPageCache.Clear();
+            HubSearch();
+            await Settled();
+            if (Row(Moss) is null)
+                return Fail($"image rows: [{Rows()}]");
+            await Show(Moss);
+            string? Plan() => Text("HubImagePlan");
+            if (_hubRecipe?.Id != "moss-image-sft" || Find<DockPanel>("HubEncoderRow") is null || Find<Border>("HubEncoderWarning") is null || Find<DockPanel>("HubLoraRow") is null ||
+                Button() != "Download model and required files True" || Plan() != "")
+                return Fail($"MOSS's card: recipe {_hubRecipe?.Id}, encoder row {Find<DockPanel>("HubEncoderRow") is not null}, warning {Find<Border>("HubEncoderWarning") is not null}, LoRA row {Find<DockPanel>("HubLoraRow") is not null}, button {Button()}, plan \"{Plan()}\"");
+            SmokeClick(Find<Button>("HubDownload")!);
+            if (Find<TextBlock>("HubImageError")?.Visibility != Visibility.Visible || _hubDl?.Repo == Moss || Directory.Exists(mossFolder))
+                return Fail($"Download with no encoder: error {Find<TextBlock>("HubImageError")?.Visibility}, download {_hubDl?.Repo}");
+            // an encoder: the plan is the model, it and the included parts (no LoRA), into the model's own folder
+            var encoderItems = BuildHubImageMenu(this, lora: false).Items.OfType<MenuItem>().ToList();
+            if (string.Join(",", encoderItems.Select(i => i.Tag)) != "hubencoder:none,hubencoder:Q4_K_M,hubencoder:Q8_0")
+                return Fail("encoder menu: " + string.Join(",", encoderItems.Select(i => i.Tag)));
+            encoderItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Task.Delay(200);
+            if (Text("HubEncoderLabel") != "Q4_K_M" || Find<Border>("HubEncoderWarning") is not null || Plan()?.StartsWith("Downloads Model, Text encoder, VAE, Tokenizer, Preview decoder  ·  ", StringComparison.Ordinal) != true ||
+                Button() != "Download model and required files True")
+                return Fail($"encoder chosen: {Text("HubEncoderLabel")}, warning {Find<Border>("HubEncoderWarning") is not null}, plan \"{Plan()}\", button {Button()}");
+            snap("25-hub-image-detail", null);
+            SmokeClick(Find<Button>("HubDownload")!);
+            await _hubDlTask.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(100);
+            string? Wrong(params string[] names) => names.FirstOrDefault(n => Path.Combine(mossFolder, n) is var at && (!File.Exists(at) || !File.ReadAllBytes(at).AsSpan().SequenceEqual(HubFakeHandler.ImageFiles[n])));
+            var parts = new[] { "MOSS-Image-SFT-Q4_K.gguf", "Qwen3.5-9B-Q4_K_M.gguf", "flux2-vae.safetensors", "tokenizer.json", "taef2.safetensors" };
+            const string MossLora = "HaDeS-MOSS-Turbo-8steps-sft-v1.0.safetensors";
+            if (_hubDl is not { State: HubDlState.Done } || Wrong(parts) is not null || File.Exists(Path.Combine(mossFolder, MossLora)))
+                return Fail($"MOSS downloaded: {_hubDl?.State} {_hubDl?.Error}, {Wrong(parts)} missing or different, LoRA {File.Exists(Path.Combine(mossFolder, MossLora))}");
+            // reopened: installed, the encoder here (its chip), nothing left; the LoRA alone downloads, beside the rest
+            await Show(Mini);
+            await Show(Moss);
+            if (Button() != "Download selected files False" || Plan() != "Everything is on this PC" || Find<Border>("HubEncoderWarning") is not null ||
+                Find<WrapPanel>("HubEncodersHere") is not { } here || SmokeFind<TextBlock>(here, t => t.Text == "Q4_K_M on this PC") is null)
+                return Fail($"MOSS reopened: button {Button()}, plan \"{Plan()}\", chip {Find<WrapPanel>("HubEncodersHere") is not null}");
+            var loraItems = BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().ToList();
+            if (string.Join(",", loraItems.Select(i => i.Tag)) != "hublora:none,hublora:HaDeS-MOSS-Turbo-8steps-sft-v1.0")
+                return Fail("LoRA menu: " + string.Join(",", loraItems.Select(i => i.Tag)));
+            loraItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Task.Delay(200);
+            if (Plan()?.StartsWith("Downloads LoRA  ·  ", StringComparison.Ordinal) != true || Button() != "Download selected files True")
+                return Fail($"LoRA chosen: plan \"{Plan()}\", button {Button()}");
+            lock (fake.Seen)
+                fake.Seen.Clear();
+            SmokeClick(Find<Button>("HubDownload")!);
+            await _hubDlTask.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(100);
+            List<string> fetched;
+            lock (fake.Seen)
+                fetched = [.. fake.Seen.Where(s => s.Contains("/resolve/", StringComparison.Ordinal))];
+            if (Wrong(MossLora) is not null || fetched is not [var only] || !only.EndsWith("/" + MossLora, StringComparison.Ordinal) ||
+                Plan() != "Everything is on this PC" || Button() != "Download selected files False" ||
+                !BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().Any(i => i.Header as string == "HaDeS-MOSS-Turbo-8steps-sft-v1.0  (installed)"))
+                return Fail($"LoRA downloaded: {Wrong(MossLora)}, fetched [{string.Join(", ", fetched)}], plan \"{Plan()}\", button {Button()}");
+            // an image repo of a family AO doesn't know: today's single Download and the note
+            await Show(HubFakeHandler.Flux);
+            if (Find<TextBlock>("HubImageUnknown") is null || Find<DockPanel>("HubEncoderRow") is not null || Button() != "Download True")
+                return Fail($"unknown family: note {Find<TextBlock>("HubImageUnknown") is not null}, encoder row {Find<DockPanel>("HubEncoderRow") is not null}, button {Button()}");
+            (fake.Images, _settings.HubDownloadFolder, _settings.HubKinds) = (false, "", (int)HubKind.Text);
             fake.Downloads = false;
 
             // Remote API takes its place (and back); New chat leaves it
@@ -2102,7 +2173,8 @@ public partial class MainWindow
             (_settings.HubKinds, _settings.HubBrands) = (kindsWas, brandsWas);
             (_settings.HubDownloadFolder, _settings.ModelsFolder, _codeFolderPick, _codeChoice) = (hubFolderWas, modelsWas, pickWas, choiceWas);
             _settings.Save();
-            foreach (var dir in new[] { saveDir, modelsDir, onDiskDir, tinyCached })
+            (ImageGen.Recipes[mossAt], _imgLocal, _imgFolderFiles) = (mossWas, imgLocalWas, imgFilesWas);
+            foreach (var dir in new[] { saveDir, modelsDir, onDiskDir, tinyCached, imagesDir })
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             _hubPageCache.Clear();
@@ -2146,7 +2218,20 @@ internal sealed class HubFakeHandler : HttpMessageHandler
     {
         ["Mini-Q4_K_M.gguf"] = SeededBytes(3_000_000, 1), ["Mini-Q2_K.gguf"] = SeededBytes(1_000_000, 2), ["mmproj-F16.gguf"] = SeededBytes(500_000, 3),
     };
-    private static readonly Dictionary<string, byte[]> Cdn = MiniFiles.Values.ToDictionary(Sha256);
+    // Images: the listing adds MOSS (an image family AO knows, with a LoRA); art/flux-gguf (no family) gets a GGUF; the text
+    // encoder's repo lists two quants. ImageFiles: MOSS's model and parts, small (the smoke sizes its recipe copy to them).
+    public const string Moss = "leejet/MOSS-Image-SFT-GGUF", Flux = "art/flux-gguf";
+    public bool Images;
+    public static readonly Dictionary<string, byte[]> ImageFiles = new()
+    {
+        ["MOSS-Image-SFT-Q4_K.gguf"] = SeededBytes(300_000, 4), ["Qwen3.5-9B-Q4_K_M.gguf"] = SeededBytes(200_000, 5), ["flux2-vae.safetensors"] = SeededBytes(100_000, 6),
+        ["tokenizer.json"] = SeededBytes(50_000, 7), ["HaDeS-MOSS-Turbo-8steps-sft-v1.0.safetensors"] = SeededBytes(60_000, 8), ["taef2.safetensors"] = SeededBytes(70_000, 9),
+    };
+    private const string ImageRows = """,{"id":"leejet/MOSS-Image-SFT-GGUF","downloads":60,"likes":3,"pipeline_tag":"text-to-image","tags":["gguf"]}]""";
+    private const string MossBlobs = """{"sha":"mosssha","siblings":[{"rfilename":"MOSS-Image-SFT-Q4_K.gguf","size":300000}]}""";
+    private const string FluxBlobs = """{"sha":"fluxsha","siblings":[{"rfilename":"flux-Q4_0.gguf","size":1000}]}""";
+    private const string EncoderTree = """[{"type":"file","path":"Qwen3.5-9B-Q4_K_M.gguf","size":200000},{"type":"file","path":"Qwen3.5-9B-Q8_0.gguf","size":400000},{"type":"file","path":"README.md","size":10}]""";
+    private static readonly Dictionary<string, byte[]> Cdn = MiniFiles.Values.Concat(ImageFiles.Values).ToDictionary(Sha256);
     private const string DownloadRows = """,{"id":"zyxlab/Mini-GGUF","downloads":50,"likes":2,"lastModified":"2026-07-01T00:00:00.000Z","gguf":{"total":3000000},"pipeline_tag":"text-generation","tags":["gguf"]},{"id":"zyxlab/Locked-GGUF","downloads":40,"likes":1,"lastModified":"2026-07-01T00:00:00.000Z","gguf":{"total":1000},"gated":"manual","pipeline_tag":"text-generation","tags":["gguf"]}]""";
     private static readonly string MiniBlobs = """{"sha":"minisha","siblings":[""" + string.Join(",", MiniFiles.Select(f => $$"""{"rfilename":"{{f.Key}}","size":{{f.Value.Length}}}"""))
         + """,{"rfilename":"Mini-Q3_K_S.gguf","size":800000}]}""";
@@ -2190,7 +2275,8 @@ internal sealed class HubFakeHandler : HttpMessageHandler
         {
             if (path.StartsWith("/" + Locked + "/", StringComparison.Ordinal))
                 return new HttpResponseMessage(HttpStatusCode.Unauthorized);
-            if (!MiniFiles.TryGetValue(Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..]), out var file))
+            var name = Uri.UnescapeDataString(path[(path.LastIndexOf('/') + 1)..]);
+            if (!MiniFiles.TryGetValue(name, out var file) && !ImageFiles.TryGetValue(name, out file))
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             var moved = new HttpResponseMessage(HttpStatusCode.Found);
             moved.Headers.Location = new Uri("https://cdn.test/" + Sha256(file));
@@ -2209,6 +2295,9 @@ internal sealed class HubFakeHandler : HttpMessageHandler
                 "/api/models/" + Mini => MiniBlobs,
                 "/api/models/" + Locked => LockedBlobs,
                 "/" + Qwen + "/resolve/main/README.md" => QwenReadme,
+                "/api/models/" + Moss when Images => MossBlobs,
+                "/api/models/" + Flux when Images => FluxBlobs,
+                "/api/models/unsloth/Qwen3.5-9B-GGUF/tree/main" when Images => EncoderTree,
                 _ => null,
             };
             return new HttpResponseMessage(body is null ? HttpStatusCode.NotFound : HttpStatusCode.OK) { Content = new StringContent(body ?? "") };
@@ -2217,6 +2306,8 @@ internal sealed class HubFakeHandler : HttpMessageHandler
         var listing = Downloads ? Models[..^1] + DownloadRows : Models;
         if (BrandRows)
             listing = listing[..^1] + BrandRowsJson;
+        if (Images)
+            listing = listing[..^1] + ImageRows;
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(second ? SecondPage : listing) };
         if (Paged && !second)
             response.Headers.TryAddWithoutValidation("Link", $"<{NextUrl}>; rel=\"next\"");
