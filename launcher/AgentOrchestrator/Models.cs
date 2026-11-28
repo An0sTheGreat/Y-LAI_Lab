@@ -361,6 +361,7 @@ internal sealed class AppSettings
     public bool ImageKeepBoth { get; set; }
     public int ChatImageSteps { get; set; } // the chip's Steps box: the chat's sampling steps, 0 = the model's own (ImageGen.ChatRun)
     public Dictionary<string, ImageFile> ImageQuants { get; set; } = []; // recipe id -> the quant picked for its main model (ImageGen.SetQuant)
+    public Dictionary<string, Dictionary<string, string>> ImageParts { get; set; } = []; // recipe id -> part flag (--llm, --lora-model-dir) -> the file picked for it (ImageGen.Paths' picks)
     public List<string> ImageLoraOff { get; set; } = []; // recipe ids whose Turbo LoRA switch is off (ImageRecipe.Turbo); on by default
     public Dictionary<string, double> ImageLoraStrength { get; set; } = []; // recipe id -> its turbo LoRA's strength on the Images page (ImageSettings.LoraStrength); absent = 1
     public bool ImageHideMissing { get; set; } // the chat's Image Gen chip: models not downloaded are left out (the current pick stays); the Images page always leaves them out

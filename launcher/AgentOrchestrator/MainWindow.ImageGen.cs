@@ -22,6 +22,7 @@ public partial class MainWindow
     private CancellationTokenSource? _imgCts; // the download or generation in progress; Cancel and OnClosing cancel it
     private ComboBox _imgRecipe = null!, _imgBatch = null!, _imgSampler = null!, _imgScheduler = null!;
     private ComboBox _imgQuant = null!; // the recipe's quants (beside the model list)
+    private ComboBox _imgEncoder = null!, _imgLoraPick = null!; // the text encoders and LoRAs on this PC that can serve the model (shown with more than one)
     private readonly Dictionary<string, List<ImageFile>> _imgQuantLists = []; // recipe id -> its repo's quants (fetched once per run)
     private readonly HashSet<string> _imgQuantFetching = [];
     private TextBox _imgPrompt = null!, _imgNegative = null!, _imgSeed = null!;
@@ -79,7 +80,7 @@ public partial class MainWindow
 
     private void ScanImageFolder()
     {
-        try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanFolder(ImageModelsFolder); }
+        try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanFolder(ImageModelsFolder, _settings.HubDownloadFolder); } // the hub's own model folders too
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (_imgLocal, _imgFolderFiles) = ([], []); }
     }
 
@@ -258,6 +259,26 @@ public partial class MainWindow
             ImageGen.SetQuant(id, pick);
             RefreshImageRecipes(); // the list's Download sizes
         };
+        DockPanel.SetDock(_imgQuant, Dock.Right);
+        // which text encoder or LoRA on this PC the model runs with, when there is more than one; remembered per recipe (AppSettings.ImageParts)
+        ComboBox PartPicker(string tag, string flag, string tip)
+        {
+            var box = new ComboBox { Tag = tag, Width = 150, Margin = new Thickness(8, 0, 0, 0), ToolTip = tip, Visibility = Visibility.Collapsed };
+            box.SelectionChanged += (_, _) =>
+            {
+                if (_imgApplying || box.SelectedItem is not ComboBoxItem { Tag: string path })
+                    return;
+                var id = ImageChoice(_imgRecipe.SelectedIndex).Recipe.Id;
+                if (!_settings.ImageParts.TryGetValue(id, out var picks))
+                    _settings.ImageParts[id] = picks = [];
+                picks[flag] = path;
+                _settings.Save();
+            };
+            DockPanel.SetDock(box, Dock.Right);
+            return box;
+        }
+        _imgEncoder = PartPicker("ImagesEncoder", "--llm", "The text encoder the model runs with: these files on this PC can serve it");
+        _imgLoraPick = PartPicker("ImagesLora", ImageGen.LoraFlag, "The LoRA the model runs with: these files on this PC can serve it");
         // a recipe with a turbo LoRA: with it (its few steps) or without (the model's own steps, guidance and negative), remembered per recipe
         _imgTurbo = new CheckBox { Content = "Turbo LoRA", Tag = "ImagesTurbo", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Runs the model with its turbo LoRA: a few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower)" };
@@ -272,10 +293,11 @@ public partial class MainWindow
             var (steps, cfg, newSampler) = ImageGen.TurboFlip(recipe, on, (int)_imgSteps.Value, _imgCfg.Value, sampler);
             (_imgSteps.Value, _imgCfg.Value, _imgSampler.SelectedIndex) = (steps, cfg, Array.IndexOf(ImageGen.Samplers, newSampler) + 1);
             ShowImageSource(); // the negative row
+            RefreshImageParts(); // the LoRA list goes with the LoRA
         };
         // beside the list (the page's height stays), or under it when the window is too narrow for the list's MinWidth beside them (9:16)
         _imgRecipe.MinWidth = 150;
-        var extras = new StackPanel { Orientation = Orientation.Horizontal, Children = { _imgQuant, _imgTurbo } };
+        var extras = new StackPanel { Orientation = Orientation.Horizontal, Children = { _imgQuant, _imgEncoder, _imgLoraPick, _imgTurbo } };
         var modelRow = new DockPanel { Children = { extras, _imgRecipe } };
         void PlaceExtras()
         {
@@ -1210,6 +1232,7 @@ public partial class MainWindow
     // The quant list beside the model list: the picked recipe's quants (fetched from its repo once), hidden for a folder model.
     private void RefreshImageQuant()
     {
+        RefreshImageParts();
         var at = _imgRecipe.SelectedIndex;
         _imgQuant.Visibility = at >= 0 && at < ImageGen.Recipes.Length ? Visibility.Visible : Visibility.Collapsed;
         if (_imgQuant.Visibility != Visibility.Visible)
@@ -1228,6 +1251,26 @@ public partial class MainWindow
             ToolTip = $"{f.Repo}/{f.Path}",
         }).ToList();
         _imgQuant.SelectedIndex = list.FindIndex(f => f.Path == recipe.Files[0].Path);
+        _imgApplying = applying;
+    }
+
+    // The Text encoder and LoRA lists beside the quant: the files on this PC that can be that part of the picked model
+    // (ImageGen.Choices), shown only with more than one; the one it runs with (the pick while it is still there) selected.
+    private void RefreshImageParts()
+    {
+        var (recipe, local) = ImageChoice(_imgRecipe.SelectedIndex);
+        var run = recipe.Turbo(TurboOn(recipe));
+        var paths = ImageGen.Paths(run, local, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id));
+        var applying = _imgApplying;
+        _imgApplying = true;
+        foreach (var (box, flag) in new[] { (_imgEncoder, "--llm"), (_imgLoraPick, ImageGen.LoraFlag) })
+        {
+            var at = Array.FindIndex(run.Files, f => f.Flag == flag);
+            var choices = at > 0 ? ImageGen.Choices(run.Files[at], local, _imgFolderFiles) : [];
+            box.Visibility = choices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            box.ItemsSource = choices.Select(p => new ComboBoxItem { Content = Path.GetFileName(p), Tag = p, ToolTip = p }).ToList();
+            box.SelectedIndex = choices.FindIndex(p => string.Equals(p, paths[at], StringComparison.OrdinalIgnoreCase));
+        }
         _imgApplying = applying;
     }
 
@@ -1778,7 +1821,7 @@ public partial class MainWindow
         await DownloadImageModelsAsync(recipe, run.LocalModel, ct);
         Directory.CreateDirectory(folder);
         var (_, files) = ImageGen.OutputNames(folder, DateTime.Now, run.Seed, run.Batch);
-        var (context, request) = ImageGen.ServerArgs(recipe, run, ImageGen.Paths(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot));
+        var (context, request) = ImageGen.ServerArgs(recipe, run, ImageGen.Paths(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id)));
         if (run.InitImage.Length > 0)
             request["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(run.InitImage, ct));
         var mark = SdMark(); // only this generation's log lines are read for its error
