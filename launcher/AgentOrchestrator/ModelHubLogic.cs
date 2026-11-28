@@ -450,6 +450,19 @@ internal static class HubLogic
         return Fit.Unknown;
     }
 
+    // One file's size label colour (the detail panel's parts, the Installed rows): its share of the GPU's memory, under 60%
+    // normal (accent), to 90% warning, above that danger; unknown VRAM neutral. Tip: "8.7 GB · 54% of your 16 GB GPU".
+    public enum SizeTone { Neutral, Normal, Warning, Danger }
+
+    public static (SizeTone Tone, string Tip) SizeToneOf(long bytes, double? vramGiB)
+    {
+        if (vramGiB is not { } vram || vram <= 0)
+            return (SizeTone.Neutral, FormatSize(bytes));
+        var share = bytes / GiB / vram;
+        var tone = share < 0.6 ? SizeTone.Normal : share <= 0.9 ? SizeTone.Warning : SizeTone.Danger;
+        return (tone, $"{FormatSize(bytes)} · {share * 100:0}% of your {vram:0} GB GPU");
+    }
+
     public static string FitTip(Fit f) => f switch
     {
         Fit.Fits => "Fits in GPU memory",
@@ -822,6 +835,9 @@ internal static class HubLogic
         Check(FitOf(Req(24.01), 24, null) == Fit.Oom, "GPU, RAM unknown");
         Check(FitOf(Req(15.99), null, 32) == Fit.Partial && FitOf(Req(16.01), 0, 32) == Fit.Oom, "no GPU: half the RAM");
         Check(FitOf(1, null, null) == Fit.Unknown && FitTip(Fit.Oom).Length > 0 && FitTip(Fit.Unknown) != FitTip(Fit.Fits), "unknown hardware and tips");
+        Check(SizeToneOf((long)(5.0 * GiB), 16).Tone == SizeTone.Normal && SizeToneOf((long)(10 * GiB), 16).Tone == SizeTone.Warning &&
+            SizeToneOf((long)(15 * GiB), 16).Tone == SizeTone.Danger && SizeToneOf((long)(15 * GiB), null).Tone == SizeTone.Neutral &&
+            SizeToneOf((long)(8 * GiB), 16).Tip == "8.6 GB · 50% of your 16 GB GPU", "a file's size colour by its share of VRAM");
         HubVariant V(string label, double required) => new(label, label, Req(required), Req(required), [], []);
         var order = OrderByFit([V("oomBig", 90), V("fitsSmall", 5), V("partial", 30), V("oomSmall", 60), V("fitsBig", 20), V("marginal", 23.5), V("got", 100)], 24, 64, v => v.Label == "got");
         Check(string.Join(",", order.Select(v => v.Label)) == "got,fitsBig,fitsSmall,marginal,partial,oomSmall,oomBig", "OrderByFit: " + string.Join(",", order.Select(v => v.Label)));

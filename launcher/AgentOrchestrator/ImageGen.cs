@@ -117,7 +117,7 @@ internal static class ImageGen
             new("--vae", "Comfy-Org/Qwen-Image-2.1", "vae/qwen_image_2.1_vae_bf16.safetensors", 675509688),
             new("--llm", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf", 5027784800, Local: @"^qwen3-?vl-8b.*\.gguf$"),
             new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264),
-        ], Steps: 20, Cfg: 6.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image(?!.*(omni|step90000))"),
+        ], Steps: 20, Cfg: 6.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image(?!.*(omni|step90000|turbo))"),
         new("moss-image-sft", "MOSS-Image SFT", "Turbo LoRA · 8 steps",
         [
             new("--diffusion-model", "leejet/MOSS-Image-SFT-GGUF", "MOSS-Image-SFT-Q4_K.gguf", 3327400800),
@@ -141,6 +141,9 @@ internal static class ImageGen
     public const string TaesdFlag = "--taesd";
 
     public static ImageRecipe Recipe(string id) => Recipes.FirstOrDefault(r => r.Id == id) ?? Recipes[0];
+
+    // The recipe whose Family a model file or repo name matches; null for a family AO doesn't know.
+    public static ImageRecipe? FamilyOf(string name) => Recipes.FirstOrDefault(r => Regex.IsMatch(name, r.Family, RegexOptions.IgnoreCase));
 
     // The recipes as shipped; Recipes holds each with the user's quant (AppSettings.ImageQuants) as its main file.
     public static readonly ImageRecipe[] Defaults = [.. Recipes];
@@ -186,7 +189,7 @@ internal static class ImageGen
         {
             var file = c.SharedModel.StartsWith("local:", StringComparison.Ordinal) ? c.SharedModel[6..] : null;
             var recipe = file is null ? Recipes.FirstOrDefault(r => r.Id == c.SharedModel)
-                : Recipes.FirstOrDefault(r => Regex.IsMatch(file, r.Family, RegexOptions.IgnoreCase));
+                : FamilyOf(file);
             return recipe is null ? null : (recipe, file is null ? recipe.Name : $"{file} · {recipe.Name}");
         }
         if (c.RemoteModel.Length > 0)
@@ -328,7 +331,7 @@ internal static class ImageGen
         foreach (var file in files)
         {
             var name = System.IO.Path.GetFileName(file);
-            if (Regex.IsMatch(name, Part, RegexOptions.IgnoreCase) || Recipes.FirstOrDefault(r => Regex.IsMatch(name, r.Family, RegexOptions.IgnoreCase)) is not { } recipe)
+            if (Regex.IsMatch(name, Part, RegexOptions.IgnoreCase) || FamilyOf(name) is not { } recipe)
                 continue;
             if (seen.Add((name.ToLowerInvariant(), new FileInfo(file).Length)))
                 models.Add(new(recipe, file));
@@ -540,6 +543,9 @@ internal static class ImageGen
         var z = Recipe("z-image-turbo");
         var sdxl = Recipe("sdxl");
         // The chat's Image Gen: the model resolved, the run as the page would make it, the request field and the reply line.
+        Check(FamilyOf("leejet/Qwen-Image-2.1-GGUF")?.Id == "qwen-image-2.1" && FamilyOf("someone/Qwen-Image-2.1-Turbo-GGUF")?.Id != "qwen-image-2.1" &&
+            FamilyOf("z_image_turbo-Q8_0.gguf")?.Id == "z-image-turbo" && FamilyOf("unsloth/Gemma-4-E4B-GGUF") is null,
+            "families: a Qwen-Image 2.1 Turbo is not run as the plain recipe (20 steps, CFG 6); an unknown repo has none");
         Check(ChatModel(new()) is ({ Id: "z-image-turbo" }, "Z-Image Turbo") && ChatModel(new() { RecipeId = "nope" }) is null && ChatRequest(new() { RecipeId = "nope" }, false) is null,
             "Image Gen: a recipe resolves, an unknown one does not");
         var unchosen = new AppSettings().ChatImage;
