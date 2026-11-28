@@ -1199,7 +1199,49 @@ public partial class MainWindow
         }
         else
             _hubWeights.Child = new DockPanel { Children = { _hubDlSlot, selector } };
+        if (HubInstalledFile() is { } file)
+        {
+            var card = _hubWeights.Child;
+            _hubWeights.Child = null;
+            _hubWeights.Child = new StackPanel { Children = { card, HubInstalledLine(file, v.SizeBytes) } };
+        }
         UpdateHubDownloadButton();
+    }
+
+    // The chosen weights' main file when they are on this PC (an image model in its own folder), else null.
+    private string? HubInstalledFile()
+    {
+        if (_hubSelected is not { } m || _hubVariant is not { } v)
+            return null;
+        if (_hubRecipe is { } r)
+            return HubImageInstalled() ? ImageGen.ModelFolderPath(ImageHubRoot(), m.Id, HubImageModel(r, v)) : null;
+        if (!HubIsDownloaded(m.Id, v))
+            return null;
+        var (root, layout) = HubTarget();
+        var name = v.Files[0].Name.Replace('/', Path.DirectorySeparatorChar);
+        if (layout == HubLayout.Flat)
+            return Path.Combine(root, m.Id.Split('/')[^1], name);
+        var snapshots = Path.Combine(HubDownloader.RepoFolder(root, m.Id), "snapshots");
+        return Directory.EnumerateDirectories(snapshots).Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
+    }
+
+    // "Installed in <folder> · size" with Show (the folder in Explorer) and Delete… (the delete dialog).
+    private DockPanel HubInstalledLine(string file, long bytes)
+    {
+        var folder = Path.GetDirectoryName(file)!;
+        var text = RemoteMuted($"Installed in {HubShortPath(folder)}  ·  {HubLogic.FormatSize(bytes)}");
+        (text.Tag, text.ToolTip, text.VerticalAlignment, text.TextTrimming) = ("HubInstalledIn", folder, VerticalAlignment.Center, TextTrimming.CharacterEllipsis);
+        Button Ghost(string tag, string content, Action click)
+        {
+            var b = new Button { Tag = tag, Content = content, Style = (Style)FindResource("GhostButton"), FontSize = 12, Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            b.Click += (_, _) => click();
+            DockPanel.SetDock(b, Dock.Right);
+            return b;
+        }
+        var delete = Ghost("HubDeleteModel", "Delete…", () => HubDeleteFromBrowse(file));
+        delete.Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value);
+        var show = Ghost("HubInstalledShow", "Show", () => _openExternal(folder));
+        return new DockPanel { Tag = "HubInstalledLine", Margin = new Thickness(12, 10, 6, 0), Children = { delete, show, text } };
     }
 
     // The selected image model's family (ImageGen.FamilyOf), its text encoder's quants and the chosen encoder and LoRA; a null
@@ -1607,6 +1649,7 @@ public partial class MainWindow
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: model hub: {what}"); return false; }
         var fake = new HubFakeHandler();
         var (factory, vramWas, ramWas, open, sortWas, fitWas, cacheWas) = (HubHttpHandlerFactory, HubVramGiBOverride, HubRamGiBOverride, _openExternal, _settings.HubSort, _settings.HubFitsGpu, Environment.GetEnvironmentVariable("HF_HUB_CACHE"));
+        var recycleWas = _hubRecycle;
         var (remoteHttp, helpShown) = (_remoteHttp, _settings.RemoteHelpShown);
         var (kindsWas, brandsWas) = (_settings.HubKinds, _settings.HubBrands);
         var (hubFolderWas, modelsWas, pickWas, choiceWas) = (_settings.HubDownloadFolder, _settings.ModelsFolder, _codeFolderPick, _codeChoice);
@@ -2148,6 +2191,9 @@ public partial class MainWindow
                 Plan() != "Everything is on this PC" || Button() != "Download selected files False" ||
                 !BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().Any(i => i.Header as string == "HaDeS-MOSS-Turbo-8steps-sft-v1.0  (installed)"))
                 return Fail($"LoRA downloaded: {Wrong(MossLora)}, fetched [{string.Join(", ", fetched)}], plan \"{Plan()}\", button {Button()}");
+            // installed: where, with Show and Delete…
+            if (Text("HubInstalledIn")?.StartsWith($"Installed in {HubShortPath(mossFolder)}  ·  ", StringComparison.Ordinal) != true || Find<Button>("HubDeleteModel") is null || Find<Button>("HubInstalledShow") is null)
+                return Fail($"MOSS installed line: \"{Text("HubInstalledIn")}\", Delete… {Find<Button>("HubDeleteModel") is not null}");
             // Installed: MOSS (opened: its model and 5 parts, sizes), Mini (a chat GGUF in the cache), the filters, the folder
             // total; a second MOSS model elsewhere uses the same encoder and LoRA: they're "shared", the VAE beside MOSS is not
             var otherMoss = Path.Combine(imagesDir, "Other", "MOSS-Image-SFT-Q8_0.gguf");
@@ -2190,12 +2236,72 @@ public partial class MainWindow
             SmokeClick(Find<Button>("HubInstalledKind:All")!);
             if (filtered != "Mini-Q4_K_M.gguf" || images.Contains("Mini") || !images.Contains("MOSS-Image-SFT-Q8_0") || chats.Contains("MOSS") || !chats.Contains("Mini-Q4_K_M"))
                 return Fail($"Installed filters: \"mini\" [{filtered}], Image [{images}], Chat [{chats}]");
+
+            // deleting (through the seam): the LoRA's trash ticks it alone and only it goes, MOSS stays
+            var recycled = new List<string>();
+            DialogShell? deleteDialog = null;
+            (_hubRecycle, _hubDeleteTest) = (p => { recycled.Add(p); File.Delete(p); }, d => { deleteDialog = d; d.Show(); });
+            List<CheckBox> Boxes() => deleteDialog is null ? [] : [.. SmokeVisuals(deleteDialog).OfType<CheckBox>()];
+            string Ticked() => string.Join(", ", Boxes().Where(b => b.IsChecked == true).Select(b => ((string)b.Tag)["HubDeleteFile:".Length..]));
+            async Task Rescanned(Func<bool> done)
+            {
+                for (var i = 0; i < 100 && !done(); i++)
+                    await Task.Delay(50);
+            }
+            var (loraFile, encoderFile) = (Path.Combine(mossFolder, MossLora), Path.Combine(mossFolder, "Qwen3.5-9B-Q4_K_M.gguf"));
+            SmokeClick(SmokeFind<Button>(Installed(mossFile)!, b => b.Tag as string == "HubInstalledTrash:" + MossLora)!);
+            await Task.Delay(200);
+            if (deleteDialog?.Title != "Delete from MOSS-Image-SFT-Q4_K?" || Ticked() != MossLora || Boxes().Count != 6 ||
+                SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")?.Content as string != "Delete 1 file  ·  " + HubLogic.FormatSize(HubFakeHandler.ImageFiles[MossLora].Length))
+                return Fail($"LoRA's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}] of {Boxes().Count}");
+            SmokeClick(SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")!);
+            await Rescanned(() => Installed(mossFile) is { } r && SmokeFind<DockPanel>(r, d => d.Tag as string == "HubInstalledPart:" + MossLora) is null);
+            if (recycled is not [var gone] || gone != loraFile || File.Exists(loraFile) || !File.Exists(mossFile) || Installed(mossFile) is null || deleteDialog.IsVisible)
+                return Fail($"LoRA deleted: recycled [{string.Join(", ", recycled)}], model {File.Exists(mossFile)}, row {Installed(mossFile) is not null}");
+            // the whole model: the encoder the other MOSS uses starts unticked and stays; the rest go
+            (recycled, deleteDialog) = ([], null);
+            SmokeClick(SmokeFind<Button>(Installed(mossFile)!, b => b.Tag as string == "HubInstalledTrash")!);
+            await Task.Delay(300);
+            var wasTicked = Boxes().Where(b => b.IsChecked == true).Select(b => (string)b.ToolTip).ToList();
+            if (deleteDialog?.Title != "Delete MOSS-Image-SFT-Q4_K?" || Boxes().FirstOrDefault(b => (string)b.ToolTip == encoderFile) is not { IsChecked: false } ||
+                SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text != "Text encoder  ·  Also used by MOSS-Image-SFT-Q8_0" || !wasTicked.Contains(mossFile))
+                return Fail($"MOSS's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}], encoder note \"{(deleteDialog is null ? null : SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text)}\"");
+            snap("27-hub-delete", deleteDialog.Content as FrameworkElement);
+            SmokeClick(SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")!);
+            await Rescanned(() => Installed(mossFile) is null);
+            if (!recycled.Order().SequenceEqual(wasTicked.Order()) || File.Exists(mossFile) || !File.Exists(encoderFile) || Installed(mossFile) is not null)
+                return Fail($"MOSS deleted: recycled [{string.Join(", ", recycled)}], model {File.Exists(mossFile)}, encoder {File.Exists(encoderFile)}");
+            // the other MOSS: the encoder left alone in MOSS's folder now lists as a chat GGUF, so it starts unticked; ticked
+            // by hand, both emptied folders go and the Save to folder stays
+            (recycled, deleteDialog) = ([], null);
+            SmokeClick(SmokeFind<Button>(Installed(otherMoss)!, b => b.Tag as string == "HubInstalledTrash")!);
+            await Task.Delay(300);
+            if (Boxes().FirstOrDefault(b => (string)b.ToolTip == otherMoss) is not { IsChecked: true } || Boxes().FirstOrDefault(b => (string)b.ToolTip == encoderFile) is not { IsChecked: false } encoderBox)
+                return Fail($"other MOSS's delete: ticked [{Ticked()}] of {Boxes().Count}");
+            encoderBox.IsChecked = true;
+            SmokeClick(encoderBox);
+            SmokeClick(SmokeFind<Button>(deleteDialog!, b => b.Tag as string == "HubDeleteConfirm")!);
+            await Rescanned(() => Installed(otherMoss) is null);
+            if (File.Exists(encoderFile) || Directory.Exists(Path.GetDirectoryName(otherMoss)) || Directory.Exists(mossFolder) || !Directory.Exists(imagesDir))
+                return Fail($"emptied folders: Other {Directory.Exists(Path.GetDirectoryName(otherMoss))}, MOSS's {Directory.Exists(mossFolder)}, Save to {Directory.Exists(imagesDir)}");
+            // a file outside the model folders is refused, and stays
+            var outsideFile = Path.Combine(Path.GetTempPath(), $"ao-hub-outside-{Environment.ProcessId}.gguf");
+            File.WriteAllBytes(outsideFile, new byte[4]);
+            (recycled, deleteDialog) = ([], null);
+            HubDelete(new("Outside", false, outsideFile, 4, [new("Part", outsideFile, 4, false, false)]), null);
+            SmokeClick(SmokeFind<Button>(deleteDialog!, b => b.Tag as string == "HubDeleteConfirm")!);
+            var refused = SmokeFind<TextBlock>(deleteDialog!, t => t.Tag as string == "HubDeleteError");
+            var outsideKept = File.Exists(outsideFile);
+            deleteDialog!.Close();
+            File.Delete(outsideFile);
+            if (recycled.Count != 0 || !outsideKept || refused is not { Visibility: Visibility.Visible } || !refused.Text.StartsWith("AO only deletes files inside the model folders", StringComparison.Ordinal))
+                return Fail($"outside the model folders: recycled [{string.Join(", ", recycled)}], kept {outsideKept}, \"{refused?.Text}\"");
             SmokeClick(Find<Button>("HubModeBrowse")!);
             await Task.Delay(100);
 
             // an image repo of a family AO doesn't know: today's single Download and the note
             await Show(HubFakeHandler.Flux);
-            if (Find<TextBlock>("HubImageUnknown") is null || Find<DockPanel>("HubEncoderRow") is not null || Button() != "Download True")
+            if (Find<TextBlock>("HubImageUnknown") is null || Find<DockPanel>("HubEncoderRow") is not null || Button() != "Download True" || Find<Button>("HubDeleteModel") is not null)
                 return Fail($"unknown family: note {Find<TextBlock>("HubImageUnknown") is not null}, encoder row {Find<DockPanel>("HubEncoderRow") is not null}, button {Button()}");
             (fake.Images, _settings.HubDownloadFolder, _settings.HubKinds) = (false, "", (int)HubKind.Text);
             fake.Downloads = false;
@@ -2221,6 +2327,7 @@ public partial class MainWindow
         {
             CloseModelHub();
             _hubDlCts?.Cancel();
+            (_hubRecycle, _hubDeleteTest) = (recycleWas, null);
             (HubHttpHandlerFactory, HubVramGiBOverride, HubRamGiBOverride, _openExternal, _hubHttp, _hubDlHttp) = (factory, vramWas, ramWas, open, null, null);
             _hubTextCache.Clear();
             (_settings.HubSort, _settings.HubFitsGpu, _remoteHttp, _settings.RemoteHelpShown) = (sortWas, fitWas, remoteHttp, helpShown);

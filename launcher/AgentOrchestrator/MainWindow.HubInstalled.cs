@@ -125,10 +125,13 @@ public partial class MainWindow
             HubRescanInstalled();
     }
 
+    // The folders the Installed view lists (and, with the cache, the only ones a delete may touch).
+    private string[] HubModelFolders() => [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, ImageModelsFolder, ImageGen.ModelsRoot];
+
     // Scans off the UI thread; the switch's count and the list follow.
     private void HubRescanInstalled()
     {
-        string[] folders = [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, ImageModelsFolder, ImageGen.ModelsRoot];
+        var folders = HubModelFolders();
         var (cache, images, picks, off) = (LauncherLogic.HubCache(), _settings.ImageGen, new Dictionary<string, Dictionary<string, string>>(_settings.ImageParts), _settings.ImageLoraOff.ToHashSet());
         _hubInstalled = Task.Run(() =>
         {
@@ -168,8 +171,10 @@ public partial class MainWindow
         var filters = new DockPanel { Children = { _hubInstalledKinds, new Grid { Children = { _hubInstalledFilter, hint } } } };
         DockPanel.SetDock(filters, Dock.Top);
         _hubInstalledRows = new StackPanel { Tag = "HubInstalledRows" };
-        _hubInstalledTotals = new StackPanel { Tag = "HubInstalledTotals", Margin = new Thickness(0, 10, 0, 0) };
-        var scroll = new ScrollViewer { Content = new StackPanel { Children = { _hubInstalledRows, _hubInstalledTotals } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        _hubInstalledTotals = new StackPanel { Tag = "HubInstalledTotals" };
+        var totals = new Border { Child = _hubInstalledTotals, BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(0, 8, 0, 0) };
+        totals.SetResourceReference(Border.BorderBrushProperty, "ControlBorder");
+        var scroll = new ScrollViewer { Content = new StackPanel { Children = { _hubInstalledRows, totals } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var card = HubCard(scroll, new Thickness(14));
         card.Margin = new Thickness(0, 16, 0, 0);
         return new DockPanel { Tag = "HubInstalledHost", Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed, Children = { filters, card } };
@@ -206,7 +211,8 @@ public partial class MainWindow
                     t.FontWeight = FontWeights.SemiBold;
                     t.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
                 }
-            return new DockPanel { Tag = tag, Margin = new Thickness(12, 2, 12, 2), Children = { size, name } };
+            (size.Margin, size.VerticalAlignment, name.VerticalAlignment) = (new Thickness(16, 0, 0, 0), VerticalAlignment.Center, VerticalAlignment.Center);
+            return new DockPanel { Tag = tag, MinHeight = 24, Margin = new Thickness(12, 1, 12, 1), Children = { size, name } };
         }
         if (scan.Models.Count > 0)
         {
@@ -232,9 +238,10 @@ public partial class MainWindow
         var body = new StackPanel();
         var row = new Border { Tag = "HubInstalled:" + m.Path, Child = body, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6) };
         row.SetResourceReference(Border.BorderBrushProperty, "ControlBorder");
+        var trash = HubTrash("HubInstalledTrash", "Delete this model…", () => HubDelete(m, null));
         if (!m.Image)
         {
-            body.Children.Add(new DockPanel { Children = { size, line } });
+            body.Children.Add(new DockPanel { Children = { trash, size, line } });
             return row;
         }
         var open = _hubExpanded.Contains(m.Path);
@@ -243,7 +250,7 @@ public partial class MainWindow
         line.Children.Insert(0, chevron);
         var parts = new StackPanel { Tag = "HubInstalledParts", Margin = new Thickness(18, 6, 0, 0), Visibility = open ? Visibility.Visible : Visibility.Collapsed };
         foreach (var p in m.Parts)
-            parts.Children.Add(HubInstalledPartRow(p));
+            parts.Children.Add(HubInstalledPartRow(m, p));
         var head = new Button
         {
             Tag = "HubInstalledExpand", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch, ToolTip = "Show its parts",
@@ -255,14 +262,16 @@ public partial class MainWindow
             parts.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             chevron.Text = open ? "" : "";
         };
-        body.Children.Add(head);
+        body.Children.Add(new DockPanel { Children = { trash, head } }); // beside the head, not in it: its click would open the row
         body.Children.Add(parts);
         return row;
     }
 
-    // A part: its role, file name, "in use" and "shared" and its size.
-    private DockPanel HubInstalledPartRow(HubInstalledPart p)
+    // A part: its role, file name, "in use" and "shared", its size and, on an encoder or LoRA, a trash button (that part alone).
+    private DockPanel HubInstalledPartRow(HubInstalledModel m, HubInstalledPart p)
     {
+        UIElement trash = p.Role is "Text encoder" or "LoRA" ? HubTrash("HubInstalledTrash:" + Path.GetFileName(p.Path), "Delete this file…", () => HubDelete(m, p)) : new Border { Width = 34 };
+        DockPanel.SetDock(trash, Dock.Right);
         var size = HubSizeLabel(p.Bytes);
         (size.Tag, size.VerticalAlignment, size.Margin) = ("HubInstalledPartSize", VerticalAlignment.Center, new Thickness(10, 0, 0, 0));
         DockPanel.SetDock(size, Dock.Right);
@@ -279,6 +288,135 @@ public partial class MainWindow
         DockPanel.SetDock(role, Dock.Left);
         var file = new TextBlock { Text = Path.GetFileName(p.Path), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = p.Path };
         file.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
-        return new DockPanel { Tag = "HubInstalledPart:" + Path.GetFileName(p.Path), Margin = new Thickness(0, 3, 0, 3), Children = { size, marks, role, file } };
+        return new DockPanel { Tag = "HubInstalledPart:" + Path.GetFileName(p.Path), Margin = new Thickness(0, 3, 0, 3), Children = { trash, size, marks, role, file } };
+    }
+
+    private Button HubTrash(string tag, string tip, Action click)
+    {
+        var b = new Button { Tag = tag, Content = "", FontFamily = HubIconFont, FontSize = 12, Style = (Style)FindResource("GhostButton"), Width = 28, Height = 26, Padding = new Thickness(0),
+            Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = tip };
+        b.Click += (_, _) => click();
+        DockPanel.SetDock(b, Dock.Right);
+        return b;
+    }
+
+    // ---- deleting (the trash buttons here, Browse's Delete…)
+
+    internal Action<DialogShell>? _hubDeleteTest; // --ui-smoke: gets the popup instead of showing it
+    // --ui-smoke: its own stand-in, so the real Recycle Bin is never touched
+    internal Action<string> _hubRecycle = path => Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+
+    // The first file not inside one of the folders (full paths, any case), or null.
+    internal static string? HubOutside(IEnumerable<string> files, IEnumerable<string> folders)
+    {
+        static string Full(string p) => Path.GetFullPath(p).TrimEnd('\\') + "\\";
+        var roots = folders.Where(f => f.Length > 0).Select(Full).ToList();
+        return files.FirstOrDefault(f => !roots.Any(r => Full(f).StartsWith(r, StringComparison.OrdinalIgnoreCase) && Full(f).Length > r.Length));
+    }
+
+    // Each emptied folder under a root (the root itself stays), and its parents while they are empty too.
+    private static void HubRemoveEmptyFolders(IEnumerable<string> files, IEnumerable<string> folders)
+    {
+        var roots = folders.Where(f => f.Length > 0).Select(f => Path.GetFullPath(f).TrimEnd('\\')).ToList();
+        foreach (var dir in files.Select(f => Path.GetDirectoryName(Path.GetFullPath(f))).Distinct(StringComparer.OrdinalIgnoreCase))
+            for (var d = dir; d is not null && !roots.Contains(d, StringComparer.OrdinalIgnoreCase) && roots.Any(r => d.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase)) &&
+                Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any(); d = Path.GetDirectoryName(d))
+                try { Directory.Delete(d); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { break; }
+    }
+
+    // "Delete <model>?" (or "Delete from <model>?" for one part): a box per file with its size; the ticked ones go to the Recycle
+    // Bin. A file another installed model uses starts unticked ("Also used by"); for a part only it is ticked. A loaded model's
+    // server (sd-server for an image model, llama-server for a chat one) is stopped first. Nothing outside the model folders.
+    private void HubDelete(HubInstalledModel m, HubInstalledPart? only)
+    {
+        static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        var others = _hubInstalled.IsCompletedSuccessfully ? _hubInstalled.Result.Models.Where(o => !Same(o.Path, m.Path)).ToList() : [];
+        var image = m.Image && _sdServer is { HasExited: false } && m.Parts.Any(p => _sdContext.Contains(p.Path, StringComparer.OrdinalIgnoreCase));
+        var chat = !m.Image && m.Parts.Any(p => LauncherLogic.ServesModel(_llamaStateFile, p.Path));
+        var boxes = new List<(CheckBox Box, HubInstalledPart Part)>();
+        var list = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        foreach (var p in m.Parts)
+        {
+            var usedBy = others.FirstOrDefault(o => o.Parts.Any(q => Same(q.Path, p.Path)))?.Name;
+            var file = new TextBlock { Text = Path.GetFileName(p.Path), FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
+            file.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            var what = RemoteMuted(p.Role + (usedBy is null ? "" : "  ·  Also used by " + usedBy));
+            what.Tag = "HubDeleteNote:" + Path.GetFileName(p.Path);
+            var box = new CheckBox { Tag = "HubDeleteFile:" + Path.GetFileName(p.Path), IsChecked = only is null ? usedBy is null : Same(p.Path, only.Path), ToolTip = p.Path,
+                VerticalContentAlignment = VerticalAlignment.Center, Content = new StackPanel { Margin = new Thickness(6, 0, 0, 0), Children = { file, what } } };
+            var size = HubSizeLabel(p.Bytes);
+            (size.VerticalAlignment, size.Margin) = (VerticalAlignment.Center, new Thickness(16, 0, 0, 0));
+            DockPanel.SetDock(size, Dock.Right);
+            list.Children.Add(new DockPanel { Margin = new Thickness(0, 4, 0, 4), Children = { size, box } });
+            boxes.Add((box, p));
+        }
+        var panel = new StackPanel { Width = 520, Children = { new TextBlock { Text = "Choose what to remove. Unticked files stay.", TextWrapping = TextWrapping.Wrap } } };
+        if (image || chat)
+            panel.Children.Add(new TextBlock { Tag = "HubDeleteLoaded", Text = $"{m.Name} is loaded in {(image ? "the Images page's sd-server" : "llama-server")}. It will be stopped first.",
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(HubFitColor(Fit.Marginal)!.Value) });
+        panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var error = new TextBlock { Tag = "HubDeleteError", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed,
+            Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value) };
+        panel.Children.Add(error);
+        var bin = RemoteMuted("Files go to the Recycle Bin, so you can restore them.");
+        (bin.Margin, bin.TextWrapping) = (new Thickness(0, 10, 0, 0), TextWrapping.Wrap);
+        panel.Children.Add(bin);
+        // no danger style exists: the hub's red, as Restart project uses the error colour
+        var delete = new Button { Tag = "HubDeleteConfirm", Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value) };
+        var cancel = new Button { Content = "Cancel", Tag = "HubDeleteCancel", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), IsDefault = true, IsCancel = true };
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), Children = { delete, cancel } });
+        void Count()
+        {
+            var ticked = boxes.Where(b => b.Box.IsChecked == true).ToList();
+            delete.Content = $"Delete {ticked.Count} file{(ticked.Count == 1 ? "" : "s")}  ·  {HubLogic.FormatSize(ticked.Sum(b => b.Part.Bytes))}";
+            delete.IsEnabled = ticked.Count > 0;
+        }
+        foreach (var (box, _) in boxes)
+            box.Click += (_, _) => Count();
+        Count();
+        var dialog = new DialogShell(this, only is null ? $"Delete {m.Name}?" : $"Delete from {m.Name}?", panel) { ShowActivated = !_dialogsQuiet };
+        cancel.Click += (_, _) => dialog.Close();
+        delete.Click += (_, _) =>
+        {
+            var chosen = boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Part.Path).ToList();
+            string[] roots = [.. HubModelFolders(), LauncherLogic.HubCache()];
+            if (HubOutside(chosen, roots) is { } outside)
+            {
+                (error.Text, error.Visibility) = ($"AO only deletes files inside the model folders set in Settings. {outside} is outside them.", Visibility.Visible);
+                return;
+            }
+            if (image)
+                StopImageServer();
+            if (chat)
+                StopLocalServer();
+            var failed = new List<string>();
+            foreach (var path in chosen)
+                try { _hubRecycle(path); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException) { failed.Add(Path.GetFileName(path)); }
+            HubRemoveEmptyFolders(chosen, roots);
+            dialog.Close();
+            Toast(failed.Count == 0 ? $"Deleted {chosen.Count} file{(chosen.Count == 1 ? "" : "s")} of {m.Name}" : "Couldn't delete " + string.Join(", ", failed), failed.Count == 0 ? null : "#F7C873");
+            ScanImageFolder();
+            _localModelsVersion++; // the model picker's rescan
+            HubRescanInstalled();
+            if (!_hubShowInstalled)
+                HubShowVariant();
+        };
+        if (_hubDeleteTest is { } test)
+            test(dialog);
+        else
+            dialog.ShowDialog();
+    }
+
+    // Browse: the selected model as the Installed view sees it (a fresh scan), then the dialog.
+    private async void HubDeleteFromBrowse(string file)
+    {
+        HubRescanInstalled();
+        var scan = await _hubInstalled;
+        if (scan.Models.FirstOrDefault(m => m.Parts.Any(p => string.Equals(p.Path, file, StringComparison.OrdinalIgnoreCase))) is { } model)
+            HubDelete(model, null);
+        else
+            Toast("AO can't find this model in the model folders", "#F7C873");
     }
 }
