@@ -32,10 +32,11 @@ public partial class MainWindow
     private static readonly Regex HubSplitPart = new(@"-\d{5}-of-(\d{5})\.gguf$", RegexOptions.IgnoreCase);
 
     // The installed models under these folders and the cache. An image model's parts: for each of its recipe's files, those
-    // ImageGen.Choices finds (nearest the model first), else the file of that name beside it or where Paths would take it
-    // (a tokenizer.json is not a scanned kind). In use: the parts of the Images page's model as it runs (its picks, its Turbo
-    // switch). A GGUF in an image model's own folder (its encoder) is that model's part, not a chat model.
-    internal static HubInstalledScan HubScanInstalled(string[] folders, string hubCache, string modelsRoot, ImageSettings images,
+    // ImageGen.Choices finds in the model's own folder, the file of that name there (a tokenizer.json is not a scanned kind)
+    // and what Paths picks over the Images page's files (imageFolders, as ImageGen.ScanImages sees them). In use: the parts of
+    // the Images page's model as it runs (its picks, its Turbo switch). Every chat GGUF stays a chat row, even one an image
+    // model uses as its encoder (that part is "shared"); only an image model's own file is not a chat row.
+    internal static HubInstalledScan HubScanInstalled(string[] folders, string[] imageFolders, string hubCache, string modelsRoot, ImageSettings images,
         IReadOnlyDictionary<string, Dictionary<string, string>> picks, ISet<string> loraOff)
     {
         // a cache snapshot's file may be a link to its blob
@@ -44,40 +45,39 @@ public partial class MainWindow
         static string Full(string p) => Path.GetFullPath(p).TrimEnd('\\');
         var roots = folders.Append(hubCache).Where(f => f.Length > 0 && Directory.Exists(f)).Select(Full).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var (found, files) = ImageGen.ScanFolder(roots);
+        var imgFiles = ImageGen.ScanImages(modelsRoot, imageFolders).Files;
         var local = found.FirstOrDefault(m => images.LocalModel.Length > 0 && Same(m.Path, images.LocalModel));
         var running = local?.Recipe ?? ImageGen.Recipe(images.RecipeId);
-        var inUse = ImageGen.Paths(running.Turbo(!loraOff.Contains(running.Id)), local?.Path ?? "", files, modelsRoot, picks.GetValueOrDefault(running.Id))
+        var inUse = ImageGen.Paths(running.Turbo(!loraOff.Contains(running.Id)), local?.Path ?? "", imgFiles, modelsRoot, picks.GetValueOrDefault(running.Id))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var models = new List<HubInstalledModel>();
+        foreach (var g in LauncherLogic.FindLocalGgufs(LauncherLogic.JoinModelFolders(roots.Where(r => !Same(r, Full(hubCache)))), hubCache).DistinctBy(g => g.File, StringComparer.OrdinalIgnoreCase))
+        {
+            var name = Path.GetFileName(g.File);
+            if (ImageGen.FamilyOf(name) is not null)
+                continue;
+            List<string> split = HubSplitPart.IsMatch(name) ? [.. Directory.EnumerateFiles(Path.GetDirectoryName(g.File)!, HubSplitPart.Replace(name, "-*-of-$1.gguf")).Order()] : [g.File];
+            models.Add(new(HubSplitPart.Replace(name, ".gguf")[..^5], false, g.File, split.Sum(Size), [.. split.Select(p => new HubInstalledPart("Part", p, Size(p), false, false))]));
+        }
+        var chatFiles = models.SelectMany(m => m.Parts).Select(p => p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var imageParts = found.Select(m =>
         {
-            var paths = ImageGen.Paths(m.Recipe, m.Path, files, modelsRoot, picks.GetValueOrDefault(m.Recipe.Id));
+            var paths = ImageGen.Paths(m.Recipe, m.Path, imgFiles, modelsRoot, picks.GetValueOrDefault(m.Recipe.Id));
             var own = Path.GetDirectoryName(m.Path)!;
             List<(string Role, string Path)> list = [("Model", m.Path)];
             for (var i = 1; i < m.Recipe.Files.Length; i++)
             {
                 var f = m.Recipe.Files[i];
-                var choices = ImageGen.Choices(f, m.Path, files);
-                if (choices.Count == 0)
-                    choices = [.. new[] { Path.Combine(own, Path.GetFileName(f.Path)), paths[i] }.Where(File.Exists).Take(1)];
-                list.AddRange(choices.Select(p => (HubPartRole(f), p)));
+                var mine = ImageGen.Choices(f, m.Path, files).Where(p => Same(Path.GetDirectoryName(p)!, own)).Concat([Path.Combine(own, Path.GetFileName(f.Path)), paths[i]]);
+                list.AddRange(mine.Where(File.Exists).Select(p => (HubPartRole(f), p)));
             }
-            return (Model: m, Parts: list);
+            return (Model: m, Parts: list.DistinctBy(p => p.Path, StringComparer.OrdinalIgnoreCase).ToList());
         }).ToList();
-        var models = imageParts.Select(x => new HubInstalledModel(Path.GetFileNameWithoutExtension(x.Model.Path), true, x.Model.Path, Size(x.Model.Path),
+        models.AddRange(imageParts.Select(x => new HubInstalledModel(Path.GetFileNameWithoutExtension(x.Model.Path), true, x.Model.Path, Size(x.Model.Path),
             [.. x.Parts.Select(p => new HubInstalledPart(p.Role, p.Path, Size(p.Path), inUse.Contains(p.Path),
-                p.Role != "Model" && imageParts.Any(o => o.Model != x.Model && o.Parts.Any(q => Same(q.Path, p.Path)))))])).ToList();
-
-        var taken = imageParts.SelectMany(x => x.Parts.Where(p => Same(Path.GetDirectoryName(p.Path)!, Path.GetDirectoryName(x.Model.Path)!)).Select(p => p.Path))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var g in LauncherLogic.FindLocalGgufs(LauncherLogic.JoinModelFolders(roots.Where(r => !Same(r, Full(hubCache)))), hubCache).DistinctBy(g => g.File, StringComparer.OrdinalIgnoreCase))
-        {
-            if (taken.Contains(g.File))
-                continue;
-            var name = Path.GetFileName(g.File);
-            List<string> split = HubSplitPart.IsMatch(name) ? [.. Directory.EnumerateFiles(Path.GetDirectoryName(g.File)!, HubSplitPart.Replace(name, "-*-of-$1.gguf")).Order()] : [g.File];
-            models.Add(new(HubSplitPart.Replace(name, ".gguf")[..^5], false, g.File, split.Sum(Size), [.. split.Select(p => new HubInstalledPart("Part", p, Size(p), false, false))]));
-        }
+                p.Role != "Model" && (chatFiles.Contains(p.Path) || imageParts.Any(o => o.Model != x.Model && o.Parts.Any(q => Same(q.Path, p.Path))))))])));
         models = [.. models.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)];
 
         // a file under two folders (one inside the other) counts in both folders' totals, once in the grand total
@@ -125,17 +125,30 @@ public partial class MainWindow
             HubRescanInstalled();
     }
 
-    // The folders the Installed view lists (and, with the cache, the only ones a delete may touch).
+    // The folders the Installed view lists (with the cache) and, less the cache (HubDeleteRoots), the only ones a delete may touch.
     private string[] HubModelFolders() => [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, ImageModelsFolder, ImageGen.ModelsRoot];
+
+    // The Hugging Face cache is read-only here (the engine's downloads, linked blobs): the cache itself or a path inside it.
+    internal static bool HubInCache(string path, string cache)
+    {
+        static string Full(string p) => Path.GetFullPath(p).TrimEnd('\\');
+        if (path.Length == 0 || cache.Length == 0)
+            return false;
+        var (f, c) = (Full(path), Full(cache));
+        return string.Equals(f, c, StringComparison.OrdinalIgnoreCase) || f.StartsWith(c + "\\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Where a delete may touch: the model folders less any that is (or is inside) the cache; ImageModelsFolder unset is the cache.
+    internal static string[] HubDeleteRoots(IEnumerable<string> folders, string cache) => [.. folders.Where(f => f.Length > 0 && !HubInCache(f, cache))];
 
     // Scans off the UI thread; the switch's count and the list follow.
     private void HubRescanInstalled()
     {
-        var folders = HubModelFolders();
+        var (folders, imageFolders) = (HubModelFolders(), new[] { ImageModelsFolder, _settings.HubDownloadFolder });
         var (cache, images, picks, off) = (LauncherLogic.HubCache(), _settings.ImageGen, new Dictionary<string, Dictionary<string, string>>(_settings.ImageParts), _settings.ImageLoraOff.ToHashSet());
         _hubInstalled = Task.Run(() =>
         {
-            try { return HubScanInstalled(folders, cache, ImageGen.ModelsRoot, images, picks, off); }
+            try { return HubScanInstalled(folders, imageFolders, cache, ImageGen.ModelsRoot, images, picks, off); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new HubInstalledScan([], [], 0); }
         });
         _hubInstalled.ContinueWith(t =>
@@ -238,7 +251,7 @@ public partial class MainWindow
         var body = new StackPanel();
         var row = new Border { Tag = "HubInstalled:" + m.Path, Child = body, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6) };
         row.SetResourceReference(Border.BorderBrushProperty, "ControlBorder");
-        var trash = HubTrash("HubInstalledTrash", "Delete this model…", () => HubDelete(m, null));
+        FrameworkElement trash = HubInCache(m.Path, LauncherLogic.HubCache()) ? HubCachedNote() : HubTrash("HubInstalledTrash", "Delete this model…", () => HubDelete(m, null));
         if (!m.Image)
         {
             body.Children.Add(new DockPanel { Children = { trash, size, line } });
@@ -270,7 +283,7 @@ public partial class MainWindow
     // A part: its role, file name, "in use" and "shared", its size and, on an encoder or LoRA, a trash button (that part alone).
     private DockPanel HubInstalledPartRow(HubInstalledModel m, HubInstalledPart p)
     {
-        UIElement trash = p.Role is "Text encoder" or "LoRA" ? HubTrash("HubInstalledTrash:" + Path.GetFileName(p.Path), "Delete this file…", () => HubDelete(m, p)) : new Border { Width = 34 };
+        UIElement trash = p.Role is "Text encoder" or "LoRA" && !HubInCache(p.Path, LauncherLogic.HubCache()) ? HubTrash("HubInstalledTrash:" + Path.GetFileName(p.Path), "Delete this file…", () => HubDelete(m, p)) : new Border { Width = 34 };
         DockPanel.SetDock(trash, Dock.Right);
         var size = HubSizeLabel(p.Bytes);
         (size.Tag, size.VerticalAlignment, size.Margin) = ("HubInstalledPartSize", VerticalAlignment.Center, new Thickness(10, 0, 0, 0));
@@ -289,6 +302,14 @@ public partial class MainWindow
         var file = new TextBlock { Text = Path.GetFileName(p.Path), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = p.Path };
         file.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
         return new DockPanel { Tag = "HubInstalledPart:" + Path.GetFileName(p.Path), Margin = new Thickness(0, 3, 0, 3), Children = { trash, size, marks, role, file } };
+    }
+
+    private TextBlock HubCachedNote()
+    {
+        var note = RemoteMuted("In the Hugging Face cache");
+        (note.Tag, note.VerticalAlignment, note.Margin, note.ToolTip) = ("HubInstalledCached", VerticalAlignment.Center, new Thickness(10, 0, 0, 0), "AO doesn't delete from the cache");
+        DockPanel.SetDock(note, Dock.Right);
+        return note;
     }
 
     private Button HubTrash(string tag, string tip, Action click)
@@ -327,23 +348,26 @@ public partial class MainWindow
 
     // "Delete <model>?" (or "Delete from <model>?" for one part): a box per file with its size; the ticked ones go to the Recycle
     // Bin. A file another installed model uses starts unticked ("Also used by"); for a part only it is ticked. A loaded model's
-    // server (sd-server for an image model, llama-server for a chat one) is stopped first. Nothing outside the model folders.
+    // server (sd-server for an image model, llama-server for a chat one) is stopped first, llama-server too when a ticked file is
+    // its model. Nothing outside the model folders, nothing in the Hugging Face cache (its boxes are off).
     private void HubDelete(HubInstalledModel m, HubInstalledPart? only)
     {
         static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         var others = _hubInstalled.IsCompletedSuccessfully ? _hubInstalled.Result.Models.Where(o => !Same(o.Path, m.Path)).ToList() : [];
         var image = m.Image && _sdServer is { HasExited: false } && m.Parts.Any(p => _sdContext.Contains(p.Path, StringComparer.OrdinalIgnoreCase));
         var chat = !m.Image && m.Parts.Any(p => LauncherLogic.ServesModel(_llamaStateFile, p.Path));
+        var cache = LauncherLogic.HubCache();
         var boxes = new List<(CheckBox Box, HubInstalledPart Part)>();
         var list = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
         foreach (var p in m.Parts)
         {
-            var usedBy = others.FirstOrDefault(o => o.Parts.Any(q => Same(q.Path, p.Path)))?.Name;
+            var usedBy = string.Join(", ", others.Where(o => o.Parts.Any(q => Same(q.Path, p.Path))).Select(o => o.Name).Distinct(StringComparer.OrdinalIgnoreCase));
+            var cached = HubInCache(p.Path, cache);
             var file = new TextBlock { Text = Path.GetFileName(p.Path), FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
             file.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
-            var what = RemoteMuted(p.Role + (usedBy is null ? "" : "  ·  Also used by " + usedBy));
+            var what = RemoteMuted(p.Role + (usedBy.Length == 0 ? "" : "  ·  Also used by " + usedBy) + (cached ? "  ·  In the Hugging Face cache" : ""));
             what.Tag = "HubDeleteNote:" + Path.GetFileName(p.Path);
-            var box = new CheckBox { Tag = "HubDeleteFile:" + Path.GetFileName(p.Path), IsChecked = only is null ? usedBy is null : Same(p.Path, only.Path), ToolTip = p.Path,
+            var box = new CheckBox { Tag = "HubDeleteFile:" + Path.GetFileName(p.Path), IsChecked = !cached && (only is null ? usedBy.Length == 0 : Same(p.Path, only.Path)), IsEnabled = !cached, ToolTip = p.Path,
                 VerticalContentAlignment = VerticalAlignment.Center, Content = new StackPanel { Margin = new Thickness(6, 0, 0, 0), Children = { file, what } } };
             var size = HubSizeLabel(p.Bytes);
             (size.VerticalAlignment, size.Margin) = (VerticalAlignment.Center, new Thickness(16, 0, 0, 0));
@@ -380,7 +404,7 @@ public partial class MainWindow
         delete.Click += (_, _) =>
         {
             var chosen = boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Part.Path).ToList();
-            string[] roots = [.. HubModelFolders(), LauncherLogic.HubCache()];
+            var roots = HubDeleteRoots(HubModelFolders(), cache);
             if (HubOutside(chosen, roots) is { } outside)
             {
                 (error.Text, error.Visibility) = ($"AO only deletes files inside the model folders set in Settings. {outside} is outside them.", Visibility.Visible);
@@ -388,7 +412,7 @@ public partial class MainWindow
             }
             if (image)
                 StopImageServer();
-            if (chat)
+            if (chat || chosen.Any(p => LauncherLogic.ServesModel(_llamaStateFile, p))) // a chat model ticked as an image model's encoder too
                 StopLocalServer();
             var failed = new List<string>();
             foreach (var path in chosen)
