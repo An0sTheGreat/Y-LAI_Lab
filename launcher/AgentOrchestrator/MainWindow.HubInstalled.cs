@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -325,14 +326,71 @@ public partial class MainWindow
 
     internal Action<DialogShell>? _hubDeleteTest; // --ui-smoke: gets the popup instead of showing it
     // --ui-smoke: its own stand-in, so the real Recycle Bin is never touched
-    internal Action<string> _hubRecycle = path => Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+    internal Action<string, ushort> _hubRecycle = HubRecycle;
 
-    // The first file not inside one of the folders (full paths, any case), or null.
+    // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING: no "move to the Recycle Bin?" per file, but Windows still asks
+    // before a file is deleted for good (too big for the bin, or a drive without one). No FOF_SILENT: its progress may show.
+    internal const ushort HubRecycleFlags = 0x40 | 0x10 | 0x4000;
+
+    // One file to the Recycle Bin. Declined (the permanent-delete question answered No) → OperationCanceledException, the file stays.
+    private static void HubRecycle(string path, ushort flags)
+    {
+        var op = new ShFileOpStruct { wFunc = 3 /* FO_DELETE */, pFrom = path + "\0\0", fFlags = flags };
+        var result = SHFileOperation(ref op);
+        if (op.fAnyOperationsAborted || result == 1223 /* ERROR_CANCELLED */)
+            throw new OperationCanceledException();
+        if (result != 0)
+            throw new IOException($"The Recycle Bin refused {path} (error 0x{result:X})");
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShFileOpStruct
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom; // double-null-terminated
+        public string? pTo;
+        public ushort fFlags;
+        public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref ShFileOpStruct op);
+
+    // The first file not inside one of the folders (full paths, any case, links in their folder chains followed), or null.
     internal static string? HubOutside(IEnumerable<string> files, IEnumerable<string> folders)
     {
-        static string Full(string p) => Path.GetFullPath(p).TrimEnd('\\') + "\\";
-        var roots = folders.Where(f => f.Length > 0).Select(Full).ToList();
-        return files.FirstOrDefault(f => !roots.Any(r => Full(f).StartsWith(r, StringComparison.OrdinalIgnoreCase) && Full(f).Length > r.Length));
+        var roots = folders.Where(f => f.Length > 0).Select(f => HubReal(f, false)).OfType<string>().Select(r => r + "\\").ToList();
+        return files.FirstOrDefault(f => HubReal(f, true) is not { } real || !roots.Any(r => real.StartsWith(r, StringComparison.OrdinalIgnoreCase) && real.Length > r.Length));
+    }
+
+    // The full path with each directory junction or symlink in its folder chain followed, top-down and into link targets (8 deep
+    // at most); null if it can't be resolved. A file itself isn't followed: recycling a file symlink removes only the link.
+    private static string? HubReal(string path, bool isFile)
+    {
+        static string? Dir(string dir, int depth)
+        {
+            var root = Path.GetPathRoot(dir)!;
+            var at = root;
+            foreach (var part in dir[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+            {
+                at = Path.Combine(at, part);
+                if (new DirectoryInfo(at).ResolveLinkTarget(returnFinalTarget: true) is not { } target)
+                    continue;
+                if (depth >= 8 || Dir(Path.GetFullPath(target.FullName).TrimEnd('\\'), depth + 1) is not { } real)
+                    return null;
+                at = real;
+            }
+            return at.TrimEnd('\\');
+        }
+        try
+        {
+            var full = Path.GetFullPath(path).TrimEnd('\\');
+            return isFile ? Dir(Path.GetDirectoryName(full)!, 0) is { } d ? Path.Combine(d, Path.GetFileName(full)) : null : Dir(full, 0);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     // Each emptied folder under a root (the root itself stays), and its parents while they are empty too.
@@ -347,15 +405,16 @@ public partial class MainWindow
     }
 
     // "Delete <model>?" (or "Delete from <model>?" for one part): a box per file with its size; the ticked ones go to the Recycle
-    // Bin. A file another installed model uses starts unticked ("Also used by"); for a part only it is ticked. A loaded model's
-    // server (sd-server for an image model, llama-server for a chat one) is stopped first, llama-server too when a ticked file is
-    // its model. Nothing outside the model folders, nothing in the Hugging Face cache (its boxes are off).
+    // Bin. A file another installed model uses starts unticked ("Also used by"); for a part only it is ticked. A server a ticked
+    // file is loaded in (sd-server, llama-server) is stopped first. Nothing outside the model folders, nothing in the Hugging Face
+    // cache (its boxes are off).
     private void HubDelete(HubInstalledModel m, HubInstalledPart? only)
     {
         static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         var others = _hubInstalled.IsCompletedSuccessfully ? _hubInstalled.Result.Models.Where(o => !Same(o.Path, m.Path)).ToList() : [];
-        var image = m.Image && _sdServer is { HasExited: false } && m.Parts.Any(p => _sdContext.Contains(p.Path, StringComparer.OrdinalIgnoreCase));
-        var chat = !m.Image && m.Parts.Any(p => LauncherLogic.ServesModel(_llamaStateFile, p.Path));
+        // the servers a ticked file is loaded in
+        bool Image(IEnumerable<string> files) => _sdServer is { HasExited: false } && files.Any(f => _sdContext.Contains(f, StringComparer.OrdinalIgnoreCase));
+        bool Chat(IEnumerable<string> files) => files.Any(f => LauncherLogic.ServesModel(_llamaStateFile, f));
         var cache = LauncherLogic.HubCache();
         var boxes = new List<(CheckBox Box, HubInstalledPart Part)>();
         var list = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
@@ -376,14 +435,13 @@ public partial class MainWindow
             boxes.Add((box, p));
         }
         var panel = new StackPanel { Width = 520, Children = { new TextBlock { Text = "Choose what to remove. Unticked files stay.", TextWrapping = TextWrapping.Wrap } } };
-        if (image || chat)
-            panel.Children.Add(new TextBlock { Tag = "HubDeleteLoaded", Text = $"{m.Name} is loaded in {(image ? "the Images page's sd-server" : "llama-server")}. It will be stopped first.",
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(HubFitColor(Fit.Marginal)!.Value) });
+        var loaded = new TextBlock { Tag = "HubDeleteLoaded", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = new SolidColorBrush(HubFitColor(Fit.Marginal)!.Value) };
+        panel.Children.Add(loaded);
         panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var error = new TextBlock { Tag = "HubDeleteError", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed,
             Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value) };
         panel.Children.Add(error);
-        var bin = RemoteMuted("Files go to the Recycle Bin, so you can restore them.");
+        var bin = RemoteMuted("Files go to the Recycle Bin. If one can't (too big for it, or the drive has none), Windows asks before deleting it for good.");
         (bin.Margin, bin.TextWrapping) = (new Thickness(0, 10, 0, 0), TextWrapping.Wrap);
         panel.Children.Add(bin);
         // no danger style exists: the hub's red, as Restart project uses the error colour
@@ -395,6 +453,9 @@ public partial class MainWindow
             var ticked = boxes.Where(b => b.Box.IsChecked == true).ToList();
             delete.Content = $"Delete {ticked.Count} file{(ticked.Count == 1 ? "" : "s")}  ·  {HubLogic.FormatSize(ticked.Sum(b => b.Part.Bytes))}";
             delete.IsEnabled = ticked.Count > 0;
+            var files = ticked.Select(b => b.Part.Path).ToList();
+            var servers = string.Join(" and ", new[] { Image(files) ? "the Images page's sd-server" : null, Chat(files) ? "llama-server" : null }.OfType<string>());
+            (loaded.Text, loaded.Visibility) = ($"A ticked file is loaded in {servers}. It will be stopped first.", servers.Length == 0 ? Visibility.Collapsed : Visibility.Visible);
         }
         foreach (var (box, _) in boxes)
             box.Click += (_, _) => Count();
@@ -410,13 +471,13 @@ public partial class MainWindow
                 (error.Text, error.Visibility) = ($"AO only deletes files inside the model folders set in Settings. {outside} is outside them.", Visibility.Visible);
                 return;
             }
-            if (image)
+            if (Image(chosen))
                 StopImageServer();
-            if (chat || chosen.Any(p => LauncherLogic.ServesModel(_llamaStateFile, p))) // a chat model ticked as an image model's encoder too
+            if (Chat(chosen))
                 StopLocalServer();
-            var failed = new List<string>();
+            var failed = new List<string>(); // one that fails or is declined stays; the rest still go
             foreach (var path in chosen)
-                try { _hubRecycle(path); }
+                try { _hubRecycle(path, HubRecycleFlags); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException) { failed.Add(Path.GetFileName(path)); }
             HubRemoveEmptyFolders(chosen, roots);
             dialog.Close();

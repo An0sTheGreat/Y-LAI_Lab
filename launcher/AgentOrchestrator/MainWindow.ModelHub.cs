@@ -1653,6 +1653,8 @@ public partial class MainWindow
         var fake = new HubFakeHandler();
         var (factory, vramWas, ramWas, open, sortWas, fitWas, cacheWas) = (HubHttpHandlerFactory, HubVramGiBOverride, HubRamGiBOverride, _openExternal, _settings.HubSort, _settings.HubFitsGpu, Environment.GetEnvironmentVariable("HF_HUB_CACHE"));
         var recycleWas = _hubRecycle;
+        var (sdWas, sdContextWas) = (_sdServer, _sdContext);
+        System.Diagnostics.Process? fakeSd = null;
         var (remoteHttp, helpShown) = (_remoteHttp, _settings.RemoteHelpShown);
         var (kindsWas, brandsWas) = (_settings.HubKinds, _settings.HubBrands);
         var (hubFolderWas, modelsWas, pickWas, choiceWas) = (_settings.HubDownloadFolder, _settings.ModelsFolder, _codeFolderPick, _codeChoice);
@@ -2241,9 +2243,15 @@ public partial class MainWindow
                 return Fail($"Installed filters: \"mini\" [{filtered}], Image [{images}], Chat [{chats}]");
 
             // deleting (through the seam): the LoRA's trash ticks it alone and only it goes, MOSS stays
-            var recycled = new List<string>();
+            var (recycled, recycleFlags) = (new List<string>(), new List<ushort>());
             DialogShell? deleteDialog = null;
-            (_hubRecycle, _hubDeleteTest) = (p => { recycled.Add(p); File.Delete(p); }, d => { deleteDialog = d; d.Show(); });
+            (_hubRecycle, _hubDeleteTest) = ((p, f) => { recycled.Add(p); recycleFlags.Add(f); File.Delete(p); }, d => { deleteDialog = d; d.Show(); });
+            static bool Gone(int pid)
+            {
+                try { using var p = System.Diagnostics.Process.GetProcessById(pid); p.WaitForExit(5000); return p.HasExited; }
+                catch (ArgumentException) { return true; }
+            }
+            Visibility? Loaded() => deleteDialog is null ? null : SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteLoaded")?.Visibility;
             List<CheckBox> Boxes() => deleteDialog is null ? [] : [.. SmokeVisuals(deleteDialog).OfType<CheckBox>()];
             string Ticked() => string.Join(", ", Boxes().Where(b => b.IsChecked == true).Select(b => ((string)b.Tag)["HubDeleteFile:".Length..]));
             async Task Rescanned(Func<bool> done)
@@ -2252,28 +2260,40 @@ public partial class MainWindow
                     await Task.Delay(50);
             }
             var (loraFile, encoderFile) = (Path.Combine(mossFolder, MossLora), Path.Combine(mossFolder, "Qwen3.5-9B-Q4_K_M.gguf"));
+            // a stand-in sd-server has MOSS and its encoder loaded: the LoRA alone leaves it running
+            fakeSd = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ping", "-n 600 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+            var fakeSdPid = fakeSd.Id;
+            (_sdServer, _sdContext) = (fakeSd, [mossFile, encoderFile]);
             SmokeClick(SmokeFind<Button>(Installed(mossFile)!, b => b.Tag as string == "HubInstalledTrash:" + MossLora)!);
             await Task.Delay(200);
-            if (deleteDialog?.Title != "Delete from MOSS-Image-SFT-Q4_K?" || Ticked() != MossLora || Boxes().Count != 6 ||
+            if (deleteDialog?.Title != "Delete from MOSS-Image-SFT-Q4_K?" || Ticked() != MossLora || Boxes().Count != 6 || Loaded() != Visibility.Collapsed ||
                 SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")?.Content as string != "Delete 1 file  ·  " + HubLogic.FormatSize(HubFakeHandler.ImageFiles[MossLora].Length))
-                return Fail($"LoRA's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}] of {Boxes().Count}");
+                return Fail($"LoRA's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}] of {Boxes().Count}, loaded note {Loaded()}");
             SmokeClick(SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")!);
             await Rescanned(() => Installed(mossFile) is { } r && SmokeFind<DockPanel>(r, d => d.Tag as string == "HubInstalledPart:" + MossLora) is null);
             if (recycled is not [var gone] || gone != loraFile || File.Exists(loraFile) || !File.Exists(mossFile) || Installed(mossFile) is null || deleteDialog.IsVisible)
                 return Fail($"LoRA deleted: recycled [{string.Join(", ", recycled)}], model {File.Exists(mossFile)}, row {Installed(mossFile) is not null}");
+            if (_sdServer != fakeSd || fakeSd.HasExited)
+                return Fail($"the LoRA's delete stopped sd-server: server kept {_sdServer == fakeSd}");
+            // the Recycle Bin, never silently for good: undo on, Windows asks before a permanent delete, not silent
+            if (recycleFlags is not [var flags] || (flags & 0x40) == 0 || (flags & 0x4000) == 0 || (flags & 0x4) != 0)
+                return Fail($"recycle flags [{string.Join(", ", recycleFlags.Select(f => "0x" + f.ToString("X")))}]");
             // the whole model: the encoder the other MOSS uses (a chat row too) starts unticked and stays; the rest go
             (recycled, deleteDialog) = ([], null);
             SmokeClick(SmokeFind<Button>(Installed(mossFile)!, b => b.Tag as string == "HubInstalledTrash")!);
             await Task.Delay(300);
             var wasTicked = Boxes().Where(b => b.IsChecked == true).Select(b => (string)b.ToolTip).ToList();
             if (deleteDialog?.Title != "Delete MOSS-Image-SFT-Q4_K?" || Boxes().FirstOrDefault(b => (string)b.ToolTip == encoderFile) is not { IsChecked: false } ||
-                SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text != "Text encoder  ·  Also used by MOSS-Image-SFT-Q8_0, Qwen3.5-9B-Q4_K_M" || !wasTicked.Contains(mossFile))
-                return Fail($"MOSS's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}], encoder note \"{(deleteDialog is null ? null : SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text)}\"");
+                SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text != "Text encoder  ·  Also used by MOSS-Image-SFT-Q8_0, Qwen3.5-9B-Q4_K_M" || !wasTicked.Contains(mossFile) ||
+                Loaded() != Visibility.Visible)
+                return Fail($"MOSS's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}], loaded note {Loaded()}, encoder note \"{(deleteDialog is null ? null : SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text)}\"");
             snap("27-hub-delete", deleteDialog.Content as FrameworkElement);
             SmokeClick(SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")!);
             await Rescanned(() => Installed(mossFile) is null);
             if (!recycled.Order().SequenceEqual(wasTicked.Order()) || File.Exists(mossFile) || !File.Exists(encoderFile) || Installed(mossFile) is not null)
                 return Fail($"MOSS deleted: recycled [{string.Join(", ", recycled)}], model {File.Exists(mossFile)}, encoder {File.Exists(encoderFile)}");
+            if (_sdServer is not null || !Gone(fakeSdPid))
+                return Fail($"MOSS's delete left sd-server running: server set {_sdServer is not null}");
             // the other MOSS: the encoder left alone in MOSS's folder is still a chat GGUF, so it starts unticked; ticked
             // by hand, both emptied folders go and the Save to folder stays
             (recycled, deleteDialog) = ([], null);
@@ -2299,6 +2319,35 @@ public partial class MainWindow
             File.Delete(outsideFile);
             if (recycled.Count != 0 || !outsideKept || refused is not { Visibility: Visibility.Visible } || !refused.Text.StartsWith("AO only deletes files inside the model folders", StringComparison.Ordinal))
                 return Fail($"outside the model folders: recycled [{string.Join(", ", recycled)}], kept {outsideKept}, \"{refused?.Text}\"");
+            // a junction in a model folder leading out of them: its files are refused too, and stay
+            var (away, link) = (Path.Combine(Path.GetTempPath(), $"ao-hub-away-{Environment.ProcessId}"), Path.Combine(imagesDir, "linked"));
+            var awayFile = Path.Combine(away, "away-Q4_K_M.gguf");
+            Directory.CreateDirectory(away);
+            File.WriteAllBytes(awayFile, new byte[4]);
+            try
+            {
+                using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd", $"/c mklink /J \"{link}\" \"{away}\"") { CreateNoWindow = true, UseShellExecute = false })!)
+                    mklink.WaitForExit(10000);
+                if (!Directory.Exists(link))
+                    Console.Error.WriteLine("ui-smoke: model hub: mklink /J failed, the junction check is skipped");
+                else
+                {
+                    var linked = Path.Combine(link, Path.GetFileName(awayFile));
+                    (recycled, deleteDialog) = ([], null);
+                    HubDelete(new("Linked", false, linked, 4, [new("Part", linked, 4, false, false)]), null);
+                    SmokeClick(SmokeFind<Button>(deleteDialog!, b => b.Tag as string == "HubDeleteConfirm")!);
+                    var linkRefused = SmokeFind<TextBlock>(deleteDialog!, t => t.Tag as string == "HubDeleteError") is { Visibility: Visibility.Visible };
+                    deleteDialog!.Close();
+                    if (!linkRefused || recycled.Count != 0 || !File.Exists(awayFile))
+                        return Fail($"through a junction: refused {linkRefused}, recycled [{string.Join(", ", recycled)}], kept {File.Exists(awayFile)}");
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(link))
+                    Directory.Delete(link); // the junction only, before its target
+                Directory.Delete(away, recursive: true);
+            }
             // a chat GGUF an image model beside it uses as its encoder stays a chat row (its part "shared"); the image model's
             // delete leaves it unticked and names the chat model
             var (zFile, chatFile) = (Path.Combine(modelsDir, "z_image_turbo-Q8_0.gguf"), Path.Combine(modelsDir, "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"));
@@ -2367,6 +2416,13 @@ public partial class MainWindow
             CloseModelHub();
             _hubDlCts?.Cancel();
             (_hubRecycle, _hubDeleteTest) = (recycleWas, null);
+            if (fakeSd is not null && _sdServer == fakeSd) // never stopped: kill the stand-in
+            {
+                try { fakeSd.Kill(); }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                fakeSd.Dispose();
+            }
+            (_sdServer, _sdContext) = (sdWas, sdContextWas);
             (HubHttpHandlerFactory, HubVramGiBOverride, HubRamGiBOverride, _openExternal, _hubHttp, _hubDlHttp) = (factory, vramWas, ramWas, open, null, null);
             _hubTextCache.Clear();
             (_settings.HubSort, _settings.HubFitsGpu, _remoteHttp, _settings.RemoteHelpShown) = (sortWas, fitWas, remoteHttp, helpShown);
