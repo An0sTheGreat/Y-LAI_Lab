@@ -21,8 +21,9 @@ public enum HubLayout { HfCache, Flat }
 // Resumable HTTP downloads from Hugging Face. Each file goes to <target>.incomplete, resumes with a Range request, and is
 // renamed when its size matches. The token goes only to the configured host, never to the CDN a download redirects to.
 // The HttpClient must not follow redirects itself (AllowAutoRedirect = false): the hub's redirect carries the file's
-// SHA-256 (X-Linked-Etag), which names the blob.
-internal sealed class HubDownloader(HttpClient http, string root, HubLayout layout, string? token = null, string host = "https://huggingface.co")
+// SHA-256 (X-Linked-Etag), which names the blob. folder (Flat only): every file goes to folder\<file name> instead, as an image
+// model and its parts from several repos share <Save to>\<model>\ (ImageGen.ModelFolderPath).
+internal sealed class HubDownloader(HttpClient http, string root, HubLayout layout, string? token = null, string host = "https://huggingface.co", string? folder = null)
 {
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
     private const string Refused = "Hugging Face refused the download (gated model or token needed)";
@@ -89,7 +90,7 @@ internal sealed class HubDownloader(HttpClient http, string root, HubLayout layo
             string target;
             string? snapshot = null;
             if (layout == HubLayout.Flat)
-                target = Path.Combine(root, repoName, Local(file.Name));
+                target = folder is null ? Path.Combine(root, repoName, Local(file.Name)) : Path.Combine(folder, Path.GetFileName(Local(file.Name)));
             else
             {
                 snapshot = Path.Combine(RepoFolder(root, repo), "snapshots", revisionSha, Local(file.Name));
@@ -131,6 +132,22 @@ internal sealed class HubDownloader(HttpClient http, string root, HubLayout layo
             File.WriteAllText(Path.Combine(refs, "main"), revisionSha);
         }
         meter.Report();
+    }
+
+    // Several repos' files as one download (an image model with its parts, ImageGen.HubPlan): one DownloadAsync per repo at
+    // "main", the progress over all of them.
+    // ponytail: the disk space check is per repo; a disk that fills on a later part keeps the earlier ones
+    public async Task DownloadAllAsync(IReadOnlyList<(string Repo, HubDownloadFile File)> files, IProgress<HubProgress>? progress, CancellationToken ct)
+    {
+        var total = files.Sum(f => f.File.Size);
+        long before = 0;
+        foreach (var repo in files.GroupBy(f => f.Repo))
+        {
+            var done = before;
+            await DownloadAsync(repo.Key, "main", [.. repo.Select(f => f.File)],
+                progress is null ? null : new Relay<HubProgress>(p => progress.Report(p with { DoneBytes = done + p.DoneBytes, TotalBytes = total })), ct).ConfigureAwait(false);
+            before += repo.Sum(f => f.File.Size);
+        }
     }
 
     // The blob's name: the file's SHA-256 from the hub's redirect (X-Linked-Etag), else its ETag, as huggingface_hub names it.
@@ -382,6 +399,16 @@ internal sealed class HubDownloader(HttpClient http, string root, HubLayout layo
             File.ReadAllBytes(Path.Combine(flatRoot, "m-GGUF", "sub", "mmproj-m-F16.gguf")).SequenceEqual(b), "the resumed flat download matches");
         Check(!Directory.Exists(RepoFolder(flatRoot, repo)), "the flat layout has no hub folders");
         Check(IsDownloaded(flatRoot, HubLayout.Flat, repo, main) && !IsDownloaded(flatRoot, HubLayout.Flat, repo, "other.gguf"), "IsDownloaded in a flat folder");
+
+        // an image model's parts from two repos into its own folder, the progress over both
+        var model = Path.Combine(temp, "save", "m-GGUF");
+        var all = new List<HubProgress>();
+        await new HubDownloader(new HttpClient(new FakeHub(files)), Path.Combine(temp, "save"), HubLayout.Flat, host: "https://hub.test", folder: model)
+            .DownloadAllAsync([(repo, both[0]), ("org/vae", both[1])], new Recorder(all), none);
+        Check(File.ReadAllBytes(Path.Combine(model, main)).SequenceEqual(a) && File.ReadAllBytes(Path.Combine(model, "mmproj-m-F16.gguf")).SequenceEqual(b) &&
+            !Directory.Exists(Path.Combine(temp, "save", "vae")), "the folder option puts every repo's files in the model's folder");
+        Check(all.All(p => p.TotalBytes == a.Length + b.Length) && all.Any(p => p.DoneBytes == a.Length) && all[^1].DoneBytes == a.Length + b.Length &&
+            all.Zip(all.Skip(1)).All(p => p.Second.DoneBytes >= p.First.DoneBytes), "several repos' progress is one download's");
 
         // a 200 reply to a Range request starts the file again
         var restartHub = new FakeHub(files) { IgnoreRange = true };

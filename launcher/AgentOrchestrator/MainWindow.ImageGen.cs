@@ -80,7 +80,7 @@ public partial class MainWindow
 
     private void ScanImageFolder()
     {
-        try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanFolder(ImageModelsFolder, _settings.HubDownloadFolder); } // the hub's own model folders too
+        try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanImages(ImageGen.ModelsRoot, ImageModelsFolder, _settings.HubDownloadFolder); } // the hub's own model folders too
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (_imgLocal, _imgFolderFiles) = ([], []); }
     }
 

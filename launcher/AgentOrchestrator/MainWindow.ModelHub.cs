@@ -114,6 +114,9 @@ public partial class MainWindow
         return (LauncherLogic.HubCache(), HubLayout.HfCache);
     }
 
+    // Where an image model and its parts download (ImageGen.HubPlan's root): a flat Save to, else the image models folder.
+    private string ImageHubRoot() => HubTarget() is (var root, HubLayout.Flat) ? root : ImageGen.ModelsRoot;
+
     // The Downloaded set's key for a repo: its id in the cache, its folder name (the part after the slash) in a flat folder.
     private static string HubDownloadedKey(string repo, HubLayout layout) => layout == HubLayout.Flat ? repo.Split('/')[^1] : repo;
 

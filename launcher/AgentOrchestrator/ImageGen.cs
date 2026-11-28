@@ -165,9 +165,11 @@ internal static class ImageGen
     }
 
     // The quants in the main model's folder of its repo (the hub's tree listing): its model files, not its parts, smallest first.
-    public static List<ImageFile> Quants(ImageRecipe shipped, string treeJson)
+    public static List<ImageFile> Quants(ImageRecipe shipped, string treeJson) => Quants(shipped.Files[0], treeJson);
+
+    // The same for one file of a recipe (its text encoder's quants): each is that file with another path and size.
+    public static List<ImageFile> Quants(ImageFile main, string treeJson)
     {
-        var main = shipped.Files[0];
         using var tree = JsonDocument.Parse(treeJson);
         var found = tree.RootElement.EnumerateArray()
             .Where(e => e.GetProperty("type").GetString() == "file" && e.GetProperty("path").GetString() is { } p &&
@@ -371,6 +373,33 @@ internal static class ImageGen
     // A model downloaded with its parts from the hub: <Save to>\<model>\<file> (the model's repo name names its folder).
     public static string ModelFolderPath(string root, string modelRepo, ImageFile file) =>
         Path.Combine(root, modelRepo.Split('/')[^1], System.IO.Path.GetFileName(file.Path));
+
+    // The Images page's scan: the given folders and the image models folder (where the hub saves with the cache layout, and
+    // where the recipes' parts download), less the recipes' own downloads, which the picker lists as the recipe.
+    public static (List<LocalModel> Models, List<string> Files) ScanImages(string modelsRoot, params string[] folders)
+    {
+        var (models, files) = ScanFolder([.. folders, modelsRoot]);
+        return ([.. models.Where(m => !Recipes.Any(r => string.Equals(m.Path, LocalPath(modelsRoot, r.Files[0]), StringComparison.OrdinalIgnoreCase)))], files);
+    }
+
+    // An image model's download into its own folder, root\<model repo name>\ (ModelFolderPath): the model, the chosen text
+    // encoder, the LoRA if any and the recipe's other parts (VAE, preview, MOSS's tokenizer), less those this PC has. A part is
+    // here when that folder has it, the scanned files hold one of its name that Paths would use (Choices), or the Images page
+    // downloaded it (LocalPath under modelsRoot); the model only in its own folder. null: the recipe needs a text encoder and
+    // none is chosen or here for this model.
+    public static List<(string Repo, HubDownloadFile File, string Target)>? HubPlan(ImageRecipe recipe, ImageFile model, ImageFile? encoder, ImageFile? lora,
+        string root, IReadOnlyList<string> scanned, string modelsRoot)
+    {
+        string Target(ImageFile f) => ModelFolderPath(root, model.Repo, f);
+        var own = Target(model);
+        bool Found(ImageFile f, bool anyName) => File.Exists(Target(f)) || File.Exists(LocalPath(modelsRoot, f)) ||
+            Choices(f, own, scanned).Any(p => anyName || string.Equals(System.IO.Path.GetFileName(p), System.IO.Path.GetFileName(f.Path), StringComparison.OrdinalIgnoreCase));
+        if (encoder is null && recipe.Files.FirstOrDefault(f => f.Flag == "--llm") is { } llm && !Found(llm, anyName: true))
+            return null;
+        var parts = new[] { encoder, lora }.OfType<ImageFile>().Concat(recipe.Files.Skip(1).Where(f => f.Flag is not "--llm" and not LoraFlag))
+            .Where(f => !Found(f, anyName: false));
+        return [.. (File.Exists(own) ? parts : parts.Prepend(model)).Select(f => (f.Repo, new HubDownloadFile(f.Path, f.Size), Target(f)))];
+    }
 
     // The Turbo LoRA switch flipped to on: steps, guidance and sampler that are the other side's defaults follow it; edited ones stay.
     public static (int Steps, double Cfg, string Sampler) TurboFlip(ImageRecipe recipe, bool on, int steps, double cfg, string sampler)
@@ -761,6 +790,37 @@ internal static class ImageGen
             }
             Check(Missing(moss.Recipe, "", [], installed) is [{ Flag: LoraFlag, Repo: "DeVilDoNia/HaDeS-MOSS-Turbo" }] && Missing(moss.Recipe.Turbo(false), "", [], installed) is [],
                 "an installed MOSS lists only its LoRA as missing");
+            // the hub's download plan for Omni into <save>\<repo name>\: an encoder chosen (or here) is required; parts here are skipped
+            var (save, imgRoot) = (Path.Combine(folder, "save"), Path.Combine(folder, "img"));
+            var omniDir = Path.Combine(save, "Qwen-Image-2.1-Uncensored-Omni-Quantized");
+            var encoders = Quants(omni.Files[2], """[{"type":"file","path":"Qwen3VL-8B-Instruct-Q4_K_M.gguf","size":5},{"type":"file","path":"Qwen3VL-8B-Instruct-Q8_0.gguf","size":9}]""");
+            var (q4, q8) = (encoders[0], encoders[1]);
+            static string Plan(List<(string Repo, HubDownloadFile File, string Target)>? plan) => plan is null ? "null" : string.Join(",", plan.Select(p => Path.GetFileName(p.Target)));
+            Check(q8 is { Repo: "Qwen/Qwen3-VL-8B-Instruct-GGUF", Flag: "--llm", Path: "Qwen3VL-8B-Instruct-Q8_0.gguf", Size: 9 }, "an encoder's quants");
+            Check(Plan(HubPlan(omni, omni.Files[0], null, omni.Files[3], save, [], imgRoot)) == "null" && Plan(HubPlan(omni, omni.Files[0], null, null, save, all, imgRoot)) != "null",
+                "no text encoder chosen: no plan, unless one is here");
+            Check(HubPlan(omni, omni.Files[0], q4, null, save, [], imgRoot) is [var m, var e, var v, var t] && m.Target == Path.Combine(omniDir, "qwen-image-2.1-step90000-FP8-comfy.safetensors") &&
+                (m.Repo, e.Repo, e.File.Name, v.File.Name, t.Repo) == (omni.Files[0].Repo, q4.Repo, q4.Path, "vae/qwen_image_2.1_vae_bf16.safetensors", "madebyollin/taeqi2_1") &&
+                new[] { e, v, t }.All(p => Path.GetDirectoryName(p.Target) == omniDir), "a whole Omni: model, encoder, VAE and preview into its folder");
+            Check(Plan(HubPlan(omni, omni.Files[0], q8, null, save, [.. all, @"x\qwen-image-2.1-step90000-FP8-comfy.safetensors"], imgRoot)) == "qwen-image-2.1-step90000-FP8-comfy.safetensors,taeqi2_1.safetensors",
+                "the Q8_0 encoder and the VAE here are skipped; a model elsewhere is not its own");
+            Check(Plan(HubPlan(omni, omni.Files[0], q4, null, save, all, imgRoot)).Contains("Qwen3VL-8B-Instruct-Q4_K_M.gguf"), "another encoder quant here is not the one chosen");
+            foreach (var f in new[] { omni.Files[0], q4, omni.Files[1] })
+            {
+                Directory.CreateDirectory(omniDir);
+                File.WriteAllBytes(Target(f), [1]);
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(LocalPath(imgRoot, omni.Files[4]))!);
+            File.WriteAllBytes(LocalPath(imgRoot, omni.Files[4]), [1]);
+            string Target(ImageFile f) => ModelFolderPath(save, omni.Files[0].Repo, f);
+            Check(Plan(HubPlan(omni, omni.Files[0], q4, omni.Files[3], save, [], imgRoot)) == "chatrlabs-omni-turbo-8step-fp32.safetensors" &&
+                Plan(HubPlan(omni, omni.Files[0], q8, null, save, [], imgRoot)) == "Qwen3VL-8B-Instruct-Q8_0.gguf", "an installed Omni plans only the LoRA or the other encoder");
+            // the Images page's scan: the image models folder's recipe download is the recipe, another quant there a model
+            Directory.CreateDirectory(Path.GetDirectoryName(LocalPath(imgRoot, Recipes[0].Files[0]))!);
+            File.WriteAllBytes(LocalPath(imgRoot, Recipes[0].Files[0]), [1]);
+            File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(LocalPath(imgRoot, Recipes[0].Files[0]))!, "z_image_turbo-Q8_0.gguf"), [2]);
+            Check(ScanImages(imgRoot) is var (imgModels, imgFiles) && imgModels.Select(i => Path.GetFileName(i.Path)).SequenceEqual(["z_image_turbo-Q8_0.gguf"]) &&
+                imgFiles.Contains(LocalPath(imgRoot, Recipes[0].Files[0])), "the image models folder: a recipe's download is not listed twice");
             // quants: the repo's model files smallest first, not its parts or folders; picking one swaps only the main file
             var zi = Defaults[0];
             var quants = Quants(zi, """[{"type":"file","path":"z_image_turbo-Q8_0.gguf","size":7},{"type":"file","path":"z_image_turbo-Q4_K.gguf","size":4},""" +
