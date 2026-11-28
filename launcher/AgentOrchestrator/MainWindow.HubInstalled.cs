@@ -335,7 +335,8 @@ public partial class MainWindow
     // One file to the Recycle Bin. Declined (the permanent-delete question answered No) → OperationCanceledException, the file stays.
     private static void HubRecycle(string path, ushort flags)
     {
-        var op = new ShFileOpStruct { wFunc = 3 /* FO_DELETE */, pFrom = path + "\0\0", fFlags = flags };
+        // owned by AO's window, so Windows' permanent-delete question opens in front of it, not behind
+        var op = new ShFileOpStruct { hwnd = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle, wFunc = 3 /* FO_DELETE */, pFrom = path + "\0\0", fFlags = flags };
         var result = SHFileOperation(ref op);
         if (op.fAnyOperationsAborted || result == 1223 /* ERROR_CANCELLED */)
             throw new OperationCanceledException();
