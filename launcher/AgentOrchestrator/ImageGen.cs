@@ -13,7 +13,7 @@ namespace AgentOrchestrator;
 // One model file: the sd-cli flag that takes it, its repo and path in the repo, and its size (shown before the download;
 // the download asks the hub for the real size).
 // Local: a file of this kind (by name) in the user's models folder is used instead of downloading it, e.g. any Qwen3.5-9B GGUF.
-// Flag --lora-model-dir: a LoRA. sd-server gets its folder, and the prompt it is sent (not the one shown or saved) gets <lora:<name>:1>.
+// Flag --lora-model-dir: a LoRA. sd-server gets its folder, and the prompt it is sent (not the one shown or saved) gets <lora:<name>:LoraStrength>.
 internal sealed record ImageFile(string Flag, string Repo, string Path, long Size, string Local = "");
 
 // Family: a model file whose name matches it (the user's models folder) is this recipe's main model (Files[0]); the rest of
@@ -58,6 +58,7 @@ internal sealed class ImageSettings
     public string RemoteProvider { get; set; } = ""; // comma-separated provider tags to pin, "" = OpenRouter chooses
     public string SharedModel { get; set; } = ""; // "" = not shared; a model id from the primary PC's /images/models otherwise (ImageShare.cs)
     public bool TurboLora { get; set; } = true; // the recipe's turbo LoRA used (ImageRecipe.Turbo); false for a recipe without one
+    public double LoraStrength { get; set; } = 1; // the turbo LoRA's weight, sent as <lora:name:LoraStrength> (the page's 0.1-1.5)
 }
 
 internal sealed record ImageProgress(int Step, int Steps, string Speed, bool Loading);
@@ -123,7 +124,7 @@ internal static class ImageGen
             new("--vae", "Comfy-Org/MOSS-Image", "vae/flux2-vae.safetensors", 336211292),
             new("--llm", "unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf", 5680522464, Local: @"^qwen3\.5-9b.*\.gguf$"),
             new("--tokenizer", "OpenMOSS-Team/MOSS-Image-Base", "tokenizer/tokenizer.json", 19989325),
-            new(LoraFlag, "DeVilDoNia/HaDeS-MOSS-Turbo", "HaDeS-MOSS-Turbo-8steps-sft-v1.0.safetensors", 3564296, Local: @"^hades-moss-turbo-8steps-sft.*\.safetensors$"),
+            new(LoraFlag, "DeVilDoNia/HaDeS-MOSS-Turbo", "HaDeS-MOSS-Turbo-8steps-v0.7.safetensors", 3564208, Local: @"^hades-moss-turbo-8steps-v0\.7.*\.safetensors$"), // v0.7 over sft-v1.0: softer, more natural
             new(TaesdFlag, "madebyollin/taef2", "taef2.safetensors", 10723524),
         ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"moss[-_ ]?image", Plain: (20, 3.0, "", true)),
         new("sdxl", "SDXL 1.0", "",
@@ -360,6 +361,7 @@ internal static class ImageGen
     {
         var args = new List<string>();
         var prompt = s.Prompt;
+        static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
         foreach (var (file, path) in recipe.Files.Zip(paths))
             if (file.Flag == LoraFlag)
             {
@@ -367,13 +369,12 @@ internal static class ImageGen
                 var name = Path.GetFileNameWithoutExtension(path);
                 // a dropped picture's prompt may carry it already, perhaps at another weight
                 if (!Regex.IsMatch(prompt, $@"<lora:{Regex.Escape(name)}(:[^>]*)?>", RegexOptions.IgnoreCase))
-                    prompt += $" <lora:{name}:1>";
+                    prompt += $" <lora:{name}:{F(s.LoraStrength)}>";
             }
             else if (file.Flag == TaesdFlag)
                 args.AddRange([file.Flag, path, "--taesd-preview-only"]);
             else
                 args.AddRange([file.Flag, path]);
-        static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
         args.AddRange(["-p", prompt]);
         if (recipe.Negative && s.Negative.Trim().Length > 0)
             args.AddRange(["-n", s.Negative]);
@@ -638,7 +639,7 @@ internal static class ImageGen
         // MOSS's Turbo LoRA switch: on, the LoRA folder and tag at 8 steps, CFG 1; off, neither at 20 steps, CFG 3 with its negative; a new server context
         var mossRecipe = Recipe("moss-image-sft");
         string[] Run(ImageRecipe r) => [.. Args(r, new() { Prompt = "p", Negative = "n", Steps = r.Steps, Cfg = r.Cfg, Sampler = r.Sampler, LowVram = false }, Paths(r, "", [], root), "o.png")];
-        Check(Run(mossRecipe.Turbo(true)) is var on && on.Contains(LoraFlag) && on[Array.IndexOf(on, "-p") + 1] == "p <lora:HaDeS-MOSS-Turbo-8steps-sft-v1.0:1>" &&
+        Check(Run(mossRecipe.Turbo(true)) is var on && on.Contains(LoraFlag) && on[Array.IndexOf(on, "-p") + 1] == "p <lora:HaDeS-MOSS-Turbo-8steps-v0.7:1>" &&
             on[Array.IndexOf(on, "--steps") + 1] == "8" && on[Array.IndexOf(on, "--cfg-scale") + 1] == "1" && !on.Contains("-n"),
             "MOSS Turbo LoRA on: the LoRA folder and tag, 8 steps, CFG 1, no negative");
         Check(Run(mossRecipe.Turbo(false)) is var off && !off.Contains(LoraFlag) && !off.Any(a => a.Contains("<lora:")) &&
@@ -651,6 +652,17 @@ internal static class ImageGen
             "the switch moves steps, guidance and sampler that are the defaults; hand-edited steps stay");
         Check(Recipes.Where(r => r.Plain is not null).Select(r => r.Id).SequenceEqual(["qwen-image-2.1-omni", "moss-image-sft"]) &&
             Recipes.All(r => r.Plain is null == !r.Files.Any(f => f.Flag == LoraFlag)), "the recipes with a LoRA have the switch, no others");
+        // the LoRA strength: MOSS's v0.7 LoRA at the page's weight, in the invariant culture; kept in the picture's .json and the settings' per-recipe list
+        Check(mossRecipe.Files.Single(f => f.Flag == LoraFlag) is { Path: "HaDeS-MOSS-Turbo-8steps-v0.7.safetensors", Size: 3564208 }, "MOSS's LoRA is HaDeS v0.7");
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE"); // "0,7" if the culture leaked in
+        string Tag(double w) => Args(mossRecipe, new() { Prompt = "p", Steps = 8, Cfg = 1, LoraStrength = w }, Paths(mossRecipe, "", [], root), "o.png") is var a ? a[a.IndexOf("-p") + 1] : "";
+        var (tag07, tag1) = (Tag(0.7), Tag(1));
+        CultureInfo.CurrentCulture = culture;
+        Check(tag07 == "p <lora:HaDeS-MOSS-Turbo-8steps-v0.7:0.7>" && tag1 == "p <lora:HaDeS-MOSS-Turbo-8steps-v0.7:1>", $"the LoRA tag carries the strength ({tag07} / {tag1})");
+        Check(JsonSerializer.Deserialize<ImageSettings>(JsonSerializer.Serialize(new ImageSettings { LoraStrength = 0.7 }))!.LoraStrength == 0.7 && new ImageSettings().LoraStrength == 1 &&
+            JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { ImageLoraStrength = { ["moss-image-sft"] = 0.85 } }))!.ImageLoraStrength["moss-image-sft"] == 0.85,
+            "the strength survives the picture's .json (1 by default) and the settings");
         JsonNode Job(string json) => JsonNode.Parse(json)!;
         Check(JobProgress(Job("""{"status":"generating","progress":{"stage":"sampling","completed":3,"total":8,"stage_elapsed_ms":3690}}"""), true) == new ImageProgress(3, 8, "1.23 s/it", false) &&
             JobProgress(Job("""{"status":"generating","progress":{"stage":"sampling","completed":4,"total":8,"stage_elapsed_ms":1000}}"""), false) is { Speed: "4.00 it/s" } &&

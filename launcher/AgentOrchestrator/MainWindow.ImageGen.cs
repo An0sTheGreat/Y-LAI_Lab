@@ -32,7 +32,8 @@ public partial class MainWindow
     private TextBlock _imgWidthHint => _imgSize.WidthHint;
     private TextBlock _imgHeightHint => _imgSize.HeightHint;
     private FrameworkElement _imgNegativeRow = null!;
-    private Slider _imgSteps = null!, _imgCfg = null!, _imgStrength = null!;
+    private Slider _imgSteps = null!, _imgCfg = null!, _imgStrength = null!, _imgLora = null!;
+    private FrameworkElement _imgLoraCell = null!; // the LoRA strength: shown for a recipe with a turbo LoRA while its switch is on
     private CheckBox _imgLowVram = null!, _imgTurbo = null!;
     private string _imgInit = "";
     private TextBlock _imgRuntimeText = null!, _imgStatus = null!, _imgVramHint = null!, _imgInitText = null!;
@@ -230,7 +231,7 @@ public partial class MainWindow
                 Aspect = now.Aspect, CustomWidth = now.CustomWidth, CustomHeight = now.CustomHeight, Width = now.Width, Height = now.Height,
                 RecipeId = recipe.Id, LocalModel = local, Prompt = _imgPrompt.Text, Negative = _imgNegative.Text, Steps = run.Steps, Cfg = run.Cfg, Sampler = run.Sampler,
                 Seed = ReadSeed(), Batch = _imgBatch.SelectedIndex + 1, LowVram = _imgLowVram.IsChecked == true, Strength = _imgStrength.Value, InitImage = _imgInit,
-                TurboLora = TurboOn(recipe),
+                TurboLora = TurboOn(recipe), LoraStrength = LoraStrengthOf(recipe.Id),
             });
             RefreshImageQuant();
         };
@@ -242,11 +243,6 @@ public partial class MainWindow
             b.Click += (_, _) => click();
             return b;
         }
-        var hideMissing = HideMissingSwitch("ImagesHideMissing", RefreshImageRecipes);
-        hideMissing.Margin = new Thickness(12, 0, 0, 0);
-        hideMissing.VerticalAlignment = VerticalAlignment.Center;
-        _imgHideMissing = (ToggleButton)hideMissing.Children[0];
-        DockPanel.SetDock(hideMissing, Dock.Right);
         _imgQuant = new ComboBox { Tag = "ImagesQuant", Width = 170, Margin = new Thickness(8, 0, 0, 0), ToolTip = "The model's quant: smaller downloads faster and needs less VRAM, larger looks better. The text encoder and VAE are shared by every quant." };
         _imgQuant.SelectionChanged += (_, _) =>
         {
@@ -262,7 +258,6 @@ public partial class MainWindow
             ImageGen.SetQuant(id, pick);
             RefreshImageRecipes(); // the list's Download sizes
         };
-        DockPanel.SetDock(_imgQuant, Dock.Right);
         // a recipe with a turbo LoRA: with it (its few steps) or without (the model's own steps, guidance and negative), remembered per recipe
         _imgTurbo = new CheckBox { Content = "Turbo LoRA", Tag = "ImagesTurbo", Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Runs the model with its turbo LoRA: a few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower)" };
@@ -278,8 +273,19 @@ public partial class MainWindow
             (_imgSteps.Value, _imgCfg.Value, _imgSampler.SelectedIndex) = (steps, cfg, Array.IndexOf(ImageGen.Samplers, newSampler) + 1);
             ShowImageSource(); // the negative row
         };
-        DockPanel.SetDock(_imgTurbo, Dock.Right);
-        _imgLocalPanel = new StackPanel { Children = { new DockPanel { Children = { hideMissing, _imgTurbo, _imgQuant, _imgRecipe } } } }; // beside the list: the page's height stays
+        // beside the list (the page's height stays), or under it when the window is too narrow for the list's MinWidth beside them (9:16)
+        _imgRecipe.MinWidth = 150;
+        var extras = new StackPanel { Orientation = Orientation.Horizontal, Children = { _imgQuant, _imgTurbo } };
+        var modelRow = new DockPanel { Children = { extras, _imgRecipe } };
+        void PlaceExtras()
+        {
+            var under = modelRow.ActualWidth - extras.Children.Cast<FrameworkElement>().Sum(c => c.DesiredSize.Width) < _imgRecipe.MinWidth; // not extras' own (its margin moves)
+            DockPanel.SetDock(extras, under ? Dock.Bottom : Dock.Right);
+            (extras.HorizontalAlignment, extras.Margin) = under ? (HorizontalAlignment.Left, new Thickness(-8, 6, 0, 0)) : (HorizontalAlignment.Stretch, new Thickness(0));
+        }
+        modelRow.SizeChanged += (_, _) => PlaceExtras();
+        extras.SizeChanged += (_, _) => PlaceExtras(); // the quant or the switch shown or hidden
+        _imgLocalPanel = new StackPanel { Children = { modelRow } };
         _imgRemoteModelButton = SourceButton("", "ImagesRemoteModelButton", ChooseImageModel);
         _imgRemoteProvidersButton = SourceButton("", "ImagesRemoteProvidersButton", ChooseImageProviders);
         (_imgRemoteModelButton.Margin, _imgRemoteModelButton.FontSize, _imgRemoteProvidersButton.FontSize) = (new Thickness(0), 12, 12);
@@ -387,7 +393,18 @@ public partial class MainWindow
         // the parameters (no header of their own: the line above sets them off, and the page has no height to spare)
         var steps = SliderCell("Steps", 1, 100, 1, "0", "ImagesStepsBox", out _imgSteps);
         var guidance = SliderCell("Guidance", 0, 20, 0.5, "0.0", "ImagesGuidanceBox", out _imgCfg);
-        var stepsRow = Pair(0, steps, guidance);
+        // the LoRA strength between them: hidden, Steps and Guidance keep their margins
+        _imgLoraCell = SliderCell("LoRA strength", 0.1, 1.5, 0.05, "0.00", "ImagesLoraBox", out _imgLora);
+        _imgLoraCell.ToolTip = "How strongly the turbo LoRA applies: lower looks softer and more natural, too low leaves noise";
+        _imgLora.Value = 1;
+        _imgLora.ValueChanged += (_, _) =>
+        {
+            if (_imgApplying || _imgRecipe.SelectedIndex < 0 || ImageChoice(_imgRecipe.SelectedIndex).Recipe is not { Plain: not null } recipe)
+                return;
+            _settings.ImageLoraStrength[recipe.Id] = Math.Round(_imgLora.Value, 2);
+            _settings.Save();
+        };
+        var stepsRow = Pair(0, steps, _imgLoraCell, guidance);
         _imgLocalOnly.AddRange([stepsRow, steps, guidance]);
         _imgSize = new ImageSizeControls("Images", () => _imgSharedMode && SharedPick is { } shared ? shared.Multiple : ImageChoice(_imgRecipe.SelectedIndex).Recipe.Multiple);
         var aspectRow = Inline("Aspect ratio", _imgSize.AspectRow);
@@ -491,7 +508,8 @@ public partial class MainWindow
             cardGrid.Children.Add(section);
         }
         foreach (var field in new Control[] { _imgRecipe, _imgSharedModel, _imgPrompt, _imgNegative, _imgAspect, _imgWidth, _imgHeight, _imgBatch, _imgSeed, _imgSampler, _imgScheduler,
-            (Control)((DockPanel)((StackPanel)steps).Children[0]).Children[0], (Control)((DockPanel)((StackPanel)guidance).Children[0]).Children[0] })
+            (Control)((DockPanel)((StackPanel)steps).Children[0]).Children[0], (Control)((DockPanel)((StackPanel)guidance).Children[0]).Children[0],
+            (Control)((DockPanel)((StackPanel)_imgLoraCell).Children[0]).Children[0] })
         {
             field.SetResourceReference(Control.BackgroundProperty, "Field");
             field.SetResourceReference(Control.BorderBrushProperty, "Border");
@@ -699,6 +717,7 @@ public partial class MainWindow
         ImagesView.Children.Add(page);
         HookImageDrop();
         RefreshImageRecipes(); // the items first: Apply selects one
+        _settings.ImageGen.LoraStrength = LoraStrengthOf(_settings.ImageGen.RecipeId); // the slider's last value, not the last picture's
         ApplyImageSettings(_settings.ImageGen);
     }
 
@@ -732,7 +751,9 @@ public partial class MainWindow
         {
             _imgTurbo.IsChecked = s.TurboLora;
             SetTurbo(recipe.Id, s.TurboLora);
+            _settings.ImageLoraStrength[recipe.Id] = Math.Clamp(Math.Round(s.LoraStrength, 2), 0.1, 1.5);
         }
+        _imgLora.Value = LoraStrengthOf(recipe.Id);
         ShowImageSource();
         _imgPrompt.Text = s.Prompt;
         _imgNegative.Text = s.Negative;
@@ -764,11 +785,15 @@ public partial class MainWindow
             Strength = Math.Round(_imgStrength.Value, 2), InitImage = _imgInit,
             RemoteModel = _imgRemoteMode ? _imgRemoteModel.Id.Trim() : "", RemoteProvider = _imgRemoteMode ? string.Join(", ", _imgRemoteProviders) : "",
             TurboLora = _imgSharedMode || TurboOn(recipe) && recipe.Plain is not null, // the primary PC runs its own default
+            LoraStrength = LoraStrengthOf(recipe.Id),
         };
     }
 
     // The recipe's Turbo LoRA switch (AppSettings.ImageLoraOff); on for a recipe without one, which Turbo leaves as it is.
     private bool TurboOn(ImageRecipe recipe) => !_settings.ImageLoraOff.Contains(recipe.Id);
+
+    // The recipe's LoRA strength slider (AppSettings.ImageLoraStrength); 1 for a recipe without a LoRA.
+    private double LoraStrengthOf(string id) => _settings.ImageLoraStrength.GetValueOrDefault(id, 1);
 
     private void SetTurbo(string id, bool on)
     {
@@ -831,6 +856,7 @@ public partial class MainWindow
         _imgNegativeRow.Visibility = Shown(_imgSharedMode ? SharedPick?.Negative == true
             : !_imgRemoteMode && _imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe is var picked && picked.Turbo(TurboOn(picked)).Negative);
         _imgTurbo.Visibility = Shown(_imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe.Plain is not null);
+        _imgLoraCell.Visibility = Shown(!_imgRemoteMode && !_imgSharedMode && _imgTurbo.Visibility == Visibility.Visible && TurboOn(ImageChoice(_imgRecipe.SelectedIndex).Recipe));
         _imgRemoteModelButton.Content = (_imgRemoteModel.Id.Length == 0 ? "Choose a model…" : _imgRemoteModel.Name.Length > 0 ? _imgRemoteModel.Name : _imgRemoteModel.Id) + " ▾";
         _imgRemoteProvidersButton.Content = "Providers: " + (_imgRemoteProviders.Count == 0 ? "any" : string.Join(", ", _imgRemoteProviders));
     }
@@ -1157,14 +1183,14 @@ public partial class MainWindow
         _imgApplying = true;
         string Gb(long b) => $"{b / (double)(1L << 30):0.0} GB";
         long Missing(ImageRecipe r, string local) => MissingImageFiles(r.Turbo(TurboOn(r)), local).Sum(f => f.Size);
-        // the items keep their places (ImageChoice reads the index): one not downloaded is only collapsed while the switch is on, never the current pick
+        // the items keep their places (ImageChoice reads the index): one not downloaded is collapsed (Model Hub downloads them), never the current pick
         _imgRecipe.ItemsSource = ImageGen.Recipes.Select((r, i) =>
             {
                 var missing = Missing(r, "");
                 return new ComboBoxItem
                 {
                     Content = $"{r.Name}{(r.Note.Length > 0 ? " · " + r.Note : "")} — {(missing == 0 ? "Downloaded" : $"Download ({Gb(missing)})")}",
-                    Visibility = (_settings.ImageHideMissing && missing > 0 || RecipeCovered(r)) && i != index ? Visibility.Collapsed : Visibility.Visible,
+                    Visibility = (missing > 0 || RecipeCovered(r)) && i != index ? Visibility.Collapsed : Visibility.Visible,
                 };
             })
             .Concat(_imgLocal.Select((m, i) =>
@@ -1174,7 +1200,8 @@ public partial class MainWindow
                     Visibility = IsRecipeFile(m) && ImageGen.Recipes.Length + i != index ? Visibility.Collapsed : Visibility.Visible };
             })).ToList();
         _imgRecipe.SelectedIndex = Math.Clamp(index, 0, _imgRecipe.Items.Count - 1);
-        _imgFolderText.Text = $"{(_imgLocal.Count == 0 ? "No image models" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")}")} in {ImageModelsFolder}";
+        _imgFolderText.Text = _imgLocal.Count == 0 && ImageGen.Recipes.All(r => Missing(r, "") > 0) ? "No image models downloaded yet: get one in Model Hub"
+            : $"{(_imgLocal.Count == 0 ? "No image models" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")}")} in {ImageModelsFolder}";
         _imgFolderText.ToolTip = ImageModelsFolder;
         _imgApplying = false;
         RefreshImageQuant();
@@ -1640,6 +1667,7 @@ public partial class MainWindow
         var turbo = recipe is null || TurboOn(recipe); // the Images page's switch for the recipe
         var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps);
         run.TurboLora = turbo && recipe?.Plain is not null;
+        run.LoraStrength = LoraStrengthOf(run.RecipeId); // and its LoRA strength
         if (run.Prompt.Length == 0)
             return ("ERROR: the prompt is empty", null, false);
         var local = run.SharedModel.Length == 0 && run.RemoteModel.Length == 0;
