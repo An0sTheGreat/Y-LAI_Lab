@@ -3487,6 +3487,35 @@ public partial class MainWindow : Window
                         return Fail();
                     }
                 }
+                // Turbo LoRA: shown only for a recipe with a LoRA; off gives MOSS its own guidance (3) and keeps steps typed by hand
+                {
+                    int RecipeAt(string id) => Enumerable.Range(0, _imgRecipe.Items.Count).FirstOrDefault(i => ImageChoice(i).Recipe.Id == id, -1);
+                    void FlipTurbo(bool on) { _imgTurbo.IsChecked = on; _imgTurbo.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
+                    var (recipeWas, plain, moss) = (_imgRecipe.SelectedIndex, RecipeAt("z-image-turbo"), RecipeAt("moss-image-sft"));
+                    if (plain < 0 || moss < 0)
+                    {
+                        Console.Error.WriteLine($"ui-smoke: Turbo LoRA: recipes not listed (z-image-turbo {plain}, moss-image-sft {moss})");
+                        return Fail();
+                    }
+                    _imgRecipe.SelectedIndex = plain;
+                    await Settle();
+                    var hiddenForPlain = _imgTurbo.Visibility != Visibility.Visible;
+                    _imgRecipe.SelectedIndex = moss;
+                    await Settle();
+                    var shownOnForMoss = _imgTurbo.Visibility == Visibility.Visible && _imgTurbo.IsChecked == true && _imgCfg.Value == 1;
+                    _imgSteps.Value = 12; // typed by hand
+                    FlipTurbo(false);
+                    var off = ((int)_imgSteps.Value, _imgCfg.Value);
+                    FlipTurbo(true);
+                    var on = ((int)_imgSteps.Value, _imgCfg.Value);
+                    _imgRecipe.SelectedIndex = recipeWas;
+                    await Settle();
+                    if (!hiddenForPlain || !shownOnForMoss || off != (12, 3) || on != (12, 1))
+                    {
+                        Console.Error.WriteLine($"ui-smoke: Turbo LoRA: hidden for z-image {hiddenForPlain}, shown and on for MOSS {shownOnForMoss}, off {off}, on {on}");
+                        return Fail();
+                    }
+                }
                 if (!ImageDropSmoke())
                     return Fail();
                 // the page never scrolls: at 1280x720 with Advanced open the card's content fits it, and the right column ends where the card does
