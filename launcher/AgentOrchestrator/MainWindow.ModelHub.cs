@@ -352,7 +352,7 @@ public partial class MainWindow
             Child = new DockPanel { Children = { stripCancel, _hubStripText } },
         };
         _hubStrip.SetResourceReference(Border.BackgroundProperty, "Card");
-        var top = new StackPanel { Children = { _hubStrip, searchRow } };
+        var top = new StackPanel { Children = { _hubStrip, HubModeSwitch(), searchRow } };
 
         // ---- results (left) and detail (right)
         _hubStatus = new StackPanel { Tag = "HubStatus", Margin = new Thickness(10, 8, 10, 8), Visibility = Visibility.Collapsed };
@@ -392,12 +392,18 @@ public partial class MainWindow
         var header = new DockPanel { Children = { chips, new StackPanel { Children = { title, intro } } } };
         Grid.SetRow(top, 1);
         Grid.SetRow(body, 2);
+        _hubInstalledHost = BuildHubInstalled();
+        Grid.SetRow(_hubInstalledHost, 2);
         page.Children.Add(header);
         page.Children.Add(top);
         page.Children.Add(body);
+        page.Children.Add(_hubInstalledHost);
+        _hubBrowseOnly = [searchRow, body];
+        HubMode(false);
+        HubRescanInstalled(); // the switch's count
         page.PreviewKeyDown += (_, e) =>
         {
-            if (e.Key is Key.Up or Key.Down or Key.Enter && HubKey(e.Key, e.OriginalSource == _hubSearch))
+            if (!_hubShowInstalled && e.Key is Key.Up or Key.Down or Key.Enter && HubKey(e.Key, e.OriginalSource == _hubSearch))
                 e.Handled = true;
         };
         ModelHubView.Children.Clear();
@@ -1027,7 +1033,10 @@ public partial class MainWindow
         return icon;
     }
 
-    // A file's size coloured by its share of the GPU's memory (HubLogic.SizeToneOf): accent, amber, rose; muted when VRAM is
+    // A size's "normal" blue: the same in every theme (the accent is terracotta in some), readable on light and dark.
+    internal static readonly Color HubSizeBlue = Color.FromRgb(0x4A, 0x8F, 0xE7);
+
+    // A file's size coloured by its share of the GPU's memory (HubLogic.SizeToneOf): blue, amber, rose; muted when VRAM is
     // unknown. The tip says the share. Per file only: a total stays muted.
     private TextBlock HubSizeLabel(long bytes)
     {
@@ -1035,7 +1044,7 @@ public partial class MainWindow
         var label = RemoteMuted(HubLogic.FormatSize(bytes));
         label.ToolTip = tip;
         if (tone == HubLogic.SizeTone.Normal)
-            label.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            label.Foreground = new SolidColorBrush(HubSizeBlue);
         else if (tone != HubLogic.SizeTone.Neutral)
             label.Foreground = new SolidColorBrush(HubFitColor(tone == HubLogic.SizeTone.Warning ? Fit.Marginal : Fit.Oom)!.Value);
         return label;
@@ -1951,8 +1960,8 @@ public partial class MainWindow
             await Show(Mini);
             if (_hubVariant?.Label != "Q4_K_M" || Button() != "Download True")
                 return Fail($"Mini: weights {_hubVariant?.Label}, button {Button()}");
-            // the weights' size in the accent colour (3 MB of a 4 GB GPU), its share in the tip
-            if (Find<TextBlock>("HubWeightsSize") is not { } weightsSize || weightsSize.Foreground != FindResource("Accent") || (weightsSize.ToolTip as string)?.EndsWith(" MB · 0% of your 4 GB GPU", StringComparison.Ordinal) != true)
+            // the weights' size in the fixed blue (3 MB of a 4 GB GPU; not the theme's accent), its share in the tip
+            if (Find<TextBlock>("HubWeightsSize") is not { } weightsSize || (weightsSize.Foreground as SolidColorBrush)?.Color != Color.FromRgb(0x4A, 0x8F, 0xE7) || (weightsSize.ToolTip as string)?.EndsWith(" MB · 0% of your 4 GB GPU", StringComparison.Ordinal) != true)
                 return Fail($"Mini's size colour: {Find<TextBlock>("HubWeightsSize")?.Foreground}, tip {Find<TextBlock>("HubWeightsSize")?.ToolTip}");
             var versionWas = _localModelsVersion;
             SmokeClick(Find<Button>("HubDownload")!);
@@ -2139,6 +2148,51 @@ public partial class MainWindow
                 Plan() != "Everything is on this PC" || Button() != "Download selected files False" ||
                 !BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().Any(i => i.Header as string == "HaDeS-MOSS-Turbo-8steps-sft-v1.0  (installed)"))
                 return Fail($"LoRA downloaded: {Wrong(MossLora)}, fetched [{string.Join(", ", fetched)}], plan \"{Plan()}\", button {Button()}");
+            // Installed: MOSS (opened: its model and 5 parts, sizes), Mini (a chat GGUF in the cache), the filters, the folder
+            // total; a second MOSS model elsewhere uses the same encoder and LoRA: they're "shared", the VAE beside MOSS is not
+            var otherMoss = Path.Combine(imagesDir, "Other", "MOSS-Image-SFT-Q8_0.gguf");
+            Directory.CreateDirectory(Path.GetDirectoryName(otherMoss)!);
+            File.WriteAllBytes(otherMoss, new byte[1000]);
+            var (mossFile, miniFile) = (Path.Combine(mossFolder, "MOSS-Image-SFT-Q4_K.gguf"), Path.Combine(snapshot, "Mini-Q4_K_M.gguf"));
+            Border? Installed(string path) => Find<Border>("HubInstalled:" + path);
+            string InstalledRows() => string.Join(", ", (Find<StackPanel>("HubInstalledRows")?.Children.OfType<Border>() ?? []).Select(r => Path.GetFileName(((string)r.Tag)["HubInstalled:".Length..])));
+            if (Find<Button>("HubModeInstalled") is not { } installedTab)
+                return Fail("no Installed switch");
+            SmokeClick(installedTab);
+            for (var i = 0; i < 100 && Installed(otherMoss) is null; i++)
+                await Task.Delay(50);
+            if (Installed(mossFile) is not { } mossRow || Installed(miniFile) is null || Installed(otherMoss) is null ||
+                installedTab.Content as string != $"Installed · {Find<StackPanel>("HubInstalledRows")!.Children.Count}" ||
+                SmokeFind<TextBlock>(Installed(miniFile)!, t => t.Tag as string == "HubInstalledSize")?.Text != HubLogic.FormatSize(HubFakeHandler.MiniFiles["Mini-Q4_K_M.gguf"].Length) || Find<ScrollViewer>("HubScroll")?.IsVisible == true)
+                return Fail($"Installed: [{InstalledRows()}], switch \"{installedTab.Content}\"");
+            if (SmokeFind<Button>(mossRow, b => b.Tag as string == "HubInstalledExpand") is { } expand)
+                SmokeClick(expand);
+            await Task.Delay(200);
+            var mossParts = SmokeFind<StackPanel>(mossRow, p => p.Tag as string == "HubInstalledParts") is { Visibility: Visibility.Visible } partsPanel
+                ? string.Join(", ", partsPanel.Children.OfType<DockPanel>().Select(d => $"{((string)d.Tag)["HubInstalledPart:".Length..]} {SmokeFind<TextBlock>(d, t => t.Tag as string == "HubInstalledPartSize")?.Text}"))
+                : "";
+            var wantParts = string.Join(", ", new[] { "MOSS-Image-SFT-Q4_K.gguf", "flux2-vae.safetensors", "Qwen3.5-9B-Q4_K_M.gguf", "tokenizer.json", MossLora, "taef2.safetensors" }
+                .Select(n => $"{n} {HubLogic.FormatSize(HubFakeHandler.ImageFiles[n].Length)}"));
+            bool Shared(string part) => SmokeFind<DockPanel>(mossRow, d => d.Tag as string == "HubInstalledPart:" + part) is { } d && SmokeFind<Border>(d, t => t.Tag as string == "HubTag:shared") is not null;
+            if (mossParts != wantParts || !Shared("Qwen3.5-9B-Q4_K_M.gguf") || !Shared(MossLora) || Shared("flux2-vae.safetensors"))
+                return Fail($"MOSS's parts: [{mossParts}], encoder shared {Shared("Qwen3.5-9B-Q4_K_M.gguf")}, VAE shared {Shared("flux2-vae.safetensors")}");
+            var imagesBytes = HubFakeHandler.ImageFiles.Values.Sum(v => (long)v.Length) + 1000;
+            if (Find<TextBlock>("HubInstalledFolder:" + imagesDir + "Size")?.Text != HubLogic.FormatSize(imagesBytes) || string.IsNullOrEmpty(Find<TextBlock>("HubInstalledTotalSize")?.Text))
+                return Fail($"Installed totals: {imagesDir} {Find<TextBlock>("HubInstalledFolder:" + imagesDir + "Size")?.Text} (want {HubLogic.FormatSize(imagesBytes)}), total {Find<TextBlock>("HubInstalledTotalSize")?.Text}");
+            snap("26-hub-installed", null);
+            Find<TextBox>("HubInstalledFilter")!.Text = "mini";
+            var filtered = InstalledRows();
+            Find<TextBox>("HubInstalledFilter")!.Text = "";
+            SmokeClick(Find<Button>("HubInstalledKind:Image")!);
+            var images = InstalledRows();
+            SmokeClick(Find<Button>("HubInstalledKind:Chat")!);
+            var chats = InstalledRows();
+            SmokeClick(Find<Button>("HubInstalledKind:All")!);
+            if (filtered != "Mini-Q4_K_M.gguf" || images.Contains("Mini") || !images.Contains("MOSS-Image-SFT-Q8_0") || chats.Contains("MOSS") || !chats.Contains("Mini-Q4_K_M"))
+                return Fail($"Installed filters: \"mini\" [{filtered}], Image [{images}], Chat [{chats}]");
+            SmokeClick(Find<Button>("HubModeBrowse")!);
+            await Task.Delay(100);
+
             // an image repo of a family AO doesn't know: today's single Download and the note
             await Show(HubFakeHandler.Flux);
             if (Find<TextBlock>("HubImageUnknown") is null || Find<DockPanel>("HubEncoderRow") is not null || Button() != "Download True")
