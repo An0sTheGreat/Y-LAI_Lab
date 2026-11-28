@@ -394,8 +394,8 @@ public partial class MainWindow
         var steps = SliderCell("Steps", 1, 100, 1, "0", "ImagesStepsBox", out _imgSteps);
         var guidance = SliderCell("Guidance", 0, 20, 0.5, "0.0", "ImagesGuidanceBox", out _imgCfg);
         // the LoRA strength between them: hidden, Steps and Guidance keep their margins
-        _imgLoraCell = SliderCell("LoRA strength", 0.1, 1.5, 0.05, "0.00", "ImagesLoraBox", out _imgLora);
-        _imgLoraCell.ToolTip = "How strongly the turbo LoRA applies: lower looks softer and more natural, too low leaves noise";
+        _imgLoraCell = SliderCell("Strength", 0.1, 1.5, 0.05, "0.00", "ImagesLoraBox", out _imgLora); // "LoRA strength" is cut off in a narrow (9:16) window
+        _imgLoraCell.ToolTip = "Turbo LoRA strength: lower looks softer and more natural, too low leaves noise";
         _imgLora.Value = 1;
         _imgLora.ValueChanged += (_, _) =>
         {
