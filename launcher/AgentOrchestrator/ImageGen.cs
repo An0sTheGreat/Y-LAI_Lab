@@ -118,6 +118,13 @@ internal static class ImageGen
             new("--llm", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf", 5027784800, Local: @"^qwen3-?vl-8b.*\.gguf$"),
             new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264),
         ], Steps: 20, Cfg: 6.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image(?!.*(omni|step90000|turbo))"),
+        new("qwen-image-2.1-turbo", "Qwen-Image 2.1 Turbo", "8 steps",
+        [
+            new("--diffusion-model", "unsloth/Qwen-Image-2.1-Turbo-GGUF", "qwen-image-2.1-turbo-Q4_K_M.gguf", 4199565120),
+            new("--vae", "Comfy-Org/Qwen-Image-2.1", "vae/qwen_image_2.1_vae_bf16.safetensors", 675509688),
+            new("--llm", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf", 5027784800, Local: @"^qwen3-?vl-8b.*\.gguf$"),
+            new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264),
+        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image.*turbo"),
         new("moss-image-sft", "MOSS-Image SFT", "Turbo LoRA · 8 steps",
         [
             new("--diffusion-model", "leejet/MOSS-Image-SFT-GGUF", "MOSS-Image-SFT-Q4_K.gguf", 3327400800),
@@ -339,12 +346,31 @@ internal static class ImageGen
         return ([.. models.OrderBy(m => Array.IndexOf(Recipes, m.Recipe)).ThenBy(m => System.IO.Path.GetFileName(m.Path), StringComparer.OrdinalIgnoreCase)], files);
     }
 
-    // Where each of the recipe's files is: the local main model, a matching file in the models folder, else the download.
-    public static List<string> Paths(ImageRecipe recipe, string localModel, IReadOnlyList<string> folderFiles, string modelsRoot) =>
+    // Where each of the recipe's files is: the local main model; a file in the models folder that can be it (Choices), the one
+    // picked on the Images page (picks: flag -> path) when it is one of them, else the first; else the download.
+    public static List<string> Paths(ImageRecipe recipe, string localModel, IReadOnlyList<string> folderFiles, string modelsRoot, IReadOnlyDictionary<string, string>? picks = null) =>
         [.. recipe.Files.Select((f, i) => i == 0 && localModel.Length > 0 ? localModel
-            : f.Local.Length > 0 && folderFiles.FirstOrDefault(p => Regex.IsMatch(System.IO.Path.GetFileName(p), f.Local, RegexOptions.IgnoreCase) &&
-                !Regex.IsMatch(System.IO.Path.GetFileName(p), "mmproj", RegexOptions.IgnoreCase)) is { } found ? found
+            : Choices(f, localModel, folderFiles) is [var first, ..] choices
+                ? picks?.GetValueOrDefault(f.Flag) is { } pick && choices.Contains(pick, StringComparer.OrdinalIgnoreCase) ? pick : first
             : LocalPath(modelsRoot, f))];
+
+    // The files in the models folder that can be one of a recipe's parts: by its Local pattern anywhere, or by its own file name
+    // beside the main model (a hub download's <Save to>\<model>\ holds the model and its parts). Those nearest the main model first.
+    public static List<string> Choices(ImageFile file, string localModel, IReadOnlyList<string> folderFiles)
+    {
+        var dir = localModel.Length > 0 ? System.IO.Path.GetDirectoryName(localModel) : null;
+        bool Own(string p) => dir is not null && string.Equals(System.IO.Path.GetDirectoryName(p), dir, StringComparison.OrdinalIgnoreCase);
+        var own = System.IO.Path.GetFileName(file.Path);
+        return [.. folderFiles.Where(p => System.IO.Path.GetFileName(p) is var n && !Regex.IsMatch(n, "mmproj", RegexOptions.IgnoreCase) &&
+                (file.Local.Length > 0 && Regex.IsMatch(n, file.Local, RegexOptions.IgnoreCase) || Own(p) && string.Equals(n, own, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(Near)];
+        // how many folders deep a file's path shares the main model's (its own folder most, a comfy-style sibling vae folder next)
+        int Near(string p) => dir is null ? 0 : System.IO.Path.GetDirectoryName(p)!.Split('\\').Zip(dir.Split('\\')).TakeWhile(x => string.Equals(x.First, x.Second, StringComparison.OrdinalIgnoreCase)).Count();
+    }
+
+    // A model downloaded with its parts from the hub: <Save to>\<model>\<file> (the model's repo name names its folder).
+    public static string ModelFolderPath(string root, string modelRepo, ImageFile file) =>
+        Path.Combine(root, modelRepo.Split('/')[^1], System.IO.Path.GetFileName(file.Path));
 
     // The Turbo LoRA switch flipped to on: steps, guidance and sampler that are the other side's defaults follow it; edited ones stay.
     public static (int Steps, double Cfg, string Sampler) TurboFlip(ImageRecipe recipe, bool on, int steps, double cfg, string sampler)
@@ -543,7 +569,7 @@ internal static class ImageGen
         var z = Recipe("z-image-turbo");
         var sdxl = Recipe("sdxl");
         // The chat's Image Gen: the model resolved, the run as the page would make it, the request field and the reply line.
-        Check(FamilyOf("leejet/Qwen-Image-2.1-GGUF")?.Id == "qwen-image-2.1" && FamilyOf("someone/Qwen-Image-2.1-Turbo-GGUF")?.Id != "qwen-image-2.1" &&
+        Check(FamilyOf("leejet/Qwen-Image-2.1-GGUF")?.Id == "qwen-image-2.1" && FamilyOf("unsloth/Qwen-Image-2.1-Turbo-GGUF") is { Id: "qwen-image-2.1-turbo", Steps: 8, Cfg: 1.0 } && FamilyOf("qwen-image-2.1-turbo-Q4_K_M.gguf")?.Id == "qwen-image-2.1-turbo" &&
             FamilyOf("z_image_turbo-Q8_0.gguf")?.Id == "z-image-turbo" && FamilyOf("unsloth/Gemma-4-E4B-GGUF") is null,
             "families: a Qwen-Image 2.1 Turbo is not run as the plain recipe (20 steps, CFG 6); an unknown repo has none");
         Check(ChatModel(new()) is ({ Id: "z-image-turbo" }, "Z-Image Turbo") && ChatModel(new() { RecipeId = "nope" }) is null && ChatRequest(new() { RecipeId = "nope" }, false) is null,
@@ -690,14 +716,15 @@ internal static class ImageGen
                 (@"b\Qwen3.5-9B-mmproj-F16.gguf", 1), (@"c\gemma-4-E4B-it-Q4_K_M.gguf", 1), (@"d\Qwen-Image-2.1-text_encoder-INT8.safetensors", 1), (@"d\qwen-image-2.1-Q4_K_M.gguf", 1),
                 (@"e\Z-Image-Turbo-FP8.safetensors", 1), (@"e\notes.txt", 1), (@"f\flux-2-klein-4b-Q5_K_M.gguf", 1), (@"f\flux-2-klein-9b-Q4_0.gguf", 1),
                 (@"g\Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 1), (@"h\diffusion_models\qwen-image-2.1-omni-step90000-FP8-comfy.safetensors", 1),
-                (@"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors", 1), (@"h\vae\qwen_image_2.1_vae_bf16.safetensors", 1), (@"h\loras\chatrlabs-omni-turbo-8step-fp32.safetensors", 1) })
+                (@"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors", 1), (@"h\vae\qwen_image_2.1_vae_bf16.safetensors", 1), (@"h\loras\chatrlabs-omni-turbo-8step-fp32.safetensors", 1),
+                (@"t\qwen-image-2.1-turbo-Q8_0.gguf", 1), (@"t\Qwen3VL-8B-Instruct-Q8_0.gguf", 1), (@"t\qwen_image_2.1_vae_bf16.safetensors", 1), (@"t\taeqi2_1.safetensors", 1) })
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, rel))!);
                 File.WriteAllBytes(Path.Combine(folder, rel), new byte[bytes]);
             }
             var (found, all) = ScanFolder(folder);
             Check(string.Join(",", found.Select(m => $"{m.Recipe.Id}={Path.GetFileName(m.Path)}")) ==
-                "z-image-turbo=Z-Image-Turbo-FP8.safetensors,flux2-klein-4b=flux-2-klein-4b-Q5_K_M.gguf,qwen-image-2.1-omni=qwen-image-2.1-omni-step90000-FP8-comfy.safetensors,qwen-image-2.1=qwen-image-2.1-Q4_K_M.gguf,moss-image-sft=MOSS-Image-SFT-Q8_0.gguf", "the folder's image models");
+                "z-image-turbo=Z-Image-Turbo-FP8.safetensors,flux2-klein-4b=flux-2-klein-4b-Q5_K_M.gguf,qwen-image-2.1-omni=qwen-image-2.1-omni-step90000-FP8-comfy.safetensors,qwen-image-2.1=qwen-image-2.1-Q4_K_M.gguf,qwen-image-2.1-turbo=qwen-image-2.1-turbo-Q8_0.gguf,moss-image-sft=MOSS-Image-SFT-Q8_0.gguf", "the folder's image models");
             var klein = found.First(m => m.Recipe.Id == "flux2-klein-4b");
             var kleinPaths = Paths(klein.Recipe, klein.Path, all, root);
             Check(kleinPaths[0] == klein.Path && kleinPaths[1] == LocalPath(root, klein.Recipe.Files[1]) && kleinPaths[2] == LocalPath(root, klein.Recipe.Files[2]),
@@ -708,6 +735,16 @@ internal static class ImageGen
                 Path.Combine(folder, @"h\loras\chatrlabs-omni-turbo-8step-fp32.safetensors"), LocalPath(root, omniLocal.Recipe.Files[4])]), "Omni: its own model, the folder's VAE, Qwen3-VL-8B and LoRA, the preview's TAE downloaded");
             Check(Args(omniLocal.Recipe, new() { Prompt = "p" }, omniPaths, "o.png") is var omniArgs && omniArgs[omniArgs.IndexOf("--lora-model-dir") + 1] == Path.Combine(folder, @"h\loras") &&
                 omniArgs[omniArgs.IndexOf("-p") + 1] == "p <lora:chatrlabs-omni-turbo-8step-fp32:1>", "Omni: the folder's LoRA goes as its folder and the prompt's tag");
+            // a hub download's own folder: its encoder, VAE and preview beside it are preferred to others in the models folder; a pick among two encoders holds
+            var turbo = found.First(m => m.Recipe.Id == "qwen-image-2.1-turbo");
+            var turboPaths = Paths(turbo.Recipe, turbo.Path, all, root);
+            var otherEncoder = Path.Combine(folder, @"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors");
+            Check(turboPaths.Skip(1).SequenceEqual(new[] { "qwen_image_2.1_vae_bf16.safetensors", "Qwen3VL-8B-Instruct-Q8_0.gguf", "taeqi2_1.safetensors" }.Select(n => Path.Combine(folder, "t", n))), "a model's own folder: its parts beside it first");
+            Check(Choices(turbo.Recipe.Files[2], turbo.Path, all).Count == 1 && Choices(omniLocal.Recipe.Files[2], turbo.Path, all) is [var ownEnc, var other] && ownEnc == turboPaths[2] && other == otherEncoder, "two encoders to choose from, its own first");
+            Check(Paths(omniLocal.Recipe, turbo.Path, all, root, new Dictionary<string, string> { ["--llm"] = otherEncoder })[2] == otherEncoder &&
+                Paths(omniLocal.Recipe, turbo.Path, all, root, new Dictionary<string, string> { ["--llm"] = @"C:\gone.gguf" })[2] == turboPaths[2] &&
+                ModelFolderPath(@"C:\s", "unsloth/Qwen-Image-2.1-Turbo-GGUF", turbo.Recipe.Files[1]) == @"C:\s\Qwen-Image-2.1-Turbo-GGUF\qwen_image_2.1_vae_bf16.safetensors",
+                "a model's own folder: its parts beside it first; a picked part holds while it is there");
             var moss = found[^1];
             var paths = Paths(moss.Recipe, moss.Path, all, root);
             Check(paths[0] == moss.Path && paths[2] == Path.Combine(folder, @"b\Qwen3.5-9B-Q8_0.gguf") && paths[1] == LocalPath(root, moss.Recipe.Files[1]) &&
