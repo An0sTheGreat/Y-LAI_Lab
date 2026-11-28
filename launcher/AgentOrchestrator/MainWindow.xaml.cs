@@ -3311,6 +3311,39 @@ public partial class MainWindow : Window
                     await Settle();
                     if (_imgQuant.Visibility != Visibility.Collapsed)
                         return Fail();
+                    // two text encoders that can serve the folder's MOSS: the Text encoder list shows them (the LoRA list, none there, does not);
+                    // the pick is saved for the recipe and the run takes it. One encoder left: no list.
+                    var (encoderA, encoderB) = (Path.Combine(imageModels, "Qwen3.5-9B-Q4_K_M.gguf"), Path.Combine(imageModels, "Qwen3.5-9B-Q8_0.gguf"));
+                    File.WriteAllBytes(encoderA, [1]);
+                    File.WriteAllBytes(encoderB, [1]);
+                    ScanImageFolder();
+                    RefreshImageRecipes();
+                    await Settle();
+                    if (_imgEncoder.Visibility != Visibility.Visible || _imgEncoder.Items.Count != 2 || _imgLoraPick.Visibility != Visibility.Collapsed)
+                    {
+                        Console.Error.WriteLine($"ui-smoke: the folder MOSS's parts: encoders {_imgEncoder.Visibility} ({_imgEncoder.Items.Count}), LoRAs {_imgLoraPick.Visibility}");
+                        return Fail();
+                    }
+                    _imgEncoder.SelectedIndex = 1;
+                    var pickedEncoder = (string)((ComboBoxItem)_imgEncoder.SelectedItem).Tag;
+                    var (mossRecipe, mossLocal) = ImageChoice(recipes.SelectedIndex);
+                    if (AppSettings.Load().ImageParts.GetValueOrDefault("moss-image-sft")?.GetValueOrDefault("--llm") != pickedEncoder ||
+                        ImageGen.Paths(mossRecipe, mossLocal, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(mossRecipe.Id))[2] != pickedEncoder)
+                    {
+                        Console.Error.WriteLine($"ui-smoke: the encoder picked ({pickedEncoder}) is not the one saved and run");
+                        return Fail();
+                    }
+                    File.Delete(encoderB);
+                    ScanImageFolder();
+                    RefreshImageRecipes();
+                    await Settle();
+                    if (_imgEncoder.Visibility != Visibility.Collapsed)
+                        return Fail();
+                    File.Delete(encoderA);
+                    _settings.ImageParts.Clear();
+                    _settings.Save();
+                    ScanImageFolder();
+                    RefreshImageRecipes();
                     recipes.SelectedIndex = recipeBefore;
                     await Settle();
                 }

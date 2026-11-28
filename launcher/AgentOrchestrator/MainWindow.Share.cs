@@ -247,7 +247,7 @@ public partial class MainWindow
             return ImageShare.ServeEstimate(System.Text.Encoding.UTF8.GetString(request.Body), id => _sharedModels.FirstOrDefault(m => m.Id == id)?.Model,
                 await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)));
         if (request.Path == ImageShare.ModelsPath)
-            return new(200, ImageShare.ModelsJson(ImageShare.Models(ImageGen.ScanFolder(await Dispatcher.InvokeAsync(() => ImageModelsFolder)).Models)));
+            return new(200, ImageShare.ModelsJson(ImageShare.Models(ImageGen.ScanFolder(await Dispatcher.InvokeAsync(() => new[] { ImageModelsFolder, _settings.HubDownloadFolder })).Models)));
         ImageSettings? asked;
         try { asked = JsonSerializer.Deserialize<ImageSettings>(request.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); }
         catch (JsonException) { asked = null; }

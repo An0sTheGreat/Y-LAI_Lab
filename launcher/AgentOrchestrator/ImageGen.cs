@@ -326,13 +326,13 @@ internal static class ImageGen
     private const string Part = @"vae|text[-_]?encoder|mmproj|tokenizer|lora|controlnet|clip|t5xxl|upscal";
 
     // ponytail: walks the whole folder on each page open; cache by folder timestamp if a huge folder makes that slow.
-    public static (List<LocalModel> Models, List<string> Files) ScanFolder(string folder)
+    // Several folders (the image models folder and the hub's Save to): one inside another lists its files once.
+    public static (List<LocalModel> Models, List<string> Files) ScanFolder(params string[] folders)
     {
-        if (folder.Length == 0 || !Directory.Exists(folder))
-            return ([], []);
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MaxRecursionDepth = 8 };
-        var files = Directory.EnumerateFiles(folder, "*", options)
-            .Where(f => f.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)).ToList();
+        var files = folders.Where(f => f.Length > 0 && Directory.Exists(f)).SelectMany(f => Directory.EnumerateFiles(f, "*", options))
+            .Where(f => f.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase))
+            .Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var models = new List<LocalModel>();
         var seen = new HashSet<(string, long)>();
         foreach (var file in files)
@@ -725,6 +725,9 @@ internal static class ImageGen
             var (found, all) = ScanFolder(folder);
             Check(string.Join(",", found.Select(m => $"{m.Recipe.Id}={Path.GetFileName(m.Path)}")) ==
                 "z-image-turbo=Z-Image-Turbo-FP8.safetensors,flux2-klein-4b=flux-2-klein-4b-Q5_K_M.gguf,qwen-image-2.1-omni=qwen-image-2.1-omni-step90000-FP8-comfy.safetensors,qwen-image-2.1=qwen-image-2.1-Q4_K_M.gguf,qwen-image-2.1-turbo=qwen-image-2.1-turbo-Q8_0.gguf,moss-image-sft=MOSS-Image-SFT-Q8_0.gguf", "the folder's image models");
+            Check(ScanFolder(folder, Path.Combine(folder, "t"), "", Path.Combine(folder, "gone")).Files.Count == all.Count &&
+                ScanFolder(Path.Combine(folder, "e"), Path.Combine(folder, "t")).Models.Select(m => m.Recipe.Id).SequenceEqual(["z-image-turbo", "qwen-image-2.1-turbo"]),
+                "two folders (the image models folder and the hub's Save to): both scanned, one inside the other listed once");
             var klein = found.First(m => m.Recipe.Id == "flux2-klein-4b");
             var kleinPaths = Paths(klein.Recipe, klein.Path, all, root);
             Check(kleinPaths[0] == klein.Path && kleinPaths[1] == LocalPath(root, klein.Recipe.Files[1]) && kleinPaths[2] == LocalPath(root, klein.Recipe.Files[2]),
