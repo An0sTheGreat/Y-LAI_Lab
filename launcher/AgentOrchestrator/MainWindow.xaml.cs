@@ -3499,20 +3499,34 @@ public partial class MainWindow : Window
                     }
                     _imgRecipe.SelectedIndex = plain;
                     await Settle();
-                    var hiddenForPlain = _imgTurbo.Visibility != Visibility.Visible;
+                    var hiddenForPlain = _imgTurbo.Visibility != Visibility.Visible && _imgLoraCell.Visibility != Visibility.Visible;
                     _imgRecipe.SelectedIndex = moss;
                     await Settle();
-                    var shownOnForMoss = _imgTurbo.Visibility == Visibility.Visible && _imgTurbo.IsChecked == true && _imgCfg.Value == 1;
+                    var shownOnForMoss = _imgTurbo.Visibility == Visibility.Visible && _imgTurbo.IsChecked == true && _imgCfg.Value == 1 && _imgLoraCell.Visibility == Visibility.Visible;
                     _imgSteps.Value = 12; // typed by hand
                     FlipTurbo(false);
                     var off = ((int)_imgSteps.Value, _imgCfg.Value);
+                    var loraHiddenOff = _imgLoraCell.Visibility != Visibility.Visible;
                     FlipTurbo(true);
                     var on = ((int)_imgSteps.Value, _imgCfg.Value);
+                    // the strength, typed with a comma, is MOSS's (Z-Image leaves it be) and is what Generate reads
+                    var (strengthWas, loraBox) = (_settings.ImageLoraStrength.GetValueOrDefault("moss-image-sft", 1), SmokeFind<TextBox>(ImagesView, b => b.Tag as string == "ImagesLoraBox")!);
+                    loraBox.Text = "0,7";
+                    loraBox.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, loraBox, null) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+                    var strength = (ReadImageSettings().LoraStrength, _settings.ImageLoraStrength.GetValueOrDefault("moss-image-sft"));
+                    _imgRecipe.SelectedIndex = plain;
+                    await Settle();
+                    _imgRecipe.SelectedIndex = moss;
+                    await Settle();
+                    var kept = _imgLora.Value;
+                    _imgLora.Value = strengthWas;
+                    var hideMissingGone = SmokeFind<ToggleButton>(ImagesView, t => t.Tag as string == "ImagesHideMissing") is null;
                     _imgRecipe.SelectedIndex = recipeWas;
                     await Settle();
-                    if (!hiddenForPlain || !shownOnForMoss || off != (12, 3) || on != (12, 1))
+                    if (!hiddenForPlain || !shownOnForMoss || off != (12, 3) || on != (12, 1) || !loraHiddenOff || strength != (0.7, 0.7) || kept != 0.7 || !hideMissingGone)
                     {
-                        Console.Error.WriteLine($"ui-smoke: Turbo LoRA: hidden for z-image {hiddenForPlain}, shown and on for MOSS {shownOnForMoss}, off {off}, on {on}");
+                        Console.Error.WriteLine($"ui-smoke: Turbo LoRA: hidden for z-image {hiddenForPlain}, shown and on for MOSS {shownOnForMoss}, off {off} (strength hidden {loraHiddenOff}), on {on}, " +
+                            $"strength typed 0,7 {strength} kept {kept}, Hide not downloaded gone {hideMissingGone}");
                         return Fail();
                     }
                 }
@@ -3593,10 +3607,27 @@ public partial class MainWindow : Window
                     }
                     SmokeClick(advancedToggle);
                     RefreshImageRuntime(); // the hint as it really is
+                    // the Model list keeps its MinWidth and its arrow at a 9:16 window (MOSS: the quant and Turbo LoRA beside it) and at the old size
+                    var listWas = _imgRecipe.SelectedIndex;
+                    _imgRecipe.SelectedIndex = Enumerable.Range(0, _imgRecipe.Items.Count).First(i => ImageChoice(i).Recipe.Id == "moss-image-sft");
+                    (Width, Height) = (MinWidth, MinWidth * 16 / 9);
+                    await Settle();
+                    SavePicture(ImagesView, Path.Combine(Path.GetTempPath(), "ao-images-9x16.png"));
+                    (double List, double Arrow) ModelList() => (_imgRecipe.ActualWidth, Math.Min(SmokeVisuals(_imgRecipe).OfType<ToggleButton>().FirstOrDefault()?.ActualWidth ?? 0, // the arrow glyph and the button over the field
+                        SmokeVisuals(_imgRecipe).OfType<TextBlock>().FirstOrDefault(t => t.Text == "\uE70D")?.ActualWidth ?? 0));
+                    var tall = ModelList();
                     ImagesView.ClearValue(Panel.BackgroundProperty);
                     (Width, Height) = (oldWidth, oldHeight);
                     card.InvalidateMeasure();
                     await Settle();
+                    var usual = ModelList();
+                    _imgRecipe.SelectedIndex = listWas;
+                    await Settle();
+                    if (_imgRecipe.MinWidth < 150 || tall.List < _imgRecipe.MinWidth || tall.Arrow <= 0 || usual.List < _imgRecipe.MinWidth || usual.Arrow <= 0)
+                    {
+                        Console.Error.WriteLine($"ui-smoke: the Model list (MinWidth {_imgRecipe.MinWidth}): at 9:16 {tall}, at {oldWidth}x{oldHeight} {usual}");
+                        return Fail();
+                    }
                     if (needed > shown + 0.5 || cardBottom > ImagesView.ActualHeight + 0.5 || Math.Abs(cardBottom - rightBottom) > 2)
                     {
                         Console.Error.WriteLine($"ui-smoke: the Images page at 1280x720 needs {needed:0} of {shown:0}; the card ends at {cardBottom:0}, the right column at {rightBottom:0}");

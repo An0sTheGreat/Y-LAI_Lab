@@ -362,7 +362,8 @@ internal sealed class AppSettings
     public int ChatImageSteps { get; set; } // the chip's Steps box: the chat's sampling steps, 0 = the model's own (ImageGen.ChatRun)
     public Dictionary<string, ImageFile> ImageQuants { get; set; } = []; // recipe id -> the quant picked for its main model (ImageGen.SetQuant)
     public List<string> ImageLoraOff { get; set; } = []; // recipe ids whose Turbo LoRA switch is off (ImageRecipe.Turbo); on by default
-    public bool ImageHideMissing { get; set; } // the Images page's model list and the chip's: models not downloaded are left out (the current pick stays)
+    public Dictionary<string, double> ImageLoraStrength { get; set; } = []; // recipe id -> its turbo LoRA's strength on the Images page (ImageSettings.LoraStrength); absent = 1
+    public bool ImageHideMissing { get; set; } // the chat's Image Gen chip: models not downloaded are left out (the current pick stays); the Images page always leaves them out
     public string ImageModelsFolder { get; set; } = ""; // the Images page's folder of image models already on this PC; "" = the Hugging Face cache
     // Settings > Connections > Share models (MainWindow.Share.cs, ModelShare.cs). ShareModels: this PC serves its models on its
     // Tailscale address. ShareHost: on the other PC, the primary PC's Tailscale IPv4 while connected ("" = not). Keys: ApiKeys.

@@ -172,15 +172,7 @@ public partial class MainWindow
             LoadShared(); // shows "Loading…" until it answers
         ShowRows();
         var models = new ScrollViewer { Content = rows, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(-6, 0, -6, 0) };
-        var hide = HideMissingSwitch("ChatImageHideMissing", () =>
-        {
-            ShowRows();
-            if (_imgHideMissing is { } page) // the Images page's, when built: the same setting
-            {
-                page.IsChecked = _settings.ImageHideMissing;
-                RefreshImageRecipes();
-            }
-        });
+        var hide = HideMissingSwitch("ChatImageHideMissing", ShowRows);
         hide.Margin = new Thickness(0, 6, 0, 0);
 
         // SIZE: the page's controls and behaviour; every change is the chat's size
@@ -337,9 +329,7 @@ public partial class MainWindow
         return await ImageShare.FetchModelsAsync(http, ModelShare.ImagesUrl(host), Environment.GetEnvironmentVariable(ModelShare.KeyEnv) ?? "", CancellationToken.None);
     }
 
-    // "Hide models not downloaded" (AppSettings.ImageHideMissing), one setting for the Images page's list and the chip's dropdown.
-    private ToggleButton? _imgHideMissing; // the Images page's switch
-
+    // "Hide models not downloaded" (AppSettings.ImageHideMissing): the chip's dropdown (the Images page always hides them).
     private DockPanel HideMissingSwitch(string tag, Action changed)
     {
         var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = tag, IsChecked = _settings.ImageHideMissing, Margin = new Thickness(8, 0, 0, 0),
