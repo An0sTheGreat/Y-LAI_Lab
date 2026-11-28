@@ -8,7 +8,7 @@ const GET = {
     computerApps: ['C:\\Program Files\\Paint\\mspaint.exe'], stats: '1,284,930 lifetime tokens', phoneApp: { on: true, address: 'https://pc.tail0000.ts.net' } },
   appearance: { theme: 'Graphite', themes: [{ key: 'Flat', name: 'Flat' }, { key: 'Graphite', name: 'Graphite' }], accent: 'clay',
     accents: [{ key: 'gray', name: 'Light gray', color: '#C0C0C0' }, { key: 'clay', name: 'Clay', color: '#C15F3C' }],
-    centerChat: true, readingSize: 'comfortable', emoji: 'less', contextPercent: true },
+    centerChat: true, readingSize: 'comfortable', emoji: 'less', contextPercent: true, suggestNext: true },
   models: { keepLoaded: true, multiModel: 'fit', share: { on: false } },
   agents: { workflow: 'dual', codeEngine: '', fullAccess: true, sandboxNetwork: false },
   plugins: { ponytail: 'full' },
@@ -34,7 +34,7 @@ test('every writable key of the contract has exactly one row, on the page of its
   const keys = ['general', 'appearance', 'models', 'agents', 'plugins'].flatMap(p => writable(p).map(r => r.key));
   assert.deepEqual(keys.sort(), ['accent', 'centerChat', 'codeEngine', 'computerUse', 'contextPercent', 'emoji', 'followTabs', 'fullAccess',
     'keepLoaded', 'linkOpen', 'multiModel', 'notifyWhenDone', 'ponytail', 'readingSize', 'sandboxNetwork', 'share.on',
-    'startWithWindows', 'theme', 'workflow'].sort());
+    'startWithWindows', 'suggestNext', 'theme', 'workflow'].sort());
   assert.equal(byKey('general', 'linkOpen').value, 'app');
   assert.equal(byKey('general', 'followTabs').value, 11);
   assert.equal(byKey('agents', 'fullAccess').value, true);

@@ -31,6 +31,7 @@ public partial class MainWindow
             theme = _settings.Theme, themes = WebThemes.Select(t => new { key = t.Key, name = t.Name }), accent = AccentKey,
             accents = AccentColors.Select(a => new { key = a.Key, name = a.Label, color = a.Accent }), centerChat = _settings.CenterChat,
             readingSize = _settings.ReadingSize, emoji = _settings.Emoji, contextPercent = _settings.ContextPercent,
+            suggestNext = _settings.SuggestNext,
         },
         models = new { keepLoaded = _settings.ChatKeepLoaded, multiModel = _settings.MultiModel, share = new { on = _settings.ShareModels } },
         agents = new
@@ -96,6 +97,7 @@ public partial class MainWindow
             case "readingSize": return Choose(["compact", "comfortable", "large"], t => SelectTagged(ReadingSizeBox, t));
             case "emoji": return Choose(["none", "less", "standard", "more"], t => SelectTagged(EmojiBox, t));
             case "contextPercent": return Press(ContextPercentToggle);
+            case "suggestNext": return Press(SuggestNextToggle);
             case "keepLoaded": return Press(ChatKeepToggle);
             case "multiModel": return Choose(["never", "fit", "always"], t => Radio(MultiModelOptions, t));
             case "share" or "share.on":

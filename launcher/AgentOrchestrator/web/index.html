@@ -268,12 +268,15 @@
                 <label class="field" data-neg>Negative prompt<textarea name="negative" rows="2" placeholder="What to leave out"></textarea></label>
                 <div class="fields">
                   <label class="span">Model<select name="model"></select></label>
+                  <p class="muted span" id="imgnomodels" hidden>No image models on this PC yet: get one in Model Hub on the PC.</p>
                   <label>Aspect ratio<span class="imgsize"><select name="aspect"></select><button type="button" class="iconbtn sm" id="imgswap" aria-label="Swap portrait and landscape">↑↓</button></span></label>
                   <label>Images<select name="count"></select></label>
                   <label data-local>Width<input name="width" inputmode="numeric" list="imgsizes" autocomplete="off"></label>
                   <label data-local>Height<span class="imgsize"><input name="height" inputmode="numeric" list="imgsizes" autocomplete="off"><button type="button" class="iconbtn sm imglock" id="imglock" aria-label="Unlock the aspect ratio"><svg class="ic sm"><use href="#i-lock"/></svg></button></span></label>
                   <label data-local>Steps<input name="steps" inputmode="numeric"></label>
                   <label data-local>Guidance<input name="cfg" inputmode="decimal"></label>
+                  <div class="rowline span" data-lora><div><b>Turbo LoRA</b><small>A few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower).</small></div><button type="button" class="switch" id="imgturbo" aria-label="Turbo LoRA"></button></div>
+                  <label class="span" data-strength>Strength <span class="pill" id="imgstrengthval"></span><input class="slider" type="range" name="loraStrength" min="0.1" max="1.5" step="0.05" aria-label="Turbo LoRA strength"></label>
                   <label class="span" data-local>Seed<input name="seed" inputmode="numeric" placeholder="Empty: random"></label>
                 </div>
                 <details class="sysprompt">

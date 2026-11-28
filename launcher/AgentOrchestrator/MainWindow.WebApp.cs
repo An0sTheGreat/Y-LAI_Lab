@@ -1086,8 +1086,17 @@ public partial class MainWindow
                 var suggested = await ReadTo(a, "the suggestion", n => E(n) == "suggestion");
                 if (suggested.Count(n => E(n) == "suggestion") != 1 || suggested[^1]["text"]?.ToString() != "Add tests")
                     return Fail($"the suggestion: {string.Join(" ", suggested.Select(n => n.ToJsonString()))}");
+                // the setting turned off (the phone's switch presses the page's): the chip already on the phone goes
+                await Dispatcher.InvokeAsync(() => WebSettingsSet(JsonSerializer.SerializeToElement(new { key = "suggestNext", value = false })));
+                var cleared = await ReadTo(a, "the suggestion cleared", n => E(n) == "suggestion");
+                if (_settings.SuggestNext || cleared[^1]["text"]?.ToString() != "")
+                    return Fail($"the suggestion off: {_settings.SuggestNext}, {string.Join(" ", cleared.Select(n => n.ToJsonString()))}");
             }
-            finally { _settings.SuggestNext = suggestOn; }
+            finally
+            {
+                if (_settings.SuggestNext != suggestOn)
+                    await Dispatcher.InvokeAsync(() => WebSettingsSet(JsonSerializer.SerializeToElement(new { key = "suggestNext", value = suggestOn })));
+            }
 
             // the gates: no owner, another account, a cross-site page
             foreach (var (login, site) in new[] { ((string?)null, (string?)null), ("other@example.com", null), ("smoke@example.com", "cross-site") })
