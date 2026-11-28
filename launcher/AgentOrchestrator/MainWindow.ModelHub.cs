@@ -1241,7 +1241,10 @@ public partial class MainWindow
         var delete = Ghost("HubDeleteModel", "Delete…", () => HubDeleteFromBrowse(file));
         delete.Foreground = new SolidColorBrush(HubFitColor(Fit.Oom)!.Value);
         var show = Ghost("HubInstalledShow", "Show", () => _openExternal(folder));
-        return new DockPanel { Tag = "HubInstalledLine", Margin = new Thickness(12, 10, 6, 0), Children = { delete, show, text } };
+        var line = new DockPanel { Tag = "HubInstalledLine", Margin = new Thickness(12, 10, 6, 0), Children = { show, text } };
+        if (!HubInCache(file, LauncherLogic.HubCache())) // the cache is read-only here
+            line.Children.Insert(0, delete);
+        return line;
     }
 
     // The selected image model's family (ImageGen.FamilyOf), its text encoder's quants and the chosen encoder and LoRA; a null
@@ -2163,7 +2166,7 @@ public partial class MainWindow
             await Task.Delay(100);
             string? Wrong(params string[] names) => names.FirstOrDefault(n => Path.Combine(mossFolder, n) is var at && (!File.Exists(at) || !File.ReadAllBytes(at).AsSpan().SequenceEqual(HubFakeHandler.ImageFiles[n])));
             var parts = new[] { "MOSS-Image-SFT-Q4_K.gguf", "Qwen3.5-9B-Q4_K_M.gguf", "flux2-vae.safetensors", "tokenizer.json", "taef2.safetensors" };
-            const string MossLora = "HaDeS-MOSS-Turbo-8steps-sft-v1.0.safetensors";
+            const string MossLora = "HaDeS-MOSS-Turbo-8steps-v0.7.safetensors";
             if (_hubDl is not { State: HubDlState.Done } || Wrong(parts) is not null || File.Exists(Path.Combine(mossFolder, MossLora)))
                 return Fail($"MOSS downloaded: {_hubDl?.State} {_hubDl?.Error}, {Wrong(parts)} missing or different, LoRA {File.Exists(Path.Combine(mossFolder, MossLora))}");
             // reopened: installed, the encoder here (its chip), nothing left; the LoRA alone downloads, beside the rest
@@ -2173,7 +2176,7 @@ public partial class MainWindow
                 Find<WrapPanel>("HubEncodersHere") is not { } here || SmokeFind<TextBlock>(here, t => t.Text == "Q4_K_M on this PC") is null)
                 return Fail($"MOSS reopened: button {Button()}, plan \"{Plan()}\", chip {Find<WrapPanel>("HubEncodersHere") is not null}");
             var loraItems = BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().ToList();
-            if (string.Join(",", loraItems.Select(i => i.Tag)) != "hublora:none,hublora:HaDeS-MOSS-Turbo-8steps-sft-v1.0")
+            if (string.Join(",", loraItems.Select(i => i.Tag)) != "hublora:none,hublora:HaDeS-MOSS-Turbo-8steps-v0.7")
                 return Fail("LoRA menu: " + string.Join(",", loraItems.Select(i => i.Tag)));
             loraItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Task.Delay(200);
@@ -2189,7 +2192,7 @@ public partial class MainWindow
                 fetched = [.. fake.Seen.Where(s => s.Contains("/resolve/", StringComparison.Ordinal))];
             if (Wrong(MossLora) is not null || fetched is not [var only] || !only.EndsWith("/" + MossLora, StringComparison.Ordinal) ||
                 Plan() != "Everything is on this PC" || Button() != "Download selected files False" ||
-                !BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().Any(i => i.Header as string == "HaDeS-MOSS-Turbo-8steps-sft-v1.0  (installed)"))
+                !BuildHubImageMenu(this, lora: true).Items.OfType<MenuItem>().Any(i => i.Header as string == "HaDeS-MOSS-Turbo-8steps-v0.7  (installed)"))
                 return Fail($"LoRA downloaded: {Wrong(MossLora)}, fetched [{string.Join(", ", fetched)}], plan \"{Plan()}\", button {Button()}");
             // installed: where, with Show and Delete…
             if (Text("HubInstalledIn")?.StartsWith($"Installed in {HubShortPath(mossFolder)}  ·  ", StringComparison.Ordinal) != true || Find<Button>("HubDeleteModel") is null || Find<Button>("HubInstalledShow") is null)
@@ -2258,20 +2261,20 @@ public partial class MainWindow
             await Rescanned(() => Installed(mossFile) is { } r && SmokeFind<DockPanel>(r, d => d.Tag as string == "HubInstalledPart:" + MossLora) is null);
             if (recycled is not [var gone] || gone != loraFile || File.Exists(loraFile) || !File.Exists(mossFile) || Installed(mossFile) is null || deleteDialog.IsVisible)
                 return Fail($"LoRA deleted: recycled [{string.Join(", ", recycled)}], model {File.Exists(mossFile)}, row {Installed(mossFile) is not null}");
-            // the whole model: the encoder the other MOSS uses starts unticked and stays; the rest go
+            // the whole model: the encoder the other MOSS uses (a chat row too) starts unticked and stays; the rest go
             (recycled, deleteDialog) = ([], null);
             SmokeClick(SmokeFind<Button>(Installed(mossFile)!, b => b.Tag as string == "HubInstalledTrash")!);
             await Task.Delay(300);
             var wasTicked = Boxes().Where(b => b.IsChecked == true).Select(b => (string)b.ToolTip).ToList();
             if (deleteDialog?.Title != "Delete MOSS-Image-SFT-Q4_K?" || Boxes().FirstOrDefault(b => (string)b.ToolTip == encoderFile) is not { IsChecked: false } ||
-                SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text != "Text encoder  ·  Also used by MOSS-Image-SFT-Q8_0" || !wasTicked.Contains(mossFile))
+                SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text != "Text encoder  ·  Also used by MOSS-Image-SFT-Q8_0, Qwen3.5-9B-Q4_K_M" || !wasTicked.Contains(mossFile))
                 return Fail($"MOSS's delete: \"{deleteDialog?.Title}\", ticked [{Ticked()}], encoder note \"{(deleteDialog is null ? null : SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3.5-9B-Q4_K_M.gguf")?.Text)}\"");
             snap("27-hub-delete", deleteDialog.Content as FrameworkElement);
             SmokeClick(SmokeFind<Button>(deleteDialog, b => b.Tag as string == "HubDeleteConfirm")!);
             await Rescanned(() => Installed(mossFile) is null);
             if (!recycled.Order().SequenceEqual(wasTicked.Order()) || File.Exists(mossFile) || !File.Exists(encoderFile) || Installed(mossFile) is not null)
                 return Fail($"MOSS deleted: recycled [{string.Join(", ", recycled)}], model {File.Exists(mossFile)}, encoder {File.Exists(encoderFile)}");
-            // the other MOSS: the encoder left alone in MOSS's folder now lists as a chat GGUF, so it starts unticked; ticked
+            // the other MOSS: the encoder left alone in MOSS's folder is still a chat GGUF, so it starts unticked; ticked
             // by hand, both emptied folders go and the Save to folder stays
             (recycled, deleteDialog) = ([], null);
             SmokeClick(SmokeFind<Button>(Installed(otherMoss)!, b => b.Tag as string == "HubInstalledTrash")!);
@@ -2296,6 +2299,42 @@ public partial class MainWindow
             File.Delete(outsideFile);
             if (recycled.Count != 0 || !outsideKept || refused is not { Visibility: Visibility.Visible } || !refused.Text.StartsWith("AO only deletes files inside the model folders", StringComparison.Ordinal))
                 return Fail($"outside the model folders: recycled [{string.Join(", ", recycled)}], kept {outsideKept}, \"{refused?.Text}\"");
+            // a chat GGUF an image model beside it uses as its encoder stays a chat row (its part "shared"); the image model's
+            // delete leaves it unticked and names the chat model
+            var (zFile, chatFile) = (Path.Combine(modelsDir, "z_image_turbo-Q8_0.gguf"), Path.Combine(modelsDir, "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"));
+            File.WriteAllBytes(zFile, new byte[2000]);
+            File.WriteAllBytes(chatFile, new byte[3000]);
+            HubRescanInstalled();
+            await Rescanned(() => Installed(zFile) is not null);
+            var zShared = _hubInstalled.Result.Models.FirstOrDefault(m => m.Path == zFile)?.Parts.Any(p => p.Path == chatFile && p.Shared) == true;
+            (recycled, deleteDialog) = ([], null);
+            if (Installed(chatFile) is null || Installed(zFile) is not { } zRow || !zShared)
+                return Fail($"z-image beside a chat GGUF: [{InstalledRows()}], encoder shared {zShared}");
+            SmokeClick(SmokeFind<Button>(zRow, b => b.Tag as string == "HubInstalledTrash")!);
+            await Task.Delay(300);
+            var zNote = deleteDialog is null ? null : SmokeFind<TextBlock>(deleteDialog, t => t.Tag as string == "HubDeleteNote:Qwen3-4B-Instruct-2507-Q4_K_M.gguf")?.Text;
+            var chatBox = Boxes().FirstOrDefault(b => (string)b.ToolTip == chatFile);
+            deleteDialog?.Close();
+            if (chatBox is not { IsChecked: false } || zNote != "Text encoder  ·  Also used by Qwen3-4B-Instruct-2507-Q4_K_M")
+                return Fail($"z-image's delete: chat file box {chatBox?.IsChecked}, note \"{zNote}\"");
+            // the Hugging Face cache is read-only: Mini there has no trash but a note, its box is off, and a forced tick is refused
+            if (Installed(miniFile) is not { } miniRow || SmokeFind<Button>(miniRow, b => b.Tag as string == "HubInstalledTrash") is not null ||
+                SmokeFind<TextBlock>(miniRow, t => t.Tag as string == "HubInstalledCached") is null)
+                return Fail("the cache's Mini: a trash button or no note");
+            (recycled, deleteDialog) = ([], null);
+            HubDelete(_hubInstalled.Result.Models.First(m => m.Path == miniFile), null);
+            var miniBox = Boxes().FirstOrDefault(b => (string)b.ToolTip == miniFile);
+            var miniOff = miniBox is { IsChecked: false, IsEnabled: false };
+            if (miniBox is not null)
+            {
+                miniBox.IsChecked = true;
+                SmokeClick(miniBox);
+            }
+            SmokeClick(SmokeFind<Button>(deleteDialog!, b => b.Tag as string == "HubDeleteConfirm")!);
+            var miniRefused = SmokeFind<TextBlock>(deleteDialog!, t => t.Tag as string == "HubDeleteError") is { Visibility: Visibility.Visible };
+            deleteDialog!.Close();
+            if (!miniOff || !miniRefused || recycled.Count != 0 || !File.Exists(miniFile))
+                return Fail($"the cache's Mini deleted: box off {miniOff}, refused {miniRefused}, recycled [{string.Join(", ", recycled)}]");
             SmokeClick(Find<Button>("HubModeBrowse")!);
             await Task.Delay(100);
 
@@ -2386,7 +2425,7 @@ internal sealed class HubFakeHandler : HttpMessageHandler
     public static readonly Dictionary<string, byte[]> ImageFiles = new()
     {
         ["MOSS-Image-SFT-Q4_K.gguf"] = SeededBytes(300_000, 4), ["Qwen3.5-9B-Q4_K_M.gguf"] = SeededBytes(200_000, 5), ["flux2-vae.safetensors"] = SeededBytes(100_000, 6),
-        ["tokenizer.json"] = SeededBytes(50_000, 7), ["HaDeS-MOSS-Turbo-8steps-sft-v1.0.safetensors"] = SeededBytes(60_000, 8), ["taef2.safetensors"] = SeededBytes(70_000, 9),
+        ["tokenizer.json"] = SeededBytes(50_000, 7), ["HaDeS-MOSS-Turbo-8steps-v0.7.safetensors"] = SeededBytes(60_000, 8), ["taef2.safetensors"] = SeededBytes(70_000, 9),
     };
     private const string ImageRows = """,{"id":"leejet/MOSS-Image-SFT-GGUF","downloads":60,"likes":3,"pipeline_tag":"text-to-image","tags":["gguf"]}]""";
     private const string MossBlobs = """{"sha":"mosssha","siblings":[{"rfilename":"MOSS-Image-SFT-Q4_K.gguf","size":300000}]}""";
