@@ -57,6 +57,8 @@ public partial class MainWindow
     private void ShowCallState(CallState state)
     {
         CallVisual.State = state;
+        if (state is not (CallState.Thinking or CallState.Speaking) || _callMuted) // speaking may be the "let me check" before a step: it stays
+            HideCallStep();
         CallStateText.Text = state switch
         {
             CallState.Listening or CallState.Thinking when _callCatchingUp => "Catching up on the chat…", // the chat's worker summarizes it (CallCatchUp)
@@ -150,12 +152,28 @@ public partial class MainWindow
             _dictationTranscribe = _ => "Hello there";
             _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
             _speechTest = true;
+            var toolTurn = false;
+            var steps = new List<string>(); // the step bubble as the tool turn went: running, ran, the reply
+            string Bubble() => $"{(CallStepShown && CallStepBubble.Visibility == Visibility.Visible ? "shown" : "hidden")}|{CallStepTitle.Text}|{CallStepDetail.Text}|"
+                + $"{(CallStepGlyph.Text == CallStepDoneGlyph ? "done" : "running")}|{CallStepTrack.Visibility}";
             _callTurnStub = text =>
             {
                 StartChatTurn(text);
+                if (toolTurn) // the reply reads a file first
+                {
+                    _lines.Enqueue(Ev("""{"e":"delta","role":"planner","kind":"tool","index":0,"name":"read_file","text":"{\"path\":\"src/a.js\"}"}"""));
+                    DrainLines();
+                    steps.Add(Bubble());
+                    _lines.Enqueue(Ev("""{"e":"done","role":"planner","final":false}"""));
+                    _lines.Enqueue(Ev("""{"e":"tool","role":"planner","name":"read_file","args":"{\"path\":\"src/a.js\"}","result":"OK"}"""));
+                    DrainLines();
+                    steps.Add(Bubble());
+                }
                 foreach (var word in reply.Split(' '))
                     _lines.Enqueue(Ev($$"""{"e":"delta","role":"planner","kind":"text","text":"{{word}} "}"""));
                 DrainLines();
+                if (toolTurn)
+                    steps.Add(Bubble());
                 _lines.Enqueue(Ev($$"""{"e":"chat_reply","role":"planner","text":"{{reply}}"}"""));
                 DrainLines();
                 FinishChatTurn(0, false, null);
@@ -197,13 +215,34 @@ public partial class MainWindow
             if (!await Until(() => CallNow == CallState.Listening && Spoken().Contains("Okay then.")) || _chatHistory.Count(m => m.Role == "user") != users + 1 || Spoken().Contains("Never said."))
                 return Fail($"talking over the speech did not interrupt it: {CallNow}, {_chatHistory.Count(m => m.Role == "user") - users} new messages, spoken [{string.Join("|", Spoken())}]");
             _settings.Tts.CallBargeIn = false;
-            // End: the panel animates out, then collapses (its frames stop)
+            // a tool call in the reply: the bubble above the orb names it while it runs, checks it once it ran, leaves when the reply talks
+            toolTurn = true;
+            reply = "Here it is.";
+            await Task.Run(Phrase);
+            if (!await Until(() => steps.Count == 3))
+                return Fail($"the tool turn did not run: [{string.Join(" / ", steps)}]");
+            var seen = steps.Select(s => s.Split('|')).ToArray();
+            if (seen[0] is not ["shown", "Reading a file", var detail, "running", "Visible"] || !detail.Contains("a.js")
+                || seen[1] is not ["shown", "Reading a file", _, "done", "Collapsed"] || seen[2][0] != "hidden")
+                return Fail($"the step bubble (running / ran / replying): [{string.Join(" / ", steps)}]");
+            toolTurn = false;
+            if (!await Until(() => CallNow == CallState.Listening && CallStepBubble.Visibility == Visibility.Collapsed))
+                return Fail($"after the tool turn: {CallNow}, the bubble {CallStepBubble.Visibility}");
+            // a step still shown when the call ends leaves with it; shown, it sits centred on the orb, its tail 6 px above it
+            ShowCallStep("", "Reading a file", "a.js", null, running: true, swap: false);
+            await Task.Delay(350);
+            var tip = CallStepBubble.TranslatePoint(new Point(CallStepBubble.ActualWidth / 2, CallStepBubble.ActualHeight), CallVisual);
+            if (CallStepBubble.Visibility != Visibility.Visible || Math.Abs(tip.X - CallVisual.ActualWidth / 2) > 1 || Math.Abs(tip.Y + 6) > 1.5 || CallStepBubble.ActualWidth > 206.5)
+                return Fail($"the step bubble: {CallStepBubble.Visibility}, its tail at {tip.X:0.0},{tip.Y:0.0} from the orb's corner, {CallStepBubble.ActualWidth:0} px wide");
+            // End: the panel animates out, then collapses (its frames stop), the step bubble with it
             SmokeClick(CallButton);
+            if (CallStepShown)
+                return Fail("end: the step bubble stayed");
             if (InCall || (string)CallButton.Tag != "" || CallGlyph.Text != "" || CallMuteButton.Visibility != Visibility.Collapsed)
                 return Fail("end: the button did not return");
             await Task.Delay(450);
-            if (CallPanel.Visibility != Visibility.Collapsed || CallPanel.ActualHeight > 0.5)
-                return Fail($"end: the panel is still {CallPanel.Visibility}, {CallPanel.ActualHeight:0} px");
+            if (CallPanel.Visibility != Visibility.Collapsed || CallPanel.ActualHeight > 0.5 || CallStepBubble.Visibility != Visibility.Collapsed)
+                return Fail($"end: the panel is still {CallPanel.Visibility}, {CallPanel.ActualHeight:0} px, the step bubble {CallStepBubble.Visibility}");
             var stopped = CallVisual.RenderCount;
             await Task.Delay(150);
             if (CallVisual.RenderCount != stopped)

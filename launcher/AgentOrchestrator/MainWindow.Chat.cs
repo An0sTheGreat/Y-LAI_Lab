@@ -1221,6 +1221,7 @@ public partial class MainWindow
         var completed = false;
         var kept = false; // a stopped or failed turn kept in the history: the message and what of the reply arrived
         string? callAnswer = null; // a call speaks the rest of a completed reply
+        HideCallStep(); // a call's step bubble ends with the turn
         FlushMarkdown(); // a stopped or failed turn shows all it received
         if (_reply is { } reply)
         {
@@ -1436,6 +1437,8 @@ public partial class MainWindow
                         "delegate" => ("delegate", name),
                         var s => (s, Str(ev, "title")),
                     };
+                if (Str(ev, "stage") == "delegate")
+                    CallStepDelegated(name); // a call's bubble: "Asking Reviewer"
                 // Before its first output the model reads the whole prompt (conversation, files, images): nothing to show yet
                 SetChatStatus($"{name} is reading the conversation (no output yet)…");
                 break;
@@ -1487,6 +1490,7 @@ public partial class MainWindow
                 SetChatStatus($"{name} is working…"); // the tool has run (its result is shown); the model reads it next
                 BrowserFollowTool(Str(ev, "name"), ev.TryGetProperty("args", out var shown) && shown.ValueKind != JsonValueKind.String ? shown.GetRawText() : Str(ev, "args"), Str(ev, "result"));
                 AddCodeTool(Str(ev, "name"), ev.TryGetProperty("args", out var args) && args.ValueKind != JsonValueKind.String ? args.GetRawText() : Str(ev, "args"), Str(ev, "result"));
+                CallStepDone(Str(ev, "name"), args.ValueKind is JsonValueKind.String or JsonValueKind.Undefined ? Str(ev, "args") : args.GetRawText(), Str(ev, "result"));
                 break;
             // compacted: the engine summarized earlier steps to fit the context window; history_compacted: earlier messages,
             // before the turn (the summary is kept, so later turns send it in their place). Their print lines are in the log.
@@ -1791,13 +1795,18 @@ public partial class MainWindow
                 if (!char.IsWhiteSpace(r.AnswerText[^1]))
                     r.AnswerText.Append("\n\n");
             }
+            var fresh = _toolArgs.Length == 0 || name != _callStepTool;
             _toolArgs.Append(text);
+            if (CallTurnRunning)
+                CallStepDelta(kind, name, _toolArgs.ToString(), fresh); // the bubble above the call's orb
             var path = ToolPath.Match(_toolArgs.ToString()) is { Success: true } m ? " " + System.IO.Path.GetFileName(m.Groups[1].Value.Replace("\\\\", "\\")) : "";
             SetChatStatus($"Writing {(name.Length > 0 ? name + path : path.Length > 0 ? path.TrimStart() : "a tool call")}… {_toolArgs.Length:N0} characters");
             ShowToolCall(r, role, _toolArgs.ToString(), name, path);
             return; // the call's result joins its section once it has run (AddCodeTool)
         }
         _toolArgs.Clear();
+        if (CallTurnRunning)
+            CallStepDelta(kind, name, "", fresh: false); // text after the last step: the bubble leaves
         EndToolBlock(); // a call cut off, or one that never ran, is followed by other output
         r.Status.Visibility = Visibility.Collapsed; // the thinking or text itself shows what is happening
         if (r.Block is null || r.Block.Kind != kind)
