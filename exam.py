@@ -1,8 +1,9 @@
 """Self-learning, phase 3: the exam, its scores and the gate a new build must pass to be promoted.
 
-Each family's exam is a fixed sample of exam/<family>/hidden.jsonl and visible.jsonl; the general-ability set is, until a
-general download is approved, every item of the BBH tasks in general_bbh_tasks (both exam halves and their non-exam
-problems, none of which is ever trained on). Those items are left out of the bbh family's exam so the two never overlap.
+Each family's exam is a fixed sample of exam/<family>/hidden.jsonl and visible.jsonl; the general-ability set is a fixed
+sample of general/mmlu_pro.jsonl (MMLU-Pro, never trained on). While that file is missing, or general_source is not
+"mmlu_pro", it falls back to every item of the BBH tasks in general_bbh_tasks (both exam halves and their non-exam
+problems, none of which is ever trained on); only then are those items left out of the bbh family's exam.
 Standard library only.
 """
 from __future__ import annotations
@@ -31,10 +32,13 @@ def _sample(items: list[dict], n: int, seed: str) -> list[dict]:
 
 
 def exam_set(folder: Path, settings: dict) -> dict:
-    """{"hidden": {family: [items]}, "visible": {family: [items]}, "general": [items]}; items carry id, prompt, check."""
+    """{"hidden": {family: [items]}, "visible": {family: [items]}, "general": [items], "general_source": "mmlu_pro" or
+    "bbh-fallback"}; items carry id, prompt, check."""
     folder = Path(folder)
-    general_tasks, seed = set(settings["general_bbh_tasks"]), settings["exam_seed"]
-    general = {}
+    mmlu = folder / "general" / "mmlu_pro.jsonl"
+    use_mmlu = settings["general_source"] == "mmlu_pro" and mmlu.exists()
+    general_tasks = set() if use_mmlu else set(settings["general_bbh_tasks"])
+    seed, general = settings["exam_seed"], {}
 
     def is_general(family: str, row: dict) -> bool:
         return family == "bbh" and row["subject"].split("/")[0] in general_tasks
@@ -58,7 +62,10 @@ def exam_set(folder: Path, settings: dict) -> dict:
                 item = _item("bbh", {"subject": f"{task}/{i}", "text": ex["input"],
                                      "check": {"type": "answer", "answer": str(ex["target"])}})
                 general.setdefault(item["id"], item)  # an exam row keeps its own stored prompt
+    if use_mmlu:
+        general = {r["subject"]: _item("general", r) for r in learning._read_jsonl(mmlu)}
     result["general"] = _sample(list(general.values()), settings["general_sample"], f"{seed}:general")
+    result["general_source"] = "mmlu_pro" if use_mmlu else "bbh-fallback"
     return result
 
 

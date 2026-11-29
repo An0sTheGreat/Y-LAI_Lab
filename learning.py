@@ -16,6 +16,7 @@ import re
 import secrets
 import sqlite3
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Iterator
@@ -64,7 +65,9 @@ DEFAULTS = {
     "exam_hidden_sample": 200,
     "exam_visible_sample": 100,
     "general_sample": 300,
-    # fallback general-ability set until a general download is approved: these BBH tasks are never trained on
+    # the general-ability set: "mmlu_pro" (general/mmlu_pro.jsonl, from import_general) or anything else for the BBH
+    # fallback, which is also used while that file is missing: these BBH tasks, never trained on
+    "general_source": "mmlu_pro",
     "general_bbh_tasks": ["date_understanding", "navigate", "snarks"],
     "gate_min_gain": 1,
     "gate_family_drop": 2,
@@ -242,6 +245,9 @@ SOURCES = [
      "urls": ["https://raw.githubusercontent.com/google-research/google-research/master/mbpp/mbpp.jsonl"]},
 ]
 MBPP_EXAM_IDS = range(11, 511)  # MBPP's official test split
+# MMLU-Pro's test split (MIT) as JSON pages: its parquet file needs more than the standard library
+MMLU_PRO_ROWS = ("https://datasets-server.huggingface.co/rows?dataset=TIGER-Lab%2FMMLU-Pro&config=default&split=test"
+                 "&offset={offset}&length=100")
 
 
 def urlopen_bytes(url: str, timeout: float | None = None) -> bytes:
@@ -317,8 +323,7 @@ def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now
     has none yet; once written, the exam files decide what is exam) and queue every other item as a task."""
     folder, now = Path(folder), time.time() if now is None else now
     settings = load_settings(folder)
-    if fetch is urlopen_bytes:
-        fetch = functools.partial(urlopen_bytes, timeout=settings["fetch_timeout_seconds"])
+    get = functools.partial(urlopen_bytes, timeout=settings["fetch_timeout_seconds"]) if fetch is urlopen_bytes else fetch
     sets = folder / "problem-sets"
     manifest_path = sets / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
@@ -327,7 +332,7 @@ def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now
         for source in SOURCES:
             family, files = source["family"], {}
             for url in source["urls"]:
-                data = fetch(url)
+                data = get(url)
                 rel = f"{family}/{url.rsplit('/', 1)[1]}"
                 (sets / family).mkdir(parents=True, exist_ok=True)
                 (sets / rel).write_bytes(data)
@@ -369,7 +374,50 @@ def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now
         manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     finally:
         ledger.close()
+    result["general"] = import_general(folder, fetch, now)
     return result
+
+
+def import_general(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now: float | None = None) -> dict:
+    """Fetch MMLU-Pro's test split once into general/mmlu_pro.jsonl (rows: subject, text with lettered options, check,
+    category) and record it in problem-sets/manifest.json. The general-ability set only: never queued, never trained
+    on, so nothing here touches the ledger. Does nothing when the file exists."""
+    folder, now = Path(folder), time.time() if now is None else now
+    path = folder / "general" / "mmlu_pro.jsonl"
+    if path.exists():
+        return {"rows": len(_read_jsonl(path)), "fetched": False}
+    pause = 0.0
+    if fetch is urlopen_bytes:
+        fetch, pause = functools.partial(urlopen_bytes, timeout=load_settings(folder)["fetch_timeout_seconds"]), 2.0
+    rows, total = [], None
+    while total is None or len(rows) < total:
+        if rows:
+            time.sleep(pause)  # polite to the shared API
+        # it rate-limits (a 429 with no Retry-After): wait and retry, about 8 minutes in all before giving up
+        for wait in (10, 30, 60, 120, 240, None):
+            try:
+                page = json.loads(fetch(MMLU_PRO_ROWS.format(offset=len(rows))))
+                break
+            except urllib.error.HTTPError as e:
+                if wait is None or (e.code != 429 and e.code < 500):
+                    raise
+                time.sleep(wait)
+        total = page["num_rows_total"]
+        if not page["rows"]:
+            raise ValueError(f"MMLU-Pro: an empty page at offset {len(rows)} of {total}")
+        for r in (r["row"] for r in page["rows"]):
+            options = "".join(f"\n({chr(ord('A') + i)}) {o}" for i, o in enumerate(r["options"]))
+            rows.append({"subject": f"mmlu_pro/{r['question_id']}", "text": f"{r['question']}\nOptions:{options}",
+                         "check": {"type": "answer", "answer": r["answer"]}, "category": r["category"]})
+    _write_jsonl(path, rows)
+    manifest_path = folder / "problem-sets" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    manifest[MMLU_PRO_ROWS] = {"family": "general", "licence": "MIT", "file": "../general/mmlu_pro.jsonl",
+                               "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                               "fetched": time.strftime("%Y-%m-%d", time.gmtime(now)), "rows": len(rows)}
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    return {"rows": len(rows), "fetched": True}
 
 
 # ---- the backlog and the picker
@@ -510,10 +558,12 @@ def normalise(answer: str) -> str:
 
 
 def extract_answer(text: str) -> str | None:
-    """What follows the last "The answer is" (to the end of its clause; a leading number or option letter wins),
-    else the reply's last number or option letter."""
+    """What follows the last "The answer is" or "Answer:" (to the end of its clause; a leading number or option letter
+    wins), else a reply that is only an option letter ("C", "**C**"), else the reply's last number or option letter."""
     text = re.sub(r"\$?\\boxed\{([^{}]*)\}\$?", r"\1", text)
-    marked = re.findall(r"answer is\s*:?\s*([^\n]*)", text, re.I)
+    if re.fullmatch(r"\(?[A-Za-z]\)?", text.strip(_END_PUNCT)):
+        return normalise(text)
+    marked = re.findall(r"answer(?:\s+is\s*:?|\s*:)\s*([^\n]*)", text, re.I)
     if marked:
         said = re.split(r"[.,;]\s", marked[-1])[0].strip(_END_PUNCT)
         lead = re.match(rf"({OPTION})(?!\w)", said)
