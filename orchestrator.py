@@ -1580,10 +1580,12 @@ def llama_ensure(client: ApiClient, role: str) -> str:
     if port is None:
         servers = llama_servers(live=False)
         # a copy of this same GGUF loaded with other settings (the user changed them) is stale: stopped first, in every
-        # mode, unless another worker of this run still uses it; two copies overflow the GPU into shared memory
+        # mode, unless another worker of this run still uses it; two copies overflow the GPU into shared memory. A learn
+        # run stops only copies it started: one it did not start (the user's chat server) stays and this one loads beside
         in_use = {c.llama_port for c in LOADED_BY_RUN.values() if c is not client}
+        ours = {c.llama_port for c in LOADED_BY_RUN.values()}
         for stale in [s for s in servers if os.path.normcase(str(s.get("model_file") or "")) == os.path.normcase(str(model_file))
-                      and s.get("port") not in in_use]:
+                      and s.get("port") not in in_use and (not LEARN_RUN or s.get("port") in ours)]:
             print(f"[{name}] unloading the copy of {model_file.name} loaded with other settings")
             emit("unloading", role=role, model=llama_alias(stale), port=stale.get("port"))
             llama_stop(stale.get("port"))
@@ -6526,10 +6528,16 @@ def _run() -> int:
     turn.add_argument("--chat", type=Path, help="Answer the chat request in this JSON file instead of running the workflow")
     turn.add_argument("--code", type=Path, help="Run one Code turn (file tools confined to the request's folders) for this JSON request")
     turn.add_argument("--learn", type=Path, metavar="FOLDER", help="Self-learning: the student works this learning folder's "
-                      "tasks unattended until its STOP file, its hours setting or Ctrl+C")
+                      "tasks by day and trains it by night until its STOP file, its max_hours setting or Ctrl+C")
+    turn.add_argument("--learn-calibrate", type=Path, metavar="FOLDER", help="Self-learning: score the live build twice "
+                      "(and --against a build) and write the exam noise to reports/calibrate-<stamp>.json")
+    turn.add_argument("--learn-test", type=Path, metavar="FOLDER", help="Self-learning: the three-night test (forgetting, "
+                      "a bad build rejected, rollback); exit 0 only when every condition passes")
     turn.add_argument("--digest", type=Path, metavar="FOLDER", help="Self-learning: fetch this learning folder's followed "
                       "feeds into its knowledge base and print the counts as JSON")
     parser.add_argument("--import-sets", action="store_true", help="With --learn: download the problem sets and queue their tasks first")
+    parser.add_argument("--against", metavar="BUILD_ID", help="With --learn-calibrate: also score this READY build against the live one")
+    parser.add_argument("--families", default="gsm8k,bbh,mbpp", help="With --learn-test: the three nights' families, comma-separated")
     parser.add_argument("--request", type=Path, help="Lead project run: a Code request JSON (folders, search, tools, skills, sandbox, "
                         "session, effort) for the run's tools")
     parser.add_argument("--unload-local", action="store_true", help="Stop the llama-servers this app started, then exit")
@@ -6565,6 +6573,11 @@ def _run() -> int:
         return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
     if args.learn:
         return run_learn(json.loads(load_text(project_root / "config.json") or "{}"), args.learn, args.import_sets)
+    if args.learn_calibrate:
+        return run_learn_calibrate(json.loads(load_text(project_root / "config.json") or "{}"), args.learn_calibrate, args.against)
+    if args.learn_test:
+        return run_learn_test(json.loads(load_text(project_root / "config.json") or "{}"), args.learn_test,
+                              [f.strip() for f in args.families.split(",") if f.strip()])
     if args.digest:
         CHAT_MODE = True  # no model is used: main() leaves loaded models alone
         return run_digest(args.digest)
@@ -6656,6 +6669,7 @@ CHAT_MODE = False  # --chat/--code: models stay loaded after the turn; the launc
 
 # Models this run served on its own llama-server (path -> client); the server is stopped at exit.
 LOADED_BY_RUN: dict[str, "ApiClient"] = {}
+LEARN_RUN = False  # set by the learn modes: llama_ensure never stops a llama-server this run did not start
 
 
 def unload_models() -> None:
@@ -6705,24 +6719,41 @@ def run_digest(folder: Path) -> int:
     return 0
 
 
-def run_learn(config: dict[str, Any], folder: Path, import_first: bool) -> int:
-    """--learn: learning.run_day with the student served like any local role and tests checks run in the command sandbox
-    (no network, no folder but the check's own, nobody asked)."""
-    import learning  # here, so every other run works without learning.py
-    global EVENTS
+def _learn_setup(config: dict[str, Any], folder: Path) -> Any:
+    """The learn modes' shared start: the student served like any local role ("student": the live build; "candidate": the
+    base GGUF with another adapter, e.g. a night's staged build), tests checks run in the command sandbox (no network, no
+    folder but the check's own, nobody asked), and the night's deps (sleep.run_night)."""
+    import builds, learning, training  # here, so every other run works without them
+    from types import SimpleNamespace
+    global EVENTS, LEARN_RUN
     EVENTS = False  # the student sees the bare task: no prompts to a user, no Ponytail block in its prompt
+    LEARN_RUN = True  # the user's own servers (a chat on the same GGUF) are never stopped
     os.environ.pop("AGENT_ORCHESTRATOR_PONYTAIL", None)
+    os.environ["AGENT_ORCHESTRATOR_MULTI_MODEL"] = "always"  # beside the user's servers, and the live build beside a candidate
     folder = folder.resolve()
     settings = learning.load_settings(folder)
-    if import_first:
-        print(json.dumps(learning.import_sets(folder)), flush=True)
     profile = learning.load_profile(folder, settings)
-    config.setdefault("roles", {})["student"] = learning.student_role(profile, settings)
+    store = builds.Builds(folder, profile)
+    roles = config.setdefault("roles", {})
     home = folder.parent / "sandbox"
     home = home if home.is_dir() else Path(tempfile.gettempdir()) / "agent-orchestrator-sandbox"  # command_runner's default
 
-    def ask(task: dict[str, Any]) -> str:
-        return ask_once(config, "student", learning.LEARN_SYSTEM, task["payload"]["prompt"], interactive=False, thinking=False)
+    def refresh() -> dict | None:
+        """The "student" role re-registered for the live build (a night may have promoted one); returns live()."""
+        live = store.live()
+        roles["student"] = learning.student_role(profile, settings, live_adapter=live["adapter"] if live else None)
+        return live
+
+    def ask_for(adapter: str | None) -> Any:
+        live = refresh()
+        role = "student"
+        if adapter is not None and not (live and os.path.normcase(adapter) == os.path.normcase(live["adapter"])):
+            # a staged build is not READY yet, so not through student_role(live_adapter=), which refuses it
+            role = "candidate"
+            candidate = learning.student_role({**profile, "adapter": None}, settings)
+            candidate["auto_load"]["llama_extra_args"] = [*candidate["auto_load"]["llama_extra_args"], "--lora", adapter]
+            roles[role] = candidate
+        return lambda prompt: ask_once(config, role, learning.LEARN_SYSTEM, prompt, interactive=False, thinking=False)
 
     def run_check(program: str, timeout: float, name: str) -> tuple[int | None, str]:
         work = home / "learn" / name
@@ -6733,9 +6764,92 @@ def run_learn(config: dict[str, Any], folder: Path, import_first: bool) -> int:
                              {"session": "learn", "permissions": "safe", "sandbox": {"network": False, "home": str(home)}})
         return learning.parse_run_result(run("python task.py", timeout_seconds=timeout))
 
-    print(json.dumps(learning.run_day(folder, ask, run_check, settings, build=learning.build_id(profile),
-                                   emit=lambda event, **data: print(json.dumps({"event": event, **data}), flush=True))), flush=True)
+    def emit(event: str, **data: Any) -> None:
+        print(json.dumps({"event": event, **data}), flush=True)
+
+    deps = {"unload": lambda: unload_models(), "ask_for": ask_for, "run_check": lambda program, timeout: run_check(program, timeout, "exam"),
+            "trainer": training.train, "emit": emit}
+    refresh()
+    return SimpleNamespace(folder=folder, settings=settings, profile=profile, store=store, refresh=refresh, ask_for=ask_for,
+                           ask=lambda task: ask_for(None)(task["payload"]["prompt"]), run_check=run_check, emit=emit, deps=deps)
+
+
+def run_learn(config: dict[str, Any], folder: Path, import_first: bool, clock: Any = time.time) -> int:
+    """--learn: days and nights for max_hours (learning.time_split) or until the STOP file. A day is learning.run_day for
+    work_hours (cut to the time left), ended early once sleep_min_examples passes were counted; a night is sleep.run_night
+    until sleep_hours have passed or the run's end (sleep_hours 0: no nights). Each day's counts and each night's summary
+    are printed as one JSON line."""
+    import learning, sleep
+    s = _learn_setup(config, folder)
+    if import_first:
+        print(json.dumps(learning.import_sets(s.folder)), flush=True)
+    max_h, work_h, sleep_h = learning.time_split(s.settings)
+    end, stop = clock() + max_h * 3600, s.folder / "STOP"
+    while not stop.exists() and clock() < end:
+        passes = [0]
+
+        def emit(event: str, **data: Any) -> None:
+            passes[0] += event == "learn_task" and data.get("verdict") == "pass"
+            s.emit(event, **data)
+
+        live = s.refresh()
+        day = learning.run_day(s.folder, s.ask, s.run_check, {**s.settings, "hours": min(work_h, (end - clock()) / 3600)},
+                               clock=clock, should_stop=lambda: passes[0] >= s.settings["sleep_min_examples"],
+                               build=learning.build_id(s.profile, live["adapter"] if live else None), emit=emit)
+        print(json.dumps(day), flush=True)
+        if not sleep_h or stop.exists() or clock() >= end:
+            continue
+        report = sleep.run_night(s.folder, s.deps, s.settings, clock, deadline=min(clock() + sleep_h * 3600, end))
+        print(json.dumps({key: report.get(key) for key in ("night", "outcome", "reason", "build", "live_after")}), flush=True)
     return 0
+
+
+def run_learn_calibrate(config: dict[str, Any], folder: Path, against: str | None = None) -> int:
+    """--learn-calibrate: the live build scored twice on the hidden and general exam items (its servers stopped between, so
+    a fresh one), and with `against` that READY build too; exam.calibrate per pair printed as JSON lines and written to
+    <folder>/reports/calibrate-<stamp>.json, the same-build pair first (sleep.three_night_test reads pairs[0].rate)."""
+    import exam, sleep
+    s = _learn_setup(config, folder)
+    if against is not None and not s.store.is_ready(against):
+        raise WorkflowError(f"--against: {against} is not a READY build of this student")
+    split = sleep.exam_items(exam.exam_set(s.folder, s.settings))
+    items = split["hidden"] + split["general"]
+    live = s.store.live()
+    live_id = live["build_id"] if live else None
+
+    def score(adapter: str | None) -> dict:
+        unload_models()
+        return exam.run_exam(s.ask_for(adapter), items, s.deps["run_check"], s.settings)
+
+    first = score(live["adapter"] if live else None)
+    pairs = [{"builds": [live_id, live_id], **exam.calibrate(first, score(live["adapter"] if live else None), s.settings)}]
+    if against is not None:
+        pairs.append({"builds": [live_id, against],
+                      **exam.calibrate(first, score(str(s.store.root / against / "adapter.gguf")), s.settings)})
+    for pair in pairs:
+        print(json.dumps(pair), flush=True)
+    path = s.folder / "reports" / f"calibrate-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pairs": pairs, "n": len(items)}, indent=2), encoding="utf-8")
+    return 0
+
+
+def run_learn_test(config: dict[str, Any], folder: Path, families: list[str]) -> int:
+    """--learn-test: sleep.three_night_test, each night's work one family for work_hours; PASS or FAIL per condition;
+    exit 0 only when every condition passes."""
+    import learning, sleep
+    s = _learn_setup(config, folder)
+    work_h = learning.time_split(s.settings)[1]
+
+    def work(family: str) -> dict:
+        live = s.refresh()
+        return learning.run_day(s.folder, s.ask, s.run_check, {**s.settings, "hours": work_h}, emit=s.emit, families={family},
+                                build=learning.build_id(s.profile, live["adapter"] if live else None))
+
+    verdict = sleep.three_night_test(s.folder, {**s.deps, "work": work}, s.settings, families)
+    for name, condition in verdict["conditions"].items():
+        print(f"{'PASS' if condition['pass'] else 'FAIL'} {name}: {json.dumps(condition)}", flush=True)
+    return 0 if verdict["pass"] else 1
 
 
 def main() -> int:
