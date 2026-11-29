@@ -4452,6 +4452,8 @@ public partial class MainWindow : Window
             return false;
         if (!await SteerSmoke())
             return false;
+        if (!await InterruptSmoke())
+            return false;
         if (!PiSmoke() || !await NodeSmoke())
             return false;
         if (!await LlamaPollSmoke())
@@ -4658,7 +4660,7 @@ public partial class MainWindow : Window
         void Queue(string text)
         {
             ChatInput.Text = text;
-            ChatSend.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            SendOrQueue(_chat); // the queueing path (Send in the running turn's view interrupts it: InterruptSmoke)
         }
         ShowView(chat: true);
         _chatBusy = true;
@@ -4793,6 +4795,83 @@ public partial class MainWindow : Window
             _code.History.AddRange(history);
             _codeQueue.Clear();
             RefreshQueue(_code);
+        }
+        return true;
+    }
+
+    // --ui-smoke, Enter and Ctrl+Enter while a Chat reply runs (a real child process stands in for orchestrator.py): Ctrl+Enter
+    // writes a steer line and stops nothing; Enter stops the turn, which keeps its partial reply in the history, and the message
+    // is sent next with the interrupted note in its request (none when the turn completed anyway).
+    private async Task<bool> InterruptSmoke()
+    {
+        static bool Fail([CallerLineNumber] int line = 0) { Console.Error.WriteLine($"ui-smoke: check failed at MainWindow.xaml.cs:{line}"); return false; }
+        var info = new ProcessStartInfo(LauncherLogic.FindPython()) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true };
+        foreach (var arg in new[] { "-c", "import sys\nwhile line := sys.stdin.readline(): print(line.strip(), flush=True)" })
+            info.ArgumentList.Add(arg);
+        var (conv, history, turn, steers) = (_chatConv, _chat.History.ToList(), _chatProcess, _turnSteers);
+        var sent = new List<(QueuedMessage Message, string Request)>();
+        ShowView(chat: true);
+        _chatConv = null;
+        _chat.History.Clear();
+        var child = Process.Start(info)!;
+        try
+        {
+            _chatProcess = child;
+            StartTurn(_chat, "Write the plan", "planner");
+            string Ev(string json) => LauncherLogic.EventPrefix + json;
+            _lines.Enqueue(Ev("""{"e":"chat_stage","role":"planner","stage":"answer","title":"Planner"}"""));
+            _lines.Enqueue(Ev("""{"e":"delta","role":"planner","kind":"text","text":"Step one is blue"}"""));
+            DrainLines();
+            if (ChatHint.Text != "Enter interrupts · Ctrl+Enter steers")
+                return Fail();
+            ChatInput.Text = "Also add a legend";
+            SendOrQueue(_chat, steers: true); // Ctrl+Enter (Keyboard.Modifiers cannot be faked here)
+            var read = child.StandardOutput.ReadLineAsync();
+            var line = await Task.WhenAny(read, Task.Delay(10000)) == read ? await read : null;
+            if (line is null || TypedText((string)JsonNode.Parse(line)!["steer"]!) != "Also add a legend" || _chatStopRequested || child.HasExited || !_chatBusy || ChatInput.Text.Length != 0)
+                return Fail();
+            _sendQueuedHook = (c, m) => sent.Add((m, ChatRequest("planner", ComposeMessage(c, m.Text, m.Attachments))));
+            ChatInput.Text = "Use red instead";
+            ChatInput.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            if (!_chatStopRequested || !child.WaitForExit(10000) || ChatInput.Text.Length != 0 || _interruption?.Text != "Use red instead" || sent.Count != 0)
+                return Fail();
+            DrainLines(); // RunTurn's end, as the process exits
+            FinishChatTurn(-1, _chatStopRequested, null);
+            AfterTurn(completed: false);
+            for (var wait = 0; wait < 30 && sent.Count == 0; wait++)
+                await Task.Delay(100);
+            var messages = sent.Count == 1 ? JsonNode.Parse(sent[0].Request)!["messages"]!.AsArray() : null;
+            if (messages is null || !sent[0].Message.Resumes || _chat.History.Count != 2 || _chat.History[0].Content != "Write the plan" ||
+                !_chat.History[1].Content.StartsWith("Step one is blue") || !_chat.History[1].Content.Contains("(Stopped before the reply finished.)") ||
+                (string)messages[^2]!["content"]! != _chat.History[1].Content || (string)messages[^1]!["content"]! is not { } said || !said.StartsWith(InterruptedNote) || !said.EndsWith("Use red instead"))
+                return Fail();
+            // a turn that completed just as it was stopped: the message goes next, without the note
+            (_interruption, _turnSteers) = (new QueuedMessage("And green", []), true);
+            AfterTurn(completed: true);
+            for (var wait = 0; wait < 30 && sent.Count == 1; wait++)
+                await Task.Delay(100);
+            if (sent.Count != 2 || sent[1].Message.Resumes || (string)JsonNode.Parse(sent[1].Request)!["messages"]!.AsArray()[^1]!["content"]! != "And green")
+                return Fail();
+        }
+        finally
+        {
+            _sendQueuedHook = null;
+            _interruption = null;
+            _chatProcess = turn;
+            _turnSteers = steers;
+            if (_chatBusy)
+                SetChatBusy(false);
+            if (!child.HasExited)
+                child.Kill();
+            child.Dispose();
+            if (_chatConv is { } made && made != conv)
+                StoreDo(() => _store.Delete(made.Id));
+            _chatConv = conv;
+            _chat.History.Clear();
+            _chat.History.AddRange(history);
+            _chatQueue.Clear();
+            ChatInput.Clear();
+            RefreshQueue(_chat);
         }
         return true;
     }

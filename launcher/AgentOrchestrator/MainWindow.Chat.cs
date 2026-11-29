@@ -232,7 +232,8 @@ public partial class MainWindow
             var hasInput = c.Input.Text.Trim().Length > 0 || AttachmentsOf(c).Count > 0;
             c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput;
             c.Send.Visibility = hasInput ? Visibility.Visible : Visibility.Collapsed;
-            c.Send.ToolTip = Queues ? "Queue (Enter): sent when the current reply finishes" : "Send (Enter)";
+            c.Send.ToolTip = mine ? "Interrupt (Enter): stops the reply and sends this, then it carries on; Ctrl+Enter steers it in instead"
+                : Queues ? "Queue (Enter): sent when the current reply finishes" : "Send (Enter)";
             // The status sits beside the stop square (top row); the bottom row keeps only the idle hint.
             var queued = QueueOf(c).Count > 0 ? $" {QueueOf(c).Count} queued." : "";
             var status = runActive ? $"A project run is using the models; {(c.IsCode ? "Code" : "chat")} is available when it finishes."
@@ -242,7 +243,8 @@ public partial class MainWindow
             c.Busy.ToolTip = status;
             c.Busy.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             // Placeholder, as Claude's: in the empty box only, saying what Enter does now.
-            c.Hint.Text = runActive ? "" : _chatBusy ? "Enter to queue for later, Shift+Enter for a new line" : ShownSuggestion(c) ?? "Enter to send, Shift+Enter for a new line";
+            c.Hint.Text = runActive ? "" : mine ? (_turnSteers ? "Enter interrupts · Ctrl+Enter steers" : "Enter interrupts · Ctrl+Enter queues")
+                : _chatBusy ? "Enter to queue for later, Shift+Enter for a new line" : ShownSuggestion(c) ?? "Enter to send, Shift+Enter for a new line";
             c.Hint.Visibility = c.Input.Text.Length == 0 && c.Hint.Text.Length > 0 && _dictationBox != c.Input ? Visibility.Visible : Visibility.Collapsed;
         }
         ChatKeepToggle.IsEnabled = !_chatBusy;
@@ -641,8 +643,9 @@ public partial class MainWindow
         if (e.Key != Key.Enter || (Keyboard.Modifiers & ModifierKeys.Shift) != 0)
             return; // Shift+Enter inserts a new line
         e.Handled = true;
+        var steers = (Keyboard.Modifiers & ModifierKeys.Control) != 0; // while a reply runs: Ctrl+Enter steers, Enter interrupts
         if (ConvOf(sender).Send.IsEnabled)
-            SendOrQueue(ConvOf(sender));
+            SendOrQueue(ConvOf(sender), interrupts: !steers, steers: steers);
     }
 
     private void Send(Conversation c)
@@ -656,7 +659,7 @@ public partial class MainWindow
     private void ChatSend_Click(object sender, RoutedEventArgs e)
     {
         if (!RevealDictation())
-            SendOrQueue(ConvOf(sender));
+            SendOrQueue(ConvOf(sender), interrupts: true); // as Enter
     }
 
     // The stop icon (and Ctrl+Shift+X): stops the project run, else the reply.
@@ -666,7 +669,14 @@ public partial class MainWindow
         StopSpeaking();
         if (_process is not null)
             Stop_Click(sender, e);
-        else if (_chatBusy && _chatProcess is { } p)
+        else
+            StopTurn();
+    }
+
+    // The running reply stops (InterruptWith too); RunTurn's end keeps what it said and did so far (FinishChatTurn).
+    private void StopTurn()
+    {
+        if (_chatBusy && _chatProcess is { } p)
         {
             try
             {
@@ -845,8 +855,14 @@ public partial class MainWindow
 
     // The user's message as the model gets it: the first one after a picture carries it (ImageGen.TakeLastPicture); a command,
     // or no message (a Code action), goes as it is.
-    private (string? Text, List<string> Images) ForModel(Conversation c, string? text) =>
-        text is null || IsCommand(text) ? (text, _turnImages) : ImageGen.TakeLastPicture(ref c.LastPicture, text, _turnImages, _settings.UseVision);
+    // After an interruption (_resuming) it starts with the interrupted note.
+    private (string? Text, List<string> Images) ForModel(Conversation c, string? text)
+    {
+        if (text is null || IsCommand(text))
+            return (text, _turnImages);
+        var (said, images) = ImageGen.TakeLastPicture(ref c.LastPicture, text, _turnImages, _settings.UseVision);
+        return (_resuming ? Resumed(said) : said, images);
+    }
 
     // Shared by Chat and Code: the checks, then one orchestrator process whose events stream into a new reply in c.
     // text null: no user message (a Code action such as write_project). buildRequest gets the target role.
