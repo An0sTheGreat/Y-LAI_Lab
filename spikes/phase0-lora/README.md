@@ -66,7 +66,21 @@ python score.py --url http://127.0.0.1:8930 --label <name>
   (median 556 vs 824 characters), drop the base's markdown steps, and loop on a few questions.
 - Cut-off replies exceed the plan's limit of 5 in every trained run.
 
-**Route the app will use:** pending the orchestrator's ruling (see the phase 0 report).
+**Route the app will use: the adapter (`llama-server --lora`).** Ruling of 2026-11-29 by the orchestrating session, which
+set aside its own rule ("adapter only if within 1 point of merged") on this evidence: at F16 both routes score the same, so
+the adapter is applied correctly; the 2.8-point Q8 gap comes from quantisation and is no larger than the noise measured here;
+and the personal layer needs adapters. The drop in score and the cut-off replies are accepted as findings (a cut-off reply
+is a wrong answer the model gave, so it counts as wrong).
+
+## For phase 3
+
+1. **Noise floor.** Two numerically equivalent routes (adapter vs merged, both F16) still disagree on 14 of 250 answers
+   (5.6%), more than the gate's +1-point threshold. Phase 3 must measure the exam's noise (for example by scoring the live
+   build twice, or under small numeric variations) before trusting the gate's numbers, and size the exam to match. The
+   thresholds stay settings.
+2. **Whose solutions to train on.** Training on the dataset's own written solutions lowered the score (shorter replies,
+   repetition loops). This supports the spec's plan to train on the student's own verified, trimmed successes rather
+   than on dataset solutions.
 
 **Differed from the spec:** Gemma 4 turn markers are `<|turn>user` / `<|turn>model` (not Gemma 3's `<start_of_turn>`);
 the starting loss was about 2, not 13–15; the card's peak was 10.2 GB for training alone (the spec's 8–10 GB) plus 1.7 GB
