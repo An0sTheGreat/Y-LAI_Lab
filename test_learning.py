@@ -1,5 +1,6 @@
 """Tests for learning.py (self-learning phase 1). Temp folders and fakes only: no network, GPU or sandbox."""
 import json
+import re
 import tempfile
 import unittest
 import unittest.mock
@@ -214,6 +215,12 @@ class Importer(TempFolder):
                             learning.fingerprint("gsm8k", "b", "tom has 3", check)[0])
 
 
+def echo_marker(program: str) -> str:
+    """What a sandbox that really ran the whole program would print: the marker grade() appended after the asserts."""
+    found = re.findall(r'print\("([0-9a-f]{16})"\)', program)
+    return found[-1] if found else ""
+
+
 LONG = "please add the numbers in this list and report the total sum of all the values you find in it today now"
 
 
@@ -256,6 +263,21 @@ class BacklogAndPicker(TempFolder):
         (rejected,) = self.jsonl_rows("backlog-rejected.jsonl")
         self.assertIn("reworded copy", rejected["reason"])
 
+    def test_backlog_rejects_exam_copy(self):
+        ledger, settings = self.ledger(), dict(learning.DEFAULTS)
+        for name in ("visible", "hidden"):
+            (self.folder / "exam" / "gsm8k").mkdir(parents=True, exist_ok=True)
+            (self.folder / "exam" / "gsm8k" / f"{name}.jsonl").write_text(
+                json.dumps({"text": f"Exam  question {name}: what is 6*7?", "subject": name}) + "\n", encoding="utf-8")
+        check = {"type": "answer", "answer": "42"}
+        line = lambda i, prompt: json.dumps({"id": i, "kind": "arith", "prompt": prompt, "check": check})
+        self.write_backlog(line(1, "exam QUESTION visible: what is 6*7?"), line(2, "Exam question hidden: what is 6*7?\n"),
+                           line(3, "A fresh question: what is 6*7?"))
+        self.assertEqual(learning.intake_backlog(self.folder, ledger, settings), 1)
+        self.assertEqual([t["subject"] for t in ledger.all()], ["3"])
+        rejected = self.jsonl_rows("backlog-rejected.jsonl")
+        self.assertEqual([r["reason"] for r in rejected], ["matches an exam question"] * 2)
+
     def test_pick_prefers_due_repeat_then_backlog_then_rotates_families(self):
         ledger, settings, t0 = self.ledger(), dict(learning.DEFAULTS), 1_000_000.0
         for fp, family in (("g1", "gsm8k"), ("g2", "gsm8k"), ("b1", "bbh"), ("b2", "bbh"), ("m1", "mbpp")):
@@ -270,6 +292,16 @@ class BacklogAndPicker(TempFolder):
             order.append(task["fingerprint"])
             ledger.record(task["fingerprint"], "pass", now, settings)
         self.assertEqual(order, ["r2", "r1", "k1", "b1", "g1", "m1", "b2", "g2"])
+
+    def test_pick_skips_set_aside_fingerprints(self):
+        ledger = self.ledger()
+        for fp, family, source in (("g1", "gsm8k", "gsm8k"), ("g2", "gsm8k", "gsm8k"), ("b1", "backlog", "backlog")):
+            ledger.add(answer_task(fp, family, source=source))
+        order = []
+        while (task := learning.pick(ledger, 0.0, skip={"g1", "b1"})) is not None:
+            order.append(task["fingerprint"])
+            ledger.record(task["fingerprint"], "pass", 0.0, dict(learning.DEFAULTS))
+        self.assertEqual(order, ["g2"])
 
     def test_pick_returns_none_when_idle(self):
         ledger, settings = self.ledger(), dict(learning.DEFAULTS)
@@ -287,7 +319,8 @@ class Graders(unittest.TestCase):
                  "(B)": "(b)", "The answer is False.": "false", "the answer is valid": "valid",
                  "The answer is **7**.": "7", "The answer is (C) because it fits. ": "(c)", "The answer is B.": "(b)",
                  "The answer is Yes, since 3 > 2.": "yes", "The answer is ] ) }": "] ) }",
-                 "The answer is 18 dollars.": "18", "Step (A) 3, step (B) 5, so pick (D)": "(d)"}
+                 "The answer is 18 dollars.": "18", "Step (A) 3, step (B) 5, so pick (D)": "(d)",
+                 "The answer is $\\boxed{18}$.": "18", "The answer is 5 + 3 = 8.": "8"}
         for text, want in cases.items():
             self.assertEqual(learning.extract_answer(text), want, text)
         self.assertEqual(learning.normalise("(B)"), learning.normalise("b"))
@@ -317,7 +350,7 @@ class Graders(unittest.TestCase):
         for code, verdict in ((0, "pass"), (1, "fail"), (None, "fail")):
             def runner(program, timeout, code=code):
                 calls.append((program, timeout))
-                return code, "...AssertionError"
+                return code, echo_marker(program) + "\n...AssertionError"
             result = learning.grade(task, reply, runner, settings)
             self.assertEqual((result["verdict"], result["grader"]), (verdict, {"rank": 1, "name": "tests"}))
             if code is None:
@@ -328,6 +361,24 @@ class Graders(unittest.TestCase):
         self.assertEqual(timeout, 10)
         self.assertLess(program.index("import math"), program.index("def f():"))
         self.assertLess(program.index("def f():"), program.index("assert f() == 2"))
+
+    def test_grade_tests_requires_marker_after_asserts(self):
+        task = dict(answer_task("m"), check={"type": "tests", "code": "assert f() == 2", "setup": ""})
+        reply = "```python\nimport sys\ndef f():\n    return 3\nsys.exit(0)\n```"  # exits 0 before the asserts
+        settings, programs = dict(learning.DEFAULTS), []
+
+        def silent(program, timeout):
+            programs.append(program)
+            return 0, ""
+
+        result = learning.grade(task, reply, silent, settings)
+        self.assertEqual(result["verdict"], "fail")
+        self.assertIn("asserts", result["detail"])
+        self.assertLess(programs[0].index("assert f() == 2"), programs[0].index("print("))
+        self.assertEqual(learning.grade(task, reply, lambda p, t: (0, echo_marker(p) + "\n"), settings)["verdict"], "pass")
+        self.assertEqual(learning.grade(task, reply, lambda p, t: (1, echo_marker(p)), settings)["verdict"], "fail")
+        learning.grade(task, reply, silent, settings)
+        self.assertNotEqual(echo_marker(programs[0]), echo_marker(programs[1]))  # fresh per check
 
     def test_grade_tests_no_code_block_is_fail(self):
         task = dict(answer_task("m"), check={"type": "tests", "code": "assert f() == 2", "setup": ""})
@@ -373,7 +424,7 @@ class DayLoop(TempFolder):
 
     def run_check(self, program: str, timeout: float, name: str):
         self.checks.append((program, timeout, name))
-        return 0, "ok"
+        return 0, "ok\n" + echo_marker(program)
 
     def day(self, ask=None, hours: float = 0.1, should_stop=lambda: False, **extra) -> dict:
         settings = dict(learning.DEFAULTS, hours=hours, **extra)
@@ -444,6 +495,41 @@ class DayLoop(TempFolder):
         self.assertEqual((row["fingerprint"], row["attempt"], row["verdict"]), ("g1", 1, "pass"))
         self.assertEqual(self.ledger().get("g1")["attempts"], 1)
         self.assertEqual(result["incidents"], 1)
+        self.assertIn(learning.DEFAULTS["incident_pause_seconds"], self.clock.slept)
+
+    def test_persistent_incident_does_not_starve_other_tasks(self):
+        tests = {"type": "tests", "code": "assert f() == 2", "setup": ""}
+        self.add_tasks(*(answer_task(f"g{i}") for i in range(3)),
+                       *(dict(answer_task(f"m{i}", "mbpp", source="mbpp"), check=tests) for i in range(3)))
+
+        def run_check(program, timeout, name):
+            if name == "m0":
+                raise RuntimeError("sandbox broken")
+            return self.run_check(program, timeout, name)
+
+        settings = dict(learning.DEFAULTS, hours=1)
+        result = learning.run_day(self.folder, self.ask, run_check, settings, clock=self.clock, build=BUILD,
+                                  sleep=self.clock.sleep)
+        self.assertEqual(sorted(r["fingerprint"] for r in self.rows()), ["g0", "g1", "g2", "m1", "m2"])
+        self.assertEqual((result["logged"], result["incidents"]), (5, 3))
+        incidents = [json.loads(l) for l in (self.folder / "incidents.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([("set aside" in i["error"]) for i in incidents], [False, False, True])
+
+    def test_backlog_intake_error_is_an_incident(self):
+        self.add_tasks(answer_task("g1"))
+        real, calls = learning.intake_backlog, []
+
+        def flaky(*args):
+            calls.append(1)
+            if len(calls) == 1:
+                raise PermissionError("backlog.jsonl is locked")
+            return real(*args)
+
+        with unittest.mock.patch.object(learning, "intake_backlog", flaky):
+            result = self.day()
+        (incident,) = [json.loads(l) for l in (self.folder / "incidents.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertIn("PermissionError", incident["error"])
+        self.assertEqual((result["incidents"], result["logged"]), (1, 1))
         self.assertIn(learning.DEFAULTS["incident_pause_seconds"], self.clock.slept)
 
     def test_crash_between_log_and_record_reruns_once(self):
