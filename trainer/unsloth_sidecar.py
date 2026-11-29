@@ -27,7 +27,11 @@ def gpu_used_gb() -> float:
 def main(a: argparse.Namespace) -> None:
     profile = json.loads(Path(a.profile).read_text(encoding="utf-8"))
     recipe, weights = profile["recipe"], profile.get("weights_path") or WEIGHTS
-    idle = gpu_used_gb()
+    idle, waited = gpu_used_gb(), 0
+    while idle > a.max_idle_gb and waited < a.idle_wait_seconds:  # a just-stopped server frees its memory a moment later
+        time.sleep(5)
+        waited += 5
+        idle = gpu_used_gb()
     if idle > a.max_idle_gb:
         print(f"{idle:.1f}GB of video memory is already in use (limit {a.max_idle_gb}GB): unload other models first.")
         sys.exit(GPU_BUSY_EXIT)
@@ -89,4 +93,5 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--llama-cpp", type=Path, required=True)
     p.add_argument("--max-idle-gb", type=float, default=2.0)
+    p.add_argument("--idle-wait-seconds", type=float, default=60)
     main(p.parse_args())

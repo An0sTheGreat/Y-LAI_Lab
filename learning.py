@@ -79,6 +79,7 @@ DEFAULTS = {
     "trainer_python": "",
     "trainer_llama_cpp": "",
     "trainer_max_idle_gb": 2.0,
+    "trainer_idle_wait_seconds": 60,
     "trainer_timeout_minutes": 60,
     "forget_tolerance": 2,  # --learn-test: family A may drop at most this many points from night A to night C (spec)
 }

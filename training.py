@@ -49,7 +49,8 @@ def train(profile: dict, dataset: Path, out: Path, log: Path, settings: dict, si
         (out / name).unlink(missing_ok=True)
     (out / "profile.json").write_text(json.dumps(profile, indent=2), encoding="utf-8")
     args = [python, str(sidecar), "--profile", str(out / "profile.json"), "--dataset", str(Path(dataset).resolve()),
-            "--out", str(out.resolve()), "--llama-cpp", llama_cpp, "--max-idle-gb", str(settings["trainer_max_idle_gb"])]
+            "--out", str(out.resolve()), "--llama-cpp", llama_cpp, "--max-idle-gb", str(settings["trainer_max_idle_gb"]),
+            "--idle-wait-seconds", str(settings.get("trainer_idle_wait_seconds", 60))]
     minutes = settings["trainer_timeout_minutes"]
     env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
     log.parent.mkdir(parents=True, exist_ok=True)
