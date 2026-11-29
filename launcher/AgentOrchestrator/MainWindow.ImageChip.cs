@@ -278,6 +278,9 @@ public partial class MainWindow
     {
         var current = ChatImageKey();
         var choices = new List<ChatImageChoice>();
+        // the Images page's rows, each as the model it runs (its picked quant) and its name
+        var rows = _imgRows.Select((_, i) => (Id: ImageChoice(i) is var (r, l) && l.Length > 0 ? "local:" + Path.GetFileName(l) : r.Id, Name: RowName(i)))
+            .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Id, x => x.Name, StringComparer.OrdinalIgnoreCase);
         foreach (var m in ImageShare.Models(_imgLocal))
         {
             // what the Images page's list says of a model's files: picking one marked Download downloads it on first use, as there
@@ -290,14 +293,13 @@ public partial class MainWindow
             }
             if (!m.Id.Equals(current, StringComparison.OrdinalIgnoreCase) && (_settings.ImageHideMissing && files.StartsWith("Download (", StringComparison.Ordinal) || Shown(m.Id)))
                 continue; // not downloaded and the switch on, or the model shown by another row (the current pick stays)
-            choices.Add(new(m.Id, m.Id, m.Name, files, m.Note, downloaded, false));
+            choices.Add(new(m.Id, m.Id, rows.GetValueOrDefault(m.Id, m.Name), files, m.Note, downloaded, false));
         }
         if (_settings.ShareHost.Length > 0)
             choices.AddRange((shared ?? []).Select(m => new ChatImageChoice("primary:" + m.Id, m.Id, m.Name, m.Note, "", null, true)));
         return choices;
-        // a recipe whose model is on this PC as another file, or a folder file that is a recipe's own (as the Images page skips them)
-        bool Shown(string id) => ImageShare.Resolve(id, _imgLocal) is var (recipe, path)
-            && (path.Length == 0 ? RecipeCovered(recipe) : IsRecipeFile(_imgLocal.First(l => l.Path == path)));
+        // a model that is no row's pick: another quant of a row, or a recipe whose row runs a file on this PC (as the Images page)
+        bool Shown(string id) => !rows.ContainsKey(id);
     }
 
     // A chip row's click (and the phone's pick): the chat's image model is that one alone, saved.
