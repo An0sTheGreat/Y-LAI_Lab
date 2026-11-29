@@ -18,6 +18,7 @@ public partial class MainWindow
         CloseModelHub();
         CloseModelSettings();
         CloseImages();
+        CloseLearning();
         RenderSkillsPage();
         Reveal(CodeView, false);
         Reveal(ChatView, false);

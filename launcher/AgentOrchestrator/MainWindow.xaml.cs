@@ -2529,8 +2529,8 @@ public partial class MainWindow : Window
                 // a section header's + and folder buttons ("+new:code", "+project:code")
                 void ClickHeader(string tag) => SidebarList.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Single(b => (string?)b.Tag == tag)
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                // New, Search, Model Settings, Remote API, Models Hub, Skills and Images, then the CHAT section (no chats yet: its empty line) over the CODE section
-                const string top = "+New,+Search,+Model Settings,+Remote API,+Models Hub,+Skills,+Images,SECTION:CHAT,?,SECTION:CODE";
+                // New, Search, Model Settings, Remote API, Models Hub, Skills, Memory, Knowledge and Images, then the CHAT section (no chats yet: its empty line) over the CODE section
+                const string top = "+New,+Search,+Model Settings,+Remote API,+Models Hub,+Skills,+Memory,+Knowledge,+Images,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
                 if (Rows() != top + ",RECENTS:code,B,A" || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
@@ -3222,9 +3222,9 @@ public partial class MainWindow : Window
                 await Task.Delay(300);
                 if (SkillsView.Visibility == Visibility.Visible)
                     return Fail();
-                // The Images page (the sidebar's Images, after Skills): four recipes; the negative prompt only for a recipe that takes one.
+                // The Images page (the sidebar's Images, after Skills, Memory and Knowledge): four recipes; the negative prompt only for a recipe that takes one.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 1)
+                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 3)
                     return Fail();
                 // the models folder lists its image models after the recipes, and not a chat GGUF
                 var imageModels = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-images-{Guid.NewGuid():N}");
@@ -6035,6 +6035,7 @@ public partial class MainWindow : Window
         CloseModelHub();
         CloseModelSettings();
         CloseSkills();
+        CloseLearning();
         CloseImages();
         NavCode.IsChecked = code;
         NavChat.IsChecked = chat;
