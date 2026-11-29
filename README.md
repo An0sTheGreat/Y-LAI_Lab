@@ -6,8 +6,48 @@
 
 Big cloud AI is impressive, but it costs money, sends your work somewhere else, and changes without asking. Agent Orchestrator runs the models already on your PC and gives them what they need to be useful: tools, a sandbox, a web browser, memory and a workflow. A **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished step before the next one starts. You describe what you want in plain words and watch it happen, or just chat.
 
+## Have your AI agent set it up
+
+Already using Claude Code, Codex, Gemini CLI or another AI coding agent on your PC? Let it do the whole setup. Press the copy button at the top right of the box below, paste it into your agent, and answer its questions as it goes. Prefer to do it yourself? See [Installation](#installation).
+
+```text
+Please set up Agent Orchestrator (https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC for me.
+Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
+
+1. Prerequisites. Check for each one, and install only what is missing with winget:
+   - Git:            winget install --id Git.Git -e
+   - Git LFS:        winget install --id GitHub.GitLFS -e
+   - Python 3.11+:   winget install --id Python.Python.3.12 -e   (it must be on PATH)
+   After installing, open a fresh shell so PATH updates apply, then confirm `git --version`, `git lfs version` and `python --version`.
+
+2. Get the app. Ask me which folder to put it in (suggest my user folder), then run there:
+   git lfs install
+   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
+   Check that agent-orchestrator\dist\Agent Orchestrator.exe is several MB. If it is a tiny text file (an LFS pointer), run `git lfs pull` inside the folder.
+
+3. Check my hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. If there is no NVIDIA card, tell me the models will run more slowly on another GPU or the CPU.
+
+4. Download the starter models into the Hugging Face cache, where the app finds them automatically. Tell me the total size (about 6 GB) and ask before starting:
+   python -m pip install -U huggingface_hub
+   hf download unsloth/Qwen3.5-4B-GGUF --include "*Q4_K_M*"
+   hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
+   (If the `hf` command is missing, use `huggingface-cli download` with the same arguments.)
+   Optional, only if I want the three-worker workflow (Lead + Implementer + Reviewer), about 3 GB more:
+   hf download unsloth/Qwen2.5-Coder-3B-Instruct-GGUF --include "*Q8_0*"
+
+5. Start the app: agent-orchestrator\dist\Agent Orchestrator.exe
+
+6. The last step happens inside the app. Ask me to do it, or do it yourself if you can control my screen:
+   Settings (the gear at the bottom left) > System > Download llama-server.
+   This installs the engine that runs the models. The app picks the right build (CUDA, Vulkan or CPU) for my hardware.
+
+7. Finish with a short summary: what was installed, where the app is, and how to update it later
+   (close the app, then run `git pull` in the agent-orchestrator folder).
+```
+
 ## Contents
 
+- [Have your AI agent set it up](#have-your-ai-agent-set-it-up)
 - [Features at a glance](#features-at-a-glance)
 - [Chat](#chat)
 - [Code and Start project](#code-and-start-project)
