@@ -376,13 +376,13 @@ could not be measured, because no build was promoted in the smoke run (below). I
 | Run | Result |
 | --- | --- |
 | First run | Exposed two real faults, both fixed in bad1b56. **(1)** The installer missed llama.cpp's `conversion/` package, so `convert_lora_to_gguf.py` failed. **(2)** The trainer's memory check refused at 2.3 GB right after the exam server stopped. It now waits up to `trainer_idle_wait_seconds` (60). The runtime was repaired by re-running the fixed installer. |
-| Second run | All three nights trained, exported, loaded with `--lora`, examined and gated. All were discarded by the sign test at this small sample size. **forget: PASS** (GSM8K 93.3 → 93.3). **bad_build: PASS** (rejected by the sign test, even though it gained 3.3 points on the hidden set and lost 13.3 points on the general set). **rollback: FAIL, "no promoted build to roll back"**, because nothing was promoted on the tiny exam. Rollback is covered by unit tests and is owed with the real run. |
+| Second run | All three nights trained, exported, loaded with `--lora`, examined and gated. All were discarded by the sign test at this small sample size. **forget: PASS** (GSM8K 93.3 → 93.3). **bad_build: PASS** (rejected by the sign test only: on these 30-item samples it scored 3.3 points higher on the hidden set and 13.3 higher on the general set, which is noise at this size). **rollback: FAIL, "no promoted build to roll back"**, because nothing was promoted on the tiny exam. Rollback is covered by unit tests and is owed with the real run. |
 
 **Findings:**
 - Trained candidates often run into the 1,024-token reply limit (looping), which slows their exams. This is Phase 0's
   finding again.
-- The bad build gained hidden points on the small sample, and only the sign test stopped it. The general set (−13.3)
-  shows the damage. Rule 3 would also have rejected it if the gain rule had been met; the gate reports every rule.
+- On the tiny sample the bad build passed every spec rule. Only the added sign test (gate_p 0.05) rejected it. This
+  supports keeping the sign test on, and running the real-size exam before trusting promotions.
 
 **Owed with the final end-to-end test:** the real three-night test (`--learn-test` with default sizes, after
 `--learn-calibrate`), including rollback of a promoted build and the live-versus-trained calibration pair.
