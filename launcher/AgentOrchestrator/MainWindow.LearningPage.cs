@@ -251,14 +251,16 @@ public partial class MainWindow
         var isLive = JsonAt(build, "live")?.ValueKind == JsonValueKind.True;
         var created = JsonAt(build, "created") is { ValueKind: JsonValueKind.String } c ? c.GetString()!.Replace('T', ' ') : id;
         var night = JsonAt(build, "night") is { ValueKind: JsonValueKind.Number } n ? $"night {n.GetRawText()}" : "";
-        var hidden = JsonAt(build, "exam", "hidden") ?? JsonAt(build, "exam", "cand", "hidden") ?? JsonAt(build, "gate", "scores", "cand", "hidden");
+        var hidden = JsonAt(build, "scores", "cand", "hidden") ?? JsonAt(build, "exam", "hidden") ?? JsonAt(build, "exam", "cand", "hidden") ?? JsonAt(build, "gate", "scores", "cand", "hidden");
         var gate = JsonAt(build, "gate", "pass") ?? JsonAt(build, "gate");
         var parts = new List<string> { created };
         if (night.Length > 0)
             parts.Add(night);
         if (hidden is not null)
             parts.Add($"hidden score {Score(hidden)}");
-        if (gate?.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        if (JsonAt(build, "gate", "verdict") is { ValueKind: JsonValueKind.String } verdict) // sleep.run_night: "passed" or "rejected"
+            parts.Add($"gate {verdict.GetString()}");
+        else if (gate?.ValueKind is JsonValueKind.True or JsonValueKind.False)
             parts.Add(gate.Value.ValueKind == JsonValueKind.True ? "gate passed" : "gate rejected");
         if (!ready)
             parts.Add("incomplete (no READY)");
@@ -308,7 +310,7 @@ public partial class MainWindow
                 ? list.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText()).ToList() : null;
             var lines = new[]
             {
-                $"Date: {Text(JsonAt(r, "date") ?? JsonAt(r, "started"))}",
+                $"Date: {(JsonAt(r, "started") is { ValueKind: JsonValueKind.Number } t ? DateTimeOffset.FromUnixTimeSeconds((long)t.GetDouble()).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : Text(JsonAt(r, "date")))}",
                 $"Outcome: {outcome}",
                 $"Hidden score: live {Score(live)} → candidate {Score(cand)}",
                 $"Errors: {(errors is null ? "—" : errors.Count == 0 ? "none" : string.Join("; ", errors))}",
