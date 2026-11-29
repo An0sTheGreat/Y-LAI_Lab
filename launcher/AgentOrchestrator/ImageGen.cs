@@ -246,7 +246,15 @@ internal static class ImageGen
             Seed = seed is >= 0 ? seed.Value : Random.Shared.Next(), Batch = 1, LowVram = lowVram, Strength = remote ? 0 : 0.75, InitImage = "",
         };
         if (start is var (image, strength, width, height))
-            (run.InitImage, run.Strength, run.Width, run.Height) = (image, strength, Pick(width, 0, multiple), Pick(height, 0, multiple));
+        {
+            // A big start picture (a phone photo) paints at about the chat's own size (at least 1 MP), keeping its shape and
+            // within 4096 a side; PaintAsync scales the result back to the picture's exact size.
+            var fit = Math.Min(1, Math.Min(Math.Sqrt(Math.Max((double)run.Width * run.Height, 1 << 20) / ((double)width * height)),
+                4096.0 / Math.Max(width, height)));
+            (run.InitImage, run.Strength) = (image, strength);
+            (run.Width, run.Height) = (Math.Clamp(Pick((int)Math.Round(width * fit), 0, multiple), 64, 4096),
+                Math.Clamp(Pick((int)Math.Round(height * fit), 0, multiple), 64, 4096));
+        }
         return run;
     }
 
@@ -739,6 +747,10 @@ internal static class ImageGen
             { Width: 992, Height: 736, InitImage: @"C:\in\photo.jpg", Strength: 0.4, Steps: 12, Cfg: 1.0, Sampler: "euler", LocalModel: @"C:\m\omni.gguf", Seed: 7, LowVram: true } &&
             JsonSerializer.Serialize(mine) == before && ChatRun(mine, Recipe("qwen-image-2.1-omni"), "p", null, 7, true) is { Width: 1024, Height: 576, InitImage: "" },
             "Image Gen: a start picture paints at its own size, rounded to the model's multiple; the chat's settings stay unchanged");
+        // a 24 MP camera photo and an 8000x2000 panorama: painted near 1 MP with their own shape, never stretched
+        Check(new[] { (6000, 4000), (8000, 2000) }.All(s => ChatRun(mine, Recipe("qwen-image-2.1-omni"), "p", null, 7, true, 12, ("x.jpg", 0.75, s.Item1, s.Item2)) is var r &&
+            r.Width * r.Height <= 1_200_000 && Math.Abs((double)r.Width / r.Height / ((double)s.Item1 / s.Item2) - 1) < 0.04),
+            "Image Gen: a big start picture paints near 1 MP, keeping its shape");
         var shared = new ImageSettings { SharedModel = "local:z_image_turbo-Q8_0.gguf" };
         Check(ChatModel(shared) is ({ Id: "z-image-turbo" }, "z_image_turbo-Q8_0.gguf · Z-Image Turbo") &&
             ChatRun(shared, z, "p", null, 1, false) is { RecipeId: "local:z_image_turbo-Q8_0.gguf", LocalModel: "", SharedModel: "local:z_image_turbo-Q8_0.gguf" } &&
