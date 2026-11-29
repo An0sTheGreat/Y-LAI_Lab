@@ -700,5 +700,19 @@ class Audit(DayLoop):
         self.assertFalse(folder.exists())
 
 
+class TimeSplitTests(unittest.TestCase):
+    def test_defaults_give_20_4(self):
+        self.assertEqual(learning.time_split(learning.DEFAULTS), (24.0, 20.0, 4.0))
+
+    def test_time_split_clamps(self):
+        split = lambda **s: learning.time_split({**learning.DEFAULTS, **s})
+        self.assertEqual(split(max_hours=12, work_hours=10), (12.0, 10.0, 2.0))
+        self.assertEqual(split(max_hours=10, work_hours=30), (10.0, 10.0, 0.0))
+        self.assertEqual(split(max_hours=0, work_hours=5), (1.0, 1.0, 0.0))
+        self.assertEqual(split(max_hours=500), (168.0, 20.0, 148.0))
+        self.assertEqual(split(max_hours="ten", work_hours=-3), (24.0, 0.0, 24.0))
+        self.assertEqual(split(work_hours=True), (24.0, 20.0, 4.0))
+
+
 if __name__ == "__main__":
     unittest.main()

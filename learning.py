@@ -52,8 +52,44 @@ DEFAULTS = {
     "page_max_chars": 4000,
     "tool_lookup": 10,
     "search_max_terms": 32,
+    # phase 3: sleep. max_hours per --learn run, split into work_hours and the rest for sleep (time_split)
+    "max_hours": 24,
+    "work_hours": 20,
+    "sleep_min_examples": 200,
+    "train_min_examples": 50,
+    "train_cap": 2000,
+    "replay_fraction": 0.3,
+    "anchor_fraction": 0.1,
+    "heldout_fraction": 0.1,
+    "exam_hidden_sample": 200,
+    "exam_visible_sample": 100,
+    "general_sample": 300,
+    # fallback general-ability set until a general download is approved: these BBH tasks are never trained on
+    "general_bbh_tasks": ["date_understanding", "navigate", "snarks"],
+    "gate_min_gain": 1,
+    "gate_family_drop": 2,
+    "gate_general_drop": 1,
+    "gate_gap_widen": 3,
+    "gate_p": 0.05,  # added on top of the spec's gate (phase 0's noise floor); null turns the sign test off
+    "keep_builds": 5,
+    "claim_expiry_days": 90,
+    "trainer_python": "",
+    "trainer_llama_cpp": "",
+    "trainer_max_idle_gb": 2.0,
+    "trainer_timeout_minutes": 60,
 }
 DAY_SECONDS = 86400.0
+
+
+def time_split(settings: dict) -> tuple[float, float, float]:
+    """(max, work, sleep) hours of one --learn run: max_hours clamped to [1, 168] (a non-number is the default), work_hours
+    to [0, max]; sleep is always the rest (Jordan's time setting; the spec's 20/4 is the default)."""
+    def number(key: str) -> float:
+        value = settings.get(key, DEFAULTS[key])
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else float(DEFAULTS[key])
+    max_h = min(max(number("max_hours"), 1.0), 168.0)
+    work = min(max(number("work_hours"), 0.0), max_h)
+    return max_h, work, max_h - work
 
 
 def load_settings(folder: Path) -> dict:
@@ -541,7 +577,7 @@ STUDENT_PROFILE = {"name": "Gemma 4 E2B", "weights_id": "unsloth/gemma-4-E2B-it"
                    "gguf": "W:\\.llm_models\\gemma-4-E2B-it-Q8_0.gguf", "adapter": None, "chat_template": "gemma-4",
                    "context": 8192, "recipe": {"method": "LoRA", "precision": "16-bit", "r": 8, "alpha": 8,
                                                "learning_rate": 2e-4, "epochs": 2, "trainer": "unsloth"},
-                   "train_memory_gb": 12, "trains_on": "this PC"}
+                   "train_memory_gb": 12, "trains_on": "this PC", "weights_path": "W:\\.llm_models\\gemma-4-E2B-it"}
 BUILD_HEAD_BYTES = 16 * 1024 * 1024  # Decision 5's build id hashes this much of the GGUF; part of the id, not a tunable
 
 

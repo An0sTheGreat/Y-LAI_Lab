@@ -335,3 +335,26 @@ builds|rollback [id]|report` CLI), `App.xaml.cs` (self-test), and `MainWindow.xa
 
 - [ ] Run `python -m unittest`, `--self-test` and `--ui-smoke`. Get a fresh review (spec plus diff). Make the fix round.
   Record the results and the owed long run in this plan. Report.
+
+## Rulings and build notes (2026-11-29)
+
+- **Plan approved.** Decision 1 (the time setting) is approved: the maximum applies per `--learn` run, and scheduling is
+  phase 5.
+- **Sign test (Decision 4): an added rule on top of the spec's gate, not a replacement.** It is a setting, `gate_p`
+  (default 0.05). With `gate_p` null, the gate is exactly the spec's four rules, including the plain 1-point rule. The
+  orchestrating session is telling Jordan about it.
+- **General-ability set: the fallback until Jordan answers on MMLU-Pro.** The BBH tasks in `general_bbh_tasks`
+  (date_understanding, navigate, snarks) form the general set. Their items are never trained on: the dataset builder
+  refuses them, as it refuses exam items. This is weaker than a separate general set, because it only measures damage
+  inside BBH-style reasoning. It gets replaced once a download is approved.
+- **Training environment:** Phase 0's environment, through `trainer_python` and `trainer_llama_cpp`, until Jordan OKs
+  "Install training runtime".
+- **Base weights** were copied locally (no download) to `W:\.llm_models\gemma-4-E2B-it` (9.6 GB). The profile default
+  gains `weights_path`. A profile written before this has no `weights_path`, and the trainer falls back to the default.
+- **Module split, so tasks can be built in parallel** (it replaces "all in `sleep.py`"):
+  - `sleep.py`: sorter, example set, dataset builder (Task 2), plus the night and the three-night test (Tasks 6–7).
+  - `training.py`: trainer contract, `run_trainer`, `FakeTrainer` (Task 3). `trainer/unsloth_sidecar.py` runs only in the
+    training environment.
+  - `builds.py`: builds store, live pointer, rollback, and its CLI (Task 4).
+  - `exam.py`: exam samples, scoring, gate, sign test (Task 5).
+- **Publish:** on hold until Jordan OKs closing his running app. The queued publish includes 5c06bc3.
