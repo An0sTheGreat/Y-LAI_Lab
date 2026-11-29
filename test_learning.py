@@ -2,6 +2,7 @@
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import learning
@@ -335,6 +336,202 @@ class Graders(unittest.TestCase):
         result = learning.grade(task, "def f(): return 2", runner, dict(learning.DEFAULTS))
         self.assertEqual((result["verdict"], result["grader"]), ("fail", {"rank": 1, "name": "tests"}))
         self.assertIn("no code block", result["detail"])
+
+
+BUILD = {"gguf": "student.gguf", "gguf_sha256_head": "abc", "adapter": None}
+CODE_REPLY = "Here:\n```python\ndef f():\n    return 2\n```"
+
+
+class Clock:
+    """A fake clock: each ask takes `step` seconds, and sleep advances time instead of waiting."""
+
+    def __init__(self, start: float = 1_800_000_000.0, step: float = 5.0):
+        self.t, self.step, self.slept = start, step, []
+
+    def __call__(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.t += seconds
+
+
+class DayLoop(TempFolder):
+    def setUp(self):
+        super().setUp()
+        self.clock, self.events, self.checks = Clock(), [], []
+
+    def add_tasks(self, *tasks: dict) -> None:
+        ledger = learning.Ledger(self.folder / "ledger.db")
+        for task in tasks:
+            ledger.add(task)
+        ledger.close()
+
+    def ask(self, task: dict) -> str:
+        self.clock.t += self.clock.step
+        return CODE_REPLY if task["check"]["type"] == "tests" else "2+2 is 4. The answer is 4."
+
+    def run_check(self, program: str, timeout: float, name: str):
+        self.checks.append((program, timeout, name))
+        return 0, "ok"
+
+    def day(self, ask=None, hours: float = 0.1, should_stop=lambda: False, **extra) -> dict:
+        settings = dict(learning.DEFAULTS, hours=hours, **extra)
+        return learning.run_day(self.folder, ask or self.ask, self.run_check, settings, clock=self.clock,
+                                should_stop=should_stop, build=BUILD, sleep=self.clock.sleep,
+                                emit=lambda event, **data: self.events.append((event, data)))
+
+    def rows(self, bad: list | None = None) -> list[dict]:
+        return list(learning.WorkLog(self.folder).rows(bad))
+
+    def test_run_day_logs_every_task_with_verdict_and_grader(self):
+        mbpp = dict(answer_task("m1", "mbpp", source="mbpp"), check={"type": "tests", "code": "assert f() == 2", "setup": ""})
+        self.add_tasks(answer_task("g1"), answer_task("g2"), mbpp)
+        backlog = {"id": 7, "kind": "arith", "prompt": "What is 2+2?", "check": {"type": "answer", "answer": "4"}}
+        (self.folder / "backlog.jsonl").write_text(json.dumps(backlog) + "\n", encoding="utf-8")
+        result = self.day()
+        rows = self.rows()
+        self.assertEqual([r["family"] for r in rows], ["backlog", "gsm8k", "mbpp", "gsm8k"])
+        for row in rows:
+            self.assertEqual(row["verdict"], "pass", row)
+            self.assertIn(row["grader"]["name"], ("known_answer", "tests"))
+            self.assertIn(row["grader"]["rank"], (1, 3))
+            self.assertEqual((row["attempt"], row["scheduled"], row["build"], row["seconds"]), (1, None, BUILD, 5.0))
+            for key in ("time", "fingerprint", "kind", "goal", "reply", "detail"):
+                self.assertIn(key, row)
+        self.assertTrue(rows[0]["goal"].startswith("What is 2+2?"))
+        self.assertEqual(rows[0]["kind"], "backlog:arith")
+        (program, timeout, name), = self.checks
+        self.assertEqual((timeout, name), (10, "m1"))
+        self.assertIn("def f():", program)
+        ledger = self.ledger()
+        self.assertEqual({t["state"] for t in ledger.all()}, {"passed"})
+        self.assertEqual([e for e, _ in self.events], ["learn_task"] * 4)
+        self.assertEqual(self.events[2][1]["fingerprint"], "m1")
+        self.assertEqual((result["logged"], result["passed"], result["failed"], result["incidents"]), (4, 4, 0, 0))
+        self.assertEqual(result["stopped"], "hours")
+
+    def test_run_day_stops_on_stop_file_and_hours(self):
+        self.add_tasks(*(answer_task(f"g{i}") for i in range(5)))
+        (self.folder / "STOP").write_text("", encoding="utf-8")
+        result = self.day()
+        self.assertEqual((result["stopped"], result["logged"]), ("stop file", 0))
+        (self.folder / "STOP").unlink()
+        self.clock.step = 20.0
+        result = self.day(hours=0.01)  # 36 s: asks at 0 s and 20 s, then the time is up at 40 s
+        self.assertEqual((result["stopped"], result["logged"]), ("hours", 2))
+        calls = []
+        result = self.day(should_stop=lambda: calls.append(1) or len(calls) > 1)
+        self.assertEqual((result["stopped"], result["logged"]), ("stopped", 1))
+        self.assertEqual(len(self.rows()), 3)
+
+    def test_ask_error_goes_to_incidents_and_task_is_repeated_once(self):
+        self.add_tasks(answer_task("g1"))
+        asked = []
+
+        def ask(task):
+            asked.append(task["fingerprint"])
+            if len(asked) == 1:
+                raise RuntimeError("llama-server died")
+            return self.ask(task)
+
+        result = self.day(ask)
+        self.assertEqual(asked, ["g1", "g1"])
+        (incident,) = [json.loads(l) for l in (self.folder / "incidents.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(incident["fingerprint"], "g1")
+        self.assertIn("llama-server died", incident["error"])
+        (row,) = self.rows()
+        self.assertEqual((row["fingerprint"], row["attempt"], row["verdict"]), ("g1", 1, "pass"))
+        self.assertEqual(self.ledger().get("g1")["attempts"], 1)
+        self.assertEqual(result["incidents"], 1)
+        self.assertIn(learning.DEFAULTS["incident_pause_seconds"], self.clock.slept)
+
+    def test_crash_between_log_and_record_reruns_once(self):
+        self.add_tasks(answer_task("g1"))
+
+        class Killed(BaseException):
+            pass
+
+        with unittest.mock.patch.object(learning.Ledger, "record", side_effect=Killed):
+            with self.assertRaises(Killed):
+                self.day()
+        self.assertEqual(self.ledger().get("g1")["attempts"], 0)
+        self.day()
+        rows = self.rows()
+        self.assertEqual([(r["fingerprint"], r["attempt"]) for r in rows], [("g1", 1), ("g1", 1)])
+        self.assertEqual(self.ledger().get("g1")["attempts"], 1)
+
+    def test_crash_mid_write_fragment_does_not_swallow_next_row(self):
+        self.add_tasks(answer_task("g1"))
+        day = learning.time.strftime("%Y-%m-%d", learning.time.gmtime(self.clock.t))
+        (self.folder / "log").mkdir()
+        (self.folder / "log" / f"{day}.jsonl").write_text('{"time": 1, "finger', encoding="utf-8")
+        self.day()
+        bad = []
+        (row,) = self.rows(bad)
+        self.assertEqual((row["fingerprint"], bad), ("g1", ['{"time": 1, "finger']))
+        with self.assertRaises(ValueError):
+            self.rows()
+
+    def test_idle_sleeps_without_logging(self):
+        advance = self.clock.sleep
+
+        def sleep(seconds):
+            advance(seconds)
+            if len(self.clock.slept) == 2:  # work arrives in the backlog while the loop idles
+                line = {"id": 1, "kind": "arith", "prompt": "What is 2+2?", "check": {"type": "answer", "answer": 4}}
+                (self.folder / "backlog.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+
+        self.clock.sleep = sleep
+        result = self.day(hours=0.1)  # 360 s
+        self.assertEqual(self.clock.slept[:2], [60, 60])
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(result["logged"], 1)
+        self.assertEqual(result["idle"], len(self.clock.slept))
+        self.assertGreaterEqual(result["idle"], 5)
+
+    def test_student_role_from_profile(self):
+        profile = dict(learning.STUDENT_PROFILE)
+        settings = dict(learning.DEFAULTS, student_sampling={"temperature": 0, "top_k": 1})
+        role = learning.student_role(profile, settings)
+        gguf = "W:\\.llm_models\\gemma-4-E2B-it-Q8_0.gguf"
+        self.assertEqual(role, {"auto_load": {"model_path": gguf, "gguf_file": gguf, "max_seq_length": 8192,
+                                              "gpu_layers": -1, "gpu_memory_mode": "manual", "n_parallel": 1,
+                                              "llama_extra_args": ["--flash-attn", "on"]},
+                                "sampling": {"max_tokens": 1024, "temperature": 0, "top_k": 1}, "timeout_seconds": 600})
+        with self.assertRaises(ValueError):  # adapters are served from a later phase on
+            learning.student_role(dict(profile, adapter="a.gguf"), settings)
+
+    def test_student_role_profile_written_once_never_overwritten(self):
+        settings = dict(learning.DEFAULTS)
+        self.assertEqual(learning.load_profile(self.folder, settings), learning.STUDENT_PROFILE)
+        path = self.folder / settings["student_profile"]
+        path.write_text(json.dumps(dict(learning.STUDENT_PROFILE, context=4096)), encoding="utf-8")
+        self.assertEqual(learning.load_profile(self.folder, settings)["context"], 4096)
+
+    def test_build_id_hashes_the_first_16_mb(self):
+        import hashlib
+        head = bytes(range(256)) * (16 * 1024 * 1024 // 256)
+        gguf = self.folder / "student.gguf"
+        gguf.write_bytes(head + b"tail")
+        build = learning.build_id({"gguf": str(gguf), "adapter": None})
+        self.assertEqual(build, {"gguf": "student.gguf", "gguf_sha256_head": hashlib.sha256(head).hexdigest(),
+                                 "adapter": None})
+        gguf.write_bytes(head + b"other tail")
+        self.assertEqual(learning.build_id({"gguf": str(gguf), "adapter": None}), build)
+        gguf.write_bytes(b"X" + head[1:] + b"tail")
+        self.assertNotEqual(learning.build_id({"gguf": str(gguf), "adapter": None})["gguf_sha256_head"],
+                            build["gguf_sha256_head"])
+        self.assertEqual(learning.build_id({"gguf": str(gguf), "adapter": "C:\\a\\lora.gguf"})["adapter"], "lora.gguf")
+
+    def test_parse_run_result(self):
+        self.assertEqual(learning.parse_run_result("EXIT 0\nok"), (0, "ok"))
+        self.assertEqual(learning.parse_run_result("EXIT 1 (network allowed)\nTraceback\nAssertionError"),
+                         (1, "Traceback\nAssertionError"))
+        self.assertEqual(learning.parse_run_result("TIMED OUT after 10s: the command was stopped\npartial"),
+                         (None, "partial"))
+        with self.assertRaises(RuntimeError):  # the sandbox could not run it: an incident, not the student's fail
+            learning.parse_run_result("ERROR: commands are off until the user runs Settings > Command sandbox")
 
 
 if __name__ == "__main__":

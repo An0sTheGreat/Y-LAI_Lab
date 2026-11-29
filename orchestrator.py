@@ -6382,6 +6382,9 @@ def _run() -> int:
     turn = parser.add_mutually_exclusive_group()
     turn.add_argument("--chat", type=Path, help="Answer the chat request in this JSON file instead of running the workflow")
     turn.add_argument("--code", type=Path, help="Run one Code turn (file tools confined to the request's folders) for this JSON request")
+    turn.add_argument("--learn", type=Path, metavar="FOLDER", help="Self-learning: the student works this learning folder's "
+                      "tasks unattended until its STOP file, its hours setting or Ctrl+C")
+    parser.add_argument("--import-sets", action="store_true", help="With --learn: download the problem sets and queue their tasks first")
     parser.add_argument("--request", type=Path, help="Lead project run: a Code request JSON (folders, search, tools, skills, sandbox, "
                         "session, effort) for the run's tools")
     parser.add_argument("--unload-local", action="store_true", help="Stop the llama-servers this app started, then exit")
@@ -6415,6 +6418,8 @@ def _run() -> int:
         config = json.loads(load_text(project_root / "config.json"))
         custom_workers(config, warn=True)
         return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
+    if args.learn:
+        return run_learn(json.loads(load_text(project_root / "config.json") or "{}"), args.learn, args.import_sets)
     required = WORKFLOW_FILES if args.pipeline else {"PROJECT.md", "config.json"}
     missing = sorted(name for name in required if not (project_root / name).is_file())
     if missing:
@@ -6542,6 +6547,35 @@ def api_target(config: dict[str, Any], role: str, only_loaded: bool) -> dict[str
     base_url = f"http://127.0.0.1:{client.llama_port}/v1" if client.llama_port else client.base_url
     return {"base_url": base_url, "model": model, "key_env": "" if client.llama_port or client.key_source == "api_key" else client.key_source,
             "defaults": request_defaults(client, sampling)}
+
+
+def run_learn(config: dict[str, Any], folder: Path, import_first: bool) -> int:
+    """--learn: learning.run_day with the student served like any local role and tests checks run in the command sandbox
+    (no network, no folder but the check's own, nobody asked)."""
+    import learning  # here, so every other run works without learning.py
+    folder = folder.resolve()
+    settings = learning.load_settings(folder)
+    if import_first:
+        print(json.dumps(learning.import_sets(folder)), flush=True)
+    profile = learning.load_profile(folder, settings)
+    config.setdefault("roles", {})["student"] = learning.student_role(profile, settings)
+    home = folder.parent / "sandbox"
+    home = home if home.is_dir() else Path(tempfile.gettempdir()) / "agent-orchestrator-sandbox"  # command_runner's default
+
+    def ask(task: dict[str, Any]) -> str:
+        return ask_once(config, "student", learning.LEARN_SYSTEM, task["payload"]["prompt"], interactive=False, thinking=False)
+
+    def run_check(program: str, timeout: float, name: str) -> tuple[int | None, str]:
+        work = home / "learn" / name
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "task.py").write_text(program, encoding="utf-8")
+        run = command_runner([{"path": str(work), "access": "write"}],
+                             {"session": "learn", "permissions": "safe", "sandbox": {"network": False, "home": str(home)}})
+        return learning.parse_run_result(run("python task.py", timeout_seconds=timeout))
+
+    print(json.dumps(learning.run_day(folder, ask, run_check, settings, build=learning.build_id(profile), emit=emit)), flush=True)
+    return 0
 
 
 def main() -> int:
