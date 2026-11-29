@@ -2529,8 +2529,8 @@ public partial class MainWindow : Window
                 // a section header's + and folder buttons ("+new:code", "+project:code")
                 void ClickHeader(string tag) => SidebarList.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Single(b => (string?)b.Tag == tag)
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                // New, Search, Model Settings, Remote API, Models Hub, Skills, Memory, Knowledge and Images, then the CHAT section (no chats yet: its empty line) over the CODE section
-                const string top = "+New,+Search,+Model Settings,+Remote API,+Models Hub,+Skills,+Memory,+Knowledge,+Images,SECTION:CHAT,?,SECTION:CODE";
+                // New, Search, Model Settings, Remote API, Models Hub, Skills, Memory, Knowledge, Learning and Images, then the CHAT section (no chats yet: its empty line) over the CODE section
+                const string top = "+New,+Search,+Model Settings,+Remote API,+Models Hub,+Skills,+Memory,+Knowledge,+Learning,+Images,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
                 if (Rows() != top + ",RECENTS:code,B,A" || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
@@ -3242,11 +3242,36 @@ public partial class MainWindow : Window
                 if (!await LearningShows("+Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")))
                     return Fail();
                 Snap("24c-knowledge-page");
+                // The Learning page (after Knowledge): the time setting with the 24/20/4 defaults; a new maximum keeps the split's proportion,
+                // and a refused one is shown and never saved.
+                if (sidebarTags.IndexOf("+Learning") != sidebarTags.IndexOf("+Skills") + 3 || !await LearningShows("+Learning", t => t.Tag as string == "LearningSleep"))
+                    return Fail();
+                T LearningControl<T>(string tag) where T : FrameworkElement => SmokeFind<T>(LearningView, e => e.Tag as string == tag)!;
+                var (learnMax, learnWork, learnSlider, learnSleep) = (LearningControl<TextBox>("LearningMax"), LearningControl<TextBox>("LearningWork"),
+                    LearningControl<Slider>("LearningWorkSlider"), LearningControl<TextBlock>("LearningSleep"));
+                if (learnMax.Text != "24" || learnWork.Text != "20" || learnSlider.Maximum != 24 || learnSlider.Value != 20 || learnSleep.Text != "4")
+                    return Fail();
+                learnMax.Text = "1";
+                learnMax.Text = "12"; // as typed: from the split last set, not from 1's
+                if (learnWork.Text != "10" || learnSleep.Text != "2" || learnSlider.Maximum != 12 || learnSlider.Value != 10 || !LearningControl<Button>("LearningTimeSave").IsEnabled)
+                    return Fail();
+                await Settle();
+                Snap("24d-learning-page");
+                learnWork.Text = "13";
+                if (learnSleep.Text != "\u2014" || LearningControl<Button>("LearningTimeSave").IsEnabled || SmokeFind<TextBlock>(LearningView, t => t.Text.StartsWith("Working hours must be")) is null)
+                    return Fail();
+                learnMax.Text = "0";
+                if (LearningControl<Button>("LearningTimeSave").IsEnabled || SmokeFind<TextBlock>(LearningView, t => t.Text.StartsWith("Maximum time must be")) is null)
+                    return Fail();
+                SmokeClick(LearningControl<Button>("LearningTimeSave")); // disabled: nothing is saved
+                var learnSettings = Path.Combine(LauncherLogic.LearningFolder, "settings.json");
+                if (File.Exists(learnSettings) && JsonNode.Parse(File.ReadAllText(learnSettings))?["max_hours"]?.GetValue<double>() != 24)
+                    return Fail();
                 ShowView(chat: true);
                 await Settle();
-                // The Images page (the sidebar's Images, after Skills, Memory and Knowledge): four recipes; the negative prompt only for a recipe that takes one.
+                // The Images page (the sidebar's Images, after Skills, Memory, Knowledge and Learning): four recipes; the negative prompt only for a recipe that takes one.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 3)
+                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 4)
                     return Fail();
                 // the models folder lists its image models after the recipes, and not a chat GGUF
                 var imageModels = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-images-{Guid.NewGuid():N}");
