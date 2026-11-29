@@ -7487,6 +7487,66 @@ class ChatLearningTests(unittest.TestCase):
         finally:
             mem.close()
 
+    def test_memory_touched_chat_refuses_hosted_model(self):
+        self.add("preference", "I prefer zebra-striped dashboards")
+        calls = []
+        record = lambda *a, **k: calls.append(a) or "x"
+        with patch.object(orchestrator, "chat_call", record), patch.object(orchestrator, "compact_now", record), \
+                patch.object(orchestrator, "ask_once", record):
+            for content in ("what database should the cache use", "/compact"):
+                with self.assertRaises(orchestrator.WorkflowError) as caught:
+                    self.chat(content, local=False, memory_used=True, title=True, suggest=True)
+                self.assertEqual(str(caught.exception), "This chat has used your memory, which never leaves this PC, so planner "
+                                 "(a hosted model) can't continue it. Start a new chat to use planner, or switch back to a "
+                                 "model on this PC.")
+        self.assertEqual(calls, [])  # refused before any model call: no history, summary, title or suggestion sent
+
+    def test_memory_touched_chat_allows_local_model(self):
+        code, log, events, *_ = self.chat(memory_used=True, title=False)
+        self.assertEqual(code, 0)
+        self.assertIn(("chat_reply", {"role": "planner", "text": "the answer"}), events)
+
+    def test_untouched_chat_allows_hosted_model(self):
+        for extra in ({"memory_used": False}, {}):
+            code, log, events, *_ = self.chat(local=False, title=False, **extra)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(log), 1)
+            self.assertIn(("chat_reply", {"role": "planner", "text": "the answer"}), events)
+
+    def test_memory_used_event_when_block_nonempty(self):
+        self.add("decision", "Use SQLite as the database")
+        _, _, events, *_ = self.chat(replies=["the answer", "[]"], title=False)
+        names = [e for e, _ in events]
+        self.assertEqual(names.count("memory_used"), 1)
+        self.assertLess(names.index("memory_used"), names.index("chat_reply"))  # before the model call's reply
+
+    def test_memory_used_event_on_memory_tool_call(self):
+        _, _, events, *_ = self.chat(replies=[tool_call("memory", query="database"), "the answer", "[]"], title=False)
+        names = [e for e, _ in events]
+        self.assertEqual(names.count("memory_used"), 1)
+        self.assertLess(names.index("memory_used"), names.index("chat_reply"))
+
+    def test_no_memory_used_event_when_store_empty_and_nothing_saved(self):
+        import knowledge
+        kb = knowledge.Knowledge(Path(self.folder))
+        try:  # knowledge alone never marks the chat
+            kb.add("Db Weekly", "https://db.example/cache", "Caches", "The cache database should be SQLite",
+                   "2026-05-01T10:00:00+00:00", "feed", time.time())
+        finally:
+            kb.close()
+        code, log, events, *_ = self.chat(replies=["the answer", "[]"], title=False)
+        self.assertEqual(code, 0)
+        self.assertIn("Db Weekly", log[0]["input"])
+        self.assertIn(("memory_saved", {"count": 0}), events)
+        self.assertNotIn("memory_used", [e for e, _ in events])
+
+    def test_memory_used_event_when_extraction_saves(self):
+        saved = '[{"kind": "fact", "text": "I run a small bakery", "reason": ""}]'
+        _, _, events, *_ = self.chat(replies=["the answer", saved], title=False)
+        names = [e for e, _ in events]
+        self.assertEqual(names.count("memory_used"), 1)
+        self.assertEqual(names.index("memory_used"), names.index("memory_saved") + 1)
+
     def test_local_only_switch(self):
         self.add("preference", "I prefer zebra-striped dashboards")
         with patch.object(orchestrator, "MEMORY_LOCAL_ONLY", False):

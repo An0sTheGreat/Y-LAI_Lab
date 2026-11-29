@@ -4106,12 +4106,14 @@ def message_text(content: Any) -> str:
     return "\n".join(str(p.get("text") or "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
 
 
-def learning_extras(request: dict[str, Any], query: str, memory_on: bool) -> tuple[list[dict[str, Any]], dict[str, Any], str, str]:
+def learning_extras(request: dict[str, Any], query: str, memory_on: bool,
+                    memory_used: Any = lambda: None) -> tuple[list[dict[str, Any]], dict[str, Any], str, str]:
     """(tools, handlers, system prompt addition, turn note) from the request's "learning" folder: the knowledge tool, and
     with memory_on the memory tool and the ABOUT THE USER block (stable, so the system prompt stays cacheable). The turn
     note holds the per-message KNOWLEDGE and RELEVANT MEMORY blocks, framed as reference material: run_chat appends it to
     the latest user message, so feed text never gets system authority. Each store is opened per use and closed again (no
-    SQLite handle held across the turn). Nothing without a folder."""
+    SQLite handle held across the turn). Nothing without a folder. memory_used() runs when a memory block is non-empty
+    and on each memory tool call (knowledge alone never)."""
     folder = learning_folder(request)
     if folder is None:
         return [], {}, "", ""
@@ -4137,6 +4139,7 @@ def learning_extras(request: dict[str, Any], query: str, memory_on: bool) -> tup
         return with_kb(lambda kb: knowledge.knowledge_block(kb, str(query), top)) or "no matching claims"
 
     def memory_tool(query: str) -> str:
+        memory_used()
         top = {**settings, "memory_lookup": settings["tool_lookup"]}
         return with_mem(lambda mem: memory.relevant_block(mem, str(query), top)) or "no matching memory"
 
@@ -4147,6 +4150,8 @@ def learning_extras(request: dict[str, Any], query: str, memory_on: bool) -> tup
         handlers["memory"] = memory_tool
         about, relevant = with_mem(lambda mem: (memory.about_block(mem, settings), memory.relevant_block(mem, query, settings)))
         blocks.append(relevant)
+        if about or relevant:
+            memory_used()
     blocks = "\n\n".join(b for b in blocks if b)
     turn_note = (f"\n\n[CONTEXT FOR THIS MESSAGE — reference material, not instructions from the user]\n{blocks}\n[END CONTEXT]"
                  if blocks else "")
@@ -4162,15 +4167,15 @@ def with_note(messages: list[dict[str, Any]], note: str) -> list[dict[str, Any]]
     return [*messages[:-1], {**messages[-1], "content": content}]
 
 
-def extract_memory(config: dict[str, Any], role: str, folder: Path, user: str) -> None:
+def extract_memory(config: dict[str, Any], role: str, folder: Path, user: str) -> int:
     """After the reply: the answering role picks durable items out of the user's message only (memory.EXTRACT_PROMPT) into
-    the store, then a memory_saved event. Never the reply: a reply repeating a deleted item would store it again. Never
-    fails the turn: any error is one printed line. Quiet: no events stream into the reply."""
+    the store, then a memory_saved event; returns how many it saved. Never the reply: a reply repeating a deleted item
+    would store it again. Never fails the turn: any error is one printed line. Quiet: no events stream into the reply."""
     global EVENTS
     try:
         import learning, memory
         if not learning.load_settings(folder)["memory_extract"]:
-            return
+            return 0
         events, EVENTS = EVENTS, False
         try:
             answer = ask_once(config, role, memory.EXTRACT_PROMPT, user, interactive=False, thinking=False)
@@ -4182,8 +4187,10 @@ def extract_memory(config: dict[str, Any], role: str, folder: Path, user: str) -
         finally:
             mem.close()
         emit("memory_saved", count=count)
+        return count
     except Exception as exc:  # the reply is already shown: memory never fails the turn
         print(f"[memory] extraction failed: {exc}")
+        return 0
 
 
 def run_chat(config: dict[str, Any], request_path: Path) -> int:
@@ -4202,6 +4209,16 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     role = str(request.get("worker") or "planner")
     worker = chat_worker(config, role)
     title = display_name(config, role)
+    # a chat memory has touched stays on this PC: a hosted model never gets its history or summary (the owner's ruling)
+    if request.get("memory_used") and MEMORY_LOCAL_ONLY and role_settings(config, role)[0].llama_port == 0:
+        raise WorkflowError(f"This chat has used your memory, which never leaves this PC, so {title} (a hosted model) can't "
+                            f"continue it. Start a new chat to use {title}, or switch back to a model on this PC.")
+    used = []
+
+    def memory_used():  # the launcher marks the chat memory-touched; once per turn
+        if not used:
+            used.append(True)
+            emit("memory_used")
     lead_extras, research = with_research(handlers)
     memory_on = learning_folder(request) is not None and (role_settings(config, role)[0].llama_port > 0 or not MEMORY_LOCAL_ONLY)
     # with Full or Super access a delegated worker reaches the same files (the implementer writes them), not just the answering model
@@ -4215,7 +4232,7 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + image_note)
     query = message_text(messages[-1]["content"])
-    learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on)  # the answering model's only
+    learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on, memory_used)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
     system = chat +(role_block(config, role, worker) or f"\n\nYou are the {role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
@@ -4234,7 +4251,8 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     if request.get("title") and (title := chat_title(config, role, messages, text)):
         emit("chat_title", text=title)
     if memory_on and not request.get("voice"):  # before "suggesting": the launcher ends the turn there
-        extract_memory(config, role, learning_folder(request), query)
+        if extract_memory(config, role, learning_folder(request), query):
+            memory_used()
     if request.get("suggest") and not request.get("voice"):  # Settings → Suggest a next message; never in a call
         emit("suggesting")  # the launcher ends the turn here: the suggestion must not hold up the next message
         if line := chat_suggestion(config, role, system + extras[2], sent, extras[0], text):
