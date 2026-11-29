@@ -380,6 +380,7 @@ internal static class LauncherLogic
             summary_covers = summary.Length > 0 ? summaryCovers : 0,
             sandbox = new { network = false, home = SandboxHome, full_access = fullAccess, super_access = superAccess },
             permissions = permissions is "ask" or "all" ? permissions : "safe",
+            learning = LearningFolder, // the self-learning stores (memory, knowledge); the engine uses them with local models only
         }, RequestJson);
 
     public static ProcessStartInfo BuildChatStartInfo(string python, string workflowRoot, string folder, string requestFile)
@@ -406,6 +407,37 @@ internal static class LauncherLogic
         foreach (var arg in new[] { "--project", folder, "--load-role", role })
             info.ArgumentList.Add(arg);
         return info;
+    }
+
+    // Self-learning (the Memory and Knowledge pages): the folder of memory.db, knowledge.db and feeds.json.
+    public static string LearningFolder => Path.Combine(AppSettings.DataRoot, "learning");
+
+    // One engine script run for the Memory and Knowledge pages: script is memory.py, knowledge.py or orchestrator.py, args follow it
+    // (memory.py <folder> list, orchestrator.py --digest <folder>). It prints one JSON line, or an "ERROR: " line and exits 1.
+    public static ProcessStartInfo BuildLearningCliStartInfo(string python, string workflowRoot, string script, params string[] args)
+    {
+        var info = NewStartInfo(python, workflowRoot);
+        info.ArgumentList[0] = Path.Combine(workflowRoot, script);
+        foreach (var arg in args)
+            info.ArgumentList.Add(arg);
+        return info;
+    }
+
+    // A learning script's stdout: the last JSON line, or the message of an "ERROR: " line after it; (null, null) when neither.
+    public static (JsonElement? Result, string? Error) ParseLearningOutput(string output)
+    {
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Reverse())
+        {
+            if (line.StartsWith("ERROR:", StringComparison.Ordinal))
+                return (null, line[6..].Trim());
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                return (doc.RootElement.Clone(), null);
+            }
+            catch (JsonException) { }
+        }
+        return (null, null);
     }
 
     // The local API (MainWindow.LocalApi.cs): the engine makes one role's worker ready and prints its target as JSON; onlyLoaded: never load.

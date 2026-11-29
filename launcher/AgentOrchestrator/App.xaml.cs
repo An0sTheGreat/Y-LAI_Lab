@@ -50,6 +50,7 @@ public partial class App : Application
             AgentOrchestrator.CallVisualizer.SelfTest();
             Chatterbox.ChatterboxSelfTest();
             ClipTools.SelfTest();
+            AgentOrchestrator.MainWindow.LearningPagesSelfTest();
             Shutdown(0);
             return;
         }

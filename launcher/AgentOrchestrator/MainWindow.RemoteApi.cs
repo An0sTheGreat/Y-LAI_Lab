@@ -43,6 +43,7 @@ public partial class MainWindow
         CloseModelHub();
         CloseModelSettings();
         CloseSkills();
+        CloseLearning();
         CloseImages();
         _settings.RemoteFavorites = RemoteFavoritesKnown(_settings.RemoteFavorites); // saved with the next star
         var red =new SolidColorBrush(Color.FromRgb(0xFF, 0x66, 0x7A));
