@@ -7562,5 +7562,208 @@ class ChatLearningTests(unittest.TestCase):
         self.assertIn("memory", self.names(log[0]))
 
 
+def learn_folder(folder: Path, gguf: Path, **settings) -> None:
+    """A learning folder: settings.json (DEFAULTS overlaid with `settings`) and a student profile serving `gguf`."""
+    import learning
+    defaults = learning.load_settings(folder)
+    (folder / "settings.json").write_text(json.dumps({**defaults, **settings}))
+    profile = folder / defaults["student_profile"]
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text(json.dumps({**learning.STUDENT_PROFILE, "gguf": str(gguf)}))
+
+
+class LearnRunTests(unittest.TestCase):
+    """--learn day/night cycles, --learn-calibrate and --learn-test (fakes for the day, the night, the exam and the model)."""
+
+    def setUp(self):
+        import learning, sleep
+        self.learning, self.sleep = learning, sleep
+        self.tmp = Path(tempfile.mkdtemp(dir=Path(__file__).parent))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.folder, self.gguf = self.tmp / "learn", self.tmp / "student.gguf"
+        self.gguf.write_bytes(b"gguf")
+        self.enterContext(patch.dict(os.environ))
+        self.enterContext(patch.object(orchestrator, "EVENTS", False))
+        self.enterContext(patch.object(orchestrator, "LEARN_RUN", False))
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.t0 = 1_000_000.0
+        self.now = [self.t0]
+        self.days, self.nights, self.stops = [], [], []
+
+    def clock(self):
+        return self.now[0]
+
+    def day(self, folder, ask, run_check, settings, **kw):
+        """run_day: two passes, then the day's hours spent."""
+        should_stop = kw.get("should_stop", lambda: None)
+        self.stops.append(should_stop())
+        for _ in range(2):
+            kw["emit"]("learn_task", fingerprint="f", family="gsm8k", attempt=1, verdict="pass", seconds=1.0)
+        self.stops.append(should_stop())
+        self.days.append((settings["hours"], kw.get("families")))
+        self.now[0] += settings["hours"] * 3600
+        return {"logged": 2}
+
+    def night(self, folder, deps, settings, clock, deadline=None):
+        """run_night: done after half an hour (or at the deadline)."""
+        self.nights.append(deadline - self.t0)
+        self.now[0] = min(self.now[0] + 1800, deadline)
+        return {"night": len(self.nights), "outcome": "skipped", "reason": "", "build": None, "live_after": None}
+
+    def learn(self):
+        with patch.object(self.learning, "run_day", self.day), patch.object(self.sleep, "run_night", self.night):
+            return orchestrator.run_learn({}, self.folder, False, clock=self.clock)
+
+    def build(self, build_id, live=False):
+        """A READY build of the student (live when asked); returns its adapter path."""
+        import builds
+        root = builds.Builds(self.folder, self.learning.STUDENT_PROFILE).root
+        path = root / build_id
+        path.mkdir(parents=True)
+        (path / "READY").write_text("{}")
+        (path / "manifest.json").write_text(json.dumps({"build_id": build_id}))
+        (path / "adapter.gguf").write_bytes(b"lora")
+        if live:
+            (root / "live.json").write_text(json.dumps({"build": build_id}))
+        return str(path / "adapter.gguf")
+
+    def test_day_night_cycle_respects_max_hours(self):
+        learn_folder(self.folder, self.gguf, max_hours=3, work_hours=2, sleep_min_examples=2)
+        self.assertEqual(self.learn(), 0)
+        # day 1: 2h; the night may last until the run's end (3h) and is done at 2.5h; day 2 gets the last half hour
+        self.assertEqual(self.days, [(2.0, None), (0.5, None)])
+        self.assertEqual(self.nights, [3 * 3600.0])
+        self.assertEqual(self.stops, [False, True, False, True])  # the day ends once sleep_min_examples passes were counted
+        lines = [json.loads(line) for line in self.out.getvalue().splitlines() if line.startswith("{")]
+        self.assertIn({"night": 1, "outcome": "skipped", "reason": "", "build": None, "live_after": None}, lines)
+
+    def test_no_night_when_sleep_hours_zero(self):
+        learn_folder(self.folder, self.gguf, max_hours=2, work_hours=2)
+        self.assertEqual(self.learn(), 0)
+        self.assertEqual((self.days, self.nights), ([(2.0, None)], []))
+
+    def test_candidate_role_has_lora_args(self):
+        learn_folder(self.folder, self.gguf)
+        live = self.build("20260101-000000-n1", live=True)
+        config, asked = {}, []
+        setup = orchestrator._learn_setup(config, self.folder)
+        self.assertTrue(orchestrator.LEARN_RUN)
+        self.assertEqual(os.environ["AGENT_ORCHESTRATOR_MULTI_MODEL"], "always")
+        roles = config["roles"]
+        with patch.object(orchestrator, "ask_once", lambda config, role, system, user, **kw: asked.append(role) or "r"):
+            setup.ask_for(live)("q")
+            setup.ask_for(None)("q")
+            setup.ask_for("C:/b/n2/adapter.gguf")("q")
+            first = roles["candidate"]["auto_load"]["llama_extra_args"]
+            setup.ask_for("C:/b/n3/adapter.gguf")("q")
+        self.assertEqual(asked, ["student", "student", "candidate", "candidate"])
+        self.assertEqual(roles["student"]["auto_load"]["llama_extra_args"], ["--flash-attn", "on", "--lora", live])
+        self.assertEqual(first, ["--flash-attn", "on", "--lora", "C:/b/n2/adapter.gguf"])  # not a READY build: no student_role check
+        self.assertEqual(roles["candidate"]["auto_load"]["llama_extra_args"], ["--flash-attn", "on", "--lora", "C:/b/n3/adapter.gguf"])
+
+    def test_calibrate_writes_pairs_same_build_first(self):
+        import exam
+        learn_folder(self.folder, self.gguf)
+        self.build("20260101-000000-n1", live=True)
+        self.build("20260102-000000-n2")
+        samples = {"hidden": {"gsm8k": [{"id": "h1"}, {"id": "h2"}]}, "visible": {"gsm8k": [{"id": "v1"}]}, "general": [{"id": "g1"}]}
+        runs, roles = [], []
+
+        def run_exam(ask, items, run_check, settings):
+            ask("q")
+            runs.append([i["id"] for i in items])
+            n = len(runs)
+            return {"h1": {"ok": True}, "h2": {"ok": n == 1}, "g1": {"ok": n != 3}}
+
+        with patch.object(exam, "exam_set", return_value=samples), patch.object(exam, "run_exam", run_exam), \
+                patch.object(orchestrator, "unload_models") as unload, \
+                patch.object(orchestrator, "ask_once", lambda config, role, *a, **k: roles.append(role) or "r"):
+            self.assertEqual(orchestrator.run_learn_calibrate({}, self.folder, "20260102-000000-n2"), 0)
+        self.assertEqual(runs, [["h1", "h2", "g1"]] * 3)  # hidden and general items only
+        self.assertEqual(roles, ["student", "student", "candidate"])
+        self.assertGreaterEqual(unload.call_count, 2)  # a fresh server for the second run
+        report = json.loads(next((self.folder / "reports").glob("calibrate-*.json")).read_text())
+        self.assertEqual([p["builds"] for p in report["pairs"]],
+                         [["20260101-000000-n1", "20260101-000000-n1"], ["20260101-000000-n1", "20260102-000000-n2"]])
+        self.assertEqual([p["rate"] for p in report["pairs"]], [1 / 3, 2 / 3])
+        self.assertEqual(report["n"], 3)
+
+    def test_learn_test_exit_codes(self):
+        learn_folder(self.folder, self.gguf, max_hours=24, work_hours=2)
+        seen = []
+
+        def three(folder, deps, settings, families):
+            seen.append((families, sorted(deps)))
+            deps["work"](families[1])
+            return {"pass": all(c["pass"] for c in conditions.values()), "conditions": conditions}
+
+        for conditions, code in (({"forget": {"pass": True}, "bad_build": {"pass": True}}, 0),
+                                 ({"forget": {"pass": True}, "rollback": {"pass": False}}, 1)):
+            with patch.object(self.sleep, "three_night_test", three), patch.object(self.learning, "run_day", self.day):
+                self.assertEqual(orchestrator.run_learn_test({}, self.folder, ["gsm8k", "bbh"]), code)
+        self.assertEqual(seen, [(["gsm8k", "bbh"], ["ask_for", "emit", "run_check", "trainer", "unload", "work"])] * 2)
+        self.assertEqual(self.days, [(2.0, {"bbh"})] * 2)  # one family's work, work_hours long
+        out = self.out.getvalue()
+        self.assertIn("PASS forget", out)
+        self.assertIn("FAIL rollback", out)
+
+    def test_pick_families_filter(self):
+        from test_learning import answer_task
+        ledger = self.learning.Ledger(self.tmp / "ledger.db")
+        self.addCleanup(ledger.close)
+        for fp, family in (("g1", "gsm8k"), ("b1", "bbh"), ("k1", "backlog")):
+            ledger.add(answer_task(fp, family, source=family))
+        self.assertEqual(self.learning.pick(ledger, self.t0, families={"bbh"})["fingerprint"], "b1")
+        self.assertIsNone(self.learning.pick(ledger, self.t0, families={"mbpp"}))
+        self.assertEqual(self.learning.pick(ledger, self.t0)["fingerprint"], "k1")  # no filter: the backlog first
+
+
+class LearnServerTests(unittest.TestCase):
+    """A learn run never stops a llama-server it did not start, such as the user's chat server on the same GGUF."""
+
+    PATH, SNAP, AUTO, ROLE = LlamaCppTests.PATH, LlamaCppTests.SNAP, LlamaCppTests.AUTO, LlamaCppTests.ROLE
+    touch, state_file, write_state, client = LlamaCppTests.touch, LlamaCppTests.state_file, LlamaCppTests.write_state, LlamaCppTests.client
+
+    def setUp(self):
+        MultiModelTests.setUp(self)
+        self.enterContext(patch.object(orchestrator, "LEARN_RUN", False))
+        old = orchestrator.llama_args(self.model_file, {**self.AUTO, "gpu_layers": 20}, 8899)  # the user's own server
+        self.state_file().write_text(json.dumps({"servers": [
+            {"pid": 41, "port": 8899, "signature": " ".join(old), "args": old, "model_file": str(self.model_file), "log": "y",
+             "last_used": 1.0}]}))
+        self.alive.add(41)
+        self.stop = self.enterContext(patch.object(orchestrator, "llama_stop", wraps=orchestrator.llama_stop))
+
+    def stopped_ports(self):
+        return [c.args[0] if c.args else c.kwargs.get("port") for c in self.stop.call_args_list]
+
+    def test_chat_still_stops_stale_copy(self):
+        os.environ["AGENT_ORCHESTRATOR_MULTI_MODEL"] = "always"
+        self.client().ensure_model("planner", False)
+        self.assertEqual((self.stopped_ports(), [c.args[0] for c in self.kill.call_args_list]), ([8899], [41]))
+
+    def test_run_learn_never_stops_foreign_servers(self):
+        folder, now, seen = self.tmp / "learn", [0.0], {}
+        learn_folder(folder, self.model_file, max_hours=1, work_hours=1)
+
+        def day(folder, ask, run_check, settings, **kw):
+            seen["reply"] = ask({"payload": {"prompt": "2+2?"}})
+            seen["mode"] = os.environ.get("AGENT_ORCHESTRATOR_MULTI_MODEL")
+            now[0] += 3600
+            return {}
+
+        import learning
+        with patch.object(learning, "run_day", day), patch.object(orchestrator.ApiClient, "model_id", return_value="m"), \
+                patch.object(orchestrator.ApiClient, "complete", return_value={"content": "4"}):
+            self.assertEqual(orchestrator.run_learn({}, folder, False, clock=lambda: now[0]), 0)
+        self.assertEqual(seen, {"reply": "4", "mode": "always"})
+        self.assertNotIn(8899, self.stopped_ports())
+        self.assertNotIn(41, [c.args[0] for c in self.kill.call_args_list])
+        self.assertEqual(self.recorded(), {8899: 41, 8900: 77})  # the student loaded beside the user's server
+
+    def recorded(self):
+        return {s["port"]: s["pid"] for s in json.loads(self.state_file().read_text())["servers"]}
+
+
 if __name__ == "__main__":
     unittest.main()
