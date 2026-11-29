@@ -9,9 +9,11 @@ namespace AgentOrchestrator;
 // the input. When a turn completes, the next queued message is sent as the next turn (the finished view's first). A stopped
 // or failed turn, or a refused send, puts the queued messages back in the input instead, so nothing goes out unseen.
 // While a turn runs, Send now steers a message queued in its view into it (the model reads it after its current tool calls).
+// In the running turn's view, Enter (and Send) interrupts it with the message instead, and Ctrl+Enter steers the message in.
 public partial class MainWindow
 {
-    private sealed record QueuedMessage(string Text, List<string> Attachments);
+    // Resumes: InterruptWith's message after a turn it cut off; its request tells the model so (ForModel).
+    private sealed record QueuedMessage(string Text, List<string> Attachments, bool Resumes = false);
 
     private readonly List<QueuedMessage> _chatQueue = new(), _codeQueue = new();
 
@@ -23,12 +25,38 @@ public partial class MainWindow
     // While this is true, Send queues instead of sending.
     private bool Queues => _chatBusy;
 
-    // Enter while a reply runs (and a call's phrase): the reply stops, what it said and did so far is kept, and text goes as the
-    // next turn, which picks the work up again with it. (Body: the chat build.)
-    private void InterruptWith(Conversation c, string text) { }
+    private QueuedMessage? _interruption; // InterruptWith's message, sent when the stopped turn has finished up (AfterTurn)
+    private bool _resuming; // set while SendQueued sends a Resumes message: ForModel adds the interrupted note to its request
+    private Action<Conversation, QueuedMessage>? _sendQueuedHook; // --ui-smoke: stands in for SendQueued's send
+
+    // Enter while a reply runs (and a call's phrase): the reply stops, what it said and did so far is kept (FinishChatTurn, as the
+    // stop icon), and text goes as the next turn, which picks the work up again with it. No turn running: it simply sends.
+    private void InterruptWith(Conversation c, string text) => InterruptWith(c, new QueuedMessage(text, []));
+
+    // The turn's end sends it (AfterTurn), so a stop that takes a moment, or a turn that ends on its own meanwhile, sends it once.
+    // Another view's turn, or a second message while the stop is under way: queued behind.
+    private void InterruptWith(Conversation c, QueuedMessage message)
+    {
+        if (!_chatBusy)
+        {
+            QueueOf(c).Insert(0, message);
+            SendQueued();
+            return;
+        }
+        if (c != _turn || _interruption is not null)
+        {
+            QueueOf(c).Add(message);
+            RefreshQueue(c);
+            return;
+        }
+        _interruption = message;
+        StopTurn();
+    }
 
     // A view with messages still queued queues the next one too (between a turn's end and SendQueued), so none jumps ahead.
-    private void SendOrQueue(Conversation c)
+    // interrupts (Enter, Send): in the running turn's view, InterruptWith; steers (Ctrl+Enter): queued and steered into it at once
+    // (queued only when it takes none). Neither for a command: a turn of its own, it queues.
+    private void SendOrQueue(Conversation c, bool interrupts = false, bool steers = false)
     {
         StopDictation(); // the phrase in progress still lands in the box, after this message
         if (RunLocalCommand(c))
@@ -43,10 +71,23 @@ public partial class MainWindow
         var attachments = AttachmentsOf(c);
         if (typed.Length == 0 && attachments.Count == 0)
             return;
-        QueueOf(c).Add(new QueuedMessage(typed, attachments.ToList()));
+        var item = new QueuedMessage(typed, attachments.ToList());
         attachments.Clear();
         c.Input.Clear();
         RefreshAttachments(c);
+        var running = Queues && c == _turn && !IsCommand(typed);
+        if (running && steers && _turnSteers && _chatProcess is not null)
+        {
+            QueueOf(c).Add(item);
+            Steer(item);
+            return;
+        }
+        if (running && interrupts)
+        {
+            InterruptWith(c, item);
+            return;
+        }
+        QueueOf(c).Add(item);
         RefreshQueue(c);
         if (!Queues)
             Dispatcher.InvokeAsync(SendQueued, DispatcherPriority.Background);
@@ -139,8 +180,17 @@ public partial class MainWindow
 
     // RunTurn's end (only the latest turn's). Completed: send the next queued message once the dispatcher is idle (after the
     // turn's own saving); otherwise every queued message goes back into its input.
+    // An interruption goes first, the queue stays behind it; it carries the interrupted note unless the turn completed anyway.
     private void AfterTurn(bool completed)
     {
+        if (_interruption is { } next)
+        {
+            _interruption = null;
+            QueueOf(_turn).Insert(0, next with { Resumes = !completed });
+            RefreshQueue(_turn);
+            Dispatcher.InvokeAsync(SendQueued, DispatcherPriority.Background);
+            return;
+        }
         if (completed)
         {
             if (_chatQueue.Count == 0 && _codeQueue.Count == 0) // fully finished: nothing queued goes next
@@ -151,6 +201,17 @@ public partial class MainWindow
         }
         Unqueue(_chat);
         Unqueue(_code);
+    }
+
+    // The start of the request's user message after an interruption (ForModel).
+    internal const string InterruptedNote = "(Your previous reply was interrupted by this message. Carry on with the work, taking it into account.)";
+
+    internal static string Resumed(string said) => $"{InterruptedNote}\n\n{said}";
+
+    internal static void InterruptSelfTest()
+    {
+        if (Resumed("Use red") is not { } said || !said.StartsWith("(Your previous reply was interrupted") || !said.EndsWith("\n\nUse red"))
+            throw new InvalidOperationException("Interrupt self-test failed: the resumed message carries the interrupted note");
     }
 
     private bool _sendingQueued; // a send's checks may open a dialog, whose message loop could run SendQueued again
@@ -190,10 +251,20 @@ public partial class MainWindow
                 var next = queue[0];
                 queue.RemoveAt(0);
                 RefreshQueue(c);
-                if (c.IsCode)
-                    Forget(SendCode(queued: next));
-                else
-                    SendChat(next);
+                _resuming = next.Resumes; // RunTurn builds the request before its first await
+                try
+                {
+                    if (_sendQueuedHook is { } hook)
+                        hook(c, next);
+                    else if (c.IsCode)
+                        Forget(SendCode(queued: next));
+                    else
+                        SendChat(next);
+                }
+                finally
+                {
+                    _resuming = false;
+                }
                 if (_chatBusy)
                     return;
                 queue.Insert(0, next);
