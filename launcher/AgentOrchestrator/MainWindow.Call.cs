@@ -13,7 +13,9 @@ internal enum CallEvent { Start, End, Sent, Speak, Done, Interrupt, Mute, Unmute
 // Call mode (conversation only): listen (the dictation capture + VAD, the mic open for the whole call) → each phrase is sent as a
 // message in the call's chat (the Chat conversation shown, when it has messages; otherwise a fresh "Call · <date, time>") through the normal send path with
 // "voice": true → the reply's sentences are spoken with the main voice as they stream → listening again. The chat holds the
-// transcript as it goes; EndCall leaves it, with a toast that opens it. The mic is not listened to while the model speaks.
+// transcript as it goes; EndCall leaves it, with a toast that opens it. Open mic: heard while listening and while the model thinks
+// (a phrase then interrupts the turn, which goes on with it); over the speech only with Interrupt by talking. Push to talk: heard
+// only while the key is held, in every state; letting go sends what it held.
 public partial class MainWindow
 {
     private CallState _callNow;
@@ -27,6 +29,11 @@ public partial class MainWindow
     private long _callLevelsAt;
     // --ui-smoke: replaces RunTurn for a phrase (no llama-server); it runs the turn through StartChatTurn and FinishChatTurn.
     private Action<string>? _callTurnStub;
+    // --ui-smoke: replaces InterruptWith for a phrase heard while the call's turn runs (the chat build owns its body).
+    private Action<Conversation, string>? _callInterruptStub;
+    // Push to talk (CallMicMode "hotkey"): the key is held now (MainWindow.PushToTalk.cs).
+    private volatile bool _pttHeld;
+    private bool CallPtt => _settings.CallMicMode == "hotkey";
     // A call in a Chatterbox voice makes its chat model and the voice ready together (PrepareCallAsync): the first phrase waits
     // for the model, then for the warm-up (the two never share the GPU at once). _callKeepsVoice: the voice fits beside the model,
     // so the call's turns keep the engine (FreeGpuForChat); _callStandIn: it does not, so the call reads with the Kokoro stand-in.
@@ -75,6 +82,8 @@ public partial class MainWindow
             return;
         _callNow = next;
         CallStateChanged?.Invoke(next);
+        if (next == CallState.Speaking && _pttHeld && CallPtt) // the reply starts reading while the user holds the key to talk
+            InterruptCall();
     }
 
     internal bool CallReady(out string reason)
@@ -279,7 +288,8 @@ public partial class MainWindow
     }
 
     // The feeding thread: one DictationSession per listening spell (a new one when one ends on its own after silence); samples
-    // are dropped unless listening, and the spell in progress is dropped with them.
+    // are dropped unless heard, and the spell in progress is dropped with them. Push to talk feeds from the key's press to its
+    // release (an empty buffer, PushToTalk), then the hold's phrases go as one, without waiting for the silence.
     private void CallFeeding(BlockingCollection<float[]> queue)
     {
         Func<float[], string> transcribe;
@@ -292,30 +302,45 @@ public partial class MainWindow
             transcribe = samples => recognizer.Value(samples);
         }
         DictationSession? session = null;
-        void Drop() { var s = session; session = null; s?.Dispose(); }
+        var held = new List<string>(); // push to talk: the hold's phrases so far (Text fires on this thread)
+        void Drop() { var s = session; session = null; s?.Dispose(); } // Dispose flushes: a hold's last words land in held
         try
         {
             foreach (var samples in queue.GetConsumingEnumerable())
             {
-                // read off the UI thread: a stale read costs one 50 ms buffer. Interrupt by talking listens over the speech too.
-                var over = _callNow == CallState.Speaking && _settings.Tts.CallBargeIn && !_callMuted; // muted: never heard, not even to interrupt
-                if (_callNow != CallState.Listening && !over)
+                // read off the UI thread: a stale read costs one 50 ms buffer. Muted: never heard, not even to interrupt.
+                var ptt = CallPtt;
+                var hears = !_callMuted && (ptt ? samples.Length > 0 && (_pttHeld || session is not null)
+                    : _callNow is CallState.Listening or CallState.Thinking || _callNow == CallState.Speaking && _settings.Tts.CallBargeIn);
+                if (!hears)
                 {
                     Drop();
+                    if (held.Count > 0)
+                    {
+                        var phrase = string.Join(" ", held);
+                        held.Clear();
+                        Dispatcher.BeginInvoke(() => CallPhrase(phrase, held: true));
+                    }
                     continue;
                 }
-                if (!over) // the voice's own levels show while it speaks
+                if (ptt || _callNow == CallState.Listening) // the voice's own levels show while it speaks
                     CallLevelsOf(samples, Speech.Rate, speaking: false);
                 if (session is null)
                 {
                     var made = session = _dictationTranscribe is null ? new DictationSession(transcribe) : new DictationSession(transcribe, vad: false);
-                    made.Text += phrase => Dispatcher.BeginInvoke(() => CallPhrase(phrase));
+                    made.Text += phrase =>
+                    {
+                        if (ptt)
+                            held.Add(phrase);
+                        else
+                            Dispatcher.BeginInvoke(() => CallPhrase(phrase));
+                    };
                     made.Ended += _ => { if (session == made) session = null; }; // on this thread, inside Feed
                     made.Heard += () => Dispatcher.BeginInvoke(() =>
                     {
                         if (_callNow == CallState.Listening)
                             CallVisual.Hold(false); // talking again after a pause
-                        else if (_callNow == CallState.Speaking && _settings.Tts.CallBargeIn)
+                        else if (_callNow == CallState.Speaking && _settings.Tts.CallBargeIn && !ptt)
                             InterruptCall();
                     });
                     made.Quiet += () => Dispatcher.BeginInvoke(() => { if (_callNow == CallState.Listening) CallVisual.Hold(true); }); // a pause: the orb holds
@@ -350,13 +375,25 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() => CallLevels?.Invoke(bands, speaking));
     }
 
-    // A phrase heard: it goes into the call's chat as the user's message (a busy chat drops it, with a toast).
-    private void CallPhrase(string phrase)
+    // A phrase heard (held: push to talk's, sent on the key's release): it goes into the call's chat as the user's message. While
+    // the call's turn runs it interrupts it: the speech stops and the turn goes on with the phrase (InterruptWith). Anything else
+    // busy drops it, with a toast. A phrase flushed as the mic closed for the speech (no Interrupt by talking) is its echo: dropped.
+    private void CallPhrase(string phrase, bool held = false)
     {
         phrase = phrase.Trim();
-        if (_callNow != CallState.Listening || phrase.Length == 0)
+        if (phrase.Length == 0 || _callMuted || _callNow is CallState.Idle or CallState.Paused
+            || !held && _callNow == CallState.Speaking && !_settings.Tts.CallBargeIn)
             return;
-        if (_chatBusy)
+        if (_chatBusy && _turn == _chat)
+        {
+            Log($"Call: a phrase interrupted the turn while {_callNow}");
+            CallVisual.Nod();
+            StopCallSpeech();
+            CallFire(CallEvent.Sent); // the new turn's CallTurnStarted takes it from here
+            (_callInterruptStub ?? InterruptWith)(_chat, phrase);
+            return;
+        }
+        if (_chatBusy || _callNow != CallState.Listening) // another view's turn, or the call's model and voice still getting ready
         {
             Toast("Wait for the reply to finish", "#F7C873");
             return;
@@ -386,8 +423,9 @@ public partial class MainWindow
 
     private async Task CallTurn(string phrase)
     {
+        var clock = _callTurnClock; // CallTurnStarted replaces it: an interrupted turn started, and the next one is coming
         await RunTurn(_chat, phrase, CallCard()!.Role, role => ChatRequest(role, phrase), LauncherLogic.BuildChatStartInfo, "Call");
-        if (_callNow == CallState.Thinking && _callSentences is null) // refused before it started (a model loading, no runtime)
+        if (_callNow == CallState.Thinking && _callTurnClock == clock) // refused before it started (a model loading, no runtime)
             CallFire(CallEvent.Done);
     }
 
@@ -510,6 +548,7 @@ public partial class MainWindow
         _callMic = null;
         _callQueue?.CompleteAdding();
         _callQueue = null;
+        UnhookPushToTalk();
         StopCallSpeech();
         if (_speechPlayer is { } player)
             player.Played = null;
@@ -576,6 +615,7 @@ public partial class MainWindow
         Check(bands.Length == 24 && bands.Max() > 0.8 && lo <= 1100 && hi >= 900 && bands[0] < 0.5 && bands[^1] < 0.5,
             $"a 1 kHz sine: band {top} ({lo:0}-{hi:0} Hz) at {bands.Max():0.00}, ends {bands[0]:0.00}/{bands[^1]:0.00}");
         Check(CallBands(new float[512], Speech.Rate).All(b => b == 0) && CallBands([], Tts.Rate).All(b => b == 0), "silence: all bands zero");
+        PushToTalkSelfTest();
     }
 
     // --ui-smoke: stub capture, recognizer, LLM and voice (never the real mic, GPU, network or a model): start → a phrase → a user

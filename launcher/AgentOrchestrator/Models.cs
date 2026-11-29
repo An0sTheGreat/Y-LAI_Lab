@@ -329,6 +329,10 @@ internal sealed class AppSettings
     public string Ponytail { get; set; } = "";
     // Settings > Voice: the microphone dictation listens to, by its Windows name (Speech.DeviceNumber); "" = the Windows default.
     public string Microphone { get; set; } = "";
+    // A call's microphone (the button left of the call button): "open" (heard whenever it listens) or "hotkey" (only while
+    // PushToTalkKey is held), and that key (Settings > Controls), as MainWindow.FormatKeyCombo writes it.
+    public string CallMicMode { get; set; } = "open";
+    public string PushToTalkKey { get; set; } = "F8";
     // Settings > Voice > Speech output (Tts.cs, SpeechText.cs): the reading voice and rules, and the saved custom blends.
     public TtsSettings Tts { get; set; } = new();
     public List<CustomVoice> CustomVoices { get; set; } = new();
