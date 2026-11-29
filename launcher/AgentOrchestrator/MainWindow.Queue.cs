@@ -260,6 +260,8 @@ public partial class MainWindow
                         hook(c, next);
                     else if (c.IsCode)
                         Forget(SendCode(queued: next));
+                    else if (next.Resumes && InCall && next.Attachments.Count == 0)
+                        Forget(CallTurn(next.Text)); // a call goes on with its own worker (VOICE), as the cut-off turn did
                     else
                         SendChat(next);
                 }
