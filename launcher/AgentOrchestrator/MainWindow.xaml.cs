@@ -6228,6 +6228,8 @@ public partial class MainWindow : Window
         else
             SetThemeBrush("AccentLight", accent.Light);
         SetThemeBrush("OnAccent", accent.On);
+        // The editor's selection: the accent, see-through, so the selected text keeps its colours and still shows on any theme
+        Resources["EditorSelection"] = new SolidColorBrush(Color.FromArgb(0x5C, accentColor.R, accentColor.G, accentColor.B));
         AccentLabel.Text = accent.Label;
         var strong = (Color)ColorConverter.ConvertFromString(accent.Accent)!;
         var soft = (Color)ColorConverter.ConvertFromString(accent.Light)!;
