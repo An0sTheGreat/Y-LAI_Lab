@@ -324,6 +324,9 @@ Phase 2 was approved on 2026-11-29. The launcher was published in bf12914, built
   was too leaky (paraphrase, unscrubbed fields).
 - **Per-message context moved.** KNOWLEDGE and RELEVANT MEMORY now go on the latest user message as a labelled context
   note, not in the system prompt. This keeps the prompt cache, and feed text never has system authority.
-- **Open for the owner:** chat history written by local turns (and the stored summary) still reaches a hosted model if the
-  user switches a chat's worker partway through. The behaviour is unchanged until he rules.
+- **Ruling on chat history (2026-11-29), the owner:** "A - keep it off hosted models". Once memory has been used in a chat
+  (a non-empty memory block, a memory tool call, or extraction saving an item), a hosted model can't continue that chat.
+  The engine refuses the turn and tells him to start a new chat. The history is not stripped, and the stored summary
+  falls under the same rule. The launcher stores the flag per conversation (`MemoryUsed`), and the request carries it as
+  `memory_used`.
 - **Long runs owed:** none for this phase.
