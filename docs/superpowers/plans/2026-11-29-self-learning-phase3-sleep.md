@@ -358,3 +358,31 @@ builds|rollback [id]|report` CLI), `App.xaml.cs` (self-test), and `MainWindow.xa
   - `builds.py`: builds store, live pointer, rollback, and its CLI (Task 4).
   - `exam.py`: exam samples, scoring, gate, sign test (Task 5).
 - **Publish:** on hold until the owner OKs closing his running app. The queued publish includes 5c06bc3.
+
+## Smoke run results (2026-11-29)
+
+Environment: the in-app training runtime, installed by `trainer/install_runtime.py` through a WMI-created process into
+`%APPDATA%\Agent Orchestrator\learning\trainer-env` (Python 3.12, torch 2.11.0+cu128, Unsloth 2026.11.12, llama.cpp
+b12686 converter). The scratch learning folder is `Y:\Programs\learn-scratch\learning`. MMLU-Pro is the general set
+(12,032 rows, 9.6 MB as JSON from the datasets-server API, not the 4 MB parquet estimate).
+
+**Calibration (`--learn-calibrate`), base scored twice with a fresh server:** 1 disagreement in 120 items (0.83%). The
+minimum detectable gain is 2.1 points at n=120, and the 1-point rule needs about 516 hidden questions. The default exam
+is 200 per family × 3 = 600, so it fits the night budget, and there is no stop-and-ask. The live-versus-trained pair
+could not be measured, because no build was promoted in the smoke run (below). It is owed with the long run.
+
+**`--learn-test` (tiny settings: 6-minute days, 30/15/30 exam samples, 1 epoch):**
+
+| Run | Result |
+| --- | --- |
+| First run | Exposed two real faults, both fixed in bad1b56. **(1)** The installer missed llama.cpp's `conversion/` package, so `convert_lora_to_gguf.py` failed. **(2)** The trainer's memory check refused at 2.3 GB right after the exam server stopped. It now waits up to `trainer_idle_wait_seconds` (60). The runtime was repaired by re-running the fixed installer. |
+| Second run | All three nights trained, exported, loaded with `--lora`, examined and gated. All were discarded by the sign test at this small sample size. **forget: PASS** (GSM8K 93.3 → 93.3). **bad_build: PASS** (rejected by the sign test, even though it gained 3.3 points on the hidden set and lost 13.3 points on the general set). **rollback: FAIL, "no promoted build to roll back"**, because nothing was promoted on the tiny exam. Rollback is covered by unit tests and is owed with the real run. |
+
+**Findings:**
+- Trained candidates often run into the 1,024-token reply limit (looping), which slows their exams. This is Phase 0's
+  finding again.
+- The bad build gained hidden points on the small sample, and only the sign test stopped it. The general set (−13.3)
+  shows the damage. Rule 3 would also have rejected it if the gain rule had been met; the gate reports every rule.
+
+**Owed with the final end-to-end test:** the real three-night test (`--learn-test` with default sizes, after
+`--learn-calibrate`), including rollback of a promoted build and the live-versus-trained calibration pair.
