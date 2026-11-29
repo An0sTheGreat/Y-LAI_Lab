@@ -324,15 +324,15 @@ public partial class MainWindow
                 return (UIElement)new DockPanel { Margin = new Thickness(14, 8, 14, 8), Children = { remove, name } };
             })));
         else if (_feeds is not null)
-            page.Children.Add(LearningText("No feeds yet. Add an RSS or Atom feed's address below."));
+            page.Children.Add(LearningText("Nothing followed yet. Add a feed or web page address below."));
         TextBox? feedBox = null;
         void AddFeed()
         {
             if (feedBox!.Text.Trim() is { Length: > 0 } url)
                 _ = ChangeKnowledge(r => _feeds = r, "add-feed", url);
         }
-        feedBox = LearningBox("FeedUrl", "An RSS or Atom feed's address (http or https)", AddFeed);
-        var addFeed = LearningButton("Add feed", "FeedAdd", AddFeed);
+        feedBox = LearningBox("FeedUrl", "A feed (RSS or Atom) or web page address (http or https)", AddFeed);
+        var addFeed = LearningButton("Add URL", "FeedAdd", AddFeed);
         var fetch = LearningButton(_digestRunning ? "Fetching…" : "Fetch now", "FeedFetch", () => _ = FetchFeeds());
         fetch.IsEnabled = !_digestRunning && feeds.Count > 0;
         DockPanel.SetDock(fetch, Dock.Right);
