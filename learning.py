@@ -50,6 +50,8 @@ DEFAULTS = {
     "claims_page": 50,
     "starter_feeds": ["https://feeds.bbci.co.uk/news/world/rss.xml", "https://news.ycombinator.com/rss"],
     "page_max_chars": 4000,
+    "tool_lookup": 10,
+    "search_max_terms": 32,
 }
 DAY_SECONDS = 86400.0
 
@@ -337,6 +339,13 @@ def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now
 
 def _words(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.lower()))
+
+
+def search_terms(query: str, settings: dict) -> list[str]:
+    """A search's words: the query's distinct words (case-insensitive) of 3 or more characters, the first
+    search_max_terms of them."""
+    words = dict.fromkeys(w.lower() for w in re.findall(r"\w+", query or "") if len(w) >= 3)
+    return list(words)[:settings["search_max_terms"]]
 
 
 def _jaccard(a: set, b: set) -> float:

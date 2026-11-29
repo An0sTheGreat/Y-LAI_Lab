@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -173,6 +174,18 @@ class DigestTests(TempFolder):
         self.assertEqual(kb.search("NOT", 5), [])  # an operator word is just a word, which matches nothing here
         for empty in ("", "  ", "***", '""'):
             self.assertEqual(kb.search(empty, 5), [])
+
+    def test_long_query_is_capped_and_still_finds(self):
+        kb = self.kb()
+        kb.add("Garden Weekly", "https://garden.example/peonies", "Peonies", "Peonies bloom in early June", None, "feed", 0.0)
+        query = "Peonies " + " ".join(f"word{i}" for i in range(5000))
+        self.assertEqual(learning.search_terms(query, kb.settings)[:2], ["peonies", "word0"])
+        self.assertEqual(len(learning.search_terms(query, kb.settings)), learning.DEFAULTS["search_max_terms"])
+        self.assertEqual(learning.search_terms("the THE The an a Bloom bloom", kb.settings), ["the", "bloom"])
+        start = time.perf_counter()
+        found = kb.search(query, 5)
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual([c["title"] for c in found], ["Peonies"])
 
 
 class AnyUrlTests(TempFolder):

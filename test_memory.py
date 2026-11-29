@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -71,10 +72,22 @@ class MemoryTests(unittest.TestCase):
 
     def test_fts_syntax_in_query_is_literal(self):
         mem = self.memory()
-        mem.add("fact", "a b c")
-        self.assertEqual(len(mem.search('"a OR b*" NEAR(', 5)), 1)
+        mem.add("fact", "alpha beta gamma")  # words of 3+ characters: shorter ones are no search term
+        self.assertEqual(len(mem.search('"alpha OR beta*" NEAR(', 5)), 1)
         self.assertEqual(mem.search("?!... ()", 5), [])
         self.assertEqual(mem.search("", 5), [])
+
+    def test_long_query_is_capped_and_still_finds(self):
+        mem = self.memory()
+        mem.add("decision", "Use SQLite for the memory store")
+        query = "SQLite " + " ".join(f"word{i}" for i in range(5000))
+        start = time.perf_counter()
+        found = mem.search(query, 5)
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual([i["text"] for i in found], ["Use SQLite for the memory store"])
+        mem.add("fact", "Sam keeps bees")  # its only word sits past the first search_max_terms terms: not searched
+        self.assertEqual(mem.search(query + " bees", 5)[0]["text"], "Use SQLite for the memory store")
+        self.assertEqual(len(mem.search(query + " bees", 5)), 1)
 
     def test_about_block_respects_char_cap(self):
         mem = self.memory()
