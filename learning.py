@@ -33,6 +33,9 @@ DEFAULTS = {
     "student_sampling": {"temperature": 0},
     "fetch_timeout_seconds": 120,
     "output_tail_chars": 2000,
+    "idle_poll_seconds": 60,
+    "incident_pause_seconds": 60,
+    "student_timeout_seconds": 600,
 }
 DAY_SECONDS = 86400.0
 
@@ -135,17 +138,31 @@ class WorkLog:
     def append(self, row: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         day = time.strftime("%Y-%m-%d", time.gmtime(row.get("time", time.time())))
-        with open(self.dir / f"{day}.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        path = self.dir / f"{day}.jsonl"
+        with open(path, "a+b") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell():
+                f.seek(-1, os.SEEK_END)
+                cut = f.read(1) != b"\n"  # a kill mid-write left a fragment: keep it on its own line
+            else:
+                cut = False
+            f.write((("\n" if cut else "") + json.dumps(row) + "\n").encode("utf-8"))
             f.flush()
             os.fsync(f.fileno())
 
-    def rows(self) -> Iterator[dict]:
+    def rows(self, bad: list | None = None) -> Iterator[dict]:
+        """Every row in order. A line that is not JSON (a fragment left by a kill mid-write) raises, or, when `bad` is
+        given, is appended to it and skipped."""
         for path in sorted(self.dir.glob("*.jsonl")):
             with open(path, encoding="utf-8") as f:
                 for line in f:
                     if line.strip():
-                        yield json.loads(line)
+                        try:
+                            yield json.loads(line)
+                        except ValueError:
+                            if bad is None:
+                                raise
+                            bad.append(line.rstrip("\r\n"))
 
 
 # ---- problem sets and the exam split
@@ -459,3 +476,106 @@ def grade(task: dict, reply: str, run_check: Callable[[str, float], tuple[int | 
             return {"verdict": "fail", "grader": grader, "detail": f"timed out after {timeout} s\n{tail}"}
         return {"verdict": "pass" if exit_code == 0 else "fail", "grader": grader, "detail": f"exit {exit_code}\n{tail}"}
     raise ValueError(f"unknown check type {check['type']!r}")
+
+
+def parse_run_result(text: str) -> tuple[int | None, str]:
+    """The engine's run_command result as (exit code, output); None when it timed out. Any other head (the sandbox is
+    not set up, a refusal) raises: the sandbox failed, not the student."""
+    head, _, output = text.partition("\n")
+    found = re.match(r"EXIT (-?\d+)", head)
+    if found:
+        return int(found.group(1)), output
+    if head.startswith("TIMED OUT"):
+        return None, output
+    raise RuntimeError(f"the sandbox did not run the check: {text[:500]}")
+
+
+# ---- the student and the day loop
+
+LEARN_SYSTEM = "You are a careful student. Work the task step by step, then give the result in the form it asks for."
+STUDENT_PROFILE = {"name": "Gemma 4 E2B", "weights_id": "unsloth/gemma-4-E2B-it",
+                   "gguf": "W:\\.llm_models\\gemma-4-E2B-it-Q8_0.gguf", "adapter": None, "chat_template": "gemma-4",
+                   "context": 8192, "recipe": {"method": "LoRA", "precision": "16-bit", "r": 8, "alpha": 8,
+                                               "learning_rate": 2e-4, "epochs": 2, "trainer": "unsloth"},
+                   "train_memory_gb": 12, "trains_on": "this PC"}
+BUILD_HEAD_BYTES = 16 * 1024 * 1024  # Decision 5's build id hashes this much of the GGUF; part of the id, not a tunable
+
+
+def load_profile(folder: Path, settings: dict) -> dict:
+    """The student profile; written with STUDENT_PROFILE when missing, never overwritten."""
+    path = Path(folder) / settings["student_profile"]
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(STUDENT_PROFILE, indent=2), encoding="utf-8")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def student_role(profile: dict, settings: dict) -> dict:
+    """The engine's config role for the student: its GGUF served by the app's llama-server, thinking off per call."""
+    if profile.get("adapter"):
+        raise ValueError("phase 1 serves the base GGUF only; the profile names an adapter")
+    gguf = profile["gguf"]
+    return {"auto_load": {"model_path": gguf, "gguf_file": gguf, "max_seq_length": profile["context"], "gpu_layers": -1,
+                          "gpu_memory_mode": "manual", "n_parallel": 1, "llama_extra_args": ["--flash-attn", "on"]},
+            "sampling": {"max_tokens": settings["max_reply_tokens"], **settings["student_sampling"]},
+            "timeout_seconds": settings["student_timeout_seconds"]}
+
+
+def build_id(profile: dict) -> dict:
+    """Decision 5: the student build every work-log row records."""
+    with open(profile["gguf"], "rb") as f:
+        head = hashlib.sha256(f.read(BUILD_HEAD_BYTES)).hexdigest()
+    adapter = profile.get("adapter")
+    return {"gguf": Path(profile["gguf"]).name, "gguf_sha256_head": head,
+            "adapter": Path(adapter.replace("\\", "/")).name if adapter else None}
+
+
+def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, float, str], tuple[int | None, str]],
+            settings: dict, clock: Callable[[], float] = time.time, should_stop: Callable[[], bool] = lambda: False,
+            build: dict | None = None, sleep: Callable[[float], None] = time.sleep,
+            emit: Callable[..., None] = lambda event, **data: None) -> dict:
+    """Work tasks until <folder>/STOP exists, `hours` have passed or should_stop(). Each task: ask the student, grade
+    the reply (run_check(program, timeout, fingerprint) runs a tests check), append the work-log row, then record the
+    verdict in the ledger, so a kill between the two re-runs the task once with the same attempt number. An exception
+    while asking or checking is written to incidents.jsonl and the task stays unrecorded, so it is picked again."""
+    folder = Path(folder)
+    start, log = clock(), WorkLog(folder)
+    counts = {"logged": 0, "passed": 0, "failed": 0, "incidents": 0, "idle": 0, "stopped": None}
+    ledger = Ledger(folder / "ledger.db")
+    try:
+        while True:
+            if (folder / "STOP").exists():
+                counts["stopped"] = "stop file"
+            elif clock() - start >= settings["hours"] * 3600.0:
+                counts["stopped"] = "hours"
+            elif should_stop():
+                counts["stopped"] = "stopped"
+            if counts["stopped"]:
+                return counts
+            intake_backlog(folder, ledger, settings)
+            task = pick(ledger, clock())
+            if task is None:
+                counts["idle"] += 1
+                sleep(settings["idle_poll_seconds"])
+                continue
+            fp, began = task["fingerprint"], clock()
+            try:
+                reply = ask(task)
+                result = grade(task, reply, lambda program, timeout: run_check(program, timeout, fp), settings)
+            except Exception as exc:
+                counts["incidents"] += 1
+                _append_lines(folder / "incidents.jsonl",
+                              [json.dumps({"time": clock(), "fingerprint": fp, "error": f"{type(exc).__name__}: {exc}"})])
+                sleep(settings["incident_pause_seconds"])
+                continue
+            row = {"time": clock(), "fingerprint": fp, "family": task["family"], "kind": task["kind"],
+                   "attempt": task["attempts"] + 1, "scheduled": task["due_reason"], "build": build,
+                   "goal": task["payload"]["prompt"], "reply": reply, **result, "seconds": round(clock() - began, 3)}
+            log.append(row)
+            ledger.record(fp, result["verdict"], row["time"], settings)
+            counts["logged"] += 1
+            counts["passed" if result["verdict"] == "pass" else "failed"] += 1
+            emit("learn_task", fingerprint=fp, family=task["family"], attempt=row["attempt"], verdict=result["verdict"],
+                 seconds=row["seconds"])
+    finally:
+        ledger.close()
