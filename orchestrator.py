@@ -6780,8 +6780,8 @@ def _learn_setup(config: dict[str, Any], folder: Path) -> Any:
 def run_learn(config: dict[str, Any], folder: Path, import_first: bool, clock: Any = time.time, pause: Any = time.sleep) -> int:
     """--learn: days and nights for max_hours (learning.time_split) or until the STOP file. A day is learning.run_day for
     work_hours (cut to the time left), ended early once sleep_min_examples passes were counted; a night is sleep.run_night
-    until sleep_hours have passed or the run's end (sleep_hours 0: no nights). A night that ends early waits out the rest
-    of its sleep window (one night per window), and a cycle that logged no task and trained nothing waits idle_poll_seconds,
+    until sleep_hours have passed or the run's end (sleep_hours 0: no nights). After a day of work a night that ends early
+    resumes work; after an empty day it waits out its sleep window (one night per window), and a cycle that logged no task and trained nothing waits idle_poll_seconds,
     so work_hours 0 does not spin. Each day's counts and each night's summary are printed as one JSON line."""
     import learning, sleep
     s = _learn_setup(config, folder)
@@ -6807,7 +6807,9 @@ def run_learn(config: dict[str, Any], folder: Path, import_first: bool, clock: A
             report = sleep.run_night(s.folder, s.deps, s.settings, clock, deadline=deadline)
             print(json.dumps({key: report.get(key) for key in ("night", "outcome", "reason", "build", "live_after")}), flush=True)
             trained = bool(report.get("build"))
-            while not stop.exists() and clock() < deadline:  # the rest of the sleep window: no second night in it
+            # a night after an empty day (work_hours 0, nothing to do) waits out its sleep window: no second night in it.
+            # After a day of work, a night that ends early resumes work (plan Decision 1).
+            while not day.get("logged") and not stop.exists() and clock() < deadline:
                 pause(min(idle, deadline - clock()))
         if not day.get("logged") and not trained and not stop.exists() and clock() < end:
             pause(idle)

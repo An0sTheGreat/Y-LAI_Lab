@@ -7642,11 +7642,11 @@ class LearnRunTests(unittest.TestCase):
     def test_day_night_cycle_respects_max_hours(self):
         learn_folder(self.folder, self.gguf, max_hours=3, work_hours=2, sleep_min_examples=2)
         self.assertEqual(self.learn(), 0)
-        # day 1: 2h; the night may last until the run's end (3h), is done at 2.5h and waits out the rest of its window
-        self.assertEqual(self.days, [(2.0, None)])
+        # day 1: 2h; the night may last until the run's end (3h) and is done at 2.5h; day 2 gets the last half hour
+        self.assertEqual(self.days, [(2.0, None), (0.5, None)])
         self.assertEqual(self.nights, [3 * 3600.0])
-        self.assertEqual(sum(self.pauses), 1800)
-        self.assertEqual(self.stops, [False, True])  # the day ends once sleep_min_examples passes were counted
+        self.assertEqual(sum(self.pauses), 0)  # a night after a day of work resumes work, no waiting
+        self.assertEqual(self.stops, [False, True, False, True])  # the day ends once sleep_min_examples passes were counted
         lines = [json.loads(line) for line in self.out.getvalue().splitlines() if line.startswith("{")]
         self.assertIn({"night": 1, "outcome": "skipped", "reason": "", "build": None, "live_after": None}, lines)
 
