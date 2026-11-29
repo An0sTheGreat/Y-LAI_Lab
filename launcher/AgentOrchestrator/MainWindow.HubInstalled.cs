@@ -248,7 +248,9 @@ public partial class MainWindow
         (kind.Margin, kind.VerticalAlignment) = (new Thickness(10, 0, 0, 0), VerticalAlignment.Center);
         var where = RemoteMuted(HubShortPath(Path.GetDirectoryName(m.Path)!));
         (where.Margin, where.VerticalAlignment, where.ToolTip, where.TextTrimming) = (new Thickness(10, 0, 0, 0), VerticalAlignment.Center, m.Path, TextTrimming.CharacterEllipsis);
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Children = { name, kind, where } };
+        var badge = HubBadge(m.Name, m.Name);
+        (badge.Margin, badge.VerticalAlignment) = (new Thickness(0, 0, 10, 0), VerticalAlignment.Center);
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Children = { badge, name, kind, where } };
         var body = new StackPanel();
         var row = new Border { Tag = "HubInstalled:" + m.Path, Child = body, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6) };
         row.SetResourceReference(Border.BorderBrushProperty, "ControlBorder");
