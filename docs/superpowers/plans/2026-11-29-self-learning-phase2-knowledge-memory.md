@@ -183,6 +183,42 @@ to `--learn`).
 - [ ] **Step 2: Implement.** Then `python -m unittest test_knowledge test_orchestrator` → OK.
 - [ ] **Step 3: Commit and push:** "Learning: feeds, digest and the knowledge base (phase 2)".
 
+### Task 2b: starter feeds and any URL (the owner's ruling, 2026-11-29)
+
+Ruling, verbatim: "Sure let's do those two for now, with the capacity for the user to input more news URLs or other URLs the
+user would like the LLM to learn from". the owner approved fetching both starter feeds.
+
+**Files:** Modify `knowledge.py`, `test_knowledge.py` and `learning.py`:
+- DEFAULTS gain `starter_feeds` = `["https://feeds.bbci.co.uk/news/world/rss.xml", "https://news.ycombinator.com/rss"]`
+  and `page_max_chars` 4000.
+- In `orchestrator.py`, `run_digest`'s fetch returns `(text, content_type)`.
+- Task 4's page labels its box "Add feed or page URL".
+
+**Behaviour:**
+- **Starter feeds.** `feeds.json` is written with `starter_feeds` only when it is missing. A starter that the user removes
+  stays removed.
+- **Any URL.** `add_feed` accepts any http(s) URL.
+  - At each digest, a URL whose body parses as RSS/Atom is digested as before.
+  - Otherwise, if its content type is HTML or text, it is a page. It becomes one claim: source is the page's host, title is
+    its `<title>` (else the URL), text is its readable text capped at `page_max_chars`, published is None, and
+    date_source is "fetched".
+  - Any other content type is an error for that URL only.
+- **Re-fetch without duplicates.** Claims get a `content_hash` column, with `UNIQUE(link, content_hash)`.
+  - Feed items store `""`, so one link is still one claim.
+  - Pages store the sha256 of their text. An unchanged page adds nothing, and a changed page adds a new dated claim.
+- A failing URL of either kind is recorded in `errors` and the others continue.
+
+- [ ] **Step 1: Tests first:**
+  - `test_starter_feeds_written_once_and_removal_sticks`
+  - `test_page_url_becomes_dated_claim`
+  - `test_unchanged_page_adds_nothing_changed_page_adds_one`
+  - `test_non_text_url_is_an_error_and_others_continue`
+  - existing feed tests still pass with the `(text, type)` fetch
+
+  Run them and expect them to fail.
+- [ ] **Step 2: Implement.** Then `python -m unittest test_knowledge test_orchestrator` → OK.
+- [ ] **Step 3: Commit and push:** "Learning: starter feeds and any URL as a knowledge source".
+
 ### Task 3: chat blocks, tools and extraction
 
 **Files:** Modify `orchestrator.py` (`request_extras` or `run_chat`, `EXTRA_TOOLS`, `cap_result`/`TOOL_SHARE`) and
