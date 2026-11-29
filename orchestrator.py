@@ -5041,22 +5041,38 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
                   **({"negative": {"type": "string", "description": "What to keep out of the picture."}} if takes_negative else {}),
                   "seed": {"type": "integer", "description": "To adjust an earlier picture, its seed; leave out for a new one."},
                   "count": {"type": "integer", "description": f"How many pictures of this prompt to make, 1 to {IMAGE_MAX_COUNT}, each "
-                            "with a new seed, one after another (default 1)."}}
+                            "with a new seed, one after another (default 1)."},
+                  **({"image": {"type": "string", "description": "To start from an existing picture (such as an attachment's path), its "
+                                "full path; the new picture then has that picture's own size. Leave out for a new picture."},
+                      "strength": {"type": "number", "description": "With image: how far to move from it, 0 (keep it) to 1 (ignore it); "
+                                   "default 0.75."}} if exact else {})}  # OpenRouter models take no start picture
     tool = function_tool("generate_image", "Make a new picture for the user with the image model; the user sees it beside the chat. "
-                         f"The picture is {'always' if exact else 'about'} {size} pixels{'' if exact else ' (the provider picks the exact size)'}. To adjust an earlier picture, call it again with the revised full "
+                         f"The picture is {'always' if exact else 'about'} {size} pixels{' (with image: the start picture' + chr(39) + 's own size)' if exact else ' (the provider picks the exact size)'}. To adjust an earlier picture, call it again with the revised full "
                          "prompt and the same seed. For several pictures of one idea set count; for several different pictures, call it "
                          "once per picture in the same reply. Only when the user wants a new picture: to use an image file that already "
                          "exists (in the project, or one made earlier), use that file instead.", properties, ["prompt"])
 
-    def generate_image(prompt: str, negative: str = "", seed: Any = None, count: Any = 1) -> str:
+    def generate_image(prompt: str, negative: str = "", seed: Any = None, count: Any = 1, image: str = "", strength: Any = None) -> str:
         if not str(prompt or "").strip():
             raise WorkflowError("prompt is empty: describe the picture")
+        start = {}  # image to image: the launcher paints from this picture, at its size
+        if str(image or "").strip():
+            path = Path(str(image).strip())
+            if not path.is_absolute() or not path.is_file():
+                raise WorkflowError(f"image must be the full path of an existing picture, such as an attachment's path: {image}")
+            try:
+                strength = 0.75 if strength is None else float(strength)
+            except (TypeError, ValueError):
+                raise WorkflowError(f"strength must be a number from 0 to 1: {strength}") from None
+            if not 0 <= strength <= 1:
+                raise WorkflowError(f"strength must be from 0 to 1: {strength}")
+            start = {"init_image": str(path), "strength": strength}
         seed, count = None if seed is None else int(seed), min(max(int(count or 1), 1), IMAGE_MAX_COUNT)
         lines, images = [], []
         for n in range(count):  # one after another: the launcher paints one picture at a time
             if gen.get("unload_chat") is True:
                 unload_models()  # the image model paints on this PC's GPU: the chat model leaves it until code_loop loads it again
-            answer = launcher_call("image", prompt=str(prompt), negative=str(negative or "") if takes_negative else "", seed=seed if n == 0 else None)
+            answer = launcher_call("image", prompt=str(prompt), negative=str(negative or "") if takes_negative else "", seed=seed if n == 0 else None, **start)
             if answer is None:
                 return f"ERROR: image generation is only there when the app runs this turn\n{IMAGE_FAILED}"
             result, image = str(answer.get("result") or ""), str(answer.get("image") or "")
@@ -5076,7 +5092,10 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
             + (" Put what to keep out of the picture (such as blur, extra fingers, watermarks or text) in negative." if takes_negative else "")
             + " To adjust an earlier picture, call it again with the revised full prompt and the same seed. When the user asks "
             "for several pictures, set count (one idea) or call generate_image once per picture in the same reply (different ones). "
-            "To use an image file that already exists (in the project, or one made earlier), use that file: do not make a new "
+            + ("To start from an existing picture (such as an attachment's path, to restyle or rework it), set image to its full "
+               "path and strength from 0 (keep it) to 1 (ignore it), default 0.75; the new picture then has the start picture's own "
+               "size. " if exact else "")
+            + "To use an image file that already exists (in the project, or one made earlier), use that file: do not make a new "
             "picture unless the user asks for one. Do not paste the "
             "prompt as a code block unless the user asks for it.")
     return [tool], {"generate_image": generate_image}, note
