@@ -151,7 +151,11 @@ def _exam_keys(folder: Path) -> set[str]:
 
 
 def _general_keys(folder: Path, settings: dict) -> set[str]:
-    """The same keys for the fallback general set: queued BBH tasks of the general_bbh_tasks (subjects "<task>/<i>")."""
+    """The same keys for the general set: MMLU-Pro's texts when it is the general set (never queued, kept out anyway),
+    else the fallback's queued BBH tasks of the general_bbh_tasks (subjects "<task>/<i>"), which then never train."""
+    mmlu = folder / "general" / "mmlu_pro.jsonl"
+    if settings.get("general_source") == "mmlu_pro" and mmlu.exists():  # as exam.exam_set decides
+        return {learning._norm_text(r["text"]) for r in learning._read_jsonl(mmlu)}
     ledger = learning.Ledger(folder / "ledger.db")
     try:
         tasks = [t for t in ledger.all()

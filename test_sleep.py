@@ -228,6 +228,21 @@ class Dataset(TempFolder):
         self.assertEqual(written, {"ok", "g"})
         self.assertEqual(stats["excluded_general"], 3)
 
+    def test_mmlu_general_frees_bbh_tasks_and_keeps_its_own_text_out(self):
+        self.settings["heldout_fraction"] = 0.5
+        (self.folder / "general").mkdir()
+        (self.folder / "general" / "mmlu_pro.jsonl").write_text(
+            json.dumps({"subject": "mmlu_pro/1", "text": "What is the noise figure?"}) + "\n", encoding="utf-8")
+        ledger = self.ledger()
+        ledger.add(task("gen", family="bbh", subject="navigate/3", prompt="Walk two steps."))
+        examples = self.examples()
+        self.add(examples, "gen", "bbh", 1, prompt="Walk two steps.")  # the BBH fallback tasks now train
+        self.add(examples, "leak", "backlog", 1, prompt="what is the NOISE figure?")  # an MMLU-Pro text: never
+        self.add(examples, "g", "gsm8k", 1)
+        train, heldout, stats = self.build(1)
+        self.assertEqual({r["fingerprint"] for r in train + heldout}, {"gen", "g"})
+        self.assertEqual(stats["excluded_general"], 1)
+
 
 import training  # noqa: E402
 
