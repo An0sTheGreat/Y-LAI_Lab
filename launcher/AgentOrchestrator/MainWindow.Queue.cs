@@ -23,6 +23,10 @@ public partial class MainWindow
     // While this is true, Send queues instead of sending.
     private bool Queues => _chatBusy;
 
+    // Enter while a reply runs (and a call's phrase): the reply stops, what it said and did so far is kept, and text goes as the
+    // next turn, which picks the work up again with it. (Body: the chat build.)
+    private void InterruptWith(Conversation c, string text) { }
+
     // A view with messages still queued queues the next one too (between a turn's end and SendQueued), so none jumps ahead.
     private void SendOrQueue(Conversation c)
     {
