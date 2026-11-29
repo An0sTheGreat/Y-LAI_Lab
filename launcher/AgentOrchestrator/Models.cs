@@ -364,6 +364,8 @@ internal sealed class AppSettings
     public Dictionary<string, Dictionary<string, string>> ImageParts { get; set; } = []; // recipe id -> part flag (--llm, --lora-model-dir) -> the file picked for it (ImageGen.Paths' picks)
     public List<string> ImageLoraOff { get; set; } = []; // recipe ids whose Turbo LoRA switch is off (ImageRecipe.Turbo); on by default
     public Dictionary<string, double> ImageLoraStrength { get; set; } = []; // recipe id -> its turbo LoRA's strength on the Images page (ImageSettings.LoraStrength); absent = 1
+    public Dictionary<string, string> ImageExtraLora { get; set; } = []; // recipe id -> the Extra LoRA picked on the Images page (ImageSettings.ExtraLora); absent = none
+    public Dictionary<string, double> ImageExtraLoraStrength { get; set; } = []; // recipe id -> its strength (ImageSettings.ExtraLoraStrength); absent = 0.8
     public bool ImageHideMissing { get; set; } // the chat's Image Gen chip: models not downloaded are left out (the current pick stays); the Images page always leaves them out
     public string ImageModelsFolder { get; set; } = ""; // the Images page's folder of image models already on this PC; "" = the Hugging Face cache
     // Settings > Connections > Share models (MainWindow.Share.cs, ModelShare.cs). ShareModels: this PC serves its models on its
