@@ -20,8 +20,7 @@ from learning import _jaccard, _words
 
 KINDS = ("fact", "preference", "decision", "wording")
 
-EXTRACT_PROMPT = """You keep a long-term memory about the user. Below are the user's last message and the assistant's \
-reply. Pick out only durable things worth remembering in later conversations:
+EXTRACT_PROMPT = """You keep a long-term memory about the user. Below is the user's last message. Pick out only durable things worth remembering in later conversations:
 - fact: something true about the user (who they are, what they have, where they work, what they work on).
 - preference: how the user likes things done.
 - decision: a choice the user made; keep the reason the user gave, in their words.
@@ -29,7 +28,7 @@ reply. Pick out only durable things worth remembering in later conversations:
 Nothing transient (today's mood, the current question, one-off tasks) and nothing about the assistant.
 Reply with ONLY a JSON array, no other text:
 [{"kind": "fact|preference|decision|wording", "text": "...", "reason": "..."}]
-Reply [] when there is nothing durable. The user's message and the assistant's reply follow.
+Reply [] when there is nothing durable. The user's message follows.
 """
 
 
