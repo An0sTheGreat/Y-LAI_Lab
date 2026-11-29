@@ -159,13 +159,16 @@ public partial class MainWindow
             _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
             _speechTest = true;
             bool toolTurn = false, interruptTurn = false, holdTurn = false; // holdTurn: the turn starts and keeps running (Thinking)
-            var interrupts = new List<string>();
-            _callInterruptStub = (c, text) => interrupts.Add(text);
+            bool refuse = false; // the turn is refused before it starts (as RunTurn without a runtime)
+            var turns = new List<string>(); // each phrase's turn on the call's worker (CallSend), in order
             var steps = new List<string>(); // the step bubble as the tool turn went: running, ran, the reply
             string Bubble() => $"{(CallStepShown && CallStepBubble.Visibility == Visibility.Visible ? "shown" : "hidden")}|{CallStepTitle.Text}|{CallStepDetail.Text}|"
                 + $"{(CallStepGlyph.Text == CallStepDoneGlyph ? "done" : "running")}|{CallStepTrack.Visibility}";
             _callTurnStub = text =>
             {
+                turns.Add(text);
+                if (refuse)
+                    return;
                 StartChatTurn(text);
                 if (holdTurn)
                     return;
@@ -248,9 +251,11 @@ public partial class MainWindow
             (toolTurn, interruptTurn) = (false, false);
             if (!await Until(() => CallNow == CallState.Listening && CallStepBubble.Visibility == Visibility.Collapsed))
                 return Fail($"after the interrupted tool turn: {CallNow}, the bubble {CallStepBubble.Visibility}");
-            // open mic, a turn running: noise that transcribes to nothing leaves it; a phrase interrupts it (InterruptWith), and the
-            // turn that goes on with it is spoken (CallTurnStarted)
+            // open mic, a turn running: noise that transcribes to nothing leaves it; a phrase interrupts it (InterruptWith), a second
+            // one while the stop is under way joins it, and after the stop (RunTurn's end, as InterruptSmoke) the turn that goes
+            // on with them runs on the call's worker (CallSend) and is spoken (CallTurnStarted)
             holdTurn = true;
+            turns.Clear();
             await Task.Run(Phrase);
             if (!await Until(() => CallNow == CallState.Thinking && _chatBusy))
                 return Fail($"the held turn did not start: {CallNow}");
@@ -258,16 +263,42 @@ public partial class MainWindow
             await Task.Run(Phrase);
             await Task.Delay(300);
             heard = "Hello there";
-            if (interrupts.Count != 0 || CallNow != CallState.Thinking)
-                return Fail($"noise interrupted the turn: {interrupts.Count}, {CallNow}");
+            if (_interruption is not null || CallNow != CallState.Thinking)
+                return Fail($"noise interrupted the turn: {_interruption?.Text}, {CallNow}");
             await Task.Run(Phrase);
-            if (!await Until(() => interrupts.Count == 1) || interrupts[0] != "Hello there" || CallNow != CallState.Thinking || ToastsOf("Wait for the reply to finish").Count != 0)
-                return Fail($"a phrase while thinking did not interrupt: [{string.Join("|", interrupts)}], {CallNow}");
-            FinishChatTurn(0, false, null); // what InterruptWith does: the turn stops, and the next one starts with the phrase
-            (holdTurn, reply) = (false, "Carrying on.");
-            _callTurnStub!(interrupts[0]);
+            if (!await Until(() => _interruption is not null) || _interruption is not { Text: "Hello there", Call: true } || CallNow != CallState.Thinking || ToastsOf("Wait for the reply to finish").Count != 0)
+                return Fail($"a phrase while thinking did not interrupt: {_interruption}, {CallNow}");
+            heard = "and more";
+            await Task.Run(Phrase);
+            var joined = await Until(() => _interruption?.Text == "Hello there and more"); // transcribed on the feeding thread
+            heard = "Hello there";
+            if (!joined || _chatQueue.Count != 0)
+                return Fail($"a phrase during the stop did not join the first: {_interruption}, {_chatQueue.Count} queued");
+            FinishChatTurn(-1, true, null);
+            AfterTurn(completed: false);
+            if (!await Until(() => turns.Count == 2 && _chatBusy) || turns[1] != "Hello there and more" || _chatQueue.Count != 0 || ChatInput.Text.Length != 0)
+                return Fail($"routing: the turn after the stop did not run on the call's worker: turns [{string.Join("|", turns)}], {_chatQueue.Count} queued, input '{ChatInput.Text}'");
+            // the held turn completes on its own just as a phrase interrupts it: the phrase still runs on the call's worker
+            await Task.Run(Phrase);
+            if (!await Until(() => _interruption is { Call: true }))
+                return Fail($"the second interrupt: {_interruption}, {CallNow}");
+            FinishChatTurn(0, false, null);
+            AfterTurn(completed: true);
+            if (!await Until(() => turns.Count == 3 && _chatBusy) || turns[2] != "Hello there")
+                return Fail($"routing: a phrase after a turn that completed anyway did not run on the call's worker: turns [{string.Join("|", turns)}]");
+            // a phrase whose turn is refused: the call listens again, nothing goes into the input
+            await Task.Run(Phrase);
+            if (!await Until(() => _interruption is { Call: true }))
+                return Fail($"the third interrupt: {_interruption}, {CallNow}");
+            refuse = true;
+            FinishChatTurn(-1, true, null);
+            AfterTurn(completed: false);
+            if (!await Until(() => turns.Count == 4 && CallNow == CallState.Listening) || _chatBusy || _chatQueue.Count != 0 || ChatInput.Text.Length != 0)
+                return Fail($"a refused phrase left the call {CallNow}: turns {turns.Count}, busy {_chatBusy}, {_chatQueue.Count} queued, input '{ChatInput.Text}'");
+            (refuse, holdTurn, reply) = (false, false, "Carrying on.");
+            await Task.Run(Phrase);
             if (!await Until(() => CallNow == CallState.Listening && Spoken().Contains("Carrying on.")))
-                return Fail($"the interrupting turn was not spoken: {CallNow}, [{string.Join("|", Spoken())}]");
+                return Fail($"the turn after the interruptions was not spoken: {CallNow}, [{string.Join("|", Spoken())}]");
             // the mic-mode button: push to talk (saved, the key in its tooltip); the voice is heard only while the key is held, and
             // letting go sends what it held, without the silence that ends an open-mic phrase
             if (CallMicModeButton.Visibility != Visibility.Visible || CallMicModeGlyph.Text != "")
@@ -289,7 +320,14 @@ public partial class MainWindow
             PushToTalk(false);
             if (!await Until(() => Spoken().Contains("Pushed.") && CallNow == CallState.Listening) || _chatHistory.Count(m => m.Role == "user") != users + 1)
                 return Fail($"the key let go did not send the phrase: {CallNow}, {_chatHistory.Count(m => m.Role == "user") - users} new messages");
+            // switching to open mic mid-hold ends the hold: what it held is sent
+            users = _chatHistory.Count(m => m.Role == "user");
+            reply = "Switched.";
+            PushToTalk(true);
+            await Task.Run(() => { for (var i = 0; i < 10; i++) feed!(Enumerable.Repeat(0.5f, 1600).ToArray()); });
             SmokeClick(CallMicModeButton);
+            if (!await Until(() => Spoken().Contains("Switched.") && CallNow == CallState.Listening) || _chatHistory.Count(m => m.Role == "user") != users + 1 || _pttHeld)
+                return Fail($"switching mid-hold did not send the hold: {CallNow}, {_chatHistory.Count(m => m.Role == "user") - users} new messages, held {_pttHeld}");
             if (_settings.CallMicMode != "open" || CallStateText.Text != "Listening…")
                 return Fail($"back to open mic: {_settings.CallMicMode}, \"{CallStateText.Text}\"");
             // a step still shown when the call ends leaves with it; shown, it sits centred on the orb, its tail 6 px above it
@@ -333,7 +371,8 @@ public partial class MainWindow
         {
             EndCall();
             _settings.Tts.CallBargeIn = bargeIn;
-            (_dictationFeed, _dictationTranscribe, _callTurnStub, _callInterruptStub, _speechPlayer, _speechTest) = (null, null, null, null, player, test);
+            (_dictationFeed, _dictationTranscribe, _callTurnStub, _speechPlayer, _speechTest) = (null, null, null, player, test);
+            _interruption = null;
             _settings.CallMicMode = micMode;
             NewChat_Click(this, new RoutedEventArgs());
         }
