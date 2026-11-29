@@ -8,3 +8,7 @@ dist/api_key.txt
 
 # builder scratch in worktrees
 .scratch/
+
+# self-learning spikes (throwaway)
+spikes/**/.venv/
+spikes/**/out/
