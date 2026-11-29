@@ -133,7 +133,7 @@ public partial class App : Application
         {
             var window = new MainWindow
             {
-                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, Width = 1400, Height = 1060, // tall enough for a whole conversation in one picture
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, Width = 1920, Height = 1080, // a 1080p screen: the pictures render at 96 DPI, 1920x1080 px
                 ShowActivated = false, ShowInTaskbar = false,
             };
             window.Show();
