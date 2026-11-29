@@ -45,10 +45,11 @@ public partial class MainWindow
     internal static double RescaleWork(double oldMax, double oldWork, double newMax) =>
         oldMax <= 0 ? Math.Min(oldWork, newMax) : Math.Clamp(Math.Round(oldWork * newMax / oldMax, 1), 0, newMax);
 
-    // settings.json with max_hours and work_hours set and every other key kept; throws JsonException on a file that is not JSON.
+    // settings.json with max_hours and work_hours set and every other key kept; throws JsonException on a file that is not a JSON object.
     internal static string MergeLearningSettings(string? json, double max, double work)
     {
-        var settings = (string.IsNullOrWhiteSpace(json) ? null : JsonNode.Parse(json)) as JsonObject ?? [];
+        JsonObject settings = string.IsNullOrWhiteSpace(json) ? []
+            : JsonNode.Parse(json) as JsonObject ?? throw new JsonException("settings.json is not a JSON object.");
         settings["max_hours"] = max;
         settings["work_hours"] = work;
         return settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
@@ -422,6 +423,13 @@ public partial class MainWindow
         try { MergeLearningSettings("{not json", 24, 20); }
         catch (JsonException) { refused = true; }
         Check(refused, "a settings.json that is not JSON is never overwritten");
+        foreach (var notObject in new[] { "[1, 2]", "42", "\"text\"", "null" })
+        {
+            refused = false;
+            try { MergeLearningSettings(notObject, 24, 20); }
+            catch (JsonException) { refused = true; }
+            Check(refused, $"a settings.json of {notObject} (JSON, not an object) is never overwritten");
+        }
 
         const string root = @"Y:\Engine", folder = @"Y:\Data\learning";
         string Args(string script, params string[] args) => string.Join("|", LauncherLogic.BuildLearningCliStartInfo(@"Y:\py\python.exe", root, script, args).ArgumentList);
