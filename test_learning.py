@@ -119,7 +119,19 @@ def fake_files(gsm8k_train: list[dict] = GSM8K_TRAIN) -> dict:
                                                       for i in range(10)]}).encode()
             else:
                 files[url] = jsonl([mbpp_row(i) for i in MBPP_IDS])
+    files.update(mmlu_pages())
     return files
+
+
+def mmlu_pages(n: int = 150) -> dict:
+    """The datasets-server rows API's pages (100 rows each) for n MMLU-Pro questions with 4 to 10 options."""
+    rows = [{"row_idx": i, "truncated_cells": [],
+             "row": {"question_id": 70 + i, "question": f"Which is option {i % 4}?",
+                     "options": [f"choice {k}" for k in range(4 + i % 7)], "answer": "ABCD"[i % 4],
+                     "answer_index": i % 4, "category": ("law", "math")[i % 2], "src": "ori_mmlu"}} for i in range(n)]
+    return {learning.MMLU_PRO_ROWS.format(offset=o): json.dumps(
+        {"features": [], "rows": rows[o:o + 100], "num_rows_total": n, "num_rows_per_page": 100, "partial": False}).encode()
+        for o in range(0, n, 100)}
 
 
 class Importer(TempFolder):
@@ -177,7 +189,7 @@ class Importer(TempFolder):
         # Changed exam settings must not move the existing exam: its files are the truth once written.
         (self.folder / "settings.json").write_text(json.dumps({"exam_seed": 7, "exam_fraction": 0.5}), encoding="utf-8")
         result = self.run_import()
-        self.assertEqual({f: r["tasks"] for f, r in result.items()}, {"gsm8k": 0, "bbh": 0, "mbpp": 0})
+        self.assertEqual({f: result[f]["tasks"] for f in ("gsm8k", "bbh", "mbpp")}, {"gsm8k": 0, "bbh": 0, "mbpp": 0})
         self.assertEqual(self.exam_bytes(self.folder), before)
         self.assertEqual(len(self.ledger().all()), tasks_before)
 
@@ -199,13 +211,78 @@ class Importer(TempFolder):
         files = fake_files()
         self.run_import(files=files)
         manifest = json.loads((self.folder / "problem-sets" / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(manifest), set(files))
+        manifest.pop(learning.MMLU_PRO_ROWS)  # the general set: one entry for all its pages (its own test)
+        self.assertEqual(set(manifest), set(files) - set(mmlu_pages()))
         for url, entry in manifest.items():
             self.assertEqual(entry["sha256"], hashlib.sha256(files[url]).hexdigest())
             self.assertEqual(entry["fetched"], "2027-01-15")
             self.assertEqual((self.folder / "problem-sets" / entry["file"]).read_bytes(), files[url])
         licences = {e["family"]: e["licence"] for e in manifest.values()}
         self.assertEqual(licences, {"gsm8k": "MIT", "bbh": "MIT", "mbpp": "CC BY 4.0"})
+
+    def test_import_general_pages_and_writes_manifest(self):
+        import hashlib
+        pages, fetched = mmlu_pages(), []
+        sets = self.folder / "problem-sets"
+        sets.mkdir()
+        (sets / "manifest.json").write_text(json.dumps({"earlier": {"family": "gsm8k"}}), encoding="utf-8")
+        result = learning.import_general(self.folder, fetch=lambda url: fetched.append(url) or pages[url], now=self.NOW)
+        self.assertEqual(fetched, list(pages))  # both pages, each once, in order
+        path = self.folder / "general" / "mmlu_pro.jsonl"
+        rows = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((len(rows), result["rows"]), (150, 150))
+        self.assertEqual(rows[1], {"subject": "mmlu_pro/71", "category": "math", "check": {"type": "answer", "answer": "B"},
+                                   "text": "Which is option 1?\nOptions:\n(A) choice 0\n(B) choice 1\n(C) choice 2\n"
+                                           "(D) choice 3\n(E) choice 4"})
+        self.assertEqual(rows[-1]["subject"], "mmlu_pro/219")
+        manifest = json.loads((sets / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["earlier"], {"family": "gsm8k"})
+        entry = manifest[learning.MMLU_PRO_ROWS]
+        self.assertEqual((entry["family"], entry["licence"], entry["fetched"], entry["rows"]),
+                         ("general", "MIT", "2027-01-15", 150))
+        self.assertEqual(entry["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual((sets / entry["file"]).resolve(), path.resolve())
+
+    def test_import_general_is_idempotent(self):
+        pages = mmlu_pages()
+        learning.import_general(self.folder, fetch=pages.__getitem__, now=self.NOW)
+        path, manifest = self.folder / "general" / "mmlu_pro.jsonl", self.folder / "problem-sets" / "manifest.json"
+        before = path.read_bytes(), manifest.read_bytes()
+
+        def no_fetch(url):
+            raise AssertionError("fetched again")
+        result = learning.import_general(self.folder, fetch=no_fetch, now=self.NOW + 86400)
+        self.assertEqual((path.read_bytes(), manifest.read_bytes()), before)
+        self.assertEqual(result["rows"], 150)
+
+    def test_import_general_waits_out_rate_limit(self):
+        import urllib.error
+        pages, calls = mmlu_pages(), []
+
+        def fetch(url):
+            calls.append(url)
+            if len(calls) in (2, 3):  # the second page is refused twice
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+            return pages[url]
+        with unittest.mock.patch.object(learning.time, "sleep") as sleep:
+            self.assertEqual(learning.import_general(self.folder, fetch=fetch, now=self.NOW)["rows"], 150)
+        self.assertEqual(calls, [calls[0]] + [calls[1]] * 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list if c.args[0]], [10, 30])
+
+        def refused(url):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        with self.assertRaises(urllib.error.HTTPError):  # anything else is not retried
+            learning.import_general(self.folder / "other", fetch=refused, now=self.NOW)
+
+    def test_import_general_never_touches_ledger(self):
+        result = self.run_import()  # import_sets fetches the general set at the end
+        self.assertEqual(result["general"]["rows"], 150)
+        self.assertTrue((self.folder / "general" / "mmlu_pro.jsonl").exists())
+        tasks = self.ledger().all()
+        self.assertTrue(tasks)
+        self.assertFalse([t for t in tasks if t["family"] not in ("gsm8k", "bbh", "mbpp")
+                          or "mmlu" in t["subject"] or "Which is option" in t["payload"]["prompt"]])
+        self.assertFalse((self.folder / "exam" / "general").exists())
 
     def test_fingerprint_normalises_text(self):
         check = {"type": "answer", "answer": "7"}
@@ -325,6 +402,15 @@ class Graders(unittest.TestCase):
             self.assertEqual(learning.extract_answer(text), want, text)
         self.assertEqual(learning.normalise("(B)"), learning.normalise("b"))
         self.assertEqual(learning.normalise(" Apple  Banana."), "apple banana")
+
+    def test_mmlu_letter_extraction(self):
+        task = {"check": {"type": "answer", "answer": "C"}}  # MMLU-Pro stores the bare letter
+        for reply in ("The answer is (C)", "C", "**C**", "Answer: C.", "The answer is C.", " c\n",
+                      "The answer is **(C)**", "Options compared: (A) no, (B) no.\nAnswer: (C)", "Final answer: C"):
+            self.assertEqual(learning.extract_answer(reply), "(c)", reply)
+            self.assertEqual(learning.grade(task, reply, None, dict(learning.DEFAULTS))["verdict"], "pass", reply)
+        self.assertEqual(learning.grade(task, "The answer is (D)", None, dict(learning.DEFAULTS))["verdict"], "fail")
+        self.assertEqual(learning.extract_answer("Answer: 42 apples."), "42")
 
     def test_extract_code_last_block(self):
         reply = "First:\n```python\nx = 1\n```\nBetter:\n```\ndef f():\n    return 2\n```\nDone."

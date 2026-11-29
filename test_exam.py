@@ -87,6 +87,39 @@ class ExamSetTest(unittest.TestCase):
         self.assertEqual(len(sets["visible"]["bbh"]), 6)
         self.assertEqual(len(exam.exam_set(self.folder, settings(general_sample=4))["general"]), 4)
 
+    def write_mmlu(self, n: int = 400) -> None:
+        write_jsonl(self.folder / "general" / "mmlu_pro.jsonl",
+                    [{"subject": f"mmlu_pro/{i}", "text": f"Q{i}?\nOptions:\n(A) x\n(B) y", "category": "law",
+                      "check": {"type": "answer", "answer": "AB"[i % 2]}} for i in range(n)])
+
+    def test_general_set_uses_mmlu_when_present(self):
+        self.write_mmlu()
+        s = settings(general_sample=300)
+        sets = exam.exam_set(self.folder, s)
+        self.assertEqual(sets["general_source"], "mmlu_pro")
+        self.assertEqual(sets, exam.exam_set(self.folder, s))  # a fixed sample
+        general = sets["general"]
+        self.assertEqual(len({i["id"] for i in general}), 300)
+        self.assertTrue(all(i["id"].startswith("general/mmlu_pro/") and i["family"] == "general" for i in general))
+        item = next(i for i in general if i["subject"] == general[0]["subject"])
+        n = int(item["subject"].split("/")[1])
+        self.assertEqual(item["check"], {"type": "answer", "answer": "AB"[n % 2]})
+        self.assertEqual(item["prompt"], learning.student_prompt(f"Q{n}?\nOptions:\n(A) x\n(B) y", item["check"]))
+        other = exam.exam_set(self.folder, settings(general_sample=300, exam_seed=1))["general"]
+        self.assertNotEqual({i["id"] for i in other}, {i["id"] for i in general})
+        # the BBH general tasks are no longer held out of the bbh family exam
+        self.assertEqual((len(sets["hidden"]["bbh"]), len(sets["visible"]["bbh"])), (12, 7))
+
+    def test_general_set_falls_back_to_bbh(self):
+        for folder_has_mmlu, source in ((False, "mmlu_pro"), (True, "bbh")):
+            if folder_has_mmlu:
+                self.write_mmlu()
+            sets = exam.exam_set(self.folder, settings(general_sample=300, general_source=source))
+            self.assertEqual(sets["general_source"], "bbh-fallback")
+            self.assertEqual(len(sets["general"]), 9)
+            self.assertTrue(all(i["id"].startswith("bbh/") for i in sets["general"]))
+            self.assertEqual((len(sets["hidden"]["bbh"]), len(sets["visible"]["bbh"])), (10, 6))
+
 
 class GateTest(unittest.TestCase):
     # live: 50% everywhere, gap 0
