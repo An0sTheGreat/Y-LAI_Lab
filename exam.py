@@ -119,7 +119,12 @@ def sign_test_p(wins: int, losses: int) -> float:
 
 
 def gate(live: dict, cand: dict, settings: dict) -> dict:
-    """The spec's four rules plus the added sign test on the paired hidden answers (gate_p null turns it off)."""
+    """The spec's four rules plus the added sign test on the paired hidden answers (gate_p null turns it off). A question
+    that errored on either side (run_exam's "error") is left out of both builds' scores: it is no answer, so it can be
+    neither a win nor a loss; "dropped" counts them."""
+    errored = {half: {i for side in (live, cand) for i, r in side[half].items() if "error" in r} for half in live}
+    live, cand = ({half: {i: r for i, r in side[half].items() if i not in errored[half]} for half in side}
+                  for side in (live, cand))
     sl, sc = score(live), score(cand)
     families = sorted(set(sl["families"]) | set(sc["families"]))
     drops = {f: round(sl["families"].get(f, 0.0) - sc["families"].get(f, 0.0), 9) for f in families}
@@ -141,7 +146,8 @@ def gate(live: dict, cand: dict, settings: dict) -> dict:
         "sign_test": {"ok": gate_p is None or p < gate_p, "p": p, "wins": wins, "losses": losses, "threshold": gate_p,
                       "off": gate_p is None},
     }
-    return {"pass": all(r["ok"] for r in rules.values()), "rules": rules, "scores": {"live": sl, "cand": sc}}
+    return {"pass": all(r["ok"] for r in rules.values()), "rules": rules, "scores": {"live": sl, "cand": sc},
+            "dropped": sum(map(len, errored.values()))}
 
 
 def calibrate(first: dict, second: dict, settings: dict, power: float = 0.8) -> dict:
@@ -162,6 +168,10 @@ def calibrate(first: dict, second: dict, settings: dict, power: float = 0.8) -> 
     k = z.inv_cdf(1 - (settings.get("gate_p") or 0.05)) + z.inv_cdf(power)
     min_gain = settings["gate_min_gain"]
     detectable = k * 100 * math.sqrt(rate / n) if n else math.inf
-    return {"n": n, "disagree": disagree, "rate": rate, "noise_sd_points": 100 * math.sqrt(rate / n) if n else math.inf,
-            "min_detectable_points": detectable, "min_gain": min_gain, "resolvable": detectable <= min_gain,
-            "needed_n": math.ceil(rate * (k * 100 / min_gain) ** 2)}
+    result = {"n": n, "disagree": disagree, "rate": rate,
+              "noise_sd_points": 100 * math.sqrt(rate / n) if n else math.inf, "min_detectable_points": detectable,
+              "min_gain": min_gain}
+    if not min_gain:  # any gain passes the gain rule: there is no size to resolve
+        return {**result, "resolvable": True, "needed_n": None,
+                "note": "gate_min_gain is 0: the gain rule passes any gain, so no exam size is needed for it"}
+    return {**result, "resolvable": detectable <= min_gain, "needed_n": math.ceil(rate * (k * 100 / min_gain) ** 2)}

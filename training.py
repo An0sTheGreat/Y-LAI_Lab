@@ -60,7 +60,10 @@ def train(profile: dict, dataset: Path, out: Path, log: Path, settings: dict, si
             code = proc.wait(timeout=minutes * 60)
         except subprocess.TimeoutExpired:
             _kill_tree(proc)
-            return _result(t0, f"trainer timed out after {minutes} minutes and was stopped")
+            return _result(t0, f"trainer timed out after {minutes:g} minutes and was stopped")
+        except BaseException:  # Ctrl+C, the app closing: the trainer must not keep the GPU
+            _kill_tree(proc)
+            raise
     if code == GPU_BUSY_EXIT:
         return _result(t0, f"trainer refused, GPU busy: {_last_line(log)}")
     if code != 0:

@@ -1,9 +1,11 @@
 """Tests for training.py (self-learning phase 3, the trainer contract). Fake sidecar scripts run with this Python: no GPU."""
 import json
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import training
@@ -103,6 +105,20 @@ class TrainerContract(unittest.TestCase):
         time.sleep(4)
         self.assertFalse((self.root / "grandchild-survived").exists(), "the trainer's child process outlived the timeout")
         self.assertFalse(training.FakeTrainer(fail="timeout")(PROFILE, self.dataset, self.root / "f", self.log, self.settings)["ok"])
+
+    def test_interrupted_trainer_is_stopped(self):
+        """Anything raised while waiting (Ctrl+C here) stops the trainer before it propagates."""
+        procs, original = [], subprocess.Popen.wait
+
+        def wait(proc, timeout=None):
+            if timeout is not None and not procs:
+                procs.append(proc)
+                raise KeyboardInterrupt
+            return original(proc, timeout)
+        with unittest.mock.patch.object(subprocess.Popen, "wait", wait), self.assertRaises(KeyboardInterrupt):
+            self.run_script(SLEEPER)
+        self.addCleanup(lambda: procs[0].poll() is None and training._kill_tree(procs[0]))
+        self.assertIsNotNone(procs[0].poll(), "the trainer outlived the interrupt")
 
     def test_trainer_refused_on_busy_gpu_is_failed_night(self):
         result = self.run_script(BUSY)
