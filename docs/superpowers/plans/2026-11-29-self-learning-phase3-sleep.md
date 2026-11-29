@@ -386,3 +386,17 @@ could not be measured, because no build was promoted in the smoke run (below). I
 
 **Owed with the final end-to-end test:** the real three-night test (`--learn-test` with default sizes, after
 `--learn-calibrate`), including rollback of a promoted build and the live-versus-trained calibration pair.
+
+## Approval (2026-11-29)
+
+Phase 3 was approved as built. It was published as c01bef6, built from c2fc2e0.
+
+**Owed, not blocking:**
+- The real-size three-night run. Jordan plans a test of about 6 hours later.
+- A live rollback check.
+- The live-versus-trained calibration pair.
+
+**Test hermeticity:** the suite was run with a model loaded on port 8899, both normally and instrumented to log every
+localhost connection and every real call to the llama registry and stop helpers. 597 tests passed both ways, and no test
+reached the real server. The earlier failure and hang under load was not reproducible. The one real leak (the context
+tests' `/props` lookup) was fixed in 9e532e4.
