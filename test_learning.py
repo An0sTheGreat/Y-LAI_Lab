@@ -213,5 +213,129 @@ class Importer(TempFolder):
                             learning.fingerprint("gsm8k", "b", "tom has 3", check)[0])
 
 
+LONG = "please add the numbers in this list and report the total sum of all the values you find in it today now"
+
+
+class BacklogAndPicker(TempFolder):
+    def write_backlog(self, *lines: str) -> None:
+        with open(self.folder / "backlog.jsonl", "a", encoding="utf-8") as f:
+            f.write("".join(l + "\n" for l in lines))
+
+    def jsonl_rows(self, name: str) -> list[dict]:
+        return [json.loads(l) for l in (self.folder / name).read_text(encoding="utf-8").splitlines()]
+
+    def test_backlog_rejects_line_without_check(self):
+        ledger = self.ledger()
+        good = json.dumps({"id": 1, "kind": "arith", "prompt": "What is 2+2?", "check": {"type": "answer", "answer": 4}})
+        self.write_backlog(good, json.dumps({"id": 2, "kind": "arith", "prompt": "What is 3+3?"}), "{not json",
+                           json.dumps({"id": 3, "kind": "code", "prompt": "Write f.", "check": {"type": "tests"}}))
+        self.assertEqual(learning.intake_backlog(self.folder, ledger, dict(learning.DEFAULTS)), 1)
+        rejected = self.jsonl_rows("backlog-rejected.jsonl")
+        self.assertEqual(len(rejected), 3)
+        self.assertTrue(all(r["reason"] and r["line"] for r in rejected))
+        self.assertEqual((self.folder / "backlog-taken.jsonl").read_text(encoding="utf-8"), good + "\n")
+        self.assertEqual((self.folder / "backlog.jsonl").read_text(encoding="utf-8"), "")
+        (task,) = ledger.all()
+        self.assertEqual((task["kind"], task["family"], task["source"], task["subject"], task["check"]),
+                         ("backlog:arith", "backlog", "backlog", "1", {"type": "answer", "answer": "4"}))
+        self.assertTrue(task["payload"]["prompt"].startswith("What is 2+2?"))
+        self.assertEqual(learning.intake_backlog(self.folder, ledger, dict(learning.DEFAULTS)), 0)
+
+    def test_backlog_skips_reworded_copy(self):
+        ledger, settings = self.ledger(), dict(learning.DEFAULTS)
+        check = {"type": "answer", "answer": "10"}
+        line = lambda i, kind, prompt: json.dumps({"id": i, "kind": kind, "prompt": prompt, "check": check})
+        self.write_backlog(line(1, "sum", LONG))
+        self.assertEqual(learning.intake_backlog(self.folder, ledger, settings), 1)
+        reworded = LONG.replace("today now", "today right now")  # 19 of 20 distinct words shared: Jaccard 0.95
+        different = LONG.replace("report the total", "give one product")  # Jaccard 17/22
+        self.write_backlog(line(2, "sum", reworded), line(3, "other", reworded), line(4, "sum", different))
+        self.assertEqual(learning.intake_backlog(self.folder, ledger, settings), 2)
+        self.assertEqual(sorted(t["subject"] for t in ledger.all()), ["1", "3", "4"])
+        (rejected,) = self.jsonl_rows("backlog-rejected.jsonl")
+        self.assertIn("reworded copy", rejected["reason"])
+
+    def test_pick_prefers_due_repeat_then_backlog_then_rotates_families(self):
+        ledger, settings, t0 = self.ledger(), dict(learning.DEFAULTS), 1_000_000.0
+        for fp, family in (("g1", "gsm8k"), ("g2", "gsm8k"), ("b1", "bbh"), ("b2", "bbh"), ("m1", "mbpp")):
+            ledger.add(answer_task(fp, family, source=family))
+        for fp in ("r1", "r2", "k1"):
+            ledger.add(answer_task(fp, "backlog", source="backlog", kind="backlog:arith"))
+        ledger.record("r1", "pass", t0, settings)
+        ledger.record("r2", "pass", t0 - 100, settings)
+        now = t0 + 2 * DAY
+        order = []
+        while (task := learning.pick(ledger, now)) is not None:
+            order.append(task["fingerprint"])
+            ledger.record(task["fingerprint"], "pass", now, settings)
+        self.assertEqual(order, ["r2", "r1", "k1", "b1", "g1", "m1", "b2", "g2"])
+
+    def test_pick_returns_none_when_idle(self):
+        ledger, settings = self.ledger(), dict(learning.DEFAULTS)
+        self.assertIsNone(learning.pick(ledger, 0.0))
+        ledger.add(answer_task("a"))
+        ledger.record("a", "pass", 0.0, settings)
+        self.assertIsNone(learning.pick(ledger, DAY - 1))
+
+
+class Graders(unittest.TestCase):
+    def test_extract_answer_cases(self):
+        cases = {"The answer is 1,200.": "1200", "so $3.50 total. The answer is $3.50": "3.5", "The answer is -4": "-4",
+                 "12 apples, then 7. The answer is 7.": "7", "no number here": None,
+                 "She has 5, then 3 more, so 8 in all.": "8", "The answer is 40.00": "40",
+                 "(B)": "(b)", "The answer is False.": "false", "the answer is valid": "valid",
+                 "The answer is **7**.": "7", "The answer is (C) because it fits. ": "(c)", "The answer is B.": "(b)",
+                 "The answer is Yes, since 3 > 2.": "yes", "The answer is ] ) }": "] ) }",
+                 "The answer is 18 dollars.": "18", "Step (A) 3, step (B) 5, so pick (D)": "(d)"}
+        for text, want in cases.items():
+            self.assertEqual(learning.extract_answer(text), want, text)
+        self.assertEqual(learning.normalise("(B)"), learning.normalise("b"))
+        self.assertEqual(learning.normalise(" Apple  Banana."), "apple banana")
+
+    def test_extract_code_last_block(self):
+        reply = "First:\n```python\nx = 1\n```\nBetter:\n```\ndef f():\n    return 2\n```\nDone."
+        self.assertEqual(learning.extract_code(reply), "def f():\n    return 2\n")
+        self.assertIsNone(learning.extract_code("def f(): return 2"))
+        self.assertIsNone(learning.extract_code("```python\ndef f(): return 2"))  # cut off before the fence closed
+
+    def test_grade_known_answer_no_answer_is_fail(self):
+        task = answer_task("a")
+        result = learning.grade(task, "I am not sure.", None, dict(learning.DEFAULTS))
+        self.assertEqual((result["verdict"], result["grader"]), ("fail", {"rank": 3, "name": "known_answer"}))
+        self.assertIn("no answer", result["detail"])
+        self.assertEqual(learning.grade(task, "2+2 is 4. The answer is 4.", None, {})["verdict"], "pass")
+        self.assertEqual(learning.grade(task, "The answer is 5.", None, {})["verdict"], "fail")
+        option = dict(task, check={"type": "answer", "answer": "(A)"})
+        self.assertEqual(learning.grade(option, "The answer is A.", None, {})["verdict"], "pass")
+
+    def test_grade_tests_uses_runner_exit_code(self):
+        settings = dict(learning.DEFAULTS, output_tail_chars=5)
+        task = dict(answer_task("m"), check={"type": "tests", "code": "assert f() == 2", "setup": "import math"})
+        reply = "Here:\n```python\ndef f():\n    return 2\n```"
+        calls = []
+        for code, verdict in ((0, "pass"), (1, "fail"), (None, "fail")):
+            def runner(program, timeout, code=code):
+                calls.append((program, timeout))
+                return code, "...AssertionError"
+            result = learning.grade(task, reply, runner, settings)
+            self.assertEqual((result["verdict"], result["grader"]), (verdict, {"rank": 1, "name": "tests"}))
+            if code is None:
+                self.assertIn("timed out", result["detail"])
+            self.assertTrue(result["detail"].endswith("Error"))  # the output tail, cut to output_tail_chars
+            self.assertNotIn("...Assertion", result["detail"])
+        program, timeout = calls[0]
+        self.assertEqual(timeout, 10)
+        self.assertLess(program.index("import math"), program.index("def f():"))
+        self.assertLess(program.index("def f():"), program.index("assert f() == 2"))
+
+    def test_grade_tests_no_code_block_is_fail(self):
+        task = dict(answer_task("m"), check={"type": "tests", "code": "assert f() == 2", "setup": ""})
+        def runner(program, timeout):
+            raise AssertionError("runner must not be called without code")
+        result = learning.grade(task, "def f(): return 2", runner, dict(learning.DEFAULTS))
+        self.assertEqual((result["verdict"], result["grader"]), ("fail", {"rank": 1, "name": "tests"}))
+        self.assertIn("no code block", result["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

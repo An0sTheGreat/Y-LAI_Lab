@@ -32,6 +32,7 @@ DEFAULTS = {
     "student_profile": "profiles/student-gemma-4-e2b.json",
     "student_sampling": {"temperature": 0},
     "fetch_timeout_seconds": 120,
+    "output_tail_chars": 2000,
 }
 DAY_SECONDS = 86400.0
 
@@ -285,7 +286,7 @@ def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now
                 added += not known and ledger.add(
                     {"fingerprint": fp, "kind": family, "family": family, "subject": item["subject"],
                      "input_version": version, "source": family, "check": item["check"],
-                     "payload": {"prompt": student_prompt(item["text"], item["check"])}})
+                     "payload": {"prompt": student_prompt(item["text"], item["check"]), "text": item["text"]}})
             result[family] = {"tasks": added, "exam_visible": len(_read_jsonl(visible)),
                               "exam_hidden": len(_read_jsonl(hidden)), "duplicates": duplicates}
         sets.mkdir(parents=True, exist_ok=True)
@@ -293,3 +294,168 @@ def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now
     finally:
         ledger.close()
     return result
+
+
+# ---- the backlog and the picker
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def _jaccard(a: set, b: set) -> float:
+    return len(a & b) / len(a | b) if a | b else 1.0
+
+
+def _backlog_check(item) -> tuple[dict | None, str]:
+    """(normalised check, "") for a usable backlog item, else (None, reason)."""
+    if not isinstance(item, dict):
+        return None, "not a JSON object"
+    for key in ("id", "kind", "prompt"):
+        if item.get(key) in (None, ""):
+            return None, f"missing {key}"
+    if not isinstance(item["kind"], str) or not isinstance(item["prompt"], str) or not item["prompt"].strip():
+        return None, "kind and prompt must be text"
+    check = item.get("check")
+    if not isinstance(check, dict):
+        return None, "no check"
+    answer, code, setup = check.get("answer"), check.get("code"), check.get("setup") or ""
+    if check.get("type") == "answer" and isinstance(answer, (str, int, float)) and str(answer).strip():
+        return {"type": "answer", "answer": str(answer)}, ""
+    if check.get("type") == "tests" and isinstance(code, str) and code.strip() and isinstance(setup, str):
+        return {"type": "tests", "code": code, "setup": setup}, ""
+    return None, 'check must be {"type": "answer", "answer"} or {"type": "tests", "code"}'
+
+
+def _append_lines(path: Path, lines: list[str]) -> None:
+    if lines:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("".join(l + "\n" for l in lines))
+
+
+def intake_backlog(folder: Path, ledger: Ledger, settings: dict) -> int:
+    """Move backlog.jsonl lines into the ledger (source backlog). Lines that are malformed, lack a check, or reword a
+    task of the same kind (Jaccard >= meaning_threshold) go to backlog-rejected.jsonl with a reason; added lines go to
+    backlog-taken.jsonl. Lines appended to backlog.jsonl meanwhile stay there. Returns the number added."""
+    path = Path(folder) / "backlog.jsonl"
+    raw = path.read_bytes() if path.exists() else b""
+    if not raw.strip():
+        return 0
+    taken, rejected, added = [], [], 0
+
+    def reject(line: str, reason: str) -> None:
+        rejected.append(json.dumps({"time": time.time(), "reason": reason, "line": line}))
+
+    for line in raw.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            reject(line, "not JSON")
+            continue
+        check, reason = _backlog_check(item)
+        if check is None:
+            reject(line, reason)
+            continue
+        kind, text = f"backlog:{item['kind']}", item["prompt"]
+        fp, version = fingerprint(kind, str(item["id"]), text, check)
+        if ledger.get(fp) is None:  # else it was added before a crash: just finish moving the line
+            words = _words(text)
+            copy = next((t for t in ledger._select("kind = ?", (kind,))
+                         if _jaccard(words, _words(t["payload"].get("text", t["payload"]["prompt"])))
+                         >= settings["meaning_threshold"]), None)
+            if copy:
+                reject(line, f"reworded copy of {copy['fingerprint']} (subject {copy['subject']})")
+                continue
+            added += ledger.add({"fingerprint": fp, "kind": kind, "family": "backlog", "subject": str(item["id"]),
+                                 "input_version": version, "source": "backlog", "check": check,
+                                 "payload": {"prompt": student_prompt(text, check), "text": text}})
+        taken.append(line)
+    _append_lines(path.with_name("backlog-taken.jsonl"), taken)
+    _append_lines(path.with_name("backlog-rejected.jsonl"), rejected)
+    current = path.read_bytes()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(current[len(raw):] if current.startswith(raw) else current)
+    os.replace(tmp, path)
+    return added
+
+
+def pick(ledger: Ledger, now: float) -> dict | None:
+    """Due scheduled repeats (oldest due first), then queued backlog tasks, then queued problem-set tasks from the
+    least-worked family (ties by name), which rotates the families. None when idle."""
+    due = ledger.due(now)
+    if due:
+        return due[0]
+    found = ledger._select("state = 'queued' AND source = 'backlog' ORDER BY rowid LIMIT 1")
+    if found:
+        return found[0]
+    row = ledger.db.execute("""SELECT family FROM tasks WHERE source != 'backlog' GROUP BY family
+        HAVING SUM(state = 'queued') > 0 ORDER BY SUM(state != 'queued'), family LIMIT 1""").fetchone()
+    if row is None:
+        return None
+    return ledger._select("state = 'queued' AND source != 'backlog' AND family = ? ORDER BY rowid LIMIT 1", row)[0]
+
+
+# ---- graders
+
+NUMBER = r"-?\$?\d[\d,]*(?:\.\d+)?"
+OPTION = r"\([A-Za-z]\)"
+_END_PUNCT = " \t\r\n.,;:!?\"'`*_"
+
+
+def normalise(answer: str) -> str:
+    """Phase 0's number rules (commas, $, trailing zeros); an option letter becomes "(x)"; anything else is lowercased
+    with whitespace collapsed. Punctuation is stripped at the ends (brackets are kept: they are dyck answers)."""
+    s = answer.strip(_END_PUNCT)
+    if re.fullmatch(NUMBER, s):
+        n = s.replace(",", "").replace("$", "")
+        return n.rstrip("0").rstrip(".") if "." in n else n
+    if re.fullmatch(r"\(?[A-Za-z]\)?", s):
+        return f"({s.strip('()').lower()})"
+    return " ".join(s.split()).lower()
+
+
+def extract_answer(text: str) -> str | None:
+    """What follows the last "The answer is" (to the end of its clause; a leading number or option letter wins),
+    else the reply's last number or option letter."""
+    marked = re.findall(r"answer is\s*:?\s*([^\n]*)", text, re.I)
+    if marked:
+        said = re.split(r"[.,;]\s", marked[-1])[0].strip(_END_PUNCT)
+        lead = re.match(rf"({OPTION}|{NUMBER})(?!\w)", said)
+        answer = normalise(lead.group(1) if lead else said)
+        if answer:
+            return answer
+    found = re.findall(rf"{OPTION}|{NUMBER}", text)
+    return normalise(found[-1]) if found else None
+
+
+def extract_code(text: str) -> str | None:
+    """The last closed fenced code block (```python, ```py or plain ```)."""
+    blocks = re.findall(r"```[ \t]*(?:python3?|py)?[ \t]*\r?\n(.*?)```", text, re.S | re.I)
+    return blocks[-1] if blocks else None
+
+
+def grade(task: dict, reply: str, run_check: Callable[[str, float], tuple[int | None, str]], settings: dict) -> dict:
+    """Known answer (rank 3): the extracted answer equals the check's. Tests (rank 1): setup + the reply's code + the
+    asserts, run by run_check(program, timeout); exit 0 passes, None means it timed out."""
+    check = task["check"]
+    if check["type"] == "answer":
+        grader = {"rank": 3, "name": "known_answer"}
+        got, want = extract_answer(reply), normalise(check["answer"])
+        if got is None:
+            return {"verdict": "fail", "grader": grader, "detail": f"no answer found in the reply (expected {want!r})"}
+        return {"verdict": "pass" if got == want else "fail", "grader": grader,
+                "detail": f"expected {want!r}, got {got!r}"}
+    if check["type"] == "tests":
+        grader = {"rank": 1, "name": "tests"}
+        code = extract_code(reply)
+        if code is None:
+            return {"verdict": "fail", "grader": grader, "detail": "no code block in the reply"}
+        program = "\n\n".join(part for part in (check.get("setup", ""), code, check["code"]) if part)
+        timeout = settings["code_timeout_seconds"]
+        exit_code, output = run_check(program, timeout)
+        tail = output[-settings["output_tail_chars"]:]
+        if exit_code is None:
+            return {"verdict": "fail", "grader": grader, "detail": f"timed out after {timeout} s\n{tail}"}
+        return {"verdict": "pass" if exit_code == 0 else "fail", "grader": grader, "detail": f"exit {exit_code}\n{tail}"}
+    raise ValueError(f"unknown check type {check['type']!r}")
