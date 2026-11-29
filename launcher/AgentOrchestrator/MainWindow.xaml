@@ -1247,6 +1247,46 @@
                         <Grid x:Name="CallPanel" Height="0" Opacity="0" Visibility="Collapsed" ClipToBounds="False" RenderTransformOrigin="0.5,1">
                             <Grid.RenderTransform><ScaleTransform x:Name="CallPanelScale" ScaleX="0.85" ScaleY="0.85" /></Grid.RenderTransform>
                             <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,6">
+                                <!-- The step bubble (MainWindow.CallStep.cs): its tail 6 px above the orb, drawn over the list above (a zero-height
+                                     Canvas: no room taken, nothing clipped), never taking clicks. -->
+                                <Canvas x:Name="CallStepHost" Height="0" IsHitTestVisible="False">
+                                    <Grid Width="{Binding ActualWidth, ElementName=CallStepHost}" Canvas.Bottom="6">
+                                        <Grid x:Name="CallStepBubble" HorizontalAlignment="Center" MaxWidth="206" Visibility="Collapsed" Opacity="0" RenderTransformOrigin="0.5,1">
+                                            <Grid.RenderTransform><ScaleTransform x:Name="CallStepScale" ScaleX="0.6" ScaleY="0.6" /></Grid.RenderTransform>
+                                            <Grid.RowDefinitions><RowDefinition /><RowDefinition Height="7" /></Grid.RowDefinitions>
+                                            <Border CornerRadius="10" Background="{DynamicResource Card}" BorderBrush="{DynamicResource ControlBorder}" BorderThickness="1" Padding="10,8">
+                                                <StackPanel x:Name="CallStepContent">
+                                                    <DockPanel>
+                                                        <TextBlock x:Name="CallStepGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource Accent}"
+                                                                   VerticalAlignment="Center" Margin="0,0,9,0" />
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock x:Name="CallStepTitle" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock x:Name="CallStepDetail" FontSize="11" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                    <!-- While the step runs: a 35% accent segment slides along a faint track every 1.1 s (CallStepSlide). -->
+                                                    <Grid x:Name="CallStepTrack" Height="2" Margin="0,7,0,0">
+                                                        <Border CornerRadius="1" Background="{DynamicResource Hover}" />
+                                                        <Border CornerRadius="1" Background="{DynamicResource Accent}">
+                                                            <Border.OpacityMask>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                                    <LinearGradientBrush.RelativeTransform><TranslateTransform x:Name="CallStepSlide" X="-0.35" /></LinearGradientBrush.RelativeTransform>
+                                                                    <GradientStop Color="Transparent" Offset="0" /><GradientStop Color="Black" Offset="0" />
+                                                                    <GradientStop Color="Black" Offset="0.35" /><GradientStop Color="Transparent" Offset="0.35" />
+                                                                </LinearGradientBrush>
+                                                            </Border.OpacityMask>
+                                                        </Border>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                            <!-- The tail: a square turned 45 degrees, its lower two edges bordered, its upper half over the box's bottom edge. -->
+                                            <Border Grid.RowSpan="2" Width="10" Height="10" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,2"
+                                                    Background="{DynamicResource Card}" BorderBrush="{DynamicResource ControlBorder}" BorderThickness="0,0,1,1" RenderTransformOrigin="0.5,0.5">
+                                                <Border.RenderTransform><RotateTransform Angle="45" /></Border.RenderTransform>
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Canvas>
                                 <local:CallVisualizer x:Name="CallVisual" Width="185" Height="185" HorizontalAlignment="Center" Cursor="Hand"
                                                       MouseLeftButtonUp="CallVisual_MouseUp" ToolTip="Click to interrupt (Space)" AutomationProperties.Name="Call visualizer" />
                                 <TextBlock x:Name="CallStateText" HorizontalAlignment="Center" Margin="0,2,0,0" FontSize="11.5" Foreground="{DynamicResource Muted}" Text="Listening…" />
