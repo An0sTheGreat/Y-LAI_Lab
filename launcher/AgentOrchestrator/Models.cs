@@ -364,8 +364,12 @@ internal sealed class AppSettings
     public Dictionary<string, Dictionary<string, string>> ImageParts { get; set; } = []; // recipe id -> part flag (--llm, --lora-model-dir) -> the file picked for it (ImageGen.Paths' picks)
     public List<string> ImageLoraOff { get; set; } = []; // recipe ids whose Turbo LoRA switch is off (ImageRecipe.Turbo); on by default
     public Dictionary<string, double> ImageLoraStrength { get; set; } = []; // recipe id -> its turbo LoRA's strength on the Images page (ImageSettings.LoraStrength); absent = 1
-    public Dictionary<string, string> ImageExtraLora { get; set; } = []; // recipe id -> the Extra LoRA picked on the Images page (ImageSettings.ExtraLora); absent = none
-    public Dictionary<string, double> ImageExtraLoraStrength { get; set; } = []; // recipe id -> its strength (ImageSettings.ExtraLoraStrength); absent = 0.8
+    public Dictionary<string, List<LoraPick>> ImageLoras { get; set; } = []; // recipe id -> the LoRA slots picked on the Images page, in order (ImageSettings.Loras); absent = none
+    // Settings files from 1e7a979: one Extra LoRA (and its strength) per recipe. Read once by Parse into ImageLoras' slot 1, never written.
+    [JsonPropertyName("ImageExtraLora"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? OldExtraLora { get; set; }
+    [JsonPropertyName("ImageExtraLoraStrength"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, double>? OldExtraLoraStrength { get; set; }
     public bool ImageHideMissing { get; set; } // the chat's Image Gen chip: models not downloaded are left out (the current pick stays); the Images page always leaves them out
     public string ImageModelsFolder { get; set; } = ""; // the Images page's folder of image models already on this PC; "" = the Hugging Face cache
     // Settings > Connections > Share models (MainWindow.Share.cs, ModelShare.cs). ShareModels: this PC serves its models on its
@@ -404,6 +408,10 @@ internal sealed class AppSettings
         var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new();
         if (settings.OldAddedRoles is { } old)
             (settings.WorkflowMode, settings.OldAddedRoles) = (old.Contains("implementer") ? "tri" : "dual", null);
+        foreach (var (id, file) in settings.OldExtraLora ?? [])
+            if (file.Length > 0)
+                settings.ImageLoras.TryAdd(id, [new(file, settings.OldExtraLoraStrength?.GetValueOrDefault(id, 0.8) ?? 0.8)]);
+        (settings.OldExtraLora, settings.OldExtraLoraStrength) = (null, null);
         // the removed COMPACTOR worker (compaction runs on the chat's own model): its keyed settings go (its card is never loaded)
         settings.ActiveModelPresets.Remove("compactor");
         settings.LoadSeconds.Remove("compactor");

@@ -133,7 +133,7 @@ public partial class MainWindow
         run.Seed = Number("seed") is >= 0 and var seed ? (long)seed : -1;
         run.LowVram = Flag("lowVram") ?? page.LowVram;
         run.LoraStrength = LoraStrengthOf(run.RecipeId); // the Images page's slider for that recipe, not the last picture's
-        (run.ExtraLora, run.ExtraLoraStrength) = (model.Source == "local" ? ExtraLoraOf(run.RecipeId) : "", ExtraLoraStrengthOf(run.RecipeId)); // and its Extra LoRA (this PC's only)
+        run.Loras = model.Source == "local" ? LorasOf(run.RecipeId) : []; // and its LoRA slots (this PC's only)
 
         if (ImagesView.Children.Count == 0)
             BuildImagesPage(); // the job paints through the page's status and Low VRAM controls
