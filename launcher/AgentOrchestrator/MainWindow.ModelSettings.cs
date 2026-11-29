@@ -2116,7 +2116,7 @@ public partial class MainWindow
             if (CodeBusyText.Parent != top || CodeBusyText.Visibility != Visibility.Visible || !CodeBusyText.Text.StartsWith("Replying…") || CodeStop.Visibility != Visibility.Visible ||
                 Grid.GetColumn(CodeBusyText) != Grid.GetColumn(CodeMic) - 1 || Grid.GetColumn(CodeMic) != Grid.GetColumn(CodeStop) - 1 || // the busy text, the mic, then Stop Grid.GetRow(CodeBusyText) != 0 ||
                 CodeBusyText.TranslatePoint(new Point(CodeBusyText.ActualWidth, 0), top).X > CodeStop.TranslatePoint(new Point(0, 0), top).X ||
-                (CodeInput.Text.Length == 0) != (CodeHint.Visibility == Visibility.Visible) || !CodeHint.Text.StartsWith("Enter to queue") ||
+                (CodeInput.Text.Length == 0) != (CodeHint.Visibility == Visibility.Visible) || !CodeHint.Text.StartsWith("Enter interrupts") ||
                 ChatBusyText.Text.Contains("Replying")) // the other conversation is only locked
                 return false;
             snap("36-ui-tweaks", null);
