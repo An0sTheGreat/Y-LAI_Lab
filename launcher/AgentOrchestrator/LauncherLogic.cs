@@ -359,10 +359,12 @@ internal static class LauncherLogic
     // permissions, fullAccess, superAccess: Settings > System > Command sandbox (superAccess follows Full access), as in Code; on, the chat model reaches the PC
     // (orchestrator.chat_pc_access: Full access runs commands as the user, either one opens the file tools on every drive).
     public static string BuildChatRequest(string worker, IEnumerable<ChatMessage> messages, Extras? extras = null, bool title = false,
-        string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false) =>
+        string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false,
+        bool memoryUsed = false) =>
         JsonSerializer.Serialize(new
         {
             worker,
+            memory_used = memoryUsed, // memory touched the conversation: the engine refuses a hosted model for it
             voice, // a spoken call: plain spoken sentences, no search, tools, skills or delegation
             messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content }),
             search = extras?.Search ?? false,
@@ -2392,6 +2394,8 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("The conversation summary failed.");
         if ((string)single["summary"]! != "" || (int)single["summary_covers"]! != 0 || (string)code["summary"]! != "" || (int)code["summary_covers"]! != 0)
             throw new InvalidOperationException("A request without a summary carried one.");
+        if ((bool?)single["memory_used"] != false || (bool?)JsonNode.Parse(BuildChatRequest("implementer", chat, memoryUsed: true))!["memory_used"] != true)
+            throw new InvalidOperationException("The memory_used flag failed."); // a memory-touched chat: the engine refuses hosted models
         foreach (var (name, budget, thinks) in new (string, int?, bool)[]
         {
             ("unsloth/Qwen3.5-4B-GGUF", null, true), ("Qwen3-8B", null, true), ("QwQ-32B", null, true), ("deepseek-ai/DeepSeek-R1-0528", null, true),

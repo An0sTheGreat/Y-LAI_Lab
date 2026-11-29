@@ -41,6 +41,7 @@ public partial class MainWindow
         public long Tokens; // all turns of this conversation (saved with it)
         public string? Summary; // the engine's summary of History[..SummaryCovers] (history_compacted; saved with it)
         public int SummaryCovers;
+        public bool MemoryUsed; // memory touched a turn (memory_used; saved with it): the engine refuses hosted models
         public string? Scratch; // the temp folder a chat without a project works in: kept across its turns, so its files stay
         public (string File, string Line)? LastPicture; // the chat's last generated picture, for the model with the next message only
         public bool Owns(object o) => o == Input || o == Send || o == Scroll || o == Jump || o == Plus || o == Chip;
@@ -740,6 +741,7 @@ public partial class MainWindow
             c.Context = parked ? _parkedContext : _chatContext;
             c.Tokens = ui.Tokens;
             (c.Summary, c.SummaryCovers) = (ui.Summary, ui.SummaryCovers);
+            c.MemoryUsed |= ui.MemoryUsed; // never unmarked
             c.Title ??= TakeTurnTitle();
             StoreDo(() => _store.Save(c));
         }
@@ -780,6 +782,7 @@ public partial class MainWindow
             ShowContext(false, saved.Context);
             _chat.Tokens = saved.Tokens ?? 0;
             (_chat.Summary, _chat.SummaryCovers) = (saved.Summary, saved.SummaryCovers);
+            _chat.MemoryUsed = saved.MemoryUsed;
         }
         ShowView(chat: true);
     }
@@ -823,6 +826,7 @@ public partial class MainWindow
         c.History.Clear();
         c.Tokens = 0;
         (c.Summary, c.SummaryCovers) = (null, 0);
+        c.MemoryUsed = false;
         c.Scratch = null;
         c.LastPicture = null;
         if (c == _turn) // a running turn elsewhere keeps its reply
@@ -849,7 +853,7 @@ public partial class MainWindow
         var (said, images) = ForModel(_chat, text);
         return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
-            effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers,
+            effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed,
             permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess);
     }
 
@@ -1348,6 +1352,7 @@ public partial class MainWindow
             if (_codeConv is { } code)
             {
                 (code.Messages, code.Summary, code.SummaryCovers) = (pending, c.Summary, c.SummaryCovers);
+                code.MemoryUsed |= c.MemoryUsed;
                 StoreDo(() => _store.Save(code));
             }
         }
@@ -1358,6 +1363,7 @@ public partial class MainWindow
             if (_chatConv is { } chat)
             {
                 (chat.Worker, chat.Messages, chat.Summary, chat.SummaryCovers) = (_settings.ChatWorker, pending, c.Summary, c.SummaryCovers);
+                chat.MemoryUsed |= c.MemoryUsed;
                 StoreDo(() => _store.Save(chat));
             }
         }
@@ -1464,6 +1470,9 @@ public partial class MainWindow
                 break;
             case "chat_title":
                 _turnTitle = Str(ev, "text");
+                break;
+            case "memory_used": // the turn's conversation (saved at the turn's end, as its summary): hosted models can't continue it
+                _turn.MemoryUsed = true;
                 break;
             case "suggesting": // the reply is complete: RunTurn ends the turn, the suggestion arrives on its own (SuggestionLine)
                 _suggestWebId = RunningId; // the phone's stream it goes to, whatever the desktop shows by then

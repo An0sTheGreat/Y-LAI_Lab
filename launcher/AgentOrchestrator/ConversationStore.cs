@@ -27,6 +27,7 @@ internal sealed class ConversationStore
         public Dictionary<string, ContextSnapshot>? Contexts { get; set; } // Code: each worker's (by role, the lead's too); absent in older files
         public string? Summary { get; set; } // the engine's summary of Messages[..SummaryCovers] (history_compacted); null: none yet
         public int SummaryCovers { get; set; }
+        public bool MemoryUsed { get; set; } // memory touched a turn (the engine's memory_used): hosted models can't continue it; absent in older files
     }
 
     private sealed class Group
@@ -525,15 +526,17 @@ internal sealed class ConversationStore
                 """);
             File.WriteAllText(Path.Combine(conversations, c.Id + ".json"), """{"messages":null,"folders":null,"summary":"S","summaryCovers":1}""");
             s = Reload();
-            Check(s.Get(edited) is { Folder: "", Worker: "implementer", Summary: "S", SummaryCovers: 1 } e && e.Messages.SequenceEqual([new LauncherLogic.ChatMessage("user", "ok"), new LauncherLogic.ChatMessage("assistant", "a", Stats: "30 tok/s")]) &&
+            Check(s.Get(edited) is { Folder: "", Worker: "implementer", Summary: "S", SummaryCovers: 1, MemoryUsed: false } e &&e.Messages.SequenceEqual([new LauncherLogic.ChatMessage("user", "ok"), new LauncherLogic.ChatMessage("assistant", "a", Stats: "30 tok/s")]) &&
                   e.Folders.SequenceEqual([new LauncherLogic.CodeFolder(@"Y:\lib", "read"), new LauncherLogic.CodeFolder(@"Y:\w", "write")]) &&
                   s.Get(c.Id) is { Messages.Count: 0, Folders.Count: 0, Summary: null, SummaryCovers: 0 }, "hand-edited conversation cleaned");
             // a reply's tool calls, changed files and their folders come back after a restart (its file chips)
             var chips = s.Create("", "chat")!;
             chips.Messages = [new("user", "u"), new("assistant", "a", Changes: new(3, [new("a.py", 2, 1, [new("x", "y\nz")])], [@"C:\p"]))];
+            chips.MemoryUsed = true;
             s.Save(chips);
             s = Reload();
             Check(s.Get(chips.Id)?.Messages[1].Changes is { ToolCalls: 3, Files: [{ Path: "a.py", Added: 2, Removed: 1, Edits: [{ Old: "x", New: "y\nz" }] }], Folders: [@"C:\p"] }, "a reply's file chips saved");
+            Check(s.Get(chips.Id) is { MemoryUsed: true }, "a memory-touched chat stays marked after a restart");
             s.Delete(chips.Id);
             s.Delete(edited);
             s.Delete(c.Id);
