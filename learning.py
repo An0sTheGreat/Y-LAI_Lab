@@ -48,6 +48,8 @@ DEFAULTS = {
     "knowledge_lookup": 5,
     "knowledge_block_chars": 2000,
     "claims_page": 50,
+    "starter_feeds": ["https://feeds.bbci.co.uk/news/world/rss.xml", "https://news.ycombinator.com/rss"],
+    "page_max_chars": 4000,
 }
 DAY_SECONDS = 86400.0
 

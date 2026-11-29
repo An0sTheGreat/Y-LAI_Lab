@@ -53,8 +53,13 @@ def fetcher(pages: dict):
         page = pages[url]
         if isinstance(page, Exception):
             raise page
-        return page
+        return page if isinstance(page, tuple) else (page, "application/rss+xml")
     return fetch
+
+
+PAGE = ("<html><head><title>Release  notes</title><style>p{color:red}</style><script>var x = '<b>no</b>';</script></head>"
+        "<body><noscript>enable js</noscript><h1>Version&nbsp;7</h1><p>Fast &amp; small.</p></body></html>", "text/html")
+PAGE_TEXT = "Release notes Version 7 Fast & small."
 
 
 class ParseTests(unittest.TestCase):
@@ -166,6 +171,70 @@ class DigestTests(TempFolder):
         self.assertEqual(kb.search("NOT", 5), [])  # an operator word is just a word, which matches nothing here
         for empty in ("", "  ", "***", '""'):
             self.assertEqual(kb.search(empty, 5), [])
+
+
+class AnyUrlTests(TempFolder):
+    URL = "https://news.example/release"
+
+    def test_starter_feeds_written_once_and_removal_sticks(self):
+        starters = learning.DEFAULTS["starter_feeds"]
+        self.assertEqual(len(starters), 2)
+        pages = {u: RSS for u in starters}
+        knowledge.digest(self.folder, fetcher(pages), NOW)
+        self.assertEqual(knowledge.feeds(self.folder)[0]["url"], starters[0])
+        self.assertEqual([f["url"] for f in knowledge.feeds(self.folder)], starters)
+        knowledge.remove_feed(self.folder, starters[0])
+        result = knowledge.digest(self.folder, fetcher(pages), NOW + 1)
+        self.assertEqual((result["feeds"], [f["url"] for f in knowledge.feeds(self.folder)]), (1, starters[1:]))
+        self.follow()  # an empty list stays empty
+        self.assertEqual(knowledge.digest(self.folder, fetcher(pages), NOW + 2)["feeds"], 0)
+        self.assertEqual(knowledge.feeds(self.folder), [])
+        other = self.folder / "custom"  # starters come from settings
+        other.mkdir()
+        (other / "settings.json").write_text(json.dumps({"starter_feeds": ["https://x.example/rss"]}), encoding="utf-8")
+        knowledge.digest(other, fetcher({"https://x.example/rss": RSS}), NOW)
+        self.assertEqual(knowledge.feeds(other)[0]["url"], "https://x.example/rss")
+        self.assertEqual(len(knowledge.feeds(other)), 1)
+
+    def test_page_url_becomes_dated_claim(self):
+        knowledge.add_feed(self.folder, self.URL)
+        knowledge.add_feed(self.folder, "http://plain.example/notes.txt")
+        result = knowledge.digest(self.folder, fetcher({self.URL: PAGE, "http://plain.example/notes.txt": ("a  b\nc", "text/plain")}), NOW)
+        self.assertEqual((result["new"], result["errors"]), (2, []))
+        claims = {c["link"]: c for c in self.kb().claims(10, 0)}
+        page = claims[self.URL]
+        self.assertEqual((page["source"], page["title"], page["text"], page["published"], page["date_source"]),
+                         ("news.example", "Release notes", PAGE_TEXT, "2026-11-29T12:00:00+00:00", "fetched"))
+        plain = claims["http://plain.example/notes.txt"]
+        self.assertEqual((plain["title"], plain["text"]), ("http://plain.example/notes.txt", "a b c"))
+        other = self.folder / "capped"
+        other.mkdir()
+        (other / "settings.json").write_text(json.dumps({"page_max_chars": 7}), encoding="utf-8")
+        self.follow(self.URL, folder=other)
+        knowledge.digest(other, fetcher({self.URL: PAGE}), NOW)
+        self.assertEqual(self.kb(other).claims(10, 0)[0]["text"], "Release")
+
+    def test_unchanged_page_adds_nothing_changed_page_adds_one(self):
+        knowledge.add_feed(self.folder, self.URL)
+        self.assertEqual(knowledge.digest(self.folder, fetcher({self.URL: PAGE}), NOW)["new"], 1)
+        again = knowledge.digest(self.folder, fetcher({self.URL: PAGE}), NOW + 3600)
+        self.assertEqual((again["new"], again["skipped"]), (0, 1))
+        changed = (PAGE[0].replace("small", "tiny"), "text/html")
+        later = knowledge.digest(self.folder, fetcher({self.URL: changed}), NOW + 7200)
+        self.assertEqual((later["new"], later["skipped"]), (1, 0))
+        claims = self.kb().claims(10, 0)
+        self.assertEqual([c["text"].endswith(t) for c, t in zip(claims, ("tiny.", "small."))], [True, True])
+        self.assertEqual(knowledge.digest(self.folder, fetcher({self.URL: changed}), NOW + 9000)["new"], 0)
+
+    def test_non_text_url_is_an_error_and_others_continue(self):
+        pages = {"https://a.example/pic.png": ("PNG data", "image/png"), "https://b.example/page": PAGE,
+                 "https://c.example/gone": OSError("HTTP Error 500"), "https://rust.example/rss": RSS}
+        self.follow(*pages)
+        result = knowledge.digest(self.folder, fetcher(pages), NOW)
+        self.assertEqual((result["feeds"], result["new"]), (4, 4))
+        self.assertEqual([e["url"] for e in result["errors"]], ["https://a.example/pic.png", "https://c.example/gone"])
+        self.assertIn("not a feed or text page (image/png)", result["errors"][0]["error"])
+        self.assertIn("500", result["errors"][1]["error"])
 
 
 class CliTests(TempFolder):
