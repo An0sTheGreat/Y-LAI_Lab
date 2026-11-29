@@ -80,6 +80,13 @@ the student GGUF is Phase 0's `W:\.llm_models\spike-phase0\gguf\base-Q8_0.gguf`,
    accepts a repeat only if the ledger scheduled it and it ran at or after its due time. **This needs your ruling:** the
    spec says a mastered task is rechecked (mastery is phase 5's frontier rule), and its retry rule repeats a fingerprint
    that the "Done when" otherwise forbids. Phase 1 as written treats both as scheduled repeats.
+   **Ruling (2026-11-29): approved as a provisional rule — provisional until Phase 5.** Two problems stay open for Phase 5:
+   (a) how many rechecks to run (rechecking every passed task at 1, 7 and 30 days is broader than the spec's "a mastered
+   task" and at scale would turn most work into rechecks); (b) skipping a repeat when the student build and the prompt
+   are unchanged since the last attempt (at temperature 0 it gives the same reply, which is busywork, an anti-goal).
+   Neither bites inside the 24-hour run (nothing falls due). To give Phase 5 the data, every work-log row records the
+   student build id: `{"gguf": <file name>, "gguf_sha256_head": <SHA-256 of the file's first 16 MB>, "adapter": <file
+   name or null>}`.
 6. **Student turn:** one completion per task, thinking off, temperature 0 (`student_sampling` setting), no tools. Known-answer
    prompts end "Finish with: The answer is <answer>."; MBPP prompts give the description and its three test asserts (the
    standard MBPP prompt) and ask for one Python code block. The loop grades the reply; the student never runs anything.
@@ -205,8 +212,8 @@ the student GGUF is Phase 0's `W:\.llm_models\spike-phase0\gguf\base-Q8_0.gguf`,
   - `run_day(folder: Path, ask: Callable[[dict], str], run_check, settings: dict, clock=time.time,
     should_stop: Callable[[], bool] = ...) -> dict` — loop: stop checks (STOP file, `hours`, `should_stop`); `intake_backlog`;
     `pick`; when idle, sleep `idle_poll_seconds` (60, a setting) and continue; else `ask(task)` → `grade` → `WorkLog.append(
-    {"time", "fingerprint", "family", "kind", "attempt", "scheduled": due_reason | None, "goal": prompt, "reply", "verdict",
-    "grader", "detail", "seconds"})` → `Ledger.record`. An exception from `ask` (model unloaded, server died) is logged to
+    {"time", "fingerprint", "family", "kind", "attempt", "scheduled": due_reason | None, "build": <student build id,
+    Decision 5>, "goal": prompt, "reply", "verdict", "grader", "detail", "seconds"})` (`run_day` takes `build: dict`) → `Ledger.record`. An exception from `ask` (model unloaded, server died) is logged to
     `incidents.jsonl` and the task is left unrecorded so it is picked again. Emits `learn_task` events. Returns counts.
   - Student profile JSON: `{"name": "Gemma 4 E2B", "weights_id": "unsloth/gemma-4-E2B-it", "gguf":
     "W:\\.llm_models\\gemma-4-E2B-it-Q8_0.gguf", "adapter": null, "chat_template": "gemma-4", "context": 8192,
