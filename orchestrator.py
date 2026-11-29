@@ -6553,6 +6553,9 @@ def run_learn(config: dict[str, Any], folder: Path, import_first: bool) -> int:
     """--learn: learning.run_day with the student served like any local role and tests checks run in the command sandbox
     (no network, no folder but the check's own, nobody asked)."""
     import learning  # here, so every other run works without learning.py
+    global EVENTS
+    EVENTS = False  # the student sees the bare task: no prompts to a user, no Ponytail block in its prompt
+    os.environ.pop("AGENT_ORCHESTRATOR_PONYTAIL", None)
     folder = folder.resolve()
     settings = learning.load_settings(folder)
     if import_first:
@@ -6574,7 +6577,8 @@ def run_learn(config: dict[str, Any], folder: Path, import_first: bool) -> int:
                              {"session": "learn", "permissions": "safe", "sandbox": {"network": False, "home": str(home)}})
         return learning.parse_run_result(run("python task.py", timeout_seconds=timeout))
 
-    print(json.dumps(learning.run_day(folder, ask, run_check, settings, build=learning.build_id(profile), emit=emit)), flush=True)
+    print(json.dumps(learning.run_day(folder, ask, run_check, settings, build=learning.build_id(profile),
+                                   emit=lambda event, **data: print(json.dumps({"event": event, **data}), flush=True))), flush=True)
     return 0
 
 

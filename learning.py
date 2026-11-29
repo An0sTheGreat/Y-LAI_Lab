@@ -13,6 +13,7 @@ import json
 import os
 import random
 import re
+import secrets
 import sqlite3
 import time
 import urllib.request
@@ -35,6 +36,7 @@ DEFAULTS = {
     "output_tail_chars": 2000,
     "idle_poll_seconds": 60,
     "incident_pause_seconds": 60,
+    "incident_cap": 3,
     "student_timeout_seconds": 600,
 }
 DAY_SECONDS = 86400.0
@@ -364,6 +366,8 @@ def intake_backlog(folder: Path, ledger: Ledger, settings: dict) -> int:
     if not raw.strip():
         return 0
     taken, rejected, added = [], [], 0
+    exam = {_norm_text(r["text"]) for name in ("visible", "hidden")
+            for p in (Path(folder) / "exam").glob(f"*/{name}.jsonl") for r in _read_jsonl(p) if "text" in r}
 
     def reject(line: str, reason: str) -> None:
         rejected.append(json.dumps({"time": time.time(), "reason": reason, "line": line}))
@@ -383,6 +387,9 @@ def intake_backlog(folder: Path, ledger: Ledger, settings: dict) -> int:
         kind, text = f"backlog:{item['kind']}", item["prompt"]
         fp, version = fingerprint(kind, str(item["id"]), text, check)
         if ledger.get(fp) is None:  # else it was added before a crash: just finish moving the line
+            if _norm_text(text) in exam:
+                reject(line, "matches an exam question")
+                continue
             words = _words(text)
             copy = next((t for t in ledger._select("kind = ?", (kind,))
                          if _jaccard(words, _words(t["payload"].get("text", t["payload"]["prompt"])))
@@ -403,20 +410,24 @@ def intake_backlog(folder: Path, ledger: Ledger, settings: dict) -> int:
     return added
 
 
-def pick(ledger: Ledger, now: float) -> dict | None:
+def pick(ledger: Ledger, now: float, skip: set[str] = frozenset()) -> dict | None:
     """Due scheduled repeats (oldest due first), then queued backlog tasks, then queued problem-set tasks from the
-    least-worked family (ties by name), which rotates the families. None when idle."""
-    due = ledger.due(now)
+    least-worked family (ties by name), which rotates the families. Fingerprints in `skip` are passed over. None when
+    idle."""
+    due = [t for t in ledger.due(now) if t["fingerprint"] not in skip]
     if due:
         return due[0]
-    found = ledger._select("state = 'queued' AND source = 'backlog' ORDER BY rowid LIMIT 1")
+    ok = f" AND fingerprint NOT IN ({','.join('?' * len(skip))})" if skip else ""
+    found = ledger._select(f"state = 'queued' AND source = 'backlog'{ok} ORDER BY rowid LIMIT 1", tuple(skip))
     if found:
         return found[0]
-    row = ledger.db.execute("""SELECT family FROM tasks WHERE source != 'backlog' GROUP BY family
-        HAVING SUM(state = 'queued') > 0 ORDER BY SUM(state != 'queued'), family LIMIT 1""").fetchone()
-    if row is None:
-        return None
-    return ledger._select("state = 'queued' AND source != 'backlog' AND family = ? ORDER BY rowid LIMIT 1", row)[0]
+    for (family,) in ledger.db.execute("""SELECT family FROM tasks WHERE source != 'backlog' GROUP BY family
+            HAVING SUM(state = 'queued') > 0 ORDER BY SUM(state != 'queued'), family""").fetchall():
+        found = ledger._select(f"state = 'queued' AND source != 'backlog' AND family = ?{ok} ORDER BY rowid LIMIT 1",
+                               (family, *skip))
+        if found:
+            return found[0]
+    return None
 
 
 # ---- graders
@@ -441,11 +452,13 @@ def normalise(answer: str) -> str:
 def extract_answer(text: str) -> str | None:
     """What follows the last "The answer is" (to the end of its clause; a leading number or option letter wins),
     else the reply's last number or option letter."""
+    text = re.sub(r"\$?\\boxed\{([^{}]*)\}\$?", r"\1", text)
     marked = re.findall(r"answer is\s*:?\s*([^\n]*)", text, re.I)
     if marked:
         said = re.split(r"[.,;]\s", marked[-1])[0].strip(_END_PUNCT)
-        lead = re.match(rf"({OPTION}|{NUMBER})(?!\w)", said)
-        answer = normalise(lead.group(1) if lead else said)
+        lead = re.match(rf"({OPTION})(?!\w)", said)
+        numbers = re.findall(NUMBER, said)
+        answer = normalise(lead.group(1) if lead else numbers[-1] if numbers else said)
         if answer:
             return answer
     found = re.findall(rf"{OPTION}|{NUMBER}", text)
@@ -460,7 +473,7 @@ def extract_code(text: str) -> str | None:
 
 def grade(task: dict, reply: str, run_check: Callable[[str, float], tuple[int | None, str]], settings: dict) -> dict:
     """Known answer (rank 3): the extracted answer equals the check's. Tests (rank 1): setup + the reply's code + the
-    asserts, run by run_check(program, timeout); exit 0 passes, None means it timed out."""
+    asserts, run by run_check(program, timeout); exit 0 with the closing marker in the output passes, None means it timed out."""
     check = task["check"]
     if check["type"] == "answer":
         grader = {"rank": 3, "name": "known_answer"}
@@ -474,13 +487,17 @@ def grade(task: dict, reply: str, run_check: Callable[[str, float], tuple[int | 
         code = extract_code(reply)
         if code is None:
             return {"verdict": "fail", "grader": grader, "detail": "no code block in the reply"}
-        program = "\n\n".join(part for part in (check.get("setup", ""), code, check["code"]) if part)
+        marker = secrets.token_hex(8)  # printed after the asserts: exit 0 alone could be the student's own sys.exit(0)
+        program = "\n\n".join(part for part in (check.get("setup", ""), code, check["code"], f'print("{marker}")') if part)
         timeout = settings["code_timeout_seconds"]
         exit_code, output = run_check(program, timeout)
-        tail = output[-settings["output_tail_chars"]:]
+        finished = marker in output
+        tail = output.replace(marker + "\n", "").replace(marker, "")[-settings["output_tail_chars"]:]
         if exit_code is None:
             return {"verdict": "fail", "grader": grader, "detail": f"timed out after {timeout} s\n{tail}"}
-        return {"verdict": "pass" if exit_code == 0 else "fail", "grader": grader, "detail": f"exit {exit_code}\n{tail}"}
+        note = " but the asserts never finished (the code exited early)" if exit_code == 0 and not finished else ""
+        return {"verdict": "pass" if exit_code == 0 and finished else "fail", "grader": grader,
+                "detail": f"exit {exit_code}{note}\n{tail}"}
     raise ValueError(f"unknown check type {check['type']!r}")
 
 
@@ -543,11 +560,14 @@ def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, 
     """Work tasks until <folder>/STOP exists, `hours` have passed or should_stop(). Each task: ask the student, grade
     the reply (run_check(program, timeout, fingerprint) runs a tests check), append the work-log row, then record the
     verdict in the ledger, so a kill between the two re-runs the task once with the same attempt number. An exception
-    while asking or checking is written to incidents.jsonl and the task stays unrecorded, so it is picked again."""
+    while asking or checking (or in intake, picking or recording) is written to incidents.jsonl and the task stays
+    unrecorded, so it is picked again, up to `incident_cap` incidents per task; then it is set aside for this run."""
     folder = Path(folder)
     start, log = clock(), WorkLog(folder)
     counts = {"logged": 0, "passed": 0, "failed": 0, "incidents": 0, "idle": 0, "stopped": None}
     ledger = Ledger(folder / "ledger.db")
+    strikes: dict[str, int] = {}
+    skip: set[str] = set()
     try:
         while True:
             if (folder / "STOP").exists():
@@ -558,27 +578,34 @@ def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, 
                 counts["stopped"] = "stopped"
             if counts["stopped"]:
                 return counts
-            intake_backlog(folder, ledger, settings)
-            task = pick(ledger, clock())
-            if task is None:
-                counts["idle"] += 1
-                sleep(settings["idle_poll_seconds"])
-                continue
-            fp, began = task["fingerprint"], clock()
+            fp = None
             try:
+                intake_backlog(folder, ledger, settings)
+                task = pick(ledger, clock(), skip)
+                if task is None:
+                    counts["idle"] += 1
+                    sleep(settings["idle_poll_seconds"])
+                    continue
+                fp, began = task["fingerprint"], clock()
                 reply = ask(task)
                 result = grade(task, reply, lambda program, timeout: run_check(program, timeout, fp), settings)
+                row = {"time": clock(), "fingerprint": fp, "family": task["family"], "kind": task["kind"],
+                       "attempt": task["attempts"] + 1, "scheduled": task["due_reason"], "build": build,
+                       "goal": task["payload"]["prompt"], "reply": reply, **result,
+                       "seconds": round(clock() - began, 3)}
+                log.append(row)
+                ledger.record(fp, result["verdict"], row["time"], settings)
             except Exception as exc:
                 counts["incidents"] += 1
-                _append_lines(folder / "incidents.jsonl",
-                              [json.dumps({"time": clock(), "fingerprint": fp, "error": f"{type(exc).__name__}: {exc}"})])
+                error = f"{type(exc).__name__}: {exc}"
+                if fp:
+                    strikes[fp] = strikes.get(fp, 0) + 1
+                    if strikes[fp] >= settings["incident_cap"]:
+                        skip.add(fp)
+                        error += f" (set aside for the rest of this run after {strikes[fp]} incidents)"
+                _append_lines(folder / "incidents.jsonl", [json.dumps({"time": clock(), "fingerprint": fp, "error": error})])
                 sleep(settings["incident_pause_seconds"])
                 continue
-            row = {"time": clock(), "fingerprint": fp, "family": task["family"], "kind": task["kind"],
-                   "attempt": task["attempts"] + 1, "scheduled": task["due_reason"], "build": build,
-                   "goal": task["payload"]["prompt"], "reply": reply, **result, "seconds": round(clock() - began, 3)}
-            log.append(row)
-            ledger.record(fp, result["verdict"], row["time"], settings)
             counts["logged"] += 1
             counts["passed" if result["verdict"] == "pass" else "failed"] += 1
             emit("learn_task", fingerprint=fp, family=task["family"], attempt=row["attempt"], verdict=result["verdict"],
