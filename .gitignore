@@ -12,3 +12,4 @@ dist/api_key.txt
 # self-learning spikes (throwaway)
 spikes/**/.venv/
 spikes/**/out/
+spikes/**/unsloth_compiled_cache/
