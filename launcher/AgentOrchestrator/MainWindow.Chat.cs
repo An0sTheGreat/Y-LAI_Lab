@@ -913,6 +913,7 @@ public partial class MainWindow
                 foreach (var reason in tempSkipped)
                     Log($"Not written to config.json, so it will not take part: {reason}");
             }
+            Directory.CreateDirectory(LauncherLogic.LearningFolder); // memory and knowledge work from the first chat, not only once a page was opened
             File.WriteAllText(requestFile, buildRequest(role));
             var startInfo = buildStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, requestFile);
             FreeGpuForChat();
