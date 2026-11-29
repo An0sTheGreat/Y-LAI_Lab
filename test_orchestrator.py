@@ -2604,10 +2604,12 @@ class CustomWorkerTests(unittest.TestCase):
 class ChatTests(unittest.TestCase):
     """--chat: single worker or Planner -> Implementer -> Reviewer, in a folder holding only config.json."""
 
-    def chat(self, request, replies=None, workers=None, role_prompts=None, voice=None):
+    def chat(self, request, replies=None, workers=None, role_prompts=None, voice=None, role_extra=None):
         replies = {k: list(v) for k, v in (replies or {}).items()}
         roles = {r: {"base_url": "http://x", "expected_model_contains": f"{r}-model", "sampling": {"temperature": i}}
                  for i, r in enumerate(("planner", "implementer", "reviewer"))}
+        for r, extra in (role_extra or {}).items():
+            roles[r].update(extra)
         if voice:
             roles["voice"] = voice
         for r, text in (role_prompts or {}).items():
@@ -7304,6 +7306,120 @@ const msgs = [
         self.assertLess(got["call"], 400)  # and so is the rejected call's own copy of the file
         self.assertEqual(got["good"], "ok")  # a call that ran is untouched
         self.assertTrue(got["clean"])  # nothing rejected: the request is left alone
+
+
+class ChatLearningTests(unittest.TestCase):
+    """--chat with a "learning" folder: knowledge for every role, memory only for a role served by this PC's llama-server."""
+
+    LOCAL = {"planner": {"auto_load": True}}  # served by our own llama-server (llama_port > 0)
+
+    def setUp(self):
+        import memory
+        self.memory = memory
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def add(self, kind, text):
+        mem = self.memory.Memory(Path(self.folder))
+        try:
+            return mem.add(kind, text)
+        finally:
+            mem.close()
+
+    def chat(self, content="what database should the cache use", replies=None, local=True, **extra):
+        request = {"worker": "planner", "messages": [{"role": "user", "content": content}], "learning": self.folder, **extra}
+        return ChatTests().chat(request, {"planner": replies or ["the answer"]}, role_extra=self.LOCAL if local else None)
+
+    @staticmethod
+    def names(entry):
+        return [t["function"]["name"] for t in entry["tools"] or []]
+
+    def test_remote_chat_gets_no_memory(self):
+        self.add("preference", "I prefer zebra-striped dashboards")
+        self.add("decision", "Use SQLite as the database")
+        code, log, events, *_ = self.chat(local=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(log), 1)  # the answer only: no extraction call
+        for entry in log:
+            sent = json.dumps(entry)
+            self.assertNotIn("zebra", sent)
+            self.assertNotIn("SQLite", sent)
+            self.assertNotIn("memory", self.names(entry))
+        self.assertIn("knowledge", self.names(log[0]))  # knowledge is not personal: every role gets it
+        self.assertNotIn("memory_saved", [e for e, _ in events])
+
+    def test_local_chat_has_about_and_relevant_blocks(self):
+        self.add("preference", "I prefer Python for scripts")
+        self.add("decision", "Use SQLite as the database")
+        code, log, events, *_ = self.chat()
+        self.assertEqual(code, 0)
+        self.assertIn("ABOUT THE USER\n- I prefer Python for scripts", log[0]["system"])
+        self.assertIn("RELEVANT MEMORY\n- (decision) Use SQLite as the database", log[0]["system"])
+        self.assertTrue({"memory", "knowledge"} <= set(self.names(log[0])))
+
+    def test_deleted_memory_absent_from_next_prompt(self):
+        item = self.add("fact", "I work at Fernhill Labs")
+        _, log, *_ = self.chat()
+        self.assertIn("Fernhill", log[0]["system"])
+        run = subprocess.run([sys.executable, "memory.py", self.folder, "delete", str(item)], capture_output=True, text=True,
+                             cwd=Path(orchestrator.__file__).parent)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        _, log, *_ = self.chat()
+        self.assertNotIn("Fernhill", json.dumps(log))
+
+    def test_knowledge_block_cites_source_and_date(self):
+        import knowledge
+        kb = knowledge.Knowledge(Path(self.folder))
+        try:
+            kb.add("Garden Weekly", "https://garden.example/peonies", "Peonies", "Peonies bloom in early June",
+                   "2026-05-01T10:00:00+00:00", "feed", time.time())
+        finally:
+            kb.close()
+        _, log, *_ = self.chat("when do peonies bloom", local=False)
+        self.assertIn("Garden Weekly, 2026-05-01: Peonies bloom in early June (https://garden.example/peonies)", log[0]["system"])
+
+    def test_no_learning_key_is_unchanged(self):
+        missing = str(Path(self.folder) / "missing")
+        msgs = [{"role": "user", "content": "what database should the cache use"}]
+        runs = [ChatTests().chat({"worker": "planner", "messages": msgs, **key}, role_extra=self.LOCAL)
+                for key in ({}, {"learning": missing}, {"learning": ""})]
+        (_, base, *_), *others = runs
+        for _, log, *_ in others:
+            self.assertEqual([(e["system"], e["tools"]) for e in log], [(e["system"], e["tools"]) for e in base])
+        self.assertFalse(Path(missing).exists())
+
+    def test_extraction_failure_does_not_fail_turn(self):
+        class Out(io.StringIO):
+            def reconfigure(self, **_):  # main() sets utf-8 on stdout
+                pass
+        out = Out()
+        with contextlib.redirect_stdout(out):
+            code, log, events, *_ = self.chat(replies=["the answer", RuntimeError("model fell over")])
+        self.assertEqual(code, 0)
+        self.assertIn(("chat_reply", {"role": "planner", "text": "the answer"}), events)
+        self.assertIn("[memory] extraction failed: model fell over", out.getvalue())
+        self.assertEqual(log[1]["system"], self.memory.EXTRACT_PROMPT)  # the extraction call was made
+        self.assertEqual(log[1]["input"], "USER:\nwhat database should the cache use\n\nASSISTANT:\nthe answer")
+
+    def test_extraction_runs_before_suggesting(self):
+        saved = '[{"kind": "fact", "text": "I run a small bakery", "reason": ""}]'
+        code, log, events, *_ = self.chat(replies=["the answer", saved, "Next step"], suggest=True, title=False)
+        self.assertEqual(code, 0)
+        order = [e for e, _ in events if e in ("chat_reply", "memory_saved", "suggesting")]
+        self.assertEqual(order, ["chat_reply", "memory_saved", "suggesting"])
+        self.assertIn(("memory_saved", {"count": 1}), events)
+        mem = self.memory.Memory(Path(self.folder))
+        try:
+            self.assertEqual([i["text"] for i in mem.items()], ["I run a small bakery"])
+        finally:
+            mem.close()
+
+    def test_local_only_switch(self):
+        self.add("preference", "I prefer zebra-striped dashboards")
+        with patch.object(orchestrator, "MEMORY_LOCAL_ONLY", False):
+            _, log, *_ = self.chat(local=False)
+        self.assertIn("zebra-striped", log[0]["system"])
+        self.assertIn("memory", self.names(log[0]))
 
 
 if __name__ == "__main__":
