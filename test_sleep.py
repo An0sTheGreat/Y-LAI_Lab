@@ -69,7 +69,8 @@ class Sorter(TempFolder):
                  log_row("b", "fail", T + 3, reply="The answer is 5."),
                  log_row("j", "pass", T + 4, grader={"rank": 2, "name": "judge"}))
         piles = sleep.sort_log(self.folder, T, 1)
-        self.assertEqual(piles, {"verified": 2, "examples_added": 2, "skill_notes": 0, "parked": 1, "left_in_log": 2})
+        self.assertEqual(piles, {"verified": 2, "examples_added": 2, "skill_notes": 0, "parked": 1, "left_in_log": 2,
+                                 "exam_skipped": 0})
         examples = self.examples()
         self.assertEqual(sorted(e["fingerprint"] for e in examples.new_since(1)), ["a", "m"])
         self.assertEqual([r["fingerprint"] for r in read_jsonl(self.folder / "parked.jsonl")], ["parked"])
@@ -226,6 +227,216 @@ class Dataset(TempFolder):
         written = {r["fingerprint"] for r in train + heldout}
         self.assertEqual(written, {"ok", "g"})
         self.assertEqual(stats["excluded_general"], 3)
+
+
+import training  # noqa: E402
+
+FAMS = ("gsm8k", "bbh", "mbpp")
+
+
+class Night(TempFolder):
+    """run_night and three_night_test with fakes: FakeTrainer, a fake ask_for, a fake clock."""
+
+    def setUp(self):
+        super().setUp()
+        (self.folder / "base.gguf").write_bytes(b"GGUF base")
+        profile = {**learning.STUDENT_PROFILE, "gguf": str(self.folder / "base.gguf")}
+        path = self.folder / self.settings["student_profile"]
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        self.settings.update(train_min_examples=5, exam_hidden_sample=20, exam_visible_sample=8, general_sample=0,
+                             heldout_fraction=0)
+        for fam in FAMS:
+            for half, n in (("hidden", 20), ("visible", 10)):
+                learning._write_jsonl(self.folder / "exam" / fam / f"{half}.jsonl",
+                                      [{"subject": f"{half}{i}", "text": f"Exam {fam} {half} {i}",
+                                        "check": {"type": "answer", "answer": "4"},
+                                        "prompt": f"Exam {fam} {half} {i}"} for i in range(n)])
+        self.now = T
+        self.asked = {}
+        self.policy = lambda adapter, fam, i: i < 10 if adapter is None else True  # base: half right; builds: all
+
+    def clock(self):
+        self.now += 1
+        return self.now
+
+    def ask_for(self, adapter):
+        def ask(prompt):
+            self.asked[adapter] = self.asked.get(adapter, 0) + 1
+            _, fam, _, i = prompt.split()
+            return "The answer is 4." if self.policy(adapter, fam, int(i)) else "The answer is 5."
+        return ask
+
+    def deps(self, trainer=None):
+        return {"unload": lambda: None, "ask_for": self.ask_for, "run_check": None,
+                "trainer": trainer or training.FakeTrainer(), "emit": None}
+
+    def work(self, family="gsm8k", n=6):
+        self.log(*(log_row(f"{family}-{self.now}-{i}", "pass", self.clock(), family=family) for i in range(n)))
+
+    def store(self):
+        return sleep.builds.Builds(self.folder, learning.load_profile(self.folder, self.settings))
+
+    def night(self, trainer=None, deadline=None):
+        return sleep.run_night(self.folder, self.deps(trainer), self.settings, self.clock, deadline)
+
+    def test_night_promotes_good_build_and_reports(self):
+        self.work()
+        report = self.night()
+        self.assertEqual(report["outcome"], "promoted", report["reason"])
+        store = self.store()
+        live = store.live()
+        self.assertEqual(live["build_id"], report["build"])
+        self.assertEqual(sorted(p.name for p in Path(live["path"]).iterdir()),
+                         ["READY", "adapter.gguf", "manifest.json", "train.json"])
+        for key in ("base_gguf", "base_sha256_head", "example_set_version", "recipe", "night", "train"):
+            self.assertIn(key, live)
+        self.assertEqual(live["gate"]["verdict"], "passed")
+        self.assertEqual(report["exam"]["live"]["families"]["gsm8k"], 50.0)
+        self.assertEqual(report["exam"]["cand"]["families"]["gsm8k"], 100.0)
+        self.assertLess(report["gate"]["rules"]["sign_test"]["p"], 0.05)
+        md = list((self.folder / "reports").glob("night-*-1.md"))
+        self.assertEqual(len(md), 1)
+        self.assertTrue(md[0].with_suffix(".json").exists())
+        self.assertIn("promoted", md[0].read_text(encoding="utf-8"))
+
+    def test_night_discards_failing_build(self):
+        self.policy = lambda adapter, fam, i: i < 10
+        self.work()
+        report = self.night()
+        self.assertEqual(report["outcome"], "discarded")
+        store = self.store()
+        self.assertIsNone(store.live())
+        self.assertTrue(store.is_ready(report["build"]))
+        self.assertEqual(store.list()[0]["gate"]["verdict"], "rejected")
+
+    def test_trainer_crash_keeps_live_build(self):
+        self.work()
+        good = self.night()["build"]
+        self.work()
+        report = self.night(trainer=training.FakeTrainer("crash"))
+        self.assertEqual(report["outcome"], "failed")
+        self.assertIn("fake crash", report["reason"])
+        self.assertIn("fake crash", report["errors"][0])
+        store = self.store()
+        self.assertEqual(store.live()["build_id"], good)
+        self.assertFalse(store.is_ready(report["build"]))
+
+    def test_night_out_of_time_keeps_live(self):
+        self.work()
+        report = self.night(deadline=self.now + 3)  # passes mid-night
+        self.assertEqual(report["outcome"], "out of time")
+        self.assertIn("out of time", report["reason"])
+        self.assertIsNone(self.store().live())
+
+    def test_too_few_examples_skips_training(self):
+        self.work(n=2)
+        called = []
+        report = self.night(trainer=lambda *a: called.append(a))
+        self.assertEqual(report["outcome"], "skipped")
+        self.assertIn("not enough examples", report["reason"])
+        self.assertEqual(called, [])
+
+    def test_exam_leak_is_failed_night_not_crash(self):
+        self.work()
+        examples = self.examples()
+        examples.add("leak", "gsm8k", "Exam gsm8k hidden 3", "The answer is 4.", "known_answer", "student", 1)
+        report = self.night()
+        self.assertEqual(report["outcome"], "failed")
+        self.assertIn("exam item", report["reason"])
+
+    def test_sort_skips_exam_items(self):
+        self.log(log_row("x", "pass", T + 1, goal="  exam GSM8K hidden 3 "), log_row("ok", "pass", T + 2))
+        piles = sleep.sort_log(self.folder, 0, 1, self.settings)
+        self.assertEqual((piles["exam_skipped"], piles["examples_added"]), (1, 1))
+        self.assertEqual([e["fingerprint"] for e in self.examples().new_since(1)], ["ok"])
+
+    def test_live_exam_is_cached(self):
+        self.policy = lambda adapter, fam, i: i < 10
+        for _ in range(2):
+            self.work()
+            self.assertEqual(self.night()["outcome"], "discarded")
+        self.assertEqual(self.asked[None], 3 * 28)  # the base sat the exam once over two nights
+
+    def three(self, trainer):
+        self.settings.update(max_hours=24, work_hours=20)
+        deps = {**self.deps(trainer), "work": lambda fam: self.work(fam)}
+        return sleep.three_night_test(self.folder, deps, self.settings, list(FAMS), self.clock)
+
+    def test_three_night_test_verdicts(self):
+        def trainer(profile, dataset, out, log, settings):
+            result = training.FakeTrainer()(profile, dataset, out, log, settings)
+            answers = [r["messages"][1]["content"] for r in read_jsonl(Path(dataset))]
+            (Path(out) / "adapter.gguf").write_bytes(b"bad" if "The answer is 4." not in answers else b"ok")
+            return result
+
+        def night_of(adapter):  # the build folder's night: builds of night k know the first k families
+            return int(Path(adapter).parent.name.rsplit("-n", 1)[1])
+
+        served = {}
+
+        def policy(adapter, fam, i, forget=False, drift=False):
+            if adapter is None:
+                return i < 10
+            if Path(adapter).read_bytes() in (b"bad", b"perfect"):
+                return Path(adapter).read_bytes() == b"perfect"
+            k = night_of(adapter)
+            if forget and k == 3 and fam == "gsm8k":
+                return i < 12
+            return FAMS.index(fam) < k and i < 18 or i < 10  # never perfect: a perfect build could still gain
+
+        cases = {"pass": ({}, {}, True), "forget": ({"forget": True}, {"gate_family_drop": 100, "gate_p": None}, False),
+                 "bad_build": ({}, {}, False), "rollback": ({"drift": True}, {}, False)}
+        for case, (flags, over, all_pass) in cases.items():
+            with self.subTest(case):
+                self.setUp()
+                self.settings.update(over)
+                served.clear()
+
+                def counted(adapter, fam, i, flags=flags):
+                    if flags.get("drift") and adapter and night_of(adapter) == 2 and served.get("rescore"):
+                        return False
+                    return policy(adapter, fam, i, **flags)
+                self.policy = counted
+                use = trainer
+                if case == "bad_build":
+                    def use(profile, dataset, out, log, settings):
+                        result = trainer(profile, dataset, out, log, settings)
+                        if (Path(out) / "adapter.gguf").read_bytes() == b"bad":
+                            (Path(out) / "adapter.gguf").write_bytes(b"perfect")  # the bad data trains a build the gate passes
+                        return result
+                original = sleep.exam.run_exam
+
+                def run_exam(ask, items, run_check, settings):
+                    served["rescore"] = served.get("rescore") or len(items) == 30
+                    return original(ask, items, run_check, settings)
+                sleep.exam.run_exam = run_exam
+                try:
+                    verdict = self.three(use)
+                finally:
+                    sleep.exam.run_exam = original
+                self.assertEqual([n["outcome"] for n in verdict["nights"]], ["promoted"] * 3, verdict["nights"])
+                failing = {name for name, c in verdict["conditions"].items() if not c["pass"]}
+                self.assertEqual(failing, set() if all_pass else {case}, verdict["conditions"])
+                self.assertEqual(verdict["pass"], all_pass)
+                self.assertTrue((self.folder / "three-night-test.json").exists())
+
+    def test_kb_tidy_expires_old_claims(self):
+        import knowledge
+        kb = knowledge.Knowledge(self.folder)
+        self.addCleanup(kb.close)
+        kb.add("bbc", "u/old", "t", "old", "2000-01-01T00:00:00+00:00", "feed", 1.0)
+        kb.add("bbc", "u/new", "t", "new", "2999-01-01T00:00:00+00:00", "feed", 1.0)
+        kb.add("site", "u/page", "t", "v1", "2000-01-01T00:00:00+00:00", "fetched", 1.0, "h1")
+        kb.add("site", "u/page", "t", "v2", "2000-01-02T00:00:00+00:00", "fetched", 2.0, "h2")
+        self.assertEqual(sleep._tidy(self.folder, self.settings, 2e9), 2)
+        self.assertEqual(sorted(c["text"] for c in kb.claims(10, 0)), ["new", "v2"])
+
+    def test_corrupt_answers(self):
+        self.assertEqual(sleep.corrupt("The answer is 41."), "The answer is 42.")
+        self.assertEqual(sleep.corrupt("The answer is (B)."), "The answer is (c).")
+        self.assertEqual(sleep.corrupt("```python\ndef f(x):\n    return x\n```"), "```python\ndef f(x):\n    pass\n```")
+        self.assertEqual(sleep.corrupt("The answer is True."), "The answer is none.")
 
 
 if __name__ == "__main__":
