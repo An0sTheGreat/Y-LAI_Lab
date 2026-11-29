@@ -389,6 +389,47 @@ internal static class ImageGen
         return ([.. models.Where(m => !Recipes.Any(r => string.Equals(m.Path, LocalPath(modelsRoot, r.Files[0]), StringComparison.OrdinalIgnoreCase)))], files);
     }
 
+    // The Images page's model rows from the scanned files: Recipe set (Own) holds the files that are that recipe's own model in
+    // another quant or format (its quant list's extra entries); every other model is one row by its name (quant stripped), its
+    // files its quants. A file's model: its name less the quant or precision and what follows, separators ignored.
+    internal sealed record LocalGroup(string Name, ImageRecipe Recipe, bool Own, List<LocalModel> Files);
+    private static readonly Regex QuantToken = new(@"(?i)(?:^|[-_.\s])(u?d?-?i?q\d(?:_[a-z0-9]+)*|bf16|fp?16|fp?32|fp8(?:[-_]e[45]m[23](?:fn)?)?)(?=$|[-_.\s])");
+
+    public static string ModelStem(string path)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(path);
+        var m = QuantToken.Match(name);
+        return (m.Success && m.Index > 0 ? name[..m.Index] : name).TrimEnd('-', '_', '.', ' ');
+    }
+
+    // A local file's quant entry label: QuantName's, else the precision anywhere in the name, else the file name.
+    public static string QuantLabel(string path) =>
+        QuantName(path) is var q && q != System.IO.Path.GetFileNameWithoutExtension(path) ? q
+            : QuantToken.Match(System.IO.Path.GetFileNameWithoutExtension(path)) is { Success: true } m ? m.Groups[1].Value.ToUpperInvariant() : System.IO.Path.GetFileName(path);
+
+    public static List<LocalGroup> GroupLocal(IReadOnlyList<ImageRecipe> recipes, IEnumerable<LocalModel> locals)
+    {
+        static string Key(string s) => Regex.Replace(s, @"[-_.\s]", "").ToLowerInvariant();
+        var groups = new List<LocalGroup>();
+        foreach (var m in locals)
+        {
+            var stem = ModelStem(m.Path);
+            var known = recipes.Contains(m.Recipe);
+            var own = known && Key(stem) == Key(ModelStem((Defaults.FirstOrDefault(d => d.Id == m.Recipe.Id) ?? m.Recipe).Files[0].Path));
+            var name = own ? m.Recipe.Name : stem;
+            if (known && !own && Regex.Match(m.Recipe.Name, m.Recipe.Family, RegexOptions.IgnoreCase) is { Success: true } brand &&
+                Regex.Match(stem, m.Recipe.Family, RegexOptions.IgnoreCase) is { Success: true, Index: 0 } at)
+                name = (brand.Value + " " + Regex.Replace(stem[at.Length..], @"[-_\s]+", " ").Trim()).Trim();
+            if (!own && recipes.Any(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)))
+                name = stem; // never a second row named as a recipe
+            var group = groups.FirstOrDefault(g => g.Own == own && g.Recipe == m.Recipe && string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (group is null)
+                groups.Add(group = new(name, m.Recipe, own, []));
+            group.Files.Add(m);
+        }
+        return groups;
+    }
+
     // An image model's download into its own folder, root\<model repo name>\ (ModelFolderPath): the model, the chosen text
     // encoder, the LoRA if any and the recipe's other parts (VAE, preview, MOSS's tokenizer), less those this PC has. A part is
     // here when that folder has it, the scanned files hold one of its name that Paths would use (Choices), or the Images page
@@ -896,6 +937,15 @@ internal static class ImageGen
             string Target(ImageFile f) => ModelFolderPath(save, omni.Files[0].Repo, f);
             Check(Plan(HubPlan(omni, omni.Files[0], q4, omni.Files[3], save, [], imgRoot)) == "chatrlabs-omni-turbo-8step-fp32.safetensors" &&
                 Plan(HubPlan(omni, omni.Files[0], q8, null, save, [], imgRoot)) == "Qwen3VL-8B-Instruct-Q8_0.gguf", "an installed Omni plans only the LoRA or the other encoder");
+            // the model list's rows: MOSS-Image-SFT in any quant or format is the recipe's (its quant list), Base its own row; a family
+            // without its recipe in the list is a row named by the file, quant stripped
+            var zFile = new LocalModel(Recipe("z-image-turbo"), @"C:\m\Z-Image-Turbo-FP8.safetensors");
+            var grouped = GroupLocal([mossRecipe], new[] { @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q4_K.gguf", @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q8_0.gguf",
+                @"D:\m\moss_image_sft_bf16.safetensors", @"D:\m\MOSS-Image-Base-BF16.gguf" }.Select(p => new LocalModel(mossRecipe, p)).Append(zFile));
+            Check(grouped is [{ Own: true, Name: "MOSS-Image SFT", Files.Count: 3 } sft, { Own: false, Name: "MOSS-Image Base", Files: [var mossBase] }, { Own: false, Name: "Z-Image-Turbo", Files: [var zRow] }] &&
+                sft.Recipe == mossRecipe && mossBase.Path.EndsWith("Base-BF16.gguf") && zRow == zFile &&
+                sft.Files.Select(f => QuantLabel(f.Path)).SequenceEqual(["Q4_K", "Q8_0", "BF16"]) && QuantLabel("model-fp8.scaled.safetensors") == "FP8",
+                $"GroupLocal: the model rows and their quants ({string.Join("; ", grouped.Select(g => $"{g.Name} {g.Own} {g.Files.Count}"))})");
             // the Images page's scan: the image models folder's recipe download is the recipe, another quant there a model
             Directory.CreateDirectory(Path.GetDirectoryName(LocalPath(imgRoot, Recipes[0].Files[0]))!);
             File.WriteAllBytes(LocalPath(imgRoot, Recipes[0].Files[0]), [1]);
