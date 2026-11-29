@@ -7180,7 +7180,14 @@ class ContextTests(unittest.TestCase):
         argv = ["o", "--project", str(self.base), flag, str(req), "--events"]
         out = io.StringIO()
         out.reconfigure = lambda **kw: None
-        with patch.object(orchestrator.ApiClient, "_stream_chat", stream), \
+        real_request_at = orchestrator.ApiClient._request_at
+
+        def request_at(client, base_url, method, route, body=None):  # hermetic: no real llama-server answers /props
+            if route == "/props":
+                raise OSError("no llama-server in tests")
+            return real_request_at(client, base_url, method, route, body)
+        with patch.object(orchestrator.ApiClient, "_request_at", request_at), \
+                patch.object(orchestrator.ApiClient, "_stream_chat", stream), \
                 patch.object(orchestrator.ApiClient, "_request", lambda client, method, route, body=None: title), \
                 patch.object(orchestrator.ApiClient, "ensure_model", lambda client, role, interactive: "m"), \
                 patch.object(orchestrator, "emit", lambda e, **d: events.append((e, d))), \
