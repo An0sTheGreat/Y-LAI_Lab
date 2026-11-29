@@ -4054,7 +4054,7 @@ public partial class MainWindow : Window
                 // The tabs' order, and the phone app, the sandbox and the model runtime on their own tabs (Connections, System).
                 var tabOrder = string.Join(",", SettingsTabs.Children.OfType<RadioButton>().Select(t => t.Tag));
                 string? PageOf(Visual control) => SettingsPages.Children.OfType<FrameworkElement>().FirstOrDefault(p => control.IsDescendantOf(p))?.Tag as string;
-                if (tabOrder != "General,System,Appearance,Models,Connections,Voice,Plugins"
+                if (tabOrder != "General,System,Appearance,Models,Connections,Voice,Controls,Plugins"
                     || PageOf(WebAppToggle) != "Connections" || PageOf(FullAccessToggle) != "System" || PageOf(LlamaDownloadButton) != "System")
                 {
                     Console.Error.WriteLine($"ui-smoke: settings tabs {tabOrder}; phone app on {PageOf(WebAppToggle)}, Full access on {PageOf(FullAccessToggle)}, llama-server on {PageOf(LlamaDownloadButton)}");

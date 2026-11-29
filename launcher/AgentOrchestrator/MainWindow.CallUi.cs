@@ -21,6 +21,7 @@ public partial class MainWindow
         CallLevels += CallVisual.Feed;
         Activated += (_, _) => RefreshCallButton(); // the models may have been downloaded meanwhile
         RefreshCallButton();
+        InitControlsPage();
     }
 
     private void RefreshCallButton()
@@ -56,11 +57,14 @@ public partial class MainWindow
 
     private void ShowCallState(CallState state)
     {
+        if (_pttHeld && CallPtt && !_callMuted && state != CallState.Idle) // the push-to-talk key held: the orb listens whatever the turn does
+            state = CallState.Listening;
         CallVisual.State = state;
         if (state is not (CallState.Thinking or CallState.Speaking) || _callMuted) // speaking may be the "let me check" before a step: it stays
             HideCallStep();
         CallStateText.Text = state switch
         {
+            CallState.Listening when CallPtt && !_pttHeld && !_callCatchingUp && !_callPreparing => $"Hold {_settings.PushToTalkKey} to talk",
             CallState.Listening or CallState.Thinking when _callCatchingUp => "Catching up on the chat…", // the chat's worker summarizes it (CallCatchUp)
             CallState.Thinking when _callPreparing => "Getting the voice ready…", // the phrase waits for the warm-up (CallWhenReady)
             CallState.Thinking => "Thinking…",
@@ -76,6 +80,7 @@ public partial class MainWindow
         CallMuteGlyph.Text = muted ? "" : ""; // mic off, mic
         CallMuteButton.ToolTip = muted ? "Unmute the microphone" : "Mute the microphone";
         AutomationProperties.SetName(CallMuteButton, (string)CallMuteButton.ToolTip);
+        ShowCallMicMode();
         RefreshCallButton();
         ShowCallPanel(state != CallState.Idle);
     }
@@ -118,7 +123,7 @@ public partial class MainWindow
                 await Task.Delay(40);
             return done();
         }
-        var (player, test, bargeIn) = (_speechPlayer, _speechTest, _settings.Tts.CallBargeIn);
+        var (player, test, bargeIn, micMode) = (_speechPlayer, _speechTest, _settings.Tts.CallBargeIn, _settings.CallMicMode);
         Action<float[]>? feed = null;
         var reply = "";
         var spoken = new List<string>();
@@ -149,16 +154,21 @@ public partial class MainWindow
             if (CallReady(out var why) || CallButton.IsEnabled || CallButton.ToolTip as string != why || !why.Contains("Settings > Voice"))
                 return Fail($"without the models: enabled {CallButton.IsEnabled}, tooltip {CallButton.ToolTip}");
             _dictationFeed = f => feed = f;
-            _dictationTranscribe = _ => "Hello there";
+            var heard = "Hello there";
+            _dictationTranscribe = _ => heard;
             _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
             _speechTest = true;
-            bool toolTurn = false, interruptTurn = false;
+            bool toolTurn = false, interruptTurn = false, holdTurn = false; // holdTurn: the turn starts and keeps running (Thinking)
+            var interrupts = new List<string>();
+            _callInterruptStub = (c, text) => interrupts.Add(text);
             var steps = new List<string>(); // the step bubble as the tool turn went: running, ran, the reply
             string Bubble() => $"{(CallStepShown && CallStepBubble.Visibility == Visibility.Visible ? "shown" : "hidden")}|{CallStepTitle.Text}|{CallStepDetail.Text}|"
                 + $"{(CallStepGlyph.Text == CallStepDoneGlyph ? "done" : "running")}|{CallStepTrack.Visibility}";
             _callTurnStub = text =>
             {
                 StartChatTurn(text);
+                if (holdTurn)
+                    return;
                 if (toolTurn) // the reply reads a file first
                 {
                     _lines.Enqueue(Ev("""{"e":"delta","role":"planner","kind":"tool","index":0,"name":"read_file","text":"{\"path\":\"src/a.js\"}"}"""));
@@ -238,6 +248,50 @@ public partial class MainWindow
             (toolTurn, interruptTurn) = (false, false);
             if (!await Until(() => CallNow == CallState.Listening && CallStepBubble.Visibility == Visibility.Collapsed))
                 return Fail($"after the interrupted tool turn: {CallNow}, the bubble {CallStepBubble.Visibility}");
+            // open mic, a turn running: noise that transcribes to nothing leaves it; a phrase interrupts it (InterruptWith), and the
+            // turn that goes on with it is spoken (CallTurnStarted)
+            holdTurn = true;
+            await Task.Run(Phrase);
+            if (!await Until(() => CallNow == CallState.Thinking && _chatBusy))
+                return Fail($"the held turn did not start: {CallNow}");
+            heard = "";
+            await Task.Run(Phrase);
+            await Task.Delay(300);
+            heard = "Hello there";
+            if (interrupts.Count != 0 || CallNow != CallState.Thinking)
+                return Fail($"noise interrupted the turn: {interrupts.Count}, {CallNow}");
+            await Task.Run(Phrase);
+            if (!await Until(() => interrupts.Count == 1) || interrupts[0] != "Hello there" || CallNow != CallState.Thinking || ToastsOf("Wait for the reply to finish").Count != 0)
+                return Fail($"a phrase while thinking did not interrupt: [{string.Join("|", interrupts)}], {CallNow}");
+            FinishChatTurn(0, false, null); // what InterruptWith does: the turn stops, and the next one starts with the phrase
+            (holdTurn, reply) = (false, "Carrying on.");
+            _callTurnStub!(interrupts[0]);
+            if (!await Until(() => CallNow == CallState.Listening && Spoken().Contains("Carrying on.")))
+                return Fail($"the interrupting turn was not spoken: {CallNow}, [{string.Join("|", Spoken())}]");
+            // the mic-mode button: push to talk (saved, the key in its tooltip); the voice is heard only while the key is held, and
+            // letting go sends what it held, without the silence that ends an open-mic phrase
+            if (CallMicModeButton.Visibility != Visibility.Visible || CallMicModeGlyph.Text != "")
+                return Fail($"the mic-mode button in a call: {CallMicModeButton.Visibility}, \"{CallMicModeGlyph.Text}\"");
+            SmokeClick(CallMicModeButton);
+            if (_settings.CallMicMode != "hotkey" || CallMicModeGlyph.Text != "" || CallMicModeButton.ToolTip as string is not { } pttTip || !pttTip.Contains("hold " + _settings.PushToTalkKey)
+                || CallStateText.Text != $"Hold {_settings.PushToTalkKey} to talk")
+                return Fail($"push to talk: {_settings.CallMicMode}, \"{CallMicModeButton.ToolTip}\", \"{CallStateText.Text}\"");
+            users = _chatHistory.Count(m => m.Role == "user");
+            reply = "Pushed.";
+            await Task.Run(Phrase);
+            await Task.Delay(300);
+            if (_chatHistory.Count(m => m.Role == "user") != users || CallNow != CallState.Listening)
+                return Fail($"push to talk heard the voice without the key: {CallNow}");
+            PushToTalk(true);
+            if (CallStateText.Text != "Listening…")
+                return Fail($"the key held: \"{CallStateText.Text}\"");
+            await Task.Run(() => { for (var i = 0; i < 10; i++) feed!(Enumerable.Repeat(0.5f, 1600).ToArray()); });
+            PushToTalk(false);
+            if (!await Until(() => Spoken().Contains("Pushed.") && CallNow == CallState.Listening) || _chatHistory.Count(m => m.Role == "user") != users + 1)
+                return Fail($"the key let go did not send the phrase: {CallNow}, {_chatHistory.Count(m => m.Role == "user") - users} new messages");
+            SmokeClick(CallMicModeButton);
+            if (_settings.CallMicMode != "open" || CallStateText.Text != "Listening…")
+                return Fail($"back to open mic: {_settings.CallMicMode}, \"{CallStateText.Text}\"");
             // a step still shown when the call ends leaves with it; shown, it sits centred on the orb, its tail 6 px above it
             ShowCallStep("", "Reading a file", "a.js", null, running: true, swap: false);
             await Task.Delay(350);
@@ -279,7 +333,8 @@ public partial class MainWindow
         {
             EndCall();
             _settings.Tts.CallBargeIn = bargeIn;
-            (_dictationFeed, _dictationTranscribe, _callTurnStub, _speechPlayer, _speechTest) = (null, null, null, player, test);
+            (_dictationFeed, _dictationTranscribe, _callTurnStub, _callInterruptStub, _speechPlayer, _speechTest) = (null, null, null, null, player, test);
+            _settings.CallMicMode = micMode;
             NewChat_Click(this, new RoutedEventArgs());
         }
     }
