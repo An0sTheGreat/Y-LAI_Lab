@@ -313,8 +313,9 @@ public partial class MainWindow
         RefreshChatInput();
     }
 
-    // The message to send: the typed text, then the attached text files and folders after AttachMarker. The photos go to
-    // _turnImages. StartTurn clears the attachments once the message is sent. attachments: a queued message's own list.
+    // The message to send: the typed text, then the attachments after AttachMarker, each with its full path (so a skill or a
+    // tool can open the file itself): text files and folders with their contents, photos by path only. The
+    // photos also go to _turnImages. StartTurn clears the attachments once the message is sent. attachments: a queued message's own list.
     private string ComposeMessage(Conversation c, string typed, List<string>? attachments = null)
     {
         var list = attachments ?? AttachmentsOf(c);
@@ -324,10 +325,9 @@ public partial class MainWindow
             if (Directory.Exists(path))
                 AppendFolder(body, path);
             else if (_turnImages.Contains(path))
-                body.Append($"<image name=\"{Path.GetFileName(path)}\" />\n");
+                body.Append($"<image name=\"{Path.GetFileName(path)}\" path=\"{path}\" />\n");
             else if (ReadText(path, FileMaxBytes) is { } text)
-                body.Append($"<file name=\"{Path.GetFileName(path)}\">\n{text}\n</file>\n");
-        return body.Length == 0 ? typed : (typed.Length > 0 ? typed : "(see the attachments)") + AttachMarker + body + "</attachments>";
+                body.Append($"<file name=\"{Path.GetFileName(path)}\" path=\"{path}\">\n{text}\n</file>\n");        return body.Length == 0 ? typed : (typed.Length > 0 ? typed : "(see the attachments)") + AttachMarker + body + "</attachments>";
     }
 
     // A folder's tree (junk folders skipped) and its text files' contents, up to FolderMaxBytes in all.
@@ -350,7 +350,7 @@ public partial class MainWindow
         }
         Walk(root);
         string Rel(string f) => Path.GetRelativePath(root, f).Replace('\\', '/');
-        body.Append($"<folder name=\"{name}\">\n<tree>\n{string.Join("\n", files.Select(Rel))}{(files.Count >= FolderMaxFiles ? "\n(more files not listed)" : "")}\n</tree>\n");
+        body.Append($"<folder name=\"{name}\" path=\"{root}\">\n<tree>\n{string.Join("\n", files.Select(Rel))}{(files.Count >= FolderMaxFiles ? "\n(more files not listed)" : "")}\n</tree>\n");
         var budget = FolderMaxBytes;
         foreach (var file in files)
         {

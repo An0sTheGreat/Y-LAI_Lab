@@ -4181,7 +4181,10 @@ public partial class MainWindow : Window
             var request = JsonNode.Parse(LauncherLogic.BuildChatRequest("planner", [new("user", composed)], CurrentExtras() with { Images = _turnImages }))!;
             if (plusItems is not ["Add files or photos", "Add folder"] || // the chat's Add folder works in the folder, without asking ChatAttachList.Children.Count != 3 || !ChatSend.IsEnabled && _workflowRoot is not null ||
                 !composed.StartsWith("Look" + AttachMarker) || !composed.Contains("remember the milk") || !composed.Contains("<file name=\"src/app.cs\">") ||
-                composed.Contains("junk") || composed.Contains("blob") || request["images"]!.AsArray().Count != 1 ||
+                composed.Contains("junk") || composed.Contains("blob") ||
+                !composed.Contains($"<file name=\"notes.txt\" path=\"{Path.Combine(area, "notes.txt")}\">") ||
+                !composed.Contains($"<image name=\"photo.png\" path=\"{Path.Combine(area, "photo.png")}\" />") ||
+                !composed.Contains($"<folder name=\"src\" path=\"{Path.Combine(area, "src")}\">") || request["images"]!.AsArray().Count != 1 ||
                 BubbleText(composed) != "Look\n\n📎 notes.txt, photo.png, src/" || TypedText(composed) != "Look" || TypedText("Plain") != "Plain")
                 return Fail();
             _chatAttachments.Clear();
