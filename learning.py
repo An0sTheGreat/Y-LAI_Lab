@@ -1,17 +1,23 @@
 """Self-learning, phase 1: the student works checkable tasks, outside graders grade them, everything is recorded.
 
-Stores live in one learning folder: settings.json, ledger.db (the task ledger), log/YYYY-MM-DD.jsonl (the work log).
+Stores live in one learning folder: settings.json, ledger.db (the task ledger), log/YYYY-MM-DD.jsonl (the work log),
+problem-sets/ (raw downloads and manifest.json) and exam/<family>/{visible,hidden}.jsonl (never queued as tasks).
 The model call and the sandbox runner are passed in as plain callables, so nothing here needs a GPU, network or sandbox.
 Standard library only.
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
+import random
+import re
 import sqlite3
 import time
+import urllib.request
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 DEFAULTS = {
     "hours": 24,
@@ -25,6 +31,7 @@ DEFAULTS = {
     "max_reply_tokens": 1024,
     "student_profile": "profiles/student-gemma-4-e2b.json",
     "student_sampling": {"temperature": 0},
+    "fetch_timeout_seconds": 120,
 }
 DAY_SECONDS = 86400.0
 
@@ -138,3 +145,151 @@ class WorkLog:
                 for line in f:
                     if line.strip():
                         yield json.loads(line)
+
+
+# ---- problem sets and the exam split
+
+BBH_TASKS = ("boolean_expressions causal_judgement date_understanding disambiguation_qa dyck_languages formal_fallacies "
+             "geometric_shapes hyperbaton logical_deduction_five_objects logical_deduction_seven_objects "
+             "logical_deduction_three_objects movie_recommendation multistep_arithmetic_two navigate object_counting "
+             "penguins_in_a_table reasoning_about_colored_objects ruin_names salient_translation_error_detection snarks "
+             "sports_understanding temporal_sequences tracking_shuffled_objects_five_objects "
+             "tracking_shuffled_objects_seven_objects tracking_shuffled_objects_three_objects web_of_lies "
+             "word_sorting").split()
+_GSM8K = "https://raw.githubusercontent.com/openai/grade-school-math/master/grade_school_math/data/"
+SOURCES = [
+    {"family": "gsm8k", "licence": "MIT", "parser": "gsm8k", "urls": [_GSM8K + "train.jsonl", _GSM8K + "test.jsonl"]},
+    {"family": "bbh", "licence": "MIT", "parser": "bbh",
+     "urls": [f"https://raw.githubusercontent.com/suzgunmirac/BIG-Bench-Hard/main/bbh/{t}.json" for t in BBH_TASKS]},
+    {"family": "mbpp", "licence": "CC BY 4.0", "parser": "mbpp",
+     "urls": ["https://raw.githubusercontent.com/google-research/google-research/master/mbpp/mbpp.jsonl"]},
+]
+MBPP_EXAM_IDS = range(11, 511)  # MBPP's official test split
+
+
+def urlopen_bytes(url: str, timeout: float | None = None) -> bytes:
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.read()
+
+
+def _norm_text(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def fingerprint(kind: str, subject: str, text: str, check: dict) -> tuple[str, str]:
+    """(fingerprint, input_version): input_version hashes the normalised text plus the check."""
+    version = hashlib.sha256((_norm_text(text) + "\n" + json.dumps(check, sort_keys=True)).encode()).hexdigest()
+    return hashlib.sha256(f"{kind}|{subject}|{version}".encode()).hexdigest(), version
+
+
+def student_prompt(text: str, check: dict) -> str:
+    """Decision 6: known-answer prompts ask for a closing answer line; test prompts show the asserts (MBPP style)."""
+    if check["type"] == "answer":
+        return f"{text}\n\nFinish with: The answer is <answer>."
+    return (f"You are an expert Python programmer, and here is your task: {text} Your code should pass these tests:\n\n"
+            f"{check['code']}\n\nReply with one Python code block.")
+
+
+def _lines(data: bytes) -> list[dict]:
+    return [json.loads(l) for l in data.decode("utf-8").splitlines() if l.strip()]
+
+
+def _parse_gsm8k(files: dict, settings: dict) -> Iterator[tuple[dict, bool]]:
+    for url, data in files.items():
+        split = url.rsplit("/", 1)[1].split(".")[0]
+        for i, row in enumerate(_lines(data)):
+            answer = row["answer"].rsplit("####", 1)[1].strip().replace(",", "")
+            yield {"subject": f"{split}/{i}", "text": row["question"],
+                   "check": {"type": "answer", "answer": answer}}, split == "test"
+
+
+def _parse_bbh(files: dict, settings: dict) -> Iterator[tuple[dict, bool]]:
+    for url, data in files.items():
+        task = url.rsplit("/", 1)[1][:-len(".json")]
+        examples = json.loads(data)["examples"]
+        rng = random.Random(f"{settings['exam_seed']}:{task}")
+        held = set(rng.sample(range(len(examples)), round(len(examples) * settings["exam_fraction"])))
+        for i, ex in enumerate(examples):
+            yield {"subject": f"{task}/{i}", "text": ex["input"],
+                   "check": {"type": "answer", "answer": str(ex["target"])}}, i in held
+
+
+def _parse_mbpp(files: dict, settings: dict) -> Iterator[tuple[dict, bool]]:
+    for data in files.values():
+        for row in _lines(data):
+            check = {"type": "tests", "code": "\n".join(row["test_list"]), "setup": row.get("test_setup_code") or ""}
+            yield {"subject": str(row["task_id"]), "text": row["text"], "check": check}, row["task_id"] in MBPP_EXAM_IDS
+
+
+PARSERS = {"gsm8k": _parse_gsm8k, "bbh": _parse_bbh, "mbpp": _parse_mbpp}
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    return _lines(path.read_bytes()) if path.exists() else []
+
+
+def import_sets(folder: Path, fetch: Callable[[str], bytes] = urlopen_bytes, now: float | None = None) -> dict:
+    """Fetch every source, record it in problem-sets/manifest.json, split off each family's exam (only when the family
+    has none yet; once written, the exam files decide what is exam) and queue every other item as a task."""
+    folder, now = Path(folder), time.time() if now is None else now
+    settings = load_settings(folder)
+    if fetch is urlopen_bytes:
+        fetch = functools.partial(urlopen_bytes, timeout=settings["fetch_timeout_seconds"])
+    sets = folder / "problem-sets"
+    manifest_path = sets / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    ledger, result = Ledger(folder / "ledger.db"), {}
+    try:
+        for source in SOURCES:
+            family, files = source["family"], {}
+            for url in source["urls"]:
+                data = fetch(url)
+                rel = f"{family}/{url.rsplit('/', 1)[1]}"
+                (sets / family).mkdir(parents=True, exist_ok=True)
+                (sets / rel).write_bytes(data)
+                manifest[url] = {"family": family, "licence": source["licence"], "file": rel,
+                                 "sha256": hashlib.sha256(data).hexdigest(),
+                                 "fetched": time.strftime("%Y-%m-%d", time.gmtime(now))}
+                files[url] = data
+            items = list(PARSERS[source["parser"]](files, settings))
+            exam_dir = folder / "exam" / family
+            visible, hidden = exam_dir / "visible.jsonl", exam_dir / "hidden.jsonl"
+            if not visible.exists():
+                exam = [dict(item, family=family, prompt=student_prompt(item["text"], item["check"]))
+                        for item, is_exam in items if is_exam]
+                random.Random(settings["exam_seed"]).shuffle(exam)
+                _write_jsonl(hidden, exam[len(exam) // 2:])
+                _write_jsonl(visible, exam[:len(exam) // 2])  # written last: its presence marks a complete exam
+            exam = _read_jsonl(visible) + _read_jsonl(hidden)
+            exam_keys = {r["subject"] for r in exam} | {_norm_text(r["text"]) for r in exam}
+            # Exam items, and copies of their text elsewhere in the set, are never queued.
+            pool = [item for item, is_exam in items
+                    if not is_exam and not {item["subject"], _norm_text(item["text"])} & exam_keys]
+            added = duplicates = 0
+            seen = set()
+            for item in pool:
+                text = _norm_text(item["text"])
+                fp, version = fingerprint(family, item["subject"], item["text"], item["check"])
+                known = ledger.get(fp) is not None
+                if not known and text in seen:
+                    duplicates += 1
+                    continue
+                seen.add(text)
+                added += not known and ledger.add(
+                    {"fingerprint": fp, "kind": family, "family": family, "subject": item["subject"],
+                     "input_version": version, "source": family, "check": item["check"],
+                     "payload": {"prompt": student_prompt(item["text"], item["check"])}})
+            result[family] = {"tasks": added, "exam_visible": len(_read_jsonl(visible)),
+                              "exam_hidden": len(_read_jsonl(hidden)), "duplicates": duplicates}
+        sets.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    finally:
+        ledger.close()
+    return result
