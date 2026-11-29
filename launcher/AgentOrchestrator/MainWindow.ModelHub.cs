@@ -867,12 +867,15 @@ public partial class MainWindow
 
     // The maker's logo (RemoteBadge): the brand named in the repo name (HubLogic.BrandOf), else the owner's; with neither, the
     // owner's initial on a colour from its name.
-    private static FrameworkElement HubBadge(HubModel m)
+    private static FrameworkElement HubBadge(HubModel m) => HubBadge(m.Id, m.Owner);
+
+    // Also the Installed tab's, from a file's model name (no owner: the tile takes the name's initial and colour).
+    private static FrameworkElement HubBadge(string id, string owner)
     {
-        if ((HubLogic.BrandOf(m.Id)?.IconKey ?? RemoteVendorIcon(m.Id)) is { } icon && VendorIconImage(icon) is not null)
-            return RemoteBadge(m.Id, icon);
-        var initial = m.Owner.Length > 0 ? char.ToUpperInvariant(m.Owner[0]).ToString() : "?";
-        var rgb = HubOwnerColor(m.Owner);
+        if ((HubLogic.BrandOf(id)?.IconKey ?? RemoteVendorIcon(id)) is { } icon && VendorIconImage(icon) is not null)
+            return RemoteBadge(id, icon);
+        var initial = owner.Length > 0 ? char.ToUpperInvariant(owner[0]).ToString() : "?";
+        var rgb = HubOwnerColor(owner);
         return new Border
         {
             Width = 22, Height = 22, CornerRadius = new CornerRadius(5), Tag = "hubtile:" + initial,
