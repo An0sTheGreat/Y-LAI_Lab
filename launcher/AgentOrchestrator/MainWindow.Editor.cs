@@ -159,7 +159,7 @@ public partial class MainWindow
         area.TextView.BackgroundRenderers.Add(_editorBands);
         area.SelectionCornerRadius = 0;
         area.SelectionBorder = null;
-        area.SetResourceReference(TextArea.SelectionBrushProperty, "Hover");
+        area.SetResourceReference(TextArea.SelectionBrushProperty, "EditorSelection"); // "Hover" matched the code background: no visible selection
         area.SelectionForeground = null; // selected text keeps its colours
         area.Caret.CaretBrush = (Brush)FindResource("TextPrimary");
         area.TextView.LineTransformers.Add(_editorColors = new CodeColorizer(key => TryFindResource(key) as Brush));
