@@ -59,6 +59,8 @@ internal sealed class ImageSettings
     public string SharedModel { get; set; } = ""; // "" = not shared; a model id from the primary PC's /images/models otherwise (ImageShare.cs)
     public bool TurboLora { get; set; } = true; // the recipe's turbo LoRA used (ImageRecipe.Turbo); false for a recipe without one
     public double LoraStrength { get; set; } = 1; // the turbo LoRA's weight, sent as <lora:name:LoraStrength> (the page's 0.1-1.5)
+    public string ExtraLora { get; set; } = ""; // a second LoRA on top of the turbo one: a file name in the recipe's LoRA folder (ImageGen.LoraFolder), "" = none
+    public double ExtraLoraStrength { get; set; } = 0.8;
 }
 
 internal sealed record ImageProgress(int Step, int Steps, string Speed, bool Loading);
@@ -143,6 +145,8 @@ internal static class ImageGen
     ];
 
     public const string LoraFlag = "--lora-model-dir";
+    // An extra LoRA's trigger word by its file name's start: put at the front of the prompt it is sent (Args).
+    public static readonly (string Prefix, string Trigger)[] LoraTriggers = [("MOSS-Image-NSFW-Uncensored-LoRA", "moss_xvstyle")];
     // The tiny autoencoder (TAESD, madebyollin's) matching the model's VAE: it only draws the step previews (--taesd-preview-only);
     // the full VAE still decodes the picture.
     public const string TaesdFlag = "--taesd";
@@ -415,24 +419,46 @@ internal static class ImageGen
         return [.. recipe.Files.Where((f, i) => paths[i] == LocalPath(root, f) && !HubDownloader.IsDownloaded(root, HubLayout.Flat, f.Repo, f.Path))];
     }
 
-    public static List<string> Args(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths, string output)
+    // The recipe's LoRA folder: where its turbo LoRA is (as Paths finds it with the switch on), whatever the switch; null without one.
+    public static string? LoraFolder(ImageRecipe recipe, string localModel, IReadOnlyList<string> folderFiles, string modelsRoot, IReadOnlyDictionary<string, string>? picks = null)
+    {
+        var full = Recipes.FirstOrDefault(r => r.Id == recipe.Id) ?? recipe; // the Turbo(false) variant has no LoRA file
+        var at = Array.FindIndex(full.Files, f => f.Flag == LoraFlag);
+        return at < 0 ? null : Path.GetDirectoryName(Paths(full, localModel, folderFiles, modelsRoot, picks)[at]);
+    }
+
+    // loraDir: the recipe's LoRA folder (LoraFolder), for an extra LoRA when the recipe runs without its own LoRA file (Turbo off).
+    public static List<string> Args(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths, string output, string? loraDir = null)
     {
         var args = new List<string>();
         var prompt = s.Prompt;
         static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+        void Tag(string name, double strength)
+        {
+            // a dropped picture's prompt may carry it already, perhaps at another weight
+            if (!Regex.IsMatch(prompt, $@"<lora:{Regex.Escape(name)}(:[^>]*)?>", RegexOptions.IgnoreCase))
+                prompt += $" <lora:{name}:{F(strength)}>";
+        }
         foreach (var (file, path) in recipe.Files.Zip(paths))
             if (file.Flag == LoraFlag)
             {
-                args.AddRange([file.Flag, Path.GetDirectoryName(path)!]);
-                var name = Path.GetFileNameWithoutExtension(path);
-                // a dropped picture's prompt may carry it already, perhaps at another weight
-                if (!Regex.IsMatch(prompt, $@"<lora:{Regex.Escape(name)}(:[^>]*)?>", RegexOptions.IgnoreCase))
-                    prompt += $" <lora:{name}:{F(s.LoraStrength)}>";
+                args.AddRange([file.Flag, loraDir = Path.GetDirectoryName(path)!]);
+                Tag(Path.GetFileNameWithoutExtension(path), s.LoraStrength);
             }
             else if (file.Flag == TaesdFlag)
                 args.AddRange([file.Flag, path, "--taesd-preview-only"]);
             else
                 args.AddRange([file.Flag, path]);
+        var extra = Path.GetFileName(s.ExtraLora); // a file name only: never out of the folder
+        if (extra.Length > 0 && loraDir is not null && File.Exists(Path.Combine(loraDir, extra)))
+        {
+            if (!args.Contains(LoraFlag))
+                args.AddRange([LoraFlag, loraDir]);
+            Tag(Path.GetFileNameWithoutExtension(extra), s.ExtraLoraStrength);
+            if (LoraTriggers.FirstOrDefault(t => extra.StartsWith(t.Prefix, StringComparison.OrdinalIgnoreCase)).Trigger is { } trigger &&
+                !prompt.Contains(trigger, StringComparison.OrdinalIgnoreCase))
+                prompt = $"{trigger}, {prompt}";
+        }
         args.AddRange(["-p", prompt]);
         if (recipe.Negative && s.Negative.Trim().Length > 0)
             args.AddRange(["-n", s.Negative]);
@@ -456,9 +482,9 @@ internal static class ImageGen
     private static readonly Regex LoraTag = new(@"\s*<lora:([^:>]+)(?::([^>]*))?>");
     private static readonly string[] GenerationFlags = ["-p", "-n", "--cfg-scale", "--steps", "-W", "-H", "-s", "-b", "--sampling-method", "--scheduler", "-i", "--strength", "-o"];
 
-    public static (List<string> Context, JsonObject Request) ServerArgs(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths)
+    public static (List<string> Context, JsonObject Request) ServerArgs(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths, string? loraFolder = null)
     {
-        var args = Args(recipe, s, paths, "");
+        var args = Args(recipe, s, paths, "", loraFolder);
         var (context, gen) = (new List<string>(), new Dictionary<string, string>());
         for (var i = 0; i < args.Count; i++)
             if (GenerationFlags.Contains(args[i]))
@@ -472,7 +498,7 @@ internal static class ImageGen
         if (G("--scheduler") is { } scheduler)
             sample["scheduler"] = scheduler;
         // sd-server ignores <lora:name:weight> in the prompt: each tag leaves the prompt and goes in "lora" by its file name in the
-        // LoRA folder (the recipe's own file, else <name>.safetensors there); a tag for a LoRA that isn't there is dropped, as sd-cli did.
+        // LoRA folder (the recipe's own file, else <name>.safetensors or <name>.gguf there); a tag for a LoRA that isn't there is dropped, as sd-cli did.
         var loraDir = context.IndexOf(LoraFlag) is var at and >= 0 ? context[at + 1] : null;
         var loras = new JsonArray();
         var prompt = LoraTag.Replace(gen["-p"], m =>
@@ -480,7 +506,7 @@ internal static class ImageGen
             var name = m.Groups[1].Value;
             var file = recipe.Files.Zip(paths).Where(f => f.First.Flag == LoraFlag).Select(f => Path.GetFileName(f.Second))
                 .FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).Equals(name, StringComparison.OrdinalIgnoreCase))
-                ?? (loraDir is not null && File.Exists(Path.Combine(loraDir, name + ".safetensors")) ? name + ".safetensors" : null);
+                ?? (loraDir is null ? null : new[] { ".safetensors", ".gguf" }.Select(e => name + e).FirstOrDefault(f => File.Exists(Path.Combine(loraDir, f))));
             if (file is not null)
                 loras.Add(new JsonObject { ["path"] = file, ["multiplier"] = double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var w) ? w : 1 });
             return "";
@@ -724,6 +750,33 @@ internal static class ImageGen
         Check(JsonSerializer.Deserialize<ImageSettings>(JsonSerializer.Serialize(new ImageSettings { LoraStrength = 0.7 }))!.LoraStrength == 0.7 && new ImageSettings().LoraStrength == 1 &&
             JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(new AppSettings { ImageLoraStrength = { ["moss-image-sft"] = 0.85 } }))!.ImageLoraStrength["moss-image-sft"] == 0.85,
             "the strength survives the picture's .json (1 by default) and the settings");
+        // the extra LoRA: a .gguf beside MOSS's turbo LoRA, its tag after the turbo one, its trigger at the prompt's start once, with the switch off too
+        var xroot = Directory.CreateTempSubdirectory("ao-xlora-").FullName;
+        try
+        {
+            const string xname = "MOSS-Image-NSFW-Uncensored-LoRA-Alternative-1750-F16";
+            var xdir = Path.Combine(xroot, "HaDeS-MOSS-Turbo");
+            Directory.CreateDirectory(xdir);
+            File.WriteAllBytes(Path.Combine(xdir, xname + ".gguf"), [0]);
+            var mossOff = mossRecipe.Turbo(false);
+            ImageSettings X(string prompt, string extra = xname + ".gguf") => new() { Prompt = prompt, Steps = 8, Cfg = 1, ExtraLora = extra };
+            string[] XArgs(ImageRecipe r, ImageSettings s) => [.. Args(r, s, Paths(r, "", [], xroot), "o.png", LoraFolder(r, "", [], xroot))];
+            string XPrompt(string[] a) => a[Array.IndexOf(a, "-p") + 1];
+            Check(XArgs(mossRecipe, X("a cat")) is var xon && xon.Count(a => a == LoraFlag) == 1 && xon[Array.IndexOf(xon, LoraFlag) + 1] == xdir &&
+                XPrompt(xon) == $"moss_xvstyle, a cat <lora:HaDeS-MOSS-Turbo-8steps-v0.7:1> <lora:{xname}:0.8>", "extra LoRA, Turbo on: both tags, one LoRA folder, the trigger first");
+            Check(XArgs(mossOff, X("a cat")) is var xoff && xoff.Count(a => a == LoraFlag) == 1 && xoff[Array.IndexOf(xoff, LoraFlag) + 1] == xdir &&
+                XPrompt(xoff) == $"moss_xvstyle, a cat <lora:{xname}:0.8>", $"extra LoRA, Turbo off: the LoRA folder still, only the extra tag ({string.Join(" ", xoff)})");
+            Check(XPrompt(XArgs(mossRecipe, X("Moss_XVStyle, a cat"))) == $"Moss_XVStyle, a cat <lora:HaDeS-MOSS-Turbo-8steps-v0.7:1> <lora:{xname}:0.8>", "extra LoRA: a typed trigger is not doubled");
+            Check(XPrompt(XArgs(mossRecipe, X("a cat", ""))) == "a cat <lora:HaDeS-MOSS-Turbo-8steps-v0.7:1>" && XPrompt(XArgs(mossRecipe, X("a cat", "gone.gguf"))) == "a cat <lora:HaDeS-MOSS-Turbo-8steps-v0.7:1>" &&
+                !XArgs(mossOff, X("a cat", "")).Contains(LoraFlag) && XPrompt(XArgs(mossOff, X("a cat", ""))) == "a cat",
+                "no extra LoRA (or its file gone): the arguments as before");
+            Check(ServerArgs(mossRecipe, new() { Prompt = "a cat", ExtraLora = xname + ".gguf", ExtraLoraStrength = 0.6 }, Paths(mossRecipe, "", [], xroot)).Request is var xreq &&
+                (string?)xreq["prompt"] == "moss_xvstyle, a cat" && xreq["lora"] is JsonArray { Count: 2 } xl &&
+                (string?)xl[0]!["path"] == "HaDeS-MOSS-Turbo-8steps-v0.7.safetensors" && (double?)xl[0]!["multiplier"] == 1 &&
+                (string?)xl[1]!["path"] == xname + ".gguf" && (double?)xl[1]!["multiplier"] == 0.6,
+                $"sd-server: a .gguf LoRA tag resolves in the LoRA folder, both LoRAs in \"lora\" with their multipliers ({xreq.ToJsonString()})");
+        }
+        finally { Directory.Delete(xroot, true); }
         JsonNode Job(string json) => JsonNode.Parse(json)!;
         Check(JobProgress(Job("""{"status":"generating","progress":{"stage":"sampling","completed":3,"total":8,"stage_elapsed_ms":3690}}"""), true) == new ImageProgress(3, 8, "1.23 s/it", false) &&
             JobProgress(Job("""{"status":"generating","progress":{"stage":"sampling","completed":4,"total":8,"stage_elapsed_ms":1000}}"""), false) is { Speed: "4.00 it/s" } &&

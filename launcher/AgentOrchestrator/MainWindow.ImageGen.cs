@@ -35,6 +35,9 @@ public partial class MainWindow
     private FrameworkElement _imgNegativeRow = null!;
     private Slider _imgSteps = null!, _imgCfg = null!, _imgStrength = null!, _imgLora = null!;
     private FrameworkElement _imgLoraCell = null!; // the LoRA strength: shown for a recipe with a turbo LoRA while its switch is on
+    private ComboBox _imgExtraLora = null!; // the Extra LoRA: None, then the recipe's LoRA folder's other LoRAs (a recipe with a LoRA, this PC only)
+    private Slider _imgExtraLoraStrength = null!;
+    private FrameworkElement _imgExtraLoraRow = null!, _imgExtraLoraCell = null!; // the row; its strength, shown while one is picked
     private CheckBox _imgLowVram = null!, _imgTurbo = null!;
     private string _imgInit = "";
     private TextBlock _imgRuntimeText = null!, _imgStatus = null!, _imgVramHint = null!, _imgInitText = null!;
@@ -232,7 +235,7 @@ public partial class MainWindow
                 Aspect = now.Aspect, CustomWidth = now.CustomWidth, CustomHeight = now.CustomHeight, Width = now.Width, Height = now.Height,
                 RecipeId = recipe.Id, LocalModel = local, Prompt = _imgPrompt.Text, Negative = _imgNegative.Text, Steps = run.Steps, Cfg = run.Cfg, Sampler = run.Sampler,
                 Seed = ReadSeed(), Batch = _imgBatch.SelectedIndex + 1, LowVram = _imgLowVram.IsChecked == true, Strength = _imgStrength.Value, InitImage = _imgInit,
-                TurboLora = TurboOn(recipe), LoraStrength = LoraStrengthOf(recipe.Id),
+                TurboLora = TurboOn(recipe), LoraStrength = LoraStrengthOf(recipe.Id), ExtraLora = ExtraLoraOf(recipe.Id), ExtraLoraStrength = ExtraLoraStrengthOf(recipe.Id),
             });
             RefreshImageQuant();
         };
@@ -428,6 +431,34 @@ public partial class MainWindow
         };
         var stepsRow = Pair(0, steps, _imgLoraCell, guidance);
         _imgLocalOnly.AddRange([stepsRow, steps, guidance]);
+        // under them, the Extra LoRA (a second LoRA from the LoRA folder, on top of the turbo one) and its strength once one is picked; per recipe
+        _imgExtraLora = new ComboBox { Tag = "ImagesExtraLora", ToolTip = "A second LoRA, applied on top of the Turbo LoRA" };
+        _imgExtraLora.SelectionChanged += (_, _) =>
+        {
+            if (_imgApplying || _imgExtraLora.SelectedItem is not ComboBoxItem { Tag: string file })
+                return;
+            var id = ImageChoice(_imgRecipe.SelectedIndex).Recipe.Id;
+            if (file.Length > 0)
+                _settings.ImageExtraLora[id] = file;
+            else
+                _settings.ImageExtraLora.Remove(id);
+            _settings.Save();
+            _imgExtraLoraCell.Visibility = file.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        };
+        _imgExtraLoraCell = SliderCell("Strength", 0.1, 1.5, 0.05, "0.00", "ImagesExtraLoraBox", out _imgExtraLoraStrength);
+        _imgExtraLoraCell.ToolTip = "Extra LoRA strength";
+        _imgExtraLoraCell.Visibility = Visibility.Collapsed;
+        _imgExtraLoraStrength.Value = 0.8;
+        _imgExtraLoraStrength.ValueChanged += (_, _) =>
+        {
+            if (_imgApplying || _imgRecipe.SelectedIndex < 0)
+                return;
+            _settings.ImageExtraLoraStrength[ImageChoice(_imgRecipe.SelectedIndex).Recipe.Id] = Math.Round(_imgExtraLoraStrength.Value, 2);
+            _settings.Save();
+        };
+        var extraLoraCell = Inline("Extra LoRA", _imgExtraLora);
+        extraLoraCell.VerticalAlignment = VerticalAlignment.Center;
+        _imgExtraLoraRow = Pair(8, extraLoraCell, _imgExtraLoraCell);
         _imgSize = new ImageSizeControls("Images", () => _imgSharedMode && SharedPick is { } shared ? shared.Multiple : ImageChoice(_imgRecipe.SelectedIndex).Recipe.Multiple);
         var aspectRow = Inline("Aspect ratio", _imgSize.AspectRow);
         aspectRow.Margin = new Thickness(0, 8, 0, 0);
@@ -441,7 +472,7 @@ public partial class MainWindow
         var seedCell = Inline("Seed", _imgSeed);
         _imgLocalOnly.Add(seedCell);
         var countRow = Pair(8, Inline("Images", _imgBatch), seedCell);
-        var paramsSection = Section(new StackPanel { Children = { stepsRow, aspectRow, sizeBoxes, countRow } });
+        var paramsSection = Section(new StackPanel { Children = { stepsRow, _imgExtraLoraRow, aspectRow, sizeBoxes, countRow } });
 
         // ADVANCED SETTINGS band (Sampler, Scheduler, start image, Low VRAM, the runtime): hidden as one in OpenRouter mode
         var advanced = new Grid { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
@@ -531,7 +562,7 @@ public partial class MainWindow
         }
         foreach (var field in new Control[] { _imgRecipe, _imgSharedModel, _imgPrompt, _imgNegative, _imgAspect, _imgWidth, _imgHeight, _imgBatch, _imgSeed, _imgSampler, _imgScheduler,
             (Control)((DockPanel)((StackPanel)steps).Children[0]).Children[0], (Control)((DockPanel)((StackPanel)guidance).Children[0]).Children[0],
-            (Control)((DockPanel)((StackPanel)_imgLoraCell).Children[0]).Children[0] })
+            (Control)((DockPanel)((StackPanel)_imgLoraCell).Children[0]).Children[0], _imgExtraLora, (Control)((DockPanel)((StackPanel)_imgExtraLoraCell).Children[0]).Children[0] })
         {
             field.SetResourceReference(Control.BackgroundProperty, "Field");
             field.SetResourceReference(Control.BorderBrushProperty, "Border");
@@ -740,6 +771,8 @@ public partial class MainWindow
         HookImageDrop();
         RefreshImageRecipes(); // the items first: Apply selects one
         _settings.ImageGen.LoraStrength = LoraStrengthOf(_settings.ImageGen.RecipeId); // the slider's last value, not the last picture's
+        if (_settings.ImageGen.SharedModel.Length == 0 && _settings.ImageGen.RemoteModel.Length == 0) // and the Extra LoRA list's
+            (_settings.ImageGen.ExtraLora, _settings.ImageGen.ExtraLoraStrength) = (ExtraLoraOf(_settings.ImageGen.RecipeId), ExtraLoraStrengthOf(_settings.ImageGen.RecipeId));
         ApplyImageSettings(_settings.ImageGen);
     }
 
@@ -774,6 +807,15 @@ public partial class MainWindow
             _imgTurbo.IsChecked = s.TurboLora;
             SetTurbo(recipe.Id, s.TurboLora);
             _settings.ImageLoraStrength[recipe.Id] = Math.Clamp(Math.Round(s.LoraStrength, 2), 0.1, 1.5);
+            if (s.SharedModel.Length == 0 && s.RemoteModel.Length == 0) // and its Extra LoRA (another PC's or OpenRouter's picture had none)
+            {
+                if (s.ExtraLora.Length > 0)
+                    _settings.ImageExtraLora[recipe.Id] = Path.GetFileName(s.ExtraLora);
+                else
+                    _settings.ImageExtraLora.Remove(recipe.Id);
+                _settings.ImageExtraLoraStrength[recipe.Id] = Math.Clamp(Math.Round(s.ExtraLoraStrength, 2), 0.1, 1.5);
+            }
+            RefreshImageParts(); // the Extra LoRA list's pick
         }
         _imgLora.Value = LoraStrengthOf(recipe.Id);
         ShowImageSource();
@@ -808,8 +850,13 @@ public partial class MainWindow
             RemoteModel = _imgRemoteMode ? _imgRemoteModel.Id.Trim() : "", RemoteProvider = _imgRemoteMode ? string.Join(", ", _imgRemoteProviders) : "",
             TurboLora = _imgSharedMode || TurboOn(recipe) && recipe.Plain is not null, // the primary PC runs its own default
             LoraStrength = LoraStrengthOf(recipe.Id),
+            ExtraLora = _imgSharedMode || _imgRemoteMode ? "" : ExtraLoraOf(recipe.Id), ExtraLoraStrength = ExtraLoraStrengthOf(recipe.Id), // never sent to another PC
         };
     }
+
+    // The recipe's Extra LoRA (AppSettings.ImageExtraLora: a file name in its LoRA folder, "" = none) and its strength (0.8 until moved).
+    private string ExtraLoraOf(string id) => _settings.ImageExtraLora.GetValueOrDefault(id, "");
+    private double ExtraLoraStrengthOf(string id) => _settings.ImageExtraLoraStrength.GetValueOrDefault(id, 0.8);
 
     // The recipe's Turbo LoRA switch (AppSettings.ImageLoraOff); on for a recipe without one, which Turbo leaves as it is.
     private bool TurboOn(ImageRecipe recipe) => !_settings.ImageLoraOff.Contains(recipe.Id);
@@ -879,6 +926,7 @@ public partial class MainWindow
             : !_imgRemoteMode && _imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe is var picked && picked.Turbo(TurboOn(picked)).Negative);
         _imgTurbo.Visibility = Shown(_imgRecipe.SelectedIndex >= 0 && ImageChoice(_imgRecipe.SelectedIndex).Recipe.Plain is not null);
         _imgLoraCell.Visibility = Shown(!_imgRemoteMode && !_imgSharedMode && _imgTurbo.Visibility == Visibility.Visible && TurboOn(ImageChoice(_imgRecipe.SelectedIndex).Recipe));
+        _imgExtraLoraRow.Visibility = Shown(!_imgRemoteMode && !_imgSharedMode && _imgTurbo.Visibility == Visibility.Visible); // the recipes with a LoRA (folder) have the switch
         _imgRemoteModelButton.Content = (_imgRemoteModel.Id.Length == 0 ? "Choose a model…" : _imgRemoteModel.Name.Length > 0 ? _imgRemoteModel.Name : _imgRemoteModel.Id) + " ▾";
         _imgRemoteProvidersButton.Content = "Providers: " + (_imgRemoteProviders.Count == 0 ? "any" : string.Join(", ", _imgRemoteProviders));
     }
@@ -1271,6 +1319,20 @@ public partial class MainWindow
             box.ItemsSource = choices.Select(p => new ComboBoxItem { Content = Path.GetFileName(p), Tag = p, ToolTip = p }).ToList();
             box.SelectedIndex = choices.FindIndex(p => string.Equals(p, paths[at], StringComparison.OrdinalIgnoreCase));
         }
+        // the Extra LoRA list: None, then the LoRA folder's .safetensors and .gguf less the turbo LoRA's own (its choices); read on each refresh,
+        // so a file dropped in since shows when the page does. A pick whose file is gone shows None (Args leaves it out).
+        var picks = _settings.ImageParts.GetValueOrDefault(recipe.Id);
+        var turboLora = recipe.Files.FirstOrDefault(f => f.Flag == ImageGen.LoraFlag);
+        var folder = ImageGen.LoraFolder(recipe, local, _imgFolderFiles, ImageGen.ModelsRoot, picks);
+        List<string> own = turboLora is null ? [] : ImageGen.Choices(turboLora, local, _imgFolderFiles);
+        List<string> extras = turboLora is null || folder is null || !Directory.Exists(folder) ? []
+            : [.. Directory.EnumerateFiles(folder).Where(p => (p.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) &&
+                    !own.Contains(p, StringComparer.OrdinalIgnoreCase) && !Path.GetFileName(p).Equals(Path.GetFileName(turboLora.Path), StringComparison.OrdinalIgnoreCase))
+                .Select(p => Path.GetFileName(p)).Order(StringComparer.OrdinalIgnoreCase)];
+        _imgExtraLora.ItemsSource = extras.Prepend("").Select(f => new ComboBoxItem { Content = f.Length > 0 ? f : "None", Tag = f, ToolTip = f.Length > 0 ? Path.Combine(folder!, f) : null }).ToList();
+        _imgExtraLora.SelectedIndex = extras.FindIndex(f => f.Equals(ExtraLoraOf(recipe.Id), StringComparison.OrdinalIgnoreCase)) + 1;
+        _imgExtraLoraCell.Visibility = _imgExtraLora.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _imgExtraLoraStrength.Value = ExtraLoraStrengthOf(recipe.Id);
         _imgApplying = applying;
     }
 
@@ -1711,6 +1773,8 @@ public partial class MainWindow
         var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps);
         run.TurboLora = turbo && recipe?.Plain is not null;
         run.LoraStrength = LoraStrengthOf(run.RecipeId); // and its LoRA strength
+        if (run.SharedModel.Length == 0 && run.RemoteModel.Length == 0) // and its Extra LoRA, on this PC only
+            (run.ExtraLora, run.ExtraLoraStrength) = (ExtraLoraOf(run.RecipeId), ExtraLoraStrengthOf(run.RecipeId));
         if (run.Prompt.Length == 0)
             return ("ERROR: the prompt is empty", null, false);
         var local = run.SharedModel.Length == 0 && run.RemoteModel.Length == 0;
@@ -1821,7 +1885,9 @@ public partial class MainWindow
         await DownloadImageModelsAsync(recipe, run.LocalModel, ct);
         Directory.CreateDirectory(folder);
         var (_, files) = ImageGen.OutputNames(folder, DateTime.Now, run.Seed, run.Batch);
-        var (context, request) = ImageGen.ServerArgs(recipe, run, ImageGen.Paths(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, _settings.ImageParts.GetValueOrDefault(recipe.Id)));
+        var picks = _settings.ImageParts.GetValueOrDefault(recipe.Id);
+        var (context, request) = ImageGen.ServerArgs(recipe, run, ImageGen.Paths(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, picks),
+            ImageGen.LoraFolder(recipe, run.LocalModel, _imgFolderFiles, ImageGen.ModelsRoot, picks)); // the Extra LoRA's folder with the switch off too
         if (run.InitImage.Length > 0)
             request["init_image"] = Convert.ToBase64String(await File.ReadAllBytesAsync(run.InitImage, ct));
         var mark = SdMark(); // only this generation's log lines are read for its error
