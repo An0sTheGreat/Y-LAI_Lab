@@ -3276,11 +3276,11 @@ public partial class MainWindow : Window
                 }
                 if (SmokeFind<Grid>(ImagesView, g => g.Tag as string == "ImagesPage") is not { IsVisible: true } || ImagesView.Visibility != Visibility.Visible ||
                     ChatView.Visibility == Visibility.Visible || CodeView.Visibility == Visibility.Visible ||
-                    SmokeFind<ComboBox>(ImagesView, c => c.Tag as string == "ImagesRecipe") is not { } recipes || recipes.Items.Count != ImageGen.Recipes.Length + 1 ||
-                    (recipes.Items[^1] as ComboBoxItem)?.Content is not string mossItem || !mossItem.StartsWith("MOSS-Image-SFT-Q8_0.gguf · MOSS-Image SFT") ||
-                    // the MOSS recipe's Download row is not offered: its model is in the folder as another file
-                    Array.FindIndex(ImageGen.Recipes, r => r.Id == "moss-image-sft") is var mossAt && MissingImageFiles(ImageGen.Recipes[mossAt], "").Count > 0 &&
-                        mossAt != recipes.SelectedIndex && (recipes.Items[mossAt] as ComboBoxItem)?.Visibility != Visibility.Collapsed ||
+                    // the folder's MOSS-Image-SFT-Q8_0.gguf is the MOSS recipe's own model in another quant: no row of its own; the recipe's
+                    // row is offered (not downloaded, it runs that file)
+                    SmokeFind<ComboBox>(ImagesView, c => c.Tag as string == "ImagesRecipe") is not { } recipes || recipes.Items.Count != ImageGen.Recipes.Length ||
+                    Array.FindIndex(ImageGen.Recipes, r => r.Id == "moss-image-sft") is var mossAt && (recipes.Items[mossAt] as ComboBoxItem) is not { Visibility: Visibility.Visible, Content: string mossItem } ||
+                    !mossItem.StartsWith("MOSS-Image SFT") || MissingImageFiles(ImageGen.Recipes[mossAt], "").Count > 0 && !mossItem.Contains("— on this PC") ||
                     SmokeFind<FrameworkElement>(ImagesView, e => e.Tag as string == "ImagesNegative") is not { } negative)
                     return Fail();
                 {
@@ -3307,10 +3307,13 @@ public partial class MainWindow : Window
                     await Settle();
                     if (!ReferenceEquals(ImageGen.Recipes[0], ImageGen.Defaults[0]) || AppSettings.Load().ImageQuants.Count != 0)
                         return Fail();
-                    recipes.SelectedIndex = recipes.Items.Count - 1; // the folder's MOSS
+                    recipes.SelectedIndex = mossAt; // the folder's MOSS: an entry of the MOSS row's quant list
                     await Settle();
-                    if (_imgQuant.Visibility != Visibility.Collapsed)
+                    if (_imgQuant.Visibility != Visibility.Visible || !Quants().Split(',').Any(q => q.StartsWith("Q8_0 · ") && q.Contains("✓ · on this PC")))
+                    {
+                        Console.Error.WriteLine($"ui-smoke: the MOSS row's quants [{Quants()}], {_imgQuant.Visibility}");
                         return Fail();
+                    }
                     // two text encoders that can serve the folder's MOSS: the Text encoder list shows them (the LoRA list, none there, does not);
                     // the pick is saved for the recipe and the run takes it. One encoder left: no list.
                     var (encoderA, encoderB) = (Path.Combine(imageModels, "Qwen3.5-9B-Q4_K_M.gguf"), Path.Combine(imageModels, "Qwen3.5-9B-Q8_0.gguf"));

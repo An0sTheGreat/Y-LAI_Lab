@@ -402,10 +402,40 @@ internal static class ImageGen
         return (m.Success && m.Index > 0 ? name[..m.Index] : name).TrimEnd('-', '_', '.', ' ');
     }
 
-    // A local file's quant entry label: QuantName's, else the precision anywhere in the name, else the file name.
-    public static string QuantLabel(string path) =>
-        QuantName(path) is var q && q != System.IO.Path.GetFileNameWithoutExtension(path) ? q
-            : QuantToken.Match(System.IO.Path.GetFileNameWithoutExtension(path)) is { Success: true } m ? m.Groups[1].Value.ToUpperInvariant() : System.IO.Path.GetFileName(path);
+    // A local file's quant entry label: the quant or precision token (QuantName's ending, else anywhere in the name; "FP8-COMFY"
+    // reads "FP8"), else QuantName's, else the file name.
+    public static string QuantLabel(string path)
+    {
+        var (name, q) = (System.IO.Path.GetFileNameWithoutExtension(path), QuantName(path));
+        return QuantToken.Match(q != name ? q : name) is { Success: true } m ? m.Groups[1].Value.ToUpperInvariant() : q != name ? q : System.IO.Path.GetFileName(path);
+    }
+
+    // The Images page's model list: every recipe (its Own files are its quant list's local entries), then the other models (Key:
+    // the recipe id or the group's name). PickAt: the row of a saved pick and the file it runs ("" = the recipe's repo quant): the
+    // row holding that file, else the recipe's row (-1: none). QuantEntries: a row's quant list, the repo's quants (a recipe row's
+    // only) then its files on this PC, less one a repo quant stands for (its download or a file of its name, which the recipe runs).
+    internal sealed record ModelRow(string Key, ImageRecipe Recipe, bool IsRecipe, List<LocalModel> Files);
+
+    public static List<ModelRow> ModelRows(IReadOnlyList<ImageRecipe> recipes, IEnumerable<LocalModel> locals)
+    {
+        var groups = GroupLocal(recipes, locals);
+        return [.. recipes.Select(r => new ModelRow(r.Id, r, true, [.. groups.Where(g => g.Own && g.Recipe == r).SelectMany(g => g.Files)])),
+            .. groups.Where(g => !g.Own).Select(g => new ModelRow(g.Name, g.Recipe, false, g.Files))];
+    }
+
+    public static (int Row, string Pick) PickAt(IReadOnlyList<ModelRow> rows, string recipeId, string local)
+    {
+        var at = local.Length == 0 ? -1 : rows.ToList().FindIndex(r => r.Files.Any(f => string.Equals(f.Path, local, StringComparison.OrdinalIgnoreCase)));
+        return at >= 0 ? (at, rows[at].Files.First(f => string.Equals(f.Path, local, StringComparison.OrdinalIgnoreCase)).Path)
+            : (rows.ToList().FindIndex(r => r.IsRecipe && r.Key == recipeId), "");
+    }
+
+    public static List<(ImageFile? Repo, string Local)> QuantEntries(ModelRow row, IReadOnlyList<ImageFile> repo) =>
+    [
+        .. (row.IsRecipe ? repo : []).Select(q => ((ImageFile?)q, "")),
+        .. row.Files.Where(f => !row.IsRecipe || !repo.Any(q => string.Equals(System.IO.Path.GetFileName(q.Path), System.IO.Path.GetFileName(f.Path), StringComparison.OrdinalIgnoreCase)))
+            .Select(f => ((ImageFile?)null, f.Path)),
+    ];
 
     public static List<LocalGroup> GroupLocal(IReadOnlyList<ImageRecipe> recipes, IEnumerable<LocalModel> locals)
     {
@@ -946,6 +976,22 @@ internal static class ImageGen
                 sft.Recipe == mossRecipe && mossBase.Path.EndsWith("Base-BF16.gguf") && zRow == zFile &&
                 sft.Files.Select(f => QuantLabel(f.Path)).SequenceEqual(["Q4_K", "Q8_0", "BF16"]) && QuantLabel("model-fp8.scaled.safetensors") == "FP8",
                 $"GroupLocal: the model rows and their quants ({string.Join("; ", grouped.Select(g => $"{g.Name} {g.Own} {g.Files.Count}"))})");
+            Check(QuantLabel("flux1-krea-dev-FP8-comfy.safetensors") == "FP8" && QuantLabel("flux1-dev-fp8_e4m3fn.safetensors") == "FP8_E4M3FN",
+                $"QuantLabel: only the precision token ({QuantLabel("flux1-krea-dev-FP8-comfy.safetensors")})");
+            // the page's rows: the recipes (Z-Image with its FP8, MOSS SFT with its three files), then MOSS Base; a saved pick finds
+            // its row and quant entry; a file named as a repo quant is that entry, not a second one
+            var zRecipe = Recipe("z-image-turbo");
+            var bf16 = @"D:\m\moss_image_sft_bf16.safetensors";
+            var rows = ModelRows([zRecipe, mossRecipe], new[] { @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q4_K.gguf", @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q8_0.gguf",
+                bf16, @"D:\m\MOSS-Image-Base-BF16.gguf" }.Select(p => new LocalModel(mossRecipe, p)).Append(zFile).Append(new LocalModel(zRecipe, @"C:\m\z_image_turbo-Q4_K.gguf")));
+            List<ImageFile> zRepo = [zRecipe.Files[0], zRecipe.Files[0] with { Path = "z_image_turbo-Q8_0.gguf" }];
+            var zq = rows.Count > 0 ? QuantEntries(rows[0], zRepo) : [];
+            Check(rows is [{ Key: "z-image-turbo", IsRecipe: true, Files.Count: 2 }, { Key: "moss-image-sft", IsRecipe: true, Files.Count: 3 }, { Key: "MOSS-Image Base", IsRecipe: false, Files.Count: 1 }] &&
+                PickAt(rows, "moss-image-sft", bf16.ToUpperInvariant()) == (1, bf16) && PickAt(rows, "moss-image-sft", @"D:\m\MOSS-Image-Base-BF16.gguf") == (2, @"D:\m\MOSS-Image-Base-BF16.gguf") &&
+                PickAt(rows, "z-image-turbo", "") == (0, "") && PickAt(rows, "z-image-turbo", @"C:\gone.gguf") == (0, "") && PickAt(rows, "nope", "") == (-1, "") &&
+                zq.Select(e => e.Repo?.Path ?? QuantLabel(e.Local)).SequenceEqual(["z_image_turbo-Q4_K.gguf", "z_image_turbo-Q8_0.gguf", "FP8"]) && zq.FindIndex(e => e.Local == zFile.Path) == 2 &&
+                QuantEntries(rows[1], [mossRecipe.Files[0]]).FindIndex(e => e.Local == bf16) > 0 && QuantEntries(rows[2], zRepo) is [(null, var baseFile)] && baseFile.EndsWith("Base-BF16.gguf"),
+                $"ModelRows/PickAt/QuantEntries: the page's rows, picks and quant entries ({string.Join("; ", rows.Select(r => $"{r.Key} {r.IsRecipe} {r.Files.Count}"))} | {string.Join(",", zq.Select(e => e.Repo?.Path ?? e.Local))})");
             // the Images page's scan: the image models folder's recipe download is the recipe, another quant there a model
             Directory.CreateDirectory(Path.GetDirectoryName(LocalPath(imgRoot, Recipes[0].Files[0]))!);
             File.WriteAllBytes(LocalPath(imgRoot, Recipes[0].Files[0]), [1]);

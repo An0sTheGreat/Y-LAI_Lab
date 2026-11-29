@@ -59,6 +59,9 @@ public partial class MainWindow
     // The user's models folder (AppSettings.ImageModelsFolder, else the Hugging Face cache): its image models follow the
     // recipes in the picker, and its files stand in for a recipe's downloads (a text encoder already there).
     private List<ImageGen.LocalModel> _imgLocal = [];
+    private List<ImageGen.ModelRow> _imgRows = []; // the model list's rows (ImageGen.ModelRows), set by each scan
+    private readonly Dictionary<string, string> _imgRowPick = []; // a row's (Key) file picked in the quant list, "" = its recipe's repo quant
+    private List<(ImageFile? Repo, string Local)> _imgQuantEntries = []; // the quant list's entries (ImageGen.QuantEntries)
     private List<string> _imgFolderFiles = [];
     private TextBlock _imgFolderText = null!;
     // OpenRouter instead of a local model: the panel shown, the model picked (id, name) and its providers in the order ticked.
@@ -88,13 +91,23 @@ public partial class MainWindow
     {
         try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanImages(ImageGen.ModelsRoot, ImageModelsFolder, _settings.HubDownloadFolder); } // the hub's own model folders too
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (_imgLocal, _imgFolderFiles) = ([], []); }
+        _imgRows = ImageGen.ModelRows(ImageGen.Recipes, _imgLocal);
     }
 
-    // The picker's item at index: a recipe (downloaded) or a model from the folder (its recipe and path).
-    private (ImageRecipe Recipe, string Local) ImageChoice(int index) =>
-        index >= ImageGen.Recipes.Length && index - ImageGen.Recipes.Length < _imgLocal.Count
-            ? (_imgLocal[index - ImageGen.Recipes.Length].Recipe, _imgLocal[index - ImageGen.Recipes.Length].Path)
-            : (ImageGen.Recipes[Math.Clamp(index, 0, ImageGen.Recipes.Length - 1)], "");
+    // The picker's item at index: a model row's recipe and the file picked for it in the quant list ("" = the recipe's repo quant).
+    // Not picked yet: the repo quant when the recipe is downloaded or has no file here, else the row's first file.
+    private (ImageRecipe Recipe, string Local) ImageChoice(int index)
+    {
+        if (index < 0 || index >= _imgRows.Count)
+            return (ImageGen.Recipes[Math.Clamp(index, 0, ImageGen.Recipes.Length - 1)], "");
+        var row = _imgRows[index];
+        var recipe = row.IsRecipe ? ImageGen.Recipes[index] : row.Recipe; // the recipe as its quant was picked since the scan
+        if (_imgRowPick.TryGetValue(row.Key, out var pick) && (pick.Length == 0 ? row.IsRecipe : row.Files.Any(f => f.Path == pick)))
+            return (recipe, pick);
+        return (recipe, row.IsRecipe && (row.Files.Count == 0 || !MissingImageFiles(recipe, "").Contains(recipe.Files[0])) ? "" : row.Files[0].Path);
+    }
+
+    private string RowName(int index) => index >= 0 && index < _imgRows.Count && !_imgRows[index].IsRecipe ? _imgRows[index].Key : ImageChoice(index).Recipe.Name;
 
     private void OpenImages()
     {
@@ -253,16 +266,23 @@ public partial class MainWindow
         _imgQuant = new ComboBox { Tag = "ImagesQuant", Width = 170, Margin = new Thickness(8, 0, 0, 0), ToolTip = "The model's quant: smaller downloads faster and needs less VRAM, larger looks better. The text encoder and VAE are shared by every quant." };
         _imgQuant.SelectionChanged += (_, _) =>
         {
-            if (_imgApplying || _imgQuant.SelectedIndex < 0 || _imgRecipe.SelectedIndex is not (>= 0 and var at) || at >= ImageGen.Recipes.Length ||
-                !_imgQuantLists.TryGetValue(ImageGen.Recipes[at].Id, out var list))
+            if (_imgApplying || _imgQuant.SelectedIndex < 0 || _imgQuant.SelectedIndex >= _imgQuantEntries.Count || _imgRecipe.SelectedIndex is not (>= 0 and var at) || at >= _imgRows.Count)
                 return;
-            var (id, pick) = (ImageGen.Recipes[at].Id, list[_imgQuant.SelectedIndex]);
-            if (pick.Path == ImageGen.Defaults[at].Files[0].Path)
-                _settings.ImageQuants.Remove(id);
-            else
-                _settings.ImageQuants[id] = pick;
-            _settings.Save();
-            ImageGen.SetQuant(id, pick);
+            var (repo, local) = _imgQuantEntries[_imgQuant.SelectedIndex];
+            _imgRowPick[_imgRows[at].Key] = local; // a file on this PC, or "" for the repo quant
+            if (repo is not null)
+            {
+                var id = ImageGen.Recipes[at].Id;
+                if (repo.Path == ImageGen.Defaults[at].Files[0].Path)
+                    _settings.ImageQuants.Remove(id);
+                else
+                    _settings.ImageQuants[id] = repo;
+                _settings.Save();
+                ImageGen.SetQuant(id, repo);
+            }
+            var now = ReadImageSettings(); // the same recipe with the picked file, the settings kept
+            now.LocalModel = local;
+            ApplyImageSettings(now);
             RefreshImageRecipes(); // the list's Download sizes
         };
         DockPanel.SetDock(_imgQuant, Dock.Right);
@@ -798,8 +818,10 @@ public partial class MainWindow
     private void ApplyImageSettings(ImageSettings s)
     {
         _imgApplying = true;
-        var local = _imgLocal.FindIndex(m => s.LocalModel.Length > 0 && string.Equals(m.Path, s.LocalModel, StringComparison.OrdinalIgnoreCase));
-        var recipe = local >= 0 ? _imgLocal[local].Recipe : ImageGen.Recipe(s.RecipeId);
+        var (row, pick) = ImageGen.PickAt(_imgRows, s.RecipeId, s.LocalModel); // the row holding the saved file, else its recipe's
+        if (row < 0)
+            row = Array.IndexOf(ImageGen.Recipes, ImageGen.Recipe(s.RecipeId));
+        var recipe = row < ImageGen.Recipes.Length ? ImageGen.Recipes[row] : _imgRows[row].Recipe;
         _imgSharedMode = s.SharedModel.Length > 0;
         _imgRemoteMode = !_imgSharedMode && s.RemoteModel.Length > 0;
         if (_imgRemoteMode)
@@ -810,7 +832,11 @@ public partial class MainWindow
             _imgSharedModel.SelectedIndex = _imgShared.FindIndex(m => m.Id == s.SharedModel);
         }
         else // in shared mode RecipeId is the primary PC's id: the local pick stays as it was
-            _imgRecipe.SelectedIndex = local >= 0 ? ImageGen.Recipes.Length + local : Array.IndexOf(ImageGen.Recipes, recipe); // the local pick is kept in OpenRouter mode too, for the way back
+        {
+            if (row < _imgRows.Count)
+                _imgRowPick[_imgRows[row].Key] = pick;
+            _imgRecipe.SelectedIndex = row; // the local pick is kept in OpenRouter mode too, for the way back
+        }
         RefreshImageQuant();
         if (recipe.Plain is not null) // a dropped picture's switch too, kept for the recipe
         {
@@ -929,7 +955,7 @@ public partial class MainWindow
         _imgVramHintRow.Visibility = Shown(!_imgRemoteMode && !_imgSharedMode);
         _imgModelBadge.Text = _imgSharedMode ? SharedPick?.Name ?? _imgSharedId
             : _imgRemoteMode ? (_imgRemoteModel.Name.Length > 0 ? _imgRemoteModel.Name : _imgRemoteModel.Id)
-            : _imgRecipe.SelectedIndex < 0 ? "" : ImageChoice(_imgRecipe.SelectedIndex) is var (r, l) && l.Length > 0 ? Path.GetFileName(l) : r.Name;
+            : _imgRecipe.SelectedIndex < 0 ? "" : RowName(_imgRecipe.SelectedIndex) + (ImageChoice(_imgRecipe.SelectedIndex).Local is { Length: > 0 } l ? " · " + ImageGen.QuantLabel(l) : "");
         foreach (var control in _imgLocalOnly) // the primary PC takes the settings, but not this PC's runtime
             control.Visibility = Shown(!_imgRemoteMode && !(_imgSharedMode && control == ((FrameworkElement)_imgRuntimeText.Parent).Parent));
         _imgNegativeRow.Visibility = Shown(_imgSharedMode ? SharedPick?.Negative == true
@@ -1263,22 +1289,19 @@ public partial class MainWindow
         _imgApplying = true;
         string Gb(long b) => $"{b / (double)(1L << 30):0.0} GB";
         long Missing(ImageRecipe r, string local) => MissingImageFiles(r.Turbo(TurboOn(r)), local).Sum(f => f.Size);
-        // the items keep their places (ImageChoice reads the index): one not downloaded is collapsed (Model Hub downloads them), never the current pick
-        _imgRecipe.ItemsSource = ImageGen.Recipes.Select((r, i) =>
+        // the rows keep their places (ImageChoice reads the index): a recipe neither downloaded nor with a file here is collapsed (Model
+        // Hub downloads them), never the current pick; a row's state is its picked quant's
+        _imgRecipe.ItemsSource = _imgRows.Select((row, i) =>
             {
-                var missing = Missing(r, "");
+                var (r, local) = ImageChoice(i);
+                var missing = Missing(r, local);
+                var state = local.Length == 0 ? missing == 0 ? "Downloaded" : $"Download ({Gb(missing)})" : missing == 0 ? "on this PC" : $"on this PC, needs {Gb(missing)} of parts";
                 return new ComboBoxItem
                 {
-                    Content = $"{r.Name}{(r.Note.Length > 0 ? " · " + r.Note : "")} — {(missing == 0 ? "Downloaded" : $"Download ({Gb(missing)})")}",
-                    Visibility = (missing > 0 || RecipeCovered(r)) && i != index ? Visibility.Collapsed : Visibility.Visible,
+                    Content = row.IsRecipe ? $"{r.Name}{(r.Note.Length > 0 ? " · " + r.Note : "")} — {state}" : $"{row.Key} — {state}",
+                    Visibility = row.Files.Count == 0 && missing > 0 && i != index ? Visibility.Collapsed : Visibility.Visible,
                 };
-            })
-            .Concat(_imgLocal.Select((m, i) =>
-            {
-                var missing = Missing(m.Recipe, m.Path);
-                return new ComboBoxItem { Content = $"{Path.GetFileName(m.Path)} · {m.Recipe.Name} — {(missing == 0 ? "on this PC" : $"on this PC, needs {Gb(missing)} of parts")}",
-                    Visibility = IsRecipeFile(m) && ImageGen.Recipes.Length + i != index ? Visibility.Collapsed : Visibility.Visible };
-            })).ToList();
+            }).ToList();
         _imgRecipe.SelectedIndex = Math.Clamp(index, 0, _imgRecipe.Items.Count - 1);
         _imgFolderText.Text = _imgLocal.Count == 0 && ImageGen.Recipes.All(r => Missing(r, "") > 0) ? "No image models downloaded yet: get one in Model Hub"
             : $"{(_imgLocal.Count == 0 ? "No image models" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")}")} in {ImageModelsFolder}";
@@ -1287,29 +1310,39 @@ public partial class MainWindow
         RefreshImageQuant();
     }
 
-    // The quant list beside the model list: the picked recipe's quants (fetched from its repo once), hidden for a folder model.
+    // The quant list beside the model list: the picked row's quants, a recipe's from its repo (fetched once) then the row's files on
+    // this PC (ImageGen.QuantEntries); the entry it runs selected.
     private void RefreshImageQuant()
     {
         RefreshImageParts();
         var at = _imgRecipe.SelectedIndex;
-        _imgQuant.Visibility = at >= 0 && at < ImageGen.Recipes.Length ? Visibility.Visible : Visibility.Collapsed;
+        _imgQuant.Visibility = at >= 0 && at < _imgRows.Count ? Visibility.Visible : Visibility.Collapsed;
         if (_imgQuant.Visibility != Visibility.Visible)
             return;
-        var recipe = ImageGen.Recipes[at];
-        if (!_imgQuantLists.TryGetValue(recipe.Id, out var list))
+        var (recipe, pick) = ImageChoice(at);
+        List<ImageFile> list = [];
+        if (_imgRows[at].IsRecipe && !_imgQuantLists.TryGetValue(recipe.Id, out list!))
         {
             list = [recipe.Files[0]];
             FetchImageQuants(at);
         }
+        string Gb(long b) => $"{b / (double)(1L << 30):0.0} GB";
         var applying = _imgApplying;
         _imgApplying = true;
-        _imgQuant.ItemsSource = list.Select(f => new ComboBoxItem
+        _imgQuantEntries = ImageGen.QuantEntries(_imgRows[at], list);
+        _imgQuant.ItemsSource = _imgQuantEntries.Select(e => e.Repo is { } f ? new ComboBoxItem
         {
-            Content = $"{ImageGen.QuantName(f.Path)} · {f.Size / (double)(1L << 30):0.0} GB{(HubDownloader.IsDownloaded(ImageGen.ModelsRoot, HubLayout.Flat, f.Repo, f.Path) ? " ✓" : "")}",
+            Content = $"{ImageGen.QuantName(f.Path)} · {Gb(f.Size)}{(HubDownloader.IsDownloaded(ImageGen.ModelsRoot, HubLayout.Flat, f.Repo, f.Path) ? " ✓" : "")}",
             ToolTip = $"{f.Repo}/{f.Path}",
+        } : new ComboBoxItem
+        {
+            Content = $"{ImageGen.QuantLabel(e.Local)} · {Gb(FileSize(e.Local))} ✓ · on this PC" +
+                (MissingImageFiles(recipe.Turbo(TurboOn(recipe)), e.Local).Sum(m => m.Size) is > 0 and var parts ? $", needs {Gb(parts)} of parts" : ""),
+            ToolTip = e.Local,
         }).ToList();
-        _imgQuant.SelectedIndex = list.FindIndex(f => f.Path == recipe.Files[0].Path);
+        _imgQuant.SelectedIndex = _imgQuantEntries.FindIndex(e => pick.Length > 0 ? e.Local == pick : e.Repo?.Path == recipe.Files[0].Path);
         _imgApplying = applying;
+        static long FileSize(string path) { try { return new FileInfo(path).Length; } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return 0; } }
     }
 
     // The Text encoder and LoRA lists beside the quant: the files on this PC that can be that part of the picked model
@@ -1598,13 +1631,6 @@ public partial class MainWindow
                 try { File.Delete(zip); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         }
     }
-
-    // A folder model that is its recipe's own main file (the recipe's row already shows it).
-    private bool IsRecipeFile(ImageGen.LocalModel m) =>
-        string.Equals(ImageGen.Paths(m.Recipe, "", _imgFolderFiles, ImageGen.ModelsRoot)[0], m.Path, StringComparison.OrdinalIgnoreCase);
-
-    // A recipe not downloaded whose model is already on this PC as another file (another quant of it): its Download row is not offered.
-    private bool RecipeCovered(ImageRecipe r) => MissingImageFiles(r, "").Count > 0 && _imgLocal.Any(m => m.Recipe == r && !IsRecipeFile(m));
 
     // The recipe's files that are neither in the models folder nor downloaded yet.
     private List<ImageFile> MissingImageFiles(ImageRecipe recipe, string local) => ImageGen.Missing(recipe, local, _imgFolderFiles, ImageGen.ModelsRoot);
