@@ -4193,6 +4193,15 @@ def extract_memory(config: dict[str, Any], role: str, folder: Path, user: str) -
         return 0
 
 
+def refuse_hosted_after_memory(config: dict[str, Any], role: str, request: dict[str, Any]) -> None:
+    """A chat memory has touched (the request's memory_used) stays on this PC: a hosted model never gets its history or
+    summary (the owner's ruling). Raises before any model call; Chat and Code turns both check it."""
+    if request.get("memory_used") and MEMORY_LOCAL_ONLY and role_settings(config, role)[0].llama_port == 0:
+        title = display_name(config, role)
+        raise WorkflowError(f"This chat has used your memory, which never leaves this PC, so {title} (a hosted model) can't "
+                            f"continue it. Start a new chat to use {title}, or switch back to a model on this PC.")
+
+
 def run_chat(config: dict[str, Any], request_path: Path) -> int:
     """One chat turn on one worker (default: the planner) that may delegate deeper work. No workflow files; other tools
     only as the request switches them on (search, utilities, skills). A legacy "mode" field is ignored."""
@@ -4209,10 +4218,7 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     role = str(request.get("worker") or "planner")
     worker = chat_worker(config, role)
     title = display_name(config, role)
-    # a chat memory has touched stays on this PC: a hosted model never gets its history or summary (the owner's ruling)
-    if request.get("memory_used") and MEMORY_LOCAL_ONLY and role_settings(config, role)[0].llama_port == 0:
-        raise WorkflowError(f"This chat has used your memory, which never leaves this PC, so {title} (a hosted model) can't "
-                            f"continue it. Start a new chat to use {title}, or switch back to a model on this PC.")
+    refuse_hosted_after_memory(config, role, request)
     used = []
 
     def memory_used():  # the launcher marks the chat memory-touched; once per turn
@@ -6470,6 +6476,7 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     if action == "chat" and role not in BUILTIN_ROLES and all(w["id"] != role for w in custom_workers(config)):
         role = "planner"
     chat_worker(config, role)
+    refuse_hosted_after_memory(config, role, request)  # a chat memory touched before it had a folder
     folders = with_super_access(request_folders(request.get("folders")), request)
     config, plain = with_effort(config, request), config  # the turn's model calls; the quiet title call keeps `plain`
     if action == "write_project":
