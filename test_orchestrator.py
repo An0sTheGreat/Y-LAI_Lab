@@ -6398,6 +6398,7 @@ class LlamaCppTests(unittest.TestCase):
         self.emit = self.enterContext(patch.object(orchestrator, "emit"))
         self.enterContext(patch.object(orchestrator, "EVENTS", False))  # chat requests go through _request, not the stream
         self.loaded = self.enterContext(patch.object(orchestrator, "LOADED_BY_RUN", {}))
+        self.enterContext(patch.object(orchestrator, "STARTED_BY_RUN", set()))
         self.alive = set()  # pids llama_alive reports as running llama-servers; os.kill removes them
         self.enterContext(patch.object(orchestrator, "llama_alive", side_effect=lambda pid: pid in self.alive))
         self.kill = self.enterContext(patch.object(orchestrator.os, "kill", side_effect=lambda pid, sig: self.alive.discard(pid)))
@@ -7595,10 +7596,14 @@ class LearnRunTests(unittest.TestCase):
         self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.t0 = 1_000_000.0
         self.now = [self.t0]
-        self.days, self.nights, self.stops = [], [], []
+        self.days, self.nights, self.stops, self.pauses = [], [], [], []
 
     def clock(self):
         return self.now[0]
+
+    def pause(self, seconds):
+        self.pauses.append(seconds)
+        self.now[0] += seconds
 
     def day(self, folder, ask, run_check, settings, **kw):
         """run_day: two passes, then the day's hours spent."""
@@ -7619,7 +7624,7 @@ class LearnRunTests(unittest.TestCase):
 
     def learn(self):
         with patch.object(self.learning, "run_day", self.day), patch.object(self.sleep, "run_night", self.night):
-            return orchestrator.run_learn({}, self.folder, False, clock=self.clock)
+            return orchestrator.run_learn({}, self.folder, False, clock=self.clock, pause=self.pause)
 
     def build(self, build_id, live=False):
         """A READY build of the student (live when asked); returns its adapter path."""
@@ -7637,12 +7642,57 @@ class LearnRunTests(unittest.TestCase):
     def test_day_night_cycle_respects_max_hours(self):
         learn_folder(self.folder, self.gguf, max_hours=3, work_hours=2, sleep_min_examples=2)
         self.assertEqual(self.learn(), 0)
-        # day 1: 2h; the night may last until the run's end (3h) and is done at 2.5h; day 2 gets the last half hour
-        self.assertEqual(self.days, [(2.0, None), (0.5, None)])
+        # day 1: 2h; the night may last until the run's end (3h), is done at 2.5h and waits out the rest of its window
+        self.assertEqual(self.days, [(2.0, None)])
         self.assertEqual(self.nights, [3 * 3600.0])
-        self.assertEqual(self.stops, [False, True, False, True])  # the day ends once sleep_min_examples passes were counted
+        self.assertEqual(sum(self.pauses), 1800)
+        self.assertEqual(self.stops, [False, True])  # the day ends once sleep_min_examples passes were counted
         lines = [json.loads(line) for line in self.out.getvalue().splitlines() if line.startswith("{")]
         self.assertIn({"night": 1, "outcome": "skipped", "reason": "", "build": None, "live_after": None}, lines)
+
+    def idle_day(self, folder, ask, run_check, settings, **kw):
+        """run_day with nothing to do: returns at once (work_hours 0, or sleep_min_examples 0)."""
+        self.days.append(settings["hours"])
+        if len(self.days) > 100:
+            raise AssertionError("the day/night loop spins")
+        return {"logged": 0}
+
+    def quick_night(self, folder, deps, settings, clock, deadline=None):
+        """run_night with nothing to train: done in a second."""
+        self.nights.append(deadline)
+        if len(self.nights) > 100:
+            raise AssertionError("the day/night loop spins")
+        self.now[0] += 1
+        return {"night": len(self.nights), "outcome": "skipped", "reason": "", "build": None, "live_after": None}
+
+    def idle_learn(self):
+        with patch.object(self.learning, "run_day", self.idle_day), patch.object(self.sleep, "run_night", self.quick_night):
+            return orchestrator.run_learn({}, self.folder, False, clock=self.clock, pause=self.pause)
+
+    def test_work_hours_zero_one_night_per_sleep_window(self):
+        learn_folder(self.folder, self.gguf, max_hours=24, work_hours=0)
+        self.assertEqual(self.idle_learn(), 0)
+        self.assertLessEqual(len(self.nights), 24 / 24 + 1)
+        self.assertEqual(self.now[0], self.t0 + 24 * 3600)
+        self.assertLessEqual(max(self.pauses), 60)  # STOP is looked at every idle_poll_seconds
+
+    def test_stop_ends_the_sleep_window_wait(self):
+        learn_folder(self.folder, self.gguf, max_hours=24, work_hours=0)
+        pause = self.pause
+
+        def stop_on_third(seconds):
+            pause(seconds)
+            if len(self.pauses) == 3:
+                (self.folder / "STOP").write_text("")
+
+        self.pause = stop_on_third
+        self.assertEqual(self.idle_learn(), 0)
+        self.assertEqual((len(self.nights), self.pauses), (1, [60, 60, 60]))
+
+    def test_idle_cycle_without_nights_waits(self):
+        learn_folder(self.folder, self.gguf, max_hours=1, work_hours=1, sleep_min_examples=0)
+        self.assertEqual(self.idle_learn(), 0)
+        self.assertEqual((len(self.days), self.nights, set(self.pauses)), (60, [], {60}))
 
     def test_no_night_when_sleep_hours_zero(self):
         learn_folder(self.folder, self.gguf, max_hours=2, work_hours=2)
@@ -7767,6 +7817,19 @@ class LearnServerTests(unittest.TestCase):
         self.assertNotIn(8899, self.stopped_ports())
         self.assertNotIn(41, [c.args[0] for c in self.kill.call_args_list])
         self.assertEqual(self.recorded(), {8899: 41, 8900: 77})  # the student loaded beside the user's server
+
+    def test_learn_run_never_stops_a_reused_server(self):
+        args = orchestrator.llama_args(self.model_file, self.AUTO, 8899)  # the user's server, its args the role's exactly
+        self.state_file().write_text(json.dumps({"servers": [
+            {"pid": 41, "port": 8899, "signature": " ".join(args), "args": args, "model_file": str(self.model_file), "log": "y",
+             "last_used": 1.0}]}))
+        os.environ["AGENT_ORCHESTRATOR_MULTI_MODEL"] = "always"
+        with patch.object(orchestrator, "LEARN_RUN", True):
+            self.client().ensure_model("planner", False)
+            self.assertEqual((self.popen.call_count, list(self.loaded.values())[0].llama_port), (0, 8899))  # reused
+            orchestrator.unload_models()
+        self.assertNotIn(8899, self.stopped_ports())
+        self.assertEqual(self.recorded(), {8899: 41})
 
     def recorded(self):
         return {s["port"]: s["pid"] for s in json.loads(self.state_file().read_text())["servers"]}

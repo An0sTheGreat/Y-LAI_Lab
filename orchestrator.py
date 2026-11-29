@@ -1583,9 +1583,8 @@ def llama_ensure(client: ApiClient, role: str) -> str:
         # mode, unless another worker of this run still uses it; two copies overflow the GPU into shared memory. A learn
         # run stops only copies it started: one it did not start (the user's chat server) stays and this one loads beside
         in_use = {c.llama_port for c in LOADED_BY_RUN.values() if c is not client}
-        ours = {c.llama_port for c in LOADED_BY_RUN.values()}
         for stale in [s for s in servers if os.path.normcase(str(s.get("model_file") or "")) == os.path.normcase(str(model_file))
-                      and s.get("port") not in in_use and (not LEARN_RUN or s.get("port") in ours)]:
+                      and s.get("port") not in in_use and (not LEARN_RUN or s.get("port") in STARTED_BY_RUN)]:
             print(f"[{name}] unloading the copy of {model_file.name} loaded with other settings")
             emit("unloading", role=role, model=llama_alias(stale), port=stale.get("port"))
             llama_stop(stale.get("port"))
@@ -1629,6 +1628,7 @@ def llama_ensure(client: ApiClient, role: str) -> str:
                 llama_stop(port)
                 raise WorkflowError(f"{name}: llama-server did not load {model_file.name} within {client.timeout}s; see {log}")
             time.sleep(0.5)
+        STARTED_BY_RUN.add(port)
     client.llama_port, client.base_url = port, f"http://127.0.0.1:{port}/v1"
     # the server is always ours: stopped at the end of a workflow run (the same model on a second server gets its own key)
     key = path if path not in LOADED_BY_RUN or LOADED_BY_RUN[path].llama_port == port else f"{path}@{port}"
@@ -6670,14 +6670,17 @@ CHAT_MODE = False  # --chat/--code: models stay loaded after the turn; the launc
 # Models this run served on its own llama-server (path -> client); the server is stopped at exit.
 LOADED_BY_RUN: dict[str, "ApiClient"] = {}
 LEARN_RUN = False  # set by the learn modes: llama_ensure never stops a llama-server this run did not start
+STARTED_BY_RUN: set[int] = set()  # ports of the llama-servers this run started (a reused one is not among them)
 
 
 def unload_models() -> None:
-    """Free VRAM/RAM: unload only the models this run loaded, ignoring failures."""
+    """Free VRAM/RAM: unload only the models this run loaded, ignoring failures. A learn run stops only the servers it
+    started: one it reused (the user's chat server with matching args) stays."""
     for client in LOADED_BY_RUN.values():
-        if client.llama_port and llama_stop(client.llama_port):
+        if client.llama_port and (not LEARN_RUN or client.llama_port in STARTED_BY_RUN) and llama_stop(client.llama_port):
             print(f"[{client.title or client.role}] stopped llama-server")
     LOADED_BY_RUN.clear()
+    STARTED_BY_RUN.clear()
 
 
 def load_role(config: dict[str, Any], role: str) -> int:
@@ -6774,17 +6777,18 @@ def _learn_setup(config: dict[str, Any], folder: Path) -> Any:
                            ask=lambda task: ask_for(None)(task["payload"]["prompt"]), run_check=run_check, emit=emit, deps=deps)
 
 
-def run_learn(config: dict[str, Any], folder: Path, import_first: bool, clock: Any = time.time) -> int:
+def run_learn(config: dict[str, Any], folder: Path, import_first: bool, clock: Any = time.time, pause: Any = time.sleep) -> int:
     """--learn: days and nights for max_hours (learning.time_split) or until the STOP file. A day is learning.run_day for
     work_hours (cut to the time left), ended early once sleep_min_examples passes were counted; a night is sleep.run_night
-    until sleep_hours have passed or the run's end (sleep_hours 0: no nights). Each day's counts and each night's summary
-    are printed as one JSON line."""
+    until sleep_hours have passed or the run's end (sleep_hours 0: no nights). A night that ends early waits out the rest
+    of its sleep window (one night per window), and a cycle that logged no task and trained nothing waits idle_poll_seconds,
+    so work_hours 0 does not spin. Each day's counts and each night's summary are printed as one JSON line."""
     import learning, sleep
     s = _learn_setup(config, folder)
     if import_first:
         print(json.dumps(learning.import_sets(s.folder)), flush=True)
     max_h, work_h, sleep_h = learning.time_split(s.settings)
-    end, stop = clock() + max_h * 3600, s.folder / "STOP"
+    end, stop, idle = clock() + max_h * 3600, s.folder / "STOP", s.settings["idle_poll_seconds"]
     while not stop.exists() and clock() < end:
         passes = [0]
 
@@ -6797,10 +6801,16 @@ def run_learn(config: dict[str, Any], folder: Path, import_first: bool, clock: A
                                clock=clock, should_stop=lambda: passes[0] >= s.settings["sleep_min_examples"],
                                build=learning.build_id(s.profile, live["adapter"] if live else None), emit=emit)
         print(json.dumps(day), flush=True)
-        if not sleep_h or stop.exists() or clock() >= end:
-            continue
-        report = sleep.run_night(s.folder, s.deps, s.settings, clock, deadline=min(clock() + sleep_h * 3600, end))
-        print(json.dumps({key: report.get(key) for key in ("night", "outcome", "reason", "build", "live_after")}), flush=True)
+        trained = False
+        if sleep_h and not stop.exists() and clock() < end:
+            deadline = min(clock() + sleep_h * 3600, end)
+            report = sleep.run_night(s.folder, s.deps, s.settings, clock, deadline=deadline)
+            print(json.dumps({key: report.get(key) for key in ("night", "outcome", "reason", "build", "live_after")}), flush=True)
+            trained = bool(report.get("build"))
+            while not stop.exists() and clock() < deadline:  # the rest of the sleep window: no second night in it
+                pause(min(idle, deadline - clock()))
+        if not day.get("logged") and not trained and not stop.exists() and clock() < end:
+            pause(idle)
     return 0
 
 
