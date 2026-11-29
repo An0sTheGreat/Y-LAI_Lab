@@ -51,6 +51,7 @@ public partial class App : Application
             Chatterbox.ChatterboxSelfTest();
             ClipTools.SelfTest();
             AgentOrchestrator.MainWindow.LearningPagesSelfTest();
+            AgentOrchestrator.MainWindow.LearningPageSelfTest();
             Shutdown(0);
             return;
         }

@@ -17,7 +17,7 @@ namespace AgentOrchestrator;
 // UI thread). Both pages share LearningView; each change re-reads or updates the store and draws the page again.
 public partial class MainWindow
 {
-    private string? _learningPage; // "memory" or "knowledge" while LearningView shows it
+    private string? _learningPage; // "memory", "knowledge" or "learning" while LearningView shows it
     private static readonly SolidColorBrush LearningRed = new(Color.FromRgb(0xFF, 0x66, 0x7A)); // the pages' error colour, as Remote API's
     // the Knowledge page, kept between visits
     private JsonElement? _feeds;
@@ -45,8 +45,10 @@ public partial class MainWindow
         Reveal(LearningView, true);
         if (page == "memory")
             await RefreshMemory();
-        else
+        else if (page == "knowledge")
             await RefreshKnowledge();
+        else
+            await RefreshLearningPage(); // MainWindow.LearningPage.cs
     }
 
     private void CloseLearning()
