@@ -34,6 +34,8 @@ public partial class MainWindow
     private void InterruptWith(Conversation c, string text) => InterruptWith(c, new QueuedMessage(text, []));
 
     // The turn's end sends it (AfterTurn), so a stop that takes a moment, or a turn that ends on its own meanwhile, sends it once.
+    // Only from there, after the old turn's FinishChatTurn returned (a call's CallTurnFinished closes that turn's sentence queue
+    // before the new turn's CallTurnStarted makes one); !_chatBusy means FinishChatTurn is past both.
     // Another view's turn, or a second message while the stop is under way: queued behind.
     private void InterruptWith(Conversation c, QueuedMessage message)
     {
