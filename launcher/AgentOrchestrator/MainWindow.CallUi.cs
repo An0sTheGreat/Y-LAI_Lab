@@ -152,7 +152,7 @@ public partial class MainWindow
             _dictationTranscribe = _ => "Hello there";
             _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
             _speechTest = true;
-            var toolTurn = false;
+            bool toolTurn = false, interruptTurn = false;
             var steps = new List<string>(); // the step bubble as the tool turn went: running, ran, the reply
             string Bubble() => $"{(CallStepShown && CallStepBubble.Visibility == Visibility.Visible ? "shown" : "hidden")}|{CallStepTitle.Text}|{CallStepDetail.Text}|"
                 + $"{(CallStepGlyph.Text == CallStepDoneGlyph ? "done" : "running")}|{CallStepTrack.Visibility}";
@@ -164,6 +164,8 @@ public partial class MainWindow
                     _lines.Enqueue(Ev("""{"e":"delta","role":"planner","kind":"tool","index":0,"name":"read_file","text":"{\"path\":\"src/a.js\"}"}"""));
                     DrainLines();
                     steps.Add(Bubble());
+                    if (interruptTurn) // the user interrupts mid-step: the turn streams on without them
+                        InterruptCall();
                     _lines.Enqueue(Ev("""{"e":"done","role":"planner","final":false}"""));
                     _lines.Enqueue(Ev("""{"e":"tool","role":"planner","name":"read_file","args":"{\"path\":\"src/a.js\"}","result":"OK"}"""));
                     DrainLines();
@@ -225,9 +227,17 @@ public partial class MainWindow
             if (seen[0] is not ["shown", "Reading a file", var detail, "running", "Visible"] || !detail.Contains("a.js")
                 || seen[1] is not ["shown", "Reading a file", _, "done", "Collapsed"] || seen[2][0] != "hidden")
                 return Fail($"the step bubble (running / ran / replying): [{string.Join(" / ", steps)}]");
-            toolTurn = false;
             if (!await Until(() => CallNow == CallState.Listening && CallStepBubble.Visibility == Visibility.Collapsed))
                 return Fail($"after the tool turn: {CallNow}, the bubble {CallStepBubble.Visibility}");
+            // interrupted while the step runs: the tool's result arrives after, and the bubble stays away
+            (interruptTurn, reply) = (true, "Done anyway.");
+            steps.Clear();
+            await Task.Run(Phrase);
+            if (!await Until(() => steps.Count == 3) || !steps[0].StartsWith("shown|") || !steps[1].StartsWith("hidden|") || !steps[2].StartsWith("hidden|"))
+                return Fail($"the step bubble after an interrupt (running / ran / replying): [{string.Join(" / ", steps)}]");
+            (toolTurn, interruptTurn) = (false, false);
+            if (!await Until(() => CallNow == CallState.Listening && CallStepBubble.Visibility == Visibility.Collapsed))
+                return Fail($"after the interrupted tool turn: {CallNow}, the bubble {CallStepBubble.Visibility}");
             // a step still shown when the call ends leaves with it; shown, it sits centred on the orb, its tail 6 px above it
             ShowCallStep("", "Reading a file", "a.js", null, running: true, swap: false);
             await Task.Delay(350);
