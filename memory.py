@@ -9,7 +9,6 @@ CLI: python memory.py <folder> list | add <kind> <text> | edit <id> <text> | del
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import sys
 import time
@@ -106,8 +105,9 @@ class Memory:
         self.db.commit()
 
     def search(self, query: str, limit: int) -> list[dict]:
-        """Items matching any word of query, best first. Each word is quoted, so FTS syntax in query is literal."""
-        words = re.findall(r"\w+", query)
+        """Items matching any search term of query (learning.search_terms), best first. Each word is quoted, so FTS
+        syntax in query is literal."""
+        words = learning.search_terms(query, self.settings)
         if not words:
             return []
         match = " OR ".join(f'"{w}"' for w in words)

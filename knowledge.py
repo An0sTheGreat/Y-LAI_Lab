@@ -121,6 +121,7 @@ class Knowledge:
 
     def __init__(self, folder: Path):
         Path(folder).mkdir(parents=True, exist_ok=True)
+        self.settings = learning.load_settings(folder)
         self.db = sqlite3.connect(str(Path(folder) / "knowledge.db"))
         self.db.executescript("""CREATE TABLE IF NOT EXISTS claims (id INTEGER PRIMARY KEY, source TEXT, link TEXT,
                 title TEXT, text TEXT, published TEXT, date_source TEXT, fetched REAL,
@@ -148,8 +149,9 @@ class Knowledge:
         return cur.rowcount == 1
 
     def search(self, query: str, limit: int) -> list[dict]:
-        """Best FTS matches for any of the query's words. Each word is quoted, so the text is never FTS syntax."""
-        words = re.findall(r"\w+", query or "")
+        """Best FTS matches for any of the query's search terms (learning.search_terms). Each word is quoted, so the text
+        is never FTS syntax."""
+        words = learning.search_terms(query, self.settings)
         if not words:
             return []
         cols = ", ".join("c." + c for c in self.COLUMNS)
