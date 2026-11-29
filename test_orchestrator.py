@@ -3093,6 +3093,13 @@ class CodeTests(unittest.TestCase):
         return code, log, events, unloaded
 
     MSGS = [{"role": "user", "content": "add a readme"}]
+
+    def test_memory_touched_code_turn_refuses_hosted_model(self):
+        # a Code conversation memory touched while it had no folder keeps the rule once it gets one
+        with self.assertRaises(orchestrator.WorkflowError) as caught:
+            self.code({"action": "chat", "worker": "planner", "messages": self.MSGS, "memory_used": True}, {"planner": ["x"]})
+        self.assertIn("Start a new chat", str(caught.exception))
+
     IMAGE_GEN = {"model": "SDXL Base", "style": "sdxl", "width": 1536, "height": 1152, "negative": True, "unload_chat": False}
 
     def image_call(self, **arguments):

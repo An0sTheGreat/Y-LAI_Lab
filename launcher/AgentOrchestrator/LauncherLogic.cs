@@ -458,10 +458,11 @@ internal static class LauncherLogic
     // action "chat" (messages end with the user's) or "write_project" (the conversation so far, possibly empty).
     public static string BuildCodeRequest(string action, string worker, IEnumerable<ChatMessage> messages, string projectFolder, IEnumerable<CodeFolder> extraFolders,
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
-        string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false) =>
+        string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false) =>
         JsonSerializer.Serialize(new
         {
             action = action == "write_project" ? "write_project" : "chat",
+            memory_used = memoryUsed, // memory touched this conversation (as a folderless chat): hosted models are refused
             review, // "Review every turn": the reviewer checks the turn at its end
             engine = engine == "pi" ? "pi" : "",
             sandbox = new { network = sandboxNetwork, home = SandboxHome, full_access = fullAccess, super_access = superAccess }, // run_command's AppContainer (sandbox.py); full_access: no sandbox; super_access: file tools on every drive but System32
@@ -2347,6 +2348,8 @@ internal static class LauncherLogic
         var sandboxed = JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], sandboxNetwork: true))!;
         if ((bool)code["sandbox"]!["network"]! || !(bool)sandboxed["sandbox"]!["network"]! || (string)sandboxed["sandbox"]!["home"]! != SandboxHome)
             throw new InvalidOperationException("Sandbox request failed.");
+        if ((bool)code["memory_used"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], memoryUsed: true))!["memory_used"]!)
+            throw new InvalidOperationException("the code request carries memory_used");
         if ((bool)code["sandbox"]!["full_access"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], fullAccess: true))!["sandbox"]!["full_access"]!)
             throw new InvalidOperationException("Full access request failed.");
         if ((bool)code["sandbox"]!["super_access"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:pp", [], superAccess: true))!["sandbox"]!["super_access"]!)
