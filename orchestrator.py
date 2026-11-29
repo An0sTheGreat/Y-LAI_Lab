@@ -4165,14 +4165,15 @@ def learning_extras(request: dict[str, Any], query: str, memory_on: bool) -> tup
     return [LEARNING_TOOLS[n] for n in names], handlers, "".join(f"\n\n{b}" for b in blocks if b)
 
 
-def extract_memory(config: dict[str, Any], role: str, folder: Path, user: str, reply: str) -> None:
-    """After the reply: the answering role picks durable items out of the exchange (memory.EXTRACT_PROMPT) into the store,
-    then a memory_saved event. Never fails the turn: any error is one printed line."""
+def extract_memory(config: dict[str, Any], role: str, folder: Path, user: str) -> None:
+    """After the reply: the answering role picks durable items out of the user's message only (memory.EXTRACT_PROMPT) into
+    the store, then a memory_saved event. Never the reply: a reply repeating a deleted item would store it again. Never
+    fails the turn: any error is one printed line."""
     try:
         import learning, memory
         if not learning.load_settings(folder)["memory_extract"]:
             return
-        answer = ask_once(config, role, memory.EXTRACT_PROMPT, f"USER:\n{user}\n\nASSISTANT:\n{reply}", interactive=False, thinking=False)
+        answer = ask_once(config, role, memory.EXTRACT_PROMPT, user, interactive=False, thinking=False)
         mem = memory.Memory(folder)
         try:
             count = memory.save_extracted(mem, memory.parse_extracted(answer))
@@ -4230,7 +4231,7 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     if request.get("title") and (title := chat_title(config, role, messages, text)):
         emit("chat_title", text=title)
     if memory_on and not request.get("voice"):  # before "suggesting": the launcher ends the turn there
-        extract_memory(config, role, learning_folder(request), query, text)
+        extract_memory(config, role, learning_folder(request), query)
     if request.get("suggest") and not request.get("voice"):  # Settings → Suggest a next message; never in a call
         emit("suggesting")  # the launcher ends the turn here: the suggestion must not hold up the next message
         if line := chat_suggestion(config, role, system + extras[2], messages, extras[0], text):

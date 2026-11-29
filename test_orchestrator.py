@@ -7410,7 +7410,7 @@ class ChatLearningTests(unittest.TestCase):
         self.assertIn(("chat_reply", {"role": "planner", "text": "the answer"}), events)
         self.assertIn("[memory] extraction failed: model fell over", out.getvalue())
         self.assertEqual(log[1]["system"], self.memory.EXTRACT_PROMPT)  # the extraction call was made
-        self.assertEqual(log[1]["input"], "USER:\nwhat database should the cache use\n\nASSISTANT:\nthe answer")
+        self.assertEqual(log[1]["input"], "what database should the cache use")  # the user's message only, never the reply
 
     def test_extraction_runs_before_suggesting(self):
         saved = '[{"kind": "fact", "text": "I run a small bakery", "reason": ""}]'
@@ -7422,6 +7422,25 @@ class ChatLearningTests(unittest.TestCase):
         mem = self.memory.Memory(Path(self.folder))
         try:
             self.assertEqual([i["text"] for i in mem.items()], ["I run a small bakery"])
+        finally:
+            mem.close()
+
+    def test_reply_repeating_deleted_fact_is_not_stored_again(self):
+        item = self.add("preference", "My favourite colour is teal")
+        mem = self.memory.Memory(Path(self.folder))
+        try:
+            mem.delete(item)
+        finally:
+            mem.close()
+        # an extractor that saves whatever its input says about teal, as the real model did
+        echo = lambda config, role, system, user, **_: ('[{"kind": "fact", "text": "favourite colour is teal", "reason": ""}]'
+                                                         if "teal" in user else "[]")
+        with patch.object(orchestrator, "ask_once", echo):
+            code, *_ = self.chat("What is my favourite colour?", replies=["Your favourite colour is teal."], title=False)
+        self.assertEqual(code, 0)
+        mem = self.memory.Memory(Path(self.folder))
+        try:
+            self.assertEqual(mem.items(), [])
         finally:
             mem.close()
 
