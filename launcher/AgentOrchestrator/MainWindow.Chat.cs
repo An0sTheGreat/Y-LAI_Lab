@@ -1795,7 +1795,7 @@ public partial class MainWindow
                 if (!char.IsWhiteSpace(r.AnswerText[^1]))
                     r.AnswerText.Append("\n\n");
             }
-            var fresh = _toolArgs.Length == 0 || name != _callStepTool;
+            var fresh = _toolArgs.Length == 0 || name.Length > 0 && _callStepTool.Length > 0 && name != _callStepTool; // a name missing from a delta is not a new call
             _toolArgs.Append(text);
             if (CallTurnRunning)
                 CallStepDelta(kind, name, _toolArgs.ToString(), fresh); // the bubble above the call's orb
@@ -1804,9 +1804,10 @@ public partial class MainWindow
             ShowToolCall(r, role, _toolArgs.ToString(), name, path);
             return; // the call's result joins its section once it has run (AddCodeTool)
         }
+        var abandoned = _toolArgs.Length > 0; // a tool call cut off, or one that never ran
         _toolArgs.Clear();
         if (CallTurnRunning)
-            CallStepDelta(kind, name, "", fresh: false); // text after the last step: the bubble leaves
+            CallStepDelta(kind, name, "", fresh: false, abandoned); // text after the last step: the bubble leaves
         EndToolBlock(); // a call cut off, or one that never ran, is followed by other output
         r.Status.Visibility = Visibility.Collapsed; // the thinking or text itself shows what is happening
         if (r.Block is null || r.Block.Kind != kind)

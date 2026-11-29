@@ -54,6 +54,10 @@ public partial class MainWindow
 
     private bool CallTurnRunning => InCall && _chatBusy && _turn == _chat;
 
+    // The bubble only while the call is in the turn: an interrupt (Listening) or a mute hides it for the rest of the turn,
+    // which keeps streaming meanwhile.
+    private bool CallStepAllowed => CallTurnRunning && _callNow is CallState.Thinking or CallState.Speaking && !_callMuted;
+
     private bool _callStepShown, _callStepRunning, _callStepFading, _callStepDelegating;
     private string _callStepTool = "";
     private (string Glyph, string Title, string Detail, Brush? Tint) _callStepShows;
@@ -62,25 +66,29 @@ public partial class MainWindow
 
     // AppendChatDelta, in the call's turn: a tool call as it streams (a new one pops or crossfades the bubble), or the model's
     // text once the last step ran (it talks again: the bubble leaves).
-    private void CallStepDelta(string kind, string name, string args, bool fresh)
+    // abandoned: text after a tool call that never ran (cut off): its step is over too.
+    private void CallStepDelta(string kind, string name, string args, bool fresh, bool abandoned = false)
     {
         CallVisual.Writing();
         if (kind == "tool")
         {
+            if (!CallStepAllowed)
+                return;
             if (fresh)
                 CallVisual.Ripple(1);
-            _callStepTool = name;
-            var (glyph, title, detail) = CallStep(name, args);
+            if (fresh || name.Length > 0) // some engines stream the name only now and then: it sticks
+                _callStepTool = name;
+            var (glyph, title, detail) = CallStep(_callStepTool, args);
             ShowCallStep(glyph, title, detail, null, running: true, swap: fresh);
         }
-        else if (kind == "text" && !_callStepRunning && !_callStepDelegating)
+        else if (kind == "text" && (!_callStepRunning || abandoned) && !_callStepDelegating)
             HideCallStep();
     }
 
     // The tool ran: a check, or a warning for a result that starts with ERROR.
     private void CallStepDone(string name, string args, string result)
     {
-        if (!CallTurnRunning)
+        if (!CallStepAllowed)
             return;
         if (name == "delegate")
             _callStepDelegating = false;
@@ -95,7 +103,7 @@ public partial class MainWindow
     // chat_stage "delegate": the worker has the brief now.
     private void CallStepDelegated(string worker)
     {
-        if (!CallTurnRunning)
+        if (!CallStepAllowed)
             return;
         _callStepDelegating = true;
         CallVisual.Ripple(1.2);
