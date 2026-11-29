@@ -49,6 +49,21 @@ def load_settings(folder: Path) -> dict:
     return {**DEFAULTS, **json.loads(path.read_text(encoding="utf-8"))}
 
 
+def next_schedule(attempts: int, passes: int, verdict: str, now: float, settings: dict) -> tuple[str, float | None,
+                                                                                                 str | None]:
+    """(state, next_due, due_reason) after a verdict; attempts and passes already count it. The one scheduling rule,
+    used by Ledger.record and replayed by audit."""
+    if verdict == "pass":
+        days = settings["recheck_days"]
+        if passes <= len(days):
+            gap = days[passes - 1] - (days[passes - 2] if passes >= 2 else 0)
+            return "passed", now + gap * DAY_SECONDS, "recheck"
+        return "passed", None, None
+    if attempts - passes >= settings["retry_cap"]:
+        return "parked", None, None
+    return "failed", now + settings["retry_delay_hours"] * 3600.0, "retry"
+
+
 # ---- the task ledger
 
 class Ledger:
@@ -101,16 +116,7 @@ class Ledger:
         if task is None:
             raise KeyError(fp)
         attempts, passes = task["attempts"] + 1, task["passes"] + (verdict == "pass")
-        if verdict == "pass":
-            days = settings["recheck_days"]
-            state, next_due, reason = "passed", None, None
-            if passes <= len(days):
-                gap = days[passes - 1] - (days[passes - 2] if passes >= 2 else 0)
-                next_due, reason = now + gap * DAY_SECONDS, "recheck"
-        elif attempts - passes >= settings["retry_cap"]:
-            state, next_due, reason = "parked", None, None
-        else:
-            state, next_due, reason = "failed", now + settings["retry_delay_hours"] * 3600.0, "retry"
+        state, next_due, reason = next_schedule(attempts, passes, verdict, now, settings)
         with self.db:
             self.db.execute("""UPDATE tasks SET state = ?, attempts = ?, passes = ?, last_verdict = ?, next_due = ?,
                 due_reason = ?, updated = ? WHERE fingerprint = ?""",
@@ -579,3 +585,67 @@ def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, 
                  seconds=row["seconds"])
     finally:
         ledger.close()
+
+
+# ---- the audit
+
+def audit(folder: Path) -> dict:
+    """Phase 1's "Done when" over the work log: every row has a verdict and a grader, and every repeat of a fingerprint
+    was scheduled (its reason and time match a replay of next_schedule). A crash re-run (same fingerprint and attempt)
+    counts once, as its last row (the one the ledger recorded). Unparseable lines are skipped and counted."""
+    folder = Path(folder)
+    path = folder / "settings.json"  # read, never written: load_settings would create it in the audited folder
+    settings = {**DEFAULTS, **(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})}
+    bad: list = []
+    rows = list(WorkLog(folder).rows(bad=bad))
+    failures = [] if rows else ["no rows"]
+    missing = 0
+    for row in rows:
+        grader = row.get("grader")
+        if row.get("verdict") not in ("pass", "fail") or not (isinstance(grader, dict) and "rank" in grader
+                                                               and "name" in grader):
+            missing += 1
+            failures.append(f"{row.get('fingerprint')} attempt {row.get('attempt')}: no verdict or grader")
+    runs: dict = {}
+    for row in rows:
+        runs[(row.get("fingerprint"), row.get("attempt"))] = row
+    by_fp: dict = {}
+    for (fp, _), row in runs.items():
+        by_fp.setdefault(fp, []).append(row)
+    scheduled = unscheduled = 0
+    by_family: dict = {}
+    for fp, task_rows in by_fp.items():
+        attempts = passes = 0
+        due = None
+        for row in sorted(task_rows, key=lambda r: r.get("time", 0)):
+            t = row.get("time", 0)
+            if attempts:
+                if due[1] is not None and row.get("scheduled") == due[1] and t >= due[0]:
+                    scheduled += 1
+                else:
+                    unscheduled += 1
+                    failures.append(f"{fp} attempt {row.get('attempt')}: repeat not scheduled (schedule {due[1]} at "
+                                    f"{due[0]}, row {row.get('scheduled')} at {t})")
+            attempts += 1
+            passes += row.get("verdict") == "pass"
+            _, next_due, reason = next_schedule(attempts, passes, row.get("verdict"), t, settings)
+            due = (next_due, reason)
+            family = by_family.setdefault(row.get("family"), {"attempts": 0, "passes": 0})
+            family["attempts"] += 1
+            family["passes"] += row.get("verdict") == "pass"
+    times = [r["time"] for r in rows if "time" in r]
+    return {"rows": len(rows), "tasks": len(by_fp), "repeats_scheduled": scheduled, "repeats_unscheduled": unscheduled,
+            "missing_verdict": missing, "truncated": len(bad),
+            "hours_covered": round((max(times) - min(times)) / 3600.0, 2) if times else 0.0,
+            "by_family": by_family, "failures": failures}
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) != 3 or sys.argv[1] != "audit":
+        sys.exit("usage: python learning.py audit <learning folder>")
+    result = audit(Path(sys.argv[2]))
+    failures = result.pop("failures")
+    print("AUDIT FAILED: " + "\n  ".join(failures) if failures else "AUDIT OK")
+    print(json.dumps(result, indent=1))
+    sys.exit(1 if failures else 0)
