@@ -80,7 +80,10 @@ extraction can finish (Task 3, Step 4).
    - Model summarising and predictions are left to phase 5, which needs predictions as tests.
    - Grouping near-duplicates across sites is the spec's rule for tasks (phase 5). Here, one link is one claim.
 2. **Memory is local-only.** The brief forbids sending memory to a hosted model, which overrides the spec's "Memory works
-   with any model". With a hosted chat model, chat works as today, with no memory. Escalated to the owner in the summary.
+   with any model". With a hosted chat model, chat works as today, with no memory.
+   **Ruling (2026-11-29), the owner:** "Yes - keep off hosted models." Memory stays local-only, which overrides the spec's
+   "Memory works with any model, including remote ones". The code has one switch, `MEMORY_LOCAL_ONLY = True` in
+   `orchestrator.py`.
 3. **Extraction runs after each reply, in the same engine process.** It covers the last user message and the reply, on the
    same local model.
    - The extractor returns `[{"kind": "fact|preference|decision|wording", "text", "reason"}]` or `[]`.
