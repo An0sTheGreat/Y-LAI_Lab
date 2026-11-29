@@ -216,7 +216,7 @@ def main(argv: list[str]) -> object:
         return add_feed(folder, rest[0]) if command == "add-feed" else remove_feed(folder, rest[0])
     if command == "claims":
         offset = int(rest.pop(0)) if rest and rest[0].isdigit() else 0
-        page = learning.load_settings(folder)["feed_max_items"]  # ponytail: page size borrows feed_max_items
+        page = learning.load_settings(folder)["claims_page"]
         kb = Knowledge(folder)
         try:
             return kb.search(" ".join(rest), page) if rest else kb.claims(page, offset)
