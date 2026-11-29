@@ -3111,7 +3111,7 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(code, 0)
         tool = next(t for t in log[0]["tools"] if t["function"]["name"] == "generate_image")
         self.assertIn("1536x1152", tool["function"]["description"])
-        self.assertEqual(set(tool["function"]["parameters"]["properties"]), {"prompt", "negative", "seed", "count"})
+        self.assertEqual(set(tool["function"]["parameters"]["properties"]), {"prompt", "negative", "seed", "count", "image", "strength"})
         self.assertIn("use that file", log[0]["system"])  # an existing image file is used, not painted again
         self.assertIn("IMAGE GENERATION", log[0]["system"])
         self.assertIn("SDXL Base at 1536x1152", log[0]["system"])
@@ -3145,6 +3145,42 @@ class CodeTests(unittest.TestCase):
         self.assertEqual((blind, getattr(blind, "images", None)), ("Painted 1536x1152, seed 7", None))  # a model that cannot see: text only
         with patch.object(orchestrator, "launcher_call", lambda event, **d: None):  # stdin closed
             self.assertTrue(orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]("x").startswith("ERROR:"))
+
+    def test_generate_image_starts_from_a_picture_at_its_size(self):
+        start = self.root / "start.png"
+        start.write_bytes(b"\x89PNG")
+        asked = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: asked.append(d) or {"result": "ok", "image": ""}):
+            make = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]
+            make("a fox, oil painting", image=str(start))
+            make("a fox", image=f"  {start} ", strength=0.3, count=2)
+        self.assertEqual(asked[0], {"prompt": "a fox, oil painting", "negative": "", "seed": None, "init_image": str(start), "strength": 0.75})
+        self.assertEqual([(d["init_image"], d["strength"]) for d in asked[1:]], [(str(start), 0.3)] * 2)  # every picture of a count
+        tools, _, note = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})
+        self.assertIn("start picture's own size", tools[0]["function"]["description"])
+        self.assertIn("own size", tools[0]["function"]["parameters"]["properties"]["image"]["description"])
+        self.assertIn("set image to its full path", note)
+        self.assertIn("start picture's own size", note)
+        # OpenRouter models take no start picture: no image argument, no advice
+        tools, _, note = orchestrator.image_gen_extras({"image_gen": {**self.IMAGE_GEN, "style": ""}})
+        self.assertFalse({"image", "strength"} & set(tools[0]["function"]["parameters"]["properties"]))
+        self.assertNotIn("set image", note)
+
+    def test_generate_image_refuses_a_bad_start_picture_or_strength(self):
+        start = self.root / "start.png"
+        start.write_bytes(b"\x89PNG")
+        make = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]
+        asked = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: asked.append(d) or {"result": "ok"}):
+            for image, strength, why in [("start.png", None, "full path"), (str(self.root / "gone.png"), None, "existing picture"),
+                                         (str(self.root), None, "existing picture"), (str(start), 1.5, "from 0 to 1"),
+                                         (str(start), -0.1, "from 0 to 1"), (str(start), "lots", "a number")]:
+                with self.assertRaises(orchestrator.WorkflowError) as caught:
+                    make("a fox", image=image, strength=strength)
+                self.assertIn(why, str(caught.exception))
+            make("a fox", image=str(start), strength=0)
+            make("a fox", image=str(start), strength="1")
+        self.assertEqual([d["strength"] for d in asked], [0.0, 1.0])  # nothing was painted for a refused call
 
     def test_image_gen_count_makes_pictures_one_after_another(self):
         asked, made = [], iter(["line 1", "line 2", "ERROR: out of memory"])
