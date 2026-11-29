@@ -51,6 +51,12 @@ internal sealed class CallVisualizer : FrameworkElement
         (_bands, _speaking, _lastFeed) = (bands, speaking, _time);
     }
 
+    // A step of the work landed (a tool started or finished, a hand-off): a ripple from the top. 1 normal, ~0.7 a finished step, ~1.2 a hand-off.
+    internal void Ripple(double strength = 1) { }
+
+    // The model is writing (any delta): the thinking spin runs faster for a moment.
+    internal void Writing() { }
+
     // The swing each point aims for: point i and its mirror (63 - i) read the same band, low bands at the top; the bands are
     // interpolated between, the high ones lifted (a voice is mostly low), and the whole blob swells a little with the loudness.
     internal static double[] Targets(float[] bands, int points = Points) => Targets(bands, new double[points]);
