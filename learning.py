@@ -47,6 +47,7 @@ DEFAULTS = {
     "feed_max_items": 50,
     "knowledge_lookup": 5,
     "knowledge_block_chars": 2000,
+    "claims_page": 50,
 }
 DAY_SECONDS = 86400.0
 
