@@ -77,6 +77,7 @@ DEFAULTS = {
     "trainer_llama_cpp": "",
     "trainer_max_idle_gb": 2.0,
     "trainer_timeout_minutes": 60,
+    "forget_tolerance": 2,  # --learn-test: family A may drop at most this many points from night A to night C (spec)
 }
 DAY_SECONDS = 86400.0
 
@@ -467,19 +468,21 @@ def intake_backlog(folder: Path, ledger: Ledger, settings: dict) -> int:
     return added
 
 
-def pick(ledger: Ledger, now: float, skip: set[str] = frozenset()) -> dict | None:
+def pick(ledger: Ledger, now: float, skip: set[str] = frozenset(), families: set[str] | None = None) -> dict | None:
     """Due scheduled repeats (oldest due first), then queued backlog tasks, then queued problem-set tasks from the
-    least-worked family (ties by name), which rotates the families. Fingerprints in `skip` are passed over. None when
-    idle."""
-    due = [t for t in ledger.due(now) if t["fingerprint"] not in skip]
+    least-worked family (ties by name), which rotates the families. Fingerprints in `skip` are passed over; with
+    `families`, only tasks of those families (backlog tasks are family "backlog"). None when idle."""
+    due = [t for t in ledger.due(now) if t["fingerprint"] not in skip and (families is None or t["family"] in families)]
     if due:
         return due[0]
     ok = f" AND fingerprint NOT IN ({','.join('?' * len(skip))})" if skip else ""
     found = ledger._select(f"state = 'queued' AND source = 'backlog'{ok} ORDER BY rowid LIMIT 1", tuple(skip))
-    if found:
+    if found and (families is None or "backlog" in families):
         return found[0]
     for (family,) in ledger.db.execute("""SELECT family FROM tasks WHERE source != 'backlog' GROUP BY family
             HAVING SUM(state = 'queued') > 0 ORDER BY SUM(state != 'queued'), family""").fetchall():
+        if families is not None and family not in families:
+            continue
         found = ledger._select(f"state = 'queued' AND source != 'backlog' AND family = ?{ok} ORDER BY rowid LIMIT 1",
                                (family, *skip))
         if found:
@@ -621,8 +624,8 @@ def build_id(profile: dict, adapter: str | None = None) -> dict:
 def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, float, str], tuple[int | None, str]],
             settings: dict, clock: Callable[[], float] = time.time, should_stop: Callable[[], bool] = lambda: False,
             build: dict | None = None, sleep: Callable[[float], None] = time.sleep,
-            emit: Callable[..., None] = lambda event, **data: None) -> dict:
-    """Work tasks until <folder>/STOP exists, `hours` have passed or should_stop(). Each task: ask the student, grade
+            emit: Callable[..., None] = lambda event, **data: None, families: set[str] | None = None) -> dict:
+    """Work tasks (only of `families` when given) until <folder>/STOP exists, `hours` have passed or should_stop(). Each task: ask the student, grade
     the reply (run_check(program, timeout, fingerprint) runs a tests check), append the work-log row, then record the
     verdict in the ledger, so a kill between the two re-runs the task once with the same attempt number. An exception
     while asking or checking (or in intake, picking or recording) is written to incidents.jsonl and the task stays
@@ -646,7 +649,7 @@ def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, 
             fp = None
             try:
                 intake_backlog(folder, ledger, settings)
-                task = pick(ledger, clock(), skip)
+                task = pick(ledger, clock(), skip, families)
                 if task is None:
                     counts["idle"] += 1
                     sleep(settings["idle_poll_seconds"])

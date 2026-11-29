@@ -6,11 +6,19 @@ for the teacher). The exam (both halves) and the general-ability set are never t
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import random
+import re
+import shutil
 import sqlite3
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
+import builds
+import exam
 import learning
 
 VERIFIED = {(3, "known_answer"), (1, "tests")}  # (rank, name) of the graders whose pass is a verified success
@@ -84,13 +92,16 @@ class Examples:
 
 # ---- the sorter
 
-def sort_log(folder: Path, since: float, night: int) -> dict:
+def sort_log(folder: Path, since: float, night: int, settings: dict | None = None) -> dict:
     """Sort the log rows from `since` on (spec "The sleep step"): verified successes, trimmed, go to the example set; a
     fingerprint that failed (at any time) and then passed in the window becomes one row of skill_notes.jsonl; tasks the
-    ledger parked go to parked.jsonl; everything else stays in the log. Running it again adds nothing new."""
+    ledger parked go to parked.jsonl; everything else stays in the log. An exam or general-set item never reaches the
+    example set (counted in exam_skipped), so one leak cannot make build_dataset refuse every later night. Running it
+    again adds nothing new."""
     folder = Path(folder)
     rows = sorted(learning.WorkLog(folder).rows(bad=[]), key=lambda r: r.get("time", 0))
-    piles = {"verified": 0, "examples_added": 0, "skill_notes": 0, "parked": 0, "left_in_log": 0}
+    piles = {"verified": 0, "examples_added": 0, "skill_notes": 0, "parked": 0, "left_in_log": 0, "exam_skipped": 0}
+    unreachable = _exam_keys(folder) | _general_keys(folder, settings or learning.DEFAULTS)
     notes, failed = [], {}
     examples = Examples(folder)
     try:
@@ -106,7 +117,9 @@ def sort_log(folder: Path, since: float, night: int) -> dict:
                 failed.pop(fp, None)
             if not recent:
                 continue
-            if _verified(row):
+            if _hits({"fingerprint": fp, "prompt": row.get("goal", "")}, unreachable):
+                piles["exam_skipped"] += 1
+            elif _verified(row):
                 piles["verified"] += 1
                 piles["examples_added"] += examples.add(fp, row["family"], row["goal"], _trim(row),
                                                         row["grader"]["name"], "student", night)
@@ -216,3 +229,305 @@ def build_dataset(folder: Path, night: int, settings: dict, rng: random.Random) 
     return train_path, heldout_path, {"new": len(picked), "train": len(train), "heldout": len(heldout),
                                       "replay": len(replay), "anchors": len(anchored), "excluded_general": len(excluded),
                                       "new_by_family": by_family, "examples_version": version}
+
+
+# ---- the night (spec "The sleep step", steps 1-3 and 5-11; step 4, the teacher, is phase 4)
+#
+# deps: {"unload": () -> None, "ask_for": (adapter path or None: the base) -> (prompt -> reply),
+#        "run_check": (program, timeout) -> (exit code or None, output), "trainer": training.train-shaped,
+#        "emit": (event, **data) -> None (optional)}; three_night_test also takes "work": (family) -> None.
+
+class _Stop(Exception):
+    """Ends the night at a step boundary (out of time, or the STOP file); the live build stays."""
+
+
+class _Failed(Exception):
+    """A failed night (the trainer, the dataset guard): the live build stays."""
+
+
+def exam_items(samples: dict) -> dict:
+    """exam.exam_set's samples as three flat lists: hidden and visible (families by name), general."""
+    flat = {half: [i for family in sorted(samples[half]) for i in samples[half][family]] for half in ("hidden", "visible")}
+    return {**flat, "general": samples["general"]}
+
+
+def exam_build(ask: Callable[[str], str], items: dict, run_check, settings: dict) -> dict:
+    return {half: exam.run_exam(ask, items[half], run_check, settings) for half in ("hidden", "visible", "general")}
+
+
+def _cache_path(store: builds.Builds, build_id: str | None, items: dict) -> Path:
+    ids = sorted(i["id"] for half in items.values() for i in half)
+    return store.root / "exam-cache" / f"{build_id or 'base'}-{hashlib.sha256(chr(10).join(ids).encode()).hexdigest()[:16]}.json"
+
+
+def _cache(path: Path, results: dict) -> dict:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    builds._write_json(path, results)
+    return results
+
+
+def live_exam(store: builds.Builds, deps: dict, items: dict, settings: dict) -> tuple[dict, str | None]:
+    """(the live build's exam results, its id or None for the base): scored once per build and question set, then read
+    from <builds>/exam-cache/."""
+    live = store.live()
+    build_id = live["build_id"] if live else None
+    path = _cache_path(store, build_id, items)
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8")), build_id
+    ask = deps["ask_for"](live["adapter"] if live else None)
+    return _cache(path, exam_build(ask, items, deps["run_check"], settings)), build_id
+
+
+def _candidate(folder: Path, deps: dict, settings: dict, profile: dict, store: builds.Builds, night: int,
+               dataset: Path, version: int | None, report: dict, check: Callable[[str], None], promote: bool = True) -> None:
+    """Steps 6-9: train a fresh adapter into a staged build, keep only adapter.gguf and train.json, exam it against the
+    live build, gate, and mark it READY (gate verdict in the manifest); promote it only when the gate passes."""
+    build_id, path = store.stage(night)
+    report["build"] = build_id
+    check("train")
+    result = deps["trainer"](profile, dataset, path / "work", path / "train.log", settings)
+    report["train"] = {"ok": result["ok"], "error": result["error"], "seconds": result["seconds"],
+                       "metrics": result["metrics"]}
+    if not result["ok"]:
+        raise _Failed(result["error"])
+    check("export")
+    for name in ("adapter.gguf", "train.json"):
+        shutil.move(str(path / "work" / name), str(path / name))
+    shutil.rmtree(path / "work")
+    manifest = {"base_gguf": Path(profile["gguf"]).name, "base_sha256_head": learning.build_id(profile)["gguf_sha256_head"],
+                "example_set_version": version, "recipe": profile["recipe"], "night": night, "train": result["metrics"]}
+    builds._write_json(path / "manifest.json", manifest)  # no READY yet: a stop from here on leaves it for diagnosis
+    items = exam_items(exam.exam_set(folder, settings))
+    check("exam")
+    live_results, live_id = live_exam(store, deps, items, settings)
+    check("exam")
+    cand_results = exam_build(deps["ask_for"](str(path / "adapter.gguf")), items, deps["run_check"], settings)
+    check("gate")
+    verdict = exam.gate(live_results, cand_results, settings)
+    report["exam"], report["gate"] = verdict["scores"], {"pass": verdict["pass"], "rules": verdict["rules"]}
+    store.ready(build_id, {**manifest, "scores": verdict["scores"],
+                           "gate": {"verdict": "passed" if verdict["pass"] else "rejected", "against": live_id,
+                                    "rules": verdict["rules"]}})
+    _cache(_cache_path(store, build_id, items), cand_results)
+    if verdict["pass"] and promote:
+        store.promote(build_id)
+        report["pruned"] = store.prune(settings["keep_builds"])
+        report.update(outcome="promoted", reason=f"build {build_id} passed the gate and is live")
+    else:
+        failed = [name for name, rule in verdict["rules"].items() if not rule["ok"]]
+        report.update(outcome="discarded", reason=f"build {build_id} " + (
+            f"failed the gate ({', '.join(failed)})" if failed else "passed the gate but was not promoted"))
+
+
+def _tidy(folder: Path, settings: dict, now: float) -> int:
+    """Step 10: expire old feed claims and replaced page claims. No knowledge base yet: nothing to tidy."""
+    if not (folder / "knowledge.db").exists():
+        return 0
+    import knowledge  # here: only the tidy needs it
+    kb = knowledge.Knowledge(folder)
+    try:
+        cutoff = datetime.fromtimestamp(now - settings["claim_expiry_days"] * learning.DAY_SECONDS, timezone.utc)
+        return kb.expire(cutoff.isoformat(timespec="seconds"))
+    finally:
+        kb.close()
+
+
+def _markdown(r: dict) -> str:
+    lines = [f"# Night {r['night']}: {r['outcome']}", "", r["reason"], ""]
+    if r.get("piles"):
+        lines.append("- Piles: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in r["piles"].items()))
+    if r.get("dataset"):
+        d = r["dataset"]
+        lines.append(f"- Training set: {d['new']} new examples, {d['train']} trained on (replay {d['replay']}, anchors "
+                     f"{d['anchors']}), {d['heldout']} held out")
+    if r.get("train"):
+        lines.append(f"- Training: {'ok' if r['train']['ok'] else r['train']['error']}, loss "
+                     f"{r['train']['metrics'].get('final_loss')}, {r['train']['seconds']} s")
+    if r.get("exam"):
+        live, cand = r["exam"]["live"], r["exam"]["cand"]
+        lines += ["", "| Family | Live hidden | Candidate hidden | Live visible | Candidate visible |", "|---|---|---|---|---|"]
+        for f in sorted(set(live["families"]) | set(cand["families"])):
+            lines.append(f"| {f} | {live['families'].get(f, 0):.1f} | {cand['families'].get(f, 0):.1f} | "
+                         f"{live['visible_families'].get(f, 0):.1f} | {cand['visible_families'].get(f, 0):.1f} |")
+        lines += ["", f"- General: live {live['general']:.1f}, candidate {cand['general']:.1f}; gap live {live['gap']:.1f}, "
+                      f"candidate {cand['gap']:.1f}"]
+    if r.get("gate"):
+        lines.append("- Gate: " + "; ".join(f"{name} {'ok' if rule['ok'] else 'FAILED'} "
+                                           f"({rule.get('value', rule.get('p'))} vs {rule['threshold']})"
+                                           for name, rule in r["gate"]["rules"].items()))
+    lines.append(f"- Live build: {r['live_before'] or 'base'} -> {r['live_after'] or 'base'}")
+    lines += [f"- Error: {e}" for e in r["errors"]]
+    return "\n".join(lines) + "\n"
+
+
+def run_night(folder: Path, deps: dict, settings: dict, clock: Callable[[], float] = time.time,
+              deadline: float | None = None) -> dict:
+    """One night: unload, sort the log, build the training set, train, export, exam, gate, promote or discard, tidy the
+    knowledge base, report. Each step boundary checks the deadline and the STOP file. A trainer failure, a refused
+    dataset, any error, running out of time or STOP ends the night with the live build unchanged; it is all in the report
+    (reports/night-<YYYYMMDD>-<n>.json and .md), which is returned."""
+    folder = Path(folder)
+    emit = deps.get("emit") or (lambda event, **data: None)
+    profile = learning.load_profile(folder, settings)
+    store = builds.Builds(folder, profile)
+    done = [int(p.name) for p in (folder / "nights").glob("*") if p.is_dir() and p.name.isdigit()]
+    night = max(done, default=0) + 1
+    previous = folder / "nights" / str(night - 1) / "night.json"
+    prior = json.loads(previous.read_text(encoding="utf-8")) if previous.exists() else {}
+    since = prior.get("end") or prior.get("start") or 0.0
+    started = clock()
+    live_before = store.live()
+    report = {"night": night, "since": since, "started": started, "deadline": deadline, "outcome": None, "reason": "",
+              "live_before": live_before["build_id"] if live_before else None, "piles": None, "dataset": None,
+              "build": None, "train": None, "exam": None, "gate": None, "pruned": [], "kb_expired": None, "errors": []}
+    record = folder / "nights" / str(night) / "night.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    builds._write_json(record, {"night": night, "since": since, "start": started, "end": None})
+
+    def check(step: str) -> None:
+        if (folder / "STOP").exists():
+            raise _Stop(f"stopped before {step} (STOP file)")
+        if deadline is not None and clock() >= deadline:
+            raise _Stop(f"out of time before {step}")
+        emit("night_step", night=night, step=step)
+
+    try:
+        check("unload")
+        deps["unload"]()
+        check("sort")
+        report["piles"] = sort_log(folder, since, night, settings)
+        check("dataset")
+        try:
+            train_path, _, stats = build_dataset(folder, night, settings, random.Random(night))
+        except ValueError as e:
+            raise _Failed(f"the training set was refused: {e}") from e
+        report["dataset"] = stats
+        if stats["new"] < settings["train_min_examples"]:
+            report.update(outcome="skipped", reason=f"not enough examples: {stats['new']} new, "
+                                                    f"{settings['train_min_examples']} needed; training skipped")
+        else:
+            _candidate(folder, deps, settings, profile, store, night, train_path, stats["examples_version"], report, check)
+        check("tidy")
+        report["kb_expired"] = _tidy(folder, settings, clock())
+    except _Stop as e:
+        report.update(outcome="out of time" if "out of time" in str(e) else "stopped", reason=str(e))
+    except _Failed as e:
+        report.update(outcome="failed", reason=str(e))
+        report["errors"].append(str(e))
+    except Exception as e:
+        report.update(outcome="failed", reason=f"the night stopped on an error: {type(e).__name__}: {e}")
+        report["errors"].append(f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            deps["unload"]()  # the exam's servers; the next day loads the live build again
+        except Exception as e:
+            report["errors"].append(f"unload: {type(e).__name__}: {e}")
+    if report["outcome"] in ("failed", "out of time", "stopped"):
+        report["reason"] += "; the live build is unchanged"
+    live_after = store.live()
+    report.update(live_after=live_after["build_id"] if live_after else None, ended=clock())
+    builds._write_json(record, {"night": night, "since": since, "start": started, "end": report["ended"],
+                                "outcome": report["outcome"]})
+    reports = folder / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    name = f"night-{datetime.fromtimestamp(started).strftime('%Y%m%d')}-{night}"
+    builds._write_json(reports / f"{name}.json", report)
+    (reports / f"{name}.md").write_text(_markdown(report), encoding="utf-8")
+    emit("night_report", night=night, outcome=report["outcome"], reason=report["reason"])
+    return report
+
+
+# ---- the three-night test (phase 3's Done when)
+
+def corrupt(reply: str) -> str:
+    """A wrong answer for the deliberately bad build: code keeps its def lines with every body replaced by pass;
+    otherwise every number moves by one and every option letter moves on one; anything else becomes "none"."""
+    if "```" in reply:
+        defs = re.findall(r"^[ \t]*def .*:[ \t]*$", reply, re.M)
+        body = "\n".join(f"{d}\n{d[:len(d) - len(d.lstrip())]}    pass" for d in defs) or "pass"
+        return f"```python\n{body}\n```"
+    wrong = re.sub(r"\d+", lambda m: str(int(m.group()) + 1), reply)
+    wrong = re.sub(r"\(([A-Za-z])\)", lambda m: f"({chr((ord(m.group(1).lower()) - 96) % 26 + 97)})", wrong)
+    return wrong if wrong != reply else "The answer is none."
+
+
+def _bad_build(folder: Path, deps: dict, settings: dict, profile: dict, store: builds.Builds, night: int) -> dict:
+    source = folder / "nights" / str(night) / "train.jsonl"
+    if not source.exists():
+        return {"pass": False, "reason": f"night {night} wrote no training set to corrupt"}
+    rows = learning._read_jsonl(source)
+    for row in rows:
+        for m in row["messages"]:
+            if m["role"] == "assistant":
+                m["content"] = corrupt(m["content"])
+    bad = folder / "three-night-test" / "bad-train.jsonl"
+    learning._write_jsonl(bad, rows)
+    before = store.live()
+    report = {"errors": []}
+    _candidate(folder, deps, settings, profile, store, night, bad, None, report, lambda step: None, promote=False)
+    after = store.live()
+    unchanged = (before or {}).get("build_id") == (after or {}).get("build_id")
+    rejected = report["gate"] is not None and not report["gate"]["pass"]
+    return {"pass": rejected and unchanged, "build": report["build"], "gate": report["gate"], "live_unchanged": unchanged,
+            "reason": "rejected by the gate" if rejected else "the gate passed the deliberately bad build"}
+
+
+def _rollback(folder: Path, deps: dict, settings: dict, store: builds.Builds, items: dict) -> dict:
+    before = store.live()
+    if before is None:
+        return {"pass": False, "reason": "no promoted build to roll back"}
+    parent = before.get("parent")
+    store.rollback()
+    after = store.live()
+    now_live = after["build_id"] if after else None
+    cache = _cache_path(store, parent, items)
+    if not cache.exists():
+        return {"pass": False, "live_before": before["build_id"], "parent": parent, "live": now_live,
+                "reason": "no cached exam of the parent build to compare with"}
+    cached = json.loads(cache.read_text(encoding="utf-8"))
+    cached = {**cached["hidden"], **cached["general"]}
+    sample = sorted(items["hidden"] + items["general"], key=lambda i: i["id"])[:30]
+    rescored = exam.run_exam(deps["ask_for"](after["adapter"] if after else None), sample, deps["run_check"], settings)
+    disagree = sum(rescored[i["id"]]["ok"] != cached[i["id"]]["ok"] for i in sample)
+    rate = disagree / len(sample) if sample else 0.0
+    runs = sorted((folder / "reports").glob("calibrate-*.json"))
+    calibrated = json.loads(runs[-1].read_text(encoding="utf-8"))["pairs"][0]["rate"] if runs else None
+    same = disagree == 0 or calibrated is not None and rate <= calibrated
+    return {"pass": now_live == parent and same, "live_before": before["build_id"], "parent": parent, "live": now_live,
+            "sample": len(sample), "identical": disagree == 0, "disagree": disagree, "rate": rate,
+            "calibrated_rate": calibrated}
+
+
+def three_night_test(folder: Path, deps: dict, settings: dict, families: list[str],
+                     clock: Callable[[], float] = time.time) -> dict:
+    """Night 0 scores the base (cached); nights A, B and C each work one family (deps["work"]) then sleep. PASS per
+    condition: A's hidden score after night C is at most forget_tolerance points below its score after night A; a build
+    trained on night A's data with every answer made wrong is rejected; rollback makes night C's parent live and serving
+    it reproduces its cached exam on a 30-item sample (or within the calibrated same-build disagreement).
+    Writes <folder>/three-night-test.json."""
+    folder = Path(folder)
+    profile = learning.load_profile(folder, settings)
+    store = builds.Builds(folder, profile)
+    items = exam_items(exam.exam_set(folder, settings))
+    sleep_h = learning.time_split(settings)[2]
+    live_exam(store, deps, items, settings)
+    nights, a_scores = [], []
+    for family in families:
+        deps["work"](family)
+        nights.append(run_night(folder, deps, settings, clock, clock() + sleep_h * 3600 if sleep_h else None))
+        a_scores.append(exam.score(live_exam(store, deps, items, settings)[0])["families"].get(families[0]))
+    a_first, a_last, tolerance = a_scores[0], a_scores[-1], settings["forget_tolerance"]
+    conditions = {"forget": {"pass": a_first is not None and a_last is not None and a_first - a_last <= tolerance,
+                             "family": families[0], "after_first_night": a_first, "after_last_night": a_last,
+                             "tolerance": tolerance}}
+    for name, run in (("bad_build", lambda: _bad_build(folder, deps, settings, profile, store, nights[0]["night"])),
+                      ("rollback", lambda: _rollback(folder, deps, settings, store, items))):
+        try:
+            conditions[name] = run()
+        except Exception as e:
+            conditions[name] = {"pass": False, "reason": f"{type(e).__name__}: {e}"}
+    deps["unload"]()
+    verdict = {"pass": all(c["pass"] for c in conditions.values()), "conditions": conditions, "families": families,
+               "nights": [{k: n[k] for k in ("night", "outcome", "reason", "build", "live_after")} for n in nights]}
+    builds._write_json(folder / "three-night-test.json", verdict)
+    return verdict

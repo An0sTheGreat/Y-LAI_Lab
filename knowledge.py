@@ -168,6 +168,16 @@ class Knowledge:
         with self.db:
             return self.db.execute("DELETE FROM claims WHERE id = ?", (claim_id,)).rowcount == 1
 
+    def expire(self, before_iso: str) -> int:
+        """The night's tidy: delete feed claims published before before_iso, and every claim of a link that has a newer
+        one (a page's newer text replaces the older). Returns the number deleted.
+        ponytail: ISO strings compare as text, so differing UTC offsets are off by hours against a cutoff of days."""
+        with self.db:
+            old = self.db.execute("DELETE FROM claims WHERE date_source = 'feed' AND published < ?", (before_iso,)).rowcount
+            replaced = self.db.execute("""DELETE FROM claims WHERE EXISTS (SELECT 1 FROM claims n WHERE n.link = claims.link
+                AND (n.fetched > claims.fetched OR n.fetched = claims.fetched AND n.id > claims.id))""").rowcount
+        return old + replaced
+
 
 # ---- the digest step
 
