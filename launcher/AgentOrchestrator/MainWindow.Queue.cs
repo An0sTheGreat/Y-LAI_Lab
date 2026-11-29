@@ -13,7 +13,9 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     // Resumes: InterruptWith's message after a turn it cut off; its request tells the model so (ForModel).
-    private sealed record QueuedMessage(string Text, List<string> Attachments, bool Resumes = false);
+    // Call: a call's spoken phrase. It goes on the call's worker (CallSend), never into the input: one dropped or refused
+    // returns the call to listening (DropCallPhrases).
+    private sealed record QueuedMessage(string Text, List<string> Attachments, bool Resumes = false, bool Call = false);
 
     private readonly List<QueuedMessage> _chatQueue = new(), _codeQueue = new();
 
@@ -36,9 +38,15 @@ public partial class MainWindow
     // The turn's end sends it (AfterTurn), so a stop that takes a moment, or a turn that ends on its own meanwhile, sends it once.
     // Only from there, after the old turn's FinishChatTurn returned (a call's CallTurnFinished closes that turn's sentence queue
     // before the new turn's CallTurnStarted makes one); !_chatBusy means FinishChatTurn is past both.
-    // Another view's turn, or a second message while the stop is under way: queued behind.
+    // Another view's turn, or a second message while the stop is under way: queued behind; a call's phrase then joins the
+    // call's phrase already waiting, so the phrases go as one message in the order they were spoken.
     private void InterruptWith(Conversation c, QueuedMessage message)
     {
+        if (message.Call && _interruption is { Call: true } waiting)
+        {
+            _interruption = waiting with { Text = waiting.Text + " " + message.Text };
+            return;
+        }
         if (!_chatBusy)
         {
             QueueOf(c).Insert(0, message);
@@ -161,6 +169,8 @@ public partial class MainWindow
     // their attachments back with the composer's.
     private void Unqueue(Conversation c, QueuedMessage? item = null)
     {
+        if (!c.IsCode)
+            DropCallPhrases();
         var queue = QueueOf(c);
         // (the running turn may still deliver one in Send now's flight: it stays queued, and the turn's end sorts it out)
         var taken = item is null ? queue.Where(m => !_steering.Values.Any(s => s.Item == m)).ToList() : queue.Contains(item) ? [item] : [];
@@ -178,6 +188,18 @@ public partial class MainWindow
                 attachments.Add(path);
         RefreshAttachments(c);
         RefreshQueue(c);
+    }
+
+    // A call's phrases still queued never go into the input: dropped, and with no turn running the call listens again (it was
+    // left Thinking by the phrase, CallPhrase).
+    private void DropCallPhrases()
+    {
+        if (_chatQueue.RemoveAll(m => m.Call) == 0)
+            return;
+        Log("Call: a phrase was not sent");
+        RefreshQueue(_chat);
+        if (!_chatBusy)
+            CallFire(CallEvent.Done);
     }
 
     // RunTurn's end (only the latest turn's). Completed: send the next queued message once the dispatcher is idle (after the
@@ -229,8 +251,13 @@ public partial class MainWindow
 
     private void SendQueued()
     {
-        if (_sendingQueued || _chatBusy || _workflowRoot is null)
+        if (_sendingQueued || _chatBusy)
             return;
+        if (_workflowRoot is null)
+        {
+            DropCallPhrases();
+            return;
+        }
         if (_localApiLoading) // an app's model load (MainWindow.LocalApi.cs): the queue goes on once it is done, not back into the input
         {
             Forget(SendQueuedAfterApiLoad());
@@ -260,8 +287,11 @@ public partial class MainWindow
                         hook(c, next);
                     else if (c.IsCode)
                         Forget(SendCode(queued: next));
-                    else if (next.Resumes && InCall && next.Attachments.Count == 0)
-                        Forget(CallTurn(next.Text)); // a call goes on with its own worker (VOICE), as the cut-off turn did
+                    else if (next.Call)
+                    {
+                        if (InCall) // ended meanwhile: dropped below
+                            Forget(CallSend(next.Text)); // the call's own worker (VOICE), as a phrase heard while listening
+                    }
                     else
                         SendChat(next);
                 }

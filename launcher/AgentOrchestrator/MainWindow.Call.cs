@@ -13,8 +13,8 @@ internal enum CallEvent { Start, End, Sent, Speak, Done, Interrupt, Mute, Unmute
 // Call mode (conversation only): listen (the dictation capture + VAD, the mic open for the whole call) → each phrase is sent as a
 // message in the call's chat (the Chat conversation shown, when it has messages; otherwise a fresh "Call · <date, time>") through the normal send path with
 // "voice": true → the reply's sentences are spoken with the main voice as they stream → listening again. The chat holds the
-// transcript as it goes; EndCall leaves it, with a toast that opens it. Open mic: heard while listening and while the model thinks
-// (a phrase then interrupts the turn, which goes on with it); over the speech only with Interrupt by talking. Push to talk: heard
+// transcript as it goes; EndCall leaves it, with a toast that opens it. Open mic: heard while listening and while the call's turn
+// runs (a phrase then interrupts the turn, which goes on with it); over the speech only with Interrupt by talking. Push to talk: heard
 // only while the key is held, in every state; letting go sends what it held.
 public partial class MainWindow
 {
@@ -29,8 +29,6 @@ public partial class MainWindow
     private long _callLevelsAt;
     // --ui-smoke: replaces RunTurn for a phrase (no llama-server); it runs the turn through StartChatTurn and FinishChatTurn.
     private Action<string>? _callTurnStub;
-    // --ui-smoke: replaces InterruptWith for a phrase heard while the call's turn runs (the chat build owns its body).
-    private Action<Conversation, string>? _callInterruptStub;
     // Push to talk (CallMicMode "hotkey"): the key is held now (MainWindow.PushToTalk.cs).
     private volatile bool _pttHeld;
     private bool CallPtt => _settings.CallMicMode == "hotkey";
@@ -310,8 +308,11 @@ public partial class MainWindow
             {
                 // read off the UI thread: a stale read costs one 50 ms buffer. Muted: never heard, not even to interrupt.
                 var ptt = CallPtt;
-                var hears = !_callMuted && (ptt ? samples.Length > 0 && (_pttHeld || session is not null)
-                    : _callNow is CallState.Listening or CallState.Thinking || _callNow == CallState.Speaking && _settings.Tts.CallBargeIn);
+                // An empty buffer ends a hold (EndHold): the session goes, and what it held is sent. Thinking is heard only while
+                // the call's turn runs (a phrase interrupts it), not while the call gets its model and voice ready.
+                var hears = !_callMuted && samples.Length > 0 && (ptt ? _pttHeld || session is not null
+                    : _callNow == CallState.Listening || _callNow == CallState.Thinking && _chatBusy && _turn == _chat
+                        || _callNow == CallState.Speaking && _settings.Tts.CallBargeIn);
                 if (!hears)
                 {
                     Drop();
@@ -376,8 +377,9 @@ public partial class MainWindow
     }
 
     // A phrase heard (held: push to talk's, sent on the key's release): it goes into the call's chat as the user's message. While
-    // the call's turn runs it interrupts it: the speech stops and the turn goes on with the phrase (InterruptWith). Anything else
-    // busy drops it, with a toast. A phrase flushed as the mic closed for the speech (no Interrupt by talking) is its echo: dropped.
+    // the call's turn runs it interrupts it: the speech stops and the turn goes on with the phrase (InterruptWith). Another view's
+    // turn drops it, with a toast; the call still getting ready drops it. A phrase flushed as the mic closed for the speech (no
+    // Interrupt by talking) is its echo: dropped.
     private void CallPhrase(string phrase, bool held = false)
     {
         phrase = phrase.Trim();
@@ -390,10 +392,12 @@ public partial class MainWindow
             CallVisual.Nod();
             StopCallSpeech();
             CallFire(CallEvent.Sent); // the new turn's CallTurnStarted takes it from here
-            (_callInterruptStub ?? InterruptWith)(_chat, phrase);
+            InterruptWith(_chat, new QueuedMessage(phrase, [], Call: true));
             return;
         }
-        if (_chatBusy || _callNow != CallState.Listening) // another view's turn, or the call's model and voice still getting ready
+        if (_callNow != CallState.Listening) // the call's model and voice still getting ready: not heard (CallFeeding), a flush dropped
+            return;
+        if (_chatBusy) // another view's turn
         {
             Toast("Wait for the reply to finish", "#F7C873");
             return;
@@ -415,10 +419,16 @@ public partial class MainWindow
             await (_callWarmStub?.Invoke() ?? Chatterbox.WarmUpAsync()); // nothing when it is loaded
         if (_callNow != CallState.Thinking)
             return;
-        if (_callTurnStub is { } stub)
-            stub(phrase);
-        else
-            await CallTurn(phrase);
+        await CallSend(phrase);
+    }
+
+    // A phrase's turn on the call's worker (--ui-smoke: _callTurnStub).
+    private Task CallSend(string phrase)
+    {
+        if (_callTurnStub is not { } stub)
+            return CallTurn(phrase);
+        stub(phrase);
+        return Task.CompletedTask;
     }
 
     private async Task CallTurn(string phrase)

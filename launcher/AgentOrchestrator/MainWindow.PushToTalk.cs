@@ -49,11 +49,17 @@ public partial class MainWindow
         if (down && _callNow == CallState.Speaking)
             InterruptCall();
         if (!down)
-        {
-            try { _callQueue?.Add([]); }
-            catch (InvalidOperationException) { } // the call ended meanwhile
-        }
+            EndHold();
         ShowCallState(_callNow);
+    }
+
+    // The key let go, or the mic mode switched: an empty buffer tells the feeding thread to drop its session (an open mic's
+    // too) and send what the hold held (CallFeeding).
+    private void EndHold()
+    {
+        _pttHeld = false;
+        try { _callQueue?.Add([]); }
+        catch (InvalidOperationException) { } // the call ended meanwhile
     }
 
     // Installed during a call in Push to talk, removed otherwise (ShowCallState and the mic-mode button keep it in step).
@@ -79,24 +85,33 @@ public partial class MainWindow
         (_pttHook, _pttProc, _pttHeld) = (IntPtr.Zero, null, false);
     }
 
+    // Only decides whether the key is swallowed: Windows drops a hook that answers slowly, and an exception here would cross the
+    // native frame (and end the app). The work is posted (PushToTalk).
     private IntPtr PushToTalkHook(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0)
+        try
         {
-            var vk = Marshal.ReadInt32(lParam); // KBDLLHOOKSTRUCT.vkCode
-            var (key, mods) = PushToTalkCombo;
-            if (vk == KeyInterop.VirtualKeyFromKey(key))
+            if (code >= 0)
             {
-                var down = (int)wParam is 0x100 or 0x104; // WM_KEYDOWN, WM_SYSKEYDOWN (repeats included: PushToTalk ignores them)
-                static bool Held(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
-                var now = (Held(0x11) ? ModifierKeys.Control : 0) | (Held(0x12) ? ModifierKeys.Alt : 0) | (Held(0x10) ? ModifierKeys.Shift : 0);
-                if (!down || now == mods) // let go counts whatever modifiers are left
+                var vk = Marshal.ReadInt32(lParam); // KBDLLHOOKSTRUCT.vkCode
+                var (key, mods) = PushToTalkCombo;
+                if (vk == KeyInterop.VirtualKeyFromKey(key))
                 {
-                    PushToTalk(down);
-                    if (mods == ModifierKeys.None && key is >= Key.F1 and <= Key.F24)
-                        return 1;
+                    var down = (int)wParam is 0x100 or 0x104; // WM_KEYDOWN, WM_SYSKEYDOWN (repeats included: PushToTalk ignores them)
+                    static bool Held(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+                    var now = (Held(0x11) ? ModifierKeys.Control : 0) | (Held(0x12) ? ModifierKeys.Alt : 0) | (Held(0x10) ? ModifierKeys.Shift : 0);
+                    if (!down || now == mods) // let go counts whatever modifiers are left
+                    {
+                        Dispatcher.BeginInvoke(() => PushToTalk(down));
+                        if (mods == ModifierKeys.None && key is >= Key.F1 and <= Key.F24)
+                            return 1;
+                    }
                 }
             }
+        }
+        catch (Exception exception)
+        {
+            Log($"Call: the push-to-talk key hook failed: {exception.Message}");
         }
         return CallNextHookEx(_pttHook, code, wParam, lParam);
     }
@@ -105,7 +120,7 @@ public partial class MainWindow
     {
         _settings.CallMicMode = CallPtt ? "open" : "hotkey";
         _settings.Save();
-        _pttHeld = false;
+        EndHold(); // a hold in progress ends here, its words sent; an open mic's phrase in progress is not carried into the hold
         ShowCallState(_callNow);
     }
 
