@@ -7,6 +7,7 @@ Standard library only.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -59,6 +60,14 @@ def _text(markup: str | None) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup or "")).split())
 
 
+def parse_page(markup: str, url: str, max_chars: int) -> tuple[str, str]:
+    """(title, text) of an HTML or plain-text page: script, style, noscript and template blocks dropped, tags stripped,
+    entities decoded, whitespace collapsed; the title is the <title>, else the URL; the text is capped at max_chars."""
+    found = re.search(r"(?is)<title\b[^>]*>(.*?)</title\s*>", markup)
+    body = re.sub(r"(?is)<(script|style|noscript|template)\b.*?</\1\s*>|<!--.*?-->", " ", markup)
+    return (_text(found.group(1)) if found else "") or url, _text(body)[:max_chars]
+
+
 def _date(text: str | None, rss: bool) -> str | None:
     if not text or not text.strip():
         return None
@@ -101,15 +110,18 @@ def parse_feed(data: bytes | str, url: str) -> tuple[str, list[dict]]:
 # ---- the knowledge base
 
 class Knowledge:
-    """One row per item link (else guid): what a source said, its date and where that date came from."""
+    """One row per feed item link (else guid), and one per distinct text of a followed page: what a source said, its date
+    and where that date came from. An existing knowledge.db made before content_hash has no such column: its inserts
+    raise sqlite3.OperationalError (no migration; the db is only ever a scratch copy to delete and re-digest)."""
 
     COLUMNS = ("id", "source", "link", "title", "text", "published", "date_source", "fetched")
 
     def __init__(self, folder: Path):
         Path(folder).mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(Path(folder) / "knowledge.db"))
-        self.db.executescript("""CREATE TABLE IF NOT EXISTS claims (id INTEGER PRIMARY KEY, source TEXT, link TEXT UNIQUE,
-                title TEXT, text TEXT, published TEXT, date_source TEXT, fetched REAL);
+        self.db.executescript("""CREATE TABLE IF NOT EXISTS claims (id INTEGER PRIMARY KEY, source TEXT, link TEXT,
+                title TEXT, text TEXT, published TEXT, date_source TEXT, fetched REAL,
+                content_hash TEXT NOT NULL DEFAULT '', UNIQUE(link, content_hash));
             CREATE VIRTUAL TABLE IF NOT EXISTS claims_fts USING fts5(title, text, content='claims', content_rowid='id');
             CREATE TRIGGER IF NOT EXISTS claims_added AFTER INSERT ON claims BEGIN
                 INSERT INTO claims_fts(rowid, title, text) VALUES (new.id, new.title, new.text); END;
@@ -123,12 +135,13 @@ class Knowledge:
         return [dict(zip(self.COLUMNS, row)) for row in self.db.execute(sql, args)]
 
     def add(self, source: str, link: str, title: str, text: str, published: str | None, date_source: str,
-            fetched: float) -> bool:
-        """Store a claim; False when its link is already stored (one link is one claim, whoever said it first)."""
+            fetched: float, content_hash: str = "") -> bool:
+        """Store a claim; False when this link and content_hash are already stored (a feed item's hash is "": one link is
+        one claim, whoever said it first; a page's hash is its text's, so only changed text is a new claim)."""
         with self.db:
             cur = self.db.execute("INSERT OR IGNORE INTO claims (source, link, title, text, published, date_source, "
-                                  "fetched) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                                  (source, link, title, text, published, date_source, fetched))
+                                  "fetched, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                  (source, link, title, text, published, date_source, fetched, content_hash))
         return cur.rowcount == 1
 
     def search(self, query: str, limit: int) -> list[dict]:
@@ -153,9 +166,11 @@ class Knowledge:
 
 # ---- the digest step
 
-def digest(folder: Path, fetch: Callable[[str], bytes | str], now: float) -> dict:
-    """Fetch every followed feed and store its newest feed_max_items items as claims. A feed that fails to fetch or parse
-    is recorded in errors and skipped; the others still digest. An item without a usable date gets the fetch time,
+def digest(folder: Path, fetch: Callable[[str], tuple[bytes | str, str]], now: float) -> dict:
+    """Fetch every followed URL (fetch gives (body, content type)). A feed: its newest feed_max_items items become claims.
+    Any other text page (text/*, application/xhtml+xml): one claim, source the host, text capped at page_max_chars,
+    skipped when unchanged since the last digest. Another content type, or a URL that fails to fetch, is recorded in
+    errors and skipped; the others still digest. feeds.json is seeded with starter_feeds when it does not exist yet. An item without a usable date gets the fetch time,
     marked date_source "fetched". Each feed's title is kept in feeds.json for the launcher."""
     folder = Path(folder)
     settings = learning.load_settings(folder)
@@ -163,15 +178,30 @@ def digest(folder: Path, fetch: Callable[[str], bytes | str], now: float) -> dic
     titles = {}
     seen = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
     kb = Knowledge(folder)
+    if not (folder / "feeds.json").exists():
+        _save_feeds(folder, [{"url": u} for u in settings["starter_feeds"]])
     try:
         for feed in feeds(folder):
             result["feeds"] += 1
+            url = feed["url"]
             try:
-                source, items = parse_feed(fetch(feed["url"]), feed["url"])
+                body, kind = fetch(url)
+                kind = (kind or "").split(";")[0].strip().lower()
+                try:
+                    source, items = parse_feed(body, url)
+                except ValueError:
+                    if not (kind.startswith("text/") or kind == "application/xhtml+xml"):
+                        raise ValueError(f"not a feed or text page ({kind or 'no content type'})")
+                    title, text = parse_page(body.decode("utf-8", "replace") if isinstance(body, bytes) else body, url,
+                                             settings["page_max_chars"])
+                    added = kb.add(urlsplit(url).hostname or url, url, title, text, seen, "fetched", now,
+                                   hashlib.sha256(text.encode("utf-8")).hexdigest())
+                    result["new" if added else "skipped"] += 1
+                    continue
             except Exception as exc:
-                result["errors"].append({"url": feed["url"], "error": f"{type(exc).__name__}: {exc}"})
+                result["errors"].append({"url": url, "error": f"{type(exc).__name__}: {exc}"})
                 continue
-            titles[feed["url"]] = source
+            titles[url] = source
             for item in items[:settings["feed_max_items"]]:
                 key = item["link"] or item["guid"]
                 text = ": ".join(part for part in (item["title"], item["summary"]) if part)[:settings["claim_max_chars"]]

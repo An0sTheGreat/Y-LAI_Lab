@@ -6648,7 +6648,7 @@ def run_digest(folder: Path) -> int:
     """--digest: knowledge.digest over the folder's followed feeds, each fetched as fetch_page fetches (public http(s) only,
     PublicRedirects, WEB_MAX_BYTES, WEB_TIMEOUT); prints the counts as one JSON line."""
     import knowledge  # here, so every other run works without knowledge.py
-    print(json.dumps(knowledge.digest(folder.resolve(), lambda url: web_request(public_url(url))[0], time.time())), flush=True)
+    print(json.dumps(knowledge.digest(folder.resolve(), lambda url: web_request(public_url(url)), time.time())), flush=True)
     return 0
 
 
