@@ -585,7 +585,7 @@ class DayLoop(TempFolder):
                                               "gpu_layers": -1, "gpu_memory_mode": "manual", "n_parallel": 1,
                                               "llama_extra_args": ["--flash-attn", "on"]},
                                 "sampling": {"max_tokens": 1024, "temperature": 0, "top_k": 1}, "timeout_seconds": 600})
-        with self.assertRaises(ValueError):  # adapters are served from a later phase on
+        with self.assertRaises(ValueError):  # only a READY build's adapter.gguf is served (test_builds covers that)
             learning.student_role(dict(profile, adapter="a.gguf"), settings)
 
     def test_student_role_profile_written_once_never_overwritten(self):
@@ -602,13 +602,14 @@ class DayLoop(TempFolder):
         gguf.write_bytes(head + b"tail")
         build = learning.build_id({"gguf": str(gguf), "adapter": None})
         self.assertEqual(build, {"gguf": "student.gguf", "gguf_sha256_head": hashlib.sha256(head).hexdigest(),
-                                 "adapter": None})
+                                 "adapter": None, "build_id": None})
         gguf.write_bytes(head + b"other tail")
         self.assertEqual(learning.build_id({"gguf": str(gguf), "adapter": None}), build)
         gguf.write_bytes(b"X" + head[1:] + b"tail")
         self.assertNotEqual(learning.build_id({"gguf": str(gguf), "adapter": None})["gguf_sha256_head"],
                             build["gguf_sha256_head"])
-        self.assertEqual(learning.build_id({"gguf": str(gguf), "adapter": "C:\\a\\lora.gguf"})["adapter"], "lora.gguf")
+        with_adapter = learning.build_id({"gguf": str(gguf), "adapter": "C:\\a\\lora.gguf"})
+        self.assertEqual((with_adapter["adapter"], with_adapter["build_id"]), ("lora.gguf", "a"))
 
     def test_parse_run_result(self):
         self.assertEqual(learning.parse_run_result("EXIT 0\nok"), (0, "ok"))
