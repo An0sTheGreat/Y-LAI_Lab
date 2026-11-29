@@ -296,3 +296,34 @@ user would like the LLM to learn from". Jordan approved fetching both starter fe
 - [ ] **Step 3: Gates.** `python -m unittest`, the launcher `--self-test`, and both pages opened once in the published
   app (screenshot through WMI launch; the app stays behind other windows, per project memory).
 - [ ] **Step 4: Report** the phase 2 checkpoint.
+
+## Results (2026-11-29)
+
+Phase 2 was approved on 2026-11-29. The launcher was published in bf12914, built from cad28a1.
+
+**Gates:**
+- `python -m unittest`: 514 tests OK, 10 skipped.
+- `--self-test`: exit 0.
+- `--ui-smoke`: exit 0. It opens the Memory and Knowledge pages, and the Knowledge page lists both starter feeds.
+- Review: CHANGES_REQUIRED, with every finding fixed in 9ea96a9.
+
+**Done when, run live on Gemma 4 E2B Q8 in the scratch folder:**
+- **Fed item:** the BBC World and Hacker News starters digested to 54 claims. Asked about the Swiss arms-export item, the
+  model answered "BBC News on 2026-11-29" with the article link.
+- **Deleted memory:** "My favourite colour is teal" was answered as teal in a fresh chat. After deleting it, a fresh chat
+  answered "I do not know", and the store stayed empty.
+
+**Notes:**
+- **Extraction quality (known limit, no fix now).** E2B also saves throwaway interests ("The user is interested in news
+  regarding Switzerland and arms exports") and copies of the question as wording samples, despite the prompt's "nothing
+  transient". The user can delete them on the Memory page. Revisit with a stronger extractor or a filter when the student
+  grows.
+- **Extraction reads the user's message only.** A reply that repeats a deleted item would otherwise store it again
+  (found live, fixed in dc3bfe6).
+- **Delegation is blocked while memory is on.** The delegate tool refuses hosted workers when memory is on. A text scrub
+  was too leaky (paraphrase, unscrubbed fields).
+- **Per-message context moved.** KNOWLEDGE and RELEVANT MEMORY now go on the latest user message as a labelled context
+  note, not in the system prompt. This keeps the prompt cache, and feed text never has system authority.
+- **Open for Jordan:** chat history written by local turns (and the stored summary) still reaches a hosted model if the
+  user switches a chat's worker partway through. The behaviour is unchanged until he rules.
+- **Long runs owed:** none for this phase.
