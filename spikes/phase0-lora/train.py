@@ -107,5 +107,5 @@ if __name__ == "__main__":
     p.add_argument("--template", default="gemma-4")
     p.add_argument("--instruction-part", default="<|turn>user\n")  # Gemma 4 markers (Gemma 3 used <start_of_turn>)
     p.add_argument("--response-part", default="<|turn>model\n")
-    p.add_argument("--max-idle-gb", type=float, default=1.0)
+    p.add_argument("--max-idle-gb", type=float, default=2.0)  # desktop apps hold ~1.7GB idle here; subtracted below
     main(p.parse_args())
