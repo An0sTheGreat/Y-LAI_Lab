@@ -225,14 +225,17 @@ internal static class ImageGen
     // One generate_image call as the page would run it: the chat's model and size (the Width/Height boxes over the aspect's recommended
     // size, rounded to the model's multiple unless unlocked), the recipe's steps (steps > 0: the chip's, 1-100), guidance and sampler, one picture, no start image.
     // seed null: a random one, chosen here so the reply reports it. OpenRouter keeps what it reads only (as the page records it).
-    public static ImageSettings ChatRun(ImageSettings c, ImageRecipe? recipe, string prompt, string? negative, long? seed, bool lowVram, int steps = 0)
+    // start (generate_image's image, this PC's models only): that picture and strength, at its pixel size rounded to the model's multiple
+    // (unlocked or not: the model needs it; the caller scales the picture back). c is never changed: the user's settings stay as they are.
+    public static ImageSettings ChatRun(ImageSettings c, ImageRecipe? recipe, string prompt, string? negative, long? seed, bool lowVram, int steps = 0,
+        (string Image, double Strength, int Width, int Height)? start = null)
     {
         var multiple = recipe?.Multiple ?? 16;
         var ratio = c.Aspect.Length > 0 && Presets.Any(p => p.Ratio.Length > 0 && (p.Ratio == c.Aspect || Flip(p.Ratio) == c.Aspect));
         var (rw, rh) = ratio ? Size(c.Aspect, RecommendedLongSide, multiple) : (c.Width, c.Height);
         var step = c.SizeUnlocked ? 1 : multiple;
         var remote = c.SharedModel.Length == 0 && c.RemoteModel.Length > 0;
-        return new()
+        var run = new ImageSettings
         {
             RecipeId = c.SharedModel.Length > 0 ? c.SharedModel : recipe?.Id ?? Recipes[0].Id, LocalModel = c.SharedModel.Length > 0 || remote ? "" : c.LocalModel,
             SharedModel = c.SharedModel, RemoteModel = c.SharedModel.Length > 0 ? "" : c.RemoteModel, RemoteProvider = remote ? c.RemoteProvider : "",
@@ -242,6 +245,9 @@ internal static class ImageGen
             Steps = remote ? 0 : steps > 0 ? Math.Min(steps, 100) : recipe?.Steps ?? 8, Cfg = remote ? 0 : recipe?.Cfg ?? 1, Sampler = remote ? "" : recipe?.Sampler ?? "", Scheduler = "",
             Seed = seed is >= 0 ? seed.Value : Random.Shared.Next(), Batch = 1, LowVram = lowVram, Strength = remote ? 0 : 0.75, InitImage = "",
         };
+        if (start is var (image, strength, width, height))
+            (run.InitImage, run.Strength, run.Width, run.Height) = (image, strength, Pick(width, 0, multiple), Pick(height, 0, multiple));
+        return run;
     }
 
     // The reply's one line: the model's memory of the picture it made (seed -1: OpenRouter, which takes none). file: where it was
@@ -725,6 +731,14 @@ internal static class ImageGen
             "Image Gen: typed sizes round to the multiple unless unlocked");
         Check(ChatRun(new(), sdxl, "p", null, 1, false, 12) is { Steps: 12 } && ChatRun(new(), sdxl, "p", null, 1, false, 500) is { Steps: 100 } &&
             ChatRun(new() { RemoteModel = "x/y" }, null, "p", null, 1, false, 12) is { Steps: 0 }, "Image Gen: the chip's steps over the recipe's (not for OpenRouter)");
+        // generate_image's image: the start picture's size rounded to the model's multiple (32 here, unlocked too), the user's own settings
+        // otherwise, and the user's chat image settings untouched
+        var mine = new ImageSettings { RecipeId = "qwen-image-2.1-omni", Aspect = "16:9", SizeUnlocked = true, LocalModel = @"C:\m\omni.gguf" };
+        var before = JsonSerializer.Serialize(mine);
+        Check(ChatRun(mine, Recipe("qwen-image-2.1-omni"), "p", null, 7, true, 12, (@"C:\in\photo.jpg", 0.4, 1000, 750)) is
+            { Width: 992, Height: 736, InitImage: @"C:\in\photo.jpg", Strength: 0.4, Steps: 12, Cfg: 1.0, Sampler: "euler", LocalModel: @"C:\m\omni.gguf", Seed: 7, LowVram: true } &&
+            JsonSerializer.Serialize(mine) == before && ChatRun(mine, Recipe("qwen-image-2.1-omni"), "p", null, 7, true) is { Width: 1024, Height: 576, InitImage: "" },
+            "Image Gen: a start picture paints at its own size, rounded to the model's multiple; the chat's settings stay unchanged");
         var shared = new ImageSettings { SharedModel = "local:z_image_turbo-Q8_0.gguf" };
         Check(ChatModel(shared) is ({ Id: "z-image-turbo" }, "z_image_turbo-Q8_0.gguf · Z-Image Turbo") &&
             ChatRun(shared, z, "p", null, 1, false) is { RecipeId: "local:z_image_turbo-Q8_0.gguf", LocalModel: "", SharedModel: "local:z_image_turbo-Q8_0.gguf" } &&

@@ -1745,8 +1745,9 @@ public partial class MainWindow
     }
 
     // The generation itself, the page's and the chat's (AnswerImageAsync): run (its seed chosen) goes to the primary PC, OpenRouter or
-    // sd-server here by its model, and the pictures land in the gallery (SaveImageFiles). Inside RunImageJob.
-    private async Task<List<(string Written, string Final, long Seed)>> PaintAsync(ImageSettings run, Action onLowVram, CancellationToken ct)
+    // sd-server here by its model, and the pictures land in the gallery (SaveImageFiles). Inside RunImageJob. exact (the chat's start
+    // picture's own size): this PC's pictures scaled to it when the model painted another (ImageMetadata.ScaleTo).
+    private async Task<List<(string Written, string Final, long Seed)>> PaintAsync(ImageSettings run, Action onLowVram, CancellationToken ct, (int Width, int Height)? exact = null)
     {
         List<(string Written, string Final, long Seed)> files;
         if (run.RemoteModel.Length > 0 || run.SharedModel.Length > 0) // OpenRouter and the primary PC need neither the runtime nor the model files here
@@ -1766,7 +1767,12 @@ public partial class MainWindow
             }
         }
         else
+        {
             files = await GenerateLocalAsync(run, ImageGen.ImagesFolder, onLowVram, ct);
+            if (exact is var (width, height) && (width, height) != (run.Width, run.Height))
+                foreach (var (written, _, _) in files.Where(f => File.Exists(f.Written)))
+                    ImageMetadata.ScaleTo(written, width, height);
+        }
         SaveImageFiles(run, files);
         return files;
     }
@@ -1781,7 +1787,9 @@ public partial class MainWindow
         string? image = null;
         long? seed = ev.TryGetProperty("seed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var n) ? n : null;
         var negative = ev.TryGetProperty("negative", out var neg) && neg.ValueKind == JsonValueKind.String ? neg.GetString() : null;
-        try { (result, image, _) = await PaintForChatAsync(Str(ev, "prompt"), negative, seed, asker); }
+        var init = Str(ev, "init_image"); // generate_image's image: the picture to start from ("" = a new picture)
+        var strength = ev.TryGetProperty("strength", out var st) && st.ValueKind == JsonValueKind.Number ? st.GetDouble() : 0.75;
+        try { (result, image, _) = await PaintForChatAsync(Str(ev, "prompt"), negative, seed, asker, init.Length > 0 ? (init, strength) : null); }
         catch (Exception x) // whatever broke, the engine must hear back
         {
             Log($"Image Gen failed: {x.Message}");
@@ -1806,7 +1814,10 @@ public partial class MainWindow
 
     // The chat's picture, for generate_image (asker: the turn's process) and /image (no asker; the turn's own Stop cancels it): the
     // ChatResult line ("ERROR: …" when nothing was painted) and the picture's copy for the model. The picture joins the turn's.
-    private async Task<(string Result, string? Image, bool Cancelled)> PaintForChatAsync(string prompt, string? negative, long? seed, Process? asker)
+    // start (generate_image's image): the picture to start from and the strength; painted at its size (ImageGen.ChatRun), then scaled
+    // back to exactly that size. The user's chat image settings are not changed.
+    private async Task<(string Result, string? Image, bool Cancelled)> PaintForChatAsync(string prompt, string? negative, long? seed, Process? asker,
+        (string Image, double Strength)? start = null)
     {
         ScanImageFolder();
         if (ImagesView.Children.Count == 0)
@@ -1815,8 +1826,19 @@ public partial class MainWindow
             return ("ERROR: the image generator is busy", null, false);
         if (ImageGen.ChatModel(_settings.ChatImage) is not var (recipe, name))
             return ("ERROR: no image model is chosen for Image Gen", null, false);
+        (string, double, int, int)? from = null;
+        if (start is var (init, strength))
+        {
+            if (_settings.ChatImage.SharedModel.Length > 0 || _settings.ChatImage.RemoteModel.Length > 0) // the primary PC and OpenRouter take none
+                return ("ERROR: starting from a picture needs a local image model", null, false);
+            if (!File.Exists(init))
+                return ($"ERROR: the start picture is gone: {init}", null, false);
+            using var picture = File.OpenRead(init);
+            var frame = BitmapFrame.Create(picture, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            from = (init, strength, frame.PixelWidth, frame.PixelHeight);
+        }
         var turbo = recipe is null || TurboOn(recipe); // the Images page's switch for the recipe
-        var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps);
+        var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps, from);
         run.TurboLora = turbo && recipe?.Plain is not null;
         run.LoraStrength = LoraStrengthOf(run.RecipeId); // and its LoRA strength
         if (run.SharedModel.Length == 0 && run.RemoteModel.Length == 0) // and its Extra LoRA, on this PC only
@@ -1853,7 +1875,7 @@ public partial class MainWindow
             try
             {
                 ImageStatus("Generating for the chat…", indeterminate: true);
-                var files = await PaintAsync(run, () => Toast("Not enough GPU memory: trying again with Low VRAM"), ct);
+                var files = await PaintAsync(run, () => Toast("Not enough GPU memory: trying again with Low VRAM"), ct, from is var (_, _, w, h) ? (w, h) : null);
                 file = files.Select(f => f.Final).FirstOrDefault(File.Exists);
                 ImageStatus(run.Seed >= 0 ? $"Done · seed {run.Seed}" : "Done", 1);
             }
