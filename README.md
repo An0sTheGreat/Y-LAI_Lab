@@ -1,47 +1,124 @@
 # Agent Orchestrator
 
-**The harness for your local AI setup: a team of local models that builds software with you, one reviewed step at a time.**
+**A desktop app that turns the AI models on your own PC into a team: they chat with you, write code, make pictures and talk, all without your data leaving your computer.**
 
-![Agent Orchestrator in the Graphite theme: a conversation with headings, lists, a table, a quote and emoji](docs/images/chat-Graphite.png)
+![Agent Orchestrator in the Graphite theme: a conversation with headings, a list, a table and a code block](docs/images/chat-Graphite.png)
 
-Big cloud models are impressive, but they cost money, send your code somewhere else, and change under you without asking. Agent Orchestrator takes another route. It's a harness for the models already on your PC: it gives them tools, a sandbox, a browser and a workflow, and has them work as a team: a **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished item before the next one starts. A mistake gets caught where it happens instead of piling up. You describe what you want in plain words, press **Start project**, and watch the work happen, or just chat with your models when you want a second opinion.
+Big cloud AI is impressive, but it costs money, sends your work somewhere else, and changes without asking. Agent Orchestrator runs the models already on your PC and gives them what they need to be useful: tools, a sandbox, a web browser, memory and a workflow. A **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished step before the next one starts. You describe what you want in plain words and watch it happen, or just chat.
 
-## Why you'll like it
+## Contents
 
-### Big projects, small models: Start project
+- [Features at a glance](#features-at-a-glance)
+- [Chat](#chat)
+- [Code and Start project](#code-and-start-project)
+- [Your workers and models](#your-workers-and-models)
+- [Images](#images)
+- [Voice](#voice)
+- [Memory and Knowledge](#memory-and-knowledge)
+- [Browser, search and skills](#browser-search-and-skills)
+- [Themes](#themes)
+- [Phone app](#phone-app)
+- [Privacy](#privacy)
+- [Installation](#installation)
+- [Updating](#updating)
+- [Suggestions and bug reports](#suggestions-and-bug-reports)
+- [Learn more](#learn-more)
 
-> **This is what Agent Orchestrator is built for.** Start project lets small local models, the 4B to 27B ones that fit on one consumer GPU, finish large tasks on their own, the kind that would normally need a much bigger cloud model.
+## Features at a glance
 
-A small model can write good code, but it loses its way in a long task: its context fills up, it forgets what it already did, and an early mistake quietly spoils everything after it. Start project is a harness designed around those limits:
+| Feature | What it does |
+|---|---|
+| **Chat** | Talk to your local models in a clean, Claude-like window. |
+| **Code and Start project** | Point it at a folder and have a team of small models build a whole project, one reviewed step at a time. |
+| **Workers** | Pick a model for each role (Lead, Implementer, Reviewer and your own), local or online. |
+| **Models Hub** | Find and download models that fit your graphics card, inside the app. |
+| **Images** | Make pictures with local image models or online ones, on their own page or right in a chat. |
+| **Voice** | Speak your messages, hear replies read aloud, or hold a spoken conversation. |
+| **Memory** | The app remembers what you tell it, and you can see, edit or delete every item. |
+| **Knowledge** | Follow news feeds and web pages, and get answers that name their source and date. |
+| **Browser** | A built-in browser the models can read, click and type in while you watch. |
+| **Phone app** | Use your chats and projects from your phone, over your own private network. |
+| **Local API** | Let your other apps use Agent Orchestrator the way they would use an online AI service. |
 
-- **One item at a time.** You describe the goal in `PROJECT.md`. The Lead works through it one small, checkable item at a time, so each step stays well inside what a small model can handle.
-- **Every item is reviewed before it counts.** When the Lead says an item is done, the Reviewer checks it with a fresh context, reading the item, the goal and the exact file changes, and answers PASS or FAIL. Only a PASS is recorded. A FAIL goes back to the Lead with the Reviewer's defects to fix.
-- **Progress lives on disk, not in the model's memory.** Finished items are written to `STATE.md`. The Lead sees that list on every step, so nothing is redone or lost, even after its context is compacted, and a stopped run picks up where it left off.
-- **The context stays small.** The chat's own model (normally Lead) summarizes old steps, so a long run never overflows the model's window, and the summary reuses the history already in its prompt cache.
-- **Changes stay safe.** Commands run in a sandbox, and the Lead can't rewrite its own records: only a reviewed item reaches `STATE.md`.
+## Chat
 
-Write or generate a `PROJECT.md`, press **Start project**, and come back to verified, recorded work.
+Conversations sit in a sidebar, replies come back with headings, tables and code blocks, and a search box finds any old conversation in a moment. Switch tools on per conversation: web search, vision, tools and image generation.
 
-![A project run: the Lead works an item, the Reviewer checks it, and a line marks each switch from one model to the next](docs/images/project.png)
+![Search across every conversation](docs/images/search.png)
 
-### Multi-agent workflows without the wiring
+## Code and Start project
 
-Setting up several agents usually means config files, ports and scripts. Here it's a row of cards. Each worker (Lead, Implementer, Reviewer and any you add) gets its own model, picked from a list of the models you have installed, with context length and sampling settings right beside it. Save a setup as a preset and switch between setups in one click.
+> **This is what Agent Orchestrator is built for.** Start project lets small local models, the kind that fit on one ordinary graphics card, finish big tasks on their own.
 
-Pick the workflow that fits your hardware under **Settings > Models & Agents**:
+Small models write good code, but they lose their way in a long task: they forget what they already did, and an early mistake spoils everything after it. Start project is built around those limits:
 
-- **Lead + Reviewer** (the default): the Lead does the work, and the Reviewer has to approve every finished item before it counts as done.
-- **Lead + Implementer + Reviewer**: the Lead plans and directs, the Implementer writes every change, and the Reviewer checks each item.
+- **One step at a time.** You describe the goal in a file called `PROJECT.md`. The Lead works through it one small, checkable item at a time.
+- **Every step is reviewed.** When the Lead says an item is done, the Reviewer checks the actual file changes and answers PASS or FAIL. Only a PASS counts. A FAIL goes back with the problems to fix.
+- **Progress is saved to disk.** Finished items are written to `STATE.md`, so nothing is lost or redone, and a stopped run picks up where it left off.
+- **Long runs don't overflow.** Old steps are summarized automatically, so a run can go for hours.
+- **Changes stay safe.** Commands run in a sandbox that asks before touching the network or other folders.
 
-![Model Settings: one tab per agent, each with its own model](docs/images/workers.png)
+![The Code view, working inside a project folder](docs/images/code.png)
 
-### 100% local, and you decide when it updates
+![A project run: the Lead works an item, the Reviewer checks it](docs/images/project.png)
 
-Your models, your code and your conversations stay on your machine. The app runs models on a llama.cpp server it downloads for you, and it works with no internet connection at all (web search is optional and off unless you switch it on). There is no auto-updater, no telemetry and no account. A new version shows up only when you run `git pull`, so nothing changes until you're ready for it.
+## Your workers and models
 
-### A Claude-like interface you can make your own
+Each worker (Lead, Implementer, Reviewer, and any you add) gets its own model, with its settings right beside it. Save a setup as a preset and switch in one click. Choose the workflow that suits your PC under **Settings > Models & Agents**:
 
-If you've used Claude, you'll feel at home: conversations in a sidebar, a clean composer, markdown replies with code blocks and tables, and a Code view for working inside a project folder. Choose from seven themes, Graphite (the default, shown above), Dark Parchment, Parchment, OLED, Liquid Glass, Track Gold and Flat, and give each one its own accent colour.
+- **Lead + Reviewer** (the default): the Lead does the work and the Reviewer approves each finished item.
+- **Lead + Implementer + Reviewer**: the Lead plans, the Implementer writes the code, and the Reviewer checks it.
+
+![Model Settings: each worker with its own model](docs/images/workers.png)
+
+**Models Hub.** Browse models from Hugging Face, see at a glance which ones fit your graphics card and memory, and download them without leaving the app.
+
+![The Models Hub](docs/images/model-hub.png)
+
+**Online models when you want them.** Any worker can use an online model through OpenRouter instead. Sort by price, pick which providers may serve it, and set a price limit. Local and online workers can be mixed.
+
+![The Remote API page](docs/images/remote-api.png)
+
+## Images
+
+Make pictures with local image models (Qwen-Image, FLUX, Z-Image and others) or with OpenRouter's image models. Use the Images page for a gallery and full control, or ask for a picture in any chat.
+
+![The Images page](docs/images/images.png)
+
+## Voice
+
+- **Dictation:** press the microphone and speak. Your words appear in the message box, ready to edit and send. Nothing is sent until you press Send.
+- **Push to talk:** hold a key to speak (F8 by default; change it under **Settings > Controls**).
+- **Read aloud:** have any reply spoken, or every reply.
+- **Voice calls:** a spoken back-and-forth with your models. Talk over a reply at any time to interrupt it.
+
+All speech is handled on your PC. No voice or text goes to an online speech service.
+
+![A voice call in progress](docs/images/voice.png)
+
+## Memory and Knowledge
+
+**Memory.** Tell the app something once ("I prefer Python for scripts") and it remembers in later chats. The Memory page lists every item, and you can add, edit or delete any of them. A deleted item is gone from the next chat. Memory is used only with models running on your PC and is never sent to an online model.
+
+![The Memory page](docs/images/memory.png)
+
+**Knowledge.** Add news feeds or any web page, and press **Fetch now**. The app stores what it reads with its source and date, so answers can say where a fact came from and when. It starts with BBC World and Hacker News, and you can remove those and add your own.
+
+![The Knowledge page](docs/images/knowledge.png)
+
+## Browser, search and skills
+
+- **Built-in browser:** the models can open pages, read them, take screenshots, and click, type and scroll with a mouse and keyboard of their own. Yours stay free, and you see the same tabs they do.
+- **Computer use** (off by default): approve the programs a model may use, and it can work in one window with your real mouse and keyboard. Press Esc to stop it at any time.
+- **Skills:** reusable instructions you switch on per conversation, from the Skills page.
+
+![The built-in browser beside a Code conversation](docs/images/browser.png)
+
+![The Skills page](docs/images/skills.png)
+
+## Themes
+
+Seven themes, each with its own accent colour: Graphite (the default), Dark Parchment, Parchment, OLED, Liquid Glass, Track Gold and Flat.
 
 | | |
 |---|---|
@@ -50,18 +127,36 @@ If you've used Claude, you'll feel at home: conversations in a sidebar, a clean 
 
 ![Settings: themes and accent colours](docs/images/settings-appearance.png)
 
-### More you get out of the box
+## Phone app
 
-- **Code view**: point it at a folder and talk to the lead agent, or start an autonomous project run from a `PROJECT.md`.
-- **Built-in browser**: the models can open pages, read them, take screenshots, and click, type, scroll and press keys with a mouse and keyboard of their own (yours stay free; a switch in the browser panel turns this off), and you see the same tabs they do.
-- **Computer use** (off by default): in Options > General, approve the applications the model may use (in Chat and Code); it then works in one window of one of them per reply with your real mouse and keyboard. Press Esc at any time to stop it.
-- **Sandboxed commands**: the agents run builds and tests in a sandbox that asks before touching the network or other folders.
-- **Skills, tools and web search**: switch each one on per conversation.
-- **Phone app**: over Tailscale, use your chats from your phone's home screen, and switch between your PCs. See [Phone app](docs/phone-app.md).
+Use Agent Orchestrator from your phone. It opens in the phone's browser and can sit on your home screen like a normal app. The work keeps running on your PC, and the phone shows it. If you have more than one PC, switch between them from the menu.
 
-![Code view](docs/images/code.png)
+![The phone app, upright and sideways](docs/images/phone-hero.png)
 
-![The built-in browser beside a Code conversation](docs/images/browser.png)
+| Chats | A chat | Code | Settings |
+|:---:|:---:|:---:|:---:|
+| ![Chats list](docs/images/phone-chats.png) | ![A chat](docs/images/phone-chat.png) | ![Code](docs/images/phone-code.png) | ![Settings](docs/images/phone-settings.png) |
+
+Turn the phone sideways for a wider layout with the tabs down the side:
+
+![A chat in landscape](docs/images/phone-landscape-chat.png)
+
+![Code in landscape](docs/images/phone-landscape-code.png)
+
+**Set it up in three steps:**
+
+1. Install [Tailscale](https://tailscale.com) on your PC and your phone, and sign in to the same account on both.
+2. In the desktop app, open **Settings > General** and switch on **Phone app over Tailscale**.
+3. Scan the QR code it shows with your phone, then use your browser's **Add to Home screen**.
+
+Only your own Tailscale account can open it, and it is never exposed to the public internet. See [Phone app](docs/phone-app.md) for details.
+
+## Privacy
+
+- **Everything runs on your PC.** Your models, code, chats, memory and voice stay on your machine.
+- **No account, no telemetry, no auto-updater.** A new version arrives only when you choose to update.
+- **Online services are optional.** Web search, online models and fetching feeds are off unless you turn them on.
+- **Your memory never goes online.** Once a chat has used your memory, an online model can't continue that chat.
 
 ## Installation
 
@@ -69,49 +164,44 @@ If you've used Claude, you'll feel at home: conversations in a sidebar, a clean 
 
 - Windows 10 or 11
 - [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (the app's `.exe` is stored with LFS)
-- [Python 3.11 or newer](https://www.python.org/downloads/) on your `PATH` (the workflow engine is a Python script)
-- llama.cpp to run the models, which the app downloads for you under **Settings > System** (CUDA, Vulkan or CPU, picked for your hardware)
-- A GPU helps a lot. The default setup uses small 3B-4B models that fit in a few GB of video memory.
+- [Python 3.11 or newer](https://www.python.org/downloads/), added to your `PATH`
+- A graphics card helps a lot. The default setup uses small models that fit in a few GB of video memory.
 
 ### Steps
 
-1. Get the code:
+1. Download the code:
 
    ```powershell
    git lfs install
    git clone https://github.com/An0sTheGreat/agent-orchestrator.git
    ```
 
-2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. No installer, nothing else to set up.
-3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. GGUF models already in your Hugging Face cache, or in a models folder you pick there, are found automatically.
-4. Pick a model for each worker on the **Model Settings** page (the left navigation, or the settings button at the top of the right-hand worker rail), or start with the defaults.
-5. Press **New** for a chat, or **+** beside CODE to file a conversation under Code. A Code conversation starts with no folder and works like a chat until you press **Add a folder…**; then press **Start project** to run a `PROJECT.md`.
+2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. There's no installer and nothing else to set up.
+3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. This is the engine that runs the models, and the app picks the right version for your hardware.
+4. Get a model from the **Models Hub**, or use one you already have. Models in your Hugging Face cache, or in a models folder you choose, are found automatically.
+5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
-### Updating
+## Updating
 
-Whenever you want the latest version, close the app and run:
+Close the app and run this in the `agent-orchestrator` folder:
 
 ```powershell
 git pull
 ```
 
-That's the whole update. If you're happy with the version you have, stay on it as long as you like.
+That's the whole update. If you're happy with your version, you can stay on it as long as you like.
 
 ## Suggestions and bug reports
 
-This project grows from what its users ask for, so tell us what you'd like to see.
-
-- **Have an idea or a feature request?** Post it in [Discussions > Ideas](https://github.com/An0sTheGreat/agent-orchestrator/discussions/categories/ideas).
+- **Have an idea?** Post it in [Discussions > Ideas](https://github.com/An0sTheGreat/agent-orchestrator/discussions/categories/ideas).
 - **Found a bug?** Open an [issue](https://github.com/An0sTheGreat/agent-orchestrator/issues/new/choose). The form asks for the few details that help most.
-- **Questions or show-and-tell?** [Discussions](https://github.com/An0sTheGreat/agent-orchestrator/discussions) is the place.
+- **Questions or show-and-tell?** Head to [Discussions](https://github.com/An0sTheGreat/agent-orchestrator/discussions).
 
 ## Learn more
 
 - [Reference](docs/reference.md): every feature, setting and command-line option in detail
-- [Phone app](docs/phone-app.md): the app on your phone over Tailscale, what it needs and how it is secured
+- [Phone app](docs/phone-app.md): what it needs, how it's secured, and what stays on the PC
 
-The app ships with three open fonts, [Inter](https://rsms.me/inter/), [Newsreader](https://github.com/productiontype/Newsreader) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), under the SIL Open Font License (`launcher/AgentOrchestrator/Fonts`).
+The app ships with three open fonts, [Inter](https://rsms.me/inter/), [Newsreader](https://github.com/productiontype/Newsreader) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), under the SIL Open Font License (`launcher/AgentOrchestrator/Fonts`). The model makers' logos on the Remote API page come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT); the logos belong to their owners and only identify a model's maker (`launcher/AgentOrchestrator/Assets/Vendors/NOTICE.md`).
 
-The model makers' logos on the Remote API page come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT); the logos belong to their owners and only identify a model's maker (`launcher/AgentOrchestrator/Assets/Vendors/NOTICE.md`).
-
-The screenshots in this README come from the app itself: `"Agent Orchestrator.exe" --screenshots <folder>` renders them off-screen from a seeded data folder (`AGENT_ORCHESTRATOR_DATA`).
+The desktop screenshots come from the app itself: `"Agent Orchestrator.exe" --screenshots <folder>` renders them off-screen at 1920x1080 from a folder of sample data (`AGENT_ORCHESTRATOR_DATA`).
