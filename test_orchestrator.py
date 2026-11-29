@@ -6211,6 +6211,21 @@ class ExtrasTests(unittest.TestCase):
                     orchestrator.fetch_page(url)
         self.assertEqual(fetched, [])
 
+    def test_digest_fetch_rejects_private_host(self):
+        # --digest fetches each feed as fetch_page does: a local address is refused before any request, recorded as that
+        # feed's error, and the digest still finishes
+        fetched, out = [], io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "feeds.json").write_text(json.dumps([{"url": "http://127.0.0.1/feed"}]), encoding="utf-8")
+            with patch.object(orchestrator, "web_request", lambda url, data=None: fetched.append(url)), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(orchestrator.run_digest(Path(folder)), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(fetched, [])
+        self.assertEqual((result["feeds"], result["new"]), (1, 0))
+        self.assertEqual(result["errors"][0]["url"], "http://127.0.0.1/feed")
+        self.assertIn("local or private address", result["errors"][0]["error"])
+
     def test_redirects_only_to_public_hosts_and_bad_charsets_fall_back(self):
         request = orchestrator.Request("https://example.com/r")
         with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: [(2, 1, 6, "", ("127.0.0.1", 0))]), \

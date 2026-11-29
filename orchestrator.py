@@ -6384,6 +6384,8 @@ def _run() -> int:
     turn.add_argument("--code", type=Path, help="Run one Code turn (file tools confined to the request's folders) for this JSON request")
     turn.add_argument("--learn", type=Path, metavar="FOLDER", help="Self-learning: the student works this learning folder's "
                       "tasks unattended until its STOP file, its hours setting or Ctrl+C")
+    turn.add_argument("--digest", type=Path, metavar="FOLDER", help="Self-learning: fetch this learning folder's followed "
+                      "feeds into its knowledge base and print the counts as JSON")
     parser.add_argument("--import-sets", action="store_true", help="With --learn: download the problem sets and queue their tasks first")
     parser.add_argument("--request", type=Path, help="Lead project run: a Code request JSON (folders, search, tools, skills, sandbox, "
                         "session, effort) for the run's tools")
@@ -6420,6 +6422,9 @@ def _run() -> int:
         return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
     if args.learn:
         return run_learn(json.loads(load_text(project_root / "config.json") or "{}"), args.learn, args.import_sets)
+    if args.digest:
+        CHAT_MODE = True  # no model is used: main() leaves loaded models alone
+        return run_digest(args.digest)
     required = WORKFLOW_FILES if args.pipeline else {"PROJECT.md", "config.json"}
     missing = sorted(name for name in required if not (project_root / name).is_file())
     if missing:
@@ -6547,6 +6552,14 @@ def api_target(config: dict[str, Any], role: str, only_loaded: bool) -> dict[str
     base_url = f"http://127.0.0.1:{client.llama_port}/v1" if client.llama_port else client.base_url
     return {"base_url": base_url, "model": model, "key_env": "" if client.llama_port or client.key_source == "api_key" else client.key_source,
             "defaults": request_defaults(client, sampling)}
+
+
+def run_digest(folder: Path) -> int:
+    """--digest: knowledge.digest over the folder's followed feeds, each fetched as fetch_page fetches (public http(s) only,
+    PublicRedirects, WEB_MAX_BYTES, WEB_TIMEOUT); prints the counts as one JSON line."""
+    import knowledge  # here, so every other run works without knowledge.py
+    print(json.dumps(knowledge.digest(folder.resolve(), lambda url: web_request(public_url(url))[0], time.time())), flush=True)
+    return 0
 
 
 def run_learn(config: dict[str, Any], folder: Path, import_first: bool) -> int:
