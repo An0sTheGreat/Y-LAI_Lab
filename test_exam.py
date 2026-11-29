@@ -166,6 +166,18 @@ class GateTest(unittest.TestCase):
         r = self.check(cand, set(), gate_p=None)
         self.assertTrue(r["rules"]["sign_test"]["off"])
 
+    def test_errored_questions_left_out_of_the_gate(self):
+        """Live's a/50..59 errored (no answer): a candidate right on them gains nothing, it only matches live."""
+        live = build({"a": (100, range(50)), "b": (100, range(50))}, {"a": (100, range(50))}, {"bbh": (100, range(50))})
+        for i in range(50, 60):
+            live["hidden"][f"a/{i}"]["error"] = "RuntimeError('server down')"
+        cand = build({"a": (100, range(60)), "b": (100, range(50))}, {"a": (100, range(50))}, {"bbh": (100, range(50))})
+        r = exam.gate(live, cand, settings())
+        self.assertEqual(r["dropped"], 10)
+        self.assertEqual(r["rules"]["gain"]["value"], 0.0)
+        self.assertEqual((r["rules"]["sign_test"]["wins"], r["rules"]["sign_test"]["losses"]), (0, 0))
+        self.assertFalse(r["pass"])
+
 
 class SignTestTest(unittest.TestCase):
     def test_sign_test_p_values(self):
@@ -225,6 +237,11 @@ class CalibrateTest(unittest.TestCase):
         self.assertGreater(c["needed_n"], 100)
         same = exam.calibrate(first, dict(first), settings())
         self.assertEqual((same["rate"], same["resolvable"]), (0.0, True))
+
+    def test_calibrate_with_zero_min_gain(self):
+        c = exam.calibrate(section(a=(100, range(50))), section(a=(100, range(5, 55))), settings(gate_min_gain=0))
+        self.assertEqual((c["needed_n"], c["resolvable"]), (None, True))
+        self.assertIn("gate_min_gain is 0", c["note"])
 
 
 if __name__ == "__main__":

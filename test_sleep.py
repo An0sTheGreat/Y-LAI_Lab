@@ -3,6 +3,7 @@ import json
 import random
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import learning
@@ -243,6 +244,24 @@ class Dataset(TempFolder):
         self.assertEqual({r["fingerprint"] for r in train + heldout}, {"gen", "g"})
         self.assertEqual(stats["excluded_general"], 1)
 
+    def test_heldout_never_trained_on_later(self):
+        """Night 1's held-out fingerprints are kept out of every later night: as new examples (even under a new reply),
+        as replay and as anchors."""
+        self.settings.update(heldout_fraction=0.5, replay_fraction=1, anchor_fraction=1)
+        examples = self.examples()
+        for i in range(10):
+            self.add(examples, f"a{i}", "gsm8k", 1)  # the first night: all anchors
+        _, heldout, _ = self.build(1)
+        held = {r["fingerprint"] for r in heldout}
+        self.assertEqual(len(held), 5)
+        examples.add(sorted(held)[0], "gsm8k", "Question again?", "Another reply.", "known_answer", "student", 2)
+        for i in range(10):
+            self.add(examples, f"b{i}", "gsm8k", 2)
+        for night, first_new in ((2, 2), (3, 1)):  # 3: as after failed nights, every example is new again
+            train, _, _ = sleep.build_dataset(self.folder, night, self.settings, random.Random(0), first_new)
+            self.assertTrue(train)
+            self.assertEqual(held & {r["fingerprint"] for r in read_jsonl(train)}, set(), night)
+
 
 import training  # noqa: E402
 
@@ -322,8 +341,70 @@ class Night(TempFolder):
         self.assertEqual(report["outcome"], "discarded")
         store = self.store()
         self.assertIsNone(store.live())
-        self.assertTrue(store.is_ready(report["build"]))
-        self.assertEqual(store.list()[0]["gate"]["verdict"], "rejected")
+        self.assertFalse(store.is_ready(report["build"]))  # never loadable: manifest kept, adapter deleted
+        self.assertEqual(sorted(p.name for p in (store.root / report["build"]).iterdir()),
+                         ["REJECTED", "manifest.json", "train.json"])
+        self.assertEqual((store.list()[0]["gate"]["verdict"], store.list()[0]["rejected"]), ("rejected", True))
+
+    def test_examples_of_failed_and_skipped_nights_stay_new(self):
+        self.work()
+        self.assertEqual(self.night(trainer=training.FakeTrainer("busy"))["outcome"], "failed")
+        self.work()
+        report = self.night()
+        self.assertEqual((report["outcome"], report["dataset"]["new"]), ("promoted", 12))  # night 1's six too
+        for _ in range(2):
+            self.work(n=2)
+            self.assertEqual(self.night()["outcome"], "skipped")
+        self.work(n=2)
+        report = self.night()
+        self.assertEqual(report["dataset"]["new"], 6)  # two skipped nights add up and the third trains
+        self.assertIn(report["outcome"], sleep.TRAINED)
+
+    def test_errored_live_questions_are_left_out_and_never_cached(self):
+        """The base errors on hidden 10..17 (24 of 60); a candidate right exactly there only matches the base's real
+        answers, so it must not pass, and the errored exam is never cached."""
+        def policy(adapter, fam, i):
+            if adapter is None and 10 <= i < 18:
+                raise RuntimeError("server down")
+            return i < 10 if adapter is None else i < 18
+        self.policy = policy
+        self.work()
+        report = self.night()
+        self.assertEqual(report["outcome"], "discarded", report["reason"])
+        self.assertEqual(report["gate"]["dropped"], 24)
+        self.assertEqual(list((self.store().root / "exam-cache").glob("base-*")), [])
+
+    def test_prune_failure_after_promote_keeps_outcome(self):
+        self.work()
+        with unittest.mock.patch.object(sleep.builds.Builds, "prune", side_effect=OSError("folder in use")):
+            report = self.night()
+        self.assertEqual(report["outcome"], "promoted")
+        self.assertEqual(report["errors"], ["prune: OSError: folder in use"])
+        self.assertEqual(self.store().live()["build_id"], report["build"])
+
+    def test_trainer_gets_only_the_time_left(self):
+        self.work()
+        called = []
+        report = self.night(trainer=lambda *a: called.append(a), deadline=self.now + 30)  # under a minute at train
+        self.assertEqual((report["outcome"], called), ("out of time", []))
+        self.assertIn("before train", report["reason"])
+        self.work()
+        given = []
+
+        def trainer(profile, dataset, out, log, settings):
+            given.append(settings["trainer_timeout_minutes"])
+            return training.FakeTrainer()(profile, dataset, out, log, settings)
+        self.night(trainer=trainer, deadline=self.now + 600)
+        self.assertLess(given[0], 10)
+
+    def test_changed_base_is_scored_again(self):
+        store, items = self.store(), sleep.exam_items(sleep.exam.exam_set(self.folder, self.settings))
+        for _ in range(2):
+            sleep.live_exam(store, self.deps(), items, self.settings)
+        self.assertEqual(self.asked[None], 84)
+        (self.folder / "base.gguf").write_bytes(b"GGUF base, another one")
+        sleep.live_exam(store, self.deps(), items, self.settings)
+        self.assertEqual(self.asked[None], 168)
 
     def test_trainer_crash_keeps_live_build(self):
         self.work()

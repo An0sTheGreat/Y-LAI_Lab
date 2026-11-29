@@ -66,6 +66,30 @@ class BuildsTests(unittest.TestCase):
         self.assertEqual(self.live_id(), ids[0])
         self.assertTrue(self.store.is_ready(ids[1]))
 
+    def test_rejected_builds_take_no_keep_places(self):
+        a, b = self.make(1), self.make(2)
+        self.store.promote(a)
+        self.store.promote(b)
+        rejected = []
+        for n in range(3, 6):
+            build_id = self.make(n, ready=False)
+            self.store.reject(build_id, {"night": n, "gate": {"verdict": "rejected"}})
+            rejected.append(build_id)
+        c = self.make(6)
+        self.store.promote(c)
+        self.assertEqual(sorted(self.store.prune(3)), sorted(rejected[:2]))  # the newest rejected one stays
+        newest = rejected[2]
+        self.assertFalse((self.root / newest / "adapter.gguf").exists())
+        self.assertFalse(self.store.is_ready(newest))
+        with self.assertRaises(ValueError):
+            self.store.promote(newest)
+        listed = {x["build_id"]: x for x in self.store.list()}
+        self.assertEqual((listed[newest]["rejected"], listed[newest]["ready"], listed[newest]["gate"]["verdict"]),
+                         (True, False, "rejected"))
+        self.store.rollback()
+        self.store.rollback()  # two steps back: a is still there
+        self.assertEqual(self.live_id(), a)
+
     def test_partial_build_without_ready_is_never_loaded(self):
         good = self.make(1)
         partial = self.make(2, ready=False)

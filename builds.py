@@ -1,7 +1,8 @@
 """Self-learning, phase 3: the student's builds and which one is live.
 
 <learning>/builds/<student>/<build_id>/ holds adapter.gguf, manifest.json, train.log and READY, written last: a folder
-without READY is a build still being made (or a failed one) and is never promoted or loaded. <student>/live.json names
+without READY is a build still being made (or a failed one) and is never promoted or loaded; one the gate rejected keeps
+its manifest and a REJECTED marker but no adapter. <student>/live.json names
 the live build ({"build": id or null, "changed", "history"}); null is the base GGUF alone, which is always loadable.
 Standard library only.
 """
@@ -84,6 +85,18 @@ class Builds:
                                              "student": self.profile["name"]})
         _write_json(path / "READY", {"ready": _now()})
 
+    def reject(self, build_id: str, manifest: dict) -> None:
+        """A build the gate rejected: its manifest (with the gate's report) and REJECTED stay for diagnosis; its adapter
+        goes, and with no READY it can never be promoted or loaded."""
+        path = self._dir(build_id)
+        _write_json(path / "manifest.json", {"created": _now(), "parent": None, **manifest, "build_id": build_id,
+                                             "student": self.profile["name"]})
+        _write_json(path / "REJECTED", {"rejected": _now()})
+        (path / "adapter.gguf").unlink(missing_ok=True)
+
+    def is_rejected(self, build_id: str) -> bool:
+        return (self._dir(build_id) / "REJECTED").is_file()
+
     def is_ready(self, build_id: str) -> bool:
         path = self._dir(build_id)
         return all((path / name).is_file() for name in ("READY", "manifest.json", "adapter.gguf"))
@@ -129,13 +142,15 @@ class Builds:
         return self._set_live(to)
 
     def prune(self, keep: int) -> list[str]:
-        """Delete all but the newest `keep` READY builds, always keeping the live build and its parent, and every folder
-        without READY but the most recent one (kept for diagnosis). Returns the deleted ids."""
+        """Delete all but the newest `keep` READY builds, always keeping the live build and its parent, all but the newest
+        rejected build and all but the newest unfinished folder (both kept for diagnosis). Rejected and unfinished
+        folders never take one of the `keep` places. Returns the deleted ids."""
         ids = self._ids()
         ready = [i for i in ids if self.is_ready(i)]
-        staging = [i for i in ids if i not in ready]
+        rejected = [i for i in ids if i not in ready and self.is_rejected(i)]
+        staging = [i for i in ids if i not in ready and i not in rejected]
         live = self._state().get("build")
-        kept = set(ready[:max(keep, 0)]) | set(staging[:1]) | {live}
+        kept = set(ready[:max(keep, 0)]) | set(rejected[:1]) | set(staging[:1]) | {live}
         if live in ready:
             kept.add(self._manifest(live).get("parent"))
         removed = [i for i in ids if i not in kept]
@@ -144,13 +159,13 @@ class Builds:
         return removed
 
     def list(self) -> list[dict]:
-        """Every build folder, newest first, with whether it is READY and live."""
+        """Every build folder, newest first, with whether it is READY, rejected by the gate, and live."""
         live = self._state().get("build")
         out = []
         for build_id in self._ids():
-            ready = self.is_ready(build_id)
-            out.append({**(self._manifest(build_id) if ready else {"build_id": build_id}), "ready": ready,
-                        "live": ready and build_id == live})
+            ready, rejected = self.is_ready(build_id), self.is_rejected(build_id)
+            out.append({**(self._manifest(build_id) if ready or rejected else {"build_id": build_id}), "ready": ready,
+                        "rejected": rejected, "live": ready and build_id == live})
         return out
 
 

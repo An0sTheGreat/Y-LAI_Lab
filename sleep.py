@@ -48,7 +48,8 @@ def _append_new(path: Path, rows: list[dict], key: str = "fingerprint") -> int:
 
 class Examples:
     """Verified examples, unique by (fingerprint, reply). Every example of the first night that produced any is an
-    anchor, kept forever. version() only grows."""
+    anchor, kept forever. A fingerprint once held out (heldout = 1) is held out forever: never trained on. version()
+    only grows."""
 
     COLUMNS = ("id", "fingerprint", "family", "prompt", "reply", "grader", "source", "night", "anchor")
 
@@ -58,6 +59,8 @@ class Examples:
         self.db.execute("""CREATE TABLE IF NOT EXISTS examples (id INTEGER PRIMARY KEY AUTOINCREMENT, fingerprint TEXT,
             family TEXT, prompt TEXT, reply TEXT, grader TEXT, source TEXT, night INTEGER, anchor INTEGER,
             UNIQUE (fingerprint, reply))""")
+        if "heldout" not in {r[1] for r in self.db.execute("PRAGMA table_info(examples)")}:  # older example sets too
+            self.db.execute("ALTER TABLE examples ADD COLUMN heldout INTEGER NOT NULL DEFAULT 0")
         self.db.commit()
 
     def close(self) -> None:
@@ -67,7 +70,7 @@ class Examples:
         """False when this fingerprint already has this reply."""
         with self.db:
             (first,) = self.db.execute("SELECT MIN(night) FROM examples").fetchone()
-            cur = self.db.execute("INSERT OR IGNORE INTO examples VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+            cur = self.db.execute("INSERT OR IGNORE INTO examples VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
                                   (fingerprint, family, prompt, reply, grader, source, night,
                                    int(first is None or first == night)))
         return cur.rowcount == 1
@@ -88,6 +91,13 @@ class Examples:
 
     def anchors(self) -> list[dict]:
         return self._select("anchor = 1")
+
+    def heldout(self) -> set[str]:
+        return {fp for (fp,) in self.db.execute("SELECT fingerprint FROM examples WHERE heldout = 1")}
+
+    def hold_out(self, fingerprints: set[str]) -> None:
+        with self.db:
+            self.db.executemany("UPDATE examples SET heldout = 1 WHERE fingerprint = ?", [(fp,) for fp in fingerprints])
 
 
 # ---- the sorter
@@ -185,27 +195,31 @@ def _even(examples: list[dict], cap: int, rng: random.Random) -> list[dict]:
     return picked
 
 
-def build_dataset(folder: Path, night: int, settings: dict, rng: random.Random) -> tuple[Path, Path, dict]:
-    """This night's new examples (one per fingerprint, the latest), capped at train_cap evenly across families;
-    heldout_fraction of them held out, never trained on; mixed with older examples (replay_fraction x the new count) and
-    anchors (anchor_fraction x the new count), none sharing a held-out fingerprint. General-set items are left out
-    before sampling. Raises ValueError, writing nothing, when any example in reach is an exam item."""
+def build_dataset(folder: Path, night: int, settings: dict, rng: random.Random,
+                  first_new: int | None = None) -> tuple[Path, Path, dict]:
+    """The new examples, those of nights first_new (default: this night) on, one per fingerprint (the latest), capped at
+    train_cap evenly across families; heldout_fraction of them held out, recorded in the example set and never trained
+    on, that night or later; mixed with older examples (replay_fraction x the new count) and anchors (anchor_fraction x
+    the new count), none sharing a held-out fingerprint. General-set items are left out before sampling. Raises
+    ValueError, writing nothing, when any example in reach is an exam item."""
     folder = Path(folder)
+    first_new = night if first_new is None else first_new
     exam, general = _exam_keys(folder), _general_keys(folder, settings)
     examples = Examples(folder)
     try:
-        new, older, anchors = examples.new_since(night), examples.older(night), examples.anchors()
-        version = examples.version()
+        new, older, anchors = examples.new_since(first_new), examples.older(first_new), examples.anchors()
+        version, held_before = examples.version(), examples.heldout()
     finally:
         examples.close()
     leaked = [e for e in new + older if _hits(e, exam)]
     if leaked:
         raise ValueError(f"exam item in the example set (fingerprint {leaked[0]['fingerprint']}): refusing to build")
     excluded = {e["id"] for e in new + older if _hits(e, general)}
-    new = list({e["fingerprint"]: e for e in new if e["id"] not in excluded}.values())
+    new = list({e["fingerprint"]: e for e in new if e["id"] not in excluded and e["fingerprint"] not in held_before}
+               .values())
     picked = _even(new, settings["train_cap"], rng)
     heldout = rng.sample(picked, round(len(picked) * settings["heldout_fraction"]))
-    held_fps = {e["fingerprint"] for e in heldout}
+    held_fps = {e["fingerprint"] for e in heldout} | held_before
     train = [e for e in picked if e["fingerprint"] not in held_fps]
     used = {e["id"] for e in picked}
     anchor_pool = [e for e in anchors if e["id"] not in used | excluded and e["fingerprint"] not in held_fps]
@@ -227,6 +241,11 @@ def build_dataset(folder: Path, night: int, settings: dict, rng: random.Random) 
     train_path, heldout_path = out / "train.jsonl", out / "heldout.jsonl"
     learning._write_jsonl(train_path, rows(train))
     learning._write_jsonl(heldout_path, rows(heldout))
+    examples = Examples(folder)
+    try:
+        examples.hold_out({e["fingerprint"] for e in heldout})
+    finally:
+        examples.close()
     by_family: dict = {}
     for e in picked:
         by_family[e["family"]] = by_family.get(e["family"], 0) + 1
@@ -240,6 +259,9 @@ def build_dataset(folder: Path, night: int, settings: dict, rng: random.Random) 
 # deps: {"unload": () -> None, "ask_for": (adapter path or None: the base) -> (prompt -> reply),
 #        "run_check": (program, timeout) -> (exit code or None, output), "trainer": training.train-shaped,
 #        "emit": (event, **data) -> None (optional)}; three_night_test also takes "work": (family) -> None.
+
+MIN_TRAIN_SECONDS = 60  # less time than this before the deadline: training is skipped as out of time
+
 
 class _Stop(Exception):
     """Ends the night at a step boundary (out of time, or the STOP file); the live build stays."""
@@ -260,13 +282,17 @@ def exam_build(ask: Callable[[str], str], items: dict, run_check, settings: dict
 
 
 def _cache_path(store: builds.Builds, build_id: str | None, items: dict) -> Path:
+    """The base's key carries its GGUF's head hash: a changed base is scored afresh."""
     ids = sorted(i["id"] for half in items.values() for i in half)
-    return store.root / "exam-cache" / f"{build_id or 'base'}-{hashlib.sha256(chr(10).join(ids).encode()).hexdigest()[:16]}.json"
+    name = build_id or f"base-{learning.build_id(store.profile)['gguf_sha256_head'][:16]}"
+    return store.root / "exam-cache" / f"{name}-{hashlib.sha256(chr(10).join(ids).encode()).hexdigest()[:16]}.json"
 
 
 def _cache(path: Path, results: dict) -> dict:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    builds._write_json(path, results)
+    """Store an exam's results, unless a question errored: an error is no answer and must not be read back as one."""
+    if not any("error" in r for half in results.values() for r in half.values()):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        builds._write_json(path, results)
     return results
 
 
@@ -283,13 +309,21 @@ def live_exam(store: builds.Builds, deps: dict, items: dict, settings: dict) -> 
 
 
 def _candidate(folder: Path, deps: dict, settings: dict, profile: dict, store: builds.Builds, night: int,
-               dataset: Path, version: int | None, report: dict, check: Callable[[str], None], promote: bool = True) -> None:
-    """Steps 6-9: train a fresh adapter into a staged build, keep only adapter.gguf and train.json, exam it against the
-    live build, gate, and mark it READY (gate verdict in the manifest); promote it only when the gate passes."""
+               dataset: Path, version: int | None, report: dict, check: Callable[[str], float | None],
+               promote: bool = True) -> None:
+    """Steps 6-9: train a fresh adapter into a staged build (given at most the time left before the deadline), keep only
+    adapter.gguf and train.json, exam it against the live build, gate, and mark it READY (gate verdict in the manifest)
+    and promote it when the gate passes, else mark it rejected (manifest kept, adapter deleted)."""
     build_id, path = store.stage(night)
     report["build"] = build_id
-    check("train")
-    result = deps["trainer"](profile, dataset, path / "work", path / "train.log", settings)
+    left = check("train")
+    minutes = settings["trainer_timeout_minutes"]
+    if left is not None:
+        if left < MIN_TRAIN_SECONDS:
+            raise _Stop(f"out of time before train ({left:.0f} s left, {MIN_TRAIN_SECONDS} s needed)")
+        minutes = min(minutes, left / 60)
+    result = deps["trainer"](profile, dataset, path / "work", path / "train.log",
+                             {**settings, "trainer_timeout_minutes": minutes})
     report["train"] = {"ok": result["ok"], "error": result["error"], "seconds": result["seconds"],
                        "metrics": result["metrics"]}
     if not result["ok"]:
@@ -308,15 +342,23 @@ def _candidate(folder: Path, deps: dict, settings: dict, profile: dict, store: b
     cand_results = exam_build(deps["ask_for"](str(path / "adapter.gguf")), items, deps["run_check"], settings)
     check("gate")
     verdict = exam.gate(live_results, cand_results, settings)
-    report["exam"], report["gate"] = verdict["scores"], {"pass": verdict["pass"], "rules": verdict["rules"]}
-    store.ready(build_id, {**manifest, "scores": verdict["scores"],
-                           "gate": {"verdict": "passed" if verdict["pass"] else "rejected", "against": live_id,
-                                    "rules": verdict["rules"]}})
-    _cache(_cache_path(store, build_id, items), cand_results)
+    report["exam"] = verdict["scores"]
+    report["gate"] = {"pass": verdict["pass"], "rules": verdict["rules"], "dropped": verdict["dropped"]}
+    final = {**manifest, "scores": verdict["scores"],
+             "gate": {"verdict": "passed" if verdict["pass"] else "rejected", "against": live_id,
+                      "rules": verdict["rules"], "dropped": verdict["dropped"]}}
+    if verdict["pass"]:
+        store.ready(build_id, final)
+        _cache(_cache_path(store, build_id, items), cand_results)
+    else:
+        store.reject(build_id, final)
     if verdict["pass"] and promote:
         store.promote(build_id)
-        report["pruned"] = store.prune(settings["keep_builds"])
         report.update(outcome="promoted", reason=f"build {build_id} passed the gate and is live")
+        try:
+            report["pruned"] = store.prune(settings["keep_builds"])
+        except Exception as e:  # the new build is live all the same
+            report["errors"].append(f"prune: {type(e).__name__}: {e}")
     else:
         failed = [name for name, rule in verdict["rules"].items() if not rule["ok"]]
         report.update(outcome="discarded", reason=f"build {build_id} " + (
@@ -358,10 +400,22 @@ def _markdown(r: dict) -> str:
     if r.get("gate"):
         lines.append("- Gate: " + "; ".join(f"{name} {'ok' if rule['ok'] else 'FAILED'} "
                                            f"({rule.get('value', rule.get('p'))} vs {rule['threshold']})"
-                                           for name, rule in r["gate"]["rules"].items()))
+                                           for name, rule in r["gate"]["rules"].items())
+                     + (f"; {r['gate']['dropped']} errored questions left out" if r["gate"].get("dropped") else ""))
     lines.append(f"- Live build: {r['live_before'] or 'base'} -> {r['live_after'] or 'base'}")
     lines += [f"- Error: {e}" for e in r["errors"]]
     return "\n".join(lines) + "\n"
+
+
+TRAINED = ("promoted", "discarded")  # night outcomes whose examples were trained on and gated
+
+
+def _first_new(folder: Path) -> int:
+    """The first night whose examples are new: the one after the last night that trained and gated a build. A failed,
+    skipped, stopped or out-of-time night does not count, so its examples are new again the next night."""
+    trained = [int(p.parent.name) for p in Path(folder).glob("nights/*/night.json")
+               if json.loads(p.read_text(encoding="utf-8")).get("outcome") in TRAINED]
+    return max(trained, default=0) + 1
 
 
 def run_night(folder: Path, deps: dict, settings: dict, clock: Callable[[], float] = time.time,
@@ -388,12 +442,15 @@ def run_night(folder: Path, deps: dict, settings: dict, clock: Callable[[], floa
     record.parent.mkdir(parents=True, exist_ok=True)
     builds._write_json(record, {"night": night, "since": since, "start": started, "end": None})
 
-    def check(step: str) -> None:
+    def check(step: str) -> float | None:
+        """Raises _Stop on STOP or past the deadline; else the seconds left (None: no deadline)."""
         if (folder / "STOP").exists():
             raise _Stop(f"stopped before {step} (STOP file)")
-        if deadline is not None and clock() >= deadline:
+        now = clock()
+        if deadline is not None and now >= deadline:
             raise _Stop(f"out of time before {step}")
         emit("night_step", night=night, step=step)
+        return None if deadline is None else deadline - now
 
     try:
         check("unload")
@@ -402,7 +459,7 @@ def run_night(folder: Path, deps: dict, settings: dict, clock: Callable[[], floa
         report["piles"] = sort_log(folder, since, night, settings)
         check("dataset")
         try:
-            train_path, _, stats = build_dataset(folder, night, settings, random.Random(night))
+            train_path, _, stats = build_dataset(folder, night, settings, random.Random(night), _first_new(folder))
         except ValueError as e:
             raise _Failed(f"the training set was refused: {e}") from e
         report["dataset"] = stats
@@ -426,9 +483,10 @@ def run_night(folder: Path, deps: dict, settings: dict, clock: Callable[[], floa
             deps["unload"]()  # the exam's servers; the next day loads the live build again
         except Exception as e:
             report["errors"].append(f"unload: {type(e).__name__}: {e}")
-    if report["outcome"] in ("failed", "out of time", "stopped"):
-        report["reason"] += "; the live build is unchanged"
     live_after = store.live()
+    unchanged = (live_after or {}).get("build_id") == report["live_before"]
+    if report["outcome"] in ("failed", "out of time", "stopped") and unchanged:
+        report["reason"] += "; the live build is unchanged"
     report.update(live_after=live_after["build_id"] if live_after else None, ended=clock())
     builds._write_json(record, {"night": night, "since": since, "start": started, "end": report["ended"],
                                 "outcome": report["outcome"]})
