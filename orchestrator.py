@@ -4106,6 +4106,25 @@ def message_text(content: Any) -> str:
     return "\n".join(str(p.get("text") or "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
 
 
+def memory_scrub(config: dict[str, Any], folder: Path):
+    """scrub(worker, text) for the delegate tool: a brief or context going to a worker not served by this PC's llama-server
+    has every memory item's text replaced, so the answering local model cannot pass the user's memory to a hosted model."""
+    # ponytail: exact item text only (case-insensitive); a paraphrase gets through. Upgrade: no delegation to hosted workers when memory is on.
+    def scrub(worker: str, text: Any) -> Any:
+        if not isinstance(text, str) or not text or role_settings(config, worker)[0].llama_port > 0:
+            return text
+        import memory
+        mem = memory.Memory(folder)
+        try:
+            items = mem.items()
+        finally:
+            mem.close()
+        for item in sorted(items, key=lambda i: -len(i["text"])):
+            text = re.sub(re.escape(item["text"]), "[withheld: user memory]", text, flags=re.I)
+        return text
+    return scrub
+
+
 def learning_extras(request: dict[str, Any], query: str, memory_on: bool) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """(tools, handlers, system prompt addition) from the request's "learning" folder: the knowledge block and tool, and
     with memory_on the ABOUT THE USER and RELEVANT MEMORY blocks and the memory tool. Each store is opened per use and
@@ -4181,8 +4200,10 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     worker = chat_worker(config, role)
     title = display_name(config, role)
     lead_extras, research = with_research(handlers)
+    memory_on = learning_folder(request) is not None and (role_settings(config, role)[0].llama_port > 0 or not MEMORY_LOCAL_ONLY)
+    scrub = memory_scrub(config, learning_folder(request)) if memory_on and MEMORY_LOCAL_ONLY else None
     # with Full or Super access a delegated worker reaches the same files (the implementer writes them), not just the answering model
-    handlers = {**lead_extras, "delegate": delegator(turn, (tools, handlers, note), chat_pc_folders(request) or None, CHAT_DELEGATIONS, (role, "answer", title), research)}
+    handlers = {**lead_extras, "delegate": delegator(turn, (tools, handlers, note), chat_pc_folders(request) or None, CHAT_DELEGATIONS, (role, "answer", title), research, scrub=scrub)}
     extras = ([*tools, DELEGATE_TOOL, BROWSER_TOOL], {**handlers, "browser": browser_handler(chat_pc_folders(request), request, not vision_off(turn, role))}, note)  # the answering model's only; local files only with Full or Super access
     if apps := computer_apps(request):  # the answering model's only, as in Code
         extras = ([*extras[0], computer_tool(apps)], {**extras[1], "computer": computer_handler(not vision_off(turn, role), computer_asked(request))}, note)
@@ -4191,7 +4212,6 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + image_note)
     query = message_text(messages[-1]["content"])
-    memory_on = learning_folder(request) is not None and (role_settings(config, role)[0].llama_port > 0 or not MEMORY_LOCAL_ONLY)
     learn_tools, learn_handlers, learn_note = learning_extras(request, query, memory_on)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
     system = chat +(role_block(config, role, worker) or f"\n\nYou are the {role.capitalize()} worker.\n")
@@ -5538,7 +5558,7 @@ def run_checks(config: dict[str, Any], folders: list[dict[str, str]], runner: An
 
 def delegator(config: dict[str, Any], extras: tuple[list[dict[str, Any]], dict[str, Any], str],
               folders: list[dict[str, str]] | None, cap: int, back: tuple[str, str, str], research: list[str] | None = None,
-              runners: tuple[Any, Any] | None = None):
+              runners: tuple[Any, Any] | None = None, scrub=None):
     """The delegate tool's handler for one turn: at most `cap` sub-agents, each a fresh code_loop on its role (Planner
     fallback) with its prompts/sub_<worker>.txt and the handoff (brief, the lead's context fields and `research`). Every
     worker inherits the request's extras (web search, utilities, skills); with folders (Code) the implementer also gets the
@@ -5557,6 +5577,8 @@ def delegator(config: dict[str, Any], extras: tuple[list[dict[str, Any]], dict[s
         if not str(brief or "").strip():
             raise WorkflowError("the brief is empty")
         used += counted
+        if scrub:  # memory never reaches a hosted worker (memory_scrub)
+            brief, context = scrub(worker, brief), scrub(worker, context)
         tools, handlers, note = extras
         if folders:
             read = code_handlers(folders)

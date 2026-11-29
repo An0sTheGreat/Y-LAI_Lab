@@ -38,6 +38,8 @@ class TempFolder(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.folder = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
+        # no starter feeds unless a test asks for them (AnyUrlTests removes this file)
+        (self.folder / "settings.json").write_text(json.dumps({"starter_feeds": []}), encoding="utf-8")
 
     def kb(self, folder: Path | None = None) -> "knowledge.Knowledge":
         kb = knowledge.Knowledge(folder or self.folder)
@@ -177,6 +179,7 @@ class AnyUrlTests(TempFolder):
     URL = "https://news.example/release"
 
     def test_starter_feeds_written_once_and_removal_sticks(self):
+        (self.folder / "settings.json").unlink()  # the shipped defaults
         starters = learning.DEFAULTS["starter_feeds"]
         self.assertEqual(len(starters), 2)
         pages = {u: RSS for u in starters}
@@ -195,6 +198,10 @@ class AnyUrlTests(TempFolder):
         knowledge.digest(other, fetcher({"https://x.example/rss": RSS}), NOW)
         self.assertEqual(knowledge.feeds(other)[0]["url"], "https://x.example/rss")
         self.assertEqual(len(knowledge.feeds(other)), 1)
+
+    def test_feeds_list_seeds_starters_before_any_digest(self):
+        (self.folder / "settings.json").unlink()
+        self.assertEqual([f["url"] for f in knowledge.feeds(self.folder)], learning.DEFAULTS["starter_feeds"])
 
     def test_page_url_becomes_dated_claim(self):
         knowledge.add_feed(self.folder, self.URL)

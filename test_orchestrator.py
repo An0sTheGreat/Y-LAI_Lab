@@ -7334,6 +7334,17 @@ class ChatLearningTests(unittest.TestCase):
     def names(entry):
         return [t["function"]["name"] for t in entry["tools"] or []]
 
+    def test_memory_withheld_from_hosted_delegate(self):
+        self.add("preference", "I prefer zebra-striped dashboards")
+        ports = {"planner": 8899, "implementer": 0}
+        fake = lambda config, role: (type("Client", (), {"llama_port": ports[role]})(), {})
+        with patch.object(orchestrator, "role_settings", fake):
+            scrub = orchestrator.memory_scrub({}, Path(self.folder))
+            brief = "Build it. Note: I PREFER zebra-striped dashboards."
+            self.assertEqual(scrub("implementer", brief), "Build it. Note: [withheld: user memory].")
+            self.assertEqual(scrub("planner", brief), brief)
+            self.assertEqual(scrub("implementer", {"x": 1}), {"x": 1})
+
     def test_remote_chat_gets_no_memory(self):
         self.add("preference", "I prefer zebra-striped dashboards")
         self.add("decision", "Use SQLite as the database")
