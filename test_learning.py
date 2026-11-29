@@ -534,5 +534,85 @@ class DayLoop(TempFolder):
             learning.parse_run_result("ERROR: commands are off until the user runs Settings > Command sandbox")
 
 
+class Audit(DayLoop):
+    def clean_day(self) -> None:
+        """g1 passes, then its 1-day recheck; f1 fails, retried hourly (settings.json) until parked at the cap."""
+        self.add_tasks(answer_task("g1"), dict(answer_task("f1", "bbh", source="bbh"),
+                                               check={"type": "answer", "answer": "5"}))
+        (self.folder / "settings.json").write_text(json.dumps({"retry_delay_hours": 1}), encoding="utf-8")
+        self.day(hours=25, retry_delay_hours=1)
+
+    def append(self, **row) -> None:
+        learning.WorkLog(self.folder).append(row)
+
+    def test_audit_passes_clean_log(self):
+        self.clean_day()
+        result = learning.audit(self.folder)
+        self.assertEqual(result["failures"], [])
+        self.assertEqual((result["rows"], result["tasks"], result["repeats_scheduled"], result["repeats_unscheduled"],
+                          result["missing_verdict"], result["truncated"]), (5, 2, 3, 0, 0, 0))
+        self.assertEqual(result["by_family"], {"gsm8k": {"attempts": 2, "passes": 2},
+                                               "bbh": {"attempts": 3, "passes": 0}})
+        self.assertGreaterEqual(result["hours_covered"], 24)
+
+    def test_audit_flags_unscheduled_repeat(self):
+        self.clean_day()
+        first = self.rows()[0]
+        self.append(**dict(first, attempt=4, time=first["time"] + 30 * DAY, scheduled=None))  # parked: never due
+        result = learning.audit(self.folder)
+        self.assertEqual((result["repeats_scheduled"], result["repeats_unscheduled"]), (3, 1))
+        self.assertEqual(len(result["failures"]), 1)
+        self.assertIn("not scheduled", result["failures"][0])
+
+    def test_audit_flags_early_recheck(self):
+        self.add_tasks(answer_task("g1"))
+        self.day()
+        first = self.rows()[0]
+        self.append(**dict(first, attempt=2, time=first["time"] + DAY - 1, scheduled="recheck"))  # 1 s early
+        result = learning.audit(self.folder)
+        self.assertEqual((result["repeats_scheduled"], result["repeats_unscheduled"]), (0, 1))
+        self.append(**dict(first, attempt=2, time=first["time"] + DAY, scheduled="retry"))  # on time, wrong reason
+        self.assertEqual(learning.audit(self.folder)["repeats_unscheduled"], 1)
+
+    def test_audit_flags_missing_grader(self):
+        self.clean_day()
+        first = self.rows()[0]
+        self.append(**dict(first, fingerprint="x1", grader={"name": "known_answer"}))
+        self.append(**dict(first, fingerprint="x2", verdict="maybe"))
+        result = learning.audit(self.folder)
+        self.assertEqual(result["missing_verdict"], 2)
+        self.assertEqual(len(result["failures"]), 2)
+
+    def test_audit_counts_crash_duplicate_once(self):
+        self.add_tasks(answer_task("g1"))
+
+        class Killed(BaseException):
+            pass
+
+        with unittest.mock.patch.object(learning.Ledger, "record", side_effect=Killed):
+            with self.assertRaises(Killed):
+                self.day()
+        self.day()
+        result = learning.audit(self.folder)
+        self.assertEqual(result["failures"], [])
+        self.assertEqual((result["rows"], result["tasks"], result["repeats_scheduled"], result["repeats_unscheduled"]),
+                         (2, 1, 0, 0))
+        self.assertEqual(result["by_family"], {"gsm8k": {"attempts": 1, "passes": 1}})
+
+    def test_audit_skips_and_counts_truncated_last_line(self):
+        self.clean_day()
+        path = sorted((self.folder / "log").glob("*.jsonl"))[-1]
+        with open(path, "a", encoding="utf-8") as f:
+            f.write('{"time": 1, "finger')
+        result = learning.audit(self.folder)
+        self.assertEqual((result["failures"], result["rows"], result["truncated"]), ([], 5, 1))
+
+    def test_audit_missing_folder_reports_no_rows_and_writes_nothing(self):
+        folder = self.folder / "missing"
+        result = learning.audit(folder)
+        self.assertEqual((result["rows"], result["failures"]), (0, ["no rows"]))
+        self.assertFalse(folder.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
