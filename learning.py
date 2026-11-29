@@ -38,6 +38,15 @@ DEFAULTS = {
     "incident_pause_seconds": 60,
     "incident_cap": 3,
     "student_timeout_seconds": 600,
+    # phase 2: memory and knowledge
+    "memory_block_chars": 1500,
+    "memory_lookup": 5,
+    "memory_extract": True,
+    "memory_dup_jaccard": 0.8,
+    "claim_max_chars": 1000,
+    "feed_max_items": 50,
+    "knowledge_lookup": 5,
+    "knowledge_block_chars": 2000,
 }
 DAY_SECONDS = 86400.0
 
