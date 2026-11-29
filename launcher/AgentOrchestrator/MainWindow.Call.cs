@@ -311,7 +311,14 @@ public partial class MainWindow
                     var made = session = _dictationTranscribe is null ? new DictationSession(transcribe) : new DictationSession(transcribe, vad: false);
                     made.Text += phrase => Dispatcher.BeginInvoke(() => CallPhrase(phrase));
                     made.Ended += _ => { if (session == made) session = null; }; // on this thread, inside Feed
-                    made.Heard += () => Dispatcher.BeginInvoke(() => { if (_callNow == CallState.Speaking && _settings.Tts.CallBargeIn) InterruptCall(); });
+                    made.Heard += () => Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_callNow == CallState.Listening)
+                            CallVisual.Hold(false); // talking again after a pause
+                        else if (_callNow == CallState.Speaking && _settings.Tts.CallBargeIn)
+                            InterruptCall();
+                    });
+                    made.Quiet += () => Dispatcher.BeginInvoke(() => { if (_callNow == CallState.Listening) CallVisual.Hold(true); }); // a pause: the orb holds
                 }
                 session.Feed(samples);
             }
@@ -354,6 +361,7 @@ public partial class MainWindow
             Toast("Wait for the reply to finish", "#F7C873");
             return;
         }
+        CallVisual.Nod(); // a spoken phrase only: a message typed in the call's chat goes through CallTurnStarted
         CallFire(CallEvent.Sent);
         Forget(CallWhenReady(phrase));
     }
@@ -460,8 +468,11 @@ public partial class MainWindow
         if (_callSentences is not { IsAddingCompleted: false } sentences || _turn != _chat)
             return;
         var all = SpeechText.Sentences(SpeechText.ForSpeech(answer, _settings.Tts));
+        var first = _callQueued == 0;
         for (var ready = final ? all.Count : all.Count - 1; _callQueued < ready; _callQueued++)
             sentences.Add(all[_callQueued]);
+        if (first && _callQueued > 0 && _callNow == CallState.Thinking)
+            CallVisual.Inhale(); // the voice has its first sentence: the orb breathes in until it speaks
     }
 
     // Speech stops (and a reply still streaming is not spoken) and listening starts.
@@ -578,7 +589,16 @@ public partial class MainWindow
         var spoken = new List<string>();
         var states = new List<CallState>();
         var levels = new HashSet<bool>();
-        void OnState(CallState s) => states.Add(s);
+        // the orb's cues given by each state change: holds and nods by Thinking, inhales by Speaking
+        var (cues, holds, nods, inhales) = (new List<string>(), CallVisual.Holds, CallVisual.Nods, CallVisual.Inhales);
+        void OnState(CallState s)
+        {
+            states.Add(s);
+            if (s == CallState.Thinking)
+                cues.Add($"thinking {CallVisual.Holds - holds}/{CallVisual.Nods - nods}");
+            else if (s == CallState.Speaking)
+                cues.Add($"speaking {CallVisual.Inhales - inhales}");
+        }
         void OnLevels(float[] b, bool speaking) { if (b.Length == 24) levels.Add(speaking); }
         var (loud, playedAtTwo, stateAtOne, generating, overlap, stops) = (0, -1, CallState.Idle, false, false, 0);
         float[] Stub(string text, VoiceChoice voice, float speed, CancellationToken ct)
@@ -664,6 +684,9 @@ public partial class MainWindow
             if (Spoken() is not ["One fine day.", "Two birds sang.", "Three?"] || _chatHistory is not [{ Role: "user", Content: "Hello there" }, { Role: "assistant" }]
                 || _chatConv?.Title?.StartsWith("Call · ") != true || !states.Contains(CallState.Thinking) || !states.Contains(CallState.Speaking) || !levels.SetEquals([true, false]))
                 return Fail($"spoken [{string.Join("|", Spoken())}], {_chatHistory.Count} messages, title {_chatConv?.Title}, states {string.Join(",", states)}, levels {string.Join(",", levels)}");
+            // the orb: the phrase's pause held it before the phrase was sent, which nodded; the first sentence breathed in before Speaking
+            if (cues is not ["thinking 1/1", "speaking 1"] || CallVisual.Holding || CallVisual.Inhaling)
+                return Fail($"the orb's cues: [{string.Join(", ", cues)}], not [thinking 1/1, speaking 1]; holding {CallVisual.Holding}, inhaling {CallVisual.Inhaling}");
             if (stateAtOne != CallState.Thinking || playedAtTwo is < 0 or >= Tts.Rate * 2 || stops != 0)
                 return Fail($"while the first sentence was made the state was {stateAtOne}, not Thinking; or the second was made after the first had played "
                     + $"({playedAtTwo} of {Tts.Rate * 2} samples); or the model was stopped between call turns ({stops} stops)");

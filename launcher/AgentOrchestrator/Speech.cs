@@ -291,13 +291,17 @@ internal static class Speech
         // the energy gate: a loud second then 2 s of silence is one phrase, then "silence"
         using var gated = new DictationSession(samples => $"{samples.Length / Rate}s", vad: false);
         ended.Clear();
+        var cues = new List<string>();
         gated.Ended += ended.Add;
         gated.Text += texts.Add;
+        gated.Heard += () => cues.Add("heard");
+        gated.Quiet += () => cues.Add("quiet");
         for (var i = 0; i < 10; i++)
             gated.Feed(Enumerable.Repeat(0.5f, 1600).ToArray());
         for (var i = 0; i < 25; i++)
             gated.Feed(chunk);
         Check(texts.Count == 1 && ended is ["silence"], $"speech then silence gave [{string.Join(",", texts)}] and [{string.Join(",", ended)}]");
+        Check(cues is ["heard", "quiet"], $"speech then silence raised [{string.Join(",", cues)}], not Heard then Quiet once");
 
         // Ready only with every file at its size
         var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
@@ -341,6 +345,7 @@ internal sealed class DictationSession : IDisposable
     public event Action<string>? Text;
     public event Action<string>? Ended;
     public event Action? Heard; // a voice starts (each time, after a pause): a call's Interrupt by talking
+    public event Action? Quiet; // the voice stops (each time): a call's orb holds while the phrase may still go on
 
     public DictationSession(Func<float[], string> transcribe) : this(transcribe, SpeechModels.Ready) { }
 
@@ -375,20 +380,20 @@ internal sealed class DictationSession : IDisposable
                 {
                     _vad.AcceptWaveform(window);
                     speech = _vad.IsSpeechDetected();
-                    Drain();
                 }
                 else
-                {
                     speech = Speech.LevelOf(window) >= GateLevel;
-                    if (speech)
-                        _phrase.AddRange(window);
-                    else if (_phrase.Count > 0 && _silence + Window >= Speech.Rate / 2)
-                        Emit();
-                }
-                _total += Window;
-                if (speech && !_speech)
-                    Heard?.Invoke();
+                // before the phrase is transcribed below: a pause shows (Quiet) while its words are still being made out
+                if (speech != _speech)
+                    (speech ? Heard : Quiet)?.Invoke();
                 _speech = speech;
+                if (_vad is not null)
+                    Drain();
+                else if (speech)
+                    _phrase.AddRange(window);
+                else if (_phrase.Count > 0 && _silence + Window >= Speech.Rate / 2)
+                    Emit();
+                _total += Window;
                 _heard |= speech;
                 _silence = speech ? 0 : _silence + Window;
                 if (_heard && _silence >= EndSilence)
