@@ -590,24 +590,32 @@ def load_profile(folder: Path, settings: dict) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def student_role(profile: dict, settings: dict) -> dict:
-    """The engine's config role for the student: its GGUF served by the app's llama-server, thinking off per call."""
-    if profile.get("adapter"):
-        raise ValueError("phase 1 serves the base GGUF only; the profile names an adapter")
+def student_role(profile: dict, settings: dict, live_adapter: str | None = None) -> dict:
+    """The engine's config role for the student: its GGUF served by the app's llama-server, thinking off per call. The
+    live build's adapter (live_adapter, else the profile's) is served with --lora; being in the args, its path is part of
+    the server signature. Only a READY build's adapter.gguf is ever loaded."""
+    adapter = live_adapter or profile.get("adapter")
+    args = ["--flash-attn", "on"]
+    if adapter:
+        path = Path(adapter)
+        if path.name != "adapter.gguf" or not path.is_file() or not (path.parent / "READY").is_file():
+            raise ValueError(f"not a READY build's adapter.gguf: {adapter}")
+        args += ["--lora", str(adapter)]
     gguf = profile["gguf"]
     return {"auto_load": {"model_path": gguf, "gguf_file": gguf, "max_seq_length": profile["context"], "gpu_layers": -1,
-                          "gpu_memory_mode": "manual", "n_parallel": 1, "llama_extra_args": ["--flash-attn", "on"]},
+                          "gpu_memory_mode": "manual", "n_parallel": 1, "llama_extra_args": args},
             "sampling": {"max_tokens": settings["max_reply_tokens"], **settings["student_sampling"]},
             "timeout_seconds": settings["student_timeout_seconds"]}
 
 
-def build_id(profile: dict) -> dict:
-    """Decision 5: the student build every work-log row records."""
+def build_id(profile: dict, adapter: str | None = None) -> dict:
+    """Decision 5: the student build every work-log row records; build_id is the adapter's build folder (None: base)."""
     with open(profile["gguf"], "rb") as f:
         head = hashlib.sha256(f.read(BUILD_HEAD_BYTES)).hexdigest()
-    adapter = profile.get("adapter")
+    adapter = adapter or profile.get("adapter")
+    path = Path(adapter.replace("\\", "/")) if adapter else None
     return {"gguf": Path(profile["gguf"]).name, "gguf_sha256_head": head,
-            "adapter": Path(adapter.replace("\\", "/")).name if adapter else None}
+            "adapter": path.name if path else None, "build_id": path.parent.name if path else None}
 
 
 def run_day(folder: Path, ask: Callable[[dict], str], run_check: Callable[[str, float, str], tuple[int | None, str]],
