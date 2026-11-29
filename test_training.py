@@ -17,7 +17,7 @@ CONTRACT = """
 import argparse, json
 from pathlib import Path
 p = argparse.ArgumentParser()
-for name in ("--profile", "--dataset", "--out", "--llama-cpp", "--max-idle-gb"):
+for name in ("--profile", "--dataset", "--out", "--llama-cpp", "--max-idle-gb", "--idle-wait-seconds"):
     p.add_argument(name, required=True)
 a = p.parse_args()
 profile = json.loads(Path(a.profile).read_text(encoding="utf-8"))

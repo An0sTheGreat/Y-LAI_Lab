@@ -24,7 +24,7 @@ LLAMA_ZIP = f"https://github.com/ggml-org/llama.cpp/archive/refs/tags/{LLAMA_TAG
 TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 TORCH = ["torch==2.11.0", "torchvision"]  # as Phase 0 measured (trainer/README.md)
 PACKAGES = ["unsloth==2026.11.12", "transformers==5.17.0", "trl==1.15.0", "sentencepiece", "protobuf"]
-WANTED = ("convert_lora_to_gguf.py", "convert_hf_to_gguf.py", "gguf-py/")
+WANTED = ("convert_lora_to_gguf.py", "convert_hf_to_gguf.py", "gguf-py/", "conversion/")  # b12686's converter imports conversion/
 
 
 def plan(env: Path) -> list[tuple[str, list[str] | str]]:
@@ -48,7 +48,7 @@ def extract_llama(zip_path: Path, target: Path) -> None:
     with zipfile.ZipFile(zip_path) as archive:
         for member in archive.infolist():
             rest = member.filename.split("/", 1)[1] if "/" in member.filename else ""
-            if member.is_dir() or not (rest in WANTED[:2] or rest.startswith(WANTED[2])):
+            if member.is_dir() or not any(rest == w if not w.endswith("/") else rest.startswith(w) for w in WANTED):
                 continue
             out = (root / rest).resolve()
             if root not in out.parents:
