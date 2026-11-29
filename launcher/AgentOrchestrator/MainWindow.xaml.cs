@@ -3222,6 +3222,28 @@ public partial class MainWindow : Window
                 await Task.Delay(300);
                 if (SkillsView.Visibility == Visibility.Visible)
                     return Fail();
+                // The Memory and Knowledge pages (after Skills): each renders from its Python CLI; Knowledge lists the starter feeds.
+                sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
+                async Task<bool> LearningShows(string tag, Func<TextBlock, bool> match)
+                {
+                    SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf(tag)]);
+                    for (var i = 0; i < 100; i++) // the CLI runs off the UI thread
+                    {
+                        await Task.Delay(200);
+                        if (LearningView.Visibility == Visibility.Visible && SmokeFind<TextBlock>(LearningView, match) is not null)
+                            return true;
+                    }
+                    return false;
+                }
+                if (sidebarTags.IndexOf("+Memory") != sidebarTags.IndexOf("+Skills") + 1 || sidebarTags.IndexOf("+Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
+                    !await LearningShows("+Memory", t => t.Text.Contains("Never sent to hosted models")))
+                    return Fail();
+                Snap("24b-memory-page");
+                if (!await LearningShows("+Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")))
+                    return Fail();
+                Snap("24c-knowledge-page");
+                ShowView(chat: true);
+                await Settle();
                 // The Images page (the sidebar's Images, after Skills, Memory and Knowledge): four recipes; the negative prompt only for a recipe that takes one.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
                 if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 3)
