@@ -98,7 +98,10 @@ public partial class App : Application
         // --webapp-smoke: the same window, the phone app's checks only (MainWindow.WebApp.cs WebAppSmoke).
         var webAppSmoke = e.Args.Contains("--webapp-smoke", StringComparer.OrdinalIgnoreCase);
         var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
-        if (webAppSmoke || ttsSmoke || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
+        // --mem-report <file>: the memory after each page opens, written to <file> (MainWindow.MemReport.cs)
+        var memReport = Array.FindIndex(e.Args, a => a.Equals("--mem-report", StringComparison.OrdinalIgnoreCase)) is var mem and >= 0 && mem + 1 < e.Args.Length
+            ? System.IO.Path.GetFullPath(e.Args[mem + 1]) : null;
+        if (webAppSmoke || ttsSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
             SweepOldSmokeFolders();
             var data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
@@ -120,11 +123,13 @@ public partial class App : Application
             KeepBehind();
             if (webAppSmoke || ttsSmoke) // a check that never ends fails the run instead of hanging it
                 _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
+            if (memReport is not null) // about 2 minutes of waits and checks
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("mem-report: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = ttsSmoke ? await window.TtsSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);

@@ -26,7 +26,7 @@ public partial class MainWindow
         Reveal(SkillsView, true);
     }
 
-    private void CloseSkills() => Reveal(SkillsView, false);
+    private void CloseSkills() => Reveal(SkillsView, false, released: SkillsView.Children.Clear);
 
     private void RenderSkillsPage()
     {

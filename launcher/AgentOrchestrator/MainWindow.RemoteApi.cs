@@ -990,7 +990,11 @@ public partial class MainWindow
     {
         _remoteModelsCts?.Cancel();
         _remoteProvidersCts?.Cancel();
-        Reveal(RemoteApiView, false);
+        Reveal(RemoteApiView, false, released: () =>
+        {
+            RemoteApiView.Children.Clear();
+            _remoteKeyMenu = () => new(); // the page's closure held its controls
+        });
     }
 
     // "Create an API key": per service, its key page and the steps; the service shown on the page first. Modeless.

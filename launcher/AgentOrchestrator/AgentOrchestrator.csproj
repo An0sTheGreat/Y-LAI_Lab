@@ -17,7 +17,13 @@
     <!-- dist is the single EXE: no package XML docs beside it -->
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
     <AllowedReferenceRelatedFileExtensions>.pdb</AllowedReferenceRelatedFileExtensions>
+    <!-- memory: workstation GC without the background thread and its extra heap room; Server GC stays off -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- memory: the GC compacts sooner to keep the heap small (0-9; no MSBuild property, so the runtimeconfig option) -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\title.png" />    <!-- Inter, Newsreader and JetBrains Mono (SIL Open Font License; the licenses are beside them in Fonts\) -->

@@ -85,7 +85,11 @@ public partial class MainWindow
     private void CloseLearning()
     {
         _learningPage = null;
-        Reveal(LearningView, false);
+        Reveal(LearningView, false, released: () =>
+        {
+            LearningView.Children.Clear();
+            (_memorySection, _knowledgeSection, _knowledgePart) = (null, null, null);
+        });
     }
 
     // One learning script, run off the UI thread: its JSON result, or the error to show (its "ERROR: " line, else stderr's last line).

@@ -30,12 +30,21 @@ public partial class MainWindow
         public bool HasMouse, Driving, Pointer, Capturing; // Pointer: the model's pointer is on this page (until its reply ends)
         public bool Intercepting, Picker; // the phone's file picker interception is on; a picker was intercepted (MainWindow.WebTools.cs)
         public string Done = "", Dialog = ""; // Dialog: a script dialog or file picker the page opened while the model acted
+        public int Downloads; // its downloads in progress: the browser is not freed meanwhile (--mem-report sets it to fake one)
     }
 
     private readonly List<BrowserTab> _tabs = new();
     private BrowserTab? _tab; // the shown one
     private WebView2? _web => _tab?.Web;
     private const string BrowserHome = "https://duckduckgo.com/";
+    internal static TimeSpan WebIdle = TimeSpan.FromMinutes(5); // a closed browser or terminal pane frees its WebView2 after this (--mem-report shortens it)
+    private System.Windows.Threading.DispatcherTimer? _webIdle;
+    // While their WebView2s are freed: the tabs that had a page (address and title), which of them was shown, and which the model's
+    // following opened (oldest first). They come back as the browser opens; only the shown one loads then, each other as it is first shown.
+    private List<(string Url, string Title)>? _parkedTabs;
+    private int _parkedShown;
+    private List<int> _parkedFollow = new();
+    private int _browserCalls; // the model's browser calls in flight
     private Func<string, string, MessageBoxButton, MessageBoxResult> _messageBox = MessageBox.Show; // a page's dialog on the PC; --webapp-smoke records it instead
 
     private void Browser_Click(object sender, RoutedEventArgs e)
@@ -53,6 +62,23 @@ public partial class MainWindow
     private void OpenBrowser(string? url, bool trusted = false, bool navigate = true)
     {
         StopColumnTween(); // a slide still running finishes first
+        if (_parkedTabs is { } parked && _tabs.Count == 0)
+        {
+            _parkedTabs = null;
+            var made = new List<BrowserTab>();
+            foreach (var (address, title) in parked)
+            {
+                if (NewTab() is not { } tab)
+                    break; // the browser can't start
+                tab.Url = address; // no page yet: it loads as it is shown (SelectTab)
+                tab.Title.Text = title;
+                tab.Chip.ToolTip = address;
+                made.Add(tab);
+            }
+            _followTabs.AddRange(_parkedFollow.Where(i => i < made.Count).Select(i => made[i]));
+            if (made.Count > _parkedShown)
+                SelectTab(made[_parkedShown]);
+        }
         if (!BrowserPanel.IsVisible)
         {
             ShowColumnPage(BrowserPanel); // from the rail the column slides open
@@ -83,7 +109,81 @@ public partial class MainWindow
         if (tab.Web.CoreWebView2 is { } core)
             core.Navigate(url);
         else
+        {
+            if (tab.Loaded is not { Task.IsCompleted: false })
+                tab.Loaded = new TaskCompletionSource<bool>(); // BrowserReady waits for it
             tab.Web.Source = new Uri(url); // the first page: this starts the engine
+        }
+    }
+
+    // The shown tab's first page loaded (at most 20 s): the engine starts with it.
+    private async Task BrowserReady()
+    {
+        if (_tab?.Loaded is { } loaded)
+            await Task.WhenAny(loaded.Task, Task.Delay(20000));
+    }
+
+    // Before a call that needs a live page: tabs freed while the browser was closed come back (the browser opens on them, as the
+    // globe button does), and the shown tab's page loads if it is still starting (a restored tab loads as it is first shown).
+    private async Task EnsureBrowserRestored()
+    {
+        if (_parkedTabs is not null && _tabs.Count == 0)
+            OpenBrowser(null, navigate: false);
+        await BrowserReady();
+    }
+
+    // The tabs as the user knows them: the open ones, or while they are freed the ones that come back.
+    private List<(string Title, string Url, bool Shown)> TabEntries() =>
+        _parkedTabs is { } parked && _tabs.Count == 0
+            ? parked.Select((p, i) => (p.Title, p.Url, i == _parkedShown)).ToList()
+            : _tabs.Select(t => (TabTitle(t), t.Url, t == _tab)).ToList();
+
+    // A pane leaving the right column: WebIdle later, a browser and a terminal that are not shown free their WebView2 (and with
+    // the last one the Edge processes end); the terminal's PowerShell keeps running. Not while the model or the phone browses.
+    private void ArmWebIdle()
+    {
+        if (_webIdle is null)
+        {
+            _webIdle = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background, Dispatcher);
+            _webIdle.Tick += WebIdleTick;
+        }
+        _webIdle.Stop();
+        _webIdle.Interval = WebIdle;
+        _webIdle.Start();
+    }
+
+    private void WebIdleTick(object? sender, EventArgs e)
+    {
+        _webIdle!.Stop();
+        if (BrowserPanel.Visibility != Visibility.Visible && _tabs.Count > 0)
+        {
+            if (_browserCalls > 0 || _pointerOwner is not null || PhoneBrowsing ||
+                _tabs.Any(t => t.Downloads > 0 || t.Web.CoreWebView2?.IsDocumentPlayingAudio == true))
+            {
+                _webIdle.Start(); // in use (or a download or a page's sound would stop): later
+                return;
+            }
+            var kept = _tabs.Where(t => t.Url.Length > 0).ToList();
+            _parkedTabs = kept.Select(t => (t.Url, t.Title.Text)).ToList();
+            _parkedShown = Math.Max(kept.IndexOf(_tab!), 0);
+            _parkedFollow = _followTabs.Select(t => kept.IndexOf(t)).Where(i => i >= 0).ToList();
+            foreach (var tab in _tabs.ToList())
+            {
+                _tabs.Remove(tab);
+                BrowserHost.Children.Remove(tab.Web);
+                BrowserTabStrip.Children.Remove(tab.Chip);
+                tab.Loaded?.TrySetResult(false);
+                tab.Web.Dispose();
+            }
+            _followTabs.Clear();
+            _tab = null;
+        }
+        if (TerminalPanel.Visibility != Visibility.Visible && _termWeb is { } term)
+        {
+            _termWeb = null; // OpenTerminal makes another; its page shows what PowerShell wrote meanwhile
+            TerminalHost.Children.Remove(term);
+            term.Dispose();
+        }
     }
 
     private void OpenTab(string url, bool trusted = false)
@@ -151,6 +251,19 @@ public partial class MainWindow
                 a.Handled = true;
                 OpenTab(a.Uri, trusted: true);
             };
+            // downloads in progress (the default download UI unchanged) keep the browser from being freed while closed
+            web.CoreWebView2.DownloadStarting += (_, a) =>
+            {
+                var op = a.DownloadOperation;
+                var counted = true;
+                tab.Downloads++;
+                op.StateChanged += (_, _) =>
+                {
+                    var running = op.State == CoreWebView2DownloadState.InProgress; // an interrupted one can resume
+                    if (running != counted)
+                        tab.Downloads += (counted = running) ? 1 : -1;
+                };
+            };
             web.CoreWebView2.DocumentTitleChanged += (_, _) => RefreshTab(tab);
             web.CoreWebView2.ContextMenuRequested += (_, a) => a.Handled = tab.Driving; // the model's right click acts on the page only
             // The page's alert/confirm/beforeunload: the default dialogs are off (a setting that only applies from the start, and one the
@@ -205,6 +318,8 @@ public partial class MainWindow
             t.Web.Visibility = t == tab ? Visibility.Visible : Visibility.Collapsed;
             t.Chip.IsChecked = t == tab;
         }
+        if (tab.Web.Source is null && tab.Url.Length > 0)
+            Navigate(tab.Url, trusted: true); // a tab restored after its WebView2 was freed loads as it is first shown
         BrowserAddress.Text = tab.Url;
         if (tab.Url.Length > 0)
         {
@@ -250,6 +365,8 @@ public partial class MainWindow
     {
         BrowserHost.Children.Clear();
         BrowserTabStrip.Children.Clear();
+        foreach (var t in _tabs)
+            t.Loaded?.TrySetResult(false); // a model call waiting on a page reads the error now
         _tabs.Clear();
         _tab = null;
         BrowserMessage.Text = e is WebView2RuntimeNotFoundException
@@ -477,12 +594,13 @@ public partial class MainWindow
     {
         string result;
         string? image = null;
+        _browserCalls++;
         try
         {
             if (action is "click" or "move" or "drag" or "scroll" or "type" or "key")
                 (result, image) = await DriveAsync(action, number, find, input ?? new BrowserInput(null, null, null, null, null, null, "left", 1, "", "", true));
             else if (action == "tabs")
-                result = _tabs.Count == 0 ? "No tabs are open." : TabList();
+                result = TabEntries().Count == 0 ? "No tabs are open." : TabList();
             else if (action == "open")
             {
                 if (!BrowserPanel.IsVisible)
@@ -506,13 +624,17 @@ public partial class MainWindow
             else
             {
                 if (!BrowserPanel.IsVisible)
+                {
                     OpenBrowser(null);
+                    await BrowserReady(); // tabs freed while closed load again
+                }
                 if (number > _tabs.Count || number < 0)
                     result = $"ERROR: there is no tab {number}; the open tabs:\n{TabList()}";
                 else
                 {
                     if (number > 0)
                         SelectTab(_tabs[number - 1]);
+                    await BrowserReady(); // a restored tab loads as it is first shown
                     if (action is not ("screenshot" or "zoom"))
                         result = await Report();
                     else if (_tab?.Web.CoreWebView2 is not { } core)
@@ -539,6 +661,7 @@ public partial class MainWindow
         {
             (result, image) = ($"ERROR: the browser failed: {e.Message}", null);
         }
+        finally { _browserCalls--; }
         return (result, image);
         Task<string> Report() =>
             _tab?.Web.CoreWebView2 is { } core ? PageReport(_tab, core) : Task.FromResult(BrowserMessage.IsVisible ? $"ERROR: {BrowserMessage.Text}" : "ERROR: the browser has no page yet");
@@ -566,7 +689,7 @@ public partial class MainWindow
                  return 'MAIN CONTENT:\n' + main + '\n\nREST OF THE PAGE:\n' + (at < 0 ? all : all.slice(0, at) + all.slice(at + main.length)); })()
         """;
 
-    private string TabList() => string.Join("\n", _tabs.Select((t, i) => $"{i + 1}. {TabTitle(t)} - {t.Url}{(t == _tab ? " (shown)" : "")}"));
+    private string TabList() => string.Join("\n", TabEntries().Select((t, i) => $"{i + 1}. {t.Title} - {t.Url}{(t.Shown ? " (shown)" : "")}"));
 
     private async Task<string> PageReport(BrowserTab tab, CoreWebView2 core)
     {

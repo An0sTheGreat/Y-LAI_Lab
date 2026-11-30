@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
@@ -11,13 +12,16 @@ namespace AgentOrchestrator;
 
 // The terminal: PowerShell in a Windows pseudo console (ConPty.cs), drawn by xterm.js in a WebView2, in the right column in
 // place of the worker rail (as the browser and the editor are). It starts in the chat's project folder (else the user's
-// folder) the first time it opens and keeps running while hidden; New starts another in the folder of the chat shown now.
+// folder) the first time it opens and keeps running while hidden (its WebView2 is freed after a while hidden: ArmWebIdle); New
+// starts another in the folder of the chat shown now.
 public partial class MainWindow
 {
     private WebView2? _termWeb;
     private ConPty? _pty;
     private short _termCols = 100, _termRows = 30;
-    private readonly StringBuilder _termOut = new(); // output waiting for the next frame (filled on the reader thread)
+    private readonly object _termOut = new(); // guards _termRing, _termSent and _termPageReady (the reader thread writes)
+    private long _termSent; // _termRing's seq up to which the page has been sent: the flush and the replay share it, so a chunk goes once
+    private bool _termPageReady; // the page has posted ready (and been replayed): only then does the flush send
     private DispatcherTimer? _termFlush;
 
     private void Terminal_Click(object sender, RoutedEventArgs e)
@@ -44,8 +48,8 @@ public partial class MainWindow
         StopTerminal();
         lock (_termOut)
         {
-            _termOut.Clear();
             _termRing.Clear();
+            _termSent = _termRing.Seq;
         }
         _termWeb?.CoreWebView2?.PostWebMessageAsJson("""{"t":"reset"}""");
         StartTerminal();
@@ -61,6 +65,7 @@ public partial class MainWindow
         }
         try
         {
+            _termPageReady = false;
             var web = _termWeb = new WebView2 { CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = Path.Combine(AppSettings.DataRoot, "browser") } };
             TerminalHost.Children.Add(web);
             await web.EnsureCoreWebView2Async();
@@ -149,19 +154,19 @@ public partial class MainWindow
                     break;
                 case "ready":
                     (_termCols, _termRows) = ((short)m.GetProperty("cols").GetInt32(), (short)m.GetProperty("rows").GetInt32());
+                    string replay;
+                    lock (_termOut) // a new page shows what was written before it (even a PowerShell that has ended), then the flush goes on from here
+                    {
+                        replay = _termRing.Replay();
+                        _termSent = _termRing.Seq;
+                        _termPageReady = true;
+                    }
+                    if (replay.Length > 0)
+                        _termWeb?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { t = "o", d = replay }));
                     if (_pty is null)
                         StartTerminal();
-                    else // started by the phone before the panel opened: the page shows what it has written so far
-                    {
+                    else
                         _pty.Resize(_termCols, _termRows);
-                        string text;
-                        lock (_termOut)
-                        {
-                            text = _termRing.ToString();
-                            _termOut.Clear(); // already in the buffer
-                        }
-                        _termWeb?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { t = "o", d = text }));
-                    }
                     break;
             }
         }
@@ -203,14 +208,40 @@ public partial class MainWindow
             string text;
             lock (_termOut)
             {
-                if (_termOut.Length == 0)
+                if (!_termPageReady || _termRing.Seq == _termSent)
                     return;
-                text = _termOut.ToString();
-                _termOut.Clear();
+                text = _termRing.Since(_termSent, out _termSent);
             }
             _termWeb?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { t = "o", d = text }));
         }, Dispatcher);
         _termFlush.Start();
+    }
+
+    // The ring: the output's last TermRing.Max chars (about 5000 lines), and the last-seen state of the modes a TUI sets once
+    // (alternate screen, bracketed paste, mouse), so a new page can be put back in them before the ring replays.
+    internal static void TermRingSelfTest()
+    {
+        const string Alt = "\x1b[?1049h";
+        var r = new TermRing();
+        r.Append("a" + Alt + "b");
+        r.Append(new string('x', 300_000));
+        if (!r.Replay().StartsWith(Alt, StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: the alternate screen set before the ring's window must lead the replay");
+        r.Append("\x1b[?1049l");
+        if (r.Replay().StartsWith("\x1b[?", StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: a reset mode must drop out of the replay");
+        r.Append("\x1b[?20");
+        r.Append("04h"); // split across two chunks
+        r.Append("\x1b[?1000;1006h");
+        if (!r.Replay().StartsWith("\x1b[?1000h\x1b[?1006h\x1b[?2004h", StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: split and combined mode sequences must be tracked");
+        r.Append(new string('z', 2 * TermRing.Max) + "END");
+        var all = r.Replay();
+        if (!all.EndsWith("END", StringComparison.Ordinal) || all.Length > TermRing.Max + 64 || all.Contains('a'))
+            throw new InvalidOperationException("Terminal: the ring must keep the newest output and stay bounded");
+        var tail = r.Since(r.Seq - 3, out var seq);
+        if (tail != "END" || seq != r.Seq || r.Since(seq + 5, out _).Length == 0)
+            throw new InvalidOperationException("Terminal: Since must give what followed, the whole ring when out of range");
     }
 
     // Ends the PowerShell (the app closing, or New).
@@ -224,6 +255,7 @@ public partial class MainWindow
     // --self-test: a program in the pseudo console runs in the given folder and its output comes back.
     internal static void TerminalSelfTest()
     {
+        TermRingSelfTest();
         var folder = Path.GetTempPath();
         var got = new StringBuilder();
         using var done = new ManualResetEventSlim();
@@ -272,5 +304,51 @@ public partial class MainWindow
         var page = TerminalPage("CSS", "JS", "FIT", """{"background":"#000"}""");
         if (!page.Contains("<style>CSS") || !page.Contains("<script>JS</script><script>FIT</script>") || !page.Contains("""theme: {"background":"#000"}"""))
             throw new InvalidOperationException("Terminal: the page must carry xterm.js, its fit add-on and the theme inline");
+    }
+}
+
+// Terminal output kept for a page that opens later and for the phone: the last Max chars, the total ever written (Seq), and which of
+// the modes a TUI sets once (alternate screen, bracketed paste, mouse) were last set. The caller locks.
+internal sealed class TermRing
+{
+    internal const int Max = 1024 * 1024; // about 5000 lines of typical output, the scrollback xterm kept
+    private static readonly Regex ModeSeq = new(@"\x1b\[\?([0-9;]+)([hl])", RegexOptions.Compiled);
+    private static readonly HashSet<int> Tracked = [1000, 1002, 1003, 1006, 1049, 2004];
+    private readonly StringBuilder _buf = new();
+    private readonly SortedDictionary<int, bool> _modes = [];
+    private string _carry = ""; // the last chars of the previous chunk: a sequence split between two chunks
+    internal long Seq { get; private set; } // chars ever written: the end of the ring
+
+    internal void Append(string text)
+    {
+        _buf.Append(text);
+        Seq += text.Length;
+        if (_buf.Length > Max) // down to three quarters, so a full buffer is not moved on every chunk
+            _buf.Remove(0, _buf.Length - Max * 3 / 4);
+        var s = _carry + text; // ponytail: trimming by chars can split an escape sequence or a surrogate pair at the ring's start; xterm.js skips it
+        foreach (Match m in ModeSeq.Matches(s))
+            foreach (var p in m.Groups[1].Value.Split(';'))
+                if (int.TryParse(p, out var mode) && Tracked.Contains(mode))
+                    _modes[mode] = m.Groups[2].Value == "h";
+        _carry = s.Length > 16 ? s[^16..] : s;
+    }
+
+    internal void Clear()
+    {
+        _buf.Clear();
+        _modes.Clear();
+        _carry = "";
+    }
+
+    // The modes now set, then the ring: a page that did not see the sequences before the ring's start is put back in those modes.
+    internal string Replay() => string.Concat(_modes.Where(m => m.Value).Select(m => $"\x1b[?{m.Key}h")) + _buf;
+
+    // What followed `since` (the whole ring when it is older than the ring, missing (-1) or ahead), and the seq it ends at.
+    internal string Since(long since, out long seq)
+    {
+        seq = Seq;
+        var start = seq - _buf.Length;
+        var from = since >= start && since <= seq ? since : start;
+        return _buf.ToString((int)(from - start), (int)(seq - from));
     }
 }
