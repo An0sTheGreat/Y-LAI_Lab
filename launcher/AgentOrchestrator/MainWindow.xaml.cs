@@ -3222,14 +3222,11 @@ public partial class MainWindow : Window
                 await Task.Delay(300);
                 if (SkillsView.Visibility == Visibility.Visible)
                     return Fail();
-                // The Memory and Knowledge pages (Memory & Knowledge, after Learning): each renders from its Python CLI; Knowledge lists the starter feeds.
+                // The Memory & Knowledge page (after Learning): Memory on top, then Knowledge; each renders from its Python CLI; Knowledge lists the starter feeds.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
                 async Task<bool> LearningShows(string tag, Func<TextBlock, bool> match)
                 {
-                    if (tag == "+Knowledge")
-                        OpenKnowledge(); // its row is folded into Memory & Knowledge (Task 3 puts both on one page)
-                    else
-                        SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf(tag == "+Memory" ? "+Memory & Knowledge" : tag)]);
+                    SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf(tag)]);
                     for (var i = 0; i < 100; i++) // the CLI runs off the UI thread
                     {
                         await Task.Delay(200);
@@ -3239,10 +3236,14 @@ public partial class MainWindow : Window
                     return false;
                 }
                 if (sidebarTags.IndexOf("+Memory & Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
-                    !await LearningShows("+Memory", t => t.Text.Contains("Never sent to hosted models")))
+                    !await LearningShows("+Memory & Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) || // Knowledge's feed, drawn after its CLI ran
+                    SmokeFind<TextBlock>(LearningView, t => t.Text.Contains("Never sent to hosted models")) is null || // and Memory's text, on the same page
+                    SmokeFind<ScrollViewer>(LearningView, v => v.Tag as string == "MemoryKnowledgePage") is null)
                     return Fail();
                 Snap("24b-memory-page");
-                if (!await LearningShows("+Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")))
+                _knowledgeSection!.BringIntoView();
+                await Settle();
+                if (SmokeFind<TextBlock>(LearningView, t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) is null)
                     return Fail();
                 Snap("24c-knowledge-page");
                 // The Learning page (after Skills): the time setting with the 24/20/4 defaults; a new maximum keeps the split's proportion,
