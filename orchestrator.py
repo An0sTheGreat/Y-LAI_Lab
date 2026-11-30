@@ -6029,7 +6029,10 @@ def pi_model_config(client: ApiClient, model: str, sampling: dict[str, Any], n_c
         params["chat_template_kwargs"] = {**(params.get("chat_template_kwargs") or {}), "reasoning_effort": params.pop("reasoning_effort")}
     # Max tokens empty: the model's own output limit (its provider's list), else the window; a set one never above that limit
     top = getattr(client, "max_output", lambda: None)()
-    limit = int(sampling.get("max_tokens") or 0) or top or n_ctx
+    # none listed: llama-server stops at its window by itself; another server gets the room Pi leaves past its compaction
+    # point, so prompt + reply always fit (a strict server such as vLLM refuses a request that could overrun)
+    fallback = n_ctx if client.llama_port else max(n_ctx - compact_limit(n_ctx, sampling), 1)
+    limit = int(sampling.get("max_tokens") or 0) or top or fallback
     entry = {"id": model, "name": client.title or model, "contextWindow": n_ctx, "maxTokens": min(limit, top or limit),
              "samplingParams": params, "input": ["text", "image"],
              "compat": {"maxTokensField": "max_tokens", "supportsDeveloperRole": False, "supportsStore": False,

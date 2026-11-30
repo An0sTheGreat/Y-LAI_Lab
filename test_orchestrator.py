@@ -7890,8 +7890,10 @@ class MaxTokensTests(unittest.TestCase):
     def test_empty_max_tokens_is_the_models_output_limit(self):
         self.assertEqual(self.max_tokens(65536, {}), (65536, None))  # the request leaves it out: the provider's own limit
 
-    def test_empty_max_tokens_without_a_listed_limit_is_the_window(self):
-        self.assertEqual(self.max_tokens(None, {})[0], 163840)
+    def test_empty_max_tokens_without_a_listed_limit_is_the_room_past_compaction(self):
+        # a remote server with no listed limit: the window Pi leaves past its compaction point (163840 - 0.9 of it)
+        self.assertEqual(self.max_tokens(None, {})[0], 163840 - orchestrator.compact_limit(163840, {}))
+        self.assertLess(self.max_tokens(None, {})[0], 163840)
 
     def test_a_max_tokens_above_the_models_limit_is_clamped(self):
         self.assertEqual(self.max_tokens(65536, {"max_tokens": 500000}), (65536, 65536))
