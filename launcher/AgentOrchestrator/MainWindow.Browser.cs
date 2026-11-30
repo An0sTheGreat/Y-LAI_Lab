@@ -36,6 +36,7 @@ public partial class MainWindow
     private BrowserTab? _tab; // the shown one
     private WebView2? _web => _tab?.Web;
     private const string BrowserHome = "https://duckduckgo.com/";
+    internal static TimeSpan WebIdle = TimeSpan.FromSeconds(60); // a closed browser or terminal pane frees its WebView2 after this (--mem-report shortens it)
     private Func<string, string, MessageBoxButton, MessageBoxResult> _messageBox = MessageBox.Show; // a page's dialog on the PC; --webapp-smoke records it instead
 
     private void Browser_Click(object sender, RoutedEventArgs e)
