@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -112,6 +113,15 @@ public partial class MainWindow
         };
         _ = web.EnsureCoreWebView2Async();
     }
+
+    // A key pressed in the page (WebView2 hands the page's accelerator keys to WPF as KeyDown; OnPreviewKeyDown sends them here):
+    // the window's Ctrl shortcuts (WindowShortcut) apply, except the keys the page edits with: Ctrl+Enter (Speak),
+    // Ctrl+A/C/V/X/Z/Y, the arrows, Home and End. True: the window took it (the page doesn't see it). The window has no Alt
+    // shortcuts; push to talk is a global low-level hook (MainWindow.PushToTalk.cs), so it is heard whatever has focus.
+    internal bool TtsForward(Key key, ModifierKeys mods) =>
+        (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.Control
+        && key is not (Key.Enter or Key.A or Key.C or Key.V or Key.X or Key.Z or Key.Y or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End)
+        && WindowShortcut(key, mods.HasFlag(ModifierKeys.Shift));
 
     // Hides the tab; its WebView2 is disposed TtsIdle later unless the tab opens again.
     private void CloseTts()
