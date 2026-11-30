@@ -316,3 +316,133 @@ addEventListener('hashchange', () => { if (location.hash !== '#studio' && playin
   defaultName();
   drawRecent();
 })();
+
+// ---- Reading & playback (reading.*) and Dictation (dictation.*): the old Settings › Voice rows ----
+// render() and renderDict() only set values (setting .value fires no event), so a reading.changed or dictation.progress never
+// echoes back as a reading.set. Names (voices, speakers, workers, microphones) go in with textContent; errors show in --danger.
+let reading = null, dictState = null, confirming = false;
+const RANGES = [['rSpeed', 'speed', v => (+v).toFixed(2) + '×'], ['rVolume', 'volume', v => Math.round(v * 100) + '%'], ['rPause', 'pauseMs', v => v + ' ms']];
+const READING = '#t-reading input, #t-reading select, #t-reading button';
+
+function fill(sel, list, value) {
+  sel.replaceChildren(...list.map(o => { const e = document.createElement('option'); e.value = o.id; e.textContent = o.name; return e; }));
+  sel.value = value;
+}
+
+function render(s) {
+  reading = s;
+  $('rEngineHint').textContent = s.hints.engine;
+  $('rHint').textContent = s.hints.disabled;
+  $('rHint').hidden = s.enabled;
+  $('rAutoHint').textContent = s.hints.autoRead;
+  $('rBargeHint').textContent = s.hints.callBargeIn;
+  $('rWorkersHint').textContent = s.hints.workers;
+  $('rEngine').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.e === s.engine));
+  fill($('rVoice'), s.voices, s.voice);
+  fill($('rDevice'), s.speakers, s.device);
+  for (const [id, f, label] of RANGES) {
+    const r = $(id), g = s.ranges[f];
+    Object.assign(r, { min: g.min, max: g.max, step: g.step });
+    r.value = s[f];
+    $(id + 'V').textContent = label(r.value);
+  }
+  document.querySelectorAll('#t-reading .sw').forEach(c => { c.checked = s[c.dataset.f]; });
+  $('rMax').value = s.maxChars;
+  $('rWorkers').replaceChildren(...s.workers.map(w => {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.innerHTML = '<span></span><span class="inp w240"><select></select></span>';
+    row.firstChild.textContent = w.label;
+    const sel = row.querySelector('select');
+    sel.dataset.role = w.role;
+    sel.setAttribute('aria-label', w.label);
+    fill(sel, s.workerChoices, w.voice);
+    return row;
+  }));
+  if (!s.workers.length) $('rWorkers').innerHTML = '<div class="note">No workers to choose a voice for.</div>';
+  document.querySelectorAll(READING).forEach(e => { e.disabled = !s.enabled; });
+}
+
+async function setReading(field, value, errEl = $('rErr')) {
+  try {
+    render(await call('reading.set', { field, value }));
+    errEl.textContent = '';
+  } catch (e) {
+    errEl.textContent = e;
+    if (reading) render(reading); // back to the saved value, as the old box reverted
+  }
+  $('rMaxBox').classList.toggle('bad', $('rMaxErr').textContent !== '');
+}
+
+const loadReading = () => call('reading.get').then(render, e => { $('rErr').textContent = e; });
+
+$('rEngine').onclick = e => {
+  const b = e.target.closest('button');
+  if (b && !b.classList.contains('on')) setReading('engine', b.dataset.e);
+};
+$('t-reading').addEventListener('input', e => {
+  const r = RANGES.find(x => x[0] === e.target.id);
+  if (r) $(r[0] + 'V').textContent = r[2](e.target.value);
+});
+$('t-reading').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.role !== undefined) setReading('worker', { role: t.dataset.role, voice: t.value });
+  else if (t.id === 'rMax') setReading('maxChars', t.value, $('rMaxErr'));
+  else if (t.dataset.f) setReading(t.dataset.f, t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value);
+});
+$('rPlay').onclick = () => call('reading.test', { text: $('rTest').value }).then(() => { $('rErr').textContent = ''; }, e => { $('rErr').textContent = e; });
+// The speakers are listed afresh as the list opens (one plugged in since shows up)
+const freshSpeakers = () => call('reading.get').then(s => fill($('rDevice'), s.speakers, $('rDevice').value), () => {});
+$('rDevice').addEventListener('mousedown', freshSpeakers);
+$('rDevice').addEventListener('focus', freshSpeakers);
+on('reading.changed', render);
+
+// Dictation: the speech model's row (Download / Cancel with its progress, Delete after a confirm) and the microphone
+function renderDict(s) {
+  dictState = s;
+  $('dStatus').textContent = s.model.status;
+  const a = (act, text, cls = '') => { const e = document.createElement('a'); e.dataset.a = act; e.textContent = text; e.className = cls; return e; };
+  const ask = document.createElement('span');
+  ask.textContent = 'Delete the speech model?';
+  $('dActs').replaceChildren(...(s.model.downloading ? [a('cancel', 'Cancel')]
+    : !s.model.ready ? [a('download', 'Download')]
+    : confirming ? [ask, a('confirm', 'Delete', 'danger'), a('keep', 'Keep it')]
+    : [a('delete', 'Delete')]));
+  fill($('dMic'), s.mics, s.mic);
+}
+
+async function dict(cmd, args) {
+  try {
+    renderDict(await call(cmd, args));
+    $('dErr').textContent = '';
+  } catch (e) {
+    $('dErr').textContent = e;
+    if (dictState) renderDict(dictState);
+  }
+}
+
+$('dActs').onclick = e => {
+  const act = e.target.closest('a')?.dataset.a;
+  if (!act) return;
+  if (act === 'delete' || act === 'keep') {
+    confirming = act === 'delete';
+    renderDict(dictState);
+    return;
+  }
+  confirming = false;
+  if (act === 'confirm') dict('dictation.delete', { confirmed: true });
+  else dict('dictation.' + act);
+};
+$('dMic').onchange = () => dict('dictation.setMic', { name: $('dMic').value });
+const freshMics = () => call('dictation.get').then(s => fill($('dMic'), s.mics, $('dMic').value), () => {});
+$('dMic').addEventListener('mousedown', freshMics);
+$('dMic').addEventListener('focus', freshMics);
+const loadDict = () => dict('dictation.get');
+on('dictation.progress', renderDict);
+
+addEventListener('hashchange', () => {
+  if (location.hash === '#reading') loadReading();
+  if (location.hash === '#dictation') loadDict();
+});
+loadReading();
+loadDict();

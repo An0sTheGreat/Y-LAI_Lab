@@ -704,7 +704,9 @@ public partial class MainWindow
             var mix = new Dictionary<string, double> { ["af_bella"] = 0.5, ["af_sky"] = 0.5 };
             if (SaveBlend("AF_Heart", mix, null) is null || _settings.CustomVoices.Any(c => c.Name == "AF_Heart"))
                 return Fail("a built-in voice's name was accepted");
-            bool Listed(string name) => _voicePickers.Count > 1 && _voicePickers.All(p => p.Items.OfType<ComboBoxItem>().Any(i => (string)i.Tag == name));
+            // reading.get: a worker row is there, and both the main voice's choices and the workers' list it
+            bool Listed(string name) => System.Text.Json.JsonSerializer.SerializeToElement(ReadingState()) is var s && s.GetProperty("workers").GetArrayLength() > 0
+                && new[] { "voices", "workerChoices" }.All(k => s.GetProperty(k).EnumerateArray().Any(v => v.GetProperty("id").GetString() == name));
             if (SaveBlend("Smoke calm", mix, null) is not null || !Listed("Smoke calm"))
                 return Fail("a blend did not save into the pickers");
             _settings.Tts.Voice = "Smoke calm";

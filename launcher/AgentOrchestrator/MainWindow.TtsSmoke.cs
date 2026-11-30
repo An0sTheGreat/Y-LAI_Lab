@@ -477,6 +477,7 @@ public partial class MainWindow
             if (TtsPageKeeps(key, mods) == (mods != ModifierKeys.None)) // a window shortcut is forwarded; a plain key is the page's
                 ok &= Fail($"Text to Speech: {mods}+{key} should be {(mods == ModifierKeys.None ? "the page's" : "forwarded to the window")}");
         ok &= await TtsStudioPageSmoke(Fail, Js, Until);
+        ok &= await TtsReadingPageSmoke(Fail, Js, Until);
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
@@ -623,6 +624,97 @@ public partial class MainWindow
             StudioStop();
             _studioKokoro = null;
             _studioOutput = null;
+        }
+        return ok;
+    }
+
+    // Reading & playback and Dictation on the real page: disabled without a voice model, the Speed slider saves its snapped value
+    // and shows it, "abc" as the characters shows a --danger error and saves nothing, a C# engine change re-renders the switch
+    // without a reading.set echo, the dictation status and microphones, and a Delete refused during a call shows the refusal.
+    private async Task<bool> TtsReadingPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    {
+        var ok = true;
+        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
+        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        async Task<bool> Saved(Func<AppSettings, bool> done)
+        {
+            for (var i = 0; i < 50; i++, await Task.Delay(100))
+                if (done(AppSettings.Load()))
+                    return true;
+            return false;
+        }
+        var before = JsonSerializer.Serialize(_settings.Tts);
+        var bridge = _ttsBridge!;
+        var sets = 0;
+        bridge.Register("reading.set", a => { sets++; return Task.FromResult(ReadingSet(a)); }); // counts what the page sends
+        try
+        {
+            await Js("location.hash = 'reading'");
+            if (await Until("document.getElementById('rSpeed')?.max ?? null", r => r == "\"2\"") != "\"2\"")
+                return Fail("Reading page: the Speed slider did not get its range from reading.get in 10 s");
+
+            // no Kokoro model in the smoke's data folder: every control disabled, the hint shown
+            const string controls = "({ off: [...document.querySelectorAll('#t-reading input, #t-reading select, #t-reading button')].every(e => e.disabled), hint: document.getElementById('rHint').hidden ? '' : document.getElementById('rHint').textContent })";
+            if (!TtsModels.Ready && Obj(await Until(controls, r => Flag(Obj(r), "off"))) is var off && (!Flag(off, "off") || !Str(off, "hint").StartsWith("Download a Kokoro voice model")))
+                ok &= Fail("Reading page: without a voice model the controls should be disabled with the hint: " + off);
+
+            _speechTest = true; // as with a model: enabled
+            _settings.Tts.Speed = 1.0;
+            _settings.Save();
+            PushReading();
+            if (await Until("document.getElementById('rSpeed').disabled", r => r == "false") != "false")
+                return Fail("Reading page: enabled, the Speed slider stayed disabled");
+
+            // Speed through the page: saved snapped to its step, and the label shows it
+            await Js("{ const r = document.getElementById('rSpeed'); r.value = 1.37; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }"); // bubbling, as a real drag's
+            var label = await Until("document.getElementById('rSpeedV').textContent", r => r == "\"1.35×\"");
+            if (!await Saved(s => s.Tts.Speed == 1.35) || label != "\"1.35×\"")
+                ok &= Fail($"Reading page: Speed moved to 1.37 saved {AppSettings.Load().Tts.Speed} and shows {label}, expected 1.35 and \"1.35×\"");
+
+            // "abc" as the characters: a --danger error, the setting unchanged
+            var max = _settings.Tts.MaxChars;
+            await Js("{ const m = document.getElementById('rMax'); m.value = 'abc'; m.dispatchEvent(new Event('change', { bubbles: true })); }");
+            const string refused = "(() => { const e = document.getElementById('rMaxErr'), p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const d = getComputedStyle(p).color; p.remove(); return { text: e.textContent, danger: getComputedStyle(e).color === d }; })()";
+            var shown = Obj(await Until(refused, r => Str(Obj(r), "text") != ""));
+            if (Str(shown, "text") == "" || !Flag(shown, "danger") || AppSettings.Load().Tts.MaxChars != max)
+                ok &= Fail($"Reading page: \"abc\" as the characters showed {shown}; the file has {AppSettings.Load().Tts.MaxChars}, expected a --danger error and {max}");
+
+            // the engine switched in C#: the page's switch follows, and no reading.set comes back
+            var other = _settings.Tts.Engine == "kokoro" ? "chatterbox" : "kokoro";
+            sets = 0;
+            SetEngine(other);
+            var engine = await Until("document.querySelector('#rEngine .on')?.dataset.e ?? null", r => r == JsonSerializer.Serialize(other));
+            await Task.Delay(500);
+            if (engine != JsonSerializer.Serialize(other) || sets != 0)
+                ok &= Fail($"Reading page: SetEngine(\"{other}\") left the switch on {engine} with {sets} reading.set echoed, expected {other} and none");
+
+            // Dictation: the status and the microphones
+            await Js("location.hash = 'dictation'");
+            var status = $"Speech model not downloaded · {SpeechModels.DownloadBytes >> 20} MB";
+            const string dict = "({ status: document.getElementById('dStatus').textContent, mic: document.querySelector('#dMic option')?.textContent ?? '', id: document.querySelector('#dMic option')?.value ?? null })";
+            var d = Obj(await Until(dict, r => Str(Obj(r), "status") == status && Str(Obj(r), "mic") != ""));
+            if (Str(d, "status") != status || Str(d, "mic") != "Windows default" || Str(d, "id") != "")
+                ok &= Fail($"Dictation page: showed {d}, expected the status \"{status}\" and the microphones starting with Windows default (\"\")");
+
+            // Delete during a call (the page drawn as if the model were there): confirmed, refused, and the refusal shown
+            _callNow = CallState.Listening;
+            try
+            {
+                await Js("{ const s = JSON.parse(JSON.stringify(dictState)); s.model.ready = true; renderDict(s); document.querySelector('#dActs [data-a=delete]').click(); document.querySelector('#dActs [data-a=confirm]').click(); }");
+                var why = await Until("document.getElementById('dErr').textContent", r => r == "\"Stop the call or dictation first\"");
+                if (why != "\"Stop the call or dictation first\"")
+                    ok &= Fail($"Dictation page: Delete during a call showed {why}, expected \"Stop the call or dictation first\"");
+            }
+            finally { _callNow = CallState.Idle; }
+        }
+        finally
+        {
+            bridge.Register("reading.set", a => Task.FromResult(ReadingSet(a)));
+            _speechTest = false;
+            _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
+            _settings.Save();
+            PushReading();
         }
         return ok;
     }
