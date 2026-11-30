@@ -122,6 +122,8 @@ public partial class App : Application
             KeepBehind();
             if (webAppSmoke || ttsSmoke) // a check that never ends fails the run instead of hanging it
                 _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
+            if (memReport is not null) // about 2 minutes of waits and checks
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("mem-report: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
