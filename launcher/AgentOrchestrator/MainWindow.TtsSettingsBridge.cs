@@ -26,9 +26,8 @@ public partial class MainWindow
         On("dictation.download", _ =>
         {
             if (_speechDownload is null && !SpeechModels.Ready)
-                ModelDownload("speech model", VoiceDownloadButton, VoiceStatus, (progress, ct) => SpeechModels.DownloadAsync(new Relay<(long done, long total)>(p =>
+                ModelDownload("speech model", ct => SpeechModels.DownloadAsync(new Relay<(long done, long total)>(p =>
                 {
-                    progress.Report(p);
                     Dispatcher.InvokeAsync(() => // the downloader's thread: _speechProgress is the UI thread's
                     {
                         var shown = _speechProgress;
@@ -71,12 +70,11 @@ public partial class MainWindow
                 throw new InvalidOperationException("No such microphone");
             _settings.Microphone = name;
             _settings.Save();
-            FillMicrophones();
             return DictationState();
         });
     }
 
-    // Pushes the reading settings to the page: called by every writer outside it (FillVoicePickers, Settings > Voice's controls,
+    // Pushes the reading settings to the page: called by every writer outside it (FillVoicePickers,
     // the phone's voice menu, the Studio's saved speed). From any thread.
     // One push per burst: a writer that changes several things (a voice change refills every picker) queues a single one.
     private int _readingPushQueued;
@@ -187,7 +185,7 @@ public partial class MainWindow
         }
         _settings.Save();
         if (field is "voice" or "worker")
-            FillVoicePickers(); // Settings > Voice's pickers follow
+            FillVoicePickers();
         return ReadingState();
     }
 
@@ -197,7 +195,7 @@ public partial class MainWindow
         catch (NAudio.MmException) { return []; }
     }
 
-    // The microphones as FillMicrophones lists them, without "Windows default": a saved one that is unplugged stays.
+    // The microphones connected now, without "Windows default": a saved one that is unplugged stays.
     private List<string> Mics()
     {
         List<string> names;

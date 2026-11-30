@@ -193,8 +193,8 @@ public partial class MainWindow
     // The reason ▶ can't play now (Chatterbox.CanRunNow), or null.
     private string? CbNotReady() => !_cbTest && !Chatterbox.CanRunNow(out var reason) ? reason : null;
 
-    // A draft kept under a new clipId: its waveform (200 bars), SetDraft's status and the editor's Start/Length limits; one under
-    // 5 s is refused with SetDraft's text.
+    // A draft kept under a new clipId: its waveform (200 bars), DraftStatus and the editor's Start/Length limits; one under
+    // 5 s is refused with ClipTools.TooShort's text.
     private object CbClip(float[] audio, string suggested)
     {
         if (ClipTools.TooShort(audio.Length, "The recording") is { } why)
@@ -229,14 +229,13 @@ public partial class MainWindow
         }
     }
 
-    // Install through ModelDownload into the Settings > Voice row (Cancel while running); each MB is pushed as cb.progress.
+    // Install through ModelDownload (Cancel while running); each MB is pushed as cb.progress.
     private void ChatterboxInstall()
     {
         if (_chatterboxInstall is null)
             _cbProgress = null;
-        ModelDownload("Chatterbox voice engine", _chatterboxInstallButton, _chatterboxStatus, (progress, ct) => ChatterboxRuntime.InstallAsync(new Relay<(long done, long total)>(p =>
+        ModelDownload("Chatterbox voice engine", ct => ChatterboxRuntime.InstallAsync(new Relay<(long done, long total)>(p =>
         {
-            progress.Report(p);
             Dispatcher.InvokeAsync(() => // the installer's thread: _cbProgress is the UI thread's
             {
                 var shown = _cbProgress;
@@ -251,7 +250,7 @@ public partial class MainWindow
     private void PushChatterbox(string evt) => PushVoices(evt, CbState);
 
     // installed, voicesReady (the voices section shown: installed, or _cbTest), size (on disk), removing (an uninstall is running), downloadSize, device (Provider, null until loaded), loaded, error (Failure), canRetry, installing,
-    // progress {done, total} or null, status (RefreshChatterbox's text, or the install's progress), removeText (the uninstall confirm).
+    // progress {done, total} or null, status (ChatterboxStatus(), or the install's progress), removeText (the uninstall confirm).
     private object CbState()
     {
         const string what = "Chatterbox voice engine";
