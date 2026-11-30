@@ -344,6 +344,26 @@ public partial class MainWindow
             if (!pushed.Any(d => d.GetProperty("engine").GetString() == "chatterbox"))
                 ok &= Fail($"Reading: SetEngine(\"chatterbox\") pushed {pushed.Count} reading.changed, expected one with engine chatterbox");
 
+            // saving and deleting a blend refills the voice lists, and the page is pushed them (SaveBlend/DeleteVoice's FillVoicePickers)
+            async Task<bool> Listed(string name)
+            {
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                var last = posted.Where(p => p.Contains("\"reading.changed\"")).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("data")).LastOrDefault();
+                return last.ValueKind == JsonValueKind.Object && last.GetProperty("voices").EnumerateArray().Any(v => v.GetProperty("id").GetString() == name);
+            }
+            SetEngine("kokoro"); // the voices pushed are the engine's
+            var blend = new Dictionary<string, double> { ["af_bella"] = 0.5, ["af_sky"] = 0.5 };
+            await Listed(""); // the push SetEngine queued goes out now, not after the save (it would carry the blend itself)
+            var saveProblem = SaveBlend("Smoke pushed", blend, null);
+            if (saveProblem is not null || !await Listed("Smoke pushed"))
+                ok &= Fail($"Reading: a saved blend (refused: {saveProblem ?? "no"}) was not in the voices pushed to the page ({posted.Count(p => p.Contains("\"reading.changed\""))} pushes)");
+            var wasChoice = _codeChoice;
+            _codeChoice = _ => "delete"; // the confirm
+            DeleteVoice("Smoke pushed");
+            _codeChoice = wasChoice;
+            if (await Listed("Smoke pushed"))
+                ok &= Fail("Reading: a deleted blend was still in the voices pushed to the page");
+
             // Dictation: no model in the smoke's data folder; the microphone choice persists
             var dict = await Cmd("dictation.get");
             if (!Ok(dict) || dict.GetProperty("result").GetProperty("model") is var m && (m.GetProperty("ready").GetBoolean()
@@ -655,9 +675,9 @@ public partial class MainWindow
                 return Fail("Reading page: the Speed slider did not get its range from reading.get in 10 s");
 
             // no Kokoro model in the smoke's data folder: every control disabled, the hint shown
-            const string controls = "({ off: [...document.querySelectorAll('#t-reading input, #t-reading select, #t-reading button')].every(e => e.disabled), hint: document.getElementById('rHint').hidden ? '' : document.getElementById('rHint').textContent })";
+            const string controls = "({ off: [...document.querySelectorAll('#t-reading input, #t-reading select, #t-reading button:not(#rEngine button)')].every(e => e.disabled) && [...document.querySelectorAll('#rEngine button')].every(e => !e.disabled), hint: document.getElementById('rHint').hidden ? '' : document.getElementById('rHint').textContent })";
             if (!TtsModels.Ready && Obj(await Until(controls, r => Flag(Obj(r), "off"))) is var off && (!Flag(off, "off") || !Str(off, "hint").StartsWith("Download a Kokoro voice model")))
-                ok &= Fail("Reading page: without a voice model the controls should be disabled with the hint: " + off);
+                ok &= Fail("Reading page: without a voice model the controls (not the engine switch) should be disabled with the hint: " + off);
 
             _speechTest = true; // as with a model: enabled
             _settings.Tts.Speed = 1.0;
@@ -696,6 +716,24 @@ public partial class MainWindow
             var d = Obj(await Until(dict, r => Str(Obj(r), "status") == status && Str(Obj(r), "mic") != ""));
             if (Str(d, "status") != status || Str(d, "mic") != "Windows default" || Str(d, "id") != "")
                 ok &= Fail($"Dictation page: showed {d}, expected the status \"{status}\" and the microphones starting with Windows default (\"\")");
+
+            // a download's progress (once per MB) updates the status and nothing else: the Cancel link and the microphone list keep
+            // their nodes, so a click never lands on one just removed
+            void Progress(int mb) => _ttsBridge!.Push("dictation.progress", new
+            {
+                model = new { ready = false, size = 1L, status = $"Downloading the speech model: {mb} of 600 MB", downloading = true },
+                mics = new[] { new { id = "", name = "Windows default" } }, mic = ""
+            });
+            Progress(1);
+            await Until("!!document.querySelector('#dActs [data-a=cancel]')", r => r == "true");
+            await Js("{ document.querySelector('#dActs [data-a=cancel]').mark = 1; document.querySelector('#dMic option').mark = 1; }");
+            for (var mb = 2; mb <= 6; mb++)
+                Progress(mb);
+            var steady = Obj(await Until("({ status: document.getElementById('dStatus').textContent, cancel: document.querySelector('#dActs [data-a=cancel]')?.mark === 1, mic: document.querySelector('#dMic option')?.mark === 1 })", r => Str(Obj(r), "status").Contains("6 of 600")));
+            if (!Str(steady, "status").Contains("6 of 600") || !Flag(steady, "cancel") || !Flag(steady, "mic"))
+                ok &= Fail($"Dictation page: five progress pushes left {steady}, expected the last status and the same Cancel link and microphone options");
+            await Js("loadDict()");
+            await Until("!!document.querySelector('#dActs [data-a=download]')", r => r == "true");
 
             // Delete during a call (the page drawn as if the model were there): confirmed, refused, and the refusal shown
             _callNow = CallState.Listening;

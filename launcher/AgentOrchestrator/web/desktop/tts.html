@@ -92,25 +92,25 @@
     <p class="note" id="rHint" hidden></p>
     <div class="card pad set">
       <div class="srow"><span>Voice engine</span><div class="seg tiny" id="rEngine"><button data-e="kokoro">Kokoro</button><button data-e="chatterbox">Chatterbox</button></div></div>
-      <div class="srow"><span>Read replies aloud</span><input type="checkbox" class="sw" id="rAuto" data-f="autoRead"></div>
+      <div class="srow"><span>Read replies aloud</span><input type="checkbox" class="sw" id="rAuto" aria-label="Read replies aloud" data-f="autoRead"></div>
       <p class="note" id="rAutoHint"></p>
-      <div class="srow"><span>Voice</span><span class="inp w240"><select id="rVoice" data-f="voice"></select></span></div>
-      <div class="srow"><span>Speed</span><span class="rng"><input type="range" id="rSpeed" data-f="speed"><b id="rSpeedV"></b></span></div>
-      <div class="srow"><span>Volume</span><span class="rng"><input type="range" id="rVolume" data-f="volume"><b id="rVolumeV"></b></span></div>
-      <div class="srow"><span>Pause between sentences</span><span class="rng"><input type="range" id="rPause" data-f="pauseMs"><b id="rPauseV"></b></span></div>
+      <div class="srow"><span>Voice</span><span class="inp w240"><select id="rVoice" aria-label="Voice" data-f="voice"></select></span></div>
+      <div class="srow"><span>Speed</span><span class="rng"><input type="range" id="rSpeed" aria-label="Speed" data-f="speed"><b id="rSpeedV"></b></span></div>
+      <div class="srow"><span>Volume</span><span class="rng"><input type="range" id="rVolume" aria-label="Volume" data-f="volume"><b id="rVolumeV"></b></span></div>
+      <div class="srow"><span>Pause between sentences</span><span class="rng"><input type="range" id="rPause" aria-label="Pause between sentences" data-f="pauseMs"><b id="rPauseV"></b></span></div>
       <div class="srow"><span class="inp grow"><input id="rTest" spellcheck="false" placeholder="Type something to hear it" aria-label="Type something to hear it"></span><button class="chip" id="rPlay">Play</button></div>
       <div class="srow"><span>Speaker</span><span class="inp w240"><select id="rDevice" data-f="device" aria-label="Speaker"></select></span></div>
-      <div class="srow"><span>Interrupt by talking (use headphones)</span><input type="checkbox" class="sw" id="rBarge" data-f="callBargeIn"></div>
+      <div class="srow"><span>Interrupt by talking (use headphones)</span><input type="checkbox" class="sw" id="rBarge" aria-label="Interrupt by talking (use headphones)" data-f="callBargeIn"></div>
       <p class="note" id="rBargeHint"></p>
     </div>
     <div class="err" id="rErr"></div>
 
     <h2>What gets read</h2>
     <div class="card pad set">
-      <div class="srow"><span>Skip code blocks</span><input type="checkbox" class="sw" id="rSkip" data-f="skipCode"></div>
-      <div class="srow"><span>Read headings</span><input type="checkbox" class="sw" id="rHead" data-f="readHeadings"></div>
-      <div class="srow"><span>Read tables as "a table with N rows"</span><input type="checkbox" class="sw" id="rTable" data-f="tableSummary"></div>
-      <div class="srow"><span>Read the thinking</span><input type="checkbox" class="sw" id="rThink" data-f="readThinking"></div>
+      <div class="srow"><span>Skip code blocks</span><input type="checkbox" class="sw" id="rSkip" aria-label="Skip code blocks" data-f="skipCode"></div>
+      <div class="srow"><span>Read headings</span><input type="checkbox" class="sw" id="rHead" aria-label="Read headings" data-f="readHeadings"></div>
+      <div class="srow"><span>Read tables as "a table with N rows"</span><input type="checkbox" class="sw" id="rTable" aria-label="Read tables as &quot;a table with N rows&quot;" data-f="tableSummary"></div>
+      <div class="srow"><span>Read the thinking</span><input type="checkbox" class="sw" id="rThink" aria-label="Read the thinking" data-f="readThinking"></div>
       <div class="srow"><span>Ask before reading more than (characters)</span><span class="max"><span class="inp w120" id="rMaxBox"><input id="rMax" spellcheck="false" aria-label="Ask before reading more than"></span><span class="err" id="rMaxErr"></span></span></div>
     </div>
 

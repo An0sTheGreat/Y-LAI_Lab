@@ -704,18 +704,30 @@ public partial class MainWindow
             var mix = new Dictionary<string, double> { ["af_bella"] = 0.5, ["af_sky"] = 0.5 };
             if (SaveBlend("AF_Heart", mix, null) is null || _settings.CustomVoices.Any(c => c.Name == "AF_Heart"))
                 return Fail("a built-in voice's name was accepted");
-            // reading.get: a worker row is there, and both the main voice's choices and the workers' list it
-            bool Listed(string name) => System.Text.Json.JsonSerializer.SerializeToElement(ReadingState()) is var s && s.GetProperty("workers").GetArrayLength() > 0
-                && new[] { "voices", "workerChoices" }.All(k => s.GetProperty(k).EnumerateArray().Any(v => v.GetProperty("id").GetString() == name));
-            if (SaveBlend("Smoke calm", mix, null) is not null || !Listed("Smoke calm"))
+            // the lists the page gets: a worker row is there, and both the main voice's choices and the workers' list it (the last
+            // reading.changed pushed, so a writer that skips FillVoicePickers fails)
+            var posted = new List<string>();
+            var wasBridge = _readingBridge;
+            _readingBridge = new TtsBridge(posted.Add);
+            async Task<bool> Listed(string name)
+            {
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                var last = posted.Where(p => p.Contains("\"reading.changed\"")).Select(p => System.Text.Json.JsonDocument.Parse(p).RootElement.GetProperty("data")).LastOrDefault();
+                return last.ValueKind == System.Text.Json.JsonValueKind.Object && last.GetProperty("workers").GetArrayLength() > 0
+                    && new[] { "voices", "workerChoices" }.All(k => last.GetProperty(k).EnumerateArray().Any(v => v.GetProperty("id").GetString() == name));
+            }
+            await Listed(""); // pushes queued so far go out before the save, or one would carry the blend itself
+            if (SaveBlend("Smoke calm", mix, null) is not null || !await Listed("Smoke calm"))
                 return Fail("a blend did not save into the pickers");
             _settings.Tts.Voice = "Smoke calm";
-            if (RenameVoice("Smoke calm", "Smoke soft") is not null || Listed("Smoke calm") || !Listed("Smoke soft") || _settings.Tts.Voice != "Smoke soft")
+            if (RenameVoice("Smoke calm", "Smoke soft") is not null || await Listed("Smoke calm") || !await Listed("Smoke soft") || _settings.Tts.Voice != "Smoke soft")
                 return Fail("rename");
             if (AppSettings.Load() is not { } loaded || loaded.CustomVoices.All(c => c.Name != "Smoke soft") || loaded.Tts.Voice != "Smoke soft" || !loaded.Tts.AutoRead)
                 return Fail("the settings did not persist");
             DeleteVoice("Smoke soft");
-            if (Listed("Smoke soft") || _settings.CustomVoices.Any(c => c.Name == "Smoke soft") || _settings.Tts.Voice != Tts.Default
+            var stillListed = await Listed("Smoke soft");
+            _readingBridge = wasBridge;
+            if (stillListed || _settings.CustomVoices.Any(c => c.Name == "Smoke soft") || _settings.Tts.Voice != Tts.Default
                 || AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke soft"))
                 return Fail("delete");
 
