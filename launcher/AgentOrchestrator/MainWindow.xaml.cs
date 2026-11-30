@@ -4136,20 +4136,20 @@ public partial class MainWindow : Window
                 var hintStyle = (Style)FindResource("SettingHint");
                 IEnumerable<TextBlock> Hints(DependencyObject root) => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()
                     .SelectMany(c => (c is TextBlock t && t.Style == hintStyle ? new[] { t } : []).Concat(Hints(c)));
-                var codeHint = Hints(SettingsPages).FirstOrDefault(t => t != CenterChatHint); // the code-built Voice hints are gone: any other description
+                var otherHint = Hints(SettingsPages).FirstOrDefault(t => PageOf(t) is { } page && page != "Appearance"); // a description on a page not shown, as the old Voice page's were
                 ShowSettingsTab("Appearance");
                 await Settle();
-                if (codeHint is null || !CenterChatHint.IsVisible || _settings.HideSettingHints)
+                if (otherHint is null || !CenterChatHint.IsVisible || _settings.HideSettingHints)
                     return Fail();
                 for (var hide = 1; hide >= 0; hide--)
                 {
                     SettingHintsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     await Settle();
                     var shown = hide == 0 ? Visibility.Visible : Visibility.Collapsed;
-                    if (CenterChatHint.IsVisible != (hide == 0) || codeHint.Visibility != shown || !CenterChatToggle.IsVisible
+                    if (CenterChatHint.IsVisible != (hide == 0) || otherHint.Visibility != shown || !CenterChatToggle.IsVisible
                         || AppSettings.Load().HideSettingHints != (hide == 1) || SettingHintsLabel.Text != (hide == 1 ? "Show descriptions" : "Hide descriptions"))
                     {
-                        Console.Error.WriteLine($"ui-smoke: hide descriptions {hide}: hint {CenterChatHint.IsVisible}, code hint {codeHint.Visibility}, toggle {CenterChatToggle.IsVisible}");
+                        Console.Error.WriteLine($"ui-smoke: hide descriptions {hide}: hint {CenterChatHint.IsVisible}, other hint {otherHint.Visibility}, toggle {CenterChatToggle.IsVisible}");
                         return Fail();
                     }
                     if (hide == 1)
