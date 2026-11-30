@@ -145,7 +145,7 @@ All speech is handled on your PC. No voice or text goes to an online speech serv
 
 ## Memory and Knowledge
 
-**Memory.** Tell the app something once ("I prefer Python for scripts") and it remembers in later chats. The Memory page lists every item, and you can add, edit or delete any of them. A deleted item is gone from the next chat. Memory is used only with models running on your PC and is never sent to an online model.
+**Memory.** Tell the app something once ("I prefer Python for scripts") and it remembers in later chats. The Memory & Knowledge page lists every item, and you can add, edit or delete any of them. A deleted item is gone from the next chat. Memory is used only with models running on your PC and is never sent to an online model.
 
 ![The Memory page](docs/images/memory.png)
 
