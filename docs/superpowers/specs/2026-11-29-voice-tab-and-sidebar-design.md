@@ -68,8 +68,8 @@ also want the sidebar regrouped under headers so the growing list of tabs reads 
 
 - Audio never leaves the PC: no hosted text-to-speech.
 - Exporting must never overwrite an existing file without asking.
-- The Text to Speech tab must not stop chat or calls from speaking. While it generates, chat read-aloud waits, as two
-  read-alouds do today.
+- The Text to Speech tab must not stop chat or calls from speaking. When either starts, the Studio's playback stops (its
+  take is kept, so Play resumes it).
 
 ## Constraints
 
