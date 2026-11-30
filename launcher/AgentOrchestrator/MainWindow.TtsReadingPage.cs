@@ -16,12 +16,11 @@ public partial class MainWindow
     private StackPanel _readSeg = null!, _readWorkers = null!, _readBody = null!, _dictActs = null!;
     private TextBlock _readHint = null!, _readEngineHint = null!, _readAutoHint = null!, _readBargeHint = null!, _readWorkersHint = null!, _readErr = null!, _readMaxErr = null!, _dictStatus = null!, _dictErr = null!;
     private ComboBox _readVoice = null!, _readDevice = null!, _dictMic = null!;
-    private readonly Dictionary<string, (Slider Slider, TextBlock Value)> _readSliders = new();
+    private readonly Dictionary<string, (Slider Slider, TextBlock Value, Func<double, string> Format)> _readSliders = new();
     private readonly Dictionary<string, ToggleButton> _readToggles = new();
     private TextBox _readMax = null!;
     private Border _readMaxBox = null!;
     private string _dictActsKey = "", _dictMicKey = "";
-    internal Func<bool>? _ttsConfirm; // --tts-smoke: answers a delete's confirm instead of Choose
 
     private static string S(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
 
@@ -71,24 +70,30 @@ public partial class MainWindow
         AutomationProperties.SetName(_readVoice, "Voice");
         _readVoice.SelectionChanged += (_, _) => { if (!_ttsRendering && _readVoice.SelectedValue is string v) _ = ReadingSet("voice", v); };
         _readBody.Children.Add(TtsRow("Voice", _readVoice));
-        foreach (var (field, label, min, max, step, format) in new (string, string, double, double, double, Func<double, string>)[]
+        foreach (var (field, label, format) in new (string, string, Func<double, string>)[]
         {
-            ("speed", "Speed", 0.5, 2, 0.05, v => $"{v:0.00}×"), ("volume", "Volume", 0, 1, 0.05, v => $"{v * 100:0}%"),
-            ("pauseMs", "Pause between sentences", 0, 1000, 50, v => $"{v:0} ms"),
+            ("speed", "Speed", v => $"{v:0.00}×"), ("volume", "Volume", v => $"{v * 100:0}%"), ("pauseMs", "Pause between sentences", v => $"{v:0} ms"),
         })
         {
-            var (box, slider, value) = TtsSlider(label, min, max, step, format);
-            slider.ValueChanged += (_, e) => { if (!_ttsRendering) _ = ReadingSet(field, Math.Round(e.NewValue, 2)); };
-            _readSliders[field] = (slider, value);
+            var (box, slider, value) = TtsSlider(label, 0, 1, 1, format); // the range comes with reading.get
+            // saved once per committed change: a key or click change as it happens, a drag when released (the label follows live)
+            var dragging = false;
+            slider.AddHandler(System.Windows.Controls.Primitives.Thumb.DragStartedEvent, new DragStartedEventHandler((_, _) => dragging = true));
+            slider.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) => { dragging = false; _ = ReadingSet(field, Math.Round(slider.Value, 2)); }));
+            slider.ValueChanged += (_, e) => { if (!_ttsRendering && !dragging) _ = ReadingSet(field, Math.Round(e.NewValue, 2)); };
+            _readSliders[field] = (slider, value, format);
             _readBody.Children.Add(TtsRow(label, box));
         }
         var test = new TextBox { MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(test, "Type something to hear it");
+        var testHint = new TextBlock { Text = "Type something to hear it", IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(11, 0, 0, 0) };
+        testHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        test.TextChanged += (_, _) => testHint.Visibility = test.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var play = TtsChip("Play");
         play.Margin = new Thickness(8, 0, 0, 0);
         play.Click += (_, _) => _ = TtsTry("reading.test", new { text = test.Text }, _readErr);
         DockPanel.SetDock(play, Dock.Right);
-        _readBody.Children.Add(new DockPanel { Margin = new Thickness(0, 6, 0, 6), Children = { play, TtsField(test) } });
+        _readBody.Children.Add(new DockPanel { Margin = new Thickness(0, 6, 0, 6), Children = { play, new Grid { Children = { TtsField(test), testHint } } } });
         _readDevice = new ComboBox { Width = 240 };
         AutomationProperties.SetName(_readDevice, "Speaker");
         _readDevice.DropDownOpened += async (_, _) => // listed afresh as it opens: one plugged in since shows up
@@ -158,7 +163,12 @@ public partial class MainWindow
         else
             RenderReading(_readingState, push: false);
         if (err == _readMaxErr || field == "maxChars")
-            _readMaxBox.BorderBrush = _readMaxErr.Text.Length > 0 ? TtsRed : (System.Windows.Media.Brush)FindResource("Border");
+        {
+            if (_readMaxErr.Text.Length > 0)
+                _readMaxBox.BorderBrush = TtsRed;
+            else
+                _readMaxBox.SetResourceReference(Border.BorderBrushProperty, "Border");
+        }
     }
 
     // A push (push: true) never resets a control in use; the user's own change is answered in full.
@@ -185,9 +195,14 @@ public partial class MainWindow
                 TtsFill(_readVoice, s.GetProperty("voices"), S(s, "voice"));
             if (Idle(_readDevice))
                 TtsFill(_readDevice, s.GetProperty("speakers"), S(s, "device"));
-            foreach (var (field, (slider, _)) in _readSliders)
+            foreach (var (field, (slider, value, format)) in _readSliders)
+            {
+                var range = s.GetProperty("ranges").GetProperty(field);
+                (slider.Minimum, slider.Maximum, slider.TickFrequency) = (range.GetProperty("min").GetDouble(), range.GetProperty("max").GetDouble(), range.GetProperty("step").GetDouble());
                 if (Idle(slider))
                     slider.Value = s.GetProperty(field).GetDouble();
+                value.Text = format(slider.Value);
+            }
             foreach (var (field, toggle) in _readToggles)
                 if (Idle(toggle))
                     toggle.IsChecked = s.GetProperty(field).GetBoolean();
@@ -249,16 +264,16 @@ public partial class MainWindow
     private async Task Dictate(string cmd, object? args = null)
     {
         if (await TtsTry(cmd, args, _dictErr) is { } s)
-            RenderDictation(s);
+            RenderDictation(s, push: false);
         else
         {
-            _dictActsKey = _dictMicKey = ""; // redrawn from the saved state (a refused microphone goes back)
-            RenderDictation(_dictState);
+            _dictActsKey = _dictMicKey = ""; // redrawn from the saved state (a refused microphone goes back, the combo focused or not)
+            RenderDictation(_dictState, push: false);
         }
     }
 
     // The status always; the buttons and the microphone list only when what they show changes (a progress push per MB keeps them).
-    private void RenderDictation(JsonElement s)
+    private void RenderDictation(JsonElement s, bool push = true)
     {
         if (s.ValueKind != JsonValueKind.Object)
             return;
@@ -288,7 +303,7 @@ public partial class MainWindow
             _dictActsKey = actsKey;
         }
         var micKey = s.GetProperty("mics").GetRawText() + S(s, "mic");
-        if (micKey != _dictMicKey && !TtsInUse(_dictMic))
+        if (micKey != _dictMicKey && (!push || !TtsInUse(_dictMic)))
         {
             TtsFill(_dictMic, s.GetProperty("mics"), S(s, "mic"));
             _dictMicKey = micKey;
@@ -296,7 +311,7 @@ public partial class MainWindow
     }
 
     private Task DeleteSpeechModel() =>
-        (_ttsConfirm?.Invoke() ?? Choose("Delete speech model", "Delete the speech model?", ("Delete", "delete")) is not null)
+        Choose("Delete speech model", "Delete the speech model?", ("Delete", "delete")) is not null
             ? Dictate("dictation.delete", new { confirmed = true })
             : Task.CompletedTask;
 }

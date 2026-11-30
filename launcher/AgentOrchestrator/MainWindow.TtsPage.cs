@@ -153,8 +153,8 @@ public partial class MainWindow
 
     // ---- helpers the panels share (the concept's look, themed by DynamicResource only)
 
-    // The app's error colour (LearningRed), darker on Parchment's light cards.
-    private Brush TtsRed => _settings.Theme == "Parchment" ? new SolidColorBrush(Color.FromRgb(0xC4, 0x2B, 0x3C)) : LearningRed;
+    // The app's error colour, as the other pages show errors (one colour in every theme, so a theme switch needs no re-apply).
+    private Brush TtsRed => LearningRed;
 
     private static TextBlock TtsText(string text, double size = 13, bool muted = false)
     {
