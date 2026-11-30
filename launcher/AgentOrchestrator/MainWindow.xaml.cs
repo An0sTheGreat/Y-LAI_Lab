@@ -2529,8 +2529,8 @@ public partial class MainWindow : Window
                 // a section header's + and folder buttons ("+new:code", "+project:code")
                 void ClickHeader(string tag) => SidebarList.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Single(b => (string?)b.Tag == tag)
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                // New, Search, Model Settings, Remote API, Models Hub, Skills, Memory, Knowledge, Learning and Images, then the CHAT section (no chats yet: its empty line) over the CODE section
-                const string top = "+New,+Search,+Model Settings,+Remote API,+Models Hub,+Skills,+Memory,+Knowledge,+Learning,+Images,SECTION:CHAT,?,SECTION:CODE";
+                // New, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge), then the CHAT section (no chats yet: its empty line) over the CODE section
+                const string top = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
                 if (Rows() != top + ",RECENTS:code,B,A" || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
@@ -3183,7 +3183,7 @@ public partial class MainWindow : Window
                     return Fail();
                 // The Skills page (the sidebar's Skills): one switch per skill, the user's and the bundled ones, all on.
                 var sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-                if (sidebarTags.IndexOf("+Skills") != sidebarTags.IndexOf("+Models Hub") + 1)
+                if (sidebarTags.IndexOf("+Skills") != sidebarTags.IndexOf("GROUP:INTELLIGENCE LAB") + 1)
                     return Fail();
                 SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf("+Skills")]);
                 await Settle();
@@ -3222,11 +3222,14 @@ public partial class MainWindow : Window
                 await Task.Delay(300);
                 if (SkillsView.Visibility == Visibility.Visible)
                     return Fail();
-                // The Memory and Knowledge pages (after Skills): each renders from its Python CLI; Knowledge lists the starter feeds.
+                // The Memory and Knowledge pages (Memory & Knowledge, after Learning): each renders from its Python CLI; Knowledge lists the starter feeds.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
                 async Task<bool> LearningShows(string tag, Func<TextBlock, bool> match)
                 {
-                    SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf(tag)]);
+                    if (tag == "+Knowledge")
+                        OpenKnowledge(); // its row is folded into Memory & Knowledge (Task 3 puts both on one page)
+                    else
+                        SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf(tag == "+Memory" ? "+Memory & Knowledge" : tag)]);
                     for (var i = 0; i < 100; i++) // the CLI runs off the UI thread
                     {
                         await Task.Delay(200);
@@ -3235,16 +3238,16 @@ public partial class MainWindow : Window
                     }
                     return false;
                 }
-                if (sidebarTags.IndexOf("+Memory") != sidebarTags.IndexOf("+Skills") + 1 || sidebarTags.IndexOf("+Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
+                if (sidebarTags.IndexOf("+Memory & Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
                     !await LearningShows("+Memory", t => t.Text.Contains("Never sent to hosted models")))
                     return Fail();
                 Snap("24b-memory-page");
                 if (!await LearningShows("+Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")))
                     return Fail();
                 Snap("24c-knowledge-page");
-                // The Learning page (after Knowledge): the time setting with the 24/20/4 defaults; a new maximum keeps the split's proportion,
+                // The Learning page (after Skills): the time setting with the 24/20/4 defaults; a new maximum keeps the split's proportion,
                 // and a refused one is shown and never saved.
-                if (sidebarTags.IndexOf("+Learning") != sidebarTags.IndexOf("+Skills") + 3 || !await LearningShows("+Learning", t => t.Tag as string == "LearningSleep"))
+                if (sidebarTags.IndexOf("+Learning") != sidebarTags.IndexOf("+Skills") + 1 || !await LearningShows("+Learning", t => t.Tag as string == "LearningSleep"))
                     return Fail();
                 T LearningControl<T>(string tag) where T : FrameworkElement => SmokeFind<T>(LearningView, e => e.Tag as string == tag)!;
                 var (learnMax, learnWork, learnSlider, learnSleep) = (LearningControl<TextBox>("LearningMax"), LearningControl<TextBox>("LearningWork"),
@@ -3269,9 +3272,9 @@ public partial class MainWindow : Window
                     return Fail();
                 ShowView(chat: true);
                 await Settle();
-                // The Images page (the sidebar's Images, after Skills, Memory, Knowledge and Learning): four recipes; the negative prompt only for a recipe that takes one.
+                // The Images page (the sidebar's Images, under Creator Suite): four recipes; the negative prompt only for a recipe that takes one.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 4)
+                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("GROUP:CREATOR SUITE") + 1)
                     return Fail();
                 // the models folder lists its image models after the recipes, and not a chat GGUF
                 var imageModels = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-images-{Guid.NewGuid():N}");
@@ -6515,7 +6518,7 @@ public partial class MainWindow : Window
         WaitForWebAppStop(TimeSpan.FromSeconds(5)); // Serve's route would outlive the app (502 on the phone)
         StopShare();
         StopLocalApi();
-        _hubDlCts?.Cancel(); // the Models Hub download keeps its .incomplete file: Resume next time
+        _hubDlCts?.Cancel(); // the Model Hub download keeps its .incomplete file: Resume next time
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
         if (!bounds.IsEmpty && new[] { bounds.Left, bounds.Top, bounds.Width, bounds.Height }.All(double.IsFinite))
             (_settings.WindowLeft, _settings.WindowTop, _settings.WindowWidth, _settings.WindowHeight) = (bounds.Left, bounds.Top, bounds.Width, bounds.Height);

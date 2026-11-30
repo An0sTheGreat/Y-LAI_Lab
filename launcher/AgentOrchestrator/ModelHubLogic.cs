@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace AgentOrchestrator;
 
-// The Models Hub's UI-free logic: Hugging Face search URLs and paging, the /api/models listing, ranking and a typo-tolerant
+// The Model Hub's UI-free logic: Hugging Face search URLs and paging, the /api/models listing, ranking and a typo-tolerant
 // search over the fetched rows, the GGUF variants of one repo, and whether a variant fits this machine. Facts in
 // docs/model-hub-findings.md. No network here.
 internal static class HubLogic
