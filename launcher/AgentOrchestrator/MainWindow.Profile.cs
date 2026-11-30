@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -8,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace AgentOrchestrator;
@@ -27,6 +30,7 @@ public partial class MainWindow
         _stats.Add(tokens, DateTime.Now);
         _stats.Save();
         RefreshProfile();
+        RefreshCredit(); // the call may have spent OpenRouter credit (nothing while the card is closed)
     }
 
     // busy: a chat turn or project run starts; otherwise one ends and its time may be the new longest.
@@ -134,6 +138,16 @@ public partial class MainWindow
             HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(40, 0, 40, 12), ToolTip = "Your name (empty: the Windows user name)" };
         AutomationProperties.SetName(name, "Profile name");
         panel.Children.Add(name);
+        _creditLine = Text(RemoteCatalog.CreditText(OpenRouterKey, _credit) ?? "", "Muted", 11);
+        if (OpenRouterKey is null)
+            _creditLine.Visibility = Visibility.Collapsed;
+        else
+            (name.Margin, _creditLine.Margin) = (new Thickness(40, 0, 40, 4), new Thickness(0, 0, 0, 12));
+        panel.Children.Add(_creditLine);
+        var creditTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        creditTimer.Tick += (_, _) => RefreshCredit();
+        popup.Opened += (_, _) => { creditTimer.Start(); RefreshCredit(); };
+        popup.Closed += (_, _) => creditTimer.Stop();
 
         var stats = _stats.Combined(); // every connected PC's
         var tiles = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 4) };
@@ -177,6 +191,57 @@ public partial class MainWindow
         };
         name.KeyDown += (_, k) => { if (k.Key is Key.Enter or Key.Escape) popup.IsOpen = false; };
         return popup;
+    }
+
+    private TextBlock? _creditLine; // the open (or last) profile card's OpenRouter credit line
+    private decimal? _credit; // the last figure, kept through failures
+    private bool _creditBusy, _creditAgain, _creditViaKey;
+
+    private static string? OpenRouterKey => Environment.GetEnvironmentVariable(ImageKeyEnv) is { Length: > 0 } key ? key : null;
+
+    // The OpenRouter credit under the name, only while the card is open: on opening, every 30 s, and after each model call or OpenRouter
+    // picture. One request at a time (one asked for meanwhile runs after it); a failure keeps the last figure, dimmed, the reason its tooltip.
+    // /credits gives the account's credit but takes only a management key; on its 403 the session uses /key, the key's own limit left.
+    private async void RefreshCredit()
+    {
+        if (_profilePopup?.IsOpen != true || OpenRouterKey is not { } key)
+            return;
+        if (_creditBusy)
+        {
+            _creditAgain = true;
+            return;
+        }
+        _creditBusy = true;
+        string? problem = null;
+        try
+        {
+            decimal? got = null;
+            if (!_creditViaKey)
+                try { got = await RemoteCatalog.FetchCreditAsync(_remoteHttp, "credits", key, CancellationToken.None); }
+                catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Forbidden) { _creditViaKey = true; }
+            if (_creditViaKey)
+                got = await RemoteCatalog.FetchCreditAsync(_remoteHttp, "key", key, CancellationToken.None);
+            if (got is null)
+                problem = _creditViaKey ? "This key has no credit limit, and OpenRouter shows the account's credit only to a management key."
+                    : "OpenRouter's reply had no credit figure.";
+            _credit = got ?? _credit;
+        }
+        catch (Exception e) // async void: nothing may escape; the reason goes in the tooltip, never a toast
+        {
+            problem = e.Message;
+        }
+        finally { _creditBusy = false; }
+        if (_creditLine is { } line)
+        {
+            line.Text = RemoteCatalog.CreditText(key, _credit) ?? "";
+            line.Opacity = problem is null ? 1 : 0.55;
+            line.ToolTip = problem is null ? null : "Couldn't update: " + problem;
+        }
+        if (_creditAgain)
+        {
+            _creditAgain = false;
+            RefreshCredit();
+        }
     }
 
     private static string Days(int n) => n == 1 ? "1 day" : $"{n} days";

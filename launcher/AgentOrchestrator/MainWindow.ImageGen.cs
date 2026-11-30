@@ -2223,6 +2223,7 @@ public partial class MainWindow
             await File.WriteAllBytesAsync(files[i].Written, pictures[i], ct);
         if (pictures.Count == 0)
             throw new InvalidOperationException("OpenRouter returned no pictures");
+        RefreshCredit(); // the profile card's credit, if it is open
     }
 }
 
