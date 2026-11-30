@@ -3,19 +3,34 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using Shapes = System.Windows.Shapes;
 
 namespace AgentOrchestrator;
 
 // The Text to Speech tab's Voices panel, Chatterbox view: the install row (status, Install/Retry/Cancel, Uninstall after Choose) and
 // the voices (play, inline Rename, Delete after Choose, Default built in), all through cb.* (MainWindow.TtsChatterboxBridge.cs).
-// The Add a voice sources and the clip editor are still to come (Task 3, second half).
+// Add a voice: From a file…, Record/Stop (the level from cb.level, the 20 s stop from cb.recorded) and From this voice, each into the
+// clip editor (waveform with a draggable selection, Start/Length, the settings, Preview, Save/Cancel); Edit on a row opens it too.
 public partial class MainWindow
 {
-    private TextBlock _cStatus = null!, _cErr = null!, _cHint = null!, _cListErr = null!;
-    private StackPanel _cActs = null!, _cSection = null!, _cList = null!;
+    private const string CbDefault = "af_heart"; // Tts.Default: the pickers' first choice
+    private TextBlock _cStatus = null!, _cErr = null!, _cHint = null!, _cListErr = null!, _cNote = null!, _cAddErr = null!;
+    private StackPanel _cActs = null!, _cSection = null!, _cList = null!, _cEditor = null!, _cLevelBox = null!;
     private JsonElement _cState, _cVoices;
     private string _cKey = "", _cRenaming = "";
-    private bool _cBusy;
+    private bool _cBusy, _cSrcBusy, _cSaveBusy, _cRecording;
+    private Button _cRec = null!;
+    private ComboBox _cFrom = null!, _cFallback = null!;
+    private ProgressBar _cLevel = null!;
+    private Canvas _cWave = null!;
+    private Shapes.Rectangle _cSel = null!;
+    private Slider _cStart = null!, _cLen = null!, _cTemp = null!, _cEx = null!, _cCfg = null!;
+    private TextBox _cName = null!, _cText = null!;
+    private JsonElement? _cDraft;
+    private string? _cEditing;
+    private double? _cGrab;
+    private int _cGen; // bumped by Cancel and the tab closing: a Stop answered after it is discarded
 
     private void BuildTtsChatterbox(Panel p)
     {
@@ -38,6 +53,345 @@ public partial class MainWindow
         card.Child = _cList = new StackPanel();
         _cSection.Children.Add(card);
         _cSection.Children.Add(_cListErr = TtsError());
+
+        // Add a voice: the sources, the level while recording, the note and the editor once a draft exists
+        _cSection.Children.Add(TtsHeading("Add a voice"));
+        var add = new StackPanel();
+        card = TtsCard();
+        card.Child = add;
+        _cSection.Children.Add(card);
+        var file = TtsChip("From a file…");
+        file.Click += (_, _) => _ = CbSource("cb.clipFromFile", null, null);
+        _cRec = TtsChip("Record");
+        _cRec.Margin = new Thickness(8, 0, 8, 0);
+        AutomationProperties.SetName(_cRec, "Record from the microphone");
+        _cRec.Click += (_, _) => _ = CbRecord();
+        _cFrom = new ComboBox();
+        AutomationProperties.SetName(_cFrom, "Kokoro voice to copy");
+        var fromVoice = TtsChip("From this voice");
+        fromVoice.Margin = new Thickness(8, 0, 0, 0);
+        fromVoice.Click += (_, _) => _ = CbSource("cb.clipFromVoice", new { kokoroVoice = _cFrom.SelectedValue as string ?? "" }, "Making the clip…");
+        add.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { file, _cRec, TtsField(_cFrom, 240), fromVoice } });
+        _cLevel = new ProgressBar { Maximum = 1, Height = 6, Margin = new Thickness(0, 4, 0, 0) };
+        _cLevel.SetResourceReference(ForegroundProperty, "Accent");
+        _cLevel.SetResourceReference(BackgroundProperty, "Border");
+        AutomationProperties.SetName(_cLevel, "Microphone level");
+        add.Children.Add(_cLevelBox = new StackPanel { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed, Children = { TtsText("Microphone level", 12.5, muted: true), _cLevel } });
+        add.Children.Add(_cNote = TtsText("", 12.5, muted: true));
+        _cNote.Margin = new Thickness(0, 8, 0, 0);
+        add.Children.Add(_cAddErr = TtsError());
+
+        var e = _cEditor = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
+        add.Children.Add(e);
+        _cWave = new Canvas { Width = 440, Height = 56, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.SizeWE };
+        _cWave.SetResourceReference(Panel.BackgroundProperty, "AppBackground");
+        AutomationProperties.SetName(_cWave, "The clip's waveform; drag to move the selection");
+        _cSel = new Shapes.Rectangle { Height = 56, RadiusX = 6, RadiusY = 6, Opacity = 0.3, IsHitTestVisible = false };
+        _cSel.SetResourceReference(Shapes.Shape.FillProperty, "Accent");
+        // pressed inside the selection it moves with the pointer; outside it starts there (Start clamps to its range)
+        double At(MouseEventArgs a) => a.GetPosition(_cWave).X / _cWave.Width * _cDraft!.Value.GetProperty("seconds").GetDouble();
+        void Move(double t) => _cStart.Value = Math.Round((t - _cGrab!.Value) * 10) / 10;
+        _cWave.MouseLeftButtonDown += (_, a) =>
+        {
+            if (_cDraft is null)
+                return;
+            var (t, s, l) = (At(a), _cStart.Value, _cLen.Value);
+            _cGrab = t >= s && t <= s + l ? t - s : 0;
+            _cWave.CaptureMouse();
+            Move(t);
+        };
+        _cWave.MouseMove += (_, a) => { if (_cGrab is not null && _cDraft is not null) Move(At(a)); };
+        _cWave.MouseLeftButtonUp += (_, _) => { _cGrab = null; _cWave.ReleaseMouseCapture(); };
+        _cWave.LostMouseCapture += (_, _) => _cGrab = null;
+        e.Children.Add(_cWave);
+        // the sliders send nothing themselves (as the web page): the selection follows them live, ▶, Preview and Save read them
+        Slider Slide(string label, string name, double min, double max, double step, double value, Func<double, string> format)
+        {
+            var (box, slider, text) = TtsSlider(name, min, max, step, format);
+            slider.Value = value;
+            text.Text = format(slider.Value);
+            slider.ValueChanged += (_, _) => CbShowSel();
+            e.Children.Add(TtsRow(label, box));
+            return slider;
+        }
+        _cStart = Slide("Start", "Start", 0, 1, 0.1, 0, v => $"{v:0.0} s");
+        _cLen = Slide("Length", "Length", 5, 20, 0.5, 10, v => $"{v:0.0} s");
+        var playSel = TtsChip("▶ The selection");
+        playSel.HorizontalAlignment = HorizontalAlignment.Left;
+        playSel.Click += (_, _) => { if (_cDraft is not null) _ = TtsTry("cb.playSelection", CbSel(), _cAddErr); };
+        e.Children.Add(playSel);
+        _cName = new TextBox { MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(_cName, "Chatterbox voice name");
+        e.Children.Add(TtsRow("Name", TtsField(_cName, 240)));
+        _cFallback = new ComboBox();
+        AutomationProperties.SetName(_cFallback, "Kokoro stand-in");
+        e.Children.Add(TtsRow("Kokoro stand-in (reads when Chatterbox can't)", TtsField(_cFallback, 240)));
+        _cTemp = Slide("Temperature", "Temperature", 0.1, 1.5, 0.05, 0.8, v => $"{v:0.00}");
+        _cEx = Slide("Exaggeration (not used by Turbo yet)", "Exaggeration", 0.25, 2, 0.05, 0.5, v => $"{v:0.00}");
+        _cCfg = Slide("Cfg / pace (not used by Turbo yet)", "Cfg / pace", 0, 1, 0.05, 0.5, v => $"{v:0.00}");
+        _cText = new TextBox { Text = "Hello! This is how the new voice sounds.", MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(_cText, "Test sentence");
+        var preview = TtsChip("▶ Preview");
+        preview.Margin = new Thickness(8, 0, 0, 0);
+        preview.Click += (_, _) =>
+        {
+            if (_cDraft is null)
+                return;
+            var a = CbVoiceArgs();
+            (a["text"], a["name"]) = (_cText.Text, _cName.Text.Trim());
+            _ = TtsTry("cb.previewDraft", a, _cAddErr);
+        };
+        DockPanel.SetDock(preview, Dock.Right);
+        e.Children.Add(new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { preview, TtsField(_cText) } });
+        var cancel = TtsChip("Cancel");
+        cancel.Click += (_, _) => CbCancel();
+        var save = new Button { Content = "Save", Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0) };
+        save.SetResourceReference(StyleProperty, "PrimaryButton");
+        AutomationProperties.SetName(save, "Save");
+        save.Click += (_, _) => _ = CbSave();
+        e.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0), Children = { cancel, save } });
+    }
+
+    // The two Kokoro pickers (From this voice, the stand-in) from blend.list: the custom voices then the built-in ones; one in use is
+    // skipped, a value no longer listed falls back to af_heart.
+    private void CbPickers(JsonElement b)
+    {
+        var items = JsonSerializer.SerializeToElement(b.GetProperty("voices").EnumerateArray().Select(v => new { id = S(v, "name"), name = S(v, "name") + " (custom)" })
+            .Concat(b.GetProperty("choices").EnumerateArray().Select(c => new { id = S(c, "id"), name = S(c, "name") })));
+        foreach (var box in new[] { _cFrom, _cFallback })
+        {
+            if (TtsInUse(box))
+                continue;
+            TtsFill(box, items, box.SelectedValue as string ?? CbDefault);
+            box.SelectedValue ??= CbDefault;
+        }
+    }
+
+    // ---- the draft: each source answers a clip {clipId, seconds, peaks, status, suggestedName, startMax, lengthMax, lengthDefault}
+
+    private async Task CbSource(string cmd, object? args, string? making)
+    {
+        if (_cSrcBusy) // a double click
+            return;
+        _cSrcBusy = true;
+        var before = _cNote.Text;
+        if (making is not null)
+            _cNote.Text = making;
+        try
+        {
+            var c = await TtsCall(cmd, args);
+            if (c.ValueKind == JsonValueKind.Object)
+                CbShowDraft(c);
+            else
+                _cNote.Text = before; // the file dialog was cancelled
+        }
+        catch (TtsCommandException x) { (_cNote.Text, _cAddErr.Text) = (before, x.Message); }
+        finally { _cSrcBusy = false; }
+    }
+
+    // Edit (the row has already refused a voice no longer listed): its clip, name and settings into the editor.
+    private async Task CbEdit(string name)
+    {
+        var v = _cVoices.EnumerateArray().First(x => S(x, "name") == name);
+        if (_cSrcBusy)
+            return;
+        _cSrcBusy = true;
+        try { CbShowDraft(await TtsCall("cb.clipFromEdit", new { name }), v); }
+        catch (TtsCommandException x) { _cAddErr.Text = x.Message; }
+        finally { _cSrcBusy = false; }
+    }
+
+    // A new source during an edit swaps only the clip: the name, the settings and the voice being edited stay.
+    private void CbShowDraft(JsonElement c, JsonElement? voice = null)
+    {
+        var keep = voice is null && _cEditing is not null;
+        _cDraft = c;
+        if (voice is { } edited)
+            _cEditing = S(edited, "name");
+        else if (!keep)
+            _cEditing = null;
+        (_cNote.Text, _cAddErr.Text) = (S(c, "status"), "");
+        double N(JsonElement e, string k) => e.GetProperty(k).GetDouble();
+        _cStart.Maximum = N(c, "startMax");
+        _cStart.Value = 0;
+        _cLen.Maximum = N(c, "lengthMax");
+        _cLen.Value = N(c, "lengthDefault");
+        if (!keep)
+        {
+            _cName.Text = S(c, "suggestedName");
+            (_cTemp.Value, _cEx.Value, _cCfg.Value) = voice is { } v ? (N(v, "temp"), N(v, "ex"), N(v, "cfg")) : (0.8, 0.5, 0.5);
+            _cFallback.SelectedValue = voice is { } f ? S(f, "fallback") : CbDefault;
+            _cFallback.SelectedValue ??= CbDefault;
+        }
+        _cEditor.Visibility = Visibility.Visible;
+        CbDraw();
+        CbShowSel();
+    }
+
+    // The peaks as bars in the Border colour, the selection over them.
+    private void CbDraw()
+    {
+        var peaks = _cDraft!.Value.GetProperty("peaks").EnumerateArray().Select(p => p.GetDouble()).ToArray();
+        double height = _cWave.Height, w = _cWave.Width / Math.Max(1, peaks.Length);
+        var geometry = new StreamGeometry();
+        using (var g = geometry.Open())
+            for (var i = 0; i < peaks.Length; i++)
+            {
+                var h = Math.Max(1, Math.Min(1, peaks[i]) * height);
+                var (x, y, bar) = (i * w, (height - h) / 2, Math.Max(1, w - 1));
+                g.BeginFigure(new Point(x, y), true, true);
+                g.PolyLineTo([new Point(x + bar, y), new Point(x + bar, y + h), new Point(x, y + h)], false, false);
+            }
+        geometry.Freeze();
+        var wave = new Shapes.Path { Data = geometry };
+        wave.SetResourceReference(Shapes.Shape.FillProperty, "Border");
+        _cWave.Children.Clear();
+        _cWave.Children.Add(wave);
+        _cWave.Children.Add(_cSel);
+    }
+
+    private void CbShowSel()
+    {
+        if (_cDraft is not { } d)
+            return;
+        var seconds = d.GetProperty("seconds").GetDouble();
+        var (s, l) = (_cStart.Value, Math.Max(0, Math.Min(_cLen.Value, seconds - _cStart.Value)));
+        Canvas.SetLeft(_cSel, s / seconds * _cWave.Width);
+        _cSel.Width = l / seconds * _cWave.Width;
+    }
+
+    private void CbClose()
+    {
+        (_cDraft, _cEditing) = (null, null);
+        _cEditor.Visibility = Visibility.Collapsed;
+    }
+
+    private Dictionary<string, object> CbSel() => new() { ["clipId"] = S(_cDraft!.Value, "clipId"), ["start"] = _cStart.Value, ["length"] = _cLen.Value };
+
+    private Dictionary<string, object> CbVoiceArgs()
+    {
+        var a = CbSel();
+        (a["temp"], a["ex"], a["cfg"], a["fallback"]) = (_cTemp.Value, _cEx.Value, _cCfg.Value, _cFallback.SelectedValue as string ?? "");
+        return a;
+    }
+
+    private async Task CbSave()
+    {
+        if (_cDraft is null || _cSaveBusy)
+            return;
+        _cSaveBusy = true;
+        var name = _cName.Text.Trim();
+        var a = CbVoiceArgs();
+        a["name"] = name;
+        if (_cEditing is not null)
+            a["editing"] = _cEditing;
+        try
+        {
+            RenderCbVoices(await TtsCall("cb.save", a), push: false);
+            CbClose();
+            (_cAddErr.Text, _cNote.Text) = ("", $"Voice \"{name}\" saved");
+        }
+        catch (TtsCommandException x) { _cAddErr.Text = x.Message; }
+        finally { _cSaveBusy = false; }
+    }
+
+    // Cancel (as CloseChatterboxEditor): any recording stops and the draft goes; a Stop or recording in flight lands discarded.
+    private void CbCancel()
+    {
+        _cGen++;
+        if (_cRecording)
+        {
+            CbRecDone();
+            _ = CbStopDiscard();
+        }
+        if (_cDraft is { } d)
+            _ = CbDiscard(S(d, "clipId"));
+        CbClose();
+        (_cNote.Text, _cAddErr.Text) = ("", "");
+    }
+
+    private async Task CbDiscard(string clipId)
+    {
+        try { await TtsCall("cb.discard", new { clipId }); }
+        catch (TtsCommandException) { }
+    }
+
+    private async Task CbStopDiscard()
+    {
+        try { await CbDiscard(S(await TtsCall("cb.recordStop"), "clipId")); }
+        catch (TtsCommandException) { }
+    }
+
+    // ---- recording: Record turns into Stop with the level bar; Stop (or the 20 s cb.recorded push) leaves a draft
+
+    private async Task CbRecord()
+    {
+        if (_cSrcBusy)
+            return;
+        _cSrcBusy = true;
+        var was = _cRecording;
+        try
+        {
+            if (!was)
+            {
+                var r = await TtsCall("cb.recordStart");
+                _cRecording = true;
+                _cRec.Content = "Stop";
+                AutomationProperties.SetName(_cRec, "Stop recording");
+                _cLevelBox.Visibility = Visibility.Visible;
+                (_cNote.Text, _cAddErr.Text) = (S(r, "status"), "");
+            }
+            else
+            {
+                var gen = _cGen;
+                var c = await TtsCall("cb.recordStop");
+                CbRecDone();
+                if (gen != _cGen) // Cancel came meanwhile: the editor stays closed
+                    _ = CbDiscard(S(c, "clipId"));
+                else
+                    CbShowDraft(c);
+            }
+        }
+        catch (TtsCommandException x)
+        {
+            var pushed = was && !_cRecording; // cb.recorded (20 s) ended it first: "Not recording" is no news
+            if (_cRecording)
+                CbRecDone();
+            if (!pushed)
+                _cAddErr.Text = x.Message;
+        }
+        finally { _cSrcBusy = false; }
+    }
+
+    private void CbRecDone()
+    {
+        _cRecording = false;
+        _cRec.Content = "Record";
+        AutomationProperties.SetName(_cRec, "Record from the microphone");
+        _cLevelBox.Visibility = Visibility.Collapsed;
+        _cLevel.Value = 0;
+    }
+
+    // cb.recorded: the 20 s stop while recording opens the editor; one arriving after Cancel is discarded.
+    private void CbRecorded(JsonElement c)
+    {
+        if (_cRecording)
+        {
+            CbRecDone();
+            CbShowDraft(c);
+        }
+        else if (_cDraft is null)
+            _ = CbDiscard(S(c, "clipId"));
+    }
+
+    // The tab closed (its drafts and recording already dropped): Record back, the editor closed, a Stop in flight discarded.
+    private void CbReset()
+    {
+        _cGen++;
+        if (_cRecording)
+            CbRecDone();
+        CbClose();
+        (_cNote.Text, _cAddErr.Text) = ("", "");
     }
 
     private async Task TtsLoadChatterbox()
@@ -187,6 +541,7 @@ public partial class MainWindow
                     _cRenaming = name;
                     RenderCbVoices(_cVoices, push: false);
                 });
+                Act("Edit", () => _ = CbEdit(name));
                 Act("Delete", () =>
                 {
                     if (Choose("Delete Chatterbox voice", $"Delete \"{name}\" and its clip?", ("Delete", "delete")) is not null)
