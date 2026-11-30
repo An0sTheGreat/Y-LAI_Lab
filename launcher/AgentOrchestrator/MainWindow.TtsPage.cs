@@ -82,7 +82,7 @@ public partial class MainWindow
         TtsView.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Tag = "TtsPage" });
     }
 
-    // Shows one sub-tab and loads what it shows (the web page's on-switch behaviour).
+    // Shows one sub-tab and loads what it shows (as the former web page did on a switch).
     private void ShowTtsTab(string tab)
     {
         var was = _ttsTab;
@@ -129,34 +129,24 @@ public partial class MainWindow
         }
     }
 
-    // The saved blends again after a push; a failure is ignored and leaves the status line alone, as the web page did.
+    // The saved blends again after a push; a failure is ignored and leaves the status line alone, as the former web page did.
     private async Task TtsRelistBlends()
     {
         try { RenderBlends(await TtsCall("blend.list"), push: true); }
         catch (TtsCommandException) { }
     }
 
-    // Hides the tab and stops Studio playback (the take stays; an export in flight lands); Chatterbox drafts are dropped.
+    // Hides the tab (the page itself stays built) and frees what it held: Studio playback stops (the take stays; an export in
+    // flight lands) and Chatterbox drafts are dropped. Each step is a no-op when there is nothing to free, so it runs on every
+    // close, shown or not (the bridge smokes close without the page).
     private void CloseTts()
     {
-        var wasShown = TtsView.Visibility == Visibility.Visible;
         Reveal(TtsView, false);
-        if (wasShown && _ttsBridge is not null)
-            DisposeTts();
-    }
-
-    // What the tab's closing frees (the page itself stays built): Studio playback stops, the take stays and an export in flight
-    // lands; Chatterbox drafts are dropped.
-    private void DisposeTts()
-    {
         StudioHalt(cancelMaking: false);
         DropChatterboxDrafts();
-        if (_cEditor is not null) // the page is built (the bridge smokes dispose without it)
+        if (_cEditor is not null) // the page is built
             CbReset(); // Record back, the Chatterbox editor closed
     }
-
-    // Unused by the WPF page (it keeps no WebView2 to dispose): the unchanged bridge smokes still set it. Task 5 removes it.
-    internal TimeSpan TtsIdle = TimeSpan.FromSeconds(60);
 
     // A command on the page's table: args serialized, the handler's result as JSON; refusals throw TtsCommandException.
     private Task<JsonElement> TtsCall(string cmd, object? args = null) =>

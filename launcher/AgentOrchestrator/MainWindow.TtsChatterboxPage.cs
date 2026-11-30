@@ -108,7 +108,7 @@ public partial class MainWindow
         waveBox.SetResourceReference(Border.BorderBrushProperty, "Border");
         waveBox.SetResourceReference(Border.BackgroundProperty, "AppBackground");
         e.Children.Add(waveBox);
-        // the sliders send nothing themselves (as the web page): the selection follows them live, ▶, Preview and Save read them
+        // the sliders send nothing themselves (as the former web page): the selection follows them live, ▶, Preview and Save read them
         Slider Slide(string label, string name, double min, double max, double step, double value, Func<double, string> format)
         {
             var (box, slider, text) = TtsSlider(name, min, max, step, format);

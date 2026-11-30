@@ -30,6 +30,7 @@ public partial class MainWindow
     private readonly Dictionary<string, double> _stCur = new();
     private readonly List<Slider> _stSliderCtls = new();
     private bool _stRunning, _stExporting, _stHasTake, _stPlaying, _stNameTouched, _stQuiet; // _stQuiet: the code sets a control, not the user
+    private bool _stRefillPending; // a voice-list refresh waited for the open or focused voice picker
     private double _stDur;
     private int _stPlayI = -1, _stMade;
     private DispatcherTimer? _stNameTimer;
@@ -45,12 +46,20 @@ public partial class MainWindow
 
     private void BuildTtsStudio(Panel p)
     {
-        var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = new GridLength(300) } } };
+        var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = new GridLength(300) } }, RowDefinitions = { new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto } } };
         var main = new StackPanel { Margin = new Thickness(0, 0, 24, 0) };
-        var aside = new StackPanel();
+        var aside = new StackPanel { Tag = "StAside" };
         Grid.SetColumn(aside, 1);
         grid.Children.Add(main);
         grid.Children.Add(aside);
+        grid.SizeChanged += (_, _) => // under 1100 wide (the old page's @media max-width:1100px): one column, the Voice card and Recent below
+        {
+            var narrow = grid.ActualWidth < 1100;
+            grid.ColumnDefinitions[1].Width = new GridLength(narrow ? 0 : 300);
+            Grid.SetColumn(aside, narrow ? 0 : 1);
+            Grid.SetRow(aside, narrow ? 1 : 0);
+            main.Margin = new Thickness(0, 0, narrow ? 0 : 24, 0);
+        };
         p.Children.Add(grid);
 
         // the composer: the text (or the read-along while a take is made and played), counts, estimate, Open, Clear, Speak
@@ -180,12 +189,14 @@ public partial class MainWindow
         _stFolder = new TextBox { MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(_stFolder, "Folder");
         _stFolder.TextChanged += (_, _) => { if (!_stQuiet) _ = StCheckName(); };
-        _stFolder.LostFocus += (_, _) =>
+        void SaveFolder()
         {
             var f = _stFolder.Text.Trim();
-            if (f != _stFolderShown) // the web page's change event
+            if (f != _stFolderShown) // as the former web page's change event
                 _ = StSettings(new { folder = f == _stDefaultFolder ? "" : f });
-        };
+        }
+        _stFolder.LostFocus += (_, _) => SaveFolder();
+        _stFolder.KeyDown += (_, e) => { if (e.Key == Key.Enter) SaveFolder(); };
         var browse = TtsChip("Browse…");
         browse.Margin = new Thickness(6, 0, 0, 0);
         browse.Click += async (_, _) =>
@@ -267,6 +278,13 @@ public partial class MainWindow
         _stVoice = new ComboBox { SelectedValuePath = "Tag" };
         AutomationProperties.SetName(_stVoice, "Studio voice");
         _stVoice.SelectionChanged += (_, _) => { if (!_stQuiet) StLoadVoice(); };
+        void Refill()
+        {
+            if (_stRefillPending)
+                _ = StRefreshVoices(pickerDone: true);
+        }
+        _stVoice.DropDownClosed += (_, _) => Refill();
+        _stVoice.LostKeyboardFocus += (_, _) => Refill();
         _stSliders = new StackPanel();
         _stVNote = TtsText("", 11.5, muted: true);
         _stVNote.Margin = new Thickness(0, 10, 0, 0);
@@ -301,7 +319,7 @@ public partial class MainWindow
         _ = StInit();
     }
 
-    // What the panel loads when built (and the smoke again, as the web page did on a reload): settings, voices, status, name, Recent.
+    // What the panel loads when built (and the smoke again, as the former web page did on a reload): settings, voices, status, name, Recent.
     private async Task StInit()
     {
         try
@@ -396,6 +414,7 @@ public partial class MainWindow
     {
         var text = _stText.Text.Trim();
         _stSpeakLbl.Text = _stRunning ? "Stop" : _stHasTake ? "Speak again" : "Speak";
+        AutomationProperties.SetName(_stSpeak, _stSpeakLbl.Text);
         _stSpeak.IsEnabled = _stRunning || (text.Length > 0 && !_stExporting);
         _stExport.IsEnabled = !_stRunning && !_stExporting && text.Length > 0;
         _stExport.Content = _stExporting ? "Exporting…" : "Export MP3";
@@ -447,7 +466,7 @@ public partial class MainWindow
     // A voice made, renamed or deleted under Voices, or the Speed changed under Reading & playback: the list and the Kokoro speed
     // are fetched again (not while a speak or an export runs). The selection stays when it still exists; the sliders reset only when
     // it changed, or when the voice's saved values changed and the sliders weren't edited (and none is being dragged).
-    private async Task StRefreshVoices()
+    private async Task StRefreshVoices(bool pickerDone = false)
     {
         if (_stRunning || _stExporting || _stVoice is null)
             return;
@@ -458,6 +477,10 @@ public partial class MainWindow
         try { fresh = (await TtsCall("studio.voices", new { engine = eng })).EnumerateArray().ToList(); }
         catch (TtsCommandException) { return; }
         if (_stRunning || _stExporting || eng != _stEngine)
+            return;
+        // the picker open or focused: refilling it would close it or move the choice under the user; done on DropDownClosed
+        // (or when it loses focus) instead
+        if (_stRefillPending = _stVoice.IsDropDownOpen || !pickerDone && TtsInUse(_stVoice))
             return;
         _stVoices = fresh;
         StFillVoices(was);
@@ -485,7 +508,7 @@ public partial class MainWindow
             slider.Value = voice is { } v && StNum(v, key) is { } saved ? saved : 1;
             value.Text = format(slider.Value);
             _stCur[key] = slider.Value;
-            slider.ValueChanged += (_, e) => { _stCur[key] = e.NewValue; StStats(); }; // nothing is sent: the next speak uses it
+            slider.ValueChanged += (_, e) => { _stCur[key] = Math.Round(e.NewValue, 2); StStats(); }; // nothing is sent: the next speak uses it
             _stSliderCtls.Add(slider);
             var row = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { TtsText(label, 12.5, muted: true), box } };
             _stSliders.Children.Add(row);

@@ -1377,7 +1377,7 @@
             <!-- The Memory & Knowledge page (the sidebar's Memory &amp; Knowledge), built by MainWindow.LearningPages.cs; in place of Code and Chat while open -->
             <Grid x:Name="LearningView" Grid.Column="1" Visibility="Collapsed" />
             <Grid x:Name="ImagesView" Grid.Column="1" Visibility="Collapsed" />
-            <!-- The Text to Speech tab (the sidebar's Text to Speech): a WebView2 showing web/desktop/tts.html (MainWindow.TtsPage.cs); in place of Code and Chat while open -->
+            <!-- The Text to Speech tab (the sidebar's Text to Speech): a code-built WPF page, no WebView2 (MainWindow.TtsPage.cs); in place of Code and Chat while open -->
             <Grid x:Name="TtsView" Grid.Column="1" Visibility="Collapsed" />
             <!-- The Model Settings page (the sidebar's Model Settings, the rail's gear): presets, the Connection and Target agent header and the selected
                  worker's settings (MainWindow.WorkerTabs.cs); in place of Code and Chat while open -->

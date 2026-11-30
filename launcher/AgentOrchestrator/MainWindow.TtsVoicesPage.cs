@@ -142,12 +142,12 @@ public partial class MainWindow
         return new Grid { Width = width, Children = { TtsField(box), hint } };
     }
 
-    // Loaded each time the sub-tab opens (the web page's loadKokoro): the gate, the builds, the saved blends (the editor reset the
+    // Loaded each time the sub-tab opens (the former web page's loadKokoro): the gate, the builds, the saved blends (the editor reset the
     // first time) and the library.
     private async Task TtsLoadVoices()
     {
         try { RenderVoicesGate(await TtsCall("reading.get")); }
-        catch (TtsCommandException) { } // as the web page: the gate keeps its last state
+        catch (TtsCommandException) { } // as the former web page: the gate keeps its last state
         await Kokoro("kokoro.builds");
         try
         {

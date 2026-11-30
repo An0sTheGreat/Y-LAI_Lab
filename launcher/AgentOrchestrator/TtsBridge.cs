@@ -4,8 +4,8 @@ namespace AgentOrchestrator;
 
 // The Text to Speech page's in-process command table (MainWindow.TtsPage.cs calls it through Call; it holds no UI): a handler's
 // exception or an unregistered cmd ("unknown command <cmd>") throws TtsCommandException; C# → page events go through Push as
-// { event, data }. Receive is the old WebView message transport ({ id, cmd, args } → { id, ok, result | error }), still used by
-// the unchanged bridge smokes and gone with the web page.
+// { event, data }. Receive is a JSON message transport ({ id, cmd, args } → { id, ok, result | error }, answered through post)
+// that only the bridge smokes (MainWindow.TtsSmoke.cs) drive; the page itself uses Call.
 internal sealed class TtsBridge(Action<string> post)
 {
     private readonly Dictionary<string, Func<JsonElement, Task<object?>>> _handlers = new();
