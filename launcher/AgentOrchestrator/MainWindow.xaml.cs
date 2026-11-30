@@ -483,6 +483,9 @@ public partial class MainWindow : Window
                     AddStatsLine(ended, LauncherLogic.StatsLine(ChatName(card, role), Num(ev, "tps"), (long)Num(ev, "completion"), (long)Num(ev, "prompt")), Num(ev, "tps"));
                 }
                 break;
+            case "notice": // the engine changed something the user chose (an effort level the model lacks)
+                Toast(Str(ev, "text"), "#F7C873");
+                break;
             case "slimmed":
                 EndStream(false);
                 AddNote("CONTEXT", $"{card?.Title ?? role}: {SlimmedLine(ev)}");
@@ -1917,7 +1920,7 @@ public partial class MainWindow : Window
             File.WriteAllText(effortConfig, effortRoot.ToJsonString());
             var effortMenu = BuildEffortMenu(CodeEffortChip);
             var levels = effortMenu.Items.OfType<MenuItem>().ToList();
-            if (effortMenu.Placement != PlacementMode.Top || levels.Select(i => i.Header as string ?? (string)i.Tag).SequenceEqual(new[] { "Default", "Off (no thinking)", "Low", "Medium", "High", "Max" }) is false ||
+            if (effortMenu.Placement != PlacementMode.Top || levels.Select(i => i.Header as string ?? (string)i.Tag).SequenceEqual(new[] { "Default", "Off (no thinking)", "Low", "Medium", "High", "Extra high", "Max" }) is false ||
                 levels[0].IsChecked is false || (string)ChatEffortChip.Content != "Effort: Default  ▾")
                 return Fail();
             levels[4].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));

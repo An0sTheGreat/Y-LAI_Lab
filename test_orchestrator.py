@@ -7911,6 +7911,55 @@ class MaxTokensTests(unittest.TestCase):
         self.assertEqual(self.max_tokens(65536, {"max_tokens": 1000}), (1000, 1000))
 
 
+class EffortFallbackTests(unittest.TestCase):
+    """A server whose chat template refuses the effort sent (a 400 naming its levels) gets the request again once at the
+    nearest level it takes; later requests to that server and model, Pi's included, send that level from the start."""
+
+    REFUSED = ('planner: API 400 from http://100.80.211.78:8782/v1/chat/completions: {"error":{"code":400,"message":'
+               '"reasoning_effort \\"high\\" is not supported by the chat template, supported levels: low, medium, xhigh",'
+               '"type":"invalid_request_error"}}')
+
+    def test_supported_levels_are_read_from_the_error(self):
+        self.assertEqual(orchestrator.supported_efforts(self.REFUSED), ["low", "medium", "xhigh"])
+        self.assertEqual(orchestrator.supported_efforts("supported levels: LOW|loud / max."), ["low", "max"])
+        self.assertEqual(orchestrator.supported_efforts("API 400: bad temperature"), [])
+
+    def test_nearest_level_prefers_the_higher_on_a_tie(self):
+        self.assertEqual(orchestrator.nearest_effort("high", ["low", "medium", "xhigh"]), "xhigh")
+        self.assertEqual(orchestrator.nearest_effort("max", ["low", "medium"]), "medium")
+        self.assertEqual(orchestrator.nearest_effort("minimal", ["low", "high"]), "low")
+        self.assertIsNone(orchestrator.nearest_effort("loud", ["low"]))
+
+    def test_retries_once_then_sends_the_remembered_level(self):
+        sent = []
+
+        def request(_, method, path, body):
+            sent.append(body["reasoning_effort"])
+            if body["reasoning_effort"] == "high":
+                raise orchestrator.WorkflowError(self.REFUSED)
+            return {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+
+        client = orchestrator.ApiClient({"base_url": "http://100.80.211.78:8782/v1", "model": "qwen", "api_key": "k"})
+        sampling = {"enable_thinking": True, "reasoning_effort": "high"}
+        out = io.StringIO()
+        with patch.dict(orchestrator.EFFORT_LEVELS, clear=True), patch.object(orchestrator.ApiClient, "context_size", return_value=None), \
+                patch.object(orchestrator.ApiClient, "_request", request), contextlib.redirect_stdout(out):
+            for _ in range(2):
+                self.assertEqual(client.complete("qwen", [{"role": "user", "content": "hi"}], sampling)["content"], "ok")
+            pi = orchestrator.pi_model_config(client, "qwen", sampling, 32768)["providers"]["ao"]["models"][0]["samplingParams"]
+            other = orchestrator.ApiClient({"base_url": "http://other/v1", "model": "qwen", "api_key": "k"})
+            self.assertEqual(other.known_effort("qwen", {"reasoning_effort": "high"}), {"reasoning_effort": "high"})
+        self.assertEqual(sent, ["high", "xhigh", "xhigh"])
+        self.assertEqual(pi["reasoning_effort"], "xhigh")
+        self.assertEqual(out.getvalue().count("High isn't supported by this model; used xhigh"), 1)
+
+    def test_local_llama_server_effort_in_chat_template_kwargs(self):
+        body = {"chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "max"}}
+        with patch.dict(orchestrator.EFFORT_LEVELS, {("http://127.0.0.1:8080/v1", "m"): ["low", "medium"]}):
+            client = orchestrator.ApiClient({"base_url": "http://127.0.0.1:8080/v1", "api_key": "no-key", "auto_load": {}})
+            self.assertEqual(client.known_effort("m", body)["chat_template_kwargs"], {"enable_thinking": True, "reasoning_effort": "medium"})
+
+
 class PiSamplingParamsTests(unittest.TestCase):
     """Pi's samplingParams are the fields a normal request sends for the same worker (less max_tokens, which Pi sends as
     maxTokens): a remote model with Thinking off must not think in Code conversations either."""
