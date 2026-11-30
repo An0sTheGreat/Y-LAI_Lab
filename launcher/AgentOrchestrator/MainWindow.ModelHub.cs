@@ -243,6 +243,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseTts();
         if (!HubLogic.Sorts.Any(s => s.Id == _settings.HubSort))
             _settings.HubSort = "trending";
         _hubMachine = HubReadMachineAsync();

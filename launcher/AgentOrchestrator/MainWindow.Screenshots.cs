@@ -170,6 +170,7 @@ public partial class MainWindow
         await Settle();
         Snap("images");
         CloseImages();
+        CloseTts();
         // Model Hub on the canned /api/models replies, the first model's detail open.
         HubHttpHandlerFactory = () => new HubFakeHandler();
         (_hubHttp, HubVramGiBOverride, HubRamGiBOverride) = (null, 16, 64);

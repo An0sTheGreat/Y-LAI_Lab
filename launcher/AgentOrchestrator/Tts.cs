@@ -186,7 +186,7 @@ internal static class Tts
             ObjectDisposedException.ThrowIf(_shutdown, typeof(Tts));
             var model = TtsModels.Active;
             if (!model.Ready)
-                throw new InvalidOperationException("Download the voice model in Settings > Voice");
+                throw new InvalidOperationException("Download the voice model in Text to Speech");
             if (model != _loaded) // switched (Settings > Voice) or deleted: this sentence reads with the new model, never one mid-way
             {
                 Unload();

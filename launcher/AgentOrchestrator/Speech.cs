@@ -76,7 +76,7 @@ internal static class Speech
             if (_recognizer is null)
             {
                 if (!SpeechModels.Ready)
-                    throw new InvalidOperationException("Download the speech model in Settings > Voice");
+                    throw new InvalidOperationException("Download the speech model in Text to Speech");
                 var config = new OfflineRecognizerConfig();
                 config.ModelConfig.Transducer.Encoder = SpeechModels.ModelFile("encoder.int8.onnx");
                 config.ModelConfig.Transducer.Decoder = SpeechModels.ModelFile("decoder.int8.onnx");

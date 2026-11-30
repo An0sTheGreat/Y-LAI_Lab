@@ -12,7 +12,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private const int WebDictateMax = 10 * 60 * Speech.Rate * 2; // 10 minutes: 19,200,000 bytes
-    private const string WebDictateNotReady = "Download the speech model on the PC (Settings > Voice)";
+    private const string WebDictateNotReady = "Download the speech model on the PC (Text to Speech)";
 
     // The smoke's stand-in for Speech.Recognizer(), so a phrase comes back without the models (null: the real recognizer).
     private Func<float[], string>? _webTranscribe;
@@ -128,7 +128,7 @@ public partial class MainWindow
     // (SpeechText on the PC), then for each sentence's 24 kHz 16-bit WAV (Kokoro, Tts.Synthesize), playing sentence n while it
     // fetches n+1. Voice settings are the PC's own (AppSettings.Tts); Read replies aloud is the phone's own (its localStorage),
     // and downloads and blends stay on the PC.
-    private const string WebSpeakNotReady = "Download the voice model on the PC (Settings > Voice)";
+    private const string WebSpeakNotReady = "Download the voice model on the PC (Text to Speech)";
     internal const int WebSentenceMax = 600;
 
     // The smoke's stand-in for Tts.Synthesize, so audio comes back without the models (null: the real engine).

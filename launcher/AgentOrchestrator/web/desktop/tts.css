@@ -1,0 +1,36 @@
+/* The Text to Speech tab (tts.html). Colours come only from the theme C# pushes (tts.js sets them as these variables):
+   --side --main --field --raised --line --text --muted --accent --accent2 --onaccent. The fonts are the app's own, bundled. */
+@font-face { font-family:Inter; src:url(../assets/fonts/Inter-Regular.ttf); font-weight:400; }
+@font-face { font-family:Inter; src:url(../assets/fonts/Inter-Medium.ttf); font-weight:500; }
+@font-face { font-family:Inter; src:url(../assets/fonts/Inter-SemiBold.ttf); font-weight:600; }
+@font-face { font-family:Newsreader; src:url(../assets/fonts/Newsreader16pt-Regular.ttf); }
+@font-face { font-family:"JetBrains Mono"; src:url(../assets/fonts/JetBrainsMono-Regular.ttf); }
+
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html, body { margin:0; height:100%; }
+body { background:var(--main); color:var(--text); font:14px/1.45 Inter, "Segoe UI", sans-serif; overflow:auto; }
+body:not(.themed) { visibility:hidden; } /* until the first theme arrives */
+button, input, select, textarea { font:inherit; color:inherit; }
+code, pre, kbd { font-family:"JetBrains Mono", Consolas, monospace; }
+
+/* Themed scrollbars */
+* { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+::-webkit-scrollbar { width:10px; height:10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--line); border-radius:10px; border:2px solid transparent; background-clip:padding-box; }
+::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:padding-box; }
+::-webkit-scrollbar-button { display:none; width:0; height:0; }
+
+.pg { padding:28px 32px 20px; }
+.tthead { max-width:1240px; margin:0 auto 18px; }
+h1 { font:500 28px/1.2 Newsreader, Georgia, serif; margin:0 0 4px; }
+.sub { color:var(--muted); margin:0 0 14px; }
+.tag { font:600 11px Inter, sans-serif; letter-spacing:.06em; vertical-align:middle; border:1px solid var(--line); color:var(--muted); border-radius:5px; padding:2px 6px; margin-left:6px; }
+.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+.tabs::-webkit-scrollbar { display:none; }
+.tabs button { border:0; background:transparent; color:var(--muted); padding:8px 12px; cursor:pointer; font-weight:500; border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
+.tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
+.tabs button:hover { color:var(--text); }
+.tpanel { max-width:1240px; margin:0 auto; }
+.coming { color:var(--muted); text-align:center; padding:60px 0; }
