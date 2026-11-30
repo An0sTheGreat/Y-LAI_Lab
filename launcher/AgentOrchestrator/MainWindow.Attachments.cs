@@ -216,9 +216,11 @@ public partial class MainWindow
         if (RefuseWorkflowRoot(folder))
             return;
         var typed = ChatInput.Text;
+        var worker = ChatTarget()?.Role ?? "planner"; // the model the chat was talking to (a Remote API one, say) stays
         if (_chatConv is { Messages.Count: > 0 } chat)
         {
             var id = chat.Id;
+            chat.Worker = worker;
             if (!_store.MakeCode(id, folder))
             {
                 Toast("The chat could not be moved to the folder", "#FF667A");
@@ -231,7 +233,13 @@ public partial class MainWindow
         else
         {
             ClearChatConversation();
-            NewCodeConversation(folder);
+            NewCodeConversation(folder, preset: false); // the "Lead" preset would put back the workers' saved models
+            if (_codeConv is { } fresh)
+            {
+                fresh.Worker = worker;
+                StoreDo(() => _store.Save(fresh));
+                RefreshChatTarget();
+            }
         }
         ShowView();
         ChatInput.Clear();
