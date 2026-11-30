@@ -307,6 +307,7 @@ public partial class MainWindow
     private void RenderBlends(JsonElement b, bool push)
     {
         _blends = b;
+        CbPickers(b); // the Chatterbox view's Kokoro pickers list the same voices
         if (push && TtsInUse(_kSaved))
             return;
         _kSaved.Children.Clear();

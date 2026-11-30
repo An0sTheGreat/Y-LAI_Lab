@@ -115,6 +115,8 @@ public partial class MainWindow
             case "dictation.progress": RenderDictation(data); break;
             case "kokoro.changed" or "kokoro.progress": RenderBuilds(data, push: true); break;
             case "cb.changed" or "cb.progress": RenderCb(data); break;
+            case "cb.level": if (_cRecording) _cLevel.Value = data.GetProperty("level").GetDouble(); break;
+            case "cb.recorded": CbRecorded(data); break;
         }
     }
 
@@ -140,6 +142,8 @@ public partial class MainWindow
     {
         StudioHalt(cancelMaking: false);
         DropChatterboxDrafts();
+        if (_cEditor is not null) // the page is built (the bridge smokes dispose without it)
+            CbReset(); // Record back, the Chatterbox editor closed
     }
 
     // Unused by the WPF page (it keeps no WebView2 to dispose): the unchanged bridge smokes still set it. Task 5 removes it.

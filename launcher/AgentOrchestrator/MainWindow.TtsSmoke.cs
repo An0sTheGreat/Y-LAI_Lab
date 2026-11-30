@@ -1430,7 +1430,7 @@ public partial class MainWindow
             (d is T t ? new[] { t } : Enumerable.Empty<T>()).Concat(LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().SelectMany(All<T>));
         T? Named<T>(string name) where T : FrameworkElement => All<T>(panel).FirstOrDefault(e => AutomationProperties.GetName(e) == name);
         string Listed() => string.Join(";", All<FrameworkElement>(_cList).Where(e => e.Tag is string s && s.StartsWith("TtsCbVoice:")).Select(r => string.Join(" ", All<TextBlock>(r).Select(t => t.Text))));
-        var (test, choiceWas, cbBefore) = (_cbTest, _codeChoice, _settings.ChatterboxVoices.ToList());
+        var (test, choiceWas, cbBefore, mic) = (_cbTest, _codeChoice, _settings.ChatterboxVoices.ToList(), _cbMic);
         var asked = new List<string>();
         string? answer = null;
         _codeChoice = title => { asked.Add(title); return answer; };
@@ -1456,11 +1456,30 @@ public partial class MainWindow
             using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
                 writer.WriteSamples(stereo, 0, stereo.Length);
             _cbPickFile = wav;
-            var clip = await TtsCall("cb.clipFromFile");
-            RenderCbVoices(await TtsCall("cb.save", new { clipId = clip.GetProperty("clipId").GetString(), start = 0, length = 8, name = "Smoke cb page" }), push: false);
+            T In<T>(string name) where T : FrameworkElement => All<T>(_cEditor).First(e => AutomationProperties.GetName(e) == name);
+            bool Drawn() => _cWave.Children.OfType<System.Windows.Shapes.Path>().Any(p => p.Data is System.Windows.Media.StreamGeometry g && !g.IsEmpty());
+            async Task SaveAs(string name)
+            {
+                _cName.Text = name;
+                SmokeClick(In<Button>("Save"));
+                await Until(() => _cEditor.Visibility != Visibility.Visible || _cAddErr.Text != "");
+            }
+            // an 8 s file through From a file…: the editor, its waveform drawn and SetDraft's status
+            SmokeClick(Named<Button>("From a file…")!);
+            const string eight = "8.0 s of audio: choose up to 20 s where only this voice speaks";
+            if (!await Until(() => _cNote.Text == eight) || _cEditor.Visibility != Visibility.Visible || !Drawn() || _cSel.Width <= 0)
+                ok &= Fail($"Chatterbox page: an 8 s file showed \"{_cNote.Text}\", editor {_cEditor.Visibility}, drawn {Drawn()}; expected \"{eight}\" with the editor, a waveform and a selection");
+            // "AF_Heart" (a Kokoro voice's name): NameProblem's text in TtsDanger, nothing saved
+            const string taken = "A voice is already called \"AF_Heart\"";
+            await SaveAs("AF_Heart");
+            if (_cAddErr.Text != taken || _cAddErr.Foreground != TtsRed || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count || _cEditor.Visibility != Visibility.Visible)
+                ok &= Fail($"Chatterbox page: Save as AF_Heart showed \"{_cAddErr.Text}\" (TtsDanger {_cAddErr.Foreground == TtsRed}); expected \"{taken}\" in TtsDanger, nothing saved, the editor open");
+            // a valid name: saved, listed with its detail line, the editor closed
+            await SaveAs("Smoke cb page");
             const string detail = "temperature 0.80 · stand-in ";
-            if (!Listed().Contains("Smoke cb page " + detail) || !Listed().StartsWith("Default built in") || Named<Button>("Delete Default") is not null)
-                ok &= Fail($"Chatterbox page: the list read {Listed()}; expected Default (built in, no Delete) and \"Smoke cb page {detail}…\"");
+            if (!Listed().Contains("Smoke cb page " + detail) || !Listed().StartsWith("Default built in") || Named<Button>("Delete Default") is not null || Named<Button>("Edit Default") is not null
+                    || _cEditor.Visibility == Visibility.Visible || _cNote.Text != "Voice \"Smoke cb page\" saved" || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
+                ok &= Fail($"Chatterbox page: Save as \"Smoke cb page\" listed {Listed()}, note \"{_cNote.Text}\", editor {_cEditor.Visibility}; expected Default (built in, no Edit or Delete), \"Smoke cb page {detail}…\" saved and the editor closed");
 
             // Delete asks first: cancelled, the voice stays; confirmed, it goes from the list and the settings
             if (Named<Button>("Delete Smoke cb page") is { } del)
@@ -1486,6 +1505,68 @@ public partial class MainWindow
                 ok &= Fail($"Chatterbox page: Rename on a deleted voice's stale row showed \"{_cListErr.Text}\"; expected \"No such Chatterbox voice: Smoke cb stale\" and no rename box");
             RenderCbVoices(_cVoices, push: false);
 
+            // Record (the _cbMic stub, 6 s): Stop with the level bar and status; Stop leaves a "My voice" draft
+            _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
+            SmokeClick(Named<Button>("Record from the microphone")!);
+            const string recording = "Recording: speak for 5 to 20 seconds, then Stop";
+            if (!await Until(() => _cRec.Content as string == "Stop" && _cLevel.Value > 0) || AutomationProperties.GetName(_cRec) != "Stop recording" || _cNote.Text != recording || _cLevelBox.Visibility != Visibility.Visible)
+                ok &= Fail($"Chatterbox page: while recording the button read {_cRec.Content}, status \"{_cNote.Text}\", level {_cLevelBox.Visibility} {_cLevel.Value}; expected Stop, \"{recording}\" and the Microphone level bar moving");
+            SmokeClick(Named<Button>("Stop recording")!);
+            const string six = "6.0 s of audio: choose up to 20 s where only this voice speaks";
+            if (!await Until(() => _cNote.Text == six) || _cName.Text != "My voice" || _cRec.Content as string != "Record" || _cLevelBox.Visibility == Visibility.Visible || _cEditor.Visibility != Visibility.Visible)
+                ok &= Fail($"Chatterbox page: Stop showed \"{_cNote.Text}\", name \"{_cName.Text}\", button {_cRec.Content}; expected \"{six}\", \"My voice\", Record and the editor");
+            // Cancel sends cb.discard: a Save with the cancelled draft's clipId is refused
+            async Task<string> SaveStale(string clipId)
+            {
+                await Task.Delay(100);
+                try { await TtsCall("cb.save", new { clipId, start = 0, length = 5, name = "Stale" }); return "saved"; }
+                catch (TtsCommandException x) { return x.Message; }
+            }
+            var mine = _cDraft is { } d ? S(d, "clipId") : "";
+            SmokeClick(In<Button>("Cancel"));
+            if (await SaveStale(mine) is var stale1 && stale1 != "Choose a recording first" || _cEditor.Visibility == Visibility.Visible || _cNote.Text != "")
+                ok &= Fail($"Chatterbox page: Cancel left the editor {_cEditor.Visibility}, and a Save with its clip answered \"{stale1}\"; expected it closed and \"Choose a recording first\"");
+            // the 20 s stop (cb.recorded) while recording opens the editor; one arriving after Cancel is discarded
+            SmokeClick(Named<Button>("Record from the microphone")!);
+            await Until(() => _cRecording);
+            TtsOnEvent("cb.recorded", await TtsCall("cb.recordStop"));
+            if (_cRec.Content as string != "Record" || _cEditor.Visibility != Visibility.Visible || _cNote.Text != six)
+                ok &= Fail($"Chatterbox page: cb.recorded while recording left the button {_cRec.Content}, editor {_cEditor.Visibility}, \"{_cNote.Text}\"; expected Record and the 6 s draft");
+            SmokeClick(In<Button>("Cancel"));
+            var late = await TtsCall("cb.clipFromFile");
+            TtsOnEvent("cb.recorded", late);
+            if (await SaveStale(S(late, "clipId")) is var stale2 && stale2 != "Choose a recording first" || _cEditor.Visibility == Visibility.Visible)
+                ok &= Fail($"Chatterbox page: cb.recorded after Cancel opened the editor {_cEditor.Visibility} and its clip saved \"{stale2}\"; expected it discarded");
+
+            // an edit keeps going when a new source arrives: Edit "Edit me", pick another file, Save -> one voice, the same name, a new clip
+            SmokeClick(Named<Button>("From a file…")!);
+            await Until(() => _cEditor.Visibility == Visibility.Visible);
+            await SaveAs("Edit me");
+            var clipBefore = File.ReadAllBytes(ChatterboxRuntime.ClipPath(_settings.ChatterboxVoices.First(v => v.Name == "Edit me")));
+            SmokeClick(Named<Button>("Edit Edit me")!);
+            await Until(() => _cName.Text == "Edit me" && _cEditor.Visibility == Visibility.Visible);
+            var other = Tone(7, 0.6f, 44100).SelectMany(x => new[] { x, x }).ToArray();
+            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+                writer.WriteSamples(other, 0, other.Length);
+            SmokeClick(Named<Button>("From a file…")!);
+            await Until(() => _cNote.Text.StartsWith("7.0 s of audio"));
+            var keptName = _cName.Text;
+            await SaveAs(keptName);
+            var edited = AppSettings.Load().ChatterboxVoices.Where(v => v.Name is "Edit me" or "My voice" or "smoke-cb-page").ToList();
+            var newClip = edited.Count == 1 ? ChatterboxRuntime.ClipPath(edited[0]) : "";
+            var clipAfter = File.Exists(newClip) ? File.ReadAllBytes(newClip) : [];
+            if (keptName != "Edit me" || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count + 1 || edited.Count != 1 || clipAfter.Length == 0 || clipAfter.AsSpan().SequenceEqual(clipBefore) || _cEditor.Visibility == Visibility.Visible)
+                ok &= Fail($"Chatterbox page: a new file during an edit kept the name \"{keptName}\", {AppSettings.Load().ChatterboxVoices.Count - cbBefore.Count} voices added, clip changed {!clipAfter.AsSpan().SequenceEqual(clipBefore)}, error \"{_cAddErr.Text}\"; expected \"Edit me\", one voice and a new clip");
+
+            // the tab closing mid-recording: Record back, the editor closed
+            SmokeClick(Named<Button>("From a file…")!);
+            await Until(() => _cEditor.Visibility == Visibility.Visible);
+            SmokeClick(Named<Button>("Record from the microphone")!);
+            await Until(() => _cRecording);
+            DisposeTts();
+            if (_cRecording || _cRec.Content as string != "Record" || _cLevelBox.Visibility == Visibility.Visible || _cEditor.Visibility == Visibility.Visible || _cDraft is not null)
+                ok &= Fail($"Chatterbox page: closing the tab mid-recording left the button {_cRec.Content}, editor {_cEditor.Visibility}; expected Record and the editor closed");
+
             // Uninstall on an installed state (pushed): asks "Remove Chatterbox" (removeText); cancelled nothing runs, Remove runs it
             var ran = false;
             _cbUninstall = () => ran = true;
@@ -1510,8 +1591,9 @@ public partial class MainWindow
         }
         finally
         {
-            (_cbTest, _cbPickFile, _cbUninstall, _codeChoice) = (test, null, null, choiceWas);
+            (_cbTest, _cbPickFile, _cbUninstall, _codeChoice, _cbMic) = (test, null, null, choiceWas, mic);
             DropChatterboxDrafts();
+            CbReset();
             foreach (var v in _settings.ChatterboxVoices.Except(cbBefore).ToList())
                 DeleteChatterboxVoiceNow(v.Name);
             File.Delete(wav);
@@ -1519,169 +1601,4 @@ public partial class MainWindow
         }
         return ok;
     }
-
-#if TTS_WEB_PAGE_SMOKES // Task 3b: the editor and recording half of the old web Chatterbox page smoke, still to rewrite on the WPF Voices
-    // The Voices panel's Chatterbox view on the real page, with the _cb* stubs: the not-installed status and hint, then with _cbTest
-    // (shown as if installed) an 8 s file through the page opens the editor (its waveform drawn, SetDraft's status), "AF_Heart" is
-    // refused in --danger, a valid name saves into the list, Delete confirms in the page first, Record turns into Stop and leaves a
-    // draft, and Uninstall (on a pushed installed state) confirms with removeText.
-    private async Task<bool> TtsChatterboxWebSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
-    {
-        var ok = true;
-        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
-        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
-        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
-        static float[] Tone(double seconds, float amp, int rate) => Enumerable.Range(0, (int)(seconds * rate)).Select(i => amp * MathF.Sin(i * 0.07f)).ToArray();
-        var (synth, kokoro, mic, output, test) = (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest);
-        var cbBefore = _settings.ChatterboxVoices.ToList();
-        var wav = Path.Combine(AppSettings.DataRoot, "smoke-cb-page.wav");
-        // an element's text, whether it is shown (no hidden ancestor) and whether its colour is --danger
-        const string probe = "(id => { const e = document.getElementById(id), p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const d = getComputedStyle(p).color; p.remove(); return e ? { text: e.textContent, shown: !e.closest('[hidden]'), danger: getComputedStyle(e).color === d } : null; })";
-        const string row = "(n => [...document.querySelectorAll('#cList .row2')].find(r => r.dataset.name === n))";
-        const string ink = "(() => { const c = document.getElementById('cWave'); if (!c || !c.width) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()";
-        try
-        {
-            await Js("location.hash = 'voices'");
-            await Js("document.querySelector('#vView [data-v=chatterbox]').click()");
-            var notInstalled = $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
-            const string hint = "Install Chatterbox above to make lively voices from a short recording. Until then a Chatterbox voice reads with its Kokoro stand-in.";
-            var status = Obj(await Until(probe + "('cStatus')", r => Str(Obj(r), "text") == notInstalled));
-            var hinted = Obj(await Js(probe + "('cHint')"));
-            var section = Obj(await Js(probe + "('cSection')"));
-            if (Str(status, "text") != notInstalled || !Flag(status, "shown") || Str(hinted, "text") != hint || !Flag(hinted, "shown") || Flag(section, "shown"))
-                return Fail($"Chatterbox page: not installed showed status {status}, hint {hinted}, section {section}; expected \"{notInstalled}\", the install hint and no Add a voice");
-
-            _cbSynth = (text, voice, ct) => new float[Chatterbox.Rate / 2];
-            _cbKokoro = (text, voice, speed, ct) => Tone(text.Length * 0.07, 0.3f, Tts.Rate);
-            _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
-            _cbOutput = () => new Tts.FakeOutput();
-            _cbTest = true; // shown as if installed, as the old section
-            PushChatterbox("cb.changed");
-            if (!Flag(Obj(await Until(probe + "('cSection')", r => Flag(Obj(r), "shown"))), "shown"))
-                return Fail("Chatterbox page: with _cbTest the Add a voice section was not shown");
-
-            // an 8 s file picked through the page: the editor, its waveform drawn and SetDraft's status
-            var stereo = Tone(8, 0.3f, 44100).SelectMany(x => new[] { x, x }).ToArray();
-            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
-                writer.WriteSamples(stereo, 0, stereo.Length);
-            _cbPickFile = wav;
-            await Js("document.getElementById('cFile').click()");
-            const string eight = "8.0 s of audio: choose up to 20 s where only this voice speaks";
-            var note = Obj(await Until(probe + "('cNote')", r => Str(Obj(r), "text") == eight));
-            var editor = Obj(await Js(probe + "('cEditor')"));
-            var drawn = await Until(ink, r => r == "true");
-            if (Str(note, "text") != eight || !Flag(editor, "shown") || drawn != "true")
-                ok &= Fail($"Chatterbox page: an 8 s file showed status {note}, editor {editor}, waveform drawn {drawn}; expected \"{eight}\" with the editor and a drawing");
-
-            // "AF_Heart" (a Kokoro voice's name): NameProblem's text in --danger, nothing saved
-            const string taken = "A voice is already called \"AF_Heart\"";
-            await Js("{ const n = document.getElementById('cName'); n.value = 'AF_Heart'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('cSave').click(); }");
-            var refused = Obj(await Until(probe + "('cAddErr')", r => Str(Obj(r), "text") == taken));
-            if (Str(refused, "text") != taken || !Flag(refused, "danger") || !Flag(refused, "shown") || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count)
-                ok &= Fail($"Chatterbox page: Save as AF_Heart showed {refused}, expected \"{taken}\" in --danger and nothing saved");
-
-            // a valid name: saved, listed with its detail line, the editor closed
-            await Js("{ const n = document.getElementById('cName'); n.value = 'Smoke cb page'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('cSave').click(); }");
-            const string detail = "temperature 0.80 · stand-in ";
-            var listed = await Until($"{row}('Smoke cb page')?.querySelector('.d')?.textContent ?? null", r => r?.Contains(detail) == true);
-            if (listed?.Contains(detail) != true || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page") || Flag(Obj(await Js(probe + "('cEditor')")), "shown"))
-                ok &= Fail($"Chatterbox page: Save as \"Smoke cb page\" listed {listed}, expected its row (\"{detail}…\"), the voice saved and the editor closed");
-
-            // Delete: the first click only asks, the second deletes it from the list and the settings
-            await Js($"{row}('Smoke cb page').querySelector('[data-a=delete]').click()");
-            var asked = await Js($"{row}('Smoke cb page')?.querySelector('.ask')?.textContent ?? null");
-            if (asked?.Contains("Delete \\\"Smoke cb page\\\" and its clip?") != true || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
-                ok &= Fail($"Chatterbox page: the first Delete click showed {asked}, expected the confirm and the voice kept");
-            await Js($"{row}('Smoke cb page').querySelector('[data-a=confirm]').click()");
-            var gone = await Until($"!{row}('Smoke cb page')", r => r == "true");
-            if (gone != "true" || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
-                ok &= Fail($"Chatterbox page: after the confirm the row is gone {gone}, voice saved {AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page")}; expected both gone");
-
-            // Record (the _cbMic stub, 6 s): the button reads Stop with the level bar and status; Stop leaves a draft
-            await Js("document.getElementById('cRec').click()");
-            const string recording = "Recording: speak for 5 to 20 seconds, then Stop";
-            var stop = await Until("document.getElementById('cRec').textContent", r => r == "\"Stop\"");
-            var recNote = Obj(await Until(probe + "('cNote')", r => Str(Obj(r), "text") == recording));
-            var level = Obj(await Js(probe + "('cLevelBox')"));
-            if (stop != "\"Stop\"" || Str(recNote, "text") != recording || !Flag(level, "shown"))
-                ok &= Fail($"Chatterbox page: while recording the button read {stop}, status {recNote}, level {level}; expected Stop, \"{recording}\" and the Microphone level bar");
-            await Js("document.getElementById('cRec').click()");
-            const string six = "6.0 s of audio: choose up to 20 s where only this voice speaks";
-            var draft = Obj(await Until(probe + "('cNote')", r => Str(Obj(r), "text") == six));
-            var named = await Js("document.getElementById('cName').value");
-            var back = await Js("document.getElementById('cRec').textContent");
-            if (Str(draft, "text") != six || named != "\"My voice\"" || back != "\"Record\"" || !Flag(Obj(await Js(probe + "('cEditor')")), "shown"))
-                ok &= Fail($"Chatterbox page: Stop showed {draft}, name {named}, button {back}; expected \"{six}\", \"My voice\", Record and the editor");
-            await Js("document.getElementById('cCancel').click()");
-
-            // Cancel sends cb.discard: a Save with the cancelled draft's clipId is refused
-            await Js("document.getElementById('cFile').click()");
-            await Until(probe + "('cEditor')", r => Flag(Obj(r), "shown"));
-            var staleId = JsonDocument.Parse(await Js("cDraft.clipId") ?? "\"\"").RootElement.GetString();
-            await Js("document.getElementById('cCancel').click()");
-            await Js($"call('cb.save', {{ clipId: '{staleId}', start: 0, length: 5, temp: 0.8, ex: 0.5, cfg: 0.5, fallback: 'af_heart', name: 'Stale' }}).then(() => {{ window._stale = 'saved'; }}, e => {{ window._stale = String(e.message ?? e); }})");
-            var stale = await Until("window._stale ?? null", r => r is not null && r != "null");
-            if (stale?.Contains("Choose a recording first") != true || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Stale"))
-                ok &= Fail($"Chatterbox page: a Save with a cancelled draft's clip answered {stale}; expected \"Choose a recording first\" (Cancel sends cb.discard)");
-
-            // an edit keeps going when a new source arrives: Edit "Edit me", pick another file, Save -> one voice, the same name, a new clip
-            await Js("document.getElementById('cFile').click()");
-            await Until(probe + "('cEditor')", r => Flag(Obj(r), "shown"));
-            await Js("{ const n = document.getElementById('cName'); n.value = 'Edit me'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('cSave').click(); }");
-            await Until($"!!{row}('Edit me')", r => r == "true");
-            var clipPath = ChatterboxRuntime.ClipPath(_settings.ChatterboxVoices.First(v => v.Name == "Edit me"));
-            var clipBefore = File.ReadAllBytes(clipPath);
-            await Js($"{row}('Edit me').querySelector('[data-a=edit]').click()");
-            await Until("document.getElementById('cName').value", r => r == "\"Edit me\"");
-            var other = Tone(7, 0.6f, 44100).SelectMany(x => new[] { x, x }).ToArray();
-            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
-                writer.WriteSamples(other, 0, other.Length);
-            await Js("document.getElementById('cFile').click()");
-            await Until(probe + "('cNote')", r => Str(Obj(r), "text").StartsWith("7.0 s of audio"));
-            var keptName = await Js("document.getElementById('cName').value");
-            await Js("document.getElementById('cSave').click()");
-            await Until("document.getElementById('cEditor').hidden", r => r == "true");
-            var edited = AppSettings.Load().ChatterboxVoices.Where(v => v.Name is "Edit me" or "My voice" or "other").ToList();
-            var newClip = edited.Count == 1 ? ChatterboxRuntime.ClipPath(edited[0]) : ""; // the reloaded voice's clip (an edit may write a new file)
-            var clipAfter = File.Exists(newClip) ? File.ReadAllBytes(newClip) : [];
-            if (keptName != "\"Edit me\"" || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count + 1 || edited.Count != 1 || edited[0].Name != "Edit me" || clipAfter.Length == 0 || clipAfter.AsSpan().SequenceEqual(clipBefore))
-                ok &= Fail($"Chatterbox page: a new file during an edit kept the name {keptName}, {AppSettings.Load().ChatterboxVoices.Count - cbBefore.Count} voices added, clip changed {!clipAfter.AsSpan().SequenceEqual(clipBefore)}; expected \"Edit me\", one voice and a new clip");
-
-            // Uninstall on an installed state (pushed), the stub standing in for ChatterboxRuntime.Uninstall: the confirm's title and text,
-            // Remove runs it and the page shows the not-installed state
-            var ran = false;
-            _cbUninstall = () => ran = true;
-            var installed = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(CbState()))!;
-            installed["installed"] = true;
-            installed["status"] = "Installed · loads when a voice reads";
-            _readingBridge?.Push("cb.changed", installed);
-            var removeText = $"Remove Chatterbox ({ChatterboxRuntime.InstallBytes / (double)(1L << 30):0.0} GB)?";
-            var offered = await Until("!!document.querySelector('#cActs [data-a=uninstall]')", r => r == "true");
-            await Js("document.querySelector('#cActs [data-a=uninstall]')?.click()");
-            var confirm = await Js("document.querySelector('#cRow .ask span')?.textContent ?? null");
-            var title = await Js("document.querySelector('#cRow .ask b')?.textContent ?? null");
-            var remove = await Js("document.querySelector('#cRow .ask [data-a=confirm]')?.textContent ?? null");
-            if (offered != "true" || title != "\"Remove Chatterbox\"" || confirm?.Contains(removeText) != true || remove != "\"Remove\"")
-                ok &= Fail($"Chatterbox page: Uninstall offered {offered}, its confirm read {title} / {confirm} / {remove}; expected \"Remove Chatterbox\", \"{removeText}\" and Remove");
-            await Js("document.querySelector('#cRow .ask [data-a=keep]')?.click()");
-            await Js("document.querySelector('#cActs [data-a=uninstall]')?.click()");
-            await Js("document.querySelector('#cRow .ask [data-a=confirm]')?.click()");
-            for (var i = 0; i < 50 && !ran; i++) // the stub runs off the UI thread: wait for it, as a cb.state refresh would show the status anyway
-                await Task.Delay(40);
-            var gone2 = await Until(probe + "('cStatus')", r => Str(Obj(r), "text") == notInstalled);
-            if (!ran || Str(Obj(gone2), "text") != notInstalled)
-                ok &= Fail($"Chatterbox page: Remove ran the uninstall {ran} and the page showed {gone2}; expected it to run and \"{notInstalled}\"");
-        }
-        finally
-        {
-            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile, _cbUninstall) = (synth, kokoro, mic, output, test, null, null);
-            DropChatterboxDrafts();
-            foreach (var v in _settings.ChatterboxVoices.Except(cbBefore).ToList())
-                DeleteChatterboxVoiceNow(v.Name);
-            File.Delete(wav);
-            PushChatterbox("cb.changed");
-        }
-        return ok;
-    }
-#endif
 }
