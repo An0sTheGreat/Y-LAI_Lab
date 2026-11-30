@@ -1149,6 +1149,7 @@ public partial class MainWindow
             var box = Named<TextBox>("Ask before reading more than");
             async Task TypeMax(string v)
             {
+                box.Focus(); // a refused or clamped value is put right while the box has focus
                 box.Text = v;
                 box.RaiseEvent(new RoutedEventArgs(LostFocusEvent));
                 await Task.Delay(200);
@@ -1209,7 +1210,8 @@ public partial class MainWindow
 
             // Delete during a call (the page drawn as if the model were there): confirmed, refused, and the refusal shown
             _callNow = CallState.Listening;
-            _ttsConfirm = () => true;
+            var (choiceWas, asked) = (_codeChoice, new List<string>());
+            _codeChoice = title => { asked.Add(title); return "delete"; }; // answers the real Choose
             try
             {
                 var state = JsonNode.Parse(_dictState.GetRawText())!;
@@ -1218,8 +1220,20 @@ public partial class MainWindow
                 SmokeClick(_dictActs.Children.OfType<Button>().Single(b => b.Content as string == "Delete"));
                 if (!await Until(() => _dictErr.Text == "Stop the call or dictation first"))
                     ok &= Fail($"Dictation page: Delete during a call showed \"{_dictErr.Text}\", expected \"Stop the call or dictation first\"");
+                if (asked.Count != 1 || asked[0] != "Delete speech model")
+                    ok &= Fail($"Dictation page: Delete asked [{string.Join(", ", asked)}], expected one \"Delete speech model\" confirm");
             }
-            finally { _callNow = CallState.Idle; _ttsConfirm = null; }
+            finally { _callNow = CallState.Idle; _codeChoice = choiceWas; }
+            try
+            {
+                await TtsCall("no.such");
+                ok &= Fail("TtsCall of an unknown command did not throw");
+            }
+            catch (TtsCommandException e) when (e.Message != "unknown command no.such")
+            {
+                ok &= Fail($"TtsCall of an unknown command threw \"{e.Message}\", expected \"unknown command no.such\"");
+            }
+            catch (TtsCommandException) { }
         }
         finally
         {

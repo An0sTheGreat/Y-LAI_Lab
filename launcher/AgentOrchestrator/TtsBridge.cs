@@ -2,10 +2,10 @@ using System.Text.Json;
 
 namespace AgentOrchestrator;
 
-// The Text to Speech page's message bridge (MainWindow.TtsPage.cs carries it over CoreWebView2.PostWebMessageAsJson and
-// WebMessageReceived; it holds no UI). page → C#: { id, cmd, args }; the reply: { id, ok: true, result } or { id, ok: false,
-// error } (a handler's exception gives its message; an unregistered cmd gives "unknown command <cmd>"); C# → page events:
-// { event, data }.
+// The Text to Speech page's in-process command table (MainWindow.TtsPage.cs calls it through Call; it holds no UI): a handler's
+// exception or an unregistered cmd ("unknown command <cmd>") throws TtsCommandException; C# → page events go through Push as
+// { event, data }. Receive is the old WebView message transport ({ id, cmd, args } → { id, ok, result | error }), still used by
+// the unchanged bridge smokes and gone with the web page.
 internal sealed class TtsBridge(Action<string> post)
 {
     private readonly Dictionary<string, Func<JsonElement, Task<object?>>> _handlers = new();
