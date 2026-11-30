@@ -80,14 +80,17 @@ public partial class MainWindow
         {
             SidebarList.Children.Add(SidebarAction("", "New", NewSidebarChat)); // a chat; the CODE section's + starts a Code one
             SidebarList.Children.Add(SidebarAction("", "Search", OpenSearch));
+            SidebarList.Children.Add(SidebarGroup("MODEL CONTROL"));
+            SidebarList.Children.Add(SidebarAction("", "Model Hub", OpenModelHub));
             SidebarList.Children.Add(SidebarAction("\uE9E9", "Model Settings", () => OpenWorkerTab(_shownWorker ?? FirstVisibleWorker())));
             SidebarList.Children.Add(SidebarAction("", "Remote API", () => OpenRemoteApi()));
-            SidebarList.Children.Add(SidebarAction("", "Models Hub", OpenModelHub));
-            SidebarList.Children.Add(SidebarAction("", "Skills", OpenSkills));
-            SidebarList.Children.Add(SidebarAction("", "Memory", OpenMemory));
-            SidebarList.Children.Add(SidebarAction("", "Knowledge", OpenKnowledge));
-            SidebarList.Children.Add(SidebarAction("\uE7BE", "Learning", OpenLearningPage));
+            SidebarList.Children.Add(SidebarGroup("CREATOR SUITE"));
             SidebarList.Children.Add(SidebarAction("", "Images", OpenImages));
+            SidebarList.Children.Add(SidebarAction("\uE767", "Text to Speech", () => OpenTts("studio")));
+            SidebarList.Children.Add(SidebarGroup("INTELLIGENCE LAB"));
+            SidebarList.Children.Add(SidebarAction("", "Skills", OpenSkills));
+            SidebarList.Children.Add(SidebarAction("\uE7BE", "Learning", OpenLearningPage));
+            SidebarList.Children.Add(SidebarAction("", "Memory & Knowledge", OpenMemoryKnowledge));
             AddSidebarSection(view, chat: true, "CHAT");
             AddSidebarSection(view, chat: false, "CODE");
         }
@@ -194,6 +197,15 @@ public partial class MainWindow
 
     // ---- rows
 
+    private void OpenMemoryKnowledge() => OpenLearning("mk");
+
+    // A non-clickable group title over the sidebar's rows.
+    private FrameworkElement SidebarGroup(string title)
+    {
+        var label = new TextBlock { Text = title, Tag = "GROUP:" + title, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 12, 0, 2) };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        return label;
+    }
     private Button SidebarAction(string glyph, string label, Action click)
     {
         var icon = new TextBlock { Text = glyph, FontSize = 12, Width = 22, HorizontalAlignment = HorizontalAlignment.Left };

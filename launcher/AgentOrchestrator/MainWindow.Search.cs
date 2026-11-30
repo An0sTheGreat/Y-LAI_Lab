@@ -340,10 +340,10 @@ public partial class MainWindow
             var at = tags.IndexOf("+Search");
             if (at < 1 || tags[at - 1] != "+New" || tags.IndexOf("+Remote API") < at)
                 return Fail("the Search row is not below New: " + string.Join(",", tags));
-            // Model Settings sits between Search and Remote API; it opens the page with the worker tabs and the model selector
+            // Model Settings sits between Model Hub and Remote API, under Search; it opens the page with the worker tabs and the model selector
             // in place of the conversation, and the view (as New and every conversation open it) leaves it.
-            if (at + 2 >= tags.Count || tags[at + 1] != "+Model Settings" || tags[at + 2] != "+Remote API")
-                return Fail("the sidebar order is not Search, Model Settings, Remote API: " + string.Join(",", tags));
+            if (at + 3 >= tags.Count || tags[at + 1] != "+Model Hub" || tags[at + 2] != "+Model Settings" || tags[at + 3] != "+Remote API")
+                return Fail("the sidebar order is not Search, Model Hub, Model Settings, Remote API: " + string.Join(",", tags));
             var wasChat = NavChat.IsChecked == true;
             SelectWorker(CardFor("planner"));
             SmokeClick(SidebarList.Children.OfType<Button>().First(b => b.Tag as string == "+Model Settings"));

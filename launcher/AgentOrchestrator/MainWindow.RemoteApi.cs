@@ -45,6 +45,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseTts();
         _settings.RemoteFavorites = RemoteFavoritesKnown(_settings.RemoteFavorites); // saved with the next star
         var red =new SolidColorBrush(Color.FromRgb(0xFF, 0x66, 0x7A));
         var amber = new SolidColorBrush(Color.FromRgb(0xD9, 0x9A, 0x2B));
@@ -1055,7 +1056,7 @@ public partial class MainWindow
 
     // A model maker's badge: its logo (RemoteVendorIcon) on a neutral tile from the theme, a "-color" logo in its own colours,
     // any other in the theme's text colour; a maker with no logo gets its initials on its colour (RemoteVendorBadge).
-    // icon: a logo to use instead of the id's (the Models Hub's, from the model's brand).
+    // icon: a logo to use instead of the id's (the Model Hub's, from the model's brand).
     private static Border RemoteBadge(string modelId, string? icon = null)
     {
         icon ??= RemoteVendorIcon(modelId);

@@ -87,13 +87,6 @@ public partial class MainWindow
             }
             SavePicture(Picture(visual, this, at96: true), Path.Combine(folder, name + ".png"));
         }
-        // A Memory or Knowledge page: drawn once its engine script has answered (tag: its ScrollViewer's).
-        async Task LearningDrawn(string tag)
-        {
-            for (var i = 0; i < 150 && !LearningView.Children.OfType<ScrollViewer>().Any(v => v.Tag as string == tag); i++)
-                await Task.Delay(100);
-            await Settle();
-        }
         // The browser's page is a WebView2 window, which a WPF picture leaves blank: its own capture is drawn over that spot.
         async Task SnapBrowser(string name)
         {
@@ -177,6 +170,7 @@ public partial class MainWindow
         await Settle();
         Snap("images");
         CloseImages();
+        CloseTts();
         // Model Hub on the canned /api/models replies, the first model's detail open.
         HubHttpHandlerFactory = () => new HubFakeHandler();
         (_hubHttp, HubVramGiBOverride, HubRamGiBOverride) = (null, 16, 64);
@@ -192,12 +186,14 @@ public partial class MainWindow
         await Settle();
         Snap("model-hub");
         CloseModelHub();
-        // Memory and Knowledge on the seeded learning folder (<data>\learning), read by memory.py and knowledge.py.
-        OpenMemory();
-        await LearningDrawn("MemoryPage");
+        // Memory & Knowledge on the seeded learning folder (<data>\learning), read by memory.py and knowledge.py: Memory on top, then scrolled to Knowledge.
+        OpenMemoryKnowledge();
+        for (var i = 0; i < 150 && !MemoryKnowledgeDrawn; i++)
+            await Task.Delay(100);
+        await Settle();
         Snap("memory");
-        OpenKnowledge();
-        await LearningDrawn("KnowledgePage");
+        _knowledgePart!.BringIntoView();
+        await Settle();
         Snap("knowledge");
         CloseLearning();
         OpenSkills();

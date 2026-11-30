@@ -239,7 +239,7 @@ if (typeof document !== 'undefined') {
     const slider = h('input', { class: 'slider', type: 'range', min: 0.5, max: 2, step: 0.05, value: speed, 'aria-label': 'Speed',
       oninput: e => { pill.textContent = (+e.target.value).toFixed(2) + '×'; }, onchange: e => write({ speed: +e.target.value }) });
     body().replaceChildren(
-      !voice.ready && h('p', { class: 'hintline' }, 'Download the voice model on the PC (Settings > Voice) to hear replies.'),
+      !voice.ready && h('p', { class: 'hintline' }, 'Download the voice model on the PC (Text to Speech) to hear replies.'),
       h('p', { class: 'secthead' }, 'Voice'),
       h('div', { class: 'rowline fields' }, select, preview),
       h('div', { class: 'rowline' }, h('div', {}, h('b', {}, 'Speed')), pill), slider,

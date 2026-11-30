@@ -7,7 +7,7 @@ Everything changed in this session, in order, written so a fresh chat can contin
 - Python tests: `python -m unittest test_orchestrator` → **58 tests, OK** at end of session. `python -m py_compile orchestrator.py` clean.
 - Launcher (now buildable here — .NET 8 SDK 8.0.427 was installed via winget; `dotnet` is at `C:\Program Files\dotnet`, prepend to PATH if a shell doesn't see it):
   - Build: `dotnet build .\launcher\AgentOrchestrator\AgentOrchestrator.csproj -c Release -r win-x64 --self-contained true --no-restore`
-  - Self-test: run `bin\Release\net8.0-windows\win-x64\Agent Orchestrator.exe --self-test` (exit 0 = pass; must run from inside the workflow tree).
+  - Self-test: run `bin\Release\net8.0-windows10.0.17763.0\win-x64\Agent Orchestrator.exe --self-test` (exit 0 = pass; must run from inside the workflow tree).
   - UI smoke: same exe with `--ui-smoke` (exit 0 = pass; failures print `ui-smoke: check failed at MainWindow.xaml.cs:<line>` to stderr). Set `AGENT_ORCHESTRATOR_SNAPSHOTS=<folder>` to save PNGs of each UI state (idle, running, compact, collapsed, themes).
   - Publish: `dotnet publish .\launcher\AgentOrchestrator\AgentOrchestrator.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\dist` — **close the app first** (it can't overwrite a running exe).
 - `dist\Agent Orchestrator.exe` was republished at the end of the session with everything below; self-test and ui-smoke pass on the published exe.

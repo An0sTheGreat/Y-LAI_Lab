@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <!-- for NotifyIcon only (desktop notifications, MainWindow.Notify.cs); its namespaces stay out of the global usings -->
     <UseWindowsForms>true</UseWindowsForms>
@@ -37,7 +37,7 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2849.39" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
     <!-- the phone app address as a QR code (PngByteQRCode: no System.Drawing) -->
     <PackageReference Include="QRCoder" Version="1.6.0" />
     <!-- the editor panel's text surface (MainWindow.Editor.cs), MIT -->

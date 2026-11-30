@@ -209,6 +209,7 @@ public partial class MainWindow
             card.GroupOpacity = core ? 1 : 0.82;
             firstHelper &= core;
         }
+        PushReading(); // the web tab's worker rows follow the shown cards
     }
 
     // Chat's own agents and presets; the test build has one set for every conversation (Code's)

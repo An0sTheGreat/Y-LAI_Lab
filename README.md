@@ -71,7 +71,7 @@ Work one step at a time, tell me what you are doing, and ask me before anything 
 | **Chat** | Talk to your local models in a clean, Claude-like window. |
 | **Code and Start project** | Point it at a folder and have a team of small models build a whole project, one reviewed step at a time. |
 | **Workers** | Pick a model for each role (Lead, Implementer, Reviewer and your own), local or online. |
-| **Models Hub** | Find and download models that fit your graphics card, inside the app. |
+| **Model Hub** | Find and download models that fit your graphics card, inside the app. |
 | **Images** | Make pictures with local image models or online ones, on their own page or right in a chat. |
 | **Voice** | Speak your messages, hear replies read aloud, or hold a spoken conversation. |
 | **Memory** | The app remembers what you tell it, and you can see, edit or delete every item. |
@@ -111,9 +111,9 @@ Each worker (Lead, Implementer, Reviewer, and any you add) gets its own model, w
 
 ![Model Settings: each worker with its own model](docs/images/workers.png)
 
-**Models Hub.** Browse models from Hugging Face, see at a glance which ones fit your graphics card and memory, and download them without leaving the app.
+**Model Hub.** Browse models from Hugging Face, see at a glance which ones fit your graphics card and memory, and download them without leaving the app.
 
-![The Models Hub](docs/images/model-hub.png)
+![The Model Hub](docs/images/model-hub.png)
 
 **Online models when you want them.** Any worker can use an online model through OpenRouter instead. Sort by price, pick which providers may serve it, and set a price limit. Local and online workers can be mixed.
 
@@ -132,13 +132,20 @@ Make pictures with local image models (Qwen-Image, FLUX, Z-Image and others) or 
 - **Read aloud:** have any reply spoken, or every reply.
 - **Voice calls:** a spoken back-and-forth with your models. Talk over a reply at any time to interrupt it.
 
+Everything about speech lives on the **Text to Speech** page in the sidebar, in four sub-tabs:
+
+- **Studio:** type or paste text, pick a voice and press Speak. Export it as an MP3 into `%APPDATA%\Agent Orchestrator\TTS_Output`, named `YYYY-MM-DD_HH-MM_<first words>` by default.
+- **Voices:** the Kokoro voice builds, your custom voices and the voice library, plus the optional Chatterbox install and voice maker.
+- **Reading & playback:** the voice, speed, volume and rules for how replies and calls are read aloud.
+- **Dictation:** the speech model and the microphone.
+
 All speech is handled on your PC. No voice or text goes to an online speech service.
 
 ![A voice call in progress](docs/images/voice.png)
 
 ## Memory and Knowledge
 
-**Memory.** Tell the app something once ("I prefer Python for scripts") and it remembers in later chats. The Memory page lists every item, and you can add, edit or delete any of them. A deleted item is gone from the next chat. Memory is used only with models running on your PC and is never sent to an online model.
+**Memory.** Tell the app something once ("I prefer Python for scripts") and it remembers in later chats. The Memory & Knowledge page lists every item, and you can add, edit or delete any of them. A deleted item is gone from the next chat. Memory is used only with models running on your PC and is never sent to an online model.
 
 ![The Memory page](docs/images/memory.png)
 
@@ -218,7 +225,7 @@ Only your own Tailscale account can open it, and it is never exposed to the publ
 
 2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. There's no installer and nothing else to set up.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. This is the engine that runs the models, and the app picks the right version for your hardware.
-4. Get a model from the **Models Hub**, or use one you already have. Models in your Hugging Face cache, or in a models folder you choose, are found automatically.
+4. Get a model from the **Model Hub**, or use one you already have. Models in your Hugging Face cache, or in a models folder you choose, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
 ## Updating

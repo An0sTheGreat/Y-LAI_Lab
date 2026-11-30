@@ -13,7 +13,7 @@ using NAudio.Wave;
 namespace AgentOrchestrator;
 
 // Dictation in the Chat and Code boxes: the mic (or Ctrl+Space held in the box) captures the microphone (NAudio, the one picked in
-// Settings > Voice) into a DictationSession; while listening the box's text is hidden under a level meter drawn in its place, and
+// the Text to Speech tab, Dictation) into a DictationSession; while listening the box's text is hidden under a level meter drawn in its place, and
 // each spoken phrase goes in at the caret (Speech.Insert). Dictation never sends: Enter or Send while listening only stops it and
 // shows the text; the next press sends. It stops on the mic, Esc in the box, Enter or Send, switching view or conversation
 // (ShowView), the window hiding to the tray or closing, focus leaving the box during hold-to-talk, or the session's own
@@ -91,8 +91,8 @@ public partial class MainWindow
         StopDictation(); // the other box's
         if (_dictationTranscribe is null && !SpeechModels.Ready)
         {
-            Toast("Download the speech model in Settings > Voice");
-            OpenSettings(VoiceDownloadButton);
+            Toast("Download the speech model in Text to Speech");
+            OpenTts("dictation");
             return;
         }
         var (mic, meter) = DictationOf(box);
@@ -145,7 +145,7 @@ public partial class MainWindow
         session.Ended += reason => Dispatcher.BeginInvoke(() =>
         {
             if (reason == "nothing heard")
-                Toast("Nothing heard — check the microphone in Settings > Voice", "#F7C873");
+                Toast("Nothing heard — check the microphone in Text to Speech", "#F7C873");
             if (_dictation == session)
                 StopDictation();
         });
@@ -280,10 +280,8 @@ public partial class MainWindow
             if (!SpeechModels.Ready) // the smoke's own data folder: nothing downloaded
             {
                 Mic_Click(ChatMic, new RoutedEventArgs());
-                var voiceShown = SettingsPages.Children.OfType<FrameworkElement>().Any(p => (string)p.Tag == "Voice" && p.Visibility == Visibility.Visible);
-                _settingsWindow?.Close();
-                if (Dictating || ToastsOf("Download the speech model in Settings > Voice").Count == 0 || !voiceShown)
-                    return Fail("without the model: no toast, or Settings > Voice not shown");
+                if (Dictating || ToastsOf("Download the speech model in Text to Speech").Count == 0 || TtsView.Visibility != Visibility.Visible || _ttsTab != "dictation")
+                    return Fail("without the model: no toast, or Text to Speech not shown at Dictation");
             }
             Action<float[]>? feed = null;
             _dictationFeed = f => feed = f;

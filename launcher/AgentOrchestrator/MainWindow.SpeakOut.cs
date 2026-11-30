@@ -9,8 +9,7 @@ namespace AgentOrchestrator;
 
 // Speech out on the desktop: the speak button on each Chat/Code reply (it turns into Stop while that reply reads; one player, so a
 // second reply's speak ends the first), Read replies aloud (a finished reply in the conversation shown, with its worker's voice),
-// and Settings > Voice > Speech output (AppSettings.Tts and CustomVoices): the voice, speed/volume/pause, a test box, the speaker,
-// the reading rules, a voice per worker, the voice library with previews, and custom blends. Speech stops on Stop, a new reply,
+// and the engine, voices and custom blends behind the web tab (AppSettings.Tts and CustomVoices). Speech stops on Stop, a new reply,
 // switching view or conversation (ShowView), the window hiding to the tray or closing; the player releases the device then.
 public partial class MainWindow
 {
@@ -18,11 +17,7 @@ public partial class MainWindow
     private bool _speechTest;            // --ui-smoke: the stub needs no downloaded model
     private Button? _speakingButton;     // the reply reading now (its button shows Stop); null: idle or a settings preview
     private int _readGeneration;         // each Read's number: only the newest one puts its button back when it ends
-    private readonly List<ComboBox> _voicePickers = new(); // the main voice and the per-worker pickers (filled by FillVoicePickers)
-    private StackPanel? _voiceLibrary, _savedVoices, _blendRows;
-    private TextBox? _blendName;
-    private string? _blendEditing; // the saved voice the editor was loaded from (Edit): Save replaces it
-    private const string SpeakGlyph = "", StopGlyph = "", PlayGlyph = "";
+    private const string SpeakGlyph = "", StopGlyph = "";
 
     private SpeechPlayer Player => _speechPlayer ??= new SpeechPlayer();
 
@@ -80,7 +75,7 @@ public partial class MainWindow
     {
         if (!_speechTest && !TtsModels.Ready)
         {
-            Toast("Download the voice model in Settings > Voice");
+            Toast("Download the voice model in Text to Speech");
             return;
         }
         var s = _settings.Tts;
@@ -102,6 +97,7 @@ public partial class MainWindow
         if (Tts.Weights(voice).note is { } note)
             Toast(note, "#F7C873");
         StopSpeaking();
+        StudioHalt(); // the Studio's take stays
         var generation = ++_readGeneration;
         _speakingButton = button;
         if (button is not null)
@@ -132,33 +128,10 @@ public partial class MainWindow
         _speakingButton = null;
     }
 
-    // ---- Settings > Voice > Speech output
-
-    private void RefreshSpeakOut()
-    {
-        var ready = TtsModels.Ready || _speechTest;
-        foreach (var panel in new[] { SpeakOutPanel, KokoroVoicesPanel, ChatterboxVoicesPanel })
-            (panel.IsEnabled, panel.Opacity) = (ready, ready ? 1 : 0.5);
-        SpeakOutHint.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-        RefreshChatterboxVoices();
-    }
-
-    // ---- the engine (TtsSettings.Engine) and which engine's settings show
-
-    private void ShowEngine() => (EngineKokoro.IsChecked, EngineChatterbox.IsChecked) = (_settings.Tts.Engine == "kokoro", _settings.Tts.Engine == "chatterbox");
-
-    private void ShowVoiceView(string engine)
-    {
-        (VoiceViewKokoro.IsChecked, VoiceViewChatterbox.IsChecked) = (engine == "kokoro", engine == "chatterbox");
-        KokoroSettings.Visibility = engine == "kokoro" ? Visibility.Visible : Visibility.Collapsed;
-        ChatterboxSettings.Visibility = engine == "chatterbox" ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void TtsEngine_Click(object sender, RoutedEventArgs e) => SetEngine((string)((FrameworkElement)sender).Tag);
-    private void VoiceView_Click(object sender, RoutedEventArgs e) => ShowVoiceView((string)((FrameworkElement)sender).Tag);
+    // ---- the engine (TtsSettings.Engine)
 
     // The main voice becomes the engine's: the one it had before (OtherVoice) while it still exists, else for Chatterbox the
-    // voice whose stand-in is the Kokoro voice in use (or Default), for Kokoro the Chatterbox voice's stand-in. The view follows.
+    // voice whose stand-in is the Kokoro voice in use (or Default), for Kokoro the Chatterbox voice's stand-in.
     private void SetEngine(string engine)
     {
         var t = _settings.Tts;
@@ -175,308 +148,34 @@ public partial class MainWindow
             _settings.Save();
             FillVoicePickers();
         }
-        ShowEngine();
-        ShowVoiceView(engine);
     }
 
-    private void BuildSpeakOut()
-    {
-        var p = SpeakOutPanel;
-        p.Children.Clear();
-        KokoroVoicesPanel.Children.Clear();
-        ChatterboxVoicesPanel.Children.Clear();
-        _voicePickers.Clear();
-        var t = _settings.Tts;
-        void Save() => _settings.Save();
-
-        p.Children.Add(Row("Read replies aloud", Toggle(t.AutoRead, on => { t.AutoRead = on; Save(); })));
-        p.Children.Add(Hint("Each finished reply is read with its worker's voice. A new reply, Stop, or switching conversation ends it."));
-        var main = VoicePicker(false);
-        main.SelectionChanged += (_, _) =>
-        {
-            if (main.SelectedItem is ComboBoxItem { Tag: string name } && name != t.Voice)
-                t.Voice = name;
-            Save();
-        };
-        p.Children.Add(Row("Voice", main));
-        p.Children.Add(Row("Speed", SliderWith(0.5, 2.0, 0.05, t.Speed, v => $"{v:0.00}×", v => { t.Speed = v; Save(); }, "Speed")));
-        p.Children.Add(Row("Volume", SliderWith(0, 1, 0.05, t.Volume, v => $"{v * 100:0}%", v => { t.Volume = v; Save(); }, "Volume")));
-        p.Children.Add(Row("Pause between sentences", SliderWith(0, 1000, 50, t.SentencePauseMs, v => $"{v:0} ms", v => { t.SentencePauseMs = (int)v; Save(); }, "Pause between sentences")));
-        var test = new TextBox { Text = "", Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 30 };
-        AutomationProperties.SetName(test, "Type something to hear it");
-        var play = new Button { Content = "Play", Padding = new Thickness(11, 6, 11, 6) };
-        play.Click += (_, _) => Read(null, test.Text.Length > 0 ? test.Text : "Type something to hear it.", VoiceChoice.Find(t.Voice, _settings.CustomVoices));
-        p.Children.Add(new DockPanel { Margin = new Thickness(0, 14, 0, 0), Children = { Docked(play, Dock.Right), test } });
-        var device = new ComboBox { Width = 240 };
-        AutomationProperties.SetName(device, "Speaker");
-        void FillDevices()
-        {
-            List<string> names;
-            try { names = SpeechPlayer.Speakers(); }
-            catch (NAudio.MmException) { names = []; }
-            if (t.Device.Length > 0 && !names.Contains(t.Device))
-                names.Add(t.Device); // unplugged: kept so the choice is not lost (reading says it is not connected)
-            device.Items.Clear();
-            device.Items.Add(new ComboBoxItem { Content = "Windows default", Tag = "" });
-            foreach (var name in names)
-                device.Items.Add(new ComboBoxItem { Content = name, Tag = name });
-            device.SelectedItem = device.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == t.Device);
-        }
-        FillDevices();
-        device.DropDownOpened += (_, _) => FillDevices();
-        device.SelectionChanged += (_, _) =>
-        {
-            if (device.SelectedItem is ComboBoxItem { Tag: string name } && name != t.Device)
-            {
-                t.Device = name;
-                Save();
-            }
-        };
-        p.Children.Add(Row("Speaker", device));
-        p.Children.Add(Row("Interrupt by talking (use headphones)", Toggle(t.CallBargeIn, on => { t.CallBargeIn = on; Save(); })));
-        p.Children.Add(Hint("In a call the microphone stays on while the reply is spoken, and your voice stops it. Off: Space, Esc or a click on the call's circle interrupts."));
-
-        p.Children.Add(Heading("What gets read"));
-        p.Children.Add(Row("Skip code blocks", Toggle(t.SkipCode, on => { t.SkipCode = on; Save(); })));
-        p.Children.Add(Row("Read headings", Toggle(t.ReadHeadings, on => { t.ReadHeadings = on; Save(); })));
-        p.Children.Add(Row("Read tables as \"a table with N rows\"", Toggle(t.TableSummary, on => { t.TableSummary = on; Save(); })));
-        p.Children.Add(Row("Read the thinking", Toggle(t.ReadThinking, on => { t.ReadThinking = on; Save(); })));
-        var max = new TextBox { Text = t.MaxChars.ToString(), Width = 90, TextAlignment = TextAlignment.Right };
-        AutomationProperties.SetName(max, "Ask before reading more than");
-        max.LostFocus += (_, _) =>
-        {
-            if (int.TryParse(max.Text.Replace(",", ""), out var n) && n >= 100)
-                t.MaxChars = n;
-            max.Text = t.MaxChars.ToString();
-            Save();
-        };
-        p.Children.Add(Row("Ask before reading more than (characters)", max));
-
-        p.Children.Add(Heading("Voice per worker"));
-        p.Children.Add(Hint("A worker can read with its own voice; the others use the voice above."));
-        foreach (var card in _cards.Where(k => !k.Hidden))
-        {
-            var role = card.Role;
-            var picker = VoicePicker(true, role);
-            picker.SelectionChanged += (_, _) =>
-            {
-                if (picker.SelectedItem is not ComboBoxItem { Tag: string name })
-                    return;
-                if (name.Length == 0)
-                    t.WorkerVoices.Remove(role);
-                else
-                    t.WorkerVoices[role] = name;
-                Save();
-            };
-            p.Children.Add(Row(ChatName(card, role), picker));
-        }
-
-        p = KokoroVoicesPanel; // Kokoro settings: the blends and the library
-        p.Children.Add(Heading("Custom voices"));
-        p.Children.Add(Hint("Blend two to four voices: each slider sets how much of that voice is in the mix. Hear it, name it and save it."));
-        _blendRows = new StackPanel();
-        _blendName = new TextBox { Width = 200, Margin = new Thickness(0, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 30 };
-        AutomationProperties.SetName(_blendName, "Custom voice name");
-        var add = new Button { Content = "Add a voice", Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(0, 0, 8, 0) };
-        add.Click += (_, _) => { if (_blendRows.Children.Count < 4) AddBlendRow(Tts.Voices[0].Name, 0.5); };
-        var hear = new Button { Content = "▶ Play", Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(0, 0, 8, 0) };
-        hear.Click += (_, _) => Read(null, "This is how the blend sounds.", new VoiceChoice(_blendName.Text.Length > 0 ? _blendName.Text : "blend", BlendMix()));
-        var save = new Button { Content = "Save", Padding = new Thickness(11, 6, 11, 6) };
-        save.SetResourceReference(StyleProperty, "PrimaryButton");
-        save.Click += (_, _) =>
-        {
-            if (SaveBlend(_blendName.Text.Trim(), BlendMix(), _blendEditing) is null)
-                Toast("Custom voice saved");
-        };
-        p.Children.Add(_blendRows);
-        p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0), Children = { add, _blendName, hear, save } });
-        ResetBlendEditor();
-        _savedVoices = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
-        p.Children.Add(_savedVoices);
-
-        p.Children.Add(Heading("Voice library"));
-        var search = new TextBox { Margin = new Thickness(0, 10, 0, 0), MinHeight = 30, VerticalContentAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(search, "Search voices");
-        _voiceLibrary = new StackPanel();
-        search.TextChanged += (_, _) => FillLibrary(search.Text.Trim());
-        p.Children.Add(search);
-        p.Children.Add(_voiceLibrary);
-        FillLibrary("");
-        BuildChatterboxVoices(ChatterboxVoicesPanel);
-        FillVoicePickers();
-        RefreshSpeakOut();
-        ShowEngine();
-        ShowVoiceView(t.Engine);
-    }
-
-
-    // Every built-in voice by language and accent, with gender; ▶ previews it, Use makes it the main voice.
-    private void FillLibrary(string filter)
-    {
-        _voiceLibrary!.Children.Clear();
-        foreach (var group in Tts.Voices.Where(v => filter.Length == 0 || $"{v.Name} {v.Language} {v.Accent} {v.Gender}".Contains(filter, StringComparison.OrdinalIgnoreCase))
-                     .GroupBy(v => v.Accent.Length > 0 ? $"{v.Language} · {v.Accent}" : v.Language))
-        {
-            var header = new TextBlock { Text = group.Key, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 2) };
-            _voiceLibrary.Children.Add(header);
-            foreach (var voice in group)
-            {
-                var preview = GlyphButton(PlayGlyph, $"Preview {voice.Name}");
-                preview.Click += (_, _) => Read(null, $"Hello, I'm {VoiceLabel(voice.Name)}. This is how I sound.", new VoiceChoice(voice.Name));
-                var use = new Button { Content = "Use", Padding = new Thickness(9, 2, 9, 2), Margin = new Thickness(6, 0, 0, 0) };
-                use.SetResourceReference(StyleProperty, "GhostButton");
-                use.Click += (_, _) => { _settings.Tts.Voice = voice.Name; _settings.Save(); FillVoicePickers(); ShowEngine(); }; // the engine becomes Kokoro
-                var gender = new TextBlock { Text = voice.Gender, Width = 70, VerticalAlignment = VerticalAlignment.Center };
-                gender.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                _voiceLibrary.Children.Add(new DockPanel
-                {
-                    Margin = new Thickness(0, 1, 0, 1),
-                    Children = { Docked(use, Dock.Right), Docked(preview, Dock.Right), Docked(gender, Dock.Right),
-                        new TextBlock { Text = VoiceLabel(voice.Name), VerticalAlignment = VerticalAlignment.Center } },
-                });
-            }
-        }
-        if (_voiceLibrary.Children.Count == 0)
-            _voiceLibrary.Children.Add(Note("No voice matches."));
-    }
 
     // "af_heart" → "Heart (af_heart)"; a custom voice keeps its name.
     private static string VoiceLabel(string name) =>
         Tts.Voices.Any(v => v.Name == name) ? $"{char.ToUpper(name[3])}{name[4..]} ({name})" : name;
 
-    private ComboBox VoicePicker(bool worker, string role = "")
+    // A voice was added, renamed or removed, or the engine changed: the web tab's voice lists follow.
+    private void FillVoicePickers() => PushReading();
+
+    // A picker's choices (Tag, Content): a worker's start with "Same as the main voice" and list both engines; the main one
+    // lists the engine's only. The web tab's reading.get lists the same.
+    private List<(string Id, string Name)> VoiceItems(bool worker)
     {
-        var box = new ComboBox { Width = 240, Tag = worker ? role : null };
-        AutomationProperties.SetName(box, worker ? $"Voice for {role}" : "Voice");
-        _voicePickers.Add(box);
-        return box;
+        var items = new List<(string, string)>();
+        if (worker)
+            items.Add(("", "Same as the main voice"));
+        var (kokoro, chatterbox) = (worker || _settings.Tts.Engine == "kokoro", worker || _settings.Tts.Engine == "chatterbox");
+        foreach (var c in _settings.CustomVoices.Where(_ => kokoro))
+            items.Add((c.Name, c.Name + " (custom)"));
+        foreach (var name in ChatterboxNames().Where(_ => chatterbox))
+            items.Add(("cb:" + name, name + " (Chatterbox)"));
+        foreach (var v in Tts.Voices.Where(_ => kokoro))
+            items.Add((v.Name, $"{VoiceLabel(v.Name)} · {v.Language}"));
+        return items;
     }
 
-    // The pickers list the saved custom voices first, then every built-in; a worker's starts with "Same as the main voice".
-    private void FillVoicePickers()
-    {
-        var t = _settings.Tts;
-        foreach (var box in _voicePickers)
-        {
-            var role = box.Tag as string;
-            var chosen = role is null ? t.Voice : t.WorkerVoices.GetValueOrDefault(role, "");
-            box.Items.Clear();
-            if (role is not null)
-                box.Items.Add(new ComboBoxItem { Content = "Same as the main voice", Tag = "" });
-            var (kokoro, chatterbox) = (role is not null || t.Engine == "kokoro", role is not null || t.Engine == "chatterbox"); // the main one: the engine's only
-            foreach (var c in _settings.CustomVoices.Where(_ => kokoro))
-                box.Items.Add(new ComboBoxItem { Content = c.Name + " (custom)", Tag = c.Name });
-            foreach (var name in ChatterboxNames().Where(_ => chatterbox))
-                box.Items.Add(new ComboBoxItem { Content = name + " (Chatterbox)", Tag = "cb:" + name });
-            foreach (var v in Tts.Voices.Where(_ => kokoro))
-                box.Items.Add(new ComboBoxItem { Content = $"{VoiceLabel(v.Name)} · {v.Language}", Tag = v.Name });
-            box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == chosen) ?? box.Items[0];
-        }
-        FillSavedVoices();
-        FillChatterboxVoices();
-    }
-
-    private void FillSavedVoices()
-    {
-        if (_savedVoices is null)
-            return;
-        _savedVoices.Children.Clear();
-        foreach (var custom in _settings.CustomVoices)
-        {
-            var name = custom.Name;
-            var play = GlyphButton(PlayGlyph, $"Play {name}");
-            play.Click += (_, _) => Read(null, $"Hello, I'm {name}.", new VoiceChoice(name, custom.Mix));
-            var label = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-            var mix = new TextBlock { Text = "  " + string.Join(" + ", Tts.Weights(new VoiceChoice(name, custom.Mix)).weights.Select(kv => $"{kv.Key} {kv.Value * 100:0}%")),
-                VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            mix.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            var rename = SmallButton("Rename");
-            var edit = SmallButton("Edit");
-            var delete = SmallButton("Delete");
-            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-            rename.Click += (_, _) =>
-            {
-                var box = new TextBox { Text = name, Width = 200 };
-                row.Children.Remove(label);
-                row.Children.Insert(row.Children.Count - 1, box);
-                box.Focus();
-                box.SelectAll();
-                var done = false;
-                void Commit(bool keep)
-                {
-                    if (done)
-                        return;
-                    done = true;
-                    if (keep && box.Text.Trim() != name && RenameVoice(name, box.Text.Trim()) is null)
-                        return; // the lists were refilled
-                    FillSavedVoices();
-                }
-                box.KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Escape) Commit(e.Key == Key.Enter); };
-                box.LostFocus += (_, _) => Commit(true);
-            };
-            edit.Click += (_, _) =>
-            {
-                _blendRows!.Children.Clear();
-                foreach (var (voice, weight) in custom.Mix)
-                    AddBlendRow(voice, weight);
-                _blendName!.Text = name;
-                _blendEditing = name;
-            };
-            delete.Click += (_, _) => DeleteVoice(name);
-            row.Children.Add(Docked(delete, Dock.Right));
-            row.Children.Add(Docked(edit, Dock.Right));
-            row.Children.Add(Docked(rename, Dock.Right));
-            row.Children.Add(Docked(play, Dock.Left));
-            row.Children.Add(Docked(label, Dock.Left));
-            row.Children.Add(mix);
-            _savedVoices.Children.Add(row);
-        }
-    }
-
-    private Button SmallButton(string text)
-    {
-        var b = new Button { Content = text, Padding = new Thickness(9, 2, 9, 2), Margin = new Thickness(6, 0, 0, 0) };
-        b.SetResourceReference(StyleProperty, "GhostButton");
-        return b;
-    }
-
-    private void ResetBlendEditor()
-    {
-        _blendRows!.Children.Clear();
-        AddBlendRow("af_heart", 0.5);
-        AddBlendRow("bm_george", 0.5);
-        _blendName!.Text = "";
-        _blendEditing = null;
-    }
-
-    // One voice of the blend: which built-in, its weight (0–1), and × (while more than two).
-    private void AddBlendRow(string voice, double weight)
-    {
-        var box = new ComboBox { Width = 220 };
-        AutomationProperties.SetName(box, "Blend voice");
-        foreach (var v in Tts.Voices)
-            box.Items.Add(new ComboBoxItem { Content = $"{VoiceLabel(v.Name)} · {v.Language}", Tag = v.Name });
-        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == voice) ?? box.Items[0];
-        var slider = SliderWith(0, 1, 0.05, Math.Clamp(weight, 0, 1), v => $"{v * 100:0}", _ => { }, "Weight");
-        var remove = GlyphButton("", "Remove from the blend");
-        var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0), Tag = (box, (Slider)((DockPanel)slider).Children[1]) };
-        remove.Click += (_, _) => { if (_blendRows!.Children.Count > 2) _blendRows.Children.Remove(row); };
-        row.Children.Add(Docked(remove, Dock.Right));
-        row.Children.Add(Docked(box, Dock.Left));
-        row.Children.Add(slider);
-        _blendRows!.Children.Add(row);
-    }
-
-    private Dictionary<string, double> BlendMix()
-    {
-        var mix = new Dictionary<string, double>();
-        foreach (var (box, slider) in _blendRows!.Children.OfType<DockPanel>().Select(r => ((ComboBox, Slider))r.Tag))
-            if (box.SelectedItem is ComboBoxItem { Tag: string name })
-                mix[name] = mix.GetValueOrDefault(name) + slider.Value;
-        return mix;
-    }
-
-    // Saves a blend (replacing: the saved voice it was edited from). Null when saved, else the reason, also toasted: no name, a
+    // Saves a blend (replacing: the saved voice it was edited from). Null when saved, else the reason: no name, a
     // built-in's name (it would read as that voice), another custom's name, or fewer than two voices with weight.
     private string? SaveBlend(string name, Dictionary<string, double> mix, string? replacing)
     {
@@ -487,10 +186,7 @@ public partial class MainWindow
             : mix.Count(kv => kv.Value > 0) is < 2 or > 4 ? "Blend two to four voices, each with some weight"
             : null;
         if (problem is not null)
-        {
-            Toast(problem, "#F7C873");
             return problem;
-        }
         var voice = new CustomVoice { Name = name, Mix = mix.Where(kv => kv.Value > 0).ToDictionary() };
         var at = _settings.CustomVoices.FindIndex(c => c.Name == replacing);
         if (at >= 0)
@@ -501,8 +197,6 @@ public partial class MainWindow
         else
             _settings.CustomVoices.Add(voice);
         _settings.Save();
-        if (_blendRows is not null)
-            ResetBlendEditor();
         FillVoicePickers();
         return null;
     }
@@ -513,10 +207,9 @@ public partial class MainWindow
         return SaveBlend(to, custom.Mix, from);
     }
 
-    private void DeleteVoice(string name)
+    // The delete once confirmed in the web tab's Voices.
+    private void DeleteVoiceNow(string name)
     {
-        if (Choose("Delete custom voice", $"Delete \"{name}\"?", ("Delete", "delete")) is null)
-            return;
         _settings.CustomVoices.RemoveAll(c => c.Name == name);
         Repoint(name, null);
         _settings.Save();
@@ -536,63 +229,6 @@ public partial class MainWindow
                 t.WorkerVoices[role] = to;
     }
 
-    // ---- small builders (the Settings pages' look: a label left, the control right, muted notes)
-
-    private static DockPanel Row(string label, FrameworkElement control) =>
-        new() { Margin = new Thickness(0, 14, 0, 0), Children = { Docked(control, Dock.Right), new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center } } };
-
-    private static T Docked<T>(T element, Dock dock) where T : UIElement
-    {
-        DockPanel.SetDock(element, dock);
-        if (element is FrameworkElement { VerticalAlignment: VerticalAlignment.Stretch } f)
-            f.VerticalAlignment = VerticalAlignment.Center;
-        return element;
-    }
-
-    private static TextBlock Note(string text)
-    {
-        var note = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-        note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        return note;
-    }
-
-    // A setting's description: Style SettingHint, so the Settings window's Hide descriptions collapses it.
-    private static TextBlock Hint(string text)
-    {
-        var hint = Note(text);
-        hint.SetResourceReference(StyleProperty, "SettingHint");
-        return hint;
-    }
-
-    private TextBlock Heading(string text)
-    {
-        var heading = new TextBlock { Text = text, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 26, 0, 0) };
-        heading.FontFamily = (System.Windows.Media.FontFamily)FindResource("DisplayFont");
-        return heading;
-    }
-
-    private ToggleButton Toggle(bool on, Action<bool> changed)
-    {
-        var toggle = new ToggleButton { IsChecked = on, VerticalAlignment = VerticalAlignment.Center };
-        toggle.SetResourceReference(StyleProperty, "ToggleSwitch");
-        toggle.Click += (_, _) => changed(toggle.IsChecked == true);
-        return toggle;
-    }
-
-    // A slider with its value shown at the right; changed runs on each move (the value rounded to the step).
-    private static FrameworkElement SliderWith(double min, double max, double step, double value, Func<double, string> show, Action<double> changed, string name)
-    {
-        var label = new TextBlock { Width = 60, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Text = show(value) };
-        var slider = new Slider { Minimum = min, Maximum = max, TickFrequency = step, IsSnapToTickEnabled = true, Value = value, Width = 200, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(slider, name);
-        slider.ValueChanged += (_, e) =>
-        {
-            var v = Math.Round(e.NewValue / step) * step;
-            label.Text = show(v);
-            changed(v);
-        };
-        return new DockPanel { Children = { Docked(label, Dock.Right), slider } };
-    }
 }
 
 // --ui-smoke: a stub engine and a fake output (never real audio). The speak button is on each reply and turns into Stop; a second
@@ -604,9 +240,6 @@ public partial class MainWindow
     private async Task<bool> SpeakOutSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: speak out: {what}"); return false; }
-        if (!_chatterboxStatus.Text.StartsWith("Not installed") || _chatterboxInstallButton.Visibility != Visibility.Visible || (string)_chatterboxInstallButton.Content != "Install"
-            || _chatterboxRemoveButton.Visibility == Visibility.Visible)
-            return Fail($"the Chatterbox row is not 'Not installed' with Install: '{_chatterboxStatus.Text}'");
         var (player, test, choice) = (_speechPlayer, _speechTest, _codeChoice);
         var saved = System.Text.Json.JsonSerializer.Serialize(_settings.Tts);
         var savedVoices = _settings.CustomVoices.ToList();
@@ -691,58 +324,39 @@ public partial class MainWindow
             var mix = new Dictionary<string, double> { ["af_bella"] = 0.5, ["af_sky"] = 0.5 };
             if (SaveBlend("AF_Heart", mix, null) is null || _settings.CustomVoices.Any(c => c.Name == "AF_Heart"))
                 return Fail("a built-in voice's name was accepted");
-            bool Listed(string name) => _voicePickers.Count > 1 && _voicePickers.All(p => p.Items.OfType<ComboBoxItem>().Any(i => (string)i.Tag == name));
-            if (SaveBlend("Smoke calm", mix, null) is not null || !Listed("Smoke calm"))
+            // the lists the page gets: a worker row is there, and both the main voice's choices and the workers' list it (the last
+            // reading.changed pushed, so a writer that skips FillVoicePickers fails)
+            var posted = new List<string>();
+            var wasBridge = _readingBridge;
+            _readingBridge = new TtsBridge(posted.Add);
+            async Task<bool> Listed(string name)
+            {
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                var last = posted.Where(p => p.Contains("\"reading.changed\"")).Select(p => System.Text.Json.JsonDocument.Parse(p).RootElement.GetProperty("data")).LastOrDefault();
+                return last.ValueKind == System.Text.Json.JsonValueKind.Object && last.GetProperty("workers").GetArrayLength() > 0
+                    && new[] { "voices", "workerChoices" }.All(k => last.GetProperty(k).EnumerateArray().Any(v => v.GetProperty("id").GetString() == name));
+            }
+            try
+            {
+            await Listed(""); // pushes queued so far go out before the save, or one would carry the blend itself
+            if (SaveBlend("Smoke calm", mix, null) is not null || !await Listed("Smoke calm"))
                 return Fail("a blend did not save into the pickers");
             _settings.Tts.Voice = "Smoke calm";
-            if (RenameVoice("Smoke calm", "Smoke soft") is not null || Listed("Smoke calm") || !Listed("Smoke soft") || _settings.Tts.Voice != "Smoke soft")
+            if (RenameVoice("Smoke calm", "Smoke soft") is not null || await Listed("Smoke calm") || !await Listed("Smoke soft") || _settings.Tts.Voice != "Smoke soft")
                 return Fail("rename");
             if (AppSettings.Load() is not { } loaded || loaded.CustomVoices.All(c => c.Name != "Smoke soft") || loaded.Tts.Voice != "Smoke soft" || !loaded.Tts.AutoRead)
                 return Fail("the settings did not persist");
-            DeleteVoice("Smoke soft");
-            if (Listed("Smoke soft") || _settings.CustomVoices.Any(c => c.Name == "Smoke soft") || _settings.Tts.Voice != Tts.Default
+            DeleteVoiceNow("Smoke soft");
+            var stillListed = await Listed("Smoke soft");
+            if (stillListed || _settings.CustomVoices.Any(c => c.Name == "Smoke soft") || _settings.Tts.Voice != Tts.Default
                 || AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke soft"))
                 return Fail("delete");
-
-            // the voice model (stub files of the exact sizes in the smoke's data folder): Full by default; an int8-only install reads
-            // on Compact and says Full is not downloaded; each build Ready on its own; switching persists, stops a reading and reads
-            // nothing on its own; Delete is offered only for a downloaded build not chosen, and frees it
-            static void Fake(TtsModel m)
-            {
-                Directory.CreateDirectory(m.Folder);
-                foreach (var f in m.Files)
-                    using (var file = File.Create(m.File(f.Name)))
-                        file.SetLength(f.Size);
             }
-            var (full, compact) = (_ttsRows[TtsModels.Full], _ttsRows[TtsModels.Compact]);
-            static bool Shown(UIElement e) => e.Visibility == Visibility.Visible;
-            if (_settings.Tts.Model != "full" || TtsModels.Ready || TtsModels.Active != TtsModels.Full || full.Pick.IsChecked != true || !Shown(full.Download) || !Shown(compact.Download))
-                return Fail($"the voice model does not start at Full quality, nothing downloaded: {_settings.Tts.Model}, {TtsModels.Active.Key}");
-            Fake(TtsModels.Compact);
-            RefreshVoiceStatus();
-            if (TtsModels.Active != TtsModels.Compact || !TtsModels.Ready || TtsModels.Full.Ready || !full.Status.Text.StartsWith("Full quality not downloaded")
-                || !Shown(full.Download) || Shown(full.Delete) || Shown(compact.Download) || !Shown(compact.Delete) || compact.Status.Text != "Ready · reading")
-                return Fail($"an int8-only install: reads with {TtsModels.Active.Key}, Full says [{full.Status.Text}], Compact [{compact.Status.Text}]");
-            Fake(TtsModels.Full);
-            RefreshVoiceStatus();
-            if (TtsModels.Active != TtsModels.Full || full.Status.Text != "Ready · reading" || Shown(full.Download) || Shown(full.Delete) || !Shown(compact.Delete) || compact.Status.Text != "Downloaded")
-                return Fail($"both downloaded: reads with {TtsModels.Active.Key}, Full [{full.Status.Text}], Compact [{compact.Status.Text}]");
-            _settings.Tts.MaxChars = 100_000;
-            a.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-            await Until(() => Count() > 1);
-            compact.Pick.IsChecked = true;
-            var switchedAt = Count();
-            await Task.Delay(300);
-            if (_settings.Tts.Model != "compact" || TtsModels.Chosen != "compact" || TtsModels.Active != TtsModels.Compact || AppSettings.Load().Tts.Model != "compact")
-                return Fail($"switching to Compact: chose {_settings.Tts.Model}, reads with {TtsModels.Active.Key}, saved {AppSettings.Load().Tts.Model}");
-            if (_speechPlayer.Speaking || (string)a.Tag != "speak" || Count() > switchedAt + 1)
-                return Fail($"switching the model did not stop the reading, or read on its own ({Count() - switchedAt} after)");
-            if (!Shown(full.Delete) || Shown(compact.Delete))
-                return Fail("Delete after switching to Compact");
-            DeleteTtsModel(TtsModels.Full);
-            if (TtsModels.Full.Ready || Directory.Exists(TtsModels.Full.Folder) || TtsModels.Active != TtsModels.Compact || !Shown(full.Download) || Shown(full.Delete))
-                return Fail("deleting Full quality");
-            return true;
+            finally { _readingBridge = wasBridge; }
+
+            // the voice model, now on the web tab's bridge: the --tts-smoke check (TtsVoicesSmoke) with this smoke's Fail; its
+            // switch mid-reading uses a speak button of its own
+            return await TtsVoicesSmoke(Fail);
         }
         finally
         {
@@ -755,7 +369,6 @@ public partial class MainWindow
             foreach (var model in TtsModels.All)
                 if (Directory.Exists(model.Folder))
                     Directory.Delete(model.Folder, recursive: true);
-            _ttsRows[TtsModels.Find(_settings.Tts.Model)].Pick.IsChecked = true; // its handler sees the restored setting: nothing saved
             TtsModels.Chosen = _settings.Tts.Model;
             RefreshVoiceStatus();
             FillVoicePickers();
