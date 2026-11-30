@@ -1134,10 +1134,16 @@ public partial class MainWindow
         {
             await Js("location.hash = 'voices'");
             const string fresh = "\"full|Not downloaded||chosen;compact|Not downloaded||\"";
-            if (!TtsModels.Ready && await Until(rows, r => r == fresh) is var none && none != fresh)
+            // the smoke's own data folder never holds a model, so these run unconditionally
+            if (TtsModels.Ready)
+                ok &= Fail("Voices page: a voice model is present in the smoke's data folder, so the no-model checks cannot mean anything");
+            if (await Until(rows, r => r == fresh) is var none && none != fresh)
                 ok &= Fail($"Voices page: with no build downloaded the rows read {none}, expected {fresh}");
-            if (!TtsModels.Ready && await Until(uses, r => r == "\"disabled\"") is var off && off != "\"disabled\"")
+            if (await Until(uses, r => r == "\"disabled\"") is var off && off != "\"disabled\"")
                 ok &= Fail($"Voices page: without a voice model the library's Use buttons are {off}, expected disabled");
+            var radios = await Js("[...document.querySelectorAll('#kBuilds input[type=radio]')].map(r => r.disabled).join()");
+            if (radios != "\"false,false\"")
+                ok &= Fail($"Voices page: with the gate on the build radios' disabled flags are {radios}, expected false,false (a download starts there)");
 
             foreach (var m in TtsModels.All)
                 FakeTtsModel(m);
@@ -1155,6 +1161,24 @@ public partial class MainWindow
             var list = await Until(saved, r => r?.Contains("Smoke page = af_bella 50% + af_sky 50%") == true);
             if (list?.Contains("Smoke page = af_bella 50% + af_sky 50%") != true || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
                 ok &= Fail($"Voices page: Save with \"Smoke page\", af_bella and af_sky left the saved list {list}");
+
+            // the editor's limits: Add a voice hides at 4 rows, the remove buttons hide at 2
+            const string editor = "(() => { const rm = [...document.querySelectorAll('#kBlend [data-remove]')]; return { rows: rm.length, add: !document.getElementById('kAdd').hidden, remove: rm.some(x => x.style.visibility !== 'hidden') }; })()";
+            var two = Obj(await Js(editor));
+            await Js("{ document.getElementById('kAdd').click(); document.getElementById('kAdd').click(); }");
+            var four = Obj(await Js(editor));
+            await Js("{ document.querySelector('#kBlend [data-remove]').click(); document.querySelector('#kBlend [data-remove]').click(); }");
+            var back = Obj(await Js(editor));
+            if (!Flag(two, "add") || Flag(two, "remove") || four.GetProperty("rows").GetInt32() != 4 || Flag(four, "add") || !Flag(four, "remove") || back.GetProperty("rows").GetInt32() != 2 || Flag(back, "remove"))
+                ok &= Fail($"Voices page: editor limits read {two} / {four} / {back}, expected Add visible and remove hidden at 2 rows, Add hidden and remove shown at 4");
+
+            // Delete on a saved voice needs a second click: the first only shows the confirm
+            const string savedRow = "[...document.querySelectorAll('#kSaved .row2')].find(r => r.dataset.name === 'Smoke page')";
+            await Js(savedRow + ".querySelector('[data-a=delete]').click()");
+            var confirmShown = await Js("!!" + savedRow + ".querySelector('.ask')");
+            if (confirmShown != "true" || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
+                ok &= Fail($"Voices page: the first Delete click left the confirm shown {confirmShown} and \"Smoke page\" {(AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page") ? "kept" : "deleted")}, expected the confirm shown and the voice kept");
+            await Js(savedRow + ".querySelector('[data-a=keep]').click()");
 
             // Save with no name: SaveBlend's text in --danger, nothing saved
             var count = AppSettings.Load().CustomVoices.Count;

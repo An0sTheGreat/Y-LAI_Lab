@@ -140,6 +140,7 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .ask { flex-basis:100%; display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; font-size:12.5px; }
 .ask a { cursor:pointer; color:var(--muted); }
 .lnk { border:0; background:transparent; padding:0; color:var(--muted); cursor:pointer; font-size:13px; } .lnk:hover { color:var(--text); }
+.lnk.btnlike { border:1px solid var(--line); border-radius:7px; padding:3px 10px; }
 .lnk.danger, .ask a.danger { color:var(--danger); }
 .blend { display:grid; grid-template-columns:minmax(0,240px) 1fr 50px 26px; gap:8px 12px; align-items:center; font-size:13px; }
 .blend b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); text-align:right; font-weight:400; }
