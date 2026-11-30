@@ -5440,7 +5440,7 @@ public partial class MainWindow : Window
     {
         switch (key)
         {
-            case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible:
+            case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible && !TtsView.IsVisible: // the Studio speaks on Ctrl+Enter
                 StartCodeProject();
                 break;
             case Key.X when shift && (_process is not null || _chatBusy) && Keyboard.FocusedElement is not (TextBox or PasswordBox):
