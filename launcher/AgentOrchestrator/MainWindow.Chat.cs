@@ -163,7 +163,10 @@ public partial class MainWindow
         RefreshChatInput();
     }
 
-    private RoleCard? ChatTarget() => CardFor(_settings.ChatWorker) is { Hidden: false, Role: not "voice" } target ? target : CardFor("planner");
+    private RoleCard? ChatTarget() => TalkTarget(_settings.ChatWorker);
+
+    // A worker a conversation may talk to (shown, not VOICE), else the lead.
+    private RoleCard? TalkTarget(string? role) => CardFor(role ?? "") is { Hidden: false, Role: not "voice" } target ? target : CardFor("planner");
 
     private static string ChatName(RoleCard? card, string role) =>
         card is { IsCustom: true } ? card.Title : role == "planner" ? "Lead" : RoleName(role);
@@ -181,8 +184,9 @@ public partial class MainWindow
         RefreshVision();
     }
 
-    // The Code view always talks to the lead (the Planner): its chip names it; its model shows in the dropdown.
-    private void RefreshLeadChip() => CodeTargetChip.Content = "Lead  ▾";
+    // The Code view talks to its conversation's worker (the lead unless a chat moved there): its chip names it; its model
+    // shows in the dropdown.
+    private void RefreshLeadChip() => CodeTargetChip.Content = $"{ChatName(CodeTarget(), CodeTarget()?.Role ?? "")}  ▾";
 
     // Both views: the Implementer and Reviewer tabs and rail dots follow the workflow mode (AppSettings.AddedRoles); a role it
     // leaves out runs as LEAD (the planner), and its tab lists the roles it covers.

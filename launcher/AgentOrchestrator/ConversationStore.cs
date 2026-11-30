@@ -122,6 +122,8 @@ internal sealed class ConversationStore
             return null;
         var now = DateTime.Now;
         var c = new Conversation { Id = NewId(), Kind = kind, Folder = folder, Created = now, Updated = now };
+        if (kind == "code")
+            c.Worker = "planner"; // a new Code conversation talks to the lead
         _conversations[c.Id] = c;
         Write(PathOf(c.Id), c);
         _index.Items.Insert(0, c.Id);
@@ -238,13 +240,13 @@ internal sealed class ConversationStore
         return true;
     }
 
-    // A chat that now works in a folder: a Code conversation there (the lead answers it), at the top of the ungrouped
-    // list (its project was a Chat one); its messages, summary and context stay.
+    // A chat that now works in a folder: a Code conversation there, at the top of the ungrouped list (its project was a
+    // Chat one); its messages, summary, context and worker (the model the user chose, a Remote API one say) stay.
     public bool MakeCode(string id, string folder)
     {
         if (ReadOnly || Get(id) is not { Kind: "chat" } c || ListOf(id) is not { } from)
             return false;
-        (c.Kind, c.Folder, c.Worker) = ("code", folder, "planner");
+        (c.Kind, c.Folder) = ("code", folder);
         c.Updated = DateTime.Now;
         Write(PathOf(id), c);
         from.Remove(id);
@@ -546,10 +548,12 @@ internal sealed class ConversationStore
             // its own.
             var talk = s.Create("", "chat")!;
             talk.Messages.Add(new("user", "hi"));
+            talk.Worker = "remote-worker"; // the chat's worker on a Remote API model: it stays the Code conversation's
+            Check(s.Create(@"C:\Work\New") is { Worker: "planner" } fresh && s.Delete(fresh.Id), "a new Code conversation talks to the lead");
             Check(s.Save(talk) && s.CreateGroup("Chats", "chat") is { } chats && s.MoveToGroup(talk.Id, chats), "a chat in a project");
             Check(s.MakeCode(talk.Id, @"C:\Work\Beta") && !s.MakeCode(talk.Id, @"C:\Work\Other"), "make code once");
             s = Reload();
-            Check(s.Get(talk.Id) is { Kind: "code", Folder: @"C:\Work\Beta", Worker: "planner", Messages.Count: 1 } && s.View().Ungrouped[0].Id == talk.Id &&
+            Check(s.Get(talk.Id) is { Kind: "code", Folder: @"C:\Work\Beta", Worker: "remote-worker", Messages.Count: 1 } && s.View().Ungrouped[0].Id == talk.Id &&
                   s.GroupOf(talk.Id) is null, "the chat works in the folder");
             var codeArchived = s.View().ArchivedCollapsed;
             Check(s.SetArchivedCollapsed(false, chat: true) && Reload().View() is { ChatArchivedCollapsed: false } sections && sections.ArchivedCollapsed == codeArchived,
