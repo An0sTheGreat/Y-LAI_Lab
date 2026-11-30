@@ -3236,12 +3236,13 @@ public partial class MainWindow : Window
                     return false;
                 }
                 if (sidebarTags.IndexOf("+Memory & Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
-                    !await LearningShows("+Memory & Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) || // Knowledge's feed, drawn after its CLI ran
+                    !await LearningShows("+Memory & Knowledge", t => (t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) && MemoryKnowledgeDrawn) || // Knowledge's feed, drawn after its CLI ran, and both parts drawn from their scripts
+                    SmokeFind<TextBox>(LearningView, e => e.Tag as string == "MemoryText") is null || // Memory's controls (only RenderMemoryPage draws them)
                     SmokeFind<TextBlock>(LearningView, t => t.Text.Contains("Never sent to hosted models")) is null || // and Memory's text, on the same page
                     SmokeFind<ScrollViewer>(LearningView, v => v.Tag as string == "MemoryKnowledgePage") is null)
                     return Fail();
                 Snap("24b-memory-page");
-                _knowledgeSection!.BringIntoView();
+                _knowledgePart!.BringIntoView();
                 await Settle();
                 if (SmokeFind<TextBlock>(LearningView, t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) is null)
                     return Fail();

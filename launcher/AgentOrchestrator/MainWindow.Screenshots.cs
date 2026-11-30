@@ -191,7 +191,7 @@ public partial class MainWindow
             await Task.Delay(100);
         await Settle();
         Snap("memory");
-        _knowledgeSection!.BringIntoView();
+        _knowledgePart!.BringIntoView();
         await Settle();
         Snap("knowledge");
         CloseLearning();

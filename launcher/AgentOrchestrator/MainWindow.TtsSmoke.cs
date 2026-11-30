@@ -23,9 +23,9 @@ public partial class MainWindow
         bool Has(string s) => SmokeFind<TextBlock>(LearningView, t => t.Text.Contains(s)) is not null;
         ScrollViewer? Page() => SmokeFind<ScrollViewer>(LearningView, v => v.Tag as string == "MemoryKnowledgePage");
         T Control<T>(string tag) where T : FrameworkElement => SmokeFind<T>(LearningView, e => e.Tag as string == tag)!;
-        for (var i = 0; i < 100 && !(Page() is not null && (Has("BBC") || Has("feeds.bbci.co.uk"))); i++) // the CLIs run off the UI thread
+        for (var i = 0; i < 300 && !(Page() is not null && MemoryKnowledgeDrawn && (Has("BBC") || Has("feeds.bbci.co.uk"))); i++) // the CLIs run off the UI thread; both parts must be drawn
             await Task.Delay(200);
-        if (Page() is not { } scroll || !Has("Never sent to hosted models") || !(Has("BBC") || Has("feeds.bbci.co.uk")))
+        if (Page() is not { } scroll || !MemoryKnowledgeDrawn || !Has("Never sent to hosted models") || !(Has("BBC") || Has("feeds.bbci.co.uk")))
             return Fail("Memory & Knowledge: one page with the Memory text and the BBC feed" + (Page() is null ? " (no page)" : $" memory text {Has("Never sent to hosted models")}; sections {_memorySection?.Children.Count}/{_knowledgeSection?.Children.Count}; texts: " + string.Join(" | ", SmokeVisuals(LearningView).OfType<TextBlock>().Select(t => t.Text).Take(30))));
         var memoryTop = SmokeFind<TextBlock>(LearningView, t => t.Text == "Memory" && t.FontSize == 20);
         var knowledgeTop = SmokeFind<TextBlock>(LearningView, t => t.Text == "Knowledge" && t.FontSize == 20);
