@@ -215,7 +215,7 @@ public partial class App : Application
         main.Show();
     }
 
-    // The smoke's data folder: msedgewebview2 may still hold tts-web for a moment after the window closes, so retry (about 5 s);
+    // The smoke's data folder: a process may still hold a file for a moment after the window closes, so retry (about 5 s);
     // never let cleanup hang or fail the run.
     private static void DeleteSmokeData(string data)
     {

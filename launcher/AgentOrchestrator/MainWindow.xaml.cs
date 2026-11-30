@@ -5418,7 +5418,7 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
-    // Window shortcuts. They arrive after the focused control, so a key a text box uses itself never reaches here.
+    // Window shortcuts. They run in the window's preview, before the focused control: keys a text box needs (Ctrl+Enter in the Studio) are let through by the cases below.
     // Preview, so a focused button (which clicks on Enter regardless of modifiers) cannot swallow a shortcut.
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
@@ -5431,16 +5431,16 @@ public partial class MainWindow : Window
         if (e.Handled || (Keyboard.Modifiers & ModifierKeys.Control) == 0 || (Keyboard.Modifiers & ModifierKeys.Alt) != 0 ||
             Keyboard.FocusedElement is Visual focused && WorkerSettingsHost.IsAncestorOf(focused)) // typing in the worker tab
             return;
-        if (TtsView.IsKeyboardFocusWithin ? TtsForward(e.Key, Keyboard.Modifiers) : WindowShortcut(e.Key, (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
+        if (WindowShortcut(e.Key, (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
             e.Handled = true;
     }
 
-    // A Ctrl shortcut (Ctrl held, Alt not): true when it did something. OnPreviewKeyDown, and the Text to Speech page's keys (TtsForward).
+    // A Ctrl shortcut (Ctrl held, Alt not): true when it did something. OnPreviewKeyDown.
     private bool WindowShortcut(Key key, bool shift)
     {
         switch (key)
         {
-            case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible:
+            case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible && !TtsView.IsVisible: // the Studio speaks on Ctrl+Enter
                 StartCodeProject();
                 break;
             case Key.X when shift && (_process is not null || _chatBusy) && Keyboard.FocusedElement is not (TextBox or PasswordBox):
@@ -6340,7 +6340,6 @@ public partial class MainWindow : Window
         if (bui) // the site's radii: chips 6, controls 8, cards 10, windows 14
             (Resources["ControlRadius"], Resources["CardRadius"], Resources["PanelRadius"], Resources["SmallRadius"]) = (new CornerRadius(8), new CornerRadius(10), new CornerRadius(14), new CornerRadius(6));
         ThemeBackdrop.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
-        PushTtsTheme(); // the Text to Speech page's colours
     }
 
     // Accent colours selectable for every theme: key, label, accent, light accent, text on the accent.
@@ -6375,6 +6374,8 @@ public partial class MainWindow : Window
         else
             SetThemeBrush("AccentLight", accent.Light);
         SetThemeBrush("OnAccent", accent.On);
+        // Error text (the Text to Speech page): the usual red, darker on the light theme so it stays readable.
+        Resources["TtsDanger"] = new SolidColorBrush(_settings.Theme == "Parchment" ? Color.FromRgb(0xC4, 0x2B, 0x3C) : Color.FromRgb(0xFF, 0x66, 0x7A));
         // The editor's selection: the accent, see-through, so the selected text keeps its colours and still shows on any theme
         Resources["EditorSelection"] = new SolidColorBrush(Color.FromArgb(0x5C, accentColor.R, accentColor.G, accentColor.B));
         AccentLabel.Text = accent.Label;
