@@ -81,9 +81,8 @@ also want the sidebar regrouped under headers so the growing list of tabs reads 
   `MainWindow.Search.cs` 345, `MainWindow.ModelHub.cs` 1700) are updated to the new specified order. That's the
   behaviour changing, not a weakened test. The separate Memory/Knowledge checks become checks of the merged page.
 - Themed through the existing DynamicResources only, so every theme and accent works.
-- The moved settings keep their existing builders (`BuildSpeakOut`, `BuildTtsModels`, `BuildChatterbox`,
-  `BuildChatterboxVoices`, the microphone box). They are re-parented into the new page rather than rewritten. The
-  ui-smoke checks that open Settings › Voice now open the matching sub-tab.
+- The moved settings keep their behaviour and saved fields. Their WPF controls are replaced by web panels that call
+  the same voice logic through the bridge.
 
 ## Approaches
 
@@ -94,6 +93,13 @@ also want the sidebar regrouped under headers so the growing list of tabs reads 
   samples, so what you hear is what you save.
 - **Memory & Knowledge: one scrolling page (picked)** vs two tabs inside one page. Scrolling keeps both visible and
   needs no new controls. The jump links cover long Memory lists.
+
+## Web tab (decided by the user, 2026-11-29)
+
+The whole Text to Speech tab is web: the first try of a WPF frame that hosts web pages for occasional tabs. It is an
+HTML/CSS/JS page in a WebView2 inside the window, created when the tab opens and closed a minute after it is left, so its
+memory is only paid while in use. It looks like the concept, talks to the app's existing voice code through a message
+bridge, follows the app's theme live, and loads nothing from the network.
 
 ## Calls made for the user to check
 
