@@ -75,6 +75,7 @@ public partial class MainWindow
         SidebarList.Children.Clear();
         _sidebarMenus.Clear();
         _sidebarDrops.Clear();
+        _sections.Clear();
         var view = _store.View();
         if (AppSettings.Unified) // the test build: no Chat/Code switch; Chat's section on top, Code's below, each with its own lists
         {
@@ -102,7 +103,56 @@ public partial class MainWindow
             SidebarList.Children.Add(SidebarAction("", "Images", OpenImages));
             AddSidebarSection(view, NavChat.IsChecked == true, null);
         }
+        ApplySections();
         RefreshTitleChat(view);
+    }
+
+    // The collapsible sections of the unified sidebar: header name, index of its header in SidebarList (its rows run to the next one), chevron.
+    private readonly List<(string Name, int Start, TextBlock Chevron)> _sections = [];
+
+    // Hide the rows of each section the user collapsed (_settings.SidebarSectionsCollapsed) and show its chevron.
+    private void ApplySections()
+    {
+        for (var i = 0; i < _sections.Count; i++)
+        {
+            var (name, start, chevron) = _sections[i];
+            var collapsed = _settings.SidebarSectionsCollapsed.Contains(name);
+            chevron.Text = collapsed ? "▸" : "▾";
+            var end = i + 1 < _sections.Count ? _sections[i + 1].Start : SidebarList.Children.Count;
+            for (var r = start + 1; r < end; r++)
+                SidebarList.Children[r].Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    // A section's header: chevron and name; click, Enter or Space toggles it (saved in the settings), in place so the focus stays.
+    private Button SectionHeader(string name, string tag, double size, string brush, Thickness margin, Thickness padding)
+    {
+        var chevron = new TextBlock { Width = 14 };
+        var button = new Button { Content = new DockPanel { Children = { chevron, new TextBlock { Text = name } } }, Tag = tag, FontSize = size,
+            FontWeight = FontWeights.SemiBold, Margin = margin, Padding = padding, HorizontalContentAlignment = HorizontalAlignment.Left };
+        button.SetResourceReference(StyleProperty, "SidebarRow");
+        button.SetResourceReference(ForegroundProperty, brush);
+        AutomationProperties.SetName(button, name + " section");
+        _sections.Add((name, SidebarList.Children.Count, chevron));
+        button.Click += (_, _) =>
+        {
+            var list = _settings.SidebarSectionsCollapsed;
+            if (!list.Remove(name))
+                list.Add(name);
+            _settings.Save();
+            ApplySections();
+        };
+        return button;
+    }
+
+    // --self-test: SidebarSectionsCollapsed survives a save and load; a settings file without it loads as all expanded.
+    internal static void SidebarCollapseSelfTest()
+    {
+        var back = AppSettings.Parse(System.Text.Json.JsonSerializer.Serialize(new AppSettings { SidebarSectionsCollapsed = ["CHAT", "CREATOR SUITE"] }));
+        if (!back.SidebarSectionsCollapsed.SequenceEqual(["CHAT", "CREATOR SUITE"]))
+            throw new InvalidOperationException("Sidebar collapse self-test failed: the collapsed sections did not round-trip");
+        if (AppSettings.Parse("{\"Theme\":\"Graphite\"}").SidebarSectionsCollapsed.Count != 0)
+            throw new InvalidOperationException("Sidebar collapse self-test failed: a file without them is not all expanded");
     }
 
     // One kind's lists: its projects, RECENTS, then ARCHIVED. title (the unified sidebar): the section's name over them, with
@@ -117,8 +167,7 @@ public partial class MainWindow
         var suffix = title is null ? "" : ":" + kindName;
         if (title is not null)
         {
-            var label = new TextBlock { Text = title, Tag = "SECTION:" + title, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 18, 0, 2) };
-            label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            var label = SectionHeader(title, "SECTION:" + title, 12, "TextPrimary", new Thickness(0, 16, 0, 2), new Thickness(8, 2, 56, 2));
             // + starts a conversation of the section's kind; the folder beside it makes a project there
             Button HeaderButton(string glyph, string tag, string tip, double right, Action click)
             {
@@ -199,12 +248,10 @@ public partial class MainWindow
 
     private void OpenMemoryKnowledge() => OpenLearning("mk");
 
-    // A non-clickable group title over the sidebar's rows.
+    // A collapsible group title over the sidebar's rows.
     private FrameworkElement SidebarGroup(string title)
     {
-        var label = new TextBlock { Text = title, Tag = "GROUP:" + title, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 12, 0, 2) };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        return label;
+        return SectionHeader(title, "GROUP:" + title, 10.5, "Muted", new Thickness(0, 10, 0, 0), new Thickness(10, 2, 10, 2));
     }
     private Button SidebarAction(string glyph, string label, Action click)
     {

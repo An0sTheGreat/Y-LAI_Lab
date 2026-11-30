@@ -33,6 +33,7 @@ public partial class App : Application
             AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
+            AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
             ImageGen.ImageGenSelfTest();
             ImageMetadata.SelfTest();
             ModelShare.SelfTest();
