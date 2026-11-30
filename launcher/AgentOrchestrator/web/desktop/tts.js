@@ -456,3 +456,272 @@ addEventListener('hashchange', () => {
 });
 loadReading();
 loadDict();
+
+// ---- Voices › Kokoro (kokoro.*, blend.*): the build rows, the custom voice editor and saved list, the library ----
+// Nodes are built with textContent only; problems show in --danger. While reading.get's enabled is false (no Kokoro model) the
+// Custom voices and Voice library controls are disabled under the old hint; the build rows stay usable (that is where one downloads).
+let kBuilds = null, kAsk = '', kEnabled = true, blends = null, blendRows = [], blendEditing = null, savedAsk = '', renaming = '', libSeq = 0;
+const kRowKeys = {};
+const GATED = '#kCustom input, #kCustom select, #kCustom button, #kLibrary input, #kLibrary button';
+const el = (tag, cls = '', text) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const playBtn = label => { const b = el('button', 'mini'); b.innerHTML = `<svg viewBox="0 0 16 16"><path d="${PLAY}"/></svg>`; b.setAttribute('aria-label', label); b.title = label; return b; };
+const lnk = (act, text, cls = '') => { const b = el('button', 'lnk ' + cls, text); b.dataset.a = act; return b; };
+const ask = (title, text, ...acts) => { const d = el('div', 'ask'); d.append(el('b', '', title), el('span', '', text), ...acts); return d; };
+const gate = () => document.querySelectorAll(GATED).forEach(e => { e.disabled = !kEnabled; });
+function renderGate(s) {
+  kEnabled = s.enabled;
+  $('kHint').textContent = s.hints.disabled;
+  $('kHint').hidden = s.enabled;
+  gate();
+}
+
+// A build row's status updates in place; its links (and the confirm) are rebuilt only when what they offer changes, so a progress
+// push never replaces the Cancel link under the pointer. A push leaves a focused radio alone; a reply to the user's change does not.
+function renderBuilds(list, push = false) {
+  kBuilds = list;
+  for (const b of list) {
+    let row = $('kBuilds').querySelector(`.row2[data-id="${b.id}"]`);
+    if (!row) {
+      row = el('div', 'row2');
+      row.dataset.id = b.id;
+      const lab = el('label', 'radio'), r = el('input'), txt = el('span');
+      Object.assign(r, { type: 'radio', name: 'kBuild', value: b.id });
+      txt.append(el('b'), el('div', 'd'));
+      lab.append(r, txt);
+      row.append(lab, el('div', 'acts'));
+      $('kBuilds').append(row);
+    }
+    const radio = row.querySelector('input');
+    radio.setAttribute('aria-label', b.name);
+    row.querySelector('b').textContent = b.name;
+    row.querySelector('.d').textContent = b.status;
+    if (!push || radio !== document.activeElement) radio.checked = b.chosen;
+    const asking = kAsk === b.id && b.canDelete;
+    const key = JSON.stringify([b.downloading, b.downloaded, b.canDelete, asking, b.label, b.deleteNote]);
+    if (kRowKeys[b.id] === key) continue;
+    kRowKeys[b.id] = key;
+    const a = (act, text, label, cls = '') => { const e = el('a', cls, text); e.dataset.a = act; if (label) e.setAttribute('aria-label', label); return e; };
+    row.querySelector('.acts').replaceChildren(...(b.downloading ? [a('cancel', 'Cancel')]
+      : !b.downloaded ? [a('download', 'Download', 'Download ' + b.label, 'btnlike')]
+      : b.canDelete && !asking ? [a('delete', 'Delete', 'Delete ' + b.label)] : []));
+    row.querySelector('.ask')?.remove();
+    if (asking) row.append(ask('Delete voice model', `Delete the ${b.label} voice model (${Math.floor(b.size / 1048576)} MB)?${b.deleteNote}`, a('confirm', 'Delete', '', 'danger'), a('keep', 'Keep it')));
+  }
+}
+
+async function kokoro(cmd, args) {
+  try {
+    renderBuilds(await call(cmd, args));
+    $('kErr').textContent = '';
+  } catch (e) {
+    $('kErr').textContent = e;
+    for (const k in kRowKeys) delete kRowKeys[k];
+    if (kBuilds) renderBuilds(kBuilds); // the radio back on the chosen build
+  }
+}
+
+$('kBuilds').onclick = e => {
+  const a = e.target.closest('a[data-a]');
+  if (!a) return;
+  const id = a.closest('.row2').dataset.id, act = a.dataset.a;
+  if (act === 'delete' || act === 'keep') {
+    kAsk = act === 'delete' ? id : '';
+    renderBuilds(kBuilds);
+    return;
+  }
+  kAsk = '';
+  if (act === 'confirm') kokoro('kokoro.delete', { id, confirmed: true });
+  else kokoro('kokoro.' + act, act === 'cancel' ? {} : { id });
+};
+$('kBuilds').onchange = e => { if (e.target.name === 'kBuild') kokoro('kokoro.use', { id: e.target.value }); };
+on('kokoro.changed', l => renderBuilds(l, true));
+on('kokoro.progress', l => renderBuilds(l, true));
+
+// The blend editor: 2 to 4 rows of voice + share (0-1 in 0.05 steps, shown as whole %), drawn only on the user's own changes.
+const pct = w => Math.round(w * 100) + '%';
+function renderEditor() {
+  const L = blends.limits;
+  $('kBlend').replaceChildren(...blendRows.flatMap((p, i) => {
+    const box = el('span', 'inp'), sel = el('select'), r = el('input'), x = el('button', 'mini', '×');
+    sel.dataset.i = r.dataset.i = x.dataset.remove = i;
+    sel.setAttribute('aria-label', 'Blend voice');
+    fill(sel, blends.choices, p.voice);
+    box.append(sel);
+    Object.assign(r, { type: 'range', min: L.weight.min, max: L.weight.max, step: L.weight.step });
+    r.value = p.weight;
+    r.setAttribute('aria-label', 'Share of this voice');
+    x.title = 'Remove from the blend';
+    x.setAttribute('aria-label', 'Remove from the blend');
+    x.style.visibility = blendRows.length > L.minVoices ? '' : 'hidden';
+    return [box, r, el('b', '', pct(p.weight)), x];
+  }));
+  $('kAdd').hidden = blendRows.length >= L.maxVoices;
+  gate();
+}
+function resetEditor() {
+  blendEditing = null;
+  $('kName').value = blends.defaults.name;
+  blendRows = blends.defaults.parts.map(p => ({ ...p }));
+  renderEditor();
+}
+const blendMsg = (text, bad = false) => { $('kBlendMsg').textContent = text; $('kBlendMsg').className = 'note' + (bad ? ' bad' : ''); };
+const savedErr = text => { $('kSavedErr').textContent = text; };
+$('kBlend').addEventListener('input', e => {
+  if (e.target.type !== 'range') return;
+  blendRows[e.target.dataset.i].weight = +e.target.value;
+  e.target.nextElementSibling.textContent = pct(e.target.value);
+});
+$('kBlend').addEventListener('change', e => { if (e.target.tagName === 'SELECT') blendRows[e.target.dataset.i].voice = e.target.value; });
+$('kBlend').addEventListener('click', e => {
+  const x = e.target.closest('[data-remove]');
+  if (x && blendRows.length > blends.limits.minVoices) { blendRows.splice(+x.dataset.remove, 1); renderEditor(); }
+});
+$('kAdd').onclick = () => { if (blendRows.length < blends.limits.maxVoices) { blendRows.push({ ...blends.limits.add }); renderEditor(); } };
+$('kPlay').onclick = () => {
+  const name = $('kName').value.trim();
+  call('blend.play', name ? { parts: blendRows, name } : { parts: blendRows }).then(() => blendMsg(''), e => blendMsg(e, true));
+};
+$('kSave').onclick = async () => {
+  try {
+    renderBlends(await call('blend.save', { name: $('kName').value.trim(), parts: blendRows, replacing: blendEditing ?? '' }));
+    resetEditor();
+    blendMsg('Custom voice saved');
+  } catch (e) { blendMsg(e, true); }
+};
+
+// The saved custom voices: play, name, mix, Rename (inline: Enter or leaving the box commits, Esc cancels; a refused name keeps
+// the box open), Edit (into the editor; Save then replaces it) and Delete after a confirm. A push skips a list in use.
+function renderBlends(b, push = false) {
+  blends = b;
+  if (push && $('kSaved').contains(document.activeElement)) return;
+  $('kSaved').hidden = !b.voices.length;
+  $('kSaved').replaceChildren(...b.voices.map(v => {
+    const row = el('div', 'row2'), body = el('div', 'body'), acts = el('div', 'acts'), play = playBtn('Play ' + v.name);
+    row.dataset.name = v.name;
+    play.dataset.a = 'play';
+    if (renaming === v.name) {
+      const box = el('span', 'inp'), inp = el('input');
+      Object.assign(inp, { value: v.name, spellcheck: false });
+      inp.dataset.rename = v.name;
+      inp.setAttribute('aria-label', 'Rename ' + v.name);
+      box.append(inp);
+      body.append(box);
+    } else body.append(el('div', 't', v.name));
+    body.append(el('div', 'd', v.mixText));
+    if (savedAsk !== v.name) acts.append(lnk('rename', 'Rename'), lnk('edit', 'Edit'), lnk('delete', 'Delete'));
+    row.append(play, body, acts);
+    if (savedAsk === v.name) row.append(ask('Delete custom voice', `Delete "${v.name}"?`, lnk('confirm', 'Delete', 'danger'), lnk('keep', 'Keep it')));
+    return row;
+  }));
+  gate();
+}
+
+async function blendCall(cmd, args) {
+  try {
+    renderBlends(await call(cmd, args));
+    savedErr('');
+  } catch (e) { savedErr(e); }
+}
+
+$('kSaved').onclick = e => {
+  const b = e.target.closest('button[data-a]');
+  if (!b) return;
+  const name = b.closest('.row2').dataset.name, act = b.dataset.a;
+  if (act === 'play') call('blend.playSaved', { name }).then(() => savedErr(''), savedErr);
+  else if (act === 'edit') {
+    blendEditing = name;
+    $('kName').value = name;
+    blendRows = blends.voices.find(v => v.name === name).mix.map(p => ({ voice: p.voice, weight: p.weight }));
+    renderEditor();
+    blendMsg('');
+  } else if (act === 'rename') {
+    renaming = name;
+    savedAsk = '';
+    renderBlends(blends);
+    const i = $('kSaved').querySelector('[data-rename]');
+    i.focus();
+    i.select();
+  } else if (act === 'delete' || act === 'keep') {
+    savedAsk = act === 'delete' ? name : '';
+    renderBlends(blends);
+  } else if (act === 'confirm') {
+    savedAsk = '';
+    blendCall('blend.delete', { name, confirmed: true });
+  }
+};
+async function commitRename(inp) {
+  const from = inp.dataset.rename, to = inp.value.trim();
+  if (renaming !== from || inp.dataset.busy) return; // already committed or cancelled
+  if (to === from) { renaming = ''; renderBlends(blends); return; }
+  inp.dataset.busy = '1';
+  try {
+    const b = await call('blend.rename', { from, to });
+    renaming = '';
+    renderBlends(b);
+    savedErr('');
+  } catch (e) { savedErr(e); } // the box stays open, as the old one did
+  delete inp.dataset.busy;
+}
+$('kSaved').addEventListener('keydown', e => {
+  if (e.target.dataset.rename === undefined) return;
+  if (e.key === 'Enter') commitRename(e.target);
+  else if (e.key === 'Escape') { renaming = ''; renderBlends(blends); savedErr(''); }
+});
+$('kSaved').addEventListener('focusout', e => { if (e.target.dataset?.rename !== undefined) commitRename(e.target); });
+
+// The library: the search filters as you type (a later reply wins), grouped by language and accent
+async function loadLib() {
+  const seq = ++libSeq;
+  try {
+    const list = await call('kokoro.library', { q: $('kQ').value });
+    if (seq !== libSeq) return;
+    let group = null;
+    const out = [];
+    for (const v of list) {
+      if (v.group !== group) out.push(el('div', 'ghdr', group = v.group));
+      const row = el('div', 'row2'), body = el('div', 'body'), acts = el('div', 'acts'), prev = playBtn('Preview ' + v.id), use = el('button', 'chip', 'Use');
+      row.dataset.id = v.id;
+      prev.dataset.preview = v.id;
+      use.dataset.use = v.id;
+      use.setAttribute('aria-label', 'Use ' + v.label);
+      body.append(el('div', 't', v.label));
+      acts.append(prev, use);
+      row.append(body, el('span', 'g', v.gender), acts);
+      out.push(row);
+    }
+    $('kLib').replaceChildren(...(out.length ? out : [el('div', 'empty', 'No voice matches.')]));
+    $('kLibErr').textContent = '';
+    gate();
+  } catch (e) { $('kLibErr').textContent = e; }
+}
+$('kQ').addEventListener('input', loadLib);
+$('kLib').onclick = e => {
+  const p = e.target.closest('[data-preview]'), u = e.target.closest('[data-use]'), done = () => { $('kLibErr').textContent = ''; }, fail = x => { $('kLibErr').textContent = x; };
+  if (p) call('kokoro.play', { voice: p.dataset.preview }).then(done, fail);
+  if (u) call('kokoro.useVoice', { voice: u.dataset.use }).then(done, fail);
+};
+
+$('vView').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  $('vView').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  $('vv-kokoro').hidden = b.dataset.v !== 'kokoro';
+  $('vv-chatterbox').hidden = b.dataset.v !== 'chatterbox';
+};
+
+async function loadKokoro() {
+  call('reading.get').then(renderGate, () => {});
+  kokoro('kokoro.builds');
+  try {
+    const first = !blends;
+    renderBlends(await call('blend.list'));
+    if (first) resetEditor();
+  } catch (e) { blendMsg(e, true); }
+  loadLib();
+}
+on('reading.changed', s => {
+  renderGate(s);
+  if (blends) call('blend.list').then(b => renderBlends(b, true), () => {}); // a blend saved, renamed or deleted elsewhere
+});
+addEventListener('hashchange', () => { if (location.hash === '#voices') loadKokoro(); });
+loadKokoro();

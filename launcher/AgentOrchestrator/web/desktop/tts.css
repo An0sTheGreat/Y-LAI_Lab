@@ -126,5 +126,25 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .row2 .acts { display:flex; gap:16px; align-items:center; color:var(--muted); font-size:13px; white-space:nowrap; }
 .row2 .acts a { cursor:pointer; } .row2 .acts a:hover { color:var(--text); } .row2 .acts a.danger { color:var(--danger); }
 
+/* Voices: the Kokoro builds, custom voices and library (the concept's shell.css rows) */
+.seg.small { display:inline-grid; width:260px; }
+.w200 { width:200px; }
+.addrow { display:flex; gap:10px; align-items:center; margin:0 0 14px; flex-wrap:wrap; }
+.radio { display:flex; gap:10px; align-items:center; cursor:pointer; flex:1; min-width:0; } .radio input { accent-color:var(--accent); margin:0; }
+.btnlike { color:var(--text) !important; border:1px solid var(--line); border-radius:7px; padding:3px 10px; }
+#t-voices .row2 { flex-wrap:wrap; border-top:1px solid var(--line); } #t-voices .row2:first-child { border-top:0; }
+#t-voices .row2 .g { color:var(--muted); font-size:12.5px; width:70px; }
+.ghdr { font-weight:600; font-size:12.5px; padding:12px 16px 4px; border-top:1px solid var(--line); } .ghdr:first-child { border-top:0; }
+#t-voices .ghdr + .row2 { border-top:0; }
+.empty { padding:10px 16px; color:var(--muted); font-size:12.5px; }
+.ask { flex-basis:100%; display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; font-size:12.5px; }
+.ask a { cursor:pointer; color:var(--muted); }
+.lnk { border:0; background:transparent; padding:0; color:var(--muted); cursor:pointer; font-size:13px; } .lnk:hover { color:var(--text); }
+.lnk.danger, .ask a.danger { color:var(--danger); }
+.blend { display:grid; grid-template-columns:minmax(0,240px) 1fr 50px 26px; gap:8px 12px; align-items:center; font-size:13px; }
+.blend b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); text-align:right; font-weight:400; }
+#kBlendMsg:empty, #kSavedErr:empty, #kLibErr:empty, #kErr:empty { display:none; }
+#t-voices [disabled] { opacity:.5; cursor:default; }
+
 @media (max-width:1100px) { .grid { grid-template-columns:1fr; } }
 @media (max-width:760px) { .rng, .w240 { width:160px; } .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }

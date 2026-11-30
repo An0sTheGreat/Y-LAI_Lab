@@ -440,13 +440,7 @@ public partial class MainWindow
         }
         static string Row(Dictionary<string, JsonElement> builds, string id) => builds.TryGetValue(id, out var b)
             ? $"{b.GetProperty("status").GetString()} downloaded:{b.GetProperty("downloaded").GetBoolean()} canDelete:{b.GetProperty("canDelete").GetBoolean()}" : "missing";
-        static void Fake(TtsModel m)
-        {
-            Directory.CreateDirectory(m.Folder);
-            foreach (var f in m.Files)
-                using (var file = File.Create(m.File(f.Name)))
-                    file.SetLength(f.Size);
-        }
+        static void Fake(TtsModel m) => FakeTtsModel(m);
         var before = JsonSerializer.Serialize(_settings.Tts);
         var voicesBefore = JsonSerializer.Serialize(_settings.CustomVoices);
         try
@@ -833,6 +827,7 @@ public partial class MainWindow
                 ok &= Fail($"Text to Speech: {mods}+{key} should be {(mods == ModifierKeys.None ? "the page's" : "forwarded to the window")}");
         ok &= await TtsStudioPageSmoke(Fail, Js, Until);
         ok &= await TtsReadingPageSmoke(Fail, Js, Until);
+        ok &= await TtsVoicesPageSmoke(Fail, Js, Until);
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
@@ -1108,6 +1103,87 @@ public partial class MainWindow
             _speechTest = false;
             _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
             _settings.Save();
+            PushReading();
+        }
+        return ok;
+    }
+
+    // Stub model files of the exact sizes in the smoke's data folder: the build reads as downloaded.
+    private static void FakeTtsModel(TtsModel m)
+    {
+        Directory.CreateDirectory(m.Folder);
+        foreach (var f in m.Files)
+            using (var file = File.Create(m.File(f.Name)))
+                file.SetLength(f.Size);
+    }
+
+    // The Voices panel's Kokoro view on the real page: the build rows' status and Delete (with stub model files), the library's
+    // Use disabled without a model, a blend made and saved through the editor, the empty name's --danger refusal, and "brit".
+    private async Task<bool> TtsVoicesPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    {
+        var ok = true;
+        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
+        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        var before = JsonSerializer.Serialize(_settings.Tts);
+        var voicesBefore = JsonSerializer.Serialize(_settings.CustomVoices);
+        // each row as "id|status|delete if offered|chosen if its radio is checked"
+        const string rows = "[...document.querySelectorAll('#kBuilds .row2')].map(r => [r.dataset.id, r.querySelector('.d')?.textContent, r.querySelector('[data-a=delete]') ? 'delete' : '', r.querySelector('input[type=radio]')?.checked ? 'chosen' : ''].join('|')).join(';')";
+        const string uses = "(() => { const u = [...document.querySelectorAll('#kLib button[data-use]')]; return u.length ? (u.every(b => b.disabled) ? 'disabled' : u.every(b => !b.disabled) ? 'enabled' : 'mixed') : 'none'; })()";
+        try
+        {
+            await Js("location.hash = 'voices'");
+            const string fresh = "\"full|Not downloaded||chosen;compact|Not downloaded||\"";
+            if (!TtsModels.Ready && await Until(rows, r => r == fresh) is var none && none != fresh)
+                ok &= Fail($"Voices page: with no build downloaded the rows read {none}, expected {fresh}");
+            if (!TtsModels.Ready && await Until(uses, r => r == "\"disabled\"") is var off && off != "\"disabled\"")
+                ok &= Fail($"Voices page: without a voice model the library's Use buttons are {off}, expected disabled");
+
+            foreach (var m in TtsModels.All)
+                FakeTtsModel(m);
+            RefreshVoiceStatus();
+            PushReading();
+            const string both = "\"full|Ready · reading||chosen;compact|Downloaded|delete|\"";
+            if (await Until(rows, r => r == both) is var ready && ready != both)
+                ok &= Fail($"Voices page: with both builds downloaded the rows read {ready}, expected {both}");
+            if (await Until(uses, r => r == "\"enabled\"") is var on && on != "\"enabled\"")
+                ok &= Fail($"Voices page: with a voice model the library's Use buttons are {on}, expected enabled");
+
+            // a blend made in the editor (a name and two voices) and saved: the saved list shows it
+            await Js("{ const n = document.getElementById('kName'); n.value = 'Smoke page'; n.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelectorAll('#kBlend select'); s[0].value = 'af_bella'; s[0].dispatchEvent(new Event('change', { bubbles: true })); s[1].value = 'af_sky'; s[1].dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('kSave').click(); }");
+            const string saved = "[...document.querySelectorAll('#kSaved .row2')].map(r => r.querySelector('.t')?.textContent + ' = ' + r.querySelector('.d')?.textContent).join(';')";
+            var list = await Until(saved, r => r?.Contains("Smoke page = af_bella 50% + af_sky 50%") == true);
+            if (list?.Contains("Smoke page = af_bella 50% + af_sky 50%") != true || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
+                ok &= Fail($"Voices page: Save with \"Smoke page\", af_bella and af_sky left the saved list {list}");
+
+            // Save with no name: SaveBlend's text in --danger, nothing saved
+            var count = AppSettings.Load().CustomVoices.Count;
+            await Js("{ const n = document.getElementById('kName'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('kSave').click(); }");
+            const string refused = "(() => { const e = document.getElementById('kBlendMsg'), p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const d = getComputedStyle(p).color; p.remove(); return { text: e.textContent, danger: getComputedStyle(e).color === d }; })()";
+            var shown = Obj(await Until(refused, r => Str(Obj(r), "text") == "Name the custom voice"));
+            if (Str(shown, "text") != "Name the custom voice" || !Flag(shown, "danger") || AppSettings.Load().CustomVoices.Count != count)
+                ok &= Fail($"Voices page: Save with no name showed {shown}, expected \"Name the custom voice\" in --danger and nothing saved");
+
+            // "brit" in the library search: only the British voices, all of them, under British headers
+            var british = JsonSerializer.Serialize(string.Join(",", Tts.Voices.Where(v => v.Accent == "British").Select(v => v.Name).Order()));
+            await Js("{ const q = document.getElementById('kQ'); q.value = 'brit'; q.dispatchEvent(new Event('input', { bubbles: true })); }");
+            const string lib = "[...document.querySelectorAll('#kLib .row2')].map(r => r.dataset.id).sort().join(',')";
+            var found = await Until(lib, r => r == british);
+            var headers = await Js("[...document.querySelectorAll('#kLib .ghdr')].every(h => h.textContent.includes('British'))");
+            if (found != british || headers != "true")
+                ok &= Fail($"Voices page: \"brit\" listed {found} (headers British: {headers}), expected {british}");
+        }
+        finally
+        {
+            foreach (var model in TtsModels.All)
+                if (Directory.Exists(model.Folder))
+                    Directory.Delete(model.Folder, recursive: true);
+            _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
+            _settings.CustomVoices = JsonSerializer.Deserialize<List<CustomVoice>>(voicesBefore)!;
+            _settings.Save();
+            TtsModels.Chosen = _settings.Tts.Model;
+            RefreshVoiceStatus();
+            FillVoicePickers();
             PushReading();
         }
         return ok;
