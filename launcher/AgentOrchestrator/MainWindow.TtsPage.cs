@@ -74,8 +74,8 @@ public partial class MainWindow
             _ttsPanels[key] = panel;
             page.Children.Add(panel);
         }
-        foreach (var key in new[] { "studio", "voices" }) // Tasks 2-4 build these
-            _ttsPanels[key].Children.Add(TtsText("This part of Text to Speech is being rebuilt.", 13, muted: true));
+        _ttsPanels["studio"].Children.Add(TtsText("This part of Text to Speech is being rebuilt.", 13, muted: true)); // Task 4 builds it
+        BuildTtsVoices(_ttsPanels["voices"]);
         BuildTtsReading(_ttsPanels["reading"]);
         BuildTtsDictation(_ttsPanels["dictation"]);
         TtsView.Children.Clear();
@@ -91,7 +91,9 @@ public partial class MainWindow
             panel.Visibility = key == _ttsTab ? Visibility.Visible : Visibility.Collapsed;
             _ttsTabButtons[key].IsChecked = key == _ttsTab;
         }
-        if (_ttsTab == "reading")
+        if (_ttsTab == "voices")
+            _ = TtsLoadVoices();
+        else if (_ttsTab == "reading")
             _ = TtsLoadReading();
         else if (_ttsTab == "dictation")
             _ = TtsLoadDictation();
@@ -102,8 +104,14 @@ public partial class MainWindow
     {
         switch (evt)
         {
-            case "reading.changed": RenderReading(data, push: true); break;
+            case "reading.changed":
+                RenderReading(data, push: true);
+                RenderVoicesGate(data);
+                if (_blends.ValueKind == JsonValueKind.Object) // a blend saved, renamed or deleted elsewhere
+                    _ = TtsTry("blend.list", null, _kSavedErr).ContinueWith(t => { if (t.Result is { } b) RenderBlends(b, push: true); }, TaskScheduler.FromCurrentSynchronizationContext());
+                break;
             case "dictation.progress": RenderDictation(data); break;
+            case "kokoro.changed" or "kokoro.progress": RenderBuilds(data, push: true); break;
         }
     }
 

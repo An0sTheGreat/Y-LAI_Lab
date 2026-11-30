@@ -916,6 +916,7 @@ public partial class MainWindow
         if (TtsView.Children.Count != 1 || !ReferenceEquals(TtsView.Children[0], page) || SmokeFind<Microsoft.Web.WebView2.Wpf.WebView2CompositionControl>(TtsView, _ => true) is not null)
             ok &= Fail($"Text to Speech: 20 opens left {TtsView.Children.Count} children (the first page kept: {TtsView.Children.Count == 1 && ReferenceEquals(TtsView.Children[0], page)})");
         ok &= await TtsReadingPageSmoke(Fail);
+        ok &= await TtsVoicesPageSmoke(Fail);
         return ok;
     }
 
@@ -1263,89 +1264,127 @@ public partial class MainWindow
                 file.SetLength(f.Size);
     }
 
-#if TTS_WEB_PAGE_SMOKES // Task 2-3: the Voices and Chatterbox page smokes, rewritten on the WPF Voices
-    // The Voices panel's Kokoro view on the real page: the build rows' status and Delete (with stub model files), the library's
-    // Use disabled without a model, a blend made and saved through the editor, the empty name's --danger refusal, and "brit".
-    private async Task<bool> TtsVoicesPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    // The Voices panel's Kokoro view on the WPF page: the build rows' status and Delete (with stub model files; Delete asks with
+    // Choose and deletes nothing when cancelled), the library's Use disabled without a model, a blend made and saved through the
+    // editor, the editor's limits, a saved voice's Delete asking first, the empty name's refusal in the error colour, and "brit".
+    private async Task<bool> TtsVoicesPageSmoke(Func<string, bool> Fail)
     {
         var ok = true;
-        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
-        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
-        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        async Task<bool> Until(Func<bool> done)
+        {
+            for (var i = 0; i < 50 && !done(); i++)
+                await Task.Delay(100);
+            return done();
+        }
+        var panel = _ttsPanels["voices"];
+        static IEnumerable<T> All<T>(DependencyObject d) where T : DependencyObject =>
+            (d is T t ? new[] { t } : Enumerable.Empty<T>()).Concat(LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().SelectMany(All<T>));
+        T? Named<T>(string name) where T : FrameworkElement => All<T>(panel).FirstOrDefault(e => AutomationProperties.GetName(e) == name);
+        IEnumerable<FrameworkElement> Tagged(string prefix) => All<FrameworkElement>(panel).Where(e => e.Tag is string s && s.StartsWith(prefix));
+        // each build row as "id|status|delete if offered|chosen if its radio is checked"
+        string Rows() => string.Join(";", Tagged("TtsBuild:").Select(r => string.Join("|", ((string)r.Tag)[9..],
+            All<RadioButton>(r).FirstOrDefault() is { } radio ? ((TextBlock)((StackPanel)radio.Content).Children[1]).Text : "",
+            All<Button>(r).Any(b => b.Content as string == "Delete") ? "delete" : "", All<RadioButton>(r).FirstOrDefault()?.IsChecked == true ? "chosen" : "")));
+        string Uses() => Tagged("TtsLib:").SelectMany(All<Button>).Where(b => b.Content as string == "Use").ToList() is { Count: > 0 } u
+            ? u.All(b => !b.IsEnabled) ? "disabled" : u.All(b => b.IsEnabled) ? "enabled" : "mixed" : "none";
         var before = JsonSerializer.Serialize(_settings.Tts);
         var voicesBefore = JsonSerializer.Serialize(_settings.CustomVoices);
-        // each row as "id|status|delete if offered|chosen if its radio is checked"
-        const string rows = "[...document.querySelectorAll('#kBuilds .row2')].map(r => [r.dataset.id, r.querySelector('.d')?.textContent, r.querySelector('[data-a=delete]') ? 'delete' : '', r.querySelector('input[type=radio]')?.checked ? 'chosen' : ''].join('|')).join(';')";
-        const string uses = "(() => { const u = [...document.querySelectorAll('#kLib button[data-use]')]; return u.length ? (u.every(b => b.disabled) ? 'disabled' : u.every(b => !b.disabled) ? 'enabled' : 'mixed') : 'none'; })()";
+        var choiceWas = _codeChoice;
+        var asked = new List<string>();
+        string? answer = null;
+        _codeChoice = title => { asked.Add(title); return answer; }; // answers the real Choose
         try
         {
-            await Js("location.hash = 'voices'");
-            const string fresh = "\"full|Not downloaded||chosen;compact|Not downloaded||\"";
+            ShowTtsTab("voices");
+            const string fresh = "full|Not downloaded||chosen;compact|Not downloaded||";
             // the smoke's own data folder never holds a model, so these run unconditionally
             if (TtsModels.Ready)
                 ok &= Fail("Voices page: a voice model is present in the smoke's data folder, so the no-model checks cannot mean anything");
-            if (await Until(rows, r => r == fresh) is var none && none != fresh)
-                ok &= Fail($"Voices page: with no build downloaded the rows read {none}, expected {fresh}");
-            if (await Until(uses, r => r == "\"disabled\"") is var off && off != "\"disabled\"")
-                ok &= Fail($"Voices page: without a voice model the library's Use buttons are {off}, expected disabled");
-            var radios = await Js("[...document.querySelectorAll('#kBuilds input[type=radio]')].map(r => r.disabled).join()");
-            if (radios != "\"false,false\"")
-                ok &= Fail($"Voices page: with the gate on the build radios' disabled flags are {radios}, expected false,false (a download starts there)");
+            if (!await Until(() => Rows() == fresh))
+                ok &= Fail($"Voices page: with no build downloaded the rows read {Rows()}, expected {fresh}");
+            if (!await Until(() => Uses() == "disabled"))
+                ok &= Fail($"Voices page: without a voice model the library's Use buttons are {Uses()}, expected disabled");
+            if (Tagged("TtsBuild:").SelectMany(All<RadioButton>).Any(r => !r.IsEnabled))
+                ok &= Fail("Voices page: with the gate on a build radio is disabled, expected both enabled (a download starts there)");
 
             foreach (var m in TtsModels.All)
                 FakeTtsModel(m);
             RefreshVoiceStatus();
             PushReading();
-            const string both = "\"full|Ready · reading||chosen;compact|Downloaded|delete|\"";
-            if (await Until(rows, r => r == both) is var ready && ready != both)
-                ok &= Fail($"Voices page: with both builds downloaded the rows read {ready}, expected {both}");
-            if (await Until(uses, r => r == "\"enabled\"") is var on && on != "\"enabled\"")
-                ok &= Fail($"Voices page: with a voice model the library's Use buttons are {on}, expected enabled");
+            const string both = "full|Ready · reading||chosen;compact|Downloaded|delete|";
+            if (!await Until(() => Rows() == both))
+                ok &= Fail($"Voices page: with both builds downloaded the rows read {Rows()}, expected {both}");
+            if (!await Until(() => Uses() == "enabled"))
+                ok &= Fail($"Voices page: with a voice model the library's Use buttons are {Uses()}, expected enabled");
+
+            // a build's Delete asks first: cancelled, the build stays; confirmed, it goes
+            if (Named<Button>("Delete Compact") is { } del)
+                SmokeClick(del);
+            await Task.Delay(300);
+            if (asked.SingleOrDefault() != "Delete voice model" || !TtsModels.Compact.Ready)
+                ok &= Fail($"Voices page: Delete Compact cancelled asked [{string.Join(", ", asked)}] and left it {(TtsModels.Compact.Ready ? "downloaded" : "deleted")}, expected one \"Delete voice model\" and kept");
+            asked.Clear();
+            answer = "delete";
+            if (Named<Button>("Delete Compact") is { } del2)
+                SmokeClick(del2);
+            const string deleted = "full|Ready · reading||chosen;compact|Not downloaded||";
+            if (!await Until(() => Rows() == deleted) || TtsModels.Compact.Ready || asked.Count != 1)
+                ok &= Fail($"Voices page: Delete Compact confirmed left the rows {Rows()} (asked {asked.Count}), expected {deleted}");
+            answer = null;
 
             // a blend made in the editor (a name and two voices) and saved: the saved list shows it
-            await Js("{ const n = document.getElementById('kName'); n.value = 'Smoke page'; n.dispatchEvent(new Event('input', { bubbles: true })); const s = document.querySelectorAll('#kBlend select'); s[0].value = 'af_bella'; s[0].dispatchEvent(new Event('change', { bubbles: true })); s[1].value = 'af_sky'; s[1].dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('kSave').click(); }");
-            const string saved = "[...document.querySelectorAll('#kSaved .row2')].map(r => r.querySelector('.t')?.textContent + ' = ' + r.querySelector('.d')?.textContent).join(';')";
-            var list = await Until(saved, r => r?.Contains("Smoke page = af_bella 50% + af_sky 50%") == true);
-            if (list?.Contains("Smoke page = af_bella 50% + af_sky 50%") != true || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
-                ok &= Fail($"Voices page: Save with \"Smoke page\", af_bella and af_sky left the saved list {list}");
+            var name = Named<TextBox>("Custom voice name");
+            var boxes = All<ComboBox>(panel).Where(b => AutomationProperties.GetName(b) == "Blend voice").ToList();
+            if (name is null || boxes.Count != 2 || Named<Button>("Save") is not { } save || Named<Button>("Add a voice") is not { } add || Named<TextBox>("Search voices") is not { } search)
+                return Fail($"Voices page: no editor (name box {name is not null}, {boxes.Count} blend voices) or no Save, Add a voice or search");
+            name.Text = "Smoke page";
+            boxes[0].SelectedValue = "af_bella";
+            boxes[1].SelectedValue = "af_sky";
+            SmokeClick(save);
+            string Saved() => string.Join(";", Tagged("TtsSaved:").Select(r => ((string)r.Tag)[9..] + " = " + string.Join(" ", All<TextBlock>(r).Select(t => t.Text))));
+            if (!await Until(() => Saved().Contains("Smoke page = Smoke page af_bella 50% + af_sky 50%")) || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
+                ok &= Fail($"Voices page: Save with \"Smoke page\", af_bella and af_sky left the saved list {Saved()}");
 
             // the editor's limits: Add a voice hides at 4 rows, the remove buttons hide at 2
-            const string editor = "(() => { const rm = [...document.querySelectorAll('#kBlend [data-remove]')]; return { rows: rm.length, add: !document.getElementById('kAdd').hidden, remove: rm.some(x => x.style.visibility !== 'hidden') }; })()";
-            var two = Obj(await Js(editor));
-            await Js("{ document.getElementById('kAdd').click(); document.getElementById('kAdd').click(); }");
-            var four = Obj(await Js(editor));
-            await Js("{ document.querySelector('#kBlend [data-remove]').click(); document.querySelector('#kBlend [data-remove]').click(); }");
-            var back = Obj(await Js(editor));
-            if (!Flag(two, "add") || Flag(two, "remove") || four.GetProperty("rows").GetInt32() != 4 || Flag(four, "add") || !Flag(four, "remove") || back.GetProperty("rows").GetInt32() != 2 || Flag(back, "remove"))
+            List<Button> Removes() => All<Button>(panel).Where(b => AutomationProperties.GetName(b) == "Remove from the blend").ToList();
+            (int, bool, bool) Editor() => (Removes().Count, add.Visibility == Visibility.Visible, Removes().Any(x => x.Visibility == Visibility.Visible));
+            var two = Editor();
+            SmokeClick(add);
+            SmokeClick(add);
+            var four = Editor();
+            SmokeClick(Removes()[0]);
+            SmokeClick(Removes()[0]);
+            var back = Editor();
+            if (two != (2, true, false) || four != (4, false, true) || back != (2, true, false))
                 ok &= Fail($"Voices page: editor limits read {two} / {four} / {back}, expected Add visible and remove hidden at 2 rows, Add hidden and remove shown at 4");
 
-            // Delete on a saved voice needs a second click: the first only shows the confirm
-            const string savedRow = "[...document.querySelectorAll('#kSaved .row2')].find(r => r.dataset.name === 'Smoke page')";
-            await Js(savedRow + ".querySelector('[data-a=delete]').click()");
-            var confirmShown = await Js("!!" + savedRow + ".querySelector('.ask')");
-            if (confirmShown != "true" || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
-                ok &= Fail($"Voices page: the first Delete click left the confirm shown {confirmShown} and \"Smoke page\" {(AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page") ? "kept" : "deleted")}, expected the confirm shown and the voice kept");
-            await Js(savedRow + ".querySelector('[data-a=keep]').click()");
+            // Delete on a saved voice asks first: cancelled, the voice stays
+            asked.Clear();
+            if (Named<Button>("Delete Smoke page") is { } delSaved)
+                SmokeClick(delSaved);
+            await Task.Delay(300);
+            if (asked.SingleOrDefault() != "Delete custom voice" || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
+                ok &= Fail($"Voices page: Delete \"Smoke page\" cancelled asked [{string.Join(", ", asked)}], expected one \"Delete custom voice\" and the voice kept");
 
-            // Save with no name: SaveBlend's text in --danger, nothing saved
+            // Save with no name: SaveBlend's text in the error colour, nothing saved
             var count = AppSettings.Load().CustomVoices.Count;
-            await Js("{ const n = document.getElementById('kName'); n.value = ''; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('kSave').click(); }");
-            const string refused = "(() => { const e = document.getElementById('kBlendMsg'), p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const d = getComputedStyle(p).color; p.remove(); return { text: e.textContent, danger: getComputedStyle(e).color === d }; })()";
-            var shown = Obj(await Until(refused, r => Str(Obj(r), "text") == "Name the custom voice"));
-            if (Str(shown, "text") != "Name the custom voice" || !Flag(shown, "danger") || AppSettings.Load().CustomVoices.Count != count)
-                ok &= Fail($"Voices page: Save with no name showed {shown}, expected \"Name the custom voice\" in --danger and nothing saved");
+            name.Text = "";
+            SmokeClick(save);
+            if (!await Until(() => _kBlendMsg.Text == "Name the custom voice") || _kBlendMsg.Foreground is not SolidColorBrush red || red.Color != ((SolidColorBrush)TtsRed).Color
+                    || AppSettings.Load().CustomVoices.Count != count)
+                ok &= Fail($"Voices page: Save with no name showed \"{_kBlendMsg.Text}\", expected \"Name the custom voice\" in the error colour and nothing saved");
 
             // "brit" in the library search: only the British voices, all of them, under British headers
-            var british = JsonSerializer.Serialize(string.Join(",", Tts.Voices.Where(v => v.Accent == "British").Select(v => v.Name).Order()));
-            await Js("{ const q = document.getElementById('kQ'); q.value = 'brit'; q.dispatchEvent(new Event('input', { bubbles: true })); }");
-            const string lib = "[...document.querySelectorAll('#kLib .row2')].map(r => r.dataset.id).sort().join(',')";
-            var found = await Until(lib, r => r == british);
-            var headers = await Js("[...document.querySelectorAll('#kLib .ghdr')].every(h => h.textContent.includes('British'))");
-            if (found != british || headers != "true")
-                ok &= Fail($"Voices page: \"brit\" listed {found} (headers British: {headers}), expected {british}");
+            var british = string.Join(",", Tts.Voices.Where(v => v.Accent == "British").Select(v => v.Name).Order());
+            search.Text = "brit";
+            string Lib() => string.Join(",", Tagged("TtsLib:").Select(r => ((string)r.Tag)[7..]).Order());
+            List<TextBlock> Headers() => All<TextBlock>(panel).Where(t => t.Tag as string == "TtsLibGroup").ToList();
+            if (!await Until(() => Lib() == british) || Headers().Count == 0 || !Headers().All(h => h.Text.Contains("British")))
+                ok &= Fail($"Voices page: \"brit\" listed {Lib()} (headers {string.Join(", ", Headers().Select(h => h.Text))}), expected {british}");
         }
         finally
         {
+            _codeChoice = choiceWas;
             foreach (var model in TtsModels.All)
                 if (Directory.Exists(model.Folder))
                     Directory.Delete(model.Folder, recursive: true);
@@ -1360,6 +1399,7 @@ public partial class MainWindow
         return ok;
     }
 
+#if TTS_WEB_PAGE_SMOKES // Task 3: the Chatterbox page smoke, rewritten on the WPF Voices
     // The Voices panel's Chatterbox view on the real page, with the _cb* stubs: the not-installed status and hint, then with _cbTest
     // (shown as if installed) an 8 s file through the page opens the editor (its waveform drawn, SetDraft's status), "AF_Heart" is
     // refused in --danger, a valid name saves into the list, Delete confirms in the page first, Record turns into Stop and leaves a
