@@ -27,6 +27,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseSystemMonitor();
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(TtsView, true);

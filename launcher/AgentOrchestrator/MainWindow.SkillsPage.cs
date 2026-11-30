@@ -19,6 +19,7 @@ public partial class MainWindow
         CloseModelSettings();
         CloseImages();
         CloseTts();
+        CloseSystemMonitor();
         CloseLearning();
         RenderSkillsPage();
         Reveal(CodeView, false);

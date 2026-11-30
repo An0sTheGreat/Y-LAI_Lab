@@ -67,6 +67,7 @@ public partial class MainWindow
         }
         if (WindowState != WindowState.Minimized)
             _trayRestore = WindowState;
+        _systemMonitor?.Stop(); // no polling from the tray; ShowFromTray starts it again if the page is open
         Hide();
         if (!quiet && !_trayTold)
             _tray.ShowBalloonTip(4000, "Agent Orchestrator is still running", "It keeps working in the tray. Click its icon to open it, or right-click it to quit.",
@@ -77,6 +78,8 @@ public partial class MainWindow
     internal void ShowFromTray()
     {
         Show();
+        if (_systemMonitorOpen)
+            SystemMonitor.Start();
         if (WindowState == WindowState.Minimized)
             WindowState = _trayRestore;
         Activate();

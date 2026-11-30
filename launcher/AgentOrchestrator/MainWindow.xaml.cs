@@ -2537,8 +2537,8 @@ public partial class MainWindow : Window
                 // a section header's + and folder buttons ("+new:code", "+project:code")
                 void ClickHeader(string tag) => SidebarList.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Single(b => (string?)b.Tag == tag)
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                // New, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge), then the CHAT section (no chats yet: its empty line) over the CODE section
-                const string top = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,SECTION:CHAT,?,SECTION:CODE";
+                // New, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge, System Monitoring), then the CHAT section (no chats yet: its empty line) over the CODE section
+                const string top = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
                 if (Rows() != top + ",RECENTS:code,B,A" || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
@@ -6108,6 +6108,7 @@ public partial class MainWindow : Window
         CloseLearning();
         CloseImages();
         CloseTts();
+        CloseSystemMonitor();
         NavCode.IsChecked = code;
         NavChat.IsChecked = chat;
         RefreshCardVisibility(); // the run output skips RefreshChatTarget below
@@ -6540,6 +6541,7 @@ public partial class MainWindow : Window
         _speechClosing.Cancel(); // a phone's sentence being made stops, so neither the web server nor Tts.Shutdown waits on it
         WaitForWebAppStop(TimeSpan.FromSeconds(5)); // Serve's route would outlive the app (502 on the phone)
         StopShare();
+        StopStatsListener();
         StopLocalApi();
         _hubDlCts?.Cancel(); // the Model Hub download keeps its .incomplete file: Resume next time
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;

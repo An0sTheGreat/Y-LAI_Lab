@@ -117,6 +117,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseTts();
+        CloseSystemMonitor();
         ScanImageFolder();
         if (ImagesView.Children.Count == 0)
             BuildImagesPage();
