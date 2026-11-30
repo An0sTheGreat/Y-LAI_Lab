@@ -151,7 +151,7 @@ public partial class MainWindow
                 || bottom.Children.IndexOf(row) >= bottom.Children.IndexOf(profile) || bottom.Children.IndexOf(CallPanel) >= bottom.Children.IndexOf(row))
                 return Fail("the call button is not right above the profile row, or the visualizer not above it");
             RefreshCallButton();
-            if (CallReady(out var why) || CallButton.IsEnabled || CallButton.ToolTip as string != why || !why.Contains("Settings > Voice"))
+            if (CallReady(out var why) || CallButton.IsEnabled || CallButton.ToolTip as string != why || !why.Contains("Text to Speech"))
                 return Fail($"without the models: enabled {CallButton.IsEnabled}, tooltip {CallButton.ToolTip}");
             _dictationFeed = f => feed = f;
             var heard = "Hello there";

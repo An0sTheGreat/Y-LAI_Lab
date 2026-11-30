@@ -28,7 +28,7 @@ public partial class MainWindow
         };
     }
 
-    // A page in place of Code and Chat, as Remote API and Models Hub are (each closes the others).
+    // A page in place of Code and Chat, as Remote API and Model Hub are (each closes the others).
     private void OpenModelSettings()
     {
         CloseRemoteApi();
@@ -36,6 +36,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseTts();
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(ModelSettingsView, true);

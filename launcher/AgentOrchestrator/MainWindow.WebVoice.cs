@@ -12,10 +12,11 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private const int WebDictateMax = 10 * 60 * Speech.Rate * 2; // 10 minutes: 19,200,000 bytes
-    private const string WebDictateNotReady = "Download the speech model on the PC (Settings > Voice)";
+    private const string WebDictateNotReady = "Download the speech model on the PC (Text to Speech)";
 
     // The smoke's stand-in for Speech.Recognizer(), so a phrase comes back without the models (null: the real recognizer).
     private Func<float[], string>? _webTranscribe;
+    private int _webDictating; // phone dictations in flight
 
     private (int, object) WebDictateState() => (200, new { ready = _webTranscribe is not null || SpeechModels.Ready });
 
@@ -28,14 +29,19 @@ public partial class MainWindow
         var stand = _webTranscribe;
         if (stand is null && !SpeechModels.Ready)
             return (409, new { error = WebDictateNotReady });
-        return await Task.Run<(int, object)>(() =>
+        Interlocked.Increment(ref _webDictating);
+        try
         {
-            Func<float[], string> transcribe;
-            try { transcribe = stand ?? Speech.Recognizer(); }
-            catch (InvalidOperationException) { return (409, new { error = WebDictateNotReady }); } // the models went since the check
-            try { return (200, new { text = WebTranscribe(transcribe, body) }); }
-            catch (Exception exception) { return (500, new { error = "Transcription failed: " + exception.Message }); }
-        });
+            return await Task.Run<(int, object)>(() =>
+            {
+                Func<float[], string> transcribe;
+                try { transcribe = stand ?? Speech.Recognizer(); }
+                catch (InvalidOperationException) { return (409, new { error = WebDictateNotReady }); } // the models went since the check
+                try { return (200, new { text = WebTranscribe(transcribe, body) }); }
+                catch (Exception exception) { return (500, new { error = "Transcription failed: " + exception.Message }); }
+            });
+        }
+        finally { Interlocked.Decrement(ref _webDictating); }
     }
 
     // Fed in 100 ms chunks, as the desktop's microphone feeds it. A session ends on its own after 2 s of silence or 10 s with
@@ -128,7 +134,7 @@ public partial class MainWindow
     // (SpeechText on the PC), then for each sentence's 24 kHz 16-bit WAV (Kokoro, Tts.Synthesize), playing sentence n while it
     // fetches n+1. Voice settings are the PC's own (AppSettings.Tts); Read replies aloud is the phone's own (its localStorage),
     // and downloads and blends stay on the PC.
-    private const string WebSpeakNotReady = "Download the voice model on the PC (Settings > Voice)";
+    private const string WebSpeakNotReady = "Download the voice model on the PC (Text to Speech)";
     internal const int WebSentenceMax = 600;
 
     // The smoke's stand-in for Tts.Synthesize, so audio comes back without the models (null: the real engine).
@@ -178,6 +184,7 @@ public partial class MainWindow
         if (voice is not null) _settings.Tts.Voice = voice;
         if (speed is { } x) _settings.Tts.Speed = x;
         _settings.Save();
+        PushReading();
         return WebVoiceState();
     }
 

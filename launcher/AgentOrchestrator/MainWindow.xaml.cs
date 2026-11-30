@@ -2529,8 +2529,8 @@ public partial class MainWindow : Window
                 // a section header's + and folder buttons ("+new:code", "+project:code")
                 void ClickHeader(string tag) => SidebarList.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Single(b => (string?)b.Tag == tag)
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                // New, Search, Model Settings, Remote API, Models Hub, Skills, Memory, Knowledge, Learning and Images, then the CHAT section (no chats yet: its empty line) over the CODE section
-                const string top = "+New,+Search,+Model Settings,+Remote API,+Models Hub,+Skills,+Memory,+Knowledge,+Learning,+Images,SECTION:CHAT,?,SECTION:CODE";
+                // New, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge), then the CHAT section (no chats yet: its empty line) over the CODE section
+                const string top = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
                 if (Rows() != top + ",RECENTS:code,B,A" || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
@@ -3183,7 +3183,7 @@ public partial class MainWindow : Window
                     return Fail();
                 // The Skills page (the sidebar's Skills): one switch per skill, the user's and the bundled ones, all on.
                 var sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-                if (sidebarTags.IndexOf("+Skills") != sidebarTags.IndexOf("+Models Hub") + 1)
+                if (sidebarTags.IndexOf("+Skills") != sidebarTags.IndexOf("GROUP:INTELLIGENCE LAB") + 1)
                     return Fail();
                 SmokeClick((Button)SidebarList.Children[sidebarTags.IndexOf("+Skills")]);
                 await Settle();
@@ -3222,7 +3222,7 @@ public partial class MainWindow : Window
                 await Task.Delay(300);
                 if (SkillsView.Visibility == Visibility.Visible)
                     return Fail();
-                // The Memory and Knowledge pages (after Skills): each renders from its Python CLI; Knowledge lists the starter feeds.
+                // The Memory & Knowledge page (after Learning): Memory on top, then Knowledge; each renders from its Python CLI; Knowledge lists the starter feeds.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
                 async Task<bool> LearningShows(string tag, Func<TextBlock, bool> match)
                 {
@@ -3235,16 +3235,21 @@ public partial class MainWindow : Window
                     }
                     return false;
                 }
-                if (sidebarTags.IndexOf("+Memory") != sidebarTags.IndexOf("+Skills") + 1 || sidebarTags.IndexOf("+Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
-                    !await LearningShows("+Memory", t => t.Text.Contains("Never sent to hosted models")))
+                if (sidebarTags.IndexOf("+Memory & Knowledge") != sidebarTags.IndexOf("+Skills") + 2 ||
+                    !await LearningShows("+Memory & Knowledge", t => (t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) && MemoryKnowledgeDrawn) || // Knowledge's feed, drawn after its CLI ran, and both parts drawn from their scripts
+                    SmokeFind<TextBox>(LearningView, e => e.Tag as string == "MemoryText") is null || // Memory's controls (only RenderMemoryPage draws them)
+                    SmokeFind<TextBlock>(LearningView, t => t.Text.Contains("Never sent to hosted models")) is null || // and Memory's text, on the same page
+                    SmokeFind<ScrollViewer>(LearningView, v => v.Tag as string == "MemoryKnowledgePage") is null)
                     return Fail();
                 Snap("24b-memory-page");
-                if (!await LearningShows("+Knowledge", t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")))
+                _knowledgePart!.BringIntoView();
+                await Settle();
+                if (SmokeFind<TextBlock>(LearningView, t => t.Text.Contains("feeds.bbci.co.uk") || t.Text.Contains("BBC")) is null)
                     return Fail();
                 Snap("24c-knowledge-page");
-                // The Learning page (after Knowledge): the time setting with the 24/20/4 defaults; a new maximum keeps the split's proportion,
+                // The Learning page (after Skills): the time setting with the 24/20/4 defaults; a new maximum keeps the split's proportion,
                 // and a refused one is shown and never saved.
-                if (sidebarTags.IndexOf("+Learning") != sidebarTags.IndexOf("+Skills") + 3 || !await LearningShows("+Learning", t => t.Tag as string == "LearningSleep"))
+                if (sidebarTags.IndexOf("+Learning") != sidebarTags.IndexOf("+Skills") + 1 || !await LearningShows("+Learning", t => t.Tag as string == "LearningSleep"))
                     return Fail();
                 T LearningControl<T>(string tag) where T : FrameworkElement => SmokeFind<T>(LearningView, e => e.Tag as string == tag)!;
                 var (learnMax, learnWork, learnSlider, learnSleep) = (LearningControl<TextBox>("LearningMax"), LearningControl<TextBox>("LearningWork"),
@@ -3269,9 +3274,9 @@ public partial class MainWindow : Window
                     return Fail();
                 ShowView(chat: true);
                 await Settle();
-                // The Images page (the sidebar's Images, after Skills, Memory, Knowledge and Learning): four recipes; the negative prompt only for a recipe that takes one.
+                // The Images page (the sidebar's Images, under Creator Suite): four recipes; the negative prompt only for a recipe that takes one.
                 sidebarTags = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("+Skills") + 4)
+                if (sidebarTags.IndexOf("+Images") != sidebarTags.IndexOf("GROUP:CREATOR SUITE") + 1)
                     return Fail();
                 // the models folder lists its image models after the recipes, and not a chat GGUF
                 var imageModels = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-images-{Guid.NewGuid():N}");
@@ -4101,7 +4106,7 @@ public partial class MainWindow : Window
                 // The tabs' order, and the phone app, the sandbox and the model runtime on their own tabs (Connections, System).
                 var tabOrder = string.Join(",", SettingsTabs.Children.OfType<RadioButton>().Select(t => t.Tag));
                 string? PageOf(Visual control) => SettingsPages.Children.OfType<FrameworkElement>().FirstOrDefault(p => control.IsDescendantOf(p))?.Tag as string;
-                if (tabOrder != "General,System,Appearance,Models,Connections,Voice,Controls,Plugins"
+                if (tabOrder != "General,System,Appearance,Models,Connections,Controls,Plugins"
                     || PageOf(WebAppToggle) != "Connections" || PageOf(FullAccessToggle) != "System" || PageOf(LlamaDownloadButton) != "System")
                 {
                     Console.Error.WriteLine($"ui-smoke: settings tabs {tabOrder}; phone app on {PageOf(WebAppToggle)}, Full access on {PageOf(FullAccessToggle)}, llama-server on {PageOf(LlamaDownloadButton)}");
@@ -4126,33 +4131,34 @@ public partial class MainWindow : Window
                 await Settle();
                 if (ChatKeepToggle.TranslatePoint(new Point(), SettingsPages).Y >= WorkflowDualRadio.TranslatePoint(new Point(), SettingsPages).Y)
                     return Fail();
-                // Hide descriptions (above the version): every description collapses, XAML and code-built (Voice's), the controls stay;
+                // Hide descriptions (above the version): every description collapses, the controls stay;
                 // saved, and pressed again they come back.
                 var hintStyle = (Style)FindResource("SettingHint");
                 IEnumerable<TextBlock> Hints(DependencyObject root) => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()
                     .SelectMany(c => (c is TextBlock t && t.Style == hintStyle ? new[] { t } : []).Concat(Hints(c)));
-                var codeHint = new Panel[] { SpeakOutPanel, KokoroVoicesPanel, ChatterboxVoicesPanel }.SelectMany(Hints).FirstOrDefault();
+                var otherHint = Hints(SettingsPages).FirstOrDefault(t => PageOf(t) is { } page && page != "Appearance"); // a description on a page not shown, as the old Voice page's were
                 ShowSettingsTab("Appearance");
                 await Settle();
-                if (codeHint is null || !CenterChatHint.IsVisible || _settings.HideSettingHints)
+                if (otherHint is null || !CenterChatHint.IsVisible || _settings.HideSettingHints)
                     return Fail();
                 for (var hide = 1; hide >= 0; hide--)
                 {
                     SettingHintsButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     await Settle();
                     var shown = hide == 0 ? Visibility.Visible : Visibility.Collapsed;
-                    if (CenterChatHint.IsVisible != (hide == 0) || codeHint.Visibility != shown || !CenterChatToggle.IsVisible
+                    if (CenterChatHint.IsVisible != (hide == 0) || otherHint.Visibility != shown || !CenterChatToggle.IsVisible
                         || AppSettings.Load().HideSettingHints != (hide == 1) || SettingHintsLabel.Text != (hide == 1 ? "Show descriptions" : "Hide descriptions"))
                     {
-                        Console.Error.WriteLine($"ui-smoke: hide descriptions {hide}: hint {CenterChatHint.IsVisible}, code hint {codeHint.Visibility}, toggle {CenterChatToggle.IsVisible}");
+                        Console.Error.WriteLine($"ui-smoke: hide descriptions {hide}: hint {CenterChatHint.IsVisible}, other hint {otherHint.Visibility}, toggle {CenterChatToggle.IsVisible}");
                         return Fail();
                     }
                     if (hide == 1)
                         Snap("26-settings-hidden-descriptions", settings);
                 }
-                // Settings > Voice: the model's status line, and the microphones start with Windows default (chosen in a new data folder).
-                if (VoiceStatus.Text.Length == 0 || MicrophoneBox.Items[0] is not ComboBoxItem { Content: "Windows default", Tag: "" }
-                    || MicrophoneBox.SelectedIndex != 0)
+                // Text to Speech > Dictation (dictation.get): the model's status line, and the microphones start with Windows default (chosen in a new data folder).
+                var dictation = System.Text.Json.JsonSerializer.SerializeToElement(DictationState());
+                if (dictation.GetProperty("model").GetProperty("status").GetString() is not { Length: > 0 } || dictation.GetProperty("mics")[0] is var mic0
+                    && (mic0.GetProperty("name").GetString() != "Windows default" || mic0.GetProperty("id").GetString() != "") || dictation.GetProperty("mic").GetString() != "")
                     return Fail();
             }
             if (way == 1) // Esc
@@ -5425,14 +5431,20 @@ public partial class MainWindow : Window
         if (e.Handled || (Keyboard.Modifiers & ModifierKeys.Control) == 0 || (Keyboard.Modifiers & ModifierKeys.Alt) != 0 ||
             Keyboard.FocusedElement is Visual focused && WorkerSettingsHost.IsAncestorOf(focused)) // typing in the worker tab
             return;
-        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-        switch (e.Key)
+        if (TtsView.IsKeyboardFocusWithin ? TtsForward(e.Key, Keyboard.Modifiers) : WindowShortcut(e.Key, (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
+            e.Handled = true;
+    }
+
+    // A Ctrl shortcut (Ctrl held, Alt not): true when it did something. OnPreviewKeyDown, and the Text to Speech page's keys (TtsForward).
+    private bool WindowShortcut(Key key, bool shift)
+    {
+        switch (key)
         {
             case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible:
                 StartCodeProject();
                 break;
             case Key.X when shift && (_process is not null || _chatBusy) && Keyboard.FocusedElement is not (TextBox or PasswordBox):
-                StopWork_Click(CodeStop, e);
+                StopWork_Click(CodeStop, new RoutedEventArgs());
                 break;
             case Key.D1 or Key.NumPad1 when !shift:
                 ShowView(chat: true);
@@ -5453,9 +5465,9 @@ public partial class MainWindow : Window
                 SetAllExpanded(!shift);
                 break;
             default:
-                return;
+                return false;
         }
-        e.Handled = true;
+        return true;
     }
 
     private void SetStatus(string text, string color)
@@ -6087,6 +6099,7 @@ public partial class MainWindow : Window
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseTts();
         NavCode.IsChecked = code;
         NavChat.IsChecked = chat;
         RefreshCardVisibility(); // the run output skips RefreshChatTarget below
@@ -6327,6 +6340,7 @@ public partial class MainWindow : Window
         if (bui) // the site's radii: chips 6, controls 8, cards 10, windows 14
             (Resources["ControlRadius"], Resources["CardRadius"], Resources["PanelRadius"], Resources["SmallRadius"]) = (new CornerRadius(8), new CornerRadius(10), new CornerRadius(14), new CornerRadius(6));
         ThemeBackdrop.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
+        PushTtsTheme(); // the Text to Speech page's colours
     }
 
     // Accent colours selectable for every theme: key, label, accent, light accent, text on the accent.
@@ -6511,11 +6525,14 @@ public partial class MainWindow : Window
             return;
         }
         EndCall();
+        StudioStop();
+        _exportCancel?.Cancel(); // an MP3 being encoded stops and deletes its partial file
+        try { _exportTask?.Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { } // the failure path's own delete
         _speechClosing.Cancel(); // a phone's sentence being made stops, so neither the web server nor Tts.Shutdown waits on it
         WaitForWebAppStop(TimeSpan.FromSeconds(5)); // Serve's route would outlive the app (502 on the phone)
         StopShare();
         StopLocalApi();
-        _hubDlCts?.Cancel(); // the Models Hub download keeps its .incomplete file: Resume next time
+        _hubDlCts?.Cancel(); // the Model Hub download keeps its .incomplete file: Resume next time
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
         if (!bounds.IsEmpty && new[] { bounds.Left, bounds.Top, bounds.Width, bounds.Height }.All(double.IsFinite))
             (_settings.WindowLeft, _settings.WindowTop, _settings.WindowWidth, _settings.WindowHeight) = (bounds.Left, bounds.Top, bounds.Width, bounds.Height);

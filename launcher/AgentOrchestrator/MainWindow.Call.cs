@@ -88,7 +88,7 @@ public partial class MainWindow
     {
         var hear = _dictationTranscribe is not null || SpeechModels.Ready;
         var speak = _speechTest || TtsModels.Ready;
-        reason = hear && speak ? "" : "Download the speech-to-text and voice models in Settings > Voice";
+        reason = hear && speak ? "" : "Download the speech-to-text and voice models in Text to Speech";
         return reason.Length == 0;
     }
 
@@ -103,6 +103,7 @@ public partial class MainWindow
         }
         StopDictation();
         StopSpeaking();
+        StudioHalt(); // the Studio's take stays
         var queue = new BlockingCollection<float[]>();
         void Feed(float[] samples) // the capture thread
         {

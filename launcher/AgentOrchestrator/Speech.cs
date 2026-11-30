@@ -5,7 +5,7 @@ using SherpaOnnx;
 
 namespace AgentOrchestrator;
 
-// The speech models in <DataRoot>\speech, downloaded only from Settings > Voice (nothing downloads on its own). Checked 2026-11-26:
+// The speech models in <DataRoot>\speech, downloaded only from the Text to Speech tab, Dictation (nothing downloads on its own). Checked 2026-11-26:
 //  - Parakeet TDT 0.6B v2 int8 (English), Hugging Face csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8 at revision
 //    84b478d541cdbf0c296a7ab5f1e20a6f8f998114: encoder.int8.onnx 652,282,309 B, decoder.int8.onnx 7,257,753 B,
 //    joiner.int8.onnx 1,739,080 B, tokens.txt 9,384 B (https://huggingface.co/<repo>/resolve/<revision>/<file>), fetched by
@@ -76,7 +76,7 @@ internal static class Speech
             if (_recognizer is null)
             {
                 if (!SpeechModels.Ready)
-                    throw new InvalidOperationException("Download the speech model in Settings > Voice");
+                    throw new InvalidOperationException("Download the speech model in Text to Speech");
                 var config = new OfflineRecognizerConfig();
                 config.ModelConfig.Transducer.Encoder = SpeechModels.ModelFile("encoder.int8.onnx");
                 config.ModelConfig.Transducer.Decoder = SpeechModels.ModelFile("decoder.int8.onnx");
@@ -102,7 +102,7 @@ internal static class Speech
         };
     }
 
-    // The microphones Windows lists (WinMM names, at most 31 characters), in device order; Settings > Voice saves one by name.
+    // The microphones Windows lists (WinMM names, at most 31 characters), in device order; the Text to Speech tab (Dictation) saves one by name.
     public static List<string> Microphones() =>
         Enumerable.Range(0, WaveInEvent.DeviceCount).Select(i => WaveInEvent.GetCapabilities(i).ProductName).ToList();
 

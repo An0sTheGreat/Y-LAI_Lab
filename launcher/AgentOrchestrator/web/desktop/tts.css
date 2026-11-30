@@ -1,0 +1,159 @@
+/* The Text to Speech tab (tts.html). Colours come only from the theme C# pushes (tts.js sets them as these variables):
+   --side --main --field --raised --line --text --muted --accent --accent2 --onaccent --danger. The fonts are the app's own, bundled. */
+@font-face { font-family:Inter; src:url(../assets/fonts/Inter-Regular.ttf); font-weight:400; }
+@font-face { font-family:Inter; src:url(../assets/fonts/Inter-Medium.ttf); font-weight:500; }
+@font-face { font-family:Inter; src:url(../assets/fonts/Inter-SemiBold.ttf); font-weight:600; }
+@font-face { font-family:Newsreader; src:url(../assets/fonts/Newsreader16pt-Regular.ttf); }
+@font-face { font-family:"JetBrains Mono"; src:url(../assets/fonts/JetBrainsMono-Regular.ttf); }
+
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html, body { margin:0; height:100%; }
+body { background:var(--main); color:var(--text); font:14px/1.45 Inter, "Segoe UI", sans-serif; overflow:auto; }
+body:not(.themed) { visibility:hidden; } /* until the first theme arrives */
+button, input, select, textarea { font:inherit; color:inherit; }
+code, pre, kbd { font-family:"JetBrains Mono", Consolas, monospace; }
+
+/* Themed scrollbars */
+* { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+::-webkit-scrollbar { width:10px; height:10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--line); border-radius:10px; border:2px solid transparent; background-clip:padding-box; }
+::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:padding-box; }
+::-webkit-scrollbar-button { display:none; width:0; height:0; }
+
+.pg { padding:28px 32px 20px; }
+.tthead { max-width:1240px; margin:0 auto 18px; }
+h1 { font:500 28px/1.2 Newsreader, Georgia, serif; margin:0 0 4px; }
+.sub { color:var(--muted); margin:0 0 14px; }
+.tag { font:600 11px Inter, sans-serif; letter-spacing:.06em; vertical-align:middle; border:1px solid var(--line); color:var(--muted); border-radius:5px; padding:2px 6px; margin-left:6px; }
+.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+.tabs::-webkit-scrollbar { display:none; }
+.tabs button { border:0; background:transparent; color:var(--muted); padding:8px 12px; cursor:pointer; font-weight:500; border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
+.tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
+.tabs button:hover { color:var(--text); }
+.tpanel { max-width:1240px; margin:0 auto; }
+
+/* Shared controls (as in the concept's shell.css) */
+.card { background:var(--field); border:1px solid var(--line); border-radius:14px; }
+.chip { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--text); cursor:pointer; font-size:12.5px; white-space:nowrap; }
+.chip:hover { background:var(--raised); }
+.speak { background:var(--accent); color:var(--onaccent); border:0; border-radius:9px; padding:7px 16px; font-weight:600; cursor:pointer; display:inline-flex; gap:8px; align-items:center; white-space:nowrap; }
+.speak:hover { background:var(--accent2); }
+.speak[disabled] { opacity:.5; cursor:default; background:var(--accent); }
+kbd { font-size:11px; opacity:.75; }
+label.f { display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--muted); }
+.inp { display:flex; align-items:center; gap:6px; background:var(--main); border:1px solid var(--line); border-radius:8px; padding:0 6px 0 10px; }
+.inp input, .inp select { flex:1; min-width:0; border:0; outline:0; background:transparent; padding:7px 0; color:var(--text); }
+.inp select option { background:var(--field); }
+.inp .suffix { color:var(--muted); font-size:12.5px; }
+.inp:focus-within { border-color:var(--accent); }
+.inp.bad { border-color:var(--danger); }
+.err { color:var(--danger); font-size:11.5px; min-height:14px; }
+.seg { display:grid; grid-template-columns:1fr 1fr; background:var(--main); border:1px solid var(--line); border-radius:9px; padding:3px; }
+.seg button { border:0; background:transparent; padding:6px; border-radius:7px; cursor:pointer; color:var(--muted); font-weight:500; white-space:nowrap; }
+.seg button.on { background:var(--raised); color:var(--text); }
+.slider { display:flex; flex-direction:column; gap:4px; font-size:12.5px; margin-bottom:8px; }
+.slider .row { display:flex; justify-content:space-between; color:var(--muted); }
+.slider .row b { color:var(--text); font-weight:500; font-family:"JetBrains Mono", Consolas, monospace; font-size:12px; }
+input[type=range] { width:100%; accent-color:var(--accent); }
+.note { font-size:11.5px; color:var(--muted); line-height:1.4; }
+.note.bad { color:var(--danger); }
+.link { color:var(--accent2); cursor:pointer; text-decoration:none; font-size:12px; border:0; background:none; padding:0; font:inherit; font-size:12px; }
+.spacer { flex:1; }
+
+/* Studio: the composer and read-along */
+.grid { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:24px; }
+.composer textarea { display:block; width:100%; min-height:230px; resize:vertical; border:0; outline:0; background:transparent; padding:18px 20px 8px; font-size:15px; line-height:1.6; }
+.composer textarea::placeholder { color:var(--muted); }
+.composer .meta { display:flex; align-items:center; gap:14px; padding:6px 14px 12px 20px; color:var(--muted); font-size:12px; }
+.reader { padding:18px 20px 8px; font-size:15px; line-height:1.6; min-height:230px; white-space:pre-wrap; cursor:text; }
+.reader span { border-radius:4px; transition:background .2s; }
+.reader span.now { background:color-mix(in srgb, var(--accent) 28%, transparent); }
+.reader span.done, .reader span.todo { color:var(--muted); }
+.status { color:var(--muted); font-size:12px; margin:8px 2px 0; min-height:18px; }
+#err:empty { display:none; }
+
+/* The player */
+.player { margin-top:16px; padding:14px 18px; display:flex; align-items:center; gap:14px; }
+.play { width:38px; height:38px; flex:none; border-radius:50%; border:0; background:var(--accent); color:var(--onaccent); cursor:pointer; display:grid; place-items:center; }
+.play[disabled] { opacity:.5; cursor:default; }
+.play svg { width:16px; height:16px; fill:currentColor; }
+.wave { flex:1; height:42px; display:flex; align-items:center; gap:2px; cursor:pointer; }
+.wave i { flex:1; background:var(--line); border-radius:2px; min-width:2px; height:8%; transition:background .15s; }
+.wave i.p { background:var(--accent); }
+.time { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); min-width:88px; text-align:right; }
+
+/* Export */
+.export { margin-top:16px; padding:16px 18px; display:grid; grid-template-columns:1fr 1fr; gap:12px 16px; }
+.exportrow { grid-column:1/-1; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.exportrow .where { color:var(--muted); font-size:12px; flex:1; min-width:200px; font-family:"JetBrains Mono", Consolas, monospace; word-break:break-all; }
+.exportrow .msg { color:var(--muted); font-size:12px; }
+.exportrow .msg.bad { color:var(--danger); }
+.exportrow:has(.msg:empty) { display:none; }
+.export h3, .panel h3 { grid-column:1/-1; margin:0; font-size:12px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+
+/* The Voice card and Recent exports */
+.panel { padding:16px; display:flex; flex-direction:column; gap:14px; }
+.hist { margin-top:16px; }
+.hist .item { display:flex; align-items:center; gap:10px; padding:8px 4px; border-top:1px solid var(--line); font-size:12.5px; }
+.hist .item:first-of-type { border-top:0; }
+.hist .item .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:"JetBrains Mono", Consolas, monospace; font-size:11.5px; }
+.hist .item small { color:var(--muted); }
+.mini { width:26px; height:26px; flex:none; border-radius:50%; border:1px solid var(--line); background:transparent; cursor:pointer; display:grid; place-items:center; color:var(--text); }
+.mini svg { width:10px; height:10px; fill:currentColor; }
+
+/* Reading & playback and Dictation (the concept's settings rows) */
+.one { max-width:860px; }
+.one h2 { font:500 21px/1.2 Newsreader, Georgia, serif; margin:30px 0 2px; }
+.sub2 { color:var(--muted); margin:0 0 12px; font-size:13px; }
+.card.pad { padding:14px 16px; margin-bottom:14px; }
+.set .srow { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:9px 0; border-top:1px solid var(--line); }
+.set .srow:first-child { border-top:0; padding-top:2px; } .set .srow:last-child { padding-bottom:2px; }
+.set .note { margin:-4px 0 8px; }
+.w240 { width:240px; } .w120 { width:120px; } .inp.grow { flex:1; }
+.max { display:flex; flex-direction:column; align-items:flex-end; gap:3px; } .max .err:empty { display:none; }
+.rng { display:flex; align-items:center; gap:10px; width:240px; } .rng b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); min-width:56px; text-align:right; font-weight:400; }
+.seg.tiny { display:inline-grid; width:200px; }
+.sw { appearance:none; width:34px; height:20px; border-radius:20px; background:var(--line); position:relative; cursor:pointer; flex:none; transition:.15s; margin:0; }
+.sw::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:var(--text); transition:.15s; }
+.sw:checked { background:var(--accent); } .sw:checked::after { left:17px; background:var(--onaccent); }
+#t-reading [disabled], #t-reading .disabled { opacity:.5; cursor:default; }
+.list { margin-bottom:14px; overflow:hidden; }
+.row2 { display:flex; gap:12px; padding:10px 16px; align-items:center; }
+.row2 .body { flex:1; min-width:0; } .row2 .t { font-weight:500; } .row2 .d { color:var(--muted); font-size:12.5px; }
+.row2 .acts { display:flex; gap:16px; align-items:center; color:var(--muted); font-size:13px; white-space:nowrap; }
+.row2 .acts a { cursor:pointer; } .row2 .acts a:hover { color:var(--text); } .row2 .acts a.danger { color:var(--danger); }
+
+/* Voices: the Kokoro builds, custom voices and library (the concept's shell.css rows) */
+.seg.small { display:inline-grid; width:260px; }
+.w200 { width:200px; }
+.addrow { display:flex; gap:10px; align-items:center; margin:0 0 14px; flex-wrap:wrap; }
+.radio { display:flex; gap:10px; align-items:center; cursor:pointer; flex:1; min-width:0; } .radio input { accent-color:var(--accent); margin:0; }
+.btnlike { color:var(--text) !important; border:1px solid var(--line); border-radius:7px; padding:3px 10px; }
+#t-voices .row2 { flex-wrap:wrap; border-top:1px solid var(--line); } #t-voices .row2:first-child { border-top:0; }
+#t-voices .row2 .g { color:var(--muted); font-size:12.5px; width:70px; }
+.ghdr { font-weight:600; font-size:12.5px; padding:12px 16px 4px; border-top:1px solid var(--line); } .ghdr:first-child { border-top:0; }
+#t-voices .ghdr + .row2 { border-top:0; }
+.empty { padding:10px 16px; color:var(--muted); font-size:12.5px; }
+.ask { flex-basis:100%; display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; font-size:12.5px; }
+.ask a { cursor:pointer; color:var(--muted); }
+.lnk { border:0; background:transparent; padding:0; color:var(--muted); cursor:pointer; font-size:13px; } .lnk:hover { color:var(--text); }
+.lnk.btnlike { border:1px solid var(--line); border-radius:7px; padding:3px 10px; }
+.lnk.danger, .ask a.danger { color:var(--danger); }
+.blend { display:grid; grid-template-columns:minmax(0,240px) 1fr 50px 26px; gap:8px 12px; align-items:center; font-size:13px; }
+.blend b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); text-align:right; font-weight:400; }
+#kBlendMsg:empty, #kSavedErr:empty, #kLibErr:empty, #kErr:empty { display:none; }
+#t-voices [disabled] { opacity:.5; cursor:default; }
+
+/* Voices › Chatterbox: the clip's waveform (a canvas) with its draggable selection, the editor's two-column fields */
+.form2 { display:grid; grid-template-columns:1fr 1fr; gap:10px 16px; margin-bottom:10px; }
+.clip { margin:12px 0; background:var(--main); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+.clip .wv { position:relative; cursor:ew-resize; touch-action:none; }
+.clip canvas { display:block; width:100%; height:56px; }
+.clip .sel { position:absolute; top:0; bottom:0; border:1.5px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 25%, transparent); pointer-events:none; }
+#cLevelBox { margin:0 0 10px; } #cLevel { width:240px; accent-color:var(--accent); }
+#cErr:empty, #cListErr:empty, #cAddErr:empty, #cNote:empty { display:none; }
+
+@media (max-width:1100px) { .grid { grid-template-columns:1fr; } }
+@media (max-width:760px) { .form2 { grid-template-columns:1fr; } .rng, .w240 { width:160px; } .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }
