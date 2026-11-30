@@ -1366,6 +1366,18 @@ public partial class MainWindow
             if (asked.SingleOrDefault() != "Delete custom voice" || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke page"))
                 ok &= Fail($"Voices page: Delete \"Smoke page\" cancelled asked [{string.Join(", ", asked)}], expected one \"Delete custom voice\" and the voice kept");
 
+            // Edit on a stale row (the voice deleted elsewhere, the list not redrawn) refuses rather than bringing it back on Save
+            var gone = _settings.CustomVoices.Where(c => c.Name == "Smoke page").ToList();
+            _settings.CustomVoices.RemoveAll(c => c.Name == "Smoke page");
+            _blends = await TtsCall("blend.list");
+            if (Named<Button>("Edit Smoke page") is { } editStale)
+                SmokeClick(editStale);
+            if (_kSavedErr.Text != "No such custom voice" || _blendEditing == "Smoke page")
+                ok &= Fail($"Voices page: Edit on a deleted voice's stale row showed \"{_kSavedErr.Text}\", editing \"{_blendEditing}\"; expected \"No such custom voice\" and no edit");
+            _settings.CustomVoices.AddRange(gone);
+            RenderBlends(await TtsCall("blend.list"), push: false);
+            _kSavedErr.Text = "";
+
             // Save with no name: SaveBlend's text in the error colour, nothing saved
             var count = AppSettings.Load().CustomVoices.Count;
             name.Text = "";
