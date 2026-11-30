@@ -9,8 +9,8 @@ namespace AgentOrchestrator;
 
 // The Text to Speech tab's Studio: the studio.* bridge commands and its one take. A take is made sentence by sentence on a
 // background task (VoiceReader: Kokoro, or Chatterbox with its stand-in) and plays through one output on the saved speaker as it
-// grows, with SentencePauseMs between sentences and Volume applied as it plays. Stop cancels the making and the playing; chat
-// read-aloud, a call or the page's WebView2 going away only stop the playing (StudioHalt), so Play resumes the take.
+// grows, with SentencePauseMs between sentences and Volume applied as it plays. Stop cancels the making and the playing and drops a
+// half-made take; chat read-aloud, a call or the page going away (StudioHalt) cancel and stop too but keep the take, so Play resumes it.
 public partial class MainWindow
 {
     // --tts-smoke's stand-ins (null: the real engines and a WaveOutEvent).
@@ -34,19 +34,28 @@ public partial class MainWindow
         bridge.Register("studio.voices", a => Task.FromResult<object?>(StudioVoices(WebField(a, "engine"))));
         bridge.Register("studio.speak", async a =>
         {
+            if (InCall)
+                throw new InvalidOperationException("End the call first");
             _studioVoice = a;
             return await StudioMake(WebField(a, "text"), a, play: true) is { } take ? new { seconds = take.Seconds } : new { stopped = true };
         });
         On("studio.stop", _ => { StudioStop(); return null; });
-        On("studio.play", _ => { StudioPlay(); return null; });
+        On("studio.play", _ =>
+        {
+            if (InCall)
+                throw new InvalidOperationException("End the call first");
+            StudioPlay();
+            return null;
+        });
         On("studio.pause", _ => { StudioPause(); return null; });
         On("studio.seek", a => { _take?.Seek(StudioNum(a, "pos") ?? 0); return null; });
         On("studio.peaks", a => TtsStudio.Peaks(_take?.Samples() ?? [], Math.Clamp((int)(StudioNum(a, "bars") ?? 90), 1, 2000)));
         bridge.Register("studio.export", StudioExport);
         On("studio.defaultName", a => TtsStudio.DefaultName(WebField(a, "text"), DateTime.Now));
         On("studio.nameError", a => TtsStudio.NameError(WebField(a, "name")));
-        On("studio.browse", _ =>
+        bridge.Register("studio.browse", async _ =>
         {
+            await Dispatcher.Yield(); // a modal dialog runs a nested message loop, which WebView2 forbids inside its WebMessageReceived event
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Save MP3s in", InitialDirectory = Directory.Exists(StudioFolder) ? StudioFolder : "" };
             if (dialog.ShowDialog(this) != true)
                 return null;
@@ -56,6 +65,7 @@ public partial class MainWindow
         });
         bridge.Register("studio.openText", async _ =>
         {
+            await Dispatcher.Yield(); // as studio.browse: no nested message loop inside the WebView2 event
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Open a text file", Filter = "Text (*.txt, *.md)|*.txt;*.md" };
             return dialog.ShowDialog(this) == true ? await File.ReadAllTextAsync(dialog.FileName) : null;
         });
@@ -160,7 +170,8 @@ public partial class MainWindow
                 StudioPush("studio.progress", new { i = i + 1, n });
             }
             take.Complete = true;
-        });
+        }, cancel.Token);
+        making.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); // observed here: Stop's cancellation must not reach crash.log
         try { await making.WaitAsync(cancel.Token); }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return null; }
         catch (Exception)
@@ -188,9 +199,11 @@ public partial class MainWindow
             _take?.Seek(0);
     }
 
-    // Stops the playing and lets the speaker go; the take and its position stay (chat read-aloud, a call, the page disposed).
+    // Cancels the making and stops the playing, and lets the speaker go (chat read-aloud, a call, the page disposed). The take and
+    // its position stay, a half-made one too: Play plays what exists, and Export or Speak make it again as it is incomplete.
     private void StudioHalt()
     {
+        _studioCancel?.Cancel();
         _studioTimer?.Stop();
         if (_studioOut is not { } output)
             return;
@@ -208,7 +221,9 @@ public partial class MainWindow
         if (_studioOut is null)
         {
             var output = _studioOutput?.Invoke() ?? new WaveOutEvent { DeviceNumber = SpeechPlayer.OutputDevice(_settings.Tts), DesiredLatency = 200 };
-            output.Init(take);
+            try { output.Init(take); }
+            catch (Exception) { output.Dispose(); throw; }
+            output.PlaybackStopped += (_, _) => Dispatcher.InvokeAsync(() => { if (_studioOut == output) StudioHalt(); }); // the device went away
             _studioOut = output;
         }
         _studioOut.Play();
@@ -266,8 +281,9 @@ public partial class MainWindow
         var samples = take.Samples();
         var path = await Task.Run(() =>
         {
-            var path = TtsStudio.UniquePath(folder, stem);
-            TtsStudio.EncodeMp3(samples, Tts.Rate, kbps, path);
+            var path = TtsStudio.ReservePath(folder, stem);
+            try { TtsStudio.EncodeMp3(samples, Tts.Rate, kbps, path); }
+            catch (Exception) { File.Delete(path); throw; }
             return path;
         });
         if (StudioFlag(a, "openAfter") == true)

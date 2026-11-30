@@ -121,6 +121,23 @@ public partial class MainWindow
             if (!Ok(recent) || recent.GetProperty("result") is not { ValueKind: JsonValueKind.Array } list || list.GetArrayLength() != 2)
                 ok &= Fail("Studio: studio.recent after two exports answered " + recent);
 
+            // two exports fired together (same take, same name): two different files, both valid MP3s
+            var race = new[] { Cmd("studio.export", new { text, name = "race", folder = "", kbps = 128, openAfter = false }), Cmd("studio.export", new { text, name = "race", folder = "", kbps = 128, openAfter = false }) };
+            var raced = await Task.WhenAll(race);
+            var racePaths = raced.Select(r => Ok(r) ? r.GetProperty("result").GetProperty("path").GetString()! : "").ToArray();
+            if (!raced.All(Ok) || racePaths[0] == racePaths[1] || racePaths.Any(q => { try { using var m = new NAudio.Wave.Mp3FileReader(q); return m.TotalTime.TotalSeconds < 0.5; } catch (Exception) { return true; } }))
+                ok &= Fail($"Studio: two exports fired together answered {raced[0]} and {raced[1]}, expected two different valid MP3s");
+
+            // a call in progress: speak and play are refused
+            _callNow = CallState.Listening;
+            try
+            {
+                foreach (var cmd in new[] { "studio.speak", "studio.play" })
+                    if (await Cmd(cmd, new { text = "Nope.", voice = Tts.Default, engine = "kokoro" }) is var r && (Ok(r) || Error(r) != "End the call first"))
+                        ok &= Fail($"Studio: {cmd} during a call answered {r}, expected ok:false \"End the call first\"");
+            }
+            finally { _callNow = CallState.Idle; }
+
             // a name with a slash: refused with NameError's text, and no file
             var files = Mp3s();
             var slashed = await Cmd("studio.export", new { text, name = "a/b", folder = "", kbps = 192, openAfter = false });
@@ -249,14 +266,13 @@ public partial class MainWindow
         OpenTts();
 
         // The page's keys: a window shortcut (Ctrl+B, the sidebar) goes to the window; Ctrl+Enter (Speak) and editing keys stay in the page.
-        var collapsed = _settings.SidebarCollapsed;
-        if (!TtsForward(Key.B, ModifierKeys.Control) || _settings.SidebarCollapsed == collapsed)
-            ok &= Fail("Text to Speech: Ctrl+B in the page should toggle the sidebar");
-        if (_settings.SidebarCollapsed != collapsed)
-            SetSidebar(collapsed);
-        foreach (var (key, mods) in new[] { (Key.Enter, ModifierKeys.Control), (Key.C, ModifierKeys.Control), (Key.Z, ModifierKeys.Control | ModifierKeys.Shift), (Key.Left, ModifierKeys.Control), (Key.Home, ModifierKeys.Control | ModifierKeys.Shift), (Key.B, ModifierKeys.None) })
-            if (TtsForward(key, mods))
+        foreach (var (key, mods) in new[] { (Key.Enter, ModifierKeys.Control), (Key.A, ModifierKeys.Control), (Key.C, ModifierKeys.Control), (Key.V, ModifierKeys.Control), (Key.X, ModifierKeys.Control),
+            (Key.Z, ModifierKeys.Control), (Key.Y, ModifierKeys.Control), (Key.Z, ModifierKeys.Control | ModifierKeys.Shift), (Key.Left, ModifierKeys.Control), (Key.Home, ModifierKeys.Control | ModifierKeys.Shift) })
+            if (!TtsPageKeeps(key, mods))
                 ok &= Fail($"Text to Speech: {mods}+{key} should stay in the page");
+        foreach (var (key, mods) in new[] { (Key.B, ModifierKeys.Control), (Key.D1, ModifierKeys.Control), (Key.B, ModifierKeys.None) })
+            if (TtsPageKeeps(key, mods) == (mods != ModifierKeys.None)) // a window shortcut is forwarded; a plain key is the page's
+                ok &= Fail($"Text to Speech: {mods}+{key} should be {(mods == ModifierKeys.None ? "the page's" : "forwarded to the window")}");
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
