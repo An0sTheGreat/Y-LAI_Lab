@@ -45,7 +45,7 @@
         </label>
         <label class="f">Folder
           <span class="inp"><input id="folder" spellcheck="false"><button class="chip" id="browse" style="padding:3px 8px">Browse…</button></span>
-          <span class="err"><a class="link" id="resetFolder">Use the default folder</a></span>
+          <span class="err"><button class="link" id="resetFolder">Use the default folder</button></span>
         </label>
         <label class="f">Quality
           <span class="inp"><select id="kbps"><option value="128">128 kbps</option><option value="192" selected>192 kbps</option><option value="320">320 kbps</option></select></span>
@@ -71,8 +71,8 @@
         <div id="sliders"></div>
         <div class="note" id="vnote"></div>
         <div style="display:flex; gap:12px; flex-wrap:wrap">
-          <a class="link" id="resetV">Reset to the voice's settings</a>
-          <a class="link" id="saveV">Save to this voice</a>
+          <button class="link" id="resetV">Reset to the voice's settings</button>
+          <button class="link" id="saveV">Save to this voice</button>
         </div>
         <div class="note">Make a new Chatterbox voice, blend Kokoro voices or download builds under <a class="link" href="#voices">Voices</a>.</div>
       </div>
@@ -80,7 +80,7 @@
       <div class="card panel hist">
         <h3>Recent exports</h3>
         <div id="hist"></div>
-        <a class="link" id="openFolder">Open the export folder</a>
+        <button class="link" id="openFolder">Open the export folder</button>
       </div>
     </aside>
   </section>

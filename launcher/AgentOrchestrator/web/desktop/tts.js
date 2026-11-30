@@ -94,11 +94,29 @@ function voiceArgs() {
 }
 function vnote(t, bad = false) { $('vnote').textContent = t; $('vnote').classList.toggle('bad', bad); }
 async function loadVoices() {
-  try { voices = await call('studio.voices', { engine }); } catch (e) { voices = []; vnote(e, true); }
+  let failed = false;
+  try { voices = await call('studio.voices', { engine }); } catch (e) { voices = []; failed = true; vnote(e, true); }
   $('voice').replaceChildren(...voices.map(v => new Option(v.name, v.id)));
-  loadVoice();
+  loadVoice(failed);
 }
-function loadVoice() {
+// A voice made, renamed or deleted under Voices, or the Speed changed under Reading & playback: the list and the Kokoro speed are
+// fetched again (not while a speak or an export runs). The selection stays when it still exists; the sliders reset only when it changed,
+// or when the voice's saved values changed and the sliders hadn't been edited.
+async function refreshVoices() {
+  if (running || exporting) return;
+  const eng = engine, was = $('voice').value, old = voices.find(v => v.id === was);
+  let fresh;
+  try { fresh = await call('studio.voices', { engine: eng }); } catch (e) { return; }
+  if (running || exporting || eng !== engine) return;
+  voices = fresh;
+  $('voice').replaceChildren(...voices.map(v => new Option(v.name, v.id)));
+  const now = voices.find(v => v.id === was);
+  if (!now) { $('voice').selectedIndex = 0; return loadVoice(); }
+  $('voice').value = was;
+  const keys = SLIDERS[engine].map(([k]) => k);
+  if (old && !keys.some(k => cur[k] !== old[k]) && keys.some(k => now[k] !== old[k])) loadVoice();
+}
+function loadVoice(keepNote = false) {
   cur = { ...(voices.find(v => v.id === $('voice').value) || {}) };
   $('sliders').replaceChildren(...SLIDERS[engine].map(([k, label, min, max, unit]) => {
     const d = document.createElement('div');
@@ -111,7 +129,7 @@ function loadVoice() {
     show();
     return d;
   }));
-  vnote(engine === 'kokoro' ? 'Kokoro is quick: fine for long text.' : 'Chatterbox speaks in your cloned voice. Slower; long text is read sentence by sentence.');
+  if (!keepNote) vnote(engine === 'kokoro' ? 'Kokoro is quick: fine for long text.' : 'Chatterbox speaks in your cloned voice. Slower; long text is read sentence by sentence.');
   $('saveV').textContent = engine === 'kokoro' ? 'Save as the reading speed' : 'Save to this voice';
 }
 $('engine').onclick = e => {
@@ -121,8 +139,8 @@ $('engine').onclick = e => {
   $('engine').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
   loadVoices();
 };
-$('voice').onchange = loadVoice;
-$('resetV').onclick = loadVoice;
+$('voice').onchange = () => loadVoice();
+$('resetV').onclick = () => loadVoice();
 $('saveV').onclick = async () => {
   try {
     const a = voiceArgs();
@@ -291,6 +309,7 @@ async function drawRecent() {
     d.innerHTML = `<button class="mini" title="Play"><svg viewBox="0 0 16 16"><path d="${PLAY}"/></svg></button><span class="n"></span><small></small>`;
     const n = d.querySelector('.n');
     n.textContent = n.title = h.name + '.mp3';
+    d.querySelector('button').title = d.querySelector('button').ariaLabel = 'Play ' + n.textContent;
     d.querySelector('small').textContent = fmt(h.seconds);
     d.querySelector('button').onclick = () => call('studio.playFile', { path: h.path }).catch(e => { err(e); drawRecent(); });
     return d;
@@ -299,7 +318,10 @@ async function drawRecent() {
 }
 $('openFolder').onclick = () => call('studio.openFolder').catch(err);
 
-addEventListener('hashchange', () => { if (location.hash !== '#studio' && playing) call('studio.pause').catch(err); });
+addEventListener('hashchange', () => {
+  if (location.hash !== '#studio') { if (playing || running) call('studio.pause').catch(err); } // running: the first sentence may not have started yet, so `playing` is still false
+  else refreshVoices();
+});
 
 (async () => {
   try {
@@ -309,6 +331,11 @@ addEventListener('hashchange', () => { if (location.hash !== '#studio' && playin
     engine = s.engine;
     $('engine').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.e === engine));
     setFolder(s);
+    if (s.hasTake) { // a take kept from before the page was disposed: Play plays it
+      hasTake = true; dur = s.takeSeconds;
+      drawPos(0);
+      call('studio.peaks', { bars: BARS }).then(drawWave, () => {}); // the take stays playable if the waveform fails
+    }
   } catch (e) { err(e); }
   await loadVoices();
   say(`Ready. ${engine === 'kokoro' ? 'Kokoro' : 'Chatterbox'} · ${$('voice').selectedOptions[0]?.text || 'no voice'}.`);
@@ -1036,6 +1063,7 @@ async function loadKokoro() {
   loadCb();
 }
 on('reading.changed', s => {
+  refreshVoices();
   renderGate(s);
   if (blends) call('blend.list').then(b => renderBlends(b, true), () => {}); // a blend saved, renamed or deleted elsewhere
   if (cState) { // a Chatterbox voice or a blend changed: the list and the Kokoro pickers

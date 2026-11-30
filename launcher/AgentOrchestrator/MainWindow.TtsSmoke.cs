@@ -1059,6 +1059,33 @@ public partial class MainWindow
             if (stopped.ValueKind != JsonValueKind.Object || Str(stopped, "label") == "Stop" || Flag(stopped, "exportDisabled"))
                 ok &= Fail($"Studio page: after Stop the panel showed {stopped}, expected Speak and Export enabled");
 
+            // A voice saved under Voices (a reading.changed push) joins the Studio's list; the four links are buttons that take focus
+            await Js("window.__smoke = null; call('blend.save', { name: 'Smoke stale', parts: [{ voice: 'af_bella', weight: 0.5 }, { voice: 'af_sky', weight: 0.5 }] }).then(() => window.__smoke = 'ok', e => window.__smoke = String(e))");
+            const string inList = "[...document.querySelectorAll('#t-studio #voice option')].some(o => o.value === 'Smoke stale')";
+            if (await Until(inList, r => r == "true") != "true")
+                ok &= Fail("Studio page: a blend saved under Voices is not in the Studio's voice list after 10 s");
+            const string links = "['resetFolder', 'resetV', 'saveV', 'openFolder'].map(i => { const e = document.getElementById(i); e.focus(); return e.tagName + (document.activeElement === e ? '+focus' : '-nofocus'); }).join(',')";
+            if (await Js(links) is var tags && tags != "\"BUTTON+focus,BUTTON+focus,BUTTON+focus,BUTTON+focus\"")
+                ok &= Fail("Studio page: the Studio's links answered " + tags + ", expected four focusable BUTTONs");
+
+            // Leaving the Studio while the first sentence is still being made pauses the playing
+            Tts.FakeOutput? fake = null;
+            _studioOutput = () => fake = new Tts.FakeOutput();
+            var first = new ManualResetEventSlim();
+            _studioKokoro = (_, _, _, ct) => { first.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            await Js("{ const t = document.getElementById('text'); t.value = 'Leave before the first.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
+            await Until("document.getElementById('speakLbl').textContent", r => first.IsSet && r == "\"Stop\"");
+            var wasPlaying = fake?.PlaybackState;
+            await Js("location.hash = 'voices'");
+            for (var i = 0; i < 50 && fake?.PlaybackState != NAudio.Wave.PlaybackState.Stopped; i++)
+                await Task.Delay(100);
+            if (wasPlaying != NAudio.Wave.PlaybackState.Playing || fake?.PlaybackState != NAudio.Wave.PlaybackState.Stopped)
+                ok &= Fail($"Studio page: leaving the Studio while the first sentence was made left the output {fake?.PlaybackState} (it was {wasPlaying}), expected paused");
+            await Js("location.hash = 'studio'; document.getElementById('speak').click()");
+            await Until("document.getElementById('speakLbl').textContent", r => r != "\"Stop\"");
+            _studioOutput = () => new Tts.FakeOutput();
+            _studioKokoro = (_, _, _, _) => tone;
+
             // A halt mid-making (a call, chat read-aloud) keeps the part made: Play stays enabled
             var second = new ManualResetEventSlim();
             var firstDone = 0;
@@ -1085,6 +1112,21 @@ public partial class MainWindow
                 ok &= Fail($"Studio page: Ctrl+Enter during an export left the export saying \"{exported}\", expected Saved");
             await Until("document.getElementById('export').textContent", r => r == "\"Export MP3\"");
 
+            // The page disposed and reopened: the kept take can still be played (Play enabled, its waveform drawn)
+            await Js("{ const t = document.getElementById('text'); t.value = 'Keep this take.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
+            await Until("document.getElementById('status').textContent", r => r?.StartsWith("\"Ready:") == true);
+            TtsIdle = TimeSpan.Zero;
+            CloseTts();
+            for (var i = 0; i < 50 && _ttsWeb is not null; i++)
+                await Task.Delay(100);
+            TtsIdle = TimeSpan.FromSeconds(60);
+            OpenTts();
+            await Until("typeof call", r => r == "\"function\"");
+            const string reopenedTake = "({ playDisabled: document.getElementById('play').disabled, bars: [...document.querySelectorAll('#wave i')].filter(b => parseFloat(b.style.height) > 20).length })";
+            var reopened = Obj(await Until(reopenedTake, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && !Flag(o, "playDisabled") && Num(o, "bars") >= 10));
+            if (_ttsWeb is null || Flag(reopened, "playDisabled") || Num(reopened, "bars") < 10 || reopened.ValueKind != JsonValueKind.Object)
+                ok &= Fail($"Studio page: after the page was disposed and reopened it showed {reopened}, expected Play enabled and the waveform drawn");
+
             // The page opens on the saved voice's engine and voice (the main voice a Chatterbox one)
             var mainVoice = _settings.Tts.Voice;
             _settings.ChatterboxVoices.Add(new ChatterboxVoice { Name = "Page narrator" });
@@ -1105,6 +1147,8 @@ public partial class MainWindow
         }
         finally
         {
+            _settings.CustomVoices.RemoveAll(c => c.Name == "Smoke stale");
+            _settings.Save();
             StudioStop();
             _studioKokoro = null;
             _studioOutput = null;
