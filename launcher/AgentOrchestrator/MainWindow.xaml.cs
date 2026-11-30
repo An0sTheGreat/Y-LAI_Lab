@@ -4155,9 +4155,10 @@ public partial class MainWindow : Window
                     if (hide == 1)
                         Snap("26-settings-hidden-descriptions", settings);
                 }
-                // Settings > Voice: the model's status line, and the microphones start with Windows default (chosen in a new data folder).
-                if (VoiceStatus.Text.Length == 0 || MicrophoneBox.Items[0] is not ComboBoxItem { Content: "Windows default", Tag: "" }
-                    || MicrophoneBox.SelectedIndex != 0)
+                // Text to Speech > Dictation (dictation.get): the model's status line, and the microphones start with Windows default (chosen in a new data folder).
+                var dictation = System.Text.Json.JsonSerializer.SerializeToElement(DictationState());
+                if (dictation.GetProperty("model").GetProperty("status").GetString() is not { Length: > 0 } || dictation.GetProperty("mics")[0] is var mic0
+                    && (mic0.GetProperty("name").GetString() != "Windows default" || mic0.GetProperty("id").GetString() != "") || dictation.GetProperty("mic").GetString() != "")
                     return Fail();
             }
             if (way == 1) // Esc

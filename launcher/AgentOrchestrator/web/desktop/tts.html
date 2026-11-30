@@ -85,8 +85,50 @@
     </aside>
   </section>
   <section class="tpanel" id="t-voices"><p class="coming">Coming in the next step</p></section>
-  <section class="tpanel" id="t-reading"><p class="coming">Coming in the next step</p></section>
-  <section class="tpanel" id="t-dictation"><p class="coming">Coming in the next step</p></section>
+  <!-- Reading & playback: how replies and calls are read (was Settings › Voice › Speech output) -->
+  <section class="tpanel one" id="t-reading">
+    <h2 style="margin-top:6px">Speech output</h2>
+    <p class="sub2" id="rEngineHint"></p>
+    <p class="note" id="rHint" hidden></p>
+    <div class="card pad set">
+      <div class="srow"><span>Voice engine</span><div class="seg tiny" id="rEngine"><button data-e="kokoro">Kokoro</button><button data-e="chatterbox">Chatterbox</button></div></div>
+      <div class="srow"><span>Read replies aloud</span><input type="checkbox" class="sw" id="rAuto" data-f="autoRead"></div>
+      <p class="note" id="rAutoHint"></p>
+      <div class="srow"><span>Voice</span><span class="inp w240"><select id="rVoice" data-f="voice"></select></span></div>
+      <div class="srow"><span>Speed</span><span class="rng"><input type="range" id="rSpeed" data-f="speed"><b id="rSpeedV"></b></span></div>
+      <div class="srow"><span>Volume</span><span class="rng"><input type="range" id="rVolume" data-f="volume"><b id="rVolumeV"></b></span></div>
+      <div class="srow"><span>Pause between sentences</span><span class="rng"><input type="range" id="rPause" data-f="pauseMs"><b id="rPauseV"></b></span></div>
+      <div class="srow"><span class="inp grow"><input id="rTest" spellcheck="false" placeholder="Type something to hear it" aria-label="Type something to hear it"></span><button class="chip" id="rPlay">Play</button></div>
+      <div class="srow"><span>Speaker</span><span class="inp w240"><select id="rDevice" data-f="device" aria-label="Speaker"></select></span></div>
+      <div class="srow"><span>Interrupt by talking (use headphones)</span><input type="checkbox" class="sw" id="rBarge" data-f="callBargeIn"></div>
+      <p class="note" id="rBargeHint"></p>
+    </div>
+    <div class="err" id="rErr"></div>
+
+    <h2>What gets read</h2>
+    <div class="card pad set">
+      <div class="srow"><span>Skip code blocks</span><input type="checkbox" class="sw" id="rSkip" data-f="skipCode"></div>
+      <div class="srow"><span>Read headings</span><input type="checkbox" class="sw" id="rHead" data-f="readHeadings"></div>
+      <div class="srow"><span>Read tables as "a table with N rows"</span><input type="checkbox" class="sw" id="rTable" data-f="tableSummary"></div>
+      <div class="srow"><span>Read the thinking</span><input type="checkbox" class="sw" id="rThink" data-f="readThinking"></div>
+      <div class="srow"><span>Ask before reading more than (characters)</span><span class="max"><span class="inp w120" id="rMaxBox"><input id="rMax" spellcheck="false" aria-label="Ask before reading more than"></span><span class="err" id="rMaxErr"></span></span></div>
+    </div>
+
+    <h2>Voice per worker</h2>
+    <p class="sub2" id="rWorkersHint"></p>
+    <div class="card pad set" id="rWorkers"></div>
+  </section>
+
+  <!-- Dictation: speech to text (was Settings › Voice › Speech model and Microphone) -->
+  <section class="tpanel one" id="t-dictation">
+    <h2 style="margin-top:6px">Speech model</h2>
+    <p class="sub2">Dictation turns your speech into text on this PC's processor with Parakeet (English), so nothing you say leaves the PC. It downloads only when you press Download.</p>
+    <div class="card list"><div class="row2"><div class="body"><div class="t">Parakeet (English)</div><div class="d" id="dStatus"></div></div><div class="acts" id="dActs"></div></div></div>
+    <div class="err" id="dErr"></div>
+    <h2>Microphone</h2>
+    <p class="sub2">The microphone dictation listens to. Windows default follows the one chosen in Windows' sound settings.</p>
+    <div class="card pad set"><div class="srow"><span>Microphone</span><span class="inp w240"><select id="dMic" aria-label="Microphone"></select></span></div></div>
+  </section>
 </main>
 <script src="tts.js"></script>
 </body>

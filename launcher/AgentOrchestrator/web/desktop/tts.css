@@ -104,5 +104,27 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .mini { width:26px; height:26px; flex:none; border-radius:50%; border:1px solid var(--line); background:transparent; cursor:pointer; display:grid; place-items:center; color:var(--text); }
 .mini svg { width:10px; height:10px; fill:currentColor; }
 
+/* Reading & playback and Dictation (the concept's settings rows) */
+.one { max-width:860px; }
+.one h2 { font:500 21px/1.2 Newsreader, Georgia, serif; margin:30px 0 2px; }
+.sub2 { color:var(--muted); margin:0 0 12px; font-size:13px; }
+.card.pad { padding:14px 16px; margin-bottom:14px; }
+.set .srow { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:9px 0; border-top:1px solid var(--line); }
+.set .srow:first-child { border-top:0; padding-top:2px; } .set .srow:last-child { padding-bottom:2px; }
+.set .note { margin:-4px 0 8px; }
+.w240 { width:240px; } .w120 { width:120px; } .inp.grow { flex:1; }
+.max { display:flex; flex-direction:column; align-items:flex-end; gap:3px; } .max .err:empty { display:none; }
+.rng { display:flex; align-items:center; gap:10px; width:240px; } .rng b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); min-width:56px; text-align:right; font-weight:400; }
+.seg.tiny { display:inline-grid; width:200px; }
+.sw { appearance:none; width:34px; height:20px; border-radius:20px; background:var(--line); position:relative; cursor:pointer; flex:none; transition:.15s; margin:0; }
+.sw::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:var(--text); transition:.15s; }
+.sw:checked { background:var(--accent); } .sw:checked::after { left:17px; background:var(--onaccent); }
+#t-reading [disabled], #t-reading .disabled { opacity:.5; cursor:default; }
+.list { margin-bottom:14px; overflow:hidden; }
+.row2 { display:flex; gap:12px; padding:10px 16px; align-items:center; }
+.row2 .body { flex:1; min-width:0; } .row2 .t { font-weight:500; } .row2 .d { color:var(--muted); font-size:12.5px; }
+.row2 .acts { display:flex; gap:16px; align-items:center; color:var(--muted); font-size:13px; white-space:nowrap; }
+.row2 .acts a { cursor:pointer; } .row2 .acts a:hover { color:var(--text); } .row2 .acts a.danger { color:var(--danger); }
+
 @media (max-width:1100px) { .grid { grid-template-columns:1fr; } }
 @media (max-width:760px) { .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }
