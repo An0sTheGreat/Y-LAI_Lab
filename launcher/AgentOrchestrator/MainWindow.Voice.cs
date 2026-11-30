@@ -88,10 +88,16 @@ public partial class MainWindow
     }
 
     // The uninstall once confirmed (here or in the web tab's Voices).
+    internal Action? _cbUninstall;   // --tts-smoke: stands in for ChatterboxRuntime.Uninstall
+    private bool _cbUninstalling;    // cb.install and cb.uninstall are refused meanwhile
+
     private async Task UninstallChatterboxNow()
     {
         StopSpeaking();
-        await Task.Run(ChatterboxRuntime.Uninstall); // unloads first; deleting gigabytes stays off the UI thread
+        _cbUninstalling = true;
+        PushChatterbox("cb.changed");
+        try { await Task.Run(_cbUninstall ?? ChatterboxRuntime.Uninstall); } // unloads first; deleting gigabytes stays off the UI thread
+        finally { _cbUninstalling = false; }
         Log("Chatterbox removed");
         RefreshVoiceStatus();
     }

@@ -577,7 +577,7 @@ public partial class MainWindow
         var before = JsonSerializer.Serialize(_settings.Tts);
         var cbBefore = _settings.ChatterboxVoices.ToList();
         var dir = AppSettings.DataRoot;
-        string good = Path.Combine(dir, "smoke-cb-voice.wav"), shortWav = Path.Combine(dir, "smoke-cb-short.wav"), junk = Path.Combine(dir, "smoke-cb-junk.wav");
+        string good = Path.Combine(dir, "smoke-cb-voice.wav"), shortWav = Path.Combine(dir, "smoke-cb-short.wav"), fifteen = Path.Combine(dir, "smoke-cb-15.wav"), junk = Path.Combine(dir, "smoke-cb-junk.wav");
         _cbSynth = (text, voice, ct) => new float[Chatterbox.Rate / 2];
         _cbKokoro = (text, voice, speed, ct) => Tone(text.Length * 0.07, 0.3f, Tts.Rate);
         _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
@@ -665,16 +665,81 @@ public partial class MainWindow
             var gone = await Cmd("cb.delete", new { name = "Smoke renamed", confirmed = true });
             if (!Ok(gone) || File.Exists(clipFile) || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke renamed") || AppSettings.Load().Tts.Voice != VoiceChoice.ChatterboxDefault)
                 ok &= Fail($"Chatterbox: cb.delete confirmed answered {gone}; clip {(File.Exists(clipFile) ? "kept" : "gone")}, the main voice is {AppSettings.Load().Tts.Voice}");
+
+            // a ~15 s file: the editor's default length (10) and its largest (15) differ; a second clip replaces the first (one draft)
+            Wav(fifteen, 15);
+            var first = await FromFile(fifteen);
+            var f15 = Ok(first) ? first.GetProperty("result") : default;
+            if (!Ok(first) || Math.Abs(f15.GetProperty("lengthMax").GetDouble() - 15) > 0.01 || Math.Abs(f15.GetProperty("lengthDefault").GetDouble() - 10) > 0.01)
+                ok &= Fail("Chatterbox: a 15 s file answered " + first);
+            var firstId = Ok(first) ? f15.GetProperty("clipId").GetString() : "none";
+            var second = await FromFile(good);
+            if (!Ok(second) || await Cmd("cb.save", new { clipId = firstId, start = 0, length = 8, name = "Smoke stale" }) is var stale && (Ok(stale) || Error(stale) != "Choose a recording first"))
+                ok &= Fail("Chatterbox: a second clipFromFile left the first draft usable");
+
+            // one file picker at a time: with one open (the flag), a second request is refused instead of opening another
+            _cbPicking = true;
+            if (await FromFile(good) is var picking && (Ok(picking) || Error(picking) != "A file picker is already open"))
+                ok &= Fail("Chatterbox: clipFromFile with a picker open answered " + picking);
+            _cbPicking = false;
+
+            // saving over an edited voice: the old clip file goes and the main voice follows the new name
+            var origin = await FromFile(good);
+            await Cmd("cb.save", new { clipId = Ok(origin) ? origin.GetProperty("result").GetProperty("clipId").GetString() : "none", start = 0, length = 8, name = "Edit A" });
+            var editA = _settings.ChatterboxVoices.FirstOrDefault(v => v.Name == "Edit A");
+            var oldClip = editA is null ? "" : ChatterboxRuntime.ClipPath(editA);
+            _settings.Tts.Engine = "chatterbox";
+            _settings.Tts.Voice = "cb:Edit A";
+            _settings.Save();
+            var editClip = await Cmd("cb.clipFromEdit", new { name = "Edit A" });
+            var editSaved = Ok(editClip) ? await Cmd("cb.save", new { clipId = editClip.GetProperty("result").GetProperty("clipId").GetString(), start = 0, length = 8, name = "Edit B", editing = "Edit A" }) : default;
+            if (editA is null || !Ok(editSaved) || File.Exists(oldClip) || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Edit A")
+                || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Edit B") || AppSettings.Load().Tts.Voice != "cb:Edit B")
+                ok &= Fail($"Chatterbox: saving an edit answered {editSaved}; the old clip {(File.Exists(oldClip) ? "is still there" : "is gone")}, the main voice is {AppSettings.Load().Tts.Voice}");
+
+            // the 20 s auto-stop: a microphone that feeds 21 s stops itself and pushes the clip; Stop then has nothing to stop
+            _cbMic = feed => { feed(Tone(21, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
+            posted.Clear();
+            var auto = await Cmd("cb.recordStart");
+            await Task.Delay(300);
+            var late = await Cmd("cb.recordStop");
+            if (!Ok(auto) || !posted.Any(p => p.Contains("\"event\":\"cb.recorded\"")) || Ok(late) || Error(late) != "Not recording")
+                ok &= Fail($"Chatterbox: a 21 s recording answered {auto}, then Stop {late}; cb.recorded pushed: {posted.Any(p => p.Contains("\"event\":\"cb.recorded\""))}");
+
+            // an uninstall in progress (blocked stub): a second uninstall and an install are refused, cb.state says removing
+            using var release = new ManualResetEventSlim();
+            _cbUninstall = () => release.Wait(10000);
+            var removal = Cmd("cb.uninstall", new { confirmed = true });
+            var again = await Cmd("cb.uninstall", new { confirmed = true });
+            var install = await Cmd("cb.install");
+            await Cmd("cb.cancel"); // (were the install not refused, it must not download for real)
+            var during = await Cmd("cb.state");
+            var removing = Ok(during) && during.GetProperty("result").GetProperty("removing").GetBoolean();
+            release.Set();
+            var removed = await removal;
+            var after = await Cmd("cb.state");
+            if (Ok(again) || Error(again) != "Chatterbox is being removed" || Ok(install) || Error(install) != "Chatterbox is being removed" || !removing
+                || !Ok(removed) || !Ok(after) || after.GetProperty("result").GetProperty("removing").GetBoolean())
+                ok &= Fail($"Chatterbox: during an uninstall, uninstall answered {again}, install {install}, removing {removing}; after: {removed}, {after}");
+
+            // the tab closing frees the drafts
+            var draft = await FromFile(good);
+            var draftId = Ok(draft) ? draft.GetProperty("result").GetProperty("clipId").GetString() : "none";
+            TtsIdle = TimeSpan.Zero;
+            DisposeTts();
+            TtsIdle = TimeSpan.FromSeconds(60);
+            if (await Cmd("cb.save", new { clipId = draftId, start = 0, length = 8, name = "Smoke closed" }) is var closed && (Ok(closed) || Error(closed) != "Choose a recording first"))
+                ok &= Fail("Chatterbox: after the tab closed, a draft was still there: " + closed);
         }
         finally
         {
             DropChatterboxDrafts();
             StopSpeaking();
-            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile) = (synth, kokoro, mic, output, test, null);
+            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile, _cbUninstall, _cbPicking) = (synth, kokoro, mic, output, test, null, null, false);
             _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
             _settings.ChatterboxVoices = cbBefore;
             _settings.Save();
-            foreach (var f in new[] { good, shortWav, junk })
+            foreach (var f in new[] { good, shortWav, fifteen, junk })
                 File.Delete(f);
             if (Directory.Exists(ChatterboxRuntime.Folder))
                 Directory.Delete(ChatterboxRuntime.Folder, recursive: true);
