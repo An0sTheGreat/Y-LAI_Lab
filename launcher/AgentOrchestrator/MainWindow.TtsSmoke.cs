@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -157,6 +157,13 @@ public partial class MainWindow
             var revoiced = await Cmd("studio.export", new { text = "One. Two. Four.", name = "revoiced", folder = "", kbps = 192, openAfter = false, voice = other, engine = "kokoro" });
             if (!Ok(revoiced) || calls != callsBefore + 3 || lastVoice != other)
                 ok &= Fail($"Studio: exporting with the voice {other} answered {revoiced} after {calls - callsBefore} sentences made in {lastVoice}, expected 3 in {other}");
+
+            // the same text and voice at another speed (Kokoro's slider): made again, never the take at the old speed
+            var faster = _settings.Tts.Speed == 1.5 ? 1.25 : 1.5;
+            callsBefore = calls;
+            var resped = await Cmd("studio.export", new { text = "One. Two. Four.", name = "resped", folder = "", kbps = 192, openAfter = false, voice = other, engine = "kokoro", speed = faster });
+            if (!Ok(resped) || calls != callsBefore + 3)
+                ok &= Fail($"Studio: exporting at speed {faster} answered {resped} after {calls - callsBefore} sentences made, expected 3 (the speed is part of what a take was made from)");
 
             // a folder under a file: refused with ExportError's text
             var under = Path.Combine(firstPath, "sub");
@@ -430,6 +437,50 @@ public partial class MainWindow
             var stopped = Obj(await Until(busy, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "label") != "Stop"));
             if (stopped.ValueKind != JsonValueKind.Object || Str(stopped, "label") == "Stop" || Flag(stopped, "exportDisabled"))
                 ok &= Fail($"Studio page: after Stop the panel showed {stopped}, expected Speak and Export enabled");
+
+            // A halt mid-making (a call, chat read-aloud) keeps the part made: Play stays enabled
+            var second = new ManualResetEventSlim();
+            var firstDone = 0;
+            _studioKokoro = (_, _, _, ct) => { if (Interlocked.Increment(ref firstDone) == 1) return tone; second.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            await Js("{ const t = document.getElementById('text'); t.value = 'Half made. Never finished.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
+            await Until("document.getElementById('speakLbl').textContent", r => second.IsSet && r == "\"Stop\"");
+            StudioHalt();
+            const string halted = "({ label: document.getElementById('speakLbl').textContent, playDisabled: document.getElementById('play').disabled })";
+            var kept = Obj(await Until(halted, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "label") != "Stop"));
+            if (Str(kept, "label") == "Stop" || Flag(kept, "playDisabled"))
+                ok &= Fail($"Studio page: after a halt mid-making the panel showed {kept}, expected Play enabled (the part made is kept)");
+
+            // Ctrl+Enter during an export that has to make its take again must not cancel it
+            var making = new ManualResetEventSlim();
+            var go = new ManualResetEventSlim();
+            _studioKokoro = (_, _, _, ct) => { making.Set(); WaitHandle.WaitAny([go.WaitHandle, ct.WaitHandle]); ct.ThrowIfCancellationRequested(); return tone; };
+            await Js("{ const t = document.getElementById('text'); t.value = 'Export makes this.'; t.dispatchEvent(new Event('input')); document.getElementById('export').click(); }");
+            await Until("document.getElementById('export').textContent", r => making.IsSet && r == "\"Exporting…\"");
+            await Js("document.getElementById('text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))");
+            await Task.Delay(300);
+            go.Set();
+            var exported = Text(await Until("document.getElementById('expMsg').textContent", r => Text(r) != "" && !Text(r).StartsWith("Making")));
+            if (!exported.StartsWith("Saved "))
+                ok &= Fail($"Studio page: Ctrl+Enter during an export left the export saying \"{exported}\", expected Saved");
+            await Until("document.getElementById('export').textContent", r => r == "\"Export MP3\"");
+
+            // The page opens on the saved voice's engine and voice (the main voice a Chatterbox one)
+            var mainVoice = _settings.Tts.Voice;
+            _settings.ChatterboxVoices.Add(new ChatterboxVoice { Name = "Page narrator" });
+            _settings.Tts.Voice = VoiceChoice.ChatterboxPrefix + "Page narrator";
+            try
+            {
+                await Js("location.reload()");
+                const string opened = "({ engine: document.querySelector('#engine .on')?.dataset.e, voice: document.getElementById('voice').value })";
+                var start = Obj(await Until(opened, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "voice") != ""));
+                if (Str(start, "engine") != "chatterbox" || Str(start, "voice") != VoiceChoice.ChatterboxPrefix + "Page narrator")
+                    ok &= Fail($"Studio page: with a Chatterbox main voice the page opened on {start}, expected chatterbox and cb:Page narrator");
+            }
+            finally
+            {
+                _settings.Tts.Voice = mainVoice;
+                _settings.ChatterboxVoices.RemoveAll(v => v.Name == "Page narrator");
+            }
         }
         finally
         {

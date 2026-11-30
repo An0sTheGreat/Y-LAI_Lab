@@ -38,7 +38,7 @@ public partial class MainWindow
             if (InCall)
                 throw new InvalidOperationException("End the call first");
             _studioVoice = a;
-            return await StudioMake(WebField(a, "text"), a, play: true) is { } take ? new { seconds = take.Seconds } : new { stopped = true };
+            return await StudioMake(WebField(a, "text"), a, play: true) is { } take ? new { seconds = take.Seconds } : new { stopped = true, kept = _take is { Abandoned: true } half && half.Seconds > 0 }; // kept: a halt left the part made, which Play plays
         });
         On("studio.stop", _ => { StudioStop(); return null; });
         On("studio.play", _ =>
@@ -101,7 +101,7 @@ public partial class MainWindow
         });
     }
 
-    private object StudioSettings() => new { folder = _settings.TtsStudio.Folder, kbps = _settings.TtsStudio.Kbps, openAfter = _settings.TtsStudio.OpenAfter, defaultFolder = TtsStudio.DefaultFolder };
+    private object StudioSettings() => new { engine = TtsSettings.EngineOf(_settings.Tts.Voice), folder = _settings.TtsStudio.Folder, kbps = _settings.TtsStudio.Kbps, openAfter = _settings.TtsStudio.OpenAfter, defaultFolder = TtsStudio.DefaultFolder };
 
     private static double? StudioNum(JsonElement a, string name) =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
@@ -305,7 +305,7 @@ public partial class MainWindow
         });
         if (StudioFlag(a, "openAfter") == true)
             Process.Start("explorer.exe", $"/select,\"{path}\"");
-        return new { path };
+        return new { path, seconds = take.Seconds };
     }
 
     // The newest exports in the folder: [{name (no .mp3), path, seconds}]; [] when the folder can't be read.
