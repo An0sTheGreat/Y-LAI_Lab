@@ -943,7 +943,8 @@ public partial class MainWindow : Window
 
     // Fades an element in or out (sliding it by `slide` px when given) instead of snapping its visibility.
     // A fade-out still running cannot be clicked and does not collapse an element shown again before it finished.
-    private static void Reveal(UIElement element, bool show, double slide = 0)
+    // released: runs once a fade-out has finished and nothing asked for the element again (a page drops what it built).
+    private static void Reveal(UIElement element, bool show, double slide = 0, Action? released = null)
     {
         var shown = RevealWanted.TryGetValue(element, out var wanted) ? wanted.Value : element.Visibility == Visibility.Visible;
         if (show == shown)
@@ -957,7 +958,14 @@ public partial class MainWindow : Window
             element.Visibility = Visibility.Visible;
         }
         else if (!show)
-            fade.Completed += (_, _) => { if (RevealWanted.TryGetValue(element, out var now) && !now.Value) element.Visibility = Visibility.Collapsed; };
+            fade.Completed += (_, _) =>
+            {
+                if (RevealWanted.TryGetValue(element, out var now) && !now.Value)
+                {
+                    element.Visibility = Visibility.Collapsed;
+                    released?.Invoke();
+                }
+            };
         element.IsHitTestVisible = show;
         element.BeginAnimation(UIElement.OpacityProperty, fade);
         if (slide == 0)
