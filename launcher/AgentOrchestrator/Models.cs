@@ -223,8 +223,17 @@ internal sealed class CustomVoice
     public Dictionary<string, double> Mix { get; set; } = new();
 }
 
+// The Text to Speech tab's Studio: where MP3s are saved ("" = TtsStudio.DefaultFolder), their bitrate, open-after-export.
+internal sealed class TtsStudioSettings
+{
+    public string Folder { get; set; } = "";
+    public int Kbps { get; set; } = 192;
+    public bool OpenAfter { get; set; }
+}
+
 internal sealed class AppSettings
 {
+    public TtsStudioSettings TtsStudio { get; set; } = new();
     // Worker cards in display order. Built-in workers keep their fixed title; their models live in the project's config.json.
     public List<WorkerSetting> Workers { get; set; } = new();
     // Settings > Models & Agents: "dual" (Lead + Reviewer: the lead does the work), "solo" (Lead only) or "tri" (Lead + Implementer + Reviewer). Settings

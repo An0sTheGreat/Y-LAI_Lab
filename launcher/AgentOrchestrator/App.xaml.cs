@@ -45,6 +45,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.WebSpeakSelfTest();
             Speech.SelfTest();
             Tts.TtsSelfTest();
+            TtsStudio.SelfTest();
             AgentOrchestrator.MainWindow.CallSelfTest();
             AgentOrchestrator.MainWindow.CallStepSelfTest();
             AgentOrchestrator.CallVisualizer.SelfTest();
