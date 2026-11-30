@@ -152,6 +152,7 @@ public partial class MainWindow
         StudioHalt(cancelMaking: false); // the take stays, and an export in flight finishes: Play resumes it in the next page
         _ttsBridge = null;
         _readingBridge = null; // nothing is computed for a closed tab
+        DropChatterboxDrafts();
         _ttsWeb?.Dispose();
         _ttsWeb = null;
         TtsView.Children.Clear();
