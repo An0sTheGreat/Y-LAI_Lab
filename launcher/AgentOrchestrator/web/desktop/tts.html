@@ -84,7 +84,38 @@
       </div>
     </aside>
   </section>
-  <section class="tpanel" id="t-voices"><p class="coming">Coming in the next step</p></section>
+  <!-- Voices: the Kokoro builds, custom voices (blends) and library (was Settings › Voice › Kokoro settings); Chatterbox in 7c2 -->
+  <section class="tpanel one" id="t-voices">
+    <div class="seg small" id="vView" style="margin-top:6px"><button data-v="kokoro" class="on">Kokoro</button><button data-v="chatterbox">Chatterbox</button></div>
+    <div id="vv-kokoro">
+      <h2>Kokoro voice model</h2>
+      <p class="sub2">Kokoro reads on this PC's processor, so nothing leaves the PC. Full quality sounds clearer; Compact is a third of the size. Each downloads only when you press Download.</p>
+      <div class="card list" id="kBuilds"></div>
+      <div class="err" id="kErr"></div>
+      <p class="note" id="kHint" hidden></p>
+      <div id="kCustom">
+        <h2>Custom voices</h2>
+        <p class="sub2">Blend two to four voices: each slider sets how much of that voice is in the mix. Hear it, name it and save it.</p>
+        <div class="card pad">
+          <div class="blend" id="kBlend"></div>
+          <div class="addrow" style="margin:12px 0 0">
+            <span class="inp w200"><input id="kName" spellcheck="false" placeholder="Custom voice name" aria-label="Custom voice name"></span>
+            <button class="chip" id="kPlay">▶ Play</button><button class="chip" id="kAdd">Add a voice</button><span class="spacer"></span><button class="speak" id="kSave">Save</button>
+          </div>
+          <div class="note" id="kBlendMsg"></div>
+        </div>
+        <div class="card list" id="kSaved"></div>
+        <div class="err" id="kSavedErr"></div>
+      </div>
+      <div id="kLibrary">
+        <h2>Voice library</h2>
+        <div class="addrow"><span class="inp grow"><input id="kQ" spellcheck="false" placeholder="Search voices (name, accent, gender)…" aria-label="Search voices"></span></div>
+        <div class="card list" id="kLib"></div>
+        <div class="err" id="kLibErr"></div>
+      </div>
+    </div>
+    <div id="vv-chatterbox" hidden><p class="coming">Coming in the next step</p></div>
+  </section>
   <!-- Reading & playback: how replies and calls are read (was Settings › Voice › Speech output) -->
   <section class="tpanel one" id="t-reading">
     <h2 style="margin-top:6px">Speech output</h2>
