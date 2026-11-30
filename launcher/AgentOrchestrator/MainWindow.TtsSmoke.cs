@@ -918,171 +918,204 @@ public partial class MainWindow
         ok &= await TtsReadingPageSmoke(Fail);
         ok &= await TtsVoicesPageSmoke(Fail);
         ok &= await TtsChatterboxPageSmoke(Fail);
+        ok &= await TtsStudioPageSmoke(Fail);
         return ok;
     }
 
-#if TTS_WEB_PAGE_SMOKES // Task 4: the Studio page smoke, rewritten on the WPF Studio
-    // The Studio panel on the real page, with the stand-in Kokoro and output: Speak reads along and draws the take's waveform,
-    // Export (default name) writes a file that Recent exports lists, the name a/b shows NameError's text and writes nothing, and
-    // Export is disabled while a speak runs. Results come back as JSON objects (their keys sorted), so they are parsed.
-    private async Task<bool> TtsStudioPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    // The Studio panel on the WPF page, with the stand-in Kokoro and output: Speak reads along (the highlighted sentence moves) and
+    // draws the take's waveform, Export (default name) writes a file that Recent exports lists, the name a/b shows NameError's text
+    // in the error colour and writes nothing, Export is disabled while a speak runs, and Ctrl+Enter in the text speaks even with a
+    // code project ready to start.
+    private async Task<bool> TtsStudioPageSmoke(Func<string, bool> Fail)
     {
         var ok = true;
-        var output = Path.Combine(AppSettings.DataRoot, "TTS_Output");
-        string[] Mp3s() => Directory.Exists(output) ? Directory.GetFiles(output, "*.mp3") : [];
-        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
-        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
-        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
-        static int Num(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+        async Task<bool> Until(Func<bool> done)
+        {
+            for (var i = 0; i < 100 && !done(); i++)
+                await Task.Delay(100);
+            return done();
+        }
+        string[] Mp3s() => Directory.Exists(StudioFolder) ? Directory.GetFiles(StudioFolder, "*.mp3") : [];
+        int Bars() => _stWave.Children.OfType<Border>().Count(b => b.Height > 42 * 0.2);
+        // Ctrl+Enter in the text box, raised through the window's preview handler as the other smokes send keys. A raised KeyEventArgs
+        // carries no modifiers, so Ctrl is held in this thread's key state (GetKeyState, which Keyboard.Modifiers reads) meanwhile.
+        bool CtrlEnter()
+        {
+            var keys = new byte[256];
+            GetKeyboardState(keys);
+            var held = (byte[])keys.Clone();
+            held[0x11] = held[0xA2] = 0x80; // VK_CONTROL, VK_LCONTROL
+            SetKeyboardState(held);
+            try
+            {
+                if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+                    return false;
+                _stText.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                return true;
+            }
+            finally { SetKeyboardState(keys); }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
         var tone = Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 2 * Math.PI * 440 / Tts.Rate))).ToArray();
         _studioKokoro = (_, _, _, _) => tone;
         _studioOutput = () => new Tts.FakeOutput();
+        var codeStart = CodeStartButton.IsEnabled;
         try
         {
-            await Js("location.hash = 'studio'");
-            if (await Until("document.querySelectorAll('#t-studio #voice option').length", r => int.TryParse(r, out var n) && n > 0) is var listed && !(int.TryParse(listed, out var count) && count > 0))
-                return Fail("Studio page: no voices listed in 10 s (" + listed + ")");
+            ShowTtsTab("studio");
+            if (!await Until(() => _stVoice.Items.Count > 0))
+                return Fail("Studio page: no voices listed in 10 s");
 
-            // Speak 3 sentences: the status reaches "Ready:", a sentence is highlighted in the read-along, and the waveform has bars
-            await Js("""
-                {
-                window.__seen = { status: [], now: false };
-                const st = document.getElementById('status'), rd = document.getElementById('reader');
-                new MutationObserver(() => __seen.status.push(st.textContent)).observe(st, { childList: true, characterData: true, subtree: true });
-                new MutationObserver(rs => { for (const r of rs) if ((r.oldValue || '').includes('now') || r.target.classList?.contains('now') || [...r.addedNodes].some(n => n.classList?.contains('now'))) __seen.now = true; })
-                    .observe(rd, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, childList: true, subtree: true });
-                const t = document.getElementById('text'); t.value = 'One fish swims. Two birds fly. Three cats nap.'; t.dispatchEvent(new Event('input'));
-                document.getElementById('speak').click();
-                }
-                """);
-            const string spoken = "({ ready: __seen.status.some(s => s.startsWith('Ready:')), now: __seen.now, bars: [...document.querySelectorAll('#wave i')].filter(b => parseFloat(b.style.height) > 20).length, status: __seen.status.join(' | ') })";
-            var said = Obj(await Until(spoken, r => Obj(r) is var o && Flag(o, "ready") && Flag(o, "now") && Num(o, "bars") >= 10));
-            if (!Flag(said, "ready") || !Flag(said, "now") || Num(said, "bars") < 10)
-                ok &= Fail("Studio page: Speak gave " + said + ", expected a Ready: status, a highlighted sentence and at least 10 waveform bars");
-            await Until("document.getElementById('speakLbl').textContent", r => r != "\"Stop\"");
+            // Speak 3 sentences: the status reaches "Ready:", the highlight moves over the sentences, and the waveform has bars.
+            // FakeOutput plays about 20x real time, so the status and the sentences' marks are recorded as they change.
+            var said = new List<string>();
+            var nows = new HashSet<int>();
+            var textProp = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock));
+            var tagProp = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(FrameworkContentElement.TagProperty, typeof(System.Windows.Documents.Run));
+            EventHandler onStatus = (_, _) => said.Add(_stStatus.Text);
+            textProp.AddValueChanged(_stStatus, onStatus);
+            _stText.Text = "One fish swims. Two birds fly. Three cats nap.";
+            SmokeClick(_stSpeak);
+            var runs = _stReader.Inlines.OfType<System.Windows.Documents.Run>().ToList(); // made by the click, before the take is
+            EventHandler onTag = (s, _) => { if (s is System.Windows.Documents.Run { Tag: "now" } r) nows.Add(runs.IndexOf(r)); };
+            foreach (var r in runs)
+                tagProp.AddValueChanged(r, onTag);
+            try
+            {
+                if (!await Until(() => said.Any(s => s.StartsWith("Ready:")) && nows.Count >= 2 && Bars() >= 10))
+                    ok &= Fail($"Studio page: Speak said [{string.Join(" | ", said)}], highlighted sentences [{string.Join(",", nows)}] of {runs.Count}, drew {Bars()} bars; expected a Ready: status, the highlight on 2 or more sentences and at least 10 waveform bars");
+            }
+            finally
+            {
+                textProp.RemoveValueChanged(_stStatus, onStatus);
+                foreach (var r in runs)
+                    tagProp.RemoveValueChanged(r, onTag);
+            }
+            await Until(() => !_stRunning);
 
             // Export with the default name: a new file, listed under Recent exports
             var before = Mp3s();
-            await Js("document.getElementById('export').click()");
-            string? made = null, hist = null;
-            for (var i = 0; i < 100 && (made is null || hist?.Contains(Path.GetFileName(made)) != true); i++)
-            {
-                await Task.Delay(100);
-                made = Mp3s().Except(before).FirstOrDefault();
-                hist = await Js("document.getElementById('hist').textContent");
-            }
-            if (made is null || hist?.Contains(Path.GetFileName(made)) != true)
-                ok &= Fail($"Studio page: Export made {made ?? "no file"}; Recent exports shows {hist}");
+            string? made = null;
+            string Recent() => string.Join(", ", _stHist.Children.OfType<Border>().Select(b => SmokeFind<TextBlock>(b, t => t.Text.EndsWith(".mp3"))?.Text));
+            SmokeClick(_stExport);
+            if (!await Until(() => (made = Mp3s().Except(before).FirstOrDefault()) is not null && Recent().Contains(Path.GetFileName(made))))
+                ok &= Fail($"Studio page: Export made {made ?? "no file"}; Recent exports shows [{Recent()}]");
+            await Until(() => !_stExporting);
 
-            // The name a/b: the error line shows NameError's text in --danger, and Export writes nothing
+            // The name a/b: the error line shows NameError's text in the error colour, and Export writes nothing
             var nameError = TtsStudio.NameError("a/b")!;
-            await Js("{ const n = document.getElementById('name'); n.value = 'a/b'; n.dispatchEvent(new Event('input')); }"); // a block: each script's consts are its own
-            const string probe = "({ text: document.getElementById('nameErr').textContent, color: getComputedStyle(document.getElementById('nameErr')).color, danger: (() => { const p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })() })";
-            var shown = Obj(await Until(probe, r => Str(Obj(r), "text") == nameError));
-            if (Str(shown, "text") != nameError || Str(shown, "color") != Str(shown, "danger"))
-                ok &= Fail($"Studio page: the name a/b shows {shown}, expected \"{nameError}\" in the --danger colour");
+            _stName.Text = "a/b";
+            if (!await Until(() => _stNameErr.Text == nameError) || _stNameErr.Visibility != Visibility.Visible || _stNameErr.Foreground is not SolidColorBrush red || red.Color != ((SolidColorBrush)TtsRed).Color)
+                ok &= Fail($"Studio page: the name a/b shows \"{_stNameErr.Text}\" ({_stNameErr.Visibility}, {_stNameErr.Foreground}), expected \"{nameError}\" in the error colour");
             var files = Mp3s().Length;
-            await Js("document.getElementById('export').click()");
-            var refused = Text(await Until("document.getElementById('expMsg').textContent", r => Text(r) == nameError));
-            if (refused != nameError || Mp3s().Length != files)
-                ok &= Fail($"Studio page: Export with the name a/b showed {refused} and left {Mp3s().Length - files} new files, expected \"{nameError}\" and none");
-            await Js("{ const n = document.getElementById('name'); n.value = ''; n.dispatchEvent(new Event('input')); }");
-            static string Text(string? r) => r is null or "null" ? "" : JsonDocument.Parse(r).RootElement.GetString() ?? "";
-            if (Text(await Until("document.getElementById('name').value", r => Text(r) is not ("" or "a/b"))) is var back && back is "" or "a/b")
-                ok &= Fail($"Studio page: clearing the name left \"{back}\", expected the default name back");
+            SmokeClick(_stExport);
+            if (!await Until(() => _stExpMsg.Text == nameError) || Mp3s().Length != files)
+                ok &= Fail($"Studio page: Export with the name a/b showed \"{_stExpMsg.Text}\" and left {Mp3s().Length - files} new files, expected \"{nameError}\" and none");
+            await Until(() => !_stExporting);
+            _stName.Text = "";
+            if (!await Until(() => _stName.Text is not ("" or "a/b")))
+                ok &= Fail($"Studio page: clearing the name left \"{_stName.Text}\", expected the default name back");
 
             // While a speak runs (a Kokoro that waits until stopped), Export is disabled and Speak shows Stop; Stop ends it
             var entered = new ManualResetEventSlim();
             _studioKokoro = (_, _, _, ct) => { entered.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
-            await Js("{ const t = document.getElementById('text'); t.value = 'Wait for it.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
-            const string busy = "({ label: document.getElementById('speakLbl').textContent, exportDisabled: document.getElementById('export').disabled })";
-            var running = Obj(await Until(busy, r => entered.IsSet && Str(Obj(r), "label") == "Stop"));
-            if (!entered.IsSet || Str(running, "label") != "Stop" || !Flag(running, "exportDisabled"))
-                ok &= Fail($"Studio page: while speaking the panel showed {running} (engine entered {entered.IsSet}), expected Stop and Export disabled");
-            await Js("document.getElementById('speak').click()");
-            var stopped = Obj(await Until(busy, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "label") != "Stop"));
-            if (stopped.ValueKind != JsonValueKind.Object || Str(stopped, "label") == "Stop" || Flag(stopped, "exportDisabled"))
-                ok &= Fail($"Studio page: after Stop the panel showed {stopped}, expected Speak and Export enabled");
+            _stText.Text = "Wait for it.";
+            SmokeClick(_stSpeak);
+            if (!await Until(() => entered.IsSet && _stSpeakLbl.Text == "Stop") || _stExport.IsEnabled)
+                ok &= Fail($"Studio page: while speaking the panel showed \"{_stSpeakLbl.Text}\" with Export enabled {_stExport.IsEnabled} (engine entered {entered.IsSet}), expected Stop and Export disabled");
+            SmokeClick(_stSpeak);
+            if (!await Until(() => _stSpeakLbl.Text != "Stop") || !_stExport.IsEnabled)
+                ok &= Fail($"Studio page: after Stop the panel showed \"{_stSpeakLbl.Text}\" with Export enabled {_stExport.IsEnabled}, expected Speak and Export enabled");
+            _studioKokoro = (_, _, _, _) => tone;
+
+            // Ctrl+Enter in the text speaks, even with a code project ready to start (the window's own Ctrl+Enter starts it)
+            _stText.Text = "Ctrl and Enter.";
+            CodeStartButton.IsEnabled = true;
+            if (!CtrlEnter())
+                ok &= Fail("Studio page: Ctrl could not be held for Ctrl+Enter");
+            else if (!await Until(() => !_stRunning && _stStatus.Text.StartsWith("Ready:")) || _process is not null || TtsView.Visibility != Visibility.Visible)
+                ok &= Fail($"Studio page: Ctrl+Enter with a code project ready left the status \"{_stStatus.Text}\" (a code run {_process is not null}, TtsView {TtsView.Visibility}), expected the Studio to speak");
+            CodeStartButton.IsEnabled = codeStart;
+            await Until(() => !_stRunning);
 
             // A voice saved under Voices (a reading.changed push) joins the Studio's list; the four links are buttons that take focus
-            await Js("window.__smoke = null; call('blend.save', { name: 'Smoke stale', parts: [{ voice: 'af_bella', weight: 0.5 }, { voice: 'af_sky', weight: 0.5 }] }).then(() => window.__smoke = 'ok', e => window.__smoke = String(e))");
-            const string inList = "[...document.querySelectorAll('#t-studio #voice option')].some(o => o.value === 'Smoke stale')";
-            if (await Until(inList, r => r == "true") != "true")
+            try { await TtsCall("blend.save", new { name = "Smoke stale", parts = new[] { new { voice = "af_bella", weight = 0.5 }, new { voice = "af_sky", weight = 0.5 } } }); }
+            catch (TtsCommandException e) { ok &= Fail("Studio page: blend.save refused: " + e.Message); }
+            if (!await Until(() => _stVoice.Items.OfType<ComboBoxItem>().Any(i => i.Tag as string == "Smoke stale")))
                 ok &= Fail("Studio page: a blend saved under Voices is not in the Studio's voice list after 10 s");
-            const string links = "['resetFolder', 'resetV', 'saveV', 'openFolder'].map(i => { const e = document.getElementById(i); e.focus(); return e.tagName + (document.activeElement === e ? '+focus' : '-nofocus'); }).join(',')";
-            if (await Js(links) is var tags && tags != "\"BUTTON+focus,BUTTON+focus,BUTTON+focus,BUTTON+focus\"")
-                ok &= Fail("Studio page: the Studio's links answered " + tags + ", expected four focusable BUTTONs");
+            string Focused(string label)
+            {
+                if (SmokeFind<Button>(_ttsPanels["studio"], b => b.Content as string == label) is not { } link)
+                    return "missing";
+                link.Focus();
+                return link.IsFocused ? "focus" : "nofocus";
+            }
+            if (string.Join(",", new[] { "Use the default folder", "Reset to the voice's settings", (string)_stSaveV.Content, "Open the export folder" }.Select(Focused)) is var links && links != "focus,focus,focus,focus")
+                ok &= Fail("Studio page: the Studio's links answered " + links + ", expected four focusable buttons");
 
             // Leaving the Studio while the first sentence is still being made pauses the playing
             Tts.FakeOutput? fake = null;
             _studioOutput = () => fake = new Tts.FakeOutput();
             var first = new ManualResetEventSlim();
             _studioKokoro = (_, _, _, ct) => { first.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
-            await Js("{ const t = document.getElementById('text'); t.value = 'Leave before the first.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
-            await Until("document.getElementById('speakLbl').textContent", r => first.IsSet && r == "\"Stop\"");
+            _stText.Text = "Leave before the first.";
+            SmokeClick(_stSpeak);
+            await Until(() => first.IsSet && _stSpeakLbl.Text == "Stop");
             var wasPlaying = fake?.PlaybackState;
-            await Js("location.hash = 'voices'");
-            for (var i = 0; i < 50 && fake?.PlaybackState != NAudio.Wave.PlaybackState.Stopped; i++)
-                await Task.Delay(100);
+            ShowTtsTab("voices");
+            await Until(() => fake?.PlaybackState == NAudio.Wave.PlaybackState.Stopped);
             if (wasPlaying != NAudio.Wave.PlaybackState.Playing || fake?.PlaybackState != NAudio.Wave.PlaybackState.Stopped)
                 ok &= Fail($"Studio page: leaving the Studio while the first sentence was made left the output {fake?.PlaybackState} (it was {wasPlaying}), expected paused");
-            await Js("location.hash = 'studio'; document.getElementById('speak').click()");
-            await Until("document.getElementById('speakLbl').textContent", r => r != "\"Stop\"");
+            ShowTtsTab("studio");
+            SmokeClick(_stSpeak); // Stop
+            await Until(() => !_stRunning);
             _studioOutput = () => new Tts.FakeOutput();
-            _studioKokoro = (_, _, _, _) => tone;
 
             // A halt mid-making (a call, chat read-aloud) keeps the part made: Play stays enabled
             var second = new ManualResetEventSlim();
-            var firstDone = 0;
-            _studioKokoro = (_, _, _, ct) => { if (Interlocked.Increment(ref firstDone) == 1) return tone; second.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
-            await Js("{ const t = document.getElementById('text'); t.value = 'Half made. Never finished.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
-            await Until("document.getElementById('speakLbl').textContent", r => second.IsSet && r == "\"Stop\"");
+            var calls = 0;
+            _studioKokoro = (_, _, _, ct) => { if (Interlocked.Increment(ref calls) == 1) return tone; second.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            _stText.Text = "Half made. Never finished.";
+            SmokeClick(_stSpeak);
+            await Until(() => second.IsSet && _stSpeakLbl.Text == "Stop");
             StudioHalt();
-            const string halted = "({ label: document.getElementById('speakLbl').textContent, playDisabled: document.getElementById('play').disabled })";
-            var kept = Obj(await Until(halted, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "label") != "Stop"));
-            if (Str(kept, "label") == "Stop" || Flag(kept, "playDisabled"))
-                ok &= Fail($"Studio page: after a halt mid-making the panel showed {kept}, expected Play enabled (the part made is kept)");
+            if (!await Until(() => !_stRunning) || !_stPlay.IsEnabled)
+                ok &= Fail($"Studio page: after a halt mid-making the panel showed \"{_stSpeakLbl.Text}\" with Play enabled {_stPlay.IsEnabled}, expected Play enabled (the part made is kept)");
 
             // Ctrl+Enter during an export that has to make its take again must not cancel it
             var making = new ManualResetEventSlim();
             var go = new ManualResetEventSlim();
             _studioKokoro = (_, _, _, ct) => { making.Set(); WaitHandle.WaitAny([go.WaitHandle, ct.WaitHandle]); ct.ThrowIfCancellationRequested(); return tone; };
-            await Js("{ const t = document.getElementById('text'); t.value = 'Export makes this.'; t.dispatchEvent(new Event('input')); document.getElementById('export').click(); }");
-            await Until("document.getElementById('export').textContent", r => making.IsSet && r == "\"Exporting…\"");
-            await Js("document.getElementById('text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }))");
+            _stText.Text = "Export makes this.";
+            SmokeClick(_stExport);
+            await Until(() => making.IsSet && _stExport.Content as string == "Exporting…");
+            CtrlEnter();
             await Task.Delay(300);
             go.Set();
-            var exported = Text(await Until("document.getElementById('expMsg').textContent", r => Text(r) != "" && !Text(r).StartsWith("Making")));
-            if (!exported.StartsWith("Saved "))
-                ok &= Fail($"Studio page: Ctrl+Enter during an export left the export saying \"{exported}\", expected Saved");
-            await Until("document.getElementById('export').textContent", r => r == "\"Export MP3\"");
+            if (!await Until(() => !_stExporting) || !_stExpMsg.Text.StartsWith("Saved "))
+                ok &= Fail($"Studio page: Ctrl+Enter during an export left the export saying \"{_stExpMsg.Text}\", expected Saved");
+            _studioKokoro = (_, _, _, _) => tone;
 
-            // The page disposed and reopened: the kept take can still be played (Play enabled, its waveform drawn)
-            await Js("{ const t = document.getElementById('text'); t.value = 'Keep this take.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
-            await Until("document.getElementById('status').textContent", r => r?.StartsWith("\"Ready:") == true);
-            TtsIdle = TimeSpan.Zero;
+            // The tab closed and reopened: the kept take can still be played (Play enabled, its waveform drawn)
+            _stText.Text = "Keep this take.";
+            SmokeClick(_stSpeak);
+            await Until(() => _stHasTake && !_stRunning && Bars() >= 10);
             CloseTts();
-            for (var i = 0; i < 50 && _ttsWeb is not null; i++)
-                await Task.Delay(100);
-            TtsIdle = TimeSpan.FromSeconds(60);
             OpenTts();
-            await Until("typeof call", r => r == "\"function\"");
-            const string reopenedTake = "({ playDisabled: document.getElementById('play').disabled, bars: [...document.querySelectorAll('#wave i')].filter(b => parseFloat(b.style.height) > 20).length })";
-            var reopened = Obj(await Until(reopenedTake, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && !Flag(o, "playDisabled") && Num(o, "bars") >= 10));
-            if (_ttsWeb is null || Flag(reopened, "playDisabled") || Num(reopened, "bars") < 10 || reopened.ValueKind != JsonValueKind.Object)
-                ok &= Fail($"Studio page: after the page was disposed and reopened it showed {reopened}, expected Play enabled and the waveform drawn");
+            if (!await Until(() => _stPlay.IsEnabled && Bars() >= 10) || TtsView.Visibility != Visibility.Visible)
+                ok &= Fail($"Studio page: after the tab closed and reopened Play enabled {_stPlay.IsEnabled} with {Bars()} bars drawn, expected Play enabled and the waveform drawn");
 
-            // The page opens on the saved voice's engine and voice (the main voice a Chatterbox one)
+            // The panel opens on the saved voice's engine and voice (the main voice a Chatterbox one)
             var mainVoice = _settings.Tts.Voice;
             _settings.ChatterboxVoices.Add(new ChatterboxVoice { Name = "Page narrator" });
             _settings.Tts.Voice = VoiceChoice.ChatterboxPrefix + "Page narrator";
             try
             {
-                await Js("location.reload()");
-                const string opened = "({ engine: document.querySelector('#engine .on')?.dataset.e, voice: document.getElementById('voice').value })";
-                var start = Obj(await Until(opened, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "voice") != ""));
-                if (Str(start, "engine") != "chatterbox" || Str(start, "voice") != VoiceChoice.ChatterboxPrefix + "Page narrator")
-                    ok &= Fail($"Studio page: with a Chatterbox main voice the page opened on {start}, expected chatterbox and cb:Page narrator");
+                await StInit();
+                var engine = _stEngineSeg.Children.OfType<ToggleButton>().FirstOrDefault(b => b.IsChecked == true)?.Tag as string;
+                if (_stEngine != "chatterbox" || engine != "chatterbox" || _stVoice.SelectedValue as string != VoiceChoice.ChatterboxPrefix + "Page narrator")
+                    ok &= Fail($"Studio page: with a Chatterbox main voice the panel opened on {_stEngine} (segment {engine}) and {_stVoice.SelectedValue}, expected chatterbox and cb:Page narrator");
             }
             finally
             {
@@ -1092,6 +1125,7 @@ public partial class MainWindow
         }
         finally
         {
+            CodeStartButton.IsEnabled = codeStart;
             _settings.CustomVoices.RemoveAll(c => c.Name == "Smoke stale");
             _settings.Save();
             StudioStop();
@@ -1100,8 +1134,6 @@ public partial class MainWindow
         }
         return ok;
     }
-
-#endif
 
     // Reading & playback and Dictation on the WPF page: disabled without a voice model, the Speed slider saves its snapped value
     // and shows it, "abc" as the characters shows an error in the error colour and saves nothing, a C# engine change re-renders the
