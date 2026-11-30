@@ -165,7 +165,7 @@ public partial class MainWindow
         if (err == _readMaxErr || field == "maxChars")
         {
             if (_readMaxErr.Text.Length > 0)
-                _readMaxBox.BorderBrush = TtsRed;
+                _readMaxBox.SetResourceReference(Border.BorderBrushProperty, "TtsDanger");
             else
                 _readMaxBox.SetResourceReference(Border.BorderBrushProperty, "Border");
         }

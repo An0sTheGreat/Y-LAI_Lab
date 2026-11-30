@@ -1157,6 +1157,14 @@ public partial class MainWindow
             await TypeMax("abc");
             if (!await Until(() => _readMaxErr.Text != "") || _readMaxErr.Foreground is not SolidColorBrush red || red.Color != ((SolidColorBrush)TtsRed).Color || AppSettings.Load().Tts.MaxChars != max)
                 ok &= Fail($"Reading page: \"abc\" as the characters showed \"{_readMaxErr.Text}\"; the file has {AppSettings.Load().Tts.MaxChars}, expected an error in the error colour and {max}");
+            // the error already shown follows a theme switch (darker red on Parchment), then back
+            var themeWas = _settings.Theme;
+            _settings.Theme = "Parchment";
+            ApplyTheme();
+            if (_readMaxErr.Foreground is not SolidColorBrush pr || pr.Color != Color.FromRgb(0xC4, 0x2B, 0x3C) || _readMaxBox.BorderBrush is not SolidColorBrush pb || pb.Color != pr.Color)
+                ok &= Fail("Reading page: on Parchment the shown error and its box border didn't take the darker red");
+            _settings.Theme = themeWas;
+            ApplyTheme();
             // a refused or clamped value is put right in the box (the user's own change is answered, not pushed)
             await TypeMax("50");
             if (!await Until(() => box.Text == max.ToString()))
