@@ -109,9 +109,12 @@ public partial class MainWindow
                 RenderVoicesGate(data);
                 if (_blends.ValueKind == JsonValueKind.Object) // a blend saved, renamed or deleted elsewhere
                     _ = TtsRelistBlends();
+                if (_cVoices.ValueKind == JsonValueKind.Array) // a Chatterbox voice saved, renamed or deleted elsewhere
+                    _ = TtsRelistCb();
                 break;
             case "dictation.progress": RenderDictation(data); break;
             case "kokoro.changed" or "kokoro.progress": RenderBuilds(data, push: true); break;
+            case "cb.changed" or "cb.progress": RenderCb(data); break;
         }
     }
 

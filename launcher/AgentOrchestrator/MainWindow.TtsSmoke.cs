@@ -917,6 +917,7 @@ public partial class MainWindow
             ok &= Fail($"Text to Speech: 20 opens left {TtsView.Children.Count} children (the first page kept: {TtsView.Children.Count == 1 && ReferenceEquals(TtsView.Children[0], page)})");
         ok &= await TtsReadingPageSmoke(Fail);
         ok &= await TtsVoicesPageSmoke(Fail);
+        ok &= await TtsChatterboxPageSmoke(Fail);
         return ok;
     }
 
@@ -1411,12 +1412,120 @@ public partial class MainWindow
         return ok;
     }
 
-#if TTS_WEB_PAGE_SMOKES // Task 3: the Chatterbox page smoke, rewritten on the WPF Voices
+    // The Voices panel's Chatterbox view on the WPF page, with the _cb* stubs: the not-installed status and hint (no voices section),
+    // then with _cbTest the section; a saved voice listed with its detail; its Delete asks with Choose (cancelled keeps it, confirmed
+    // deletes it); a stale row refuses; and Uninstall on a pushed installed state asks "Remove Chatterbox" before it runs.
+    private async Task<bool> TtsChatterboxPageSmoke(Func<string, bool> Fail)
+    {
+        var ok = true;
+        async Task<bool> Until(Func<bool> done)
+        {
+            for (var i = 0; i < 50 && !done(); i++)
+                await Task.Delay(100);
+            return done();
+        }
+        static float[] Tone(double seconds, float amp, int rate) => Enumerable.Range(0, (int)(seconds * rate)).Select(i => amp * MathF.Sin(i * 0.07f)).ToArray();
+        var panel = _ttsPanels["voices"];
+        static IEnumerable<T> All<T>(DependencyObject d) where T : DependencyObject =>
+            (d is T t ? new[] { t } : Enumerable.Empty<T>()).Concat(LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().SelectMany(All<T>));
+        T? Named<T>(string name) where T : FrameworkElement => All<T>(panel).FirstOrDefault(e => AutomationProperties.GetName(e) == name);
+        string Listed() => string.Join(";", All<FrameworkElement>(_cList).Where(e => e.Tag is string s && s.StartsWith("TtsCbVoice:")).Select(r => string.Join(" ", All<TextBlock>(r).Select(t => t.Text))));
+        var (test, choiceWas, cbBefore) = (_cbTest, _codeChoice, _settings.ChatterboxVoices.ToList());
+        var asked = new List<string>();
+        string? answer = null;
+        _codeChoice = title => { asked.Add(title); return answer; };
+        var wav = Path.Combine(AppSettings.DataRoot, "smoke-cb-page.wav");
+        try
+        {
+            ShowTtsTab("voices");
+            if (Named<ToggleButton>("Chatterbox settings") is { } view)
+                SmokeClick(view);
+            var notInstalled = $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
+            const string hint = "Install Chatterbox above to make lively voices from a short recording. Until then a Chatterbox voice reads with its Kokoro stand-in.";
+            if (!await Until(() => _cStatus.Text == notInstalled) || _cHint.Text != hint || _cHint.Visibility != Visibility.Visible || _cSection.Visibility == Visibility.Visible
+                    || Named<Button>("Install Chatterbox") is null)
+                return Fail($"Chatterbox page: not installed showed \"{_cStatus.Text}\", hint {_cHint.Visibility}, section {_cSection.Visibility}; expected \"{notInstalled}\", Install, the hint and no voices section");
+
+            _cbTest = true; // shown as if installed, as the old section
+            PushChatterbox("cb.changed");
+            if (!await Until(() => _cSection.Visibility == Visibility.Visible && _cHint.Visibility == Visibility.Collapsed))
+                return Fail("Chatterbox page: with _cbTest the voices section was not shown");
+
+            // a voice saved (an 8 s file through the commands): listed with its detail line
+            var stereo = Tone(8, 0.3f, 44100).SelectMany(x => new[] { x, x }).ToArray();
+            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+                writer.WriteSamples(stereo, 0, stereo.Length);
+            _cbPickFile = wav;
+            var clip = await TtsCall("cb.clipFromFile");
+            RenderCbVoices(await TtsCall("cb.save", new { clipId = clip.GetProperty("clipId").GetString(), start = 0, length = 8, name = "Smoke cb page" }), push: false);
+            const string detail = "temperature 0.80 · stand-in ";
+            if (!Listed().Contains("Smoke cb page " + detail) || !Listed().StartsWith("Default built in") || Named<Button>("Delete Default") is not null)
+                ok &= Fail($"Chatterbox page: the list read {Listed()}; expected Default (built in, no Delete) and \"Smoke cb page {detail}…\"");
+
+            // Delete asks first: cancelled, the voice stays; confirmed, it goes from the list and the settings
+            if (Named<Button>("Delete Smoke cb page") is { } del)
+                SmokeClick(del);
+            await Task.Delay(300);
+            if (asked.SingleOrDefault() != "Delete Chatterbox voice" || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
+                ok &= Fail($"Chatterbox page: Delete cancelled asked [{string.Join(", ", asked)}], expected one \"Delete Chatterbox voice\" and the voice kept");
+            asked.Clear();
+            answer = "delete";
+            if (Named<Button>("Delete Smoke cb page") is { } del2)
+                SmokeClick(del2);
+            if (!await Until(() => !Listed().Contains("Smoke cb page")) || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page") || asked.Count != 1)
+                ok &= Fail($"Chatterbox page: Delete confirmed left the list {Listed()} (asked {asked.Count}); expected the voice gone");
+
+            // a stale row (the voice deleted elsewhere, the list not redrawn) refuses Rename rather than acting on it
+            var staleClip = await TtsCall("cb.clipFromFile");
+            RenderCbVoices(await TtsCall("cb.save", new { clipId = staleClip.GetProperty("clipId").GetString(), start = 0, length = 8, name = "Smoke cb stale" }), push: false);
+            DeleteChatterboxVoiceNow("Smoke cb stale");
+            _cVoices = await TtsCall("cb.voices");
+            if (Named<Button>("Rename Smoke cb stale") is { } stale)
+                SmokeClick(stale);
+            if (_cListErr.Text != "No such Chatterbox voice: Smoke cb stale" || _cRenaming == "Smoke cb stale")
+                ok &= Fail($"Chatterbox page: Rename on a deleted voice's stale row showed \"{_cListErr.Text}\"; expected \"No such Chatterbox voice: Smoke cb stale\" and no rename box");
+            RenderCbVoices(_cVoices, push: false);
+
+            // Uninstall on an installed state (pushed): asks "Remove Chatterbox" (removeText); cancelled nothing runs, Remove runs it
+            var ran = false;
+            _cbUninstall = () => ran = true;
+            var installed = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(CbState()))!;
+            installed["installed"] = true;
+            installed["status"] = "Installed · loads when a voice reads";
+            _readingBridge?.Push("cb.changed", installed);
+            var removeText = $"Remove Chatterbox ({ChatterboxRuntime.InstallBytes / (double)(1L << 30):0.0} GB)?";
+            (asked, answer) = (new List<string>(), null);
+            if (!await Until(() => Named<Button>("Uninstall Chatterbox") is not null) || S(_cState, "removeText") != removeText)
+                ok &= Fail($"Chatterbox page: an installed state offered no Uninstall (removeText \"{S(_cState, "removeText")}\", expected \"{removeText}\")");
+            if (Named<Button>("Uninstall Chatterbox") is { } un)
+                SmokeClick(un);
+            await Task.Delay(300);
+            if (asked.SingleOrDefault() != "Remove Chatterbox" || ran)
+                ok &= Fail($"Chatterbox page: Uninstall cancelled asked [{string.Join(", ", asked)}] and ran {ran}; expected one \"Remove Chatterbox\" and nothing run");
+            answer = "remove";
+            if (Named<Button>("Uninstall Chatterbox") is { } un2)
+                SmokeClick(un2);
+            if (!await Until(() => ran && _cStatus.Text == notInstalled))
+                ok &= Fail($"Chatterbox page: Remove ran the uninstall {ran} and showed \"{_cStatus.Text}\"; expected it to run and \"{notInstalled}\"");
+        }
+        finally
+        {
+            (_cbTest, _cbPickFile, _cbUninstall, _codeChoice) = (test, null, null, choiceWas);
+            DropChatterboxDrafts();
+            foreach (var v in _settings.ChatterboxVoices.Except(cbBefore).ToList())
+                DeleteChatterboxVoiceNow(v.Name);
+            File.Delete(wav);
+            PushChatterbox("cb.changed");
+        }
+        return ok;
+    }
+
+#if TTS_WEB_PAGE_SMOKES // Task 3b: the editor and recording half of the old web Chatterbox page smoke, still to rewrite on the WPF Voices
     // The Voices panel's Chatterbox view on the real page, with the _cb* stubs: the not-installed status and hint, then with _cbTest
     // (shown as if installed) an 8 s file through the page opens the editor (its waveform drawn, SetDraft's status), "AF_Heart" is
     // refused in --danger, a valid name saves into the list, Delete confirms in the page first, Record turns into Stop and leaves a
     // draft, and Uninstall (on a pushed installed state) confirms with removeText.
-    private async Task<bool> TtsChatterboxPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    private async Task<bool> TtsChatterboxWebSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
     {
         var ok = true;
         static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
