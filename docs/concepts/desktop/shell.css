@@ -13,7 +13,7 @@
 
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
-html, body { margin:0; height:100%; }
+html, body { margin:0; height:100%; overflow:hidden; } /* the app scrolls its own panes; the window itself never shows a scrollbar */
 body { background:var(--main); color:var(--text); font:14px/1.45 Inter, "Segoe UI", sans-serif; }
 button, input, select, textarea { font:inherit; color:inherit; }
 code, pre, kbd { font-family:"JetBrains Mono", Consolas, monospace; }

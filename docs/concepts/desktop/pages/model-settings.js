@@ -15,6 +15,8 @@ const css = `
 .pg-model-settings textarea { width:100%; min-height:90px; margin-top:10px; background:var(--main); border:1px solid var(--line); border-radius:8px; color:var(--text); padding:8px 10px; font:12.5px "JetBrains Mono",Consolas,monospace; resize:vertical; }
 .pg-model-settings .head { display:flex; align-items:center; gap:10px; }
 .pg-model-settings .head .spacer { flex:1; }
+.pg-model-settings .gpu { position:sticky; top:34px; z-index:3; transition:box-shadow .2s; }
+.pg-model-settings .gpu.stuck { box-shadow:0 10px 28px rgba(0,0,0,.35); border-color:var(--accent); } /* stays on screen once scrolled past */
 .pg-model-settings .gpu .tot { float:right; text-align:right; margin-top:-6px; }
 .pg-model-settings .gpu .tot b { display:block; font:500 26px Newsreader,serif; color:var(--gfit); }
 .pg-model-settings .gpu .tot span { font-size:12px; color:var(--muted); }
@@ -64,9 +66,9 @@ function draw(){ const w = W[cur];
       <label class="f">Quantization<b style="color:var(--text);font-weight:500">${w.q}</b><span class="note">Model source: runs on this computer.</span></label>
       <label class="f">API model${sel("am", ["No favourites yet"], "")}<span class="note">Star models on the Remote API page to list them here. <a class="link" id="gora">Use a Remote API…</a></span></label></div>
     <div class="srow" style="display:flex;justify-content:space-between;margin-top:12px"><div><b>Run on the primary PC</b><div class="note">Connect to a primary PC in Settings, Connections</div></div><input type="checkbox" class="sw"></div></div>
+  <div class="card sec2 gpu" id="gpu">${gpuCard(w)}</div>
   <div class="card sec2"><h3>Context length</h3><span class="big" id="cv">${w.ctx.toLocaleString("en-US")}</span><p class="note">tokens configured</p>
     <input type="range" id="cr" min="0" max="131072" step="1024" value="${w.ctx}"><div class="slider"><div class="row"><span>Auto</span><span>131,072</span></div></div></div>
-  <div class="card sec2 gpu" id="gpu">${gpuCard(w)}</div>
   <details class="fold card sec2"><summary>System prompt (workflow)</summary><p class="note">The instructions this worker follows in Code conversations and project runs.</p><textarea>${w.prompt}</textarea></details>
   <div class="card sec2"><div class="head"><h3>Settings</h3><span class="spacer"></span><span class="note">Advanced</span><input type="checkbox" class="sw" id="adv"${adv ? " checked" : ""}></div>
     <div class="form2"><label class="f">Temperature<span class="inp"><input value="${w.temp}"></span></label><label class="f">Top P<span class="inp"><input value="${w.topp}"></span></label>
@@ -91,5 +93,10 @@ function draw(){ const w = W[cur];
 root.querySelectorAll("#wk button").forEach(b => b.onclick = () => { root.querySelectorAll("#wk button").forEach(x => x.classList.toggle("on", x === b)); cur = b.textContent; draw(); });
 root.querySelectorAll("#conn button").forEach(b => b.onclick = () => { root.querySelectorAll("#conn button").forEach(x => x.classList.toggle("on", x === b)); });
 draw();
+// the GPU card sticks to the top once scrolled past; outline it while it floats
+const scroller = document.getElementById("sh-page");
+const onScroll = () => { const g = root.querySelector("#gpu"); if (g) g.classList.toggle("stuck", g.getBoundingClientRect().top <= scroller.getBoundingClientRect().top + 35 && scroller.scrollTop > 0); };
+scroller.addEventListener("scroll", onScroll);
+return () => scroller.removeEventListener("scroll", onScroll);
 } });
 })();
