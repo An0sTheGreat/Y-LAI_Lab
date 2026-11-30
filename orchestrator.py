@@ -3806,27 +3806,59 @@ def html_text(markup: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def ddg_lite_results(page: str) -> list[tuple[str, str, str]]:
+    """(title, url, snippet) of DuckDuckGo Lite's results, its ads left out."""
+    results = []
+    for match in re.finditer(r"""(?s)<a([^>]*class=['"]result-link['"][^>]*)>(.*?)</a>(.*?)(?=<a[^>]*class=['"]result-link|$)""", page):
+        href = re.search(r'href="([^"]+)"', match.group(1))
+        if not href:
+            continue
+        href = html.unescape(href.group(1))
+        target = parse_qs(urlsplit(href).query).get("uddg", [href])[0]  # DuckDuckGo wraps results in a redirect
+        target = "https:" + target if target.startswith("//") else target
+        if (urlsplit(target).hostname or "").endswith("duckduckgo.com"):
+            continue  # an ad (y.js) or its "more info" link
+        snippet = re.search(r"""(?s)class=['"]result-snippet['"][^>]*>(.*?)</td>""", match.group(3))
+        results.append((html_text(match.group(2)), target, html_text(snippet.group(1)) if snippet else ""))
+    return results
+
+
+def bing_results(page: str) -> list[tuple[str, str, str]]:
+    """(title, url, snippet) of Bing's results; its click-tracking redirect (u=a1 + base64 of the address) decoded."""
+    results = []
+    for block in page.split('<li class="b_algo"')[1:]:
+        link = re.search(r'(?s)<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', block)
+        if not link:
+            continue
+        target = html.unescape(link.group(1))
+        coded = parse_qs(urlsplit(target).query).get("u", [""])[0]
+        if urlsplit(target).hostname == "www.bing.com" and coded.startswith("a1"):
+            try:
+                target = base64.urlsafe_b64decode(coded[2:] + "=" * (-len(coded[2:]) % 4)).decode()
+            except (ValueError, UnicodeDecodeError):
+                continue
+        snippet = re.search(r"(?s)<p[^>]*>(.*?)</p>", re.sub(r'(?s)<a[^>]*class="b_algoReadMore".*?</a>', "", block))
+        results.append((html_text(link.group(2)), target, html_text(snippet.group(1)) if snippet else ""))
+    return results
+
+
+# Free searches, tried in order until one answers: DuckDuckGo Lite, then Bing. (DuckDuckGo's html page now answers scripts
+# with a challenge page.) ponytail: page scraping, so a changed layout or a block shows as "no results"; an API key if it does.
+WEB_SEARCHES = (("https://lite.duckduckgo.com/lite/?", ddg_lite_results), ("https://www.bing.com/search?", bing_results))
+
+
 def web_search(query: str) -> str:
     query = str(query or "").strip()
     if not query:
         raise WorkflowError("query is empty")
-    page, _ = web_request("https://html.duckduckgo.com/html/", urlencode({"q": query}).encode())
-    results = []
-    for match in re.finditer(r'(?s)<a([^>]*class="result__a"[^>]*)>(.*?)</a>(.*?)(?=<a[^>]*class="result__a"|$)', page):
-        href = re.search(r'href="([^"]+)"', match.group(1))
-        if not href:
+    for base, parse in WEB_SEARCHES:
+        try:
+            page, _ = web_request(base + urlencode({"q": query}))
+        except (OSError, ValueError):  # refused (an HTTP error), unreachable or timed out: the next search
             continue
-        href, title, rest = html.unescape(href.group(1)), html_text(match.group(2)), match.group(3)
-        target = parse_qs(urlsplit(href).query).get("uddg", [href])[0]  # DuckDuckGo wraps results in a redirect
-        if target.startswith("//"):
-            target = "https:" + target
-        if "duckduckgo.com/y.js" in target:
-            continue  # an ad
-        snippet = re.search(r'(?s)class="result__snippet"[^>]*>(.*?)</a>', rest)
-        results.append(f"{len(results) + 1}. {title}\n   {target}\n   {html_text(snippet.group(1)) if snippet else ''}".rstrip())
-        if len(results) >= WEB_MAX_RESULTS:
-            break
-    return "\n".join(results) if results else "no results (the search service may have refused the request; try other words)"
+        if found := parse(page)[:WEB_MAX_RESULTS]:
+            return "\n".join(f"{n}. {title}\n   {url}\n   {snippet}".rstrip() for n, (title, url, snippet) in enumerate(found, 1))
+    return "no results (DuckDuckGo Lite and Bing both refused or found nothing; try other words)"
 
 
 def public_url(url: str) -> str:
