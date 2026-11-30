@@ -6341,6 +6341,9 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                             else:
                                 error = f"the reply kept repeating itself ({resumes} times)"
                             outbox.put({"type": "abort"})
+                elif update.get("type") == "toolcall_start":  # Pi 1.4 names the call here, before its arguments: the launcher's
+                    # silence timer says "Calling <tool>…" while a provider holds a whole write back
+                    emit("delta", role=role, kind="tool", index=int(update.get("contentIndex") or 0), name=str(update.get("toolName") or ""), text="")
                 elif update.get("type") == "toolcall_delta":  # a tool call's arguments as they stream (a long write takes minutes);
                     # RPC updates usually carry no partial message, so the name is often unknown here
                     index = int(update.get("contentIndex") or 0)

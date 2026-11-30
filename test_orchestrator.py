@@ -4805,6 +4805,8 @@ for step, arg in json.loads(os.environ["FAKE_PI_STEPS"]):
             out({"type": "padding", "text": "x" * 1000})
     elif step == "start":
         out({"type": "message_start", "message": {"role": "assistant", "content": []}})
+    elif step == "toolstart":  # a tool call begins: Pi 1.4's RPC names it (toolName) before any arguments
+        out({"type": "message_update", "assistantMessageEvent": {"type": "toolcall_start", "contentIndex": 0, "id": "c", "toolName": arg}})
     elif step == "toolchars":  # a tool call's arguments streaming in: arg characters, 1,000 at a time
         for _ in range(arg // 1000):
             out({"type": "message_update", "assistantMessageEvent": {"type": "toolcall_delta", "contentIndex": 0, "delta": "x" * 1000}})
@@ -4892,6 +4894,15 @@ class PiSteerTests(unittest.TestCase):
         self.assertIn("cut off after 4,000 characters", note)
         self.assertIn("limit of 3,000", note)
         self.assertEqual([d for e, d in events if e == "steered"], [])  # the note is not one of the launcher's steers
+
+    def test_a_tool_calls_name_reaches_the_launcher_before_its_arguments(self):
+        # Pi's toolcall_start carries the name; its deltas do not: the launcher's silence timer needs it as the call begins
+        steps = [["take", "prompt"], ["user", None], ["start", None], ["toolstart", "write"], ["toolchars", 1000],
+                 ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
+        code, events, _ = self.run_fake(steps)
+        self.assertEqual(code, 0)
+        tools = [(d["name"], d["text"]) for e, d in events if e == "delta" and d.get("kind") == "tool"]
+        self.assertEqual(tools, [("write", ""), ("", "x" * 1000)])
 
     def test_a_repeated_tool_call_is_warned_three_times_then_stops_the_turn(self):
         # the same call with the same result: three run freely, the 4th, 5th and 6th each abort with a warning, the 7th ends the turn
