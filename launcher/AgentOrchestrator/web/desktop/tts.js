@@ -329,7 +329,7 @@ function fill(sel, list, value) {
   sel.value = value;
 }
 
-function render(s) {
+function render(s, push = false) {
   reading = s;
   $('rEngineHint').textContent = s.hints.engine;
   $('rHint').textContent = s.hints.disabled;
@@ -338,8 +338,8 @@ function render(s) {
   $('rBargeHint').textContent = s.hints.callBargeIn;
   $('rWorkersHint').textContent = s.hints.workers;
   $('rEngine').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.e === s.engine));
-  // a push never resets the control in use (focused or being dragged)
-  const idle = e => e !== document.activeElement;
+  // a push (not a reply to the user's own change) never resets the control in use (focused or being dragged)
+  const idle = e => !push || e !== document.activeElement;
   if (idle($('rVoice'))) fill($('rVoice'), s.voices, s.voice);
   if (idle($('rDevice'))) fill($('rDevice'), s.speakers, s.device);
   for (const [id, f, label] of RANGES) {
@@ -350,7 +350,7 @@ function render(s) {
   }
   document.querySelectorAll('#t-reading .sw').forEach(c => { if (idle(c)) c.checked = s[c.dataset.f]; });
   if (idle($('rMax'))) $('rMax').value = s.maxChars;
-  if (!$('rWorkers').contains(document.activeElement)) $('rWorkers').replaceChildren(...s.workers.map(w => {
+  if (!push || !$('rWorkers').contains(document.activeElement)) $('rWorkers').replaceChildren(...s.workers.map(w => {
     const row = document.createElement('div');
     row.className = 'srow';
     row.innerHTML = '<span></span><span class="inp w240"><select></select></span>';
@@ -397,7 +397,7 @@ $('rPlay').onclick = () => call('reading.test', { text: $('rTest').value }).then
 const freshSpeakers = () => call('reading.get').then(s => fill($('rDevice'), s.speakers, $('rDevice').value), () => {});
 $('rDevice').addEventListener('mousedown', freshSpeakers);
 $('rDevice').addEventListener('focus', freshSpeakers);
-on('reading.changed', render);
+on('reading.changed', s => render(s, true));
 
 // Dictation: the speech model's row (Download / Cancel with its progress, Delete after a confirm) and the microphone
 let dActsKey = '', dMicKey = '';

@@ -359,8 +359,8 @@ public partial class MainWindow
                 ok &= Fail($"Reading: a saved blend (refused: {saveProblem ?? "no"}) was not in the voices pushed to the page ({posted.Count(p => p.Contains("\"reading.changed\""))} pushes)");
             var wasChoice = _codeChoice;
             _codeChoice = _ => "delete"; // the confirm
-            DeleteVoice("Smoke pushed");
-            _codeChoice = wasChoice;
+            try { DeleteVoice("Smoke pushed"); }
+            finally { _codeChoice = wasChoice; }
             if (await Listed("Smoke pushed"))
                 ok &= Fail("Reading: a deleted blend was still in the voices pushed to the page");
 
@@ -699,6 +699,27 @@ public partial class MainWindow
             var shown = Obj(await Until(refused, r => Str(Obj(r), "text") != ""));
             if (Str(shown, "text") == "" || !Flag(shown, "danger") || AppSettings.Load().Tts.MaxChars != max)
                 ok &= Fail($"Reading page: \"abc\" as the characters showed {shown}; the file has {AppSettings.Load().Tts.MaxChars}, expected a --danger error and {max}");
+
+            // a refused or clamped value is put right even while its box has focus (the user's own change is answered, not pushed)
+            const string typeMax = "(v => { const m = document.getElementById('rMax'); m.focus(); m.value = v; m.dispatchEvent(new Event('change', { bubbles: true })); })";
+            await Js(typeMax + "('50')");
+            var back = await Until("document.getElementById('rMax').value", r => r == JsonSerializer.Serialize(max.ToString()));
+            if (back != JsonSerializer.Serialize(max.ToString()))
+                ok &= Fail($"Reading page: 50 refused in the focused characters box left it showing {back}, expected the saved {max}");
+            await Js(typeMax + "('200000')");
+            var clamped = await Until("document.getElementById('rMax').value", r => r == "\"100000\"");
+            if (clamped != "\"100000\"")
+                ok &= Fail($"Reading page: 200000 in the focused characters box left it showing {clamped}, expected 100000");
+            // ...but a push never moves the slider in use
+            await Js("document.getElementById('rSpeed').focus()");
+            _settings.Tts.Speed = 1.8;
+            PushReading();
+            await Task.Delay(500);
+            var kept = await Js("document.getElementById('rSpeed').value");
+            if (kept != "\"1.35\"")
+                ok &= Fail($"Reading page: a reading.changed moved the focused Speed slider to {kept}, expected it kept at 1.35");
+            await Js("document.activeElement.blur()");
+            _settings.Tts.Speed = 1.35;
 
             // the engine switched in C#: the page's switch follows, and no reading.set comes back
             var other = _settings.Tts.Engine == "kokoro" ? "chatterbox" : "kokoro";
