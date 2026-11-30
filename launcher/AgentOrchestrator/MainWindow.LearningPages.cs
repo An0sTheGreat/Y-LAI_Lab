@@ -68,6 +68,7 @@ public partial class MainWindow
         CloseSkills();
         CloseImages();
         CloseTts();
+        CloseSystemMonitor();
         _learningPage = page;
         LearningView.Children.Clear();
         Reveal(CodeView, false);

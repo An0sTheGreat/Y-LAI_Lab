@@ -37,6 +37,7 @@ public partial class MainWindow
         CloseLearning();
         CloseImages();
         CloseTts();
+        CloseSystemMonitor();
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(ModelSettingsView, true);

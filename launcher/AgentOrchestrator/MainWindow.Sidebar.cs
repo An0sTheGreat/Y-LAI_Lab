@@ -91,6 +91,7 @@ public partial class MainWindow
             SidebarList.Children.Add(SidebarAction("", "Skills", OpenSkills));
             SidebarList.Children.Add(SidebarAction("\uE7BE", "Learning", OpenLearningPage));
             SidebarList.Children.Add(SidebarAction("", "Memory & Knowledge", OpenMemoryKnowledge));
+            SidebarList.Children.Add(SidebarAction("", "System Monitoring", OpenSystemMonitor));
             AddSidebarSection(view, chat: true, "CHAT");
             AddSidebarSection(view, chat: false, "CODE");
         }
