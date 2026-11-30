@@ -69,6 +69,7 @@ public partial class MainWindow
     private async Task<bool> TtsWebSmoke(Func<string, bool> Fail)
     {
         TtsRequests = new();
+        var ok = true; // the checks that carry on after a failure, so one run shows them all
         SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+Text to Speech"));
         if (TtsView.Visibility != Visibility.Visible)
             return Fail("Text to Speech: TtsView is not shown");
@@ -120,6 +121,23 @@ public partial class MainWindow
                 return Fail("Text to Speech: the mic opened " + at + ", not #dictation");
         }
 
+        if (TtsView.Children[0] is not Microsoft.Web.WebView2.Wpf.WebView2CompositionControl)
+            ok &= Fail("Text to Speech: the host is not a WebView2CompositionControl"); // (toasts and Search draw over it)
+        // The bridge answers a malformed message and one without an id with ok:false, and never throws.
+        var posted = new List<string>();
+        var bridge = new TtsBridge(posted.Add);
+        try { await bridge.Receive("\"x\""); await bridge.Receive("{}"); }
+        catch (Exception e) { ok &= Fail("Text to Speech: the bridge threw on a bad message: " + e.Message); }
+        if (posted.Count != 2 || posted.Any(p => JsonDocument.Parse(p).RootElement is not { ValueKind: JsonValueKind.Object } r || r.GetProperty("ok").GetBoolean() || r.GetProperty("id").ValueKind != JsonValueKind.Null))
+            ok &= Fail("Text to Speech: bad messages should each get one ok:false reply with a null id; posted " + string.Join(" | ", posted));
+        // +Images closes the tab (and starts its idle clock)
+        var tabWeb = _ttsWeb;
+        SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+Images"));
+        await Task.Delay(300); // Reveal's fade
+        if (TtsView.Visibility != Visibility.Collapsed || _ttsIdleTimer?.IsEnabled != true || !ReferenceEquals(_ttsWeb, tabWeb))
+            ok &= Fail($"Text to Speech: +Images should close the tab and start the idle timer (TtsView {TtsView.Visibility}, timer {_ttsIdleTimer?.IsEnabled})");
+        OpenTts();
+
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
@@ -132,6 +150,6 @@ public partial class MainWindow
         try { _ = web!.CoreWebView2; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { disposed = true; }
         if (_ttsWeb is not null || TtsView.Children.Count != 0 || !disposed)
             return Fail("Text to Speech: closed with TtsIdle 0, its WebView2 was not disposed");
-        return true;
+        return ok;
     }
 }
