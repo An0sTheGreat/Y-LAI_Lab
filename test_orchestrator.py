@@ -6211,10 +6211,16 @@ class RemoteRoleTests(unittest.TestCase):
 class ExtrasTests(unittest.TestCase):
     """Search, utilities and skills for Chat and Code turns. No network: web_request and DNS are patched."""
 
-    DDG = ('<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fpeony.org%2Fcare&amp;rut=x">Peony <b>care</b></a>'
-           '<a class="result__snippet" href="x">Full <b>sun</b> &amp; well-drained soil.</a></div>'
-           '<div><a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Buy now</a></div>'
-           '<div><a href="https://example.org/b" class="result__a">Second</a></div>')
+    DDG = ('<tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fpeony.org%2Fcare&amp;rut=x" class=\'result-link\'>Peony <b>care</b></a></td></tr>'
+           '<tr><td class=\'result-snippet\'>\n Full <b>sun</b> &amp; well-drained soil.\n</td></tr>'
+           '<tr><td><a rel="nofollow" href="https://duckduckgo.com/y.js?ad=1" class=\'result-link\'>Buy now</a>'
+           ' (Sponsored link - <a href="https://duckduckgo.com/duckduckgo-help-pages/company/ads/" class="result-link">more info</a>)</td></tr>'
+           '<tr><td><a rel="nofollow" href="https://example.org/b" class=\'result-link\'>Second</a></td></tr>')
+    BING = ('<ol><li class="b_algo" data-id iid=SERP.1><div class="b_tpcn"><a class="tilk" href="x">icon</a></div>'
+            '<h2><a target="_blank" href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=a1aHR0cHM6Ly9wZW9ueS5vcmcvYmluZw&amp;ntb=1">'
+            '<strong>Peony</strong> guide</a></h2><div class="b_caption"><p class="b_lineclamp2">Plant in <strong>autumn</strong>.'
+            '<a class="b_algoReadMore" href="x">Read more</a></p></div></li>'
+            '<li class="b_algo"><h2><a href="https://example.org/plain">Plain link</a></h2></li></ol>')
 
     def test_calculator_and_time(self):
         self.assertEqual(orchestrator.calculator("2**10 + 3*(4-1)"), "1033")
@@ -6225,13 +6231,29 @@ class ExtrasTests(unittest.TestCase):
         self.assertRegex(orchestrator.current_time(), r"^\w+day \d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
 
     def test_web_search_parses_results_and_skips_ads(self):
-        sent = []
-        with patch.object(orchestrator, "web_request", lambda url, data=None: (sent.append((url, data)), (self.DDG, "text/html"))[1]):
-            out = orchestrator.web_search("peony care")
-        self.assertEqual(sent, [("https://html.duckduckgo.com/html/", b"q=peony+care")])
-        self.assertEqual(out, "1. Peony care\n   https://peony.org/care\n   Full sun & well-drained soil.\n2. Second\n   https://example.org/b")
-        with patch.object(orchestrator, "web_request", lambda url, data=None: ("<html>blocked</html>", "text/html")):
-            self.assertIn("no results", orchestrator.web_search("x"))
+        lite, bing = "https://lite.duckduckgo.com/lite/?q=peony+care", "https://www.bing.com/search?q=peony+care"
+
+        def search(pages):  # pages: url -> the page, or an exception the request raises
+            sent = []
+
+            def request(url, data=None):
+                sent.append(url)
+                if isinstance(pages.get(url), Exception):
+                    raise pages[url]
+                return pages.get(url, "<html>blocked</html>"), "text/html"
+            with patch.object(orchestrator, "web_request", request):
+                return orchestrator.web_search("peony care"), sent
+
+        # DuckDuckGo Lite first: its answer is enough, Bing is never asked
+        self.assertEqual(search({lite: self.DDG, bing: self.BING}),
+                         ("1. Peony care\n   https://peony.org/care\n   Full sun & well-drained soil.\n2. Second\n   https://example.org/b", [lite]))
+        # Lite refuses (a challenge page with no results, or an HTTP error): Bing answers, its redirect decoded
+        from_bing = "1. Peony guide\n   https://peony.org/bing\n   Plant in autumn .\n2. Plain link\n   https://example.org/plain"
+        self.assertEqual(search({bing: self.BING}), (from_bing, [lite, bing]))
+        self.assertEqual(search({lite: OSError("HTTP Error 429"), bing: self.BING}), (from_bing, [lite, bing]))
+        out, sent = search({lite: OSError("down"), bing: OSError("down")})
+        self.assertEqual(sent, [lite, bing])
+        self.assertIn("no results", out)
         with self.assertRaises(orchestrator.WorkflowError):
             orchestrator.web_search("  ")
 
