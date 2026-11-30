@@ -1307,7 +1307,42 @@ public partial class MainWindow
                 ok &= Fail($"Chatterbox page: Stop showed {draft}, name {named}, button {back}; expected \"{six}\", \"My voice\", Record and the editor");
             await Js("document.getElementById('cCancel').click()");
 
-            // Uninstall on an installed state (pushed): the page's confirm carries removeText and Remove
+            // Cancel sends cb.discard: a Save with the cancelled draft's clipId is refused
+            await Js("document.getElementById('cFile').click()");
+            await Until(probe + "('cEditor')", r => Flag(Obj(r), "shown"));
+            var staleId = JsonDocument.Parse(await Js("cDraft.clipId") ?? "\"\"").RootElement.GetString();
+            await Js("document.getElementById('cCancel').click()");
+            await Js($"call('cb.save', {{ clipId: '{staleId}', start: 0, length: 5, temp: 0.8, ex: 0.5, cfg: 0.5, fallback: 'af_heart', name: 'Stale' }}).then(() => {{ window._stale = 'saved'; }}, e => {{ window._stale = String(e.message ?? e); }})");
+            var stale = await Until("window._stale ?? null", r => r is not null && r != "null");
+            if (stale?.Contains("Choose a recording first") != true || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Stale"))
+                ok &= Fail($"Chatterbox page: a Save with a cancelled draft's clip answered {stale}; expected \"Choose a recording first\" (Cancel sends cb.discard)");
+
+            // an edit keeps going when a new source arrives: Edit "Edit me", pick another file, Save -> one voice, the same name, a new clip
+            await Js("document.getElementById('cFile').click()");
+            await Until(probe + "('cEditor')", r => Flag(Obj(r), "shown"));
+            await Js("{ const n = document.getElementById('cName'); n.value = 'Edit me'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('cSave').click(); }");
+            await Until($"!!{row}('Edit me')", r => r == "true");
+            var clipPath = ChatterboxRuntime.ClipPath(_settings.ChatterboxVoices.First(v => v.Name == "Edit me"));
+            var clipBefore = File.ReadAllBytes(clipPath);
+            await Js($"{row}('Edit me').querySelector('[data-a=edit]').click()");
+            await Until("document.getElementById('cName').value", r => r == "\"Edit me\"");
+            var other = Tone(7, 0.6f, 44100).SelectMany(x => new[] { x, x }).ToArray();
+            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+                writer.WriteSamples(other, 0, other.Length);
+            await Js("document.getElementById('cFile').click()");
+            await Until(probe + "('cNote')", r => Str(Obj(r), "text").StartsWith("7.0 s of audio"));
+            var keptName = await Js("document.getElementById('cName').value");
+            await Js("document.getElementById('cSave').click()");
+            await Until("document.getElementById('cEditor').hidden", r => r == "true");
+            var edited = AppSettings.Load().ChatterboxVoices.Where(v => v.Name is "Edit me" or "My voice" or "other").ToList();
+            var clipAfter = File.Exists(clipPath) ? File.ReadAllBytes(clipPath) : [];
+            if (keptName != "\"Edit me\"" || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count + 1 || edited.Count != 1 || edited[0].Name != "Edit me" || clipAfter.AsSpan().SequenceEqual(clipBefore))
+                ok &= Fail($"Chatterbox page: a new file during an edit kept the name {keptName}, {AppSettings.Load().ChatterboxVoices.Count - cbBefore.Count} voices added, clip changed {!clipAfter.AsSpan().SequenceEqual(clipBefore)}; expected \"Edit me\", one voice and a new clip");
+
+            // Uninstall on an installed state (pushed), the stub standing in for ChatterboxRuntime.Uninstall: the confirm's title and text,
+            // Remove runs it and the page shows the not-installed state
+            var ran = false;
+            _cbUninstall = () => ran = true;
             var installed = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(CbState()))!;
             installed["installed"] = true;
             installed["status"] = "Installed · loads when a voice reads";
@@ -1315,15 +1350,21 @@ public partial class MainWindow
             var removeText = $"Remove Chatterbox ({ChatterboxRuntime.InstallBytes / (double)(1L << 30):0.0} GB)?";
             var offered = await Until("!!document.querySelector('#cActs [data-a=uninstall]')", r => r == "true");
             await Js("document.querySelector('#cActs [data-a=uninstall]')?.click()");
-            var confirm = await Js("document.querySelector('#cRow .ask')?.textContent ?? null");
+            var confirm = await Js("document.querySelector('#cRow .ask span')?.textContent ?? null");
+            var title = await Js("document.querySelector('#cRow .ask b')?.textContent ?? null");
             var remove = await Js("document.querySelector('#cRow .ask [data-a=confirm]')?.textContent ?? null");
-            if (offered != "true" || confirm?.Contains(removeText) != true || remove != "\"Remove\"")
-                ok &= Fail($"Chatterbox page: Uninstall offered {offered}, its confirm read {confirm} / {remove}; expected \"{removeText}\" with Remove");
+            if (offered != "true" || title != "\"Remove Chatterbox\"" || confirm?.Contains(removeText) != true || remove != "\"Remove\"")
+                ok &= Fail($"Chatterbox page: Uninstall offered {offered}, its confirm read {title} / {confirm} / {remove}; expected \"Remove Chatterbox\", \"{removeText}\" and Remove");
             await Js("document.querySelector('#cRow .ask [data-a=keep]')?.click()");
+            await Js("document.querySelector('#cActs [data-a=uninstall]')?.click()");
+            await Js("document.querySelector('#cRow .ask [data-a=confirm]')?.click()");
+            var gone2 = await Until(probe + "('cStatus')", r => Str(Obj(r), "text") == notInstalled);
+            if (!ran || Str(Obj(gone2), "text") != notInstalled)
+                ok &= Fail($"Chatterbox page: Remove ran the uninstall {ran} and the page showed {gone2}; expected it to run and \"{notInstalled}\"");
         }
         finally
         {
-            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile) = (synth, kokoro, mic, output, test, null);
+            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile, _cbUninstall) = (synth, kokoro, mic, output, test, null, null);
             DropChatterboxDrafts();
             foreach (var v in _settings.ChatterboxVoices.Except(cbBefore).ToList())
                 DeleteChatterboxVoiceNow(v.Name);
