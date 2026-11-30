@@ -66,7 +66,23 @@ public partial class MainWindow
         GC.Collect();
         var alive = made.Count(w => w.IsAlive) + BrowserHost.Children.Count;
         output.WriteLine($"browser idle check: started {started}, WebView2 alive {alive}");
-        return started && made.Count > 0 && alive == 0;
+
+        // The release check: each page that rebuilds on every visit, once left (the next page opened), has no children in its host.
+        var hosts = new[] { ("Model Hub", ModelHubView), ("Remote API", RemoteApiView), ("Skills", SkillsView), ("Learning", LearningView), ("Model Settings", (Grid?)null) };
+        var kept = new List<string>();
+        OpenPage(hosts[0].Item1);
+        for (var i = 1; i < hosts.Length; i++)
+        {
+            OpenPage(hosts[i].Item1);
+            await Task.Delay(1000); // the fade-out, then the release
+            if (hosts[i - 1].Item2 is { Children.Count: > 0 } left)
+                kept.Add($"{hosts[i - 1].Item1} ({left.Children.Count})");
+        }
+        output.WriteLine("released pages: " + (kept.Count == 0 ? "all four empty after leaving" : "still built: " + string.Join(", ", kept)));
+        return started && made.Count > 0 && alive == 0 && kept.Count == 0;
+
+        void OpenPage(string name) =>
+            SidebarList.Children.OfType<Button>().First(r => r.Tag as string == "+" + name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     }
 
     // msedgewebview2 processes below this one (the browser process and its renderers).
