@@ -15,6 +15,7 @@ public partial class MainWindow
     private IDisposable? _cbWebRecording;
     private List<float>? _cbWebRecorded;                           // 16 kHz
     private float _cbLevelNow;
+    private bool _cbPicking;                                       // the file dialog is open
 
     private void RegisterTtsChatterbox(TtsBridge bridge)
     {
@@ -37,6 +38,8 @@ public partial class MainWindow
         On("cb.state", _ => CbState());
         On("cb.install", _ => // installed with a load error: Retry, as the old button
         {
+            if (_cbUninstalling)
+                throw No("Chatterbox is being removed");
             if (ChatterboxRuntime.Ready)
             {
                 if (Chatterbox.Failure is not null)
@@ -52,11 +55,13 @@ public partial class MainWindow
         On("cb.cancel", _ => { _chatterboxInstall?.Cancel(); return CbState(); });
         bridge.Register("cb.uninstall", async a =>
         {
+            if (_cbUninstalling)
+                throw No("Chatterbox is being removed");
             if (StudioFlag(a, "confirmed") != true)
                 throw No("Removing Chatterbox needs confirmed:true");
             if (_chatterboxInstall is not null)
                 throw No("Cancel the install first");
-            if (!ChatterboxRuntime.Ready)
+            if (!ChatterboxRuntime.Ready && _cbUninstall is null)
                 throw No("Chatterbox is not installed");
             await UninstallChatterboxNow();
             return CbState();
@@ -86,15 +91,22 @@ public partial class MainWindow
         // the drafts: each source answers CbClip, or why not
         bridge.Register("cb.clipFromFile", async _ =>
         {
+            if (_cbPicking)
+                throw No("A file picker is already open");
             var path = _cbPickFile;
             if (path is null)
             {
-                await System.Windows.Threading.Dispatcher.Yield(); // out of WebView2's message handler before a modal dialog
-                var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose a recording of the voice",
-                    Filter = "Audio (*.wav;*.mp3;*.m4a;*.flac)|*.wav;*.mp3;*.m4a;*.flac|All files (*.*)|*.*" };
-                if (dialog.ShowDialog(this) != true)
-                    return null; // cancelled
-                path = dialog.FileName;
+                _cbPicking = true;
+                try
+                {
+                    await System.Windows.Threading.Dispatcher.Yield(); // out of WebView2's message handler before a modal dialog
+                    var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose a recording of the voice",
+                        Filter = "Audio (*.wav;*.mp3;*.m4a;*.flac)|*.wav;*.mp3;*.m4a;*.flac|All files (*.*)|*.*" };
+                    if (dialog.ShowDialog(this) != true)
+                        return null; // cancelled
+                    path = dialog.FileName;
+                }
+                finally { _cbPicking = false; }
             }
             var (audio, why) = await ReadChatterboxFile(path);
             return why is not null ? throw No(why) : CbClip(audio!, Path.GetFileNameWithoutExtension(path));
@@ -188,6 +200,7 @@ public partial class MainWindow
         if (ClipTools.TooShort(audio.Length, "The recording") is { } why)
             throw new InvalidOperationException(why);
         var id = Guid.NewGuid().ToString("N");
+        _cbClips.Clear(); // one draft at a time, as the old editor: a page that forgets cb.discard can't pile up clips
         _cbClips[id] = audio;
         var seconds = audio.Length / (double)ClipTools.Rate;
         var lengthMax = Math.Min(ClipTools.MaxSeconds, seconds);
@@ -237,7 +250,7 @@ public partial class MainWindow
 
     private void PushChatterbox(string evt) => PushVoices(evt, CbState);
 
-    // installed, size (on disk), downloadSize, device (Provider, null until loaded), loaded, error (Failure), canRetry, installing,
+    // installed, size (on disk), removing (an uninstall is running), downloadSize, device (Provider, null until loaded), loaded, error (Failure), canRetry, installing,
     // progress {done, total} or null, status (RefreshChatterbox's text, or the install's progress), removeText (the uninstall confirm).
     private object CbState()
     {
@@ -248,7 +261,7 @@ public partial class MainWindow
         return new
         {
             installed = ready, size = ChatterboxRuntime.InstallBytes, downloadSize = ChatterboxRuntime.DownloadBytes, device = Chatterbox.Provider,
-            loaded = Chatterbox.Loaded, error = failure, canRetry = ready && failure is not null, installing,
+            loaded = Chatterbox.Loaded, error = failure, canRetry = ready && failure is not null, installing, removing = _cbUninstalling,
             progress = progress is { } q ? new { q.done, q.total } : null,
             status = progress is { } p ? $"Downloading the {what}: {p.done >> 20} of {p.total >> 20} MB ({p.done * 100 / Math.Max(1, p.total)}%)"
                 : installing ? $"Downloading the {what}…" : ChatterboxStatus(),
