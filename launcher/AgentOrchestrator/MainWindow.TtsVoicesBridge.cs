@@ -47,7 +47,7 @@ public partial class MainWindow
             return DeleteTtsModelNow(model) is { } failed ? throw new InvalidOperationException(failed) : KokoroBuilds();
         });
 
-        // The library, filtered and grouped as FillLibrary does (an empty answer: the page says "No voice matches.").
+        // The library, filtered and grouped as the old library did (an empty answer: the page says "No voice matches.").
         On("kokoro.library", a =>
         {
             var q = WebField(a, "q").Trim();
@@ -67,12 +67,11 @@ public partial class MainWindow
             _settings.Tts.Voice = BuiltIn(a);
             _settings.Save();
             FillVoicePickers();
-            ShowEngine();
             return null;
         });
 
         // {parts: [{voice, weight}]}: two to four built-ins (the old editor's rows), weights snapped to the slider's 0.05 steps,
-        // a voice listed twice summed (BlendMix).
+        // a voice listed twice summed (as the old editor).
         Dictionary<string, double> Mix(JsonElement a)
         {
             if (a.ValueKind != JsonValueKind.Object || !a.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
@@ -118,15 +117,13 @@ public partial class MainWindow
         RegisterTtsChatterbox(bridge);
     }
 
-    // Download through ModelDownload into the build's Settings > Voice row (Cancel while running); each MB is pushed as kokoro.progress.
+    // Download through ModelDownload (Cancel while running); each MB is pushed as kokoro.progress.
     private void KokoroDownload(TtsModel model)
     {
-        var (_, status, button, _) = _ttsRows[model];
         if (_ttsDownloads.GetValueOrDefault(model) is null)
             _kokoroProgress.Remove(model);
-        ModelDownload($"{model.Label.ToLowerInvariant()} voice model", button, status, (progress, ct) => model.DownloadAsync(new Relay<(long done, long total)>(p =>
+        ModelDownload($"{model.Label.ToLowerInvariant()} voice model", ct => model.DownloadAsync(new Relay<(long done, long total)>(p =>
         {
-            progress.Report(p);
             Dispatcher.InvokeAsync(() => // the downloader's thread: _kokoroProgress is the UI thread's
             {
                 var shown = _kokoroProgress.TryGetValue(model, out var was) ? was : ((long, long)?)null;
@@ -176,7 +173,7 @@ public partial class MainWindow
         }).ToArray();
     }
 
-    // The saved blends with their mix as the old list showed it, the editor's defaults (ResetBlendEditor), its limits (2 to 4
+    // The saved blends with their mix as the old list showed it, the editor's defaults (as the old ResetBlendEditor), its limits (2 to 4
     // rows, "Add a voice" adds Tts.Voices[0] at 0.5, weights 0-1 in 0.05 steps) and the voices a row can pick.
     private object Blends() => new
     {

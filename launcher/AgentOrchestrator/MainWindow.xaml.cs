@@ -4131,12 +4131,12 @@ public partial class MainWindow : Window
                 await Settle();
                 if (ChatKeepToggle.TranslatePoint(new Point(), SettingsPages).Y >= WorkflowDualRadio.TranslatePoint(new Point(), SettingsPages).Y)
                     return Fail();
-                // Hide descriptions (above the version): every description collapses, XAML and code-built (Voice's), the controls stay;
+                // Hide descriptions (above the version): every description collapses, the controls stay;
                 // saved, and pressed again they come back.
                 var hintStyle = (Style)FindResource("SettingHint");
                 IEnumerable<TextBlock> Hints(DependencyObject root) => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()
                     .SelectMany(c => (c is TextBlock t && t.Style == hintStyle ? new[] { t } : []).Concat(Hints(c)));
-                var codeHint = new Panel[] { SpeakOutPanel, KokoroVoicesPanel, ChatterboxVoicesPanel }.SelectMany(Hints).FirstOrDefault();
+                var codeHint = Hints(SettingsPages).FirstOrDefault(t => t != CenterChatHint); // the code-built Voice hints are gone: any other description
                 ShowSettingsTab("Appearance");
                 await Settle();
                 if (codeHint is null || !CenterChatHint.IsVisible || _settings.HideSettingHints)
