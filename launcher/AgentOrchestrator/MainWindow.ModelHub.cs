@@ -250,7 +250,7 @@ public partial class MainWindow
         _hubSizeTried.Clear();
 
         // ---- header: title, subtitle, this machine
-        var title = new TextBlock { Text = "Model hub", FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 22, FontWeight = FontWeights.SemiBold };
+        var title = new TextBlock { Text = "Model Hub", FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 22, FontWeight = FontWeights.SemiBold };
         var intro = RemoteMuted("Discover and download models locally.");
         intro.Margin = new Thickness(0, 4, 0, 0);
         var vram = HubChip("VRAM", "…", "GPU memory");

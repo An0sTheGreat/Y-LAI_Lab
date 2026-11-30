@@ -71,7 +71,7 @@ Work one step at a time, tell me what you are doing, and ask me before anything 
 | **Chat** | Talk to your local models in a clean, Claude-like window. |
 | **Code and Start project** | Point it at a folder and have a team of small models build a whole project, one reviewed step at a time. |
 | **Workers** | Pick a model for each role (Lead, Implementer, Reviewer and your own), local or online. |
-| **Models Hub** | Find and download models that fit your graphics card, inside the app. |
+| **Model Hub** | Find and download models that fit your graphics card, inside the app. |
 | **Images** | Make pictures with local image models or online ones, on their own page or right in a chat. |
 | **Voice** | Speak your messages, hear replies read aloud, or hold a spoken conversation. |
 | **Memory** | The app remembers what you tell it, and you can see, edit or delete every item. |
@@ -111,9 +111,9 @@ Each worker (Lead, Implementer, Reviewer, and any you add) gets its own model, w
 
 ![Model Settings: each worker with its own model](docs/images/workers.png)
 
-**Models Hub.** Browse models from Hugging Face, see at a glance which ones fit your graphics card and memory, and download them without leaving the app.
+**Model Hub.** Browse models from Hugging Face, see at a glance which ones fit your graphics card and memory, and download them without leaving the app.
 
-![The Models Hub](docs/images/model-hub.png)
+![The Model Hub](docs/images/model-hub.png)
 
 **Online models when you want them.** Any worker can use an online model through OpenRouter instead. Sort by price, pick which providers may serve it, and set a price limit. Local and online workers can be mixed.
 
@@ -218,7 +218,7 @@ Only your own Tailscale account can open it, and it is never exposed to the publ
 
 2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. There's no installer and nothing else to set up.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. This is the engine that runs the models, and the app picks the right version for your hardware.
-4. Get a model from the **Models Hub**, or use one you already have. Models in your Hugging Face cache, or in a models folder you choose, are found automatically.
+4. Get a model from the **Model Hub**, or use one you already have. Models in your Hugging Face cache, or in a models folder you choose, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
 ## Updating
