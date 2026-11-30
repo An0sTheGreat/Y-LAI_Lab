@@ -651,8 +651,11 @@ class ApiClient:
         Asked once per process and model."""
         if self.remote:
             key = (self.base_url, self.model)
-            if key not in CONTEXT_SIZES:
-                CONTEXT_SIZES[key] = remote_context(self._request_at, self.base_url, self.model)
+            if key not in CONTEXT_SIZES:  # one model-list read gives both the window and the output limit
+                entry = remote_entry(self._request_at, self.base_url, self.model)
+                CONTEXT_SIZES[key] = entry_context(entry)
+                top = ((entry or {}).get("top_provider") or {}).get("max_completion_tokens")
+                MAX_OUTPUTS[key] = top if isinstance(top, int) and top > 0 else None
             return CONTEXT_SIZES[key]
         auto, key = self.auto_load or {}, self._context_key()
         if key not in CONTEXT_SIZES:
@@ -667,6 +670,14 @@ class ApiClient:
                 size = auto.get("max_seq_length")
             CONTEXT_SIZES[key] = size if isinstance(size, int) and size > 0 else None
         return CONTEXT_SIZES[key]
+
+    def max_output(self) -> int | None:
+        """A remote model's own output limit from its provider's model list (OpenRouter's top_provider.max_completion_tokens);
+        None when unknown or not remote."""
+        if not self.remote:
+            return None
+        self.context_size()
+        return MAX_OUTPUTS.get((self.base_url, self.model))
 
     def _context_key(self) -> tuple[Any, str]:
         return self.llama_port, str((self.auto_load or {}).get("model_path", ""))
@@ -714,28 +725,38 @@ class ApiClient:
 
 
 CONTEXT_SIZES: dict[tuple[Any, str], int | None] = {}  # (llama port, model path) or (base_url, model id) -> n_ctx
+MAX_OUTPUTS: dict[tuple[Any, str], int | None] = {}  # (base_url, model id) -> the listed output limit (set with CONTEXT_SIZES)
 
 
-def remote_context(request_at: Any, base_url: str, model: str) -> int | None:
-    """A remote model's context window from the API's model list, or None (no list, or no size for this model)."""
+def remote_entry(request_at: Any, base_url: str, model: str) -> dict[str, Any] | None:
+    """A remote model's entry in the API's model list, or None (no list, or the model is not in it)."""
     try:
         listed = request_at(base_url, "GET", "/models").get("data") or []
     except (WorkflowError, OSError, ValueError, AttributeError):
         return None
-    for entry in listed:
-        if isinstance(entry, dict) and entry.get("id") == model:
-            # a llama-server router (a primary PC's shared models) gives context_length as the model's trained maximum;
-            # the context it is loaded with is meta.n_ctx (while loaded) or --ctx-size in its command line (status.args)
-            meta = entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
-            if isinstance(meta.get("n_ctx"), int) and meta["n_ctx"] > 0:
-                return meta["n_ctx"]
-            args = [str(a) for a in ((entry.get("status") or {}).get("args") or [])] if isinstance(entry.get("status"), dict) else []
-            for flag in ("--ctx-size", "-c"):
-                if flag in args and args.index(flag) + 1 < len(args) and args[args.index(flag) + 1].isdigit() and int(args[args.index(flag) + 1]) > 0:
-                    return int(args[args.index(flag) + 1])
-            for name in ("context_length", "max_model_len", "context_window"):
-                if isinstance(entry.get(name), int) and entry[name] > 0:
-                    return entry[name]
+    return next((entry for entry in listed if isinstance(entry, dict) and entry.get("id") == model), None)
+
+
+def remote_context(request_at: Any, base_url: str, model: str) -> int | None:
+    """A remote model's context window from the API's model list, or None (no list, or no size for this model)."""
+    return entry_context(remote_entry(request_at, base_url, model))
+
+
+def entry_context(entry: dict[str, Any] | None) -> int | None:
+    """The context window a model-list entry gives, or None."""
+    if entry:
+        # a llama-server router (a primary PC's shared models) gives context_length as the model's trained maximum;
+        # the context it is loaded with is meta.n_ctx (while loaded) or --ctx-size in its command line (status.args)
+        meta = entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
+        if isinstance(meta.get("n_ctx"), int) and meta["n_ctx"] > 0:
+            return meta["n_ctx"]
+        args = [str(a) for a in ((entry.get("status") or {}).get("args") or [])] if isinstance(entry.get("status"), dict) else []
+        for flag in ("--ctx-size", "-c"):
+            if flag in args and args.index(flag) + 1 < len(args) and args[args.index(flag) + 1].isdigit() and int(args[args.index(flag) + 1]) > 0:
+                return int(args[args.index(flag) + 1])
+        for name in ("context_length", "max_model_len", "context_window"):
+            if isinstance(entry.get(name), int) and entry[name] > 0:
+                return entry[name]
     return None
 LOADED_NOW: dict[Any, str] = {}  # llama port -> the model path this process last ensured there
 THINK_TEMPLATES: dict[tuple[Any, str], bool | None] = {}  # same key -> template opens <think> itself (None: unknown)
@@ -1751,6 +1772,9 @@ def request_defaults(client: ApiClient, sampling: dict[str, Any]) -> dict[str, A
         body["chat_template_kwargs"] = {**(body.get("chat_template_kwargs") or {}), "reasoning_effort": effort}
     if client.thinking_off:
         body = client._thinking(body, False)
+    top = getattr(client, "max_output", lambda: None)() if body.get("max_tokens") else None
+    if top and int(body["max_tokens"]) > top:  # a provider may reject (or mishandle) more than the model can write
+        body["max_tokens"] = top
     return body
 
 
@@ -6003,7 +6027,13 @@ def pi_model_config(client: ApiClient, model: str, sampling: dict[str, Any], n_c
         params = client._thinking(params, bool(params["enable_thinking"]))
     if client.llama_port and "reasoning_effort" in params:
         params["chat_template_kwargs"] = {**(params.get("chat_template_kwargs") or {}), "reasoning_effort": params.pop("reasoning_effort")}
-    entry = {"id": model, "name": client.title or model, "contextWindow": n_ctx, "maxTokens": int(sampling.get("max_tokens") or 8192),
+    # Max tokens empty: the model's own output limit (its provider's list), else the window; a set one never above that limit
+    top = getattr(client, "max_output", lambda: None)()
+    # none listed: llama-server stops at its window by itself; another server gets the room Pi leaves past its compaction
+    # point, so prompt + reply always fit (a strict server such as vLLM refuses a request that could overrun)
+    fallback = n_ctx if client.llama_port else max(n_ctx - compact_limit(n_ctx, sampling), 1)
+    limit = int(sampling.get("max_tokens") or 0) or top or fallback
+    entry = {"id": model, "name": client.title or model, "contextWindow": n_ctx, "maxTokens": min(limit, top or limit),
              "samplingParams": params, "input": ["text", "image"],
              "compat": {"maxTokensField": "max_tokens", "supportsDeveloperRole": False, "supportsStore": False,
                         "supportsReasoningEffort": False}}
@@ -6156,7 +6186,6 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     home = Path(str(request.get("pi_home") or Path(tempfile.gettempdir()) / "agent-orchestrator-pi"))
     home.mkdir(parents=True, exist_ok=True)
     turn = Path(tempfile.mkdtemp(prefix="pi-turn-", dir=home))
-    max_tokens = int(sampling.get("max_tokens") or 8192)
     save_text(turn / "models.json", json.dumps(pi_model_config(client, model, sampling, n_ctx), indent=1))
     # Pi keeps the newest keepRecentTokens unsummarized; a manual /compact keeps only the last ~2k, or right after an
     # automatic compaction there is nothing older left to summarize ("session too small")

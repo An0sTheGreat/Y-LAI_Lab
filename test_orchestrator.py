@@ -7871,5 +7871,34 @@ class LearnServerTests(unittest.TestCase):
         return {s["port"]: s["pid"] for s in json.loads(self.state_file().read_text())["servers"]}
 
 
+class MaxTokensTests(unittest.TestCase):
+    """Max tokens empty means the model's own output limit (else its window), never a fixed 8192; a set value above the
+    model's listed limit is clamped, in Pi's models.json and in the request body alike."""
+
+    def client(self, top):
+        listed = {"data": [{"id": "deepseek/v", "context_length": 163840, "top_provider": {"max_completion_tokens": top}}]}
+        client = orchestrator.ApiClient({"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/v", "api_key": "k"})
+        client._request_at = lambda *_: listed
+        return client
+
+    def max_tokens(self, top, sampling):
+        with patch.dict(orchestrator.CONTEXT_SIZES, clear=True), patch.dict(orchestrator.MAX_OUTPUTS, clear=True):
+            client = self.client(top)
+            config = orchestrator.pi_model_config(client, "deepseek/v", sampling, client.context_size())
+            return config["providers"]["ao"]["models"][0]["maxTokens"], orchestrator.request_defaults(client, sampling).get("max_tokens")
+
+    def test_empty_max_tokens_is_the_models_output_limit(self):
+        self.assertEqual(self.max_tokens(65536, {}), (65536, None))  # the request leaves it out: the provider's own limit
+
+    def test_empty_max_tokens_without_a_listed_limit_is_the_room_past_compaction(self):
+        # a remote server with no listed limit: the window Pi leaves past its compaction point (163840 - 0.9 of it)
+        self.assertEqual(self.max_tokens(None, {})[0], 163840 - orchestrator.compact_limit(163840, {}))
+        self.assertLess(self.max_tokens(None, {})[0], 163840)
+
+    def test_a_max_tokens_above_the_models_limit_is_clamped(self):
+        self.assertEqual(self.max_tokens(65536, {"max_tokens": 500000}), (65536, 65536))
+        self.assertEqual(self.max_tokens(65536, {"max_tokens": 1000}), (1000, 1000))
+
+
 if __name__ == "__main__":
     unittest.main()
