@@ -11,7 +11,8 @@ namespace AgentOrchestrator;
 
 // The terminal: PowerShell in a Windows pseudo console (ConPty.cs), drawn by xterm.js in a WebView2, in the right column in
 // place of the worker rail (as the browser and the editor are). It starts in the chat's project folder (else the user's
-// folder) the first time it opens and keeps running while hidden; New starts another in the folder of the chat shown now.
+// folder) the first time it opens and keeps running while hidden (its WebView2 is freed after a while hidden: ArmWebIdle); New
+// starts another in the folder of the chat shown now.
 public partial class MainWindow
 {
     private WebView2? _termWeb;
