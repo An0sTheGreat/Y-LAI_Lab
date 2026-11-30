@@ -552,7 +552,9 @@ internal sealed class SpeechPlayer : IDisposable
 
     // The saved speaker to its device number; -1 = the Windows default (""). A saved speaker that is not connected throws, so
     // the caller can say so.
-    private static int OutputDevice(string name) =>
+    internal static int OutputDevice(TtsSettings settings) => OutputDevice(settings.Device);
+
+    internal static int OutputDevice(string name) =>
         name.Length == 0 ? -1
         : Speakers().IndexOf(name) is var i and >= 0 ? i
         : throw new InvalidOperationException($"The speaker \"{name}\" is not connected");

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -62,7 +63,114 @@ public partial class MainWindow
             return Fail($"Memory & Knowledge: a memory change moved the scroll ({offset} to {scroll.VerticalOffset})");
         if (!ReferenceEquals(SmokeFind<Button>(LearningView, b => b.Tag as string == feedRemove.Tag as string), feedRemove))
             return Fail("Memory & Knowledge: a memory change redrew the Knowledge feed rows");
-        return await TtsWebSmoke(Fail);
+        var studio = await TtsStudioSmoke(Fail);
+        return await TtsWebSmoke(Fail) && studio;
+    }
+
+    // The Studio's studio.* commands (MainWindow.TtsStudio.cs), driven through a TtsBridge of its own (JSON in, the posted
+    // JSON out), with a stand-in Kokoro (0.2 s of tone per sentence) and an output that is not an audio device.
+    private async Task<bool> TtsStudioSmoke(Func<string, bool> Fail)
+    {
+        var ok = true;
+        var posted = new List<string>();
+        var bridge = new TtsBridge(posted.Add);
+        RegisterStudio(bridge);
+        var calls = 0;
+        var tone = Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 2 * Math.PI * 440 / Tts.Rate))).ToArray();
+        Func<string, VoiceChoice, float, CancellationToken, float[]> toneKokoro = (_, _, _, _) => { Interlocked.Increment(ref calls); return tone; };
+        _studioKokoro = toneKokoro;
+        _studioOutput = () => new Tts.FakeOutput();
+        var id = 0;
+        async Task<JsonElement> Cmd(string cmd, object? args = null)
+        {
+            var mine = ++id;
+            await bridge.Receive(JsonSerializer.Serialize(new { id = mine, cmd, args }));
+            return posted.Select(p => JsonDocument.Parse(p).RootElement)
+                .LastOrDefault(r => r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.GetInt32() == mine);
+        }
+        IEnumerable<JsonElement> Events(string name) => posted.Select(p => JsonDocument.Parse(p).RootElement)
+            .Where(r => r.TryGetProperty("event", out var e) && e.GetString() == name).Select(r => r.GetProperty("data"));
+        static bool Ok(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
+        static string Error(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString()! : "";
+        static double? Seconds(JsonElement r) => Ok(r) && r.GetProperty("result") is { ValueKind: JsonValueKind.Object } x && x.TryGetProperty("seconds", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : null;
+        var pauses = 2 * _settings.Tts.SentencePauseMs / 1000.0;
+        var output = Path.Combine(AppSettings.DataRoot, "TTS_Output");
+        int Mp3s() => Directory.Exists(output) ? Directory.GetFiles(output, "*.mp3").Length : 0;
+        try
+        {
+            // 3 sentences: 3 x 0.2 s and the 2 pauses between them; progress reaches 3 of 3
+            const string text = "One. Two. Three.";
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); // the pushes queued meanwhile
+            var spoke = await Cmd("studio.speak", new { text, voice = Tts.Default, engine = "kokoro" });
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            if (Seconds(spoke) is not { } secs || Math.Abs(secs - (0.6 + pauses)) > 0.01 || !Events("studio.progress").Any(p => p.GetProperty("i").GetInt32() == 3 && p.GetProperty("n").GetInt32() == 3))
+                ok &= Fail($"Studio: speak 3 sentences answered {spoke}, expected seconds {0.6 + pauses} and progress 3 of 3; events {string.Join(" | ", posted.Where(p => p.Contains("\"event\"")).Take(8))}");
+
+            // export twice with the default name: the second is " (2).mp3", both in <data>\TTS_Output, and recent lists both
+            var callsBefore = calls;
+            var first = await Cmd("studio.export", new { text, name = "", folder = "", kbps = 128, openAfter = false });
+            var firstPath = Ok(first) ? first.GetProperty("result").GetProperty("path").GetString()! : "";
+            var second = Ok(first) ? await Cmd("studio.export", new { text, name = Path.GetFileNameWithoutExtension(firstPath), folder = "", kbps = 128, openAfter = false }) : default;
+            var secondPath = Ok(second) ? second.GetProperty("result").GetProperty("path").GetString()! : "";
+            if (!Ok(first) || !Path.GetFileName(firstPath).EndsWith("_One-Two-Three.mp3") || !secondPath.EndsWith(Path.GetFileNameWithoutExtension(firstPath) + " (2).mp3")
+                || Path.GetDirectoryName(firstPath) != output || Path.GetDirectoryName(secondPath) != output || !File.Exists(firstPath) || !File.Exists(secondPath))
+                ok &= Fail($"Studio: two exports with the default name answered {first} and {second}, expected <name>.mp3 and <name> (2).mp3 in {output}");
+            if (calls != callsBefore)
+                ok &= Fail($"Studio: exporting the spoken text made it again ({calls - callsBefore} sentences)");
+            var recent = await Cmd("studio.recent");
+            if (!Ok(recent) || recent.GetProperty("result") is not { ValueKind: JsonValueKind.Array } list || list.GetArrayLength() != 2)
+                ok &= Fail("Studio: studio.recent after two exports answered " + recent);
+
+            // a name with a slash: refused with NameError's text, and no file
+            var files = Mp3s();
+            var slashed = await Cmd("studio.export", new { text, name = "a/b", folder = "", kbps = 192, openAfter = false });
+            if (Ok(slashed) || Error(slashed) != TtsStudio.NameError("a/b") || Mp3s() != files)
+                ok &= Fail($"Studio: the name a/b answered {slashed}, expected ok:false with \"{TtsStudio.NameError("a/b")}\" and no file");
+
+            // an edited text: export makes it again
+            callsBefore = calls;
+            var edited = await Cmd("studio.export", new { text = "One. Two. Four.", name = "edited", folder = "", kbps = 192, openAfter = false });
+            if (!Ok(edited) || calls != callsBefore + 3)
+                ok &= Fail($"Studio: exporting an edited text answered {edited} after {calls - callsBefore} sentences made, expected 3");
+
+            // a folder under a file: refused with ExportError's text
+            var under = Path.Combine(firstPath, "sub");
+            var refused = await Cmd("studio.export", new { text, name = "x", folder = under, kbps = 192, openAfter = false });
+            if (Ok(refused) || Error(refused) != TtsStudio.ExportError(under))
+                ok &= Fail($"Studio: a folder under a file answered {refused}, expected ok:false with \"{TtsStudio.ExportError(under)}\"");
+
+            // studio.stop while a sentence is being made: the speak settles within 1 s, and the next speak works
+            var entered = new ManualResetEventSlim();
+            _studioKokoro = (_, _, _, ct) => { entered.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            var blocked = Cmd("studio.speak", new { text = "Blocked here. And here.", voice = Tts.Default, engine = "kokoro" });
+            for (var i = 0; i < 50 && !entered.IsSet; i++)
+                await Task.Delay(100);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var stopped = await Cmd("studio.stop");
+            var settled = await Task.WhenAny(blocked, Task.Delay(1000)) == blocked;
+            if (!entered.IsSet || !Ok(stopped) || !settled || clock.ElapsedMilliseconds > 1000)
+                ok &= Fail($"Studio: stop mid-generation (stub entered {entered.IsSet}, stop {stopped}) did not settle the speak within 1 s ({clock.ElapsedMilliseconds} ms)");
+            _studioKokoro = toneKokoro;
+            if (Seconds(await Cmd("studio.speak", new { text = "After the stop.", voice = Tts.Default, engine = "kokoro" })) is not { } after || Math.Abs(after - 0.2) > 0.01)
+                ok &= Fail("Studio: the speak after a stop did not make its take");
+
+            // Chatterbox failing: the stand-in reads it, and a studio.note says so
+            _studioChatterbox = new(() => null, (_, _, _) => throw new InvalidOperationException("out of GPU memory"), () => { });
+            callsBefore = calls;
+            var cb = await Cmd("studio.speak", new { text = "Hello there.", voice = VoiceChoice.ChatterboxDefault, engine = "chatterbox" });
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            var note = VoiceReader.FallbackNote("out of GPU memory", Tts.Default);
+            if (Seconds(cb) is null || calls != callsBefore + 1 || !Events("studio.note").Any(n => n.GetProperty("text").GetString() == note))
+                ok &= Fail($"Studio: a failing Chatterbox answered {cb} with {calls - callsBefore} stand-in sentences, expected the stand-in and a studio.note \"{note}\"");
+        }
+        finally
+        {
+            await Cmd("studio.stop");
+            _studioKokoro = null;
+            _studioChatterbox = null;
+            _studioOutput = null;
+        }
+        return ok;
     }
 
     // The Text to Speech web tab (MainWindow.TtsPage.cs): it opens and answers over the bridge, follows the theme, loads nothing

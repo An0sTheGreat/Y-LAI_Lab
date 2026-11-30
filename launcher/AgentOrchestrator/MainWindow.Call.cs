@@ -103,6 +103,7 @@ public partial class MainWindow
         }
         StopDictation();
         StopSpeaking();
+        StudioHalt(); // the Studio's take stays
         var queue = new BlockingCollection<float[]>();
         void Feed(float[] samples) // the capture thread
         {
