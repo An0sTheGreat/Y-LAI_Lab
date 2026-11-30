@@ -219,9 +219,9 @@ public partial class MainWindow
     // Chat's own agents and presets; the test build has one set for every conversation (Code's)
     private bool ChatShown => !AppSettings.Unified && NavChat.IsChecked == true;
 
-    // The workers c's target chip lists below Options…: none for Code (always the lead); for Chat LEAD, the shown roles and
-    // the custom workers.
-    private List<RoleCard> ListedWorkers(Conversation c) => c.IsCode ? [] : _cards.Where(k => !k.Hidden && !LauncherLogic.FollowerRoles.Contains(k.Role)).ToList(); // VOICE only talks in calls
+    // The workers c's target chip lists below Options…: LEAD, the shown roles and the custom workers (Remote API ones, say),
+    // in Code as in Chat. Hidden follows the view on screen.
+    private List<RoleCard> ListedWorkers(Conversation c) => _cards.Where(k => !k.Hidden && !LauncherLogic.FollowerRoles.Contains(k.Role)).ToList(); // VOICE only talks in calls
 
     // Send, the stop icon beside it while a reply or a project run is using the models, the lock while a reply streams,
     // and why sending is unavailable. A turn of either kind locks both.
@@ -290,13 +290,21 @@ public partial class MainWindow
         return menu;
     }
 
-    // Picking a worker makes it Chat's target (Code always talks to the lead).
+    // Picking a worker makes it Chat's target, or the open Code conversation's (saved with it; a new one starts on the lead).
     private void PickWorker(Conversation c, string role)
     {
         if (c.IsCode)
-            return;
-        _settings.ChatWorker = role;
-        _settings.Save();
+        {
+            if (TalkTarget(role)?.Role != role || !EnsureCodeConversation(SelectedProjectPath()) || _codeConv is not { } conv) // a hidden worker: no change
+                return;
+            conv.Worker = role;
+            StoreDo(() => _store.Save(conv));
+        }
+        else
+        {
+            _settings.ChatWorker = role;
+            _settings.Save();
+        }
         RefreshChatTarget();
         c.Input.Focus();
     }
@@ -309,7 +317,7 @@ public partial class MainWindow
     {
         var chip = (Button)sender;
         var c = ConvOf(sender);
-        var menu = chip.ContextMenu = BuildWorkerMenu(chip, c, c.IsCode ? CodeTarget() is { } lead ? [lead] : [] : ListedWorkers(c));
+        var menu = chip.ContextMenu = BuildWorkerMenu(chip, c, ListedWorkers(c));
         var options = new MenuItem { Header = "Options…", ToolTip = "Model settings for these workers" }; // open while they work: Save applies from the next load
         options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
         menu.Items.Insert(0, options);
