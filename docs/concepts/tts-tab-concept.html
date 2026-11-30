@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Voice Tab Concept</title>
+<title>TTS Tab Concept</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
@@ -112,6 +112,33 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .mini svg { width:10px; height:10px; fill:currentColor; }
 
 .one { max-width:860px; margin:0 auto; }
+.tthead { max-width:1240px; margin:0 auto 18px; }
+.tthead .sub { margin-bottom:14px; }
+.tag { font:600 11px Inter, sans-serif; letter-spacing:.06em; vertical-align:middle; border:1px solid var(--line); color:var(--muted); border-radius:5px; padding:2px 6px; margin-left:6px; }
+.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); overflow-x:auto; }
+.tabs button { border:0; background:transparent; color:var(--muted); padding:8px 12px; cursor:pointer; font-weight:500; border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
+.tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
+.tabs button:hover { color:var(--text); }
+#page-voice .one { max-width:1240px; } #page-voice .one > * { max-width:860px; }
+.seg.small { display:inline-grid; width:260px; } .seg.tiny { display:inline-grid; width:200px; }
+.card.pad { padding:14px 16px; margin-bottom:14px; }
+.spacer { flex:1; }
+.radio { display:flex; gap:10px; align-items:center; cursor:pointer; flex:1; } .radio input { accent-color:var(--accent); }
+.btnlike { color:var(--text) !important; border:1px solid var(--line); border-radius:7px; padding:3px 10px; }
+.blend { display:grid; grid-template-columns:120px 1fr 50px; gap:8px 12px; align-items:center; font-size:13px; }
+.blend b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); text-align:right; }
+.clip { position:relative; margin:12px 0; background:var(--main); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+.wave.sm { height:46px; cursor:default; }
+.clip .sel { position:absolute; top:3px; bottom:3px; border:1.5px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 12%, transparent); pointer-events:none; }
+.form2 { display:grid; grid-template-columns:1fr 1fr; gap:10px 16px; margin-bottom:10px; }
+.set .srow { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:9px 0; border-top:1px solid var(--line); }
+.set .srow:first-child { border-top:0; padding-top:2px; } .set .srow:last-child { padding-bottom:2px; }
+.w240 { width:240px; } .w120 { width:120px; }
+.rng { display:flex; align-items:center; gap:10px; width:240px; } .rng b { font:12px "JetBrains Mono", Consolas, monospace; color:var(--muted); min-width:56px; text-align:right; font-weight:400; }
+.sw { appearance:none; width:34px; height:20px; border-radius:20px; background:var(--line); position:relative; cursor:pointer; flex:none; transition:.15s; }
+.sw::after { content:""; position:absolute; top:3px; left:3px; width:14px; height:14px; border-radius:50%; background:var(--text); transition:.15s; }
+.sw:checked { background:var(--accent); } .sw:checked::after { left:17px; background:var(--onaccent); }
+@media (max-width:760px) { .form2 { grid-template-columns:1fr; } .rng, .w240 { width:160px; } }
 .one h2 { font:500 21px/1.2 Newsreader, Georgia, serif; margin:30px 0 2px; scroll-margin-top:16px; }
 .sub2 { color:var(--muted); margin:0 0 12px; font-size:13px; }
 .jump { display:inline-block; margin-left:6px; }
@@ -141,7 +168,7 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 </style>
 </head>
 <body data-theme="Graphite">
-<div class="concept">Concept: new sidebar + Voice tab (click Voice or Memory &amp; Knowledge; themes top right)</div>
+<div class="concept">Concept: new sidebar + Text to Speech tab (click Text to Speech or Memory &amp; Knowledge; themes top right)</div>
 <div class="app">
   <aside class="side">
     <div class="back">‹</div>
@@ -153,7 +180,7 @@ input[type=range] { width:100%; accent-color:var(--accent); }
     <div class="nav" data-p="Remote API"><svg viewBox="0 0 16 16"><path d="M4 11a3 3 0 0 1 .5-6 4 4 0 0 1 7.5 1.5A2.5 2.5 0 0 1 11.5 11z"/></svg>Remote API</div>
     <div class="grp">Creator Suite</div>
     <div class="nav" data-p="Images"><svg viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1"/><path d="m3 12 3.5-3.5 2.5 2.5 1.5-1.5 2.5 2.5"/></svg>Images</div>
-    <div class="nav on" data-p="voice"><svg viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5"/></svg>Voice<span class="new">NEW</span></div>
+    <div class="nav on" data-p="voice"><svg viewBox="0 0 16 16"><path d="M3 6v4h2.5L9 13V3L5.5 6z"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5"/></svg>Text to Speech<span class="new">NEW</span></div>
     <div class="grp">Intelligence Lab</div>
     <div class="nav" data-p="Skills"><svg viewBox="0 0 16 16"><path d="M3 2v12M6.5 2v12M10 2.5l3 11.5"/></svg>Skills</div>
     <div class="nav" data-p="Learning"><svg viewBox="0 0 16 16"><path d="M2 6.5 8 3.5l6 3-6 3z"/><path d="M4.5 7.8v3.2c1 1 2.2 1.5 3.5 1.5s2.5-.5 3.5-1.5V7.8"/></svg>Learning</div>
@@ -168,15 +195,21 @@ input[type=range] { width:100%; accent-color:var(--accent); }
   </aside>
 
   <div class="mainwrap">
-    <div class="top"><span>⤓ Load models ▾</span><b id="ptitle">Voice</b>
+    <div class="top"><span>⤓ Load models ▾</span><b id="ptitle">Text to Speech</b>
       <div class="themes" id="themes" title="Theme"></div>
     </div>
 
     <div class="page">
-      <div class="grid" id="page-voice">
+      <div id="page-voice">
+      <div class="tthead">
+        <h1>Text to Speech <span class="tag">TTS</span></h1>
+        <p class="sub">Write something and hear it in your voices, and set how replies and calls are read. Everything that was in Settings › Voice now lives here.</p>
+        <div class="tabs" id="ttabs">
+          <button class="on" data-t="studio">Studio</button><button data-t="voices">Voices</button><button data-t="reading">Reading &amp; playback</button><button data-t="dictation">Dictation</button>
+        </div>
+      </div>
+      <div class="grid tpanel" id="t-studio">
         <section>
-          <h1>Voice</h1>
-          <p class="sub">Type or paste text and hear it in any of your voices. Save it as an MP3 when you like it.</p>
 
           <div class="card composer">
             <textarea id="text" placeholder="Type or paste what you want spoken…">The storm rolled in just after midnight. Lightning lit the valley in long white sheets, and for a moment every window in the village glowed at once. Then the rain came, steady and warm, and the whole world went quiet.</textarea>
@@ -233,7 +266,7 @@ input[type=range] { width:100%; accent-color:var(--accent); }
               <a class="link" id="resetV">Reset to the voice's settings</a>
               <a class="link" id="saveV">Save to this voice</a>
             </div>
-            <div class="note">Manage voices, clone a new Chatterbox voice or download Kokoro builds in <a class="link">Settings › Voice</a>.</div>
+            <div class="note">Make a new Chatterbox voice, blend Kokoro voices or download builds under <a class="link" data-goto="voices">Voices</a>.</div>
           </div>
 
           <div class="card panel hist">
@@ -242,6 +275,104 @@ input[type=range] { width:100%; accent-color:var(--accent); }
             <a class="link" id="openFolder">Open TTS_Output folder</a>
           </div>
         </aside>
+      </div>
+
+      <!-- VOICES: Kokoro builds, library, custom blends; Chatterbox runtime, voices, add a voice -->
+      <div class="one tpanel" id="t-voices" hidden>
+        <div class="seg small" id="vview"><button class="on" data-v="kokoro">Kokoro</button><button data-v="chatterbox">Chatterbox</button></div>
+
+        <div id="vv-kokoro">
+          <h2>Kokoro voice model</h2>
+          <p class="sub2">Kokoro reads on this PC's processor, so nothing leaves the PC. Full quality sounds clearer; Compact is a third of the size. Each downloads only when you press Download.</p>
+          <div class="card list">
+            <div class="row2"><label class="radio"><input type="radio" name="kb" checked> <span><b>Full quality</b><span class="d"> · 325 MB · Downloaded, in use</span></span></label><div class="acts"><a>Delete</a></div></div>
+            <div class="row2"><label class="radio"><input type="radio" name="kb"> <span><b>Compact</b><span class="d"> · 110 MB · Not downloaded</span></span></label><div class="acts"><a class="btnlike">Download</a></div></div>
+          </div>
+
+          <h2>Custom voices</h2>
+          <p class="sub2">Blend two to four voices: each slider sets how much of that voice is in the mix. Hear it, name it and save it.</p>
+          <div class="card pad">
+            <div class="blend" id="blend"></div>
+            <div class="addrow" style="margin:12px 0 0">
+              <span class="inp" style="width:200px"><input placeholder="Custom voice name" value="Warm narrator"></span>
+              <button class="chip">▶ Play</button><button class="chip">Add a voice</button><span class="spacer"></span><button class="speak">Save</button>
+            </div>
+          </div>
+
+          <h2>Voice library</h2>
+          <div class="addrow"><span class="inp" style="flex:1"><input id="libq" placeholder="Search voices (name, accent, gender)…"></span></div>
+          <div class="card list" id="lib"></div>
+        </div>
+
+        <div id="vv-chatterbox" hidden>
+          <h2>Chatterbox</h2>
+          <div class="card list">
+            <div class="row2"><div class="body"><div class="t">Chatterbox Turbo (lively voices, GPU)</div><div class="d">Installed · 3.4 GB · uses the graphics card</div></div><div class="acts"><a>Uninstall</a></div></div>
+          </div>
+
+          <h2>Chatterbox voices</h2>
+          <p class="sub2">Each voice comes from 5 to 20 seconds of someone speaking clearly. Its Kokoro stand-in reads when Chatterbox can't.</p>
+          <div class="card list" id="cblist"></div>
+
+          <h2>Add a voice</h2>
+          <div class="card pad">
+            <div class="addrow"><button class="chip">From a file…</button><button class="chip">● Record</button><button class="chip">From this voice</button></div>
+            <div class="clip"><div class="wave sm" id="clipwave"></div><div class="sel" style="left:12%;width:46%"></div></div>
+            <div class="form2">
+              <label class="f">Start<span class="inp"><input value="0:01.2"></span></label>
+              <label class="f">Length<span class="inp"><input value="0:09.5"></span></label>
+              <label class="f">Name<span class="inp"><input value="My voice"></span></label>
+              <label class="f">Kokoro stand-in (reads when Chatterbox can't)<span class="inp"><select><option>af_heart</option><option>bm_george</option></select></span></label>
+            </div>
+            <div id="cbsliders"></div>
+            <div class="note">Exaggeration and Cfg / pace are not used by Turbo yet.</div>
+            <div class="addrow" style="margin:12px 0 0"><button class="chip">▶ The selection</button><button class="chip">▶ Preview</button><span class="spacer"></span><button class="chip">Cancel</button><button class="speak">Save</button></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- READING & PLAYBACK: how replies and calls are read (was Speech output) -->
+      <div class="one tpanel" id="t-reading" hidden>
+        <h2 style="margin-top:6px">Speech output</h2>
+        <p class="sub2">Reads replies and calls. Kokoro is light and runs on the processor; Chatterbox sounds livelier but needs its install and a GPU.</p>
+        <div class="card pad set">
+          <div class="srow"><span>Voice engine</span><div class="seg tiny"><button class="on">Kokoro</button><button>Chatterbox</button></div></div>
+          <div class="srow"><span>Voice</span><span class="inp w240"><select><option>af_heart</option><option>Warm narrator (custom)</option><option>bm_george</option></select></span></div>
+          <div class="srow"><span>Speed</span><span class="rng"><input type="range" min="0.5" max="2" step="0.05" value="1"><b>1.00×</b></span></div>
+          <div class="srow"><span>Volume</span><span class="rng"><input type="range" min="0" max="1" step="0.05" value="1"><b>100%</b></span></div>
+          <div class="srow"><span>Pause between sentences</span><span class="rng"><input type="range" min="0" max="1000" step="50" value="250"><b>250 ms</b></span></div>
+          <div class="srow"><span>Speaker</span><span class="inp w240"><select><option>Windows default</option><option>Speakers (Realtek)</option><option>Headphones</option></select></span></div>
+        </div>
+
+        <h2>What gets read</h2>
+        <div class="card pad set">
+          <div class="srow"><span>Read replies aloud</span><input type="checkbox" class="sw"></div>
+          <div class="srow"><span>Skip code blocks</span><input type="checkbox" class="sw" checked></div>
+          <div class="srow"><span>Read headings</span><input type="checkbox" class="sw" checked></div>
+          <div class="srow"><span>Read tables as "a table with N rows"</span><input type="checkbox" class="sw" checked></div>
+          <div class="srow"><span>Read the thinking</span><input type="checkbox" class="sw"></div>
+          <div class="srow"><span>Ask before reading more than (characters)</span><span class="inp w120"><input value="4000"></span></div>
+          <div class="srow"><span>Interrupt by talking (use headphones)</span><input type="checkbox" class="sw"></div>
+        </div>
+
+        <h2>Voice per worker</h2>
+        <p class="sub2">A worker can read with its own voice; the others use the voice above.</p>
+        <div class="card pad set">
+          <div class="srow"><span>Lead</span><span class="inp w240"><select><option>Same as the main voice</option><option>Narrator</option></select></span></div>
+          <div class="srow"><span>Implementer</span><span class="inp w240"><select><option>Same as the main voice</option><option>am_michael</option></select></span></div>
+          <div class="srow"><span>Reviewer</span><span class="inp w240"><select><option>Same as the main voice</option><option>bf_emma</option></select></span></div>
+        </div>
+      </div>
+
+      <!-- DICTATION: speech to text (was Speech model + Microphone) -->
+      <div class="one tpanel" id="t-dictation" hidden>
+        <h2 style="margin-top:6px">Speech model</h2>
+        <p class="sub2">Dictation turns your speech into text on this PC's processor with Parakeet (English), so nothing you say leaves the PC. It downloads only when you press Download.</p>
+        <div class="card list"><div class="row2"><div class="body"><div class="t">Parakeet (English)</div><div class="d">Downloaded · 640 MB</div></div><div class="acts"><a>Delete</a></div></div></div>
+        <h2>Microphone</h2>
+        <p class="sub2">The microphone dictation and calls listen to. Windows default follows the one chosen in Windows' sound settings.</p>
+        <div class="card pad set"><div class="srow"><span>Microphone</span><span class="inp w240"><select><option>Windows default</option><option>Microphone (USB)</option></select></span></div></div>
+      </div>
       </div>
 
       <div class="one" id="page-mk" hidden>
@@ -277,7 +408,7 @@ input[type=range] { width:100%; accent-color:var(--accent); }
         <p class="sub">This page stays as it is today. Only its place in the sidebar changes.</p>
       </div>
     </div>
-    <div class="statusbar"><span id="sbar">Voice · nothing leaves this PC</span><span>NO TASK YET</span></div>
+    <div class="statusbar"><span id="sbar">Text to Speech · nothing leaves this PC</span><span>NO TASK YET</span></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -308,7 +439,7 @@ function drawSliders(){ $("sliders").innerHTML = specs[engine].map(([k,l,mn,mx,s
 $("engine").onclick = e => { const b=e.target.closest("button"); if(!b) return; engine=b.dataset.e; $("engine").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); fillVoices(); };
 $("voice").onchange = loadVoice;
 $("resetV").onclick = loadVoice;
-$("saveV").onclick = () => toast(`Saved to “${cur.n}”. Chat and calls will use these settings too.`);
+$("saveV").onclick = () => toast(`Saved to “${cur.n}”. Replies and calls will use these settings too.`);
 
 // Text stats
 const sentences = t => (t.match(/[^.!?]+[.!?]*\s*/g)||[]).filter(s=>s.trim());
@@ -377,7 +508,7 @@ document.querySelectorAll(".nav[data-p]").forEach(n => n.onclick = () => {
   document.querySelectorAll(".nav[data-p]").forEach(x => x.classList.toggle("on", x === n));
   const p = n.dataset.p, known = p === "voice" || p === "mk";
   $("page-voice").hidden = p !== "voice"; $("page-mk").hidden = p !== "mk"; $("page-other").hidden = known;
-  const title = p === "voice" ? "Voice" : p === "mk" ? "Memory & Knowledge" : p;
+  const title = p === "voice" ? "Text to Speech" : p === "mk" ? "Memory & Knowledge" : p;
   $("ptitle").textContent = title; $("otitle").textContent = title; $("sbar").textContent = title + " · nothing leaves this PC";
   if (p !== "voice") stop(); document.querySelector(".page").scrollTop = 0;
 });
@@ -404,6 +535,33 @@ $("fadd").onclick = () => { const u=$("furl").value.trim(); if(!/^https?:\/\//.t
 $("fetch").onclick = () => toast("Fetching your feeds…");
 $("csearch").oninput = drawClaims;
 drawMem(); drawFeeds(); drawClaims();
+
+// Text to Speech sub-tabs
+function tab(t){ document.querySelectorAll("#ttabs button").forEach(b=>b.classList.toggle("on", b.dataset.t===t));
+  document.querySelectorAll("#page-voice .tpanel").forEach(p=>p.hidden = p.id !== "t-"+t); if(t!=="studio") stop(); }
+$("ttabs").onclick = e => { const b=e.target.closest("button"); if(b) tab(b.dataset.t); };
+document.querySelectorAll("[data-goto]").forEach(a=>a.onclick=()=>tab(a.dataset.goto));
+$("vview").onclick = e => { const b=e.target.closest("button"); if(!b) return; $("vview").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));
+  $("vv-kokoro").hidden = b.dataset.v!=="kokoro"; $("vv-chatterbox").hidden = b.dataset.v!=="chatterbox"; };
+
+// Kokoro library and blends
+const lib = [["af_heart","American English · female"],["af_bella","American English · female"],["am_michael","American English · male"],["am_fenrir","American English · male"],
+  ["bf_emma","British English · female"],["bm_george","British English · male"],["ef_dora","Spanish · female"],["ff_siwis","French · female"],["jf_alpha","Japanese · female"],["zm_yunxi","Mandarin · male"]];
+function drawLib(){ const q=$("libq").value.toLowerCase(); const rows=lib.filter(v=>!q||(v[0]+v[1]).toLowerCase().includes(q));
+  $("lib").innerHTML = rows.map(v=>`<div class="row2"><div class="body"><div class="t">${v[0]}</div><div class="d">${v[1]}</div></div><div class="acts"><a>Play</a><a data-use="${v[0]}">Use</a></div></div>`).join("") || `<div class="row2"><div class="d">No voice matches.</div></div>`;
+  $("lib").querySelectorAll("[data-use]").forEach(a=>a.onclick=()=>toast(`${a.dataset.use} is now the main voice.`)); }
+$("libq").oninput = drawLib; drawLib();
+$("blend").innerHTML = [["af_heart",60],["bf_emma",40]].map(([n,w])=>`<span>${n}</span><input type="range" min="0" max="100" value="${w}" oninput="this.nextElementSibling.textContent=this.value+'%'"><b>${w}%</b>`).join("");
+
+// Chatterbox voices and the add-a-voice form
+const cbv = [["Narrator","Exaggeration 0.45 · Cfg 0.50 · Temperature 0.80 · stand-in af_heart"],["Chatterbox default","Exaggeration 0.50 · Cfg 0.50 · Temperature 0.80 · stand-in af_heart"],["Trailer voice","Exaggeration 0.80 · Cfg 0.30 · Temperature 0.90 · stand-in am_fenrir"]];
+$("cblist").innerHTML = cbv.map(v=>`<div class="row2"><div class="body"><div class="t">${v[0]}</div><div class="d">${v[1]}</div></div><div class="acts"><a>▶ Preview</a><a>Edit</a><a>Delete</a></div></div>`).join("");
+$("clipwave").innerHTML = Array.from({length:120},(_,i)=>`<i class="p" style="height:${12+Math.abs(Math.sin(i*0.5)*55+Math.sin(i*0.17)*25)*0.8}%"></i>`).join("");
+$("cbsliders").innerHTML = [["Exaggeration",0.5,0.25,2],["Cfg / pace",0.5,0,1],["Temperature",0.8,0.05,2]].map(([l,v,mn,mx])=>
+  `<div class="slider" style="margin-bottom:8px"><div class="row"><span>${l}</span><b>${v.toFixed(2)}</b></div><input type="range" min="${mn}" max="${mx}" step="0.05" value="${v}" oninput="this.previousElementSibling.lastChild.textContent=(+this.value).toFixed(2)"></div>`).join("");
+
+// Reading & playback value labels
+document.querySelectorAll("#t-reading .rng input").forEach((r,i)=>r.oninput=()=>{ const b=r.nextElementSibling; b.textContent = i===0 ? (+r.value).toFixed(2)+"×" : i===1 ? Math.round(r.value*100)+"%" : r.value+" ms"; });
 
 fillVoices(); stats(); drawHist(); drawPos();
 </script>
