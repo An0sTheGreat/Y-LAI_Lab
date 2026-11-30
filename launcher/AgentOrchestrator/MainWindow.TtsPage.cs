@@ -147,7 +147,7 @@ public partial class MainWindow
 
     private void DisposeTts()
     {
-        StudioHalt(); // the take stays: Play resumes it in the next page
+        StudioHalt(cancelMaking: false); // the take stays, and an export in flight finishes: Play resumes it in the next page
         _ttsBridge = null;
         _ttsWeb?.Dispose();
         _ttsWeb = null;

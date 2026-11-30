@@ -171,6 +171,58 @@ public partial class MainWindow
             if (Seconds(await Cmd("studio.speak", new { text = "After the stop.", voice = Tts.Default, engine = "kokoro" })) is not { } after || Math.Abs(after - 0.2) > 0.01)
                 ok &= Fail("Studio: the speak after a stop did not make its take");
 
+            // A call or chat read-aloud (StudioHalt) mid-making: Play plays what exists to its end and stops; a second Play rewinds;
+            // an export of that take (and a speak) makes it again, and a call refuses an export that would have to
+            Tts.FakeOutput? lastOut = null;
+            _studioOutput = () => lastOut = new Tts.FakeOutput();
+            var half = new ManualResetEventSlim();
+            var made = 0;
+            _studioKokoro = (_, _, _, ct) => { if (Interlocked.Increment(ref made) == 1) return tone; half.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            var halfSpeak = Cmd("studio.speak", new { text = "Half. Never made.", voice = Tts.Default, engine = "kokoro" });
+            for (var i = 0; i < 50 && !half.IsSet; i++)
+                await Task.Delay(100);
+            StudioHalt();
+            await halfSpeak;
+            int Stopped() => Events("studio.playing").Count(p => !p.GetProperty("playing").GetBoolean());
+            for (var round = 1; round <= 2; round++)
+            {
+                var stoppedBefore = Stopped();
+                await Cmd("studio.play");
+                var playClock = System.Diagnostics.Stopwatch.StartNew();
+                while (Stopped() == stoppedBefore && playClock.ElapsedMilliseconds < 2500)
+                    await Task.Delay(50);
+                if (Stopped() == stoppedBefore || lastOut is not { Loud: > 0 })
+                    ok &= Fail($"Studio: play #{round} of a half-made take did not reach its end with sound within 2.5 s (stopped events {Stopped() - stoppedBefore}, loud {lastOut?.Loud})");
+            }
+            _callNow = CallState.Listening;
+            try
+            {
+                var inCall = await Cmd("studio.export", new { text = "Half. Never made.", name = "incall", folder = "", kbps = 128, openAfter = false });
+                if (Ok(inCall) || Error(inCall) != "End the call first")
+                    ok &= Fail($"Studio: exporting an incomplete take during a call answered {inCall}, expected ok:false \"End the call first\"");
+            }
+            finally { _callNow = CallState.Idle; }
+            _studioKokoro = toneKokoro;
+            callsBefore = calls;
+            var regen = await Cmd("studio.export", new { text = "Half. Never made.", name = "regen", folder = "", kbps = 128, openAfter = false });
+            if (!Ok(regen) || calls != callsBefore + 2)
+                ok &= Fail($"Studio: exporting a halted take answered {regen} after {calls - callsBefore} sentences made, expected it made again (2)");
+
+            // the page's WebView2 going away (DisposeTts) mid-export: the export still finishes
+            var inFlight = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            _studioKokoro = (_, _, _, _) => { inFlight.Set(); release.Wait(5000); return tone; };
+            var disposing = Cmd("studio.export", new { text = "Disposed mid export.", name = "disposed", folder = "", kbps = 128, openAfter = false });
+            for (var i = 0; i < 50 && !inFlight.IsSet; i++)
+                await Task.Delay(100);
+            DisposeTts();
+            release.Set();
+            var disposed = await disposing;
+            if (!Ok(disposed) || !File.Exists(disposed.GetProperty("result").GetProperty("path").GetString()))
+                ok &= Fail($"Studio: an export in flight when the page was disposed answered {disposed}, expected its file");
+            _studioKokoro = toneKokoro;
+            _studioOutput = () => new Tts.FakeOutput();
+
             // Chatterbox failing: the stand-in reads it, and a studio.note says so
             _studioChatterbox = new(() => null, (_, _, _) => throw new InvalidOperationException("out of GPU memory"), () => { });
             callsBefore = calls;

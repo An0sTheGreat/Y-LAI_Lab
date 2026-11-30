@@ -199,11 +199,17 @@ public partial class MainWindow
             _take?.Seek(0);
     }
 
-    // Cancels the making and stops the playing, and lets the speaker go (chat read-aloud, a call, the page disposed). The take and
-    // its position stay, a half-made one too: Play plays what exists, and Export or Speak make it again as it is incomplete.
-    private void StudioHalt()
+    // Stops the playing and lets the speaker go; the take and its position stay. cancelMaking (chat read-aloud, a call): the making
+    // ends too and a half-made take is kept as it is, played to its end by Play, while Export or Speak make it again (it isn't
+    // Complete). The page disposed only stops the playing: an export in flight finishes.
+    private void StudioHalt(bool cancelMaking = true)
     {
-        _studioCancel?.Cancel();
+        if (cancelMaking)
+        {
+            _studioCancel?.Cancel();
+            if (_take is { Complete: false } half)
+                half.Abandoned = true;
+        }
         _studioTimer?.Stop();
         if (_studioOut is not { } output)
             return;
@@ -223,7 +229,7 @@ public partial class MainWindow
             var output = _studioOutput?.Invoke() ?? new WaveOutEvent { DeviceNumber = SpeechPlayer.OutputDevice(_settings.Tts), DesiredLatency = 200 };
             try { output.Init(take); }
             catch (Exception) { output.Dispose(); throw; }
-            output.PlaybackStopped += (_, _) => Dispatcher.InvokeAsync(() => { if (_studioOut == output) StudioHalt(); }); // the device went away
+            output.PlaybackStopped += (_, _) => Dispatcher.InvokeAsync(() => { if (_studioOut == output) StudioHalt(false); }); // the device went away
             _studioOut = output;
         }
         _studioOut.Play();
@@ -276,14 +282,18 @@ public partial class MainWindow
         if (await Task.Run(() => TtsStudio.ExportError(folder)) is { } cannot)
             throw new InvalidOperationException(cannot);
         if (_take is not { Complete: true } take || take.Text != text)
+        {
+            if (InCall)
+                throw new InvalidOperationException("End the call first"); // making it would synthesise alongside the call's voice
             take = await StudioMake(text, _studioVoice, play: false) ?? throw new InvalidOperationException("Stopped before the take was made");
+        }
         var stem = string.IsNullOrWhiteSpace(name) ? TtsStudio.DefaultName(text, DateTime.Now) : name;
         var samples = take.Samples();
         var path = await Task.Run(() =>
         {
             var path = TtsStudio.ReservePath(folder, stem);
             try { TtsStudio.EncodeMp3(samples, Tts.Rate, kbps, path); }
-            catch (Exception) { File.Delete(path); throw; }
+            catch (Exception) { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } throw; } // the encoding's error, not the cleanup's
             return path;
         });
         if (StudioFlag(a, "openAfter") == true)
@@ -333,14 +343,16 @@ public partial class MainWindow
     {
         public readonly string Text = text;
         public volatile bool Complete;
+        public volatile bool Abandoned; // its making was cancelled: it will not grow, so playing it ends at its last sentence
+        private bool Finished => Complete || Abandoned;
         private readonly List<float> _samples = new();
         private readonly List<int> _starts = new(); // where each sentence begins
         private int _pos, _tail; // the playing position; the silence read past the end of a complete take
 
         public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(Tts.Rate, 1);
         public double Seconds { get { lock (_samples) return (double)_samples.Count / Tts.Rate; } }
-        public bool AtEnd { get { lock (_samples) return Complete && _pos >= _samples.Count; } }
-        public bool Ended { get { lock (_samples) return Complete && _pos >= _samples.Count && _tail >= Tts.Rate * 3 / 10; } }
+        public bool AtEnd { get { lock (_samples) return Finished && _pos >= _samples.Count; } }
+        public bool Ended { get { lock (_samples) return Finished && _pos >= _samples.Count && _tail >= Tts.Rate * 3 / 10; } }
 
         public void Add(float[] sentence)
         {
@@ -377,7 +389,7 @@ public partial class MainWindow
                     into[i] = from[i] * volume;
                 into[n..].Clear();
                 _pos += n;
-                if (Complete)
+                if (Finished)
                     _tail += into.Length - n;
             }
             return into.Length * 4;
