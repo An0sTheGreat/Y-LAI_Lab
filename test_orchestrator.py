@@ -7949,11 +7949,12 @@ class EffortFallbackTests(unittest.TestCase):
                 raise orchestrator.WorkflowError(self.REFUSED)
             return {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
 
-        client = orchestrator.ApiClient({"base_url": "http://100.64.0.1:8782/v1", "model": "qwen", "api_key": "k"})
+        client = orchestrator.ApiClient({"base_url": "http://effort-test.invalid/v1", "model": "qwen", "api_key": "k"})
         sampling = {"enable_thinking": True, "reasoning_effort": "high"}
         out = io.StringIO()
         with patch.dict(orchestrator.EFFORT_LEVELS, clear=True), patch.object(orchestrator.ApiClient, "context_size", return_value=None), \
-                patch.object(orchestrator.ApiClient, "_request", request), contextlib.redirect_stdout(out):
+                patch.object(orchestrator.ApiClient, "_request", request), contextlib.redirect_stdout(out), \
+                patch.object(orchestrator, "EVENTS", None):  # not streamed, whatever an earlier test left: nothing leaves the PC
             for _ in range(2):
                 self.assertEqual(client.complete("qwen", [{"role": "user", "content": "hi"}], sampling)["content"], "ok")
             pi = orchestrator.pi_model_config(client, "qwen", sampling, 32768)["providers"]["ao"]["models"][0]["samplingParams"]
