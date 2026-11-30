@@ -127,4 +127,4 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .row2 .acts a { cursor:pointer; } .row2 .acts a:hover { color:var(--text); } .row2 .acts a.danger { color:var(--danger); }
 
 @media (max-width:1100px) { .grid { grid-template-columns:1fr; } }
-@media (max-width:760px) { .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }
+@media (max-width:760px) { .rng, .w240 { width:160px; } .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }

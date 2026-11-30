@@ -322,7 +322,7 @@ addEventListener('hashchange', () => { if (location.hash !== '#studio' && playin
 // echoes back as a reading.set. Names (voices, speakers, workers, microphones) go in with textContent; errors show in --danger.
 let reading = null, dictState = null, confirming = false;
 const RANGES = [['rSpeed', 'speed', v => (+v).toFixed(2) + '×'], ['rVolume', 'volume', v => Math.round(v * 100) + '%'], ['rPause', 'pauseMs', v => v + ' ms']];
-const READING = '#t-reading input, #t-reading select, #t-reading button';
+const READING = '#t-reading input, #t-reading select, #t-reading button:not(#rEngine button)'; // the engine switch works without a model
 
 function fill(sel, list, value) {
   sel.replaceChildren(...list.map(o => { const e = document.createElement('option'); e.value = o.id; e.textContent = o.name; return e; }));
@@ -338,17 +338,19 @@ function render(s) {
   $('rBargeHint').textContent = s.hints.callBargeIn;
   $('rWorkersHint').textContent = s.hints.workers;
   $('rEngine').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.e === s.engine));
-  fill($('rVoice'), s.voices, s.voice);
-  fill($('rDevice'), s.speakers, s.device);
+  // a push never resets the control in use (focused or being dragged)
+  const idle = e => e !== document.activeElement;
+  if (idle($('rVoice'))) fill($('rVoice'), s.voices, s.voice);
+  if (idle($('rDevice'))) fill($('rDevice'), s.speakers, s.device);
   for (const [id, f, label] of RANGES) {
     const r = $(id), g = s.ranges[f];
     Object.assign(r, { min: g.min, max: g.max, step: g.step });
-    r.value = s[f];
+    if (idle(r)) r.value = s[f];
     $(id + 'V').textContent = label(r.value);
   }
-  document.querySelectorAll('#t-reading .sw').forEach(c => { c.checked = s[c.dataset.f]; });
-  $('rMax').value = s.maxChars;
-  $('rWorkers').replaceChildren(...s.workers.map(w => {
+  document.querySelectorAll('#t-reading .sw').forEach(c => { if (idle(c)) c.checked = s[c.dataset.f]; });
+  if (idle($('rMax'))) $('rMax').value = s.maxChars;
+  if (!$('rWorkers').contains(document.activeElement)) $('rWorkers').replaceChildren(...s.workers.map(w => {
     const row = document.createElement('div');
     row.className = 'srow';
     row.innerHTML = '<span></span><span class="inp w240"><select></select></span>';
@@ -398,17 +400,24 @@ $('rDevice').addEventListener('focus', freshSpeakers);
 on('reading.changed', render);
 
 // Dictation: the speech model's row (Download / Cancel with its progress, Delete after a confirm) and the microphone
+let dActsKey = '', dMicKey = '';
 function renderDict(s) {
   dictState = s;
   $('dStatus').textContent = s.model.status;
+  // A progress push (once per MB) changes only the status: the links and the microphone list are rebuilt only when what they
+  // show changes, so a click never lands on a node just removed and an open list stays open.
+  const actsKey = JSON.stringify([s.model.downloading, s.model.ready, confirming]), micKey = JSON.stringify([s.mics, s.mic]);
+  if (actsKey === dActsKey && micKey === dMicKey) return;
   const a = (act, text, cls = '') => { const e = document.createElement('a'); e.dataset.a = act; e.textContent = text; e.className = cls; return e; };
   const ask = document.createElement('span');
   ask.textContent = 'Delete the speech model?';
-  $('dActs').replaceChildren(...(s.model.downloading ? [a('cancel', 'Cancel')]
+  if (actsKey !== dActsKey) $('dActs').replaceChildren(...(s.model.downloading ? [a('cancel', 'Cancel')]
     : !s.model.ready ? [a('download', 'Download')]
     : confirming ? [ask, a('confirm', 'Delete', 'danger'), a('keep', 'Keep it')]
     : [a('delete', 'Delete')]));
-  fill($('dMic'), s.mics, s.mic);
+  if (micKey !== dMicKey) fill($('dMic'), s.mics, s.mic);
+  dActsKey = actsKey;
+  dMicKey = micKey;
 }
 
 async function dict(cmd, args) {
@@ -417,6 +426,7 @@ async function dict(cmd, args) {
     $('dErr').textContent = '';
   } catch (e) {
     $('dErr').textContent = e;
+    dActsKey = dMicKey = ''; // redrawn from the saved state (a refused microphone choice goes back)
     if (dictState) renderDict(dictState);
   }
 }
