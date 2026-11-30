@@ -58,7 +58,7 @@ public partial class MainWindow
         On("studio.nameError", a => TtsStudio.NameError(WebField(a, "name")));
         bridge.Register("studio.browse", async _ =>
         {
-            await Dispatcher.Yield(); // a modal dialog runs a nested message loop, which WebView2 forbids inside its WebMessageReceived event
+            await Dispatcher.Yield(); // let the click that asked finish before the modal dialog's nested message loop
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Save MP3s in", InitialDirectory = Directory.Exists(StudioFolder) ? StudioFolder : "" };
             if (dialog.ShowDialog(this) != true)
                 return null;
@@ -68,7 +68,7 @@ public partial class MainWindow
         });
         bridge.Register("studio.openText", async _ =>
         {
-            await Dispatcher.Yield(); // as studio.browse: no nested message loop inside the WebView2 event
+            await Dispatcher.Yield(); // as studio.browse: the click finishes before the dialog's nested loop
             var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Open a text file", Filter = "Text (*.txt, *.md)|*.txt;*.md" };
             return dialog.ShowDialog(this) == true ? await File.ReadAllTextAsync(dialog.FileName) : null;
         });
