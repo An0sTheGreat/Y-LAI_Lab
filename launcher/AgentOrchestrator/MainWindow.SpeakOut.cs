@@ -207,13 +207,7 @@ public partial class MainWindow
         return SaveBlend(to, custom.Mix, from);
     }
 
-    private void DeleteVoice(string name)
-    {
-        if (Choose("Delete custom voice", $"Delete \"{name}\"?", ("Delete", "delete")) is not null)
-            DeleteVoiceNow(name);
-    }
-
-    // The delete once confirmed (here or in the web tab's Voices).
+    // The delete once confirmed in the web tab's Voices.
     private void DeleteVoiceNow(string name)
     {
         _settings.CustomVoices.RemoveAll(c => c.Name == name);
@@ -352,7 +346,7 @@ public partial class MainWindow
                 return Fail("rename");
             if (AppSettings.Load() is not { } loaded || loaded.CustomVoices.All(c => c.Name != "Smoke soft") || loaded.Tts.Voice != "Smoke soft" || !loaded.Tts.AutoRead)
                 return Fail("the settings did not persist");
-            DeleteVoice("Smoke soft");
+            DeleteVoiceNow("Smoke soft");
             var stillListed = await Listed("Smoke soft");
             if (stillListed || _settings.CustomVoices.Any(c => c.Name == "Smoke soft") || _settings.Tts.Voice != Tts.Default
                 || AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke soft"))
@@ -360,8 +354,9 @@ public partial class MainWindow
             }
             finally { _readingBridge = wasBridge; }
 
-            return Fail("rewritten in 7d2: the Kokoro builds start at Full, an int8-only install reads on Compact, each build Ready on its own, "
-                + "switching the build persists, stops a reading and reads nothing on its own, Delete offered only for a downloaded build not chosen");
+            // the voice model, now on the web tab's bridge: the --tts-smoke check (TtsVoicesSmoke) with this smoke's Fail; its
+            // switch mid-reading uses a speak button of its own
+            return await TtsVoicesSmoke(Fail);
         }
         finally
         {

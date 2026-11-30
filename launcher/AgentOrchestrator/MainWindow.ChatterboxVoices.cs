@@ -1,10 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Shapes;
 using NAudio.Wave;
 
 namespace AgentOrchestrator;
@@ -304,13 +301,12 @@ public partial class MainWindow
     }
 }
 
-// --ui-smoke: the old Settings > Voice section's Chatterbox voices; --tts-smoke covers most of it on the web tab (TtsChatterboxSmoke).
+// --ui-smoke: the Chatterbox voices, now on the web tab's bridge: the --tts-smoke check (TtsChatterboxSmoke) with this smoke's Fail.
 public partial class MainWindow
 {
     private Task<bool> ChatterboxVoicesSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: chatterbox voices: {what}"); return false; }
-        return Task.FromResult(Fail("rewritten in 7d2: a near-silent selection refused, a blend refused a Chatterbox name, ▶ reads with the voice, "
-            + "the pickers list cb: voices marked (Chatterbox), the engine toggle's main-voice list, Engine from Voice on deserialize, the worker voice follows a rename and delete"));
+        return TtsChatterboxSmoke(Fail);
     }
 }

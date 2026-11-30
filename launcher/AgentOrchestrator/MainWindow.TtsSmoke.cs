@@ -346,7 +346,7 @@ public partial class MainWindow
             if (!pushed.Any(d => d.GetProperty("engine").GetString() == "chatterbox"))
                 ok &= Fail($"Reading: SetEngine(\"chatterbox\") pushed {pushed.Count} reading.changed, expected one with engine chatterbox");
 
-            // saving and deleting a blend refills the voice lists, and the page is pushed them (SaveBlend/DeleteVoice's FillVoicePickers)
+            // saving and deleting a blend refills the voice lists, and the page is pushed them (SaveBlend/DeleteVoiceNow's FillVoicePickers)
             async Task<bool> Listed(string name)
             {
                 await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
@@ -359,10 +359,7 @@ public partial class MainWindow
             var saveProblem = SaveBlend("Smoke pushed", blend, null);
             if (saveProblem is not null || !await Listed("Smoke pushed"))
                 ok &= Fail($"Reading: a saved blend (refused: {saveProblem ?? "no"}) was not in the voices pushed to the page ({posted.Count(p => p.Contains("\"reading.changed\""))} pushes)");
-            var wasChoice = _codeChoice;
-            _codeChoice = _ => "delete"; // the confirm
-            try { DeleteVoice("Smoke pushed"); }
-            finally { _codeChoice = wasChoice; }
+            DeleteVoiceNow("Smoke pushed");
             if (await Listed("Smoke pushed"))
                 ok &= Fail("Reading: a deleted blend was still in the voices pushed to the page");
 
@@ -475,6 +472,36 @@ public partial class MainWindow
             if (!Ok(deleted) || Directory.Exists(TtsModels.Compact.Folder) || Row(b, "compact") != "Not downloaded downloaded:False canDelete:False")
                 ok &= Fail($"Voices: kokoro.delete confirmed answered {deleted}; folder {(Directory.Exists(TtsModels.Compact.Folder) ? "kept" : "gone")}, Compact [{Row(b, "compact")}]");
 
+            // switching the build (both downloaded) mid-reading stops it and reads nothing on its own; Delete moves to the build
+            // not chosen (the stub engine and output as the old --ui-smoke's reply button had)
+            Fake(TtsModels.Compact);
+            var spoken = 0;
+            var (player, test) = (_speechPlayer, _speechTest);
+            _speechPlayer = new SpeechPlayer((text, voice, speed, ct) => { Interlocked.Increment(ref spoken); return new float[Tts.Rate / 2]; }, () => new Tts.FakeOutput());
+            _speechTest = true;
+            try
+            {
+                var button = GlyphButton(SpeakGlyph, "Read aloud");
+                _settings.Tts.MaxChars = 100_000;
+                Read(button, string.Join(" ", Enumerable.Range(0, 300).Select(i => $"Sentence {i} here.")), VoiceChoice.Find(Tts.Default, _settings.CustomVoices));
+                for (var i = 0; i < 50 && Volatile.Read(ref spoken) < 2; i++)
+                    await Task.Delay(40);
+                var switching = await Cmd("kokoro.use", new { id = "compact" });
+                var switchedAt = Volatile.Read(ref spoken);
+                await Task.Delay(300);
+                b = await Builds();
+                if (switchedAt < 2 || _speechPlayer.Speaking || (string)button.Tag != "speak" || Volatile.Read(ref spoken) > switchedAt + 1)
+                    ok &= Fail($"Voices: kokoro.use mid-reading ({switchedAt} read before) answered {switching}; still speaking {_speechPlayer.Speaking}, button {button.Tag}, {Volatile.Read(ref spoken) - switchedAt} read after");
+                if (TtsModels.Active != TtsModels.Compact || Row(b, "full") != "Downloaded downloaded:True canDelete:True" || Row(b, "compact") != "Ready · reading downloaded:True canDelete:False")
+                    ok &= Fail($"Voices: after switching to Compact it reads with {TtsModels.Active.Key}; Full [{Row(b, "full")}], Compact [{Row(b, "compact")}]");
+            }
+            finally
+            {
+                StopSpeaking();
+                _speechPlayer.Dispose();
+                (_speechPlayer, _speechTest) = (player, test);
+            }
+
             // kokoro.use chooses a build and saves it
             if (await Cmd("kokoro.use", new { id = "compact" }) is var use && (!Ok(use) || AppSettings.Load().Tts.Model != "compact" || TtsModels.Chosen != "compact"))
                 ok &= Fail($"Voices: kokoro.use compact answered {use}; the file has {AppSettings.Load().Tts.Model}");
@@ -544,6 +571,7 @@ public partial class MainWindow
         var ok = true;
         var posted = new List<string>();
         var bridge = new TtsBridge(posted.Add);
+        RegisterTtsSettings(bridge); // reading.set and the reading.changed lists
         RegisterTtsVoices(bridge);
         var id = 0;
         async Task<JsonElement> Cmd(string cmd, object? args = null)
@@ -556,9 +584,9 @@ public partial class MainWindow
         static bool Ok(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
         static string Error(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("error", out var e) ? e.GetString() ?? "" : "";
         static float[] Tone(double seconds, float amp, int rate) => Enumerable.Range(0, (int)(seconds * rate)).Select(i => amp * MathF.Sin(i * 0.07f)).ToArray();
-        static void Wav(string path, double seconds)
+        static void Wav(string path, double seconds, float amp = 0.3f)
         {
-            var stereo = Tone(seconds, 0.3f, 44100).SelectMany(x => new[] { x, x }).ToArray();
+            var stereo = Tone(seconds, amp, 44100).SelectMany(x => new[] { x, x }).ToArray();
             using var writer = new NAudio.Wave.WaveFileWriter(path, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
             writer.WriteSamples(stereo, 0, stereo.Length);
         }
@@ -571,8 +599,24 @@ public partial class MainWindow
         var before = JsonSerializer.Serialize(_settings.Tts);
         var cbBefore = _settings.ChatterboxVoices.ToList();
         var dir = AppSettings.DataRoot;
-        string good = Path.Combine(dir, "smoke-cb-voice.wav"), shortWav = Path.Combine(dir, "smoke-cb-short.wav"), fifteen = Path.Combine(dir, "smoke-cb-15.wav"), junk = Path.Combine(dir, "smoke-cb-junk.wav");
-        _cbSynth = (text, voice, ct) => new float[Chatterbox.Rate / 2];
+        string good = Path.Combine(dir, "smoke-cb-voice.wav"), shortWav = Path.Combine(dir, "smoke-cb-short.wav"), fifteen = Path.Combine(dir, "smoke-cb-15.wav"), junk = Path.Combine(dir, "smoke-cb-junk.wav"),
+            silent = Path.Combine(dir, "smoke-cb-silent.wav");
+        var said = new List<string>();
+        _cbSynth = (text, voice, ct) => { lock (said) said.Add($"{voice.Name}|{text}"); return new float[Chatterbox.Rate / 2]; };
+        // the last reading.changed pushed (pushes queued so far go out first): its main-voice list and the workers' list
+        async Task<(List<JsonElement> Voices, List<JsonElement> Workers)> Lists()
+        {
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            var last = posted.Where(p => p.Contains("\"reading.changed\"")).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("data")).LastOrDefault();
+            return last.ValueKind != JsonValueKind.Object ? ([], [])
+                : (last.GetProperty("voices").EnumerateArray().ToList(), last.GetProperty("workerChoices").EnumerateArray().ToList());
+        }
+        // in both lists, as "<name> (Chatterbox)"
+        async Task<bool> Listed(string voiceId)
+        {
+            var (main, workers) = await Lists();
+            return new[] { main, workers }.All(l => l.Any(v => v.GetProperty("id").GetString() == voiceId && v.GetProperty("name").GetString()!.EndsWith("(Chatterbox)")));
+        }
         _cbKokoro = (text, voice, speed, ct) => Tone(text.Length * 0.07, 0.3f, Tts.Rate);
         _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
         _cbOutput = () => new Tts.FakeOutput();
@@ -598,6 +642,13 @@ public partial class MainWindow
                 ok &= Fail("Chatterbox: a 3 s file answered " + tooShort);
             if (await FromFile(junk) is var unreadable && (Ok(unreadable) || !Error(unreadable).StartsWith("Couldn't read smoke-cb-junk.wav: ")))
                 ok &= Fail("Chatterbox: an unreadable file answered " + unreadable);
+            // a near-silent selection opens but is refused on save, nothing saved
+            Wav(silent, 8, 0.0005f);
+            var quietClip = await FromFile(silent);
+            var cbCount = _settings.ChatterboxVoices.Count;
+            var quiet = Ok(quietClip) ? await Cmd("cb.save", new { clipId = quietClip.GetProperty("result").GetProperty("clipId").GetString(), start = 0, length = 8, name = "Smoke quiet" }) : default;
+            if (!Ok(quietClip) || Ok(quiet) || !Error(quiet).Contains("silent") || _settings.ChatterboxVoices.Count != cbCount)
+                ok &= Fail($"Chatterbox: a near-silent file answered {quietClip}, then its save {quiet}; expected the save refused as silent");
             var clip = await FromFile(good);
             var c = Ok(clip) ? clip.GetProperty("result") : default;
             if (!Ok(clip) || c.GetProperty("peaks").GetArrayLength() != 200 || c.GetProperty("status").GetString() != "8.0 s of audio: choose up to 20 s where only this voice speaks"
@@ -627,6 +678,34 @@ public partial class MainWindow
             if (await Cmd("cb.save", new { clipId, start = 0, length = 8, name = "Smoke again" }) is var dropped && (Ok(dropped) || Error(dropped) != "Choose a recording first"))
                 ok &= Fail("Chatterbox: saving dropped the draft, yet a second save answered " + dropped);
 
+            // the reading.changed lists: Chatterbox lists only cb: voices as the main voice, Kokoro none; both list the voices
+            // marked (Chatterbox) for the workers
+            static bool OnlyCb(List<JsonElement> main, bool cb) => main.Count > 0 && main.All(v => v.GetProperty("id").GetString()!.StartsWith("cb:") == cb);
+            var toCb = await Cmd("reading.set", new { field = "engine", value = "chatterbox" });
+            if (!Ok(toCb) || !OnlyCb((await Lists()).Voices, true) || !_settings.Tts.Voice.StartsWith("cb:") || AppSettings.Load().Tts.Engine != "chatterbox")
+                ok &= Fail($"Chatterbox: reading.set engine chatterbox answered {toCb}; voice {_settings.Tts.Voice}, the main list only cb: {OnlyCb((await Lists()).Voices, true)}");
+            if (!await Listed("cb:Smoke voice") || !await Listed("cb:Default"))
+                ok &= Fail("Chatterbox: the voices pushed in reading.changed do not list cb:Smoke voice and cb:Default as \"(Chatterbox)\" in both lists");
+            var toKokoro = await Cmd("reading.set", new { field = "engine", value = "kokoro" });
+            if (!Ok(toKokoro) || !OnlyCb((await Lists()).Voices, false) || _settings.Tts.Engine != "kokoro")
+                ok &= Fail($"Chatterbox: reading.set engine kokoro answered {toKokoro}; the main list still has Chatterbox voices");
+            if (JsonSerializer.Deserialize<TtsSettings>("{\"Voice\":\"cb:Narrator\"}")!.Engine != "chatterbox" || JsonSerializer.Deserialize<TtsSettings>("{\"Voice\":\"bm_george\"}")!.Engine != "kokoro")
+                ok &= Fail("Chatterbox: a saved voice without Engine does not give its engine");
+
+            // a blend may not take a Chatterbox voice's name; play (as if installed) reads with the voice
+            if (await Cmd("blend.save", new { name = "smoke VOICE", parts = new[] { new { voice = "af_bella", weight = 0.5 }, new { voice = "af_sky", weight = 0.5 } } }) is var taken
+                && (Ok(taken) || Error(taken) != "A Chatterbox voice is already called \"smoke VOICE\"" || _settings.CustomVoices.Any(v => v.Name == "smoke VOICE")))
+                ok &= Fail("Chatterbox: a blend named after a Chatterbox voice answered " + taken);
+            _cbTest = true;
+            var played = await Cmd("cb.play", new { name = "Smoke voice" });
+            const string hello = "Smoke voice|Hello, I'm Smoke voice."; // read a sentence at a time
+            bool Said() { lock (said) return said.Contains(hello); }
+            for (var i = 0; i < 50 && !Said(); i++)
+                await Task.Delay(40);
+            _cbTest = false;
+            if (!Ok(played) || !Said())
+                ok &= Fail($"Chatterbox: cb.play answered {played}; read [{string.Join(" / ", said)}], expected \"{hello}\"");
+
             // the other sources: editing a saved voice's clip, a Kokoro voice, the microphone (cb.level while recording)
             if (await Cmd("cb.clipFromEdit", new { name = "Smoke voice" }) is var edit && (!Ok(edit) || edit.GetProperty("result").GetProperty("suggestedName").GetString() != "Smoke voice"))
                 ok &= Fail("Chatterbox: cb.clipFromEdit answered " + edit);
@@ -645,20 +724,26 @@ public partial class MainWindow
             _cbTest = false;
 
             // rename (the main voice follows), delete (confirmed only; the clip goes and the main voice falls back)
+            var role = _cards.FirstOrDefault(k => !k.Hidden)?.Role ?? "planner";
             _settings.Tts.Engine = "chatterbox";
             _settings.Tts.Voice = "cb:Smoke voice";
+            _settings.Tts.WorkerVoices[role] = "cb:Smoke voice";
             _settings.Save();
             if (await Cmd("cb.rename", new { from = "Smoke voice", to = "default" }) is var ontoDefault && Ok(ontoDefault))
                 ok &= Fail("Chatterbox: cb.rename onto Default answered " + ontoDefault);
             var renamed = await Cmd("cb.rename", new { from = "Smoke voice", to = "Smoke renamed" });
             if (!Ok(renamed) || AppSettings.Load().Tts.Voice != "cb:Smoke renamed" || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Smoke renamed"))
                 ok &= Fail($"Chatterbox: cb.rename answered {renamed}; the main voice is {AppSettings.Load().Tts.Voice}");
+            if (AppSettings.Load().Tts.WorkerVoices.GetValueOrDefault(role) != "cb:Smoke renamed" || await Listed("cb:Smoke voice") || !await Listed("cb:Smoke renamed"))
+                ok &= Fail($"Chatterbox: after cb.rename the worker's voice is {AppSettings.Load().Tts.WorkerVoices.GetValueOrDefault(role)}, or the lists pushed did not follow");
             if (await Cmd("cb.delete", new { name = "Smoke renamed" }) is var keep && (Ok(keep) || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Smoke renamed")))
                 ok &= Fail("Chatterbox: cb.delete without confirmed answered " + keep);
             var clipFile = voice is null ? "" : ChatterboxRuntime.ClipPath(voice);
             var gone = await Cmd("cb.delete", new { name = "Smoke renamed", confirmed = true });
             if (!Ok(gone) || File.Exists(clipFile) || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke renamed") || AppSettings.Load().Tts.Voice != VoiceChoice.ChatterboxDefault)
                 ok &= Fail($"Chatterbox: cb.delete confirmed answered {gone}; clip {(File.Exists(clipFile) ? "kept" : "gone")}, the main voice is {AppSettings.Load().Tts.Voice}");
+            if (AppSettings.Load().Tts.WorkerVoices.ContainsKey(role) || await Listed("cb:Smoke renamed"))
+                ok &= Fail($"Chatterbox: after cb.delete the worker still reads with {AppSettings.Load().Tts.WorkerVoices.GetValueOrDefault(role)}, or the lists pushed still have it");
 
             // a ~15 s file: the editor's default length (10) and its largest (15) differ; a second clip replaces the first (one draft)
             Wav(fifteen, 15);
@@ -733,7 +818,7 @@ public partial class MainWindow
             _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
             _settings.ChatterboxVoices = cbBefore;
             _settings.Save();
-            foreach (var f in new[] { good, shortWav, fifteen, junk })
+            foreach (var f in new[] { good, shortWav, fifteen, junk, silent })
                 File.Delete(f);
             if (Directory.Exists(ChatterboxRuntime.Folder))
                 Directory.Delete(ChatterboxRuntime.Folder, recursive: true);
@@ -1335,8 +1420,9 @@ public partial class MainWindow
             await Js("document.getElementById('cSave').click()");
             await Until("document.getElementById('cEditor').hidden", r => r == "true");
             var edited = AppSettings.Load().ChatterboxVoices.Where(v => v.Name is "Edit me" or "My voice" or "other").ToList();
-            var clipAfter = File.Exists(clipPath) ? File.ReadAllBytes(clipPath) : [];
-            if (keptName != "\"Edit me\"" || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count + 1 || edited.Count != 1 || edited[0].Name != "Edit me" || clipAfter.AsSpan().SequenceEqual(clipBefore))
+            var newClip = edited.Count == 1 ? ChatterboxRuntime.ClipPath(edited[0]) : ""; // the reloaded voice's clip (an edit may write a new file)
+            var clipAfter = File.Exists(newClip) ? File.ReadAllBytes(newClip) : [];
+            if (keptName != "\"Edit me\"" || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count + 1 || edited.Count != 1 || edited[0].Name != "Edit me" || clipAfter.Length == 0 || clipAfter.AsSpan().SequenceEqual(clipBefore))
                 ok &= Fail($"Chatterbox page: a new file during an edit kept the name {keptName}, {AppSettings.Load().ChatterboxVoices.Count - cbBefore.Count} voices added, clip changed {!clipAfter.AsSpan().SequenceEqual(clipBefore)}; expected \"Edit me\", one voice and a new clip");
 
             // Uninstall on an installed state (pushed), the stub standing in for ChatterboxRuntime.Uninstall: the confirm's title and text,
@@ -1358,6 +1444,8 @@ public partial class MainWindow
             await Js("document.querySelector('#cRow .ask [data-a=keep]')?.click()");
             await Js("document.querySelector('#cActs [data-a=uninstall]')?.click()");
             await Js("document.querySelector('#cRow .ask [data-a=confirm]')?.click()");
+            for (var i = 0; i < 50 && !ran; i++) // the stub runs off the UI thread: wait for it, as a cb.state refresh would show the status anyway
+                await Task.Delay(40);
             var gone2 = await Until(probe + "('cStatus')", r => Str(Obj(r), "text") == notInstalled);
             if (!ran || Str(Obj(gone2), "text") != notInstalled)
                 ok &= Fail($"Chatterbox page: Remove ran the uninstall {ran} and the page showed {gone2}; expected it to run and \"{notInstalled}\"");
