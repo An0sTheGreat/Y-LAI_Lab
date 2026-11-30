@@ -12,12 +12,12 @@ using System.Windows.Media;
 
 namespace AgentOrchestrator;
 
-// The Memory and Knowledge pages (the sidebar's Memory and Knowledge): the self-learning stores in LauncherLogic.LearningFolder,
+// The Memory & Knowledge page (the sidebar's Memory & Knowledge, Memory on top): the self-learning stores in LauncherLogic.LearningFolder,
 // read and changed through the engine's memory.py, knowledge.py and orchestrator.py --digest (one JSON line per run, off the
-// UI thread). Both pages share LearningView; each change re-reads or updates the store and draws the page again.
+// UI thread). The pages share LearningView; each change re-reads or updates the store and draws its section again.
 public partial class MainWindow
 {
-    private string? _learningPage; // "memory", "knowledge" or "learning" while LearningView shows it
+    private string? _learningPage; // "mk" (Memory & Knowledge) or "learning" while LearningView shows it
     private static readonly SolidColorBrush LearningRed = new(Color.FromRgb(0xFF, 0x66, 0x7A)); // the pages' error colour, as Remote API's
     // the Knowledge page, kept between visits
     private JsonElement? _feeds;
@@ -27,9 +27,37 @@ public partial class MainWindow
     private string? _digestLine;
     private List<string> _digestErrors = [];
 
-    private void OpenMemory() => OpenLearning("memory");
+    // the Memory & Knowledge page: one ScrollViewer, two sections that each redraw on their own so the scroll position stays put
+    private StackPanel? _memorySection, _knowledgeSection;
 
-    private void OpenKnowledge() => OpenLearning("knowledge");
+    private bool MemoryKnowledgeDrawn => _memorySection?.Children.Count > 0 && _knowledgeSection?.Children.Count > 0;
+
+    private void BuildMemoryKnowledgePage()
+    {
+        var page = LearningPage("Memory & Knowledge", "What local models know about you, and what your feeds said. Used in chat with models on this PC only, never sent to hosted models.");
+        (_memorySection, _knowledgeSection) = (new StackPanel(), new StackPanel());
+        StackPanel Part(string name, string intro, StackPanel section)
+        {
+            var head = new TextBlock { Text = name, FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 34, 0, 0) };
+            var about = LearningText(intro);
+            about.Margin = new Thickness(0, 4, 0, 0);
+            return new StackPanel { Children = { head, about, section } };
+        }
+        var memory = Part("Memory", "Used in chat with models on this PC only. Never sent to hosted models.", _memorySection);
+        var knowledge = Part("Knowledge", "What the feeds you follow said, fetched when you press Fetch now. Local models can quote it in chat, with its source and date.", _knowledgeSection);
+        var jumps = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        foreach (var (name, target) in new[] { ("Memory", memory), ("Knowledge", knowledge) })
+        {
+            var link = new Hyperlink(new Run(name)) { Tag = "MkJump:" + name };
+            link.SetResourceReference(TextElement.ForegroundProperty, "AccentLight");
+            link.Click += (_, _) => target.BringIntoView();
+            jumps.Children.Add(new TextBlock(link) { FontSize = 12, Margin = new Thickness(0, 0, 16, 0) });
+        }
+        page.Children.Add(jumps);
+        page.Children.Add(memory);
+        page.Children.Add(knowledge);
+        LearningShow(page, "MemoryKnowledgePage");
+    }
 
     private async void OpenLearning(string page)
     {
@@ -43,10 +71,11 @@ public partial class MainWindow
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(LearningView, true);
-        if (page == "memory")
-            await RefreshMemory();
-        else if (page == "knowledge")
-            await RefreshKnowledge();
+        if (page == "mk")
+        {
+            BuildMemoryKnowledgePage();
+            await Task.WhenAll(RefreshMemory(), RefreshKnowledge());
+        }
         else
             await RefreshLearningPage(); // MainWindow.LearningPage.cs
     }
@@ -189,9 +218,9 @@ public partial class MainWindow
 
     private void RenderMemoryPage(JsonElement? list, string? error, string? note)
     {
-        if (_learningPage != "memory")
+        if (_learningPage != "mk" || _memorySection is not { } page)
             return;
-        var page = LearningPage("Memory", "Used in chat with models on this PC only. Never sent to hosted models.");
+        page.Children.Clear();
         var kind = new ComboBox { Tag = "MemoryKind", Width = 130, ItemsSource = new[] { "fact", "preference", "decision", "wording" }, SelectedIndex = 0,
             Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         TextBox? text = null;
@@ -249,7 +278,6 @@ public partial class MainWindow
         }
         if (rows.Count > 0)
             page.Children.Add(LearningCard(rows));
-        LearningShow(page, "MemoryPage");
     }
 
     // ---- Knowledge
@@ -307,9 +335,9 @@ public partial class MainWindow
 
     private void RenderKnowledgePage(string? error)
     {
-        if (_learningPage != "knowledge")
+        if (_learningPage != "mk" || _knowledgeSection is not { } page)
             return;
-        var page = LearningPage("Knowledge", "What the feeds you follow said, fetched when you press Fetch now. Local models can quote it in chat, with its source and date.");
+        page.Children.Clear();
         LearningStatus(page, error);
 
         page.Children.Add(LearningHeading("FEEDS"));
@@ -367,7 +395,6 @@ public partial class MainWindow
         if (_claimsMore)
             page.Children.Add(LearningButton("More", "ClaimsMore", () => _ = ChangeKnowledge(r => SetClaims(r, true), "claims", _claims.Count.ToString(CultureInfo.InvariantCulture)),
                 new Thickness(0, 10, 0, 0)));
-        LearningShow(page, "KnowledgePage");
     }
 
     private UIElement ClaimRow(JsonElement claim)

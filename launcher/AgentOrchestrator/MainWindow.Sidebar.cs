@@ -198,7 +198,7 @@ public partial class MainWindow
     // ---- rows
 
     // Task 3 replaces this with the Memory & Knowledge page.
-    private void OpenMemoryKnowledge() => OpenMemory();
+    private void OpenMemoryKnowledge() => OpenLearning("mk");
 
     // Task 4: the Text to Speech tab (tab: "studio", "voices", ...).
     private void OpenTts(string tab = "studio")
