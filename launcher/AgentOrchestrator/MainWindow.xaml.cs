@@ -2224,7 +2224,7 @@ public partial class MainWindow : Window
             PickWorker(_code, "implementer");
             RefreshChatTarget();
             if (CodeTarget()?.Role != "planner" || (string)CodeTargetChip.Content != "Lead  ▾" ||
-                !NoMode("chat") || !NoMode("write_project") || ListedWorkers(_code).Count != 0 || CodePlus.Visibility != Visibility.Visible)
+                !NoMode("chat") || !NoMode("write_project") || ListedWorkers(_code).Any(k => k.Hidden) || CodePlus.Visibility != Visibility.Visible)
                 return Fail();
             // New conversation (the "Main" preset applies), extra folders through the Add / × buttons, save, resume, Start new.
             var codeProject = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");

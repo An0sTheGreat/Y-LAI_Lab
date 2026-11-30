@@ -1814,7 +1814,7 @@ public partial class MainWindow
                 return Fail("Single chat dropdown");
             if (await Open(ChatTargetChip) != reviewer || !reviewer.IsSelected)
                 return Fail("Single chat Options…");
-            if (Dropdown(CodeTargetChip) is not ["Options…", "Lead*"] || (string)CodeTargetChip.Content != "Lead  ▾" ||
+            if (Dropdown(CodeTargetChip) is not ["Options…", "Lead*", ..] codeDrop || codeDrop.Count != 1 + ListedWorkers(_code).Count || (string)CodeTargetChip.Content != "Lead  ▾" ||
                 await Open(CodeTargetChip) != planner || CodeTargetChip.ToolTip as string != leadTip)
                 return Fail("Code Options…");
             SelectWorker(reviewer);
