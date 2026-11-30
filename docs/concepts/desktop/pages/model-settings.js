@@ -15,6 +15,16 @@ const css = `
 .pg-model-settings textarea { width:100%; min-height:90px; margin-top:10px; background:var(--main); border:1px solid var(--line); border-radius:8px; color:var(--text); padding:8px 10px; font:12.5px "JetBrains Mono",Consolas,monospace; resize:vertical; }
 .pg-model-settings .head { display:flex; align-items:center; gap:10px; }
 .pg-model-settings .head .spacer { flex:1; }
+.pg-model-settings .groups { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:12px -18px -4px; border-top:1px solid var(--line); }
+.pg-model-settings .grp { padding:14px 18px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:10px; }
+.pg-model-settings .grp:nth-child(3n) { border-right:0; }
+.pg-model-settings .gh { font:600 11px Inter,sans-serif; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.pg-model-settings .grp label.f { color:var(--text); font:500 13px Inter,sans-serif; text-transform:none; letter-spacing:0; }
+.pg-model-settings .grp label.f .note { font-weight:400; font-size:11.5px; }
+.pg-model-settings .gh.sub { border-top:1px solid var(--line); margin:6px -18px 0; padding:14px 18px 0; }
+.pg-model-settings .grp textarea { min-height:64px; margin-top:0; }
+.pg-model-settings .rr { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); }
+@media (max-width:900px) { .pg-model-settings .groups { grid-template-columns:1fr; } .pg-model-settings .grp { border-right:0; } }
 .pg-model-settings .gpu { position:sticky; top:34px; z-index:3; transition:box-shadow .2s; }
 .pg-model-settings .gpu.stuck { box-shadow:0 10px 28px rgba(0,0,0,.35); border-color:var(--accent); } /* stays on screen once scrolled past */
 .pg-model-settings .gpu .tot { float:right; text-align:right; margin-top:-6px; }
@@ -43,6 +53,22 @@ function gpuCard(w){ const e = gpuEst(w), pct = v => (100 * v / GPU_TOTAL).toFix
     <div class="bar"><i style="width:${pct(e.weights)};background:#5b8def"></i><i style="width:${pct(e.kv)};background:#9b6bff"></i><i style="width:${pct(e.compute)};background:#e0a030"></i></div>
     <div class="lg"><span style="--c:#5b8def">Weights ${e.weights} GB</span><span style="--c:#9b6bff">KV cache ${e.kv} GB</span><span style="--c:#e0a030">Compute ${e.compute} GB</span></div>
     <p class="note" style="margin-top:8px">An estimate from the model file and these settings; the real use can differ by a few hundred MB.</p>`; }
+// Every per-worker setting the app has today, in its groups (Advanced shows all)
+const GROUPS = [
+  { t:"Memory", adv:1, f:[["KV cache type","sel",["f16","q8_0","q4_0"],"@kv"],["Context checkpoints","num","32"],["Prompt cache (MiB)","num","8192"],["GPU memory mode","sel",["auto","fit","manual"],"auto"],["GPU layers","range",66],["MoE layers on CPU","num","0"],["Disable vision","sel",["off","on"],"off"],["Vision on GPU","sel",["off","on"],"off"],["CPU fallback","sel",["off","on"],"off"]] },
+  { t:"Speed", adv:1, f:[["Parallel slots","num","1"],["Batch size","num","2048"],["Micro-batch size","num","512"],["Tensor split","txt","","even split"],["GPU IDs","txt","","all GPUs"],["Tensor parallel","sel",["(default)","on","off"],"(default)"],["Speculative decoding","sel",["auto","draft model","MTP","off"],"auto"],["Draft tokens","num","4"],["Draft KV cache type","sel",["(default)","f16","q8_0"],"(default)"]] },
+  { t:"Sampling", f:[["Temperature","num","@temp"],["Top P","num","@topp"],["Top K","num","@topk"],["Min P","num","@minp"],["Repetition penalty","num","@rep"],["Presence penalty","num","0"],["Frequency penalty","num","0"],["Seed","txt","","random"],["Thinking","sel",["on","off"],"on"],["Reasoning effort","sel",["(default)","low","medium","high"],"(default)"]] },
+  { t:"Output", f:[["Reasoning budget","num","2048"],["Budget message","txt","","none"],["Chat template override","area","","the model's own template","Jinja chat template used instead of the model's own"],["Max tokens","num","16384"],["Stop strings","area","","none","Stop strings: one per line, or comma separated"]] },
+  { t:"Server", adv:1, f:[["Memory mapping","sel",["auto","on","off"],"auto"],["Extra llama-server arguments","area","--flash-attn on","","Extra llama-server arguments, e.g. --flash-attn on. Quote a path with spaces"],["Request","head"],["Timeout (seconds)","num","600"]] },
+  { t:"Other", adv:1, f:[["Max tool call (characters)","txt","","no limit"],["Tool calls per reply","num","100"]] },
+];
+let CURW = {};
+const val = v => typeof v === "string" && v.startsWith("@") ? String(CURW[v.slice(1)]) : v;
+const field = ([label, kind, a, b, hint]) => kind === "head" ? `<div class="gh sub">${label}</div>` : (a = val(a), b = val(b),  `<label class="f">${label}${hint ? `<span class="note">${hint}</span>` : ""}${
+  kind === "sel" ? sel(label.toLowerCase().replace(/\W+/g, "-"), a, b) :
+  kind === "range" ? `<span class="inp"><input value="${a}"></span><input type="range" min="0" max="${a}" value="${a}"><span class="rr"><span>0</span><span>${a}</span></span>` :
+  kind === "area" ? `<textarea placeholder="${b}">${a}</textarea>` :
+  `<span class="inp"><input value="${a}" placeholder="${b ?? ""}"></span>`}</label>`);
 const sel = (id, opts, v) => `<span class="inp"><select id="${id}">${opts.map(o => `<option${o === v ? " selected" : ""}>${o}</option>`).join("")}</select></span>`;
 registerPage({ id:"model-settings", title:"Model Settings", nav:"Model Settings", css, status:"Model Settings · saving reloads the model",
 render(root, ctx) {
@@ -55,7 +81,7 @@ root.innerHTML = `<div class="one">
   <div id="body"></div>
 </div>`;
 const $ = s => root.querySelector(s); let cur = "Lead", adv = true;
-function draw(){ const w = W[cur];
+function draw(){ const w = W[cur]; CURW = w;
   $("#body").innerHTML = `
   <div class="card state"><span class="dot${w.loaded ? " on" : ""}"></span><b>${cur}</b><span class="note">${w.loaded ? w.model + " loaded · 3.1 GB VRAM" : "Not loaded"}</span><span class="spacer"></span>
     <button class="chip" id="presets" title="Save these options as a preset, or fill them from one">Presets ▾</button><button class="chip" id="revert">Revert</button>
@@ -70,18 +96,13 @@ function draw(){ const w = W[cur];
   <div class="card sec2"><h3>Context length</h3><span class="big" id="cv">${w.ctx.toLocaleString("en-US")}</span><p class="note">tokens configured</p>
     <input type="range" id="cr" min="0" max="131072" step="1024" value="${w.ctx}"><div class="slider"><div class="row"><span>Auto</span><span>131,072</span></div></div></div>
   <details class="fold card sec2"><summary>System prompt (workflow)</summary><p class="note">The instructions this worker follows in Code conversations and project runs.</p><textarea>${w.prompt}</textarea></details>
-  <div class="card sec2"><div class="head"><h3>Settings</h3><span class="spacer"></span><span class="note">Advanced</span><input type="checkbox" class="sw" id="adv"${adv ? " checked" : ""}></div>
-    <div class="form2"><label class="f">Temperature<span class="inp"><input value="${w.temp}"></span></label><label class="f">Top P<span class="inp"><input value="${w.topp}"></span></label>
-      <label class="f">Top K<span class="inp"><input value="${w.topk}"></span></label><label class="f">Min P<span class="inp"><input value="${w.minp}"></span></label>
-      <label class="f">Repetition penalty<span class="inp"><input value="${w.rep}"></span></label><label class="f">Reasoning budget${sel("rb", ["Off","Low","Medium","High","Unlimited"], w.reason)}</label></div>
-    <p class="note" style="margin-top:10px">Sent with every request; top_k, min_p and repetition_penalty go in extra_body. The reasoning budget, its message and the chat template apply at the next model load.</p>
-    ${adv ? `<div class="form2"><label class="f">KV cache${sel("kv", ["f16","q8_0","q4_0"], w.kv)}</label><label class="f">GPU layers${sel("gl", ["All (auto)","24 layers","12 layers","CPU only"], w.gpu)}</label>
-      <label class="f">Batch size<span class="inp"><input value="2048"></span></label><label class="f">Threads<span class="inp"><input value="8"></span></label>
-      <label class="f">Flash attention${sel("fa", ["Auto","On","Off"], "Auto")}</label><label class="f">Keep MoE experts on CPU${sel("moe", ["Off","On"], "Off")}</label></div>` : ""}</div>
+  <div class="card sec2 st"><div class="head"><h3>Settings</h3><span class="spacer"></span><span class="note">Advanced</span><input type="checkbox" class="sw" id="adv"${adv ? " checked" : ""}></div>
+    <div class="groups">${GROUPS.filter(g => adv || !g.adv).map(g => `<div class="grp"><div class="gh">${g.t}</div>${g.f.map(field).join("")}</div>`).join("")}</div>
+    <p class="note" style="margin-top:12px">Sampling is sent with every request. Memory, Speed, Output and Server apply at the next model load.</p></div>
   <div class="head"><button class="chip" id="rm">Remove worker</button><span class="spacer"></span></div>`;
   $("#cr").oninput = e => { w.ctx = +e.target.value || 0; $("#cv").textContent = w.ctx ? w.ctx.toLocaleString("en-US") : "Auto"; $("#gpu").innerHTML = gpuCard(w); };
   $("#m").onchange = e => { w.model = e.target.value; $("#gpu").innerHTML = gpuCard(w); };
-  if ($("#kv")) $("#kv").onchange = e => { w.kv = e.target.value; $("#gpu").innerHTML = gpuCard(w); };
+  if ($("#kv-cache-type")) $("#kv-cache-type").onchange = e => { w.kv = e.target.value; $("#gpu").innerHTML = gpuCard(w); };
   $("#adv").onchange = e => { adv = e.target.checked; draw(); };
   $("#lu").onclick = () => { w.loaded = !w.loaded; ctx.toast(cur + (w.loaded ? " loading…" : " unloaded")); draw(); };
   $("#save").onclick = () => ctx.toast("Saved. Reloading " + cur + "'s model…");
