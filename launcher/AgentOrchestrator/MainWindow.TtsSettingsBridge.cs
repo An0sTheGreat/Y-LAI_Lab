@@ -29,10 +29,13 @@ public partial class MainWindow
                 ModelDownload("speech model", VoiceDownloadButton, VoiceStatus, (progress, ct) => SpeechModels.DownloadAsync(new Relay<(long done, long total)>(p =>
                 {
                     progress.Report(p);
-                    var shown = _speechProgress;
-                    _speechProgress = p;
-                    if (shown is null || shown.Value.Done >> 20 != p.done >> 20)
-                        PushDictation();
+                    Dispatcher.InvokeAsync(() => // the downloader's thread: _speechProgress is the UI thread's
+                    {
+                        var shown = _speechProgress;
+                        _speechProgress = p;
+                        if (shown is null || shown.Value.Done >> 20 != p.done >> 20)
+                            PushDictation();
+                    });
                 }), ct), SpeechModels.Folder, () => _speechDownload, c => _speechDownload = c);
             return DictationState();
         });
@@ -43,6 +46,8 @@ public partial class MainWindow
                 throw new InvalidOperationException("Deleting the speech model needs confirmed:true");
             if (_speechDownload is not null)
                 throw new InvalidOperationException("Cancel the download first");
+            if (InCall || Dictating || _webDictating > 0)
+                throw new InvalidOperationException("Stop the call or dictation first"); // Release would end the recognizer they are using
             Speech.Release();
             if (Speech.Loaded)
                 throw new InvalidOperationException("Stop dictating first");
@@ -73,7 +78,18 @@ public partial class MainWindow
 
     // Pushes the reading settings to the page: called by every writer outside it (FillVoicePickers, Settings > Voice's controls,
     // the phone's voice menu, the Studio's saved speed). From any thread.
-    private void PushReading() => Dispatcher.InvokeAsync(() => _readingBridge?.Push("reading.changed", ReadingState()));
+    // One push per burst: a writer that changes several things (a voice change refills every picker) queues a single one.
+    private int _readingPushQueued;
+    private void PushReading()
+    {
+        if (Interlocked.Exchange(ref _readingPushQueued, 1) == 1)
+            return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            Volatile.Write(ref _readingPushQueued, 0);
+            _readingBridge?.Push("reading.changed", ReadingState());
+        });
+    }
 
     private void PushDictation() => Dispatcher.InvokeAsync(() => _readingBridge?.Push("dictation.progress", DictationState()));
 

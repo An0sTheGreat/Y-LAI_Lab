@@ -322,6 +322,20 @@ public partial class MainWindow
                 if (await Cmd("reading.set", new { field = "maxChars", value = bad }) is var r && (Ok(r) || AppSettings.Load().Tts.MaxChars != 100000))
                     ok &= Fail($"Reading: maxChars \"{bad}\" answered {r}, expected ok:false and 100000 kept");
 
+            // the other writers (the phone's voice menu, the Studio's saved speed) push reading.changed too
+            async Task<bool> Pushes(Func<Task> change)
+            {
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                var before = posted.Count(p => p.Contains("\"reading.changed\""));
+                await change();
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                return posted.Count(p => p.Contains("\"reading.changed\"")) > before;
+            }
+            if (!await Pushes(() => { WebVoiceSet(JsonDocument.Parse("{\"speed\":1.1}").RootElement); return Task.CompletedTask; }))
+                ok &= Fail("Reading: the phone's voice menu (WebVoiceSet) changed the speed without a reading.changed push");
+            if (!await Pushes(() => { StudioSaveVoice(JsonDocument.Parse($"{{\"voice\":\"{Tts.Default}\",\"speed\":1.2}}").RootElement); return Task.CompletedTask; }))
+                ok &= Fail("Reading: studio.saveVoice changed the speed without a reading.changed push");
+
             // a change made elsewhere (the engine switched outside the page) is pushed as reading.changed
             var pushes = posted.Count(p => p.Contains("\"reading.changed\""));
             SetEngine("chatterbox");
@@ -349,12 +363,26 @@ public partial class MainWindow
                 Directory.CreateDirectory(Path.GetDirectoryName(f)!);
                 File.WriteAllText(f, "x");
             }
+            File.WriteAllText(SpeechModels.VadFile, "x");
+            // a call or a dictation in progress would lose its recognizer: refused, the files kept
+            foreach (var busy in new[] { "a call", "a phone dictation" })
+            {
+                if (busy == "a call") _callNow = CallState.Listening; else _webDictating = 1;
+                try
+                {
+                    if (await Cmd("dictation.delete", new { confirmed = true }) is var r && (Ok(r) || (r.TryGetProperty("error", out var why) ? why.GetString() : "") != "Stop the call or dictation first" || !File.Exists(parakeet) || !File.Exists(SpeechModels.VadFile)))
+                        ok &= Fail($"Dictation: delete during {busy} answered {r}, expected ok:false \"Stop the call or dictation first\" and the files kept");
+                }
+                finally { _callNow = CallState.Idle; _webDictating = 0; }
+            }
             var unconfirmed = await Cmd("dictation.delete");
             if (Ok(unconfirmed) || !File.Exists(parakeet))
                 ok &= Fail("Dictation: delete without confirmed answered " + unconfirmed + ", expected ok:false and the files kept");
             var deleted = await Cmd("dictation.delete", new { confirmed = true });
             if (!Ok(deleted) || File.Exists(parakeet) || !File.Exists(kokoro))
                 ok &= Fail($"Dictation: delete confirmed answered {deleted}; Parakeet's file {(File.Exists(parakeet) ? "kept" : "gone")}, Kokoro's {(File.Exists(kokoro) ? "kept" : "gone")}, expected gone and kept");
+            if (File.Exists(SpeechModels.VadFile))
+                ok &= Fail("Dictation: delete confirmed left silero_vad.onnx");
         }
         finally
         {
