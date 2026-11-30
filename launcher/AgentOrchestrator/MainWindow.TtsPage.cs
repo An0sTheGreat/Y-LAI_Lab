@@ -82,6 +82,7 @@ public partial class MainWindow
                     try { core.PostWebMessageAsJson(json); } catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException) { }
             });
             bridge.Register("ping", _ => Task.FromResult<object?>("pong"));
+            RegisterStudio(bridge);
             core.WebMessageReceived += async (_, m) =>
             {
                 if (m.Source.StartsWith(TtsOrigin + "/", StringComparison.OrdinalIgnoreCase)) // only the page's own messages
@@ -143,6 +144,7 @@ public partial class MainWindow
 
     private void DisposeTts()
     {
+        StudioHalt(); // the take stays: Play resumes it in the next page
         _ttsBridge = null;
         _ttsWeb?.Dispose();
         _ttsWeb = null;
@@ -174,6 +176,7 @@ public partial class MainWindow
         {
             side = Hex("NavBackground"), main = Hex("AppBackground"), field = Hex("Card"), raised = Hex("Hover"), line = Hex("Border"),
             text = Hex("TextPrimary"), muted = Hex("Muted"), accent = Hex("Accent"), accent2 = Hex("AccentLight"), onaccent = Hex("OnAccent"),
+            danger = "#ff667a", // the app's error colour (LearningRed), hard-coded in C# too
             dark = _settings.Theme != "Parchment",
         });
     }

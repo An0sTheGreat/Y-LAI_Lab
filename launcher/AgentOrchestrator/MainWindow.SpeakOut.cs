@@ -102,6 +102,7 @@ public partial class MainWindow
         if (Tts.Weights(voice).note is { } note)
             Toast(note, "#F7C873");
         StopSpeaking();
+        StudioHalt(); // the Studio's take stays
         var generation = ++_readGeneration;
         _speakingButton = button;
         if (button is not null)
