@@ -371,6 +371,7 @@ public partial class MainWindow
             return ($"ERROR: there is no tab {number}; the open tabs:\n{TabList()}", null);
         if (number > 0)
             SelectTab(_tabs[number - 1]);
+        await BrowserReady(); // a restored tab loads as it is first shown
         if (_tab is not { } tab || tab.Web.CoreWebView2 is not { } core)
             return ("ERROR: no page is open in the browser; use open first", null);
         ShowDriving();

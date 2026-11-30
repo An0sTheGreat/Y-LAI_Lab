@@ -114,7 +114,7 @@ public partial class MainWindow
         return (200, new
         {
             open = BrowserShown,
-            tabs = _tabs.Select((t, i) => new { index = i, title = TabTitle(t), url = t.Url, shown = t == _tab }).ToList(),
+            tabs = TabEntries().Select((t, i) => new { index = i, title = t.Title, url = t.Url, shown = t.Shown }).ToList(), // freed ones too
             follow = _settings.BrowserFollow,
             input = _settings.BrowserInput,
         });
@@ -124,6 +124,7 @@ public partial class MainWindow
     private async Task<(int, object)> WebBrowserShot()
     {
         _phoneBrowserAt = Environment.TickCount64;
+        await EnsureBrowserRestored();
         if (_tab is not { } tab || tab.Web.CoreWebView2 is not { } core)
             return (404, new { error = "No tab" });
         try
@@ -151,6 +152,8 @@ public partial class MainWindow
     {
         if (WebPromptOpen())
             return (409, new { error = "DialogOpen" });
+        if (action != "options")
+            await EnsureBrowserRestored(); // tabs freed while the browser was closed, before an index or a page is used
         int? Index() => body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var v) && v.TryGetInt32(out var i) && i >= 0 && i < _tabs.Count ? i : null;
         bool? Flag(string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
         void Panel()
