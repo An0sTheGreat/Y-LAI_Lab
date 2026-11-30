@@ -28,7 +28,7 @@ public partial class MainWindow
     private List<string> _digestErrors = [];
 
     // the Memory & Knowledge page: one ScrollViewer, two sections that each redraw on their own so the scroll position stays put
-    private StackPanel? _memorySection, _knowledgeSection;
+    private StackPanel? _memorySection, _knowledgeSection, _knowledgePart; // _knowledgePart: the Knowledge heading and its section, the jump link's target
 
     private bool MemoryKnowledgeDrawn => _memorySection?.Children.Count > 0 && _knowledgeSection?.Children.Count > 0;
 
@@ -45,6 +45,7 @@ public partial class MainWindow
         }
         var memory = Part("Memory", "Used in chat with models on this PC only. Never sent to hosted models.", _memorySection);
         var knowledge = Part("Knowledge", "What the feeds you follow said, fetched when you press Fetch now. Local models can quote it in chat, with its source and date.", _knowledgeSection);
+        _knowledgePart = knowledge;
         var jumps = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         foreach (var (name, target) in new[] { ("Memory", memory), ("Knowledge", knowledge) })
         {
