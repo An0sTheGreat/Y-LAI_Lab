@@ -34,10 +34,7 @@ public partial class MainWindow
             if (_ttsDownloads.GetValueOrDefault(model) is not null)
                 continue; // downloading: its row shows the progress and Cancel
             ready = model.Ready;
-            row.Status.Text = ready ? (model == active ? "Ready · reading" : "Downloaded")
-                : model != chosen || !active.Ready ? "Not downloaded"
-                : model == TtsModels.Full ? "Full quality not downloaded — Download for clearer voices"
-                : $"{model.Label} not downloaded — {active.Label} reads meanwhile";
+            row.Status.Text = KokoroStatus(model, active, chosen);
             row.Download.Content = "Download";
             row.Download.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
             row.Delete.Visibility = ready && model != chosen ? Visibility.Visible : Visibility.Collapsed;
@@ -45,7 +42,15 @@ public partial class MainWindow
         RefreshChatterbox();
         RefreshSpeakOut();
         PushDictation();
+        PushKokoro("kokoro.changed");
     }
+
+    // A Kokoro build's status (its row here, and the web tab's kokoro.builds) when it is not downloading.
+    private static string KokoroStatus(TtsModel model, TtsModel active, TtsModel chosen) =>
+        model.Ready ? (model == active ? "Ready · reading" : "Downloaded")
+        : model != chosen || !active.Ready ? "Not downloaded"
+        : model == TtsModels.Full ? "Full quality not downloaded — Download for clearer voices"
+        : $"{model.Label} not downloaded — {active.Label} reads meanwhile";
 
     private CancellationTokenSource? _chatterboxInstall;
     private TextBlock _chatterboxStatus = null!;
@@ -117,8 +122,7 @@ public partial class MainWindow
             var delete = new Button { Content = "Delete", Padding = new Thickness(11, 6, 11, 6), Margin = new Thickness(8, 0, 0, 0) };
             AutomationProperties.SetName(delete, $"Delete {model.Label}");
             pick.Checked += (_, _) => ChooseTtsModel(model);
-            download.Click += (_, _) => ModelDownload($"{model.Label.ToLowerInvariant()} voice model", download, status, model.DownloadAsync, model.Folder,
-                () => _ttsDownloads.GetValueOrDefault(model), c => _ttsDownloads[model] = c);
+            download.Click += (_, _) => KokoroDownload(model);
             delete.Click += (_, _) => DeleteTtsModel(model);
             TtsModelsPanel.Children.Add(new DockPanel { Margin = new Thickness(0, 10, 0, 0),
                 Children = { Docked(delete, Dock.Right), Docked(download, Dock.Right), Docked(pick, Dock.Left), status } });
@@ -140,9 +144,17 @@ public partial class MainWindow
     // Frees the disk after asking; the build reading now (Compact, while Full is chosen but not downloaded) says nothing reads after.
     private void DeleteTtsModel(TtsModel model)
     {
-        var after = model == TtsModels.Active ? $" Nothing reads aloud until {TtsModels.Find(_settings.Tts.Model).Label} is downloaded." : "";
-        if (Choose("Delete voice model", $"Delete the {model.Label} voice model ({model.DownloadBytes >> 20} MB)?{after}", ("Delete", "delete")) is null)
-            return;
+        if (Choose("Delete voice model", $"Delete the {model.Label} voice model ({model.DownloadBytes >> 20} MB)?{DeleteNote(model)}", ("Delete", "delete")) is not null)
+            DeleteTtsModelNow(model);
+    }
+
+    private string DeleteNote(TtsModel model) =>
+        model == TtsModels.Active ? $" Nothing reads aloud until {TtsModels.Find(_settings.Tts.Model).Label} is downloaded." : "";
+
+    // The delete once confirmed (here or in the web tab's Voices): null, or why it failed (also logged and toasted).
+    private string? DeleteTtsModelNow(TtsModel model)
+    {
+        string? failed = null;
         StopSpeaking();
         Tts.Release();
         try
@@ -153,9 +165,10 @@ public partial class MainWindow
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Log($"Deleting the {model.Label} voice model failed: {exception.Message}");
-            Toast("Could not delete the voice model: " + exception.Message, "#FF667A");
+            Toast(failed = "Could not delete the voice model: " + exception.Message, "#FF667A");
         }
         RefreshVoiceStatus();
+        return failed;
     }
 
     private void VoiceDownload_Click(object sender, RoutedEventArgs e) =>

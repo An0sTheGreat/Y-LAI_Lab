@@ -65,7 +65,8 @@ public partial class MainWindow
             return Fail("Memory & Knowledge: a memory change redrew the Knowledge feed rows");
         var studio = await TtsStudioSmoke(Fail);
         var reading = await TtsSettingsSmoke(Fail);
-        return await TtsWebSmoke(Fail) && studio && reading;
+        var voices = await TtsVoicesSmoke(Fail);
+        return await TtsWebSmoke(Fail) && studio && reading && voices;
     }
 
     // The Studio's studio.* commands (MainWindow.TtsStudio.cs), driven through a TtsBridge of its own (JSON in, the posted
@@ -409,6 +410,134 @@ public partial class MainWindow
             _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
             _settings.Microphone = "";
             _settings.Save();
+        }
+        return ok;
+    }
+
+    // The Voices sub-tab's Kokoro half (MainWindow.TtsVoicesBridge.cs): the kokoro.* and blend.* commands through a TtsBridge of
+    // their own, with stub model files of the exact sizes in the smoke's data folder, each change read back from the settings file.
+    private async Task<bool> TtsVoicesSmoke(Func<string, bool> Fail)
+    {
+        var ok = true;
+        var posted = new List<string>();
+        var bridge = new TtsBridge(posted.Add);
+        RegisterTtsVoices(bridge);
+        var id = 0;
+        async Task<JsonElement> Cmd(string cmd, object? args = null)
+        {
+            var mine = ++id;
+            await bridge.Receive(JsonSerializer.Serialize(new { id = mine, cmd, args }));
+            return posted.Select(p => JsonDocument.Parse(p).RootElement)
+                .LastOrDefault(r => r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.GetInt32() == mine);
+        }
+        static bool Ok(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
+        static string Error(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("error", out var e) ? e.GetString() ?? "" : "";
+        async Task<Dictionary<string, JsonElement>> Builds()
+        {
+            var r = await Cmd("kokoro.builds");
+            return Ok(r) ? r.GetProperty("result").EnumerateArray().ToDictionary(b => b.GetProperty("id").GetString()!) : [];
+        }
+        static string Row(Dictionary<string, JsonElement> builds, string id) => builds.TryGetValue(id, out var b)
+            ? $"{b.GetProperty("status").GetString()} downloaded:{b.GetProperty("downloaded").GetBoolean()} canDelete:{b.GetProperty("canDelete").GetBoolean()}" : "missing";
+        static void Fake(TtsModel m)
+        {
+            Directory.CreateDirectory(m.Folder);
+            foreach (var f in m.Files)
+                using (var file = File.Create(m.File(f.Name)))
+                    file.SetLength(f.Size);
+        }
+        var before = JsonSerializer.Serialize(_settings.Tts);
+        var voicesBefore = JsonSerializer.Serialize(_settings.CustomVoices);
+        try
+        {
+            // the builds: none downloaded in the smoke's data folder, Full chosen
+            var b = await Builds();
+            if (b.Count != 2 || Row(b, "full") != "Not downloaded downloaded:False canDelete:False" || Row(b, "compact") != "Not downloaded downloaded:False canDelete:False"
+                || b["full"].GetProperty("name").GetString() != "Full quality · 345 MB" || b["compact"].GetProperty("name").GetString() != "Compact · 143 MB"
+                || !b["full"].GetProperty("chosen").GetBoolean() || b["full"].GetProperty("downloading").GetBoolean())
+                ok &= Fail($"Voices: kokoro.builds in a fresh data folder: Full [{Row(b, "full")}], Compact [{Row(b, "compact")}]");
+
+            // an int8-only install reads on Compact: Full says so; Compact is deletable, and its confirm warns nothing reads after
+            Fake(TtsModels.Compact);
+            b = await Builds();
+            if (Row(b, "compact") != "Ready · reading downloaded:True canDelete:True" || !b["compact"].GetProperty("inUse").GetBoolean()
+                || b["full"].GetProperty("status").GetString() != "Full quality not downloaded — Download for clearer voices"
+                || b["compact"].GetProperty("deleteNote").GetString() != " Nothing reads aloud until Full quality is downloaded.")
+                ok &= Fail($"Voices: an int8-only install: Full [{Row(b, "full")}], Compact [{Row(b, "compact")}] {(b.TryGetValue("compact", out var c0) ? c0.ToString() : "")}");
+
+            // both downloaded: Full reads and cannot be deleted while chosen; Compact can, only once confirmed, and is gone after
+            Fake(TtsModels.Full);
+            b = await Builds();
+            if (Row(b, "full") != "Ready · reading downloaded:True canDelete:False" || Row(b, "compact") != "Downloaded downloaded:True canDelete:True"
+                || b["compact"].GetProperty("deleteNote").GetString() != "")
+                ok &= Fail($"Voices: both downloaded: Full [{Row(b, "full")}], Compact [{Row(b, "compact")}]");
+            if (await Cmd("kokoro.delete", new { id = "full", confirmed = true }) is var chosenDelete && (Ok(chosenDelete) || !TtsModels.Full.Ready))
+                ok &= Fail("Voices: deleting the chosen build answered " + chosenDelete + ", expected ok:false and the files kept");
+            if (await Cmd("kokoro.delete", new { id = "compact" }) is var unconfirmed && (Ok(unconfirmed) || !TtsModels.Compact.Ready))
+                ok &= Fail("Voices: kokoro.delete without confirmed answered " + unconfirmed + ", expected ok:false and the files kept");
+            var deleted = await Cmd("kokoro.delete", new { id = "compact", confirmed = true });
+            b = await Builds();
+            if (!Ok(deleted) || Directory.Exists(TtsModels.Compact.Folder) || Row(b, "compact") != "Not downloaded downloaded:False canDelete:False")
+                ok &= Fail($"Voices: kokoro.delete confirmed answered {deleted}; folder {(Directory.Exists(TtsModels.Compact.Folder) ? "kept" : "gone")}, Compact [{Row(b, "compact")}]");
+
+            // kokoro.use chooses a build and saves it
+            if (await Cmd("kokoro.use", new { id = "compact" }) is var use && (!Ok(use) || AppSettings.Load().Tts.Model != "compact" || TtsModels.Chosen != "compact"))
+                ok &= Fail($"Voices: kokoro.use compact answered {use}; the file has {AppSettings.Load().Tts.Model}");
+
+            // the library: "brit" finds only the British voices, all of them
+            var lib = await Cmd("kokoro.library", new { q = "brit" });
+            var found = Ok(lib) ? lib.GetProperty("result").EnumerateArray().ToList() : [];
+            if (found.Count == 0 || found.Count != Tts.Voices.Count(v => v.Accent == "British")
+                || found.Any(v => v.GetProperty("accent").GetString() != "British" || v.GetProperty("group").GetString() != "English · British")
+                || found[0].GetProperty("label").GetString() != VoiceLabel(found[0].GetProperty("id").GetString()!))
+                ok &= Fail("Voices: kokoro.library brit answered " + lib);
+
+            // blends: save and list, the refusals, rename and delete (the main voice follows the rename and falls back on delete)
+            object Parts(params string[] voices) => voices.Select(v => new { voice = v, weight = 0.5 }).ToArray();
+            var saved = await Cmd("blend.save", new { name = "Smoke calm", parts = Parts("af_bella", "af_sky") });
+            var list = await Cmd("blend.list");
+            var calm = Ok(list) ? list.GetProperty("result").GetProperty("voices").EnumerateArray().FirstOrDefault(v => v.GetProperty("name").GetString() == "Smoke calm") : default;
+            if (!Ok(saved) || calm.ValueKind != JsonValueKind.Object || calm.GetProperty("mixText").GetString() != "af_bella 50% + af_sky 50%"
+                || string.Join(",", calm.GetProperty("mix").EnumerateArray().Select(p => $"{p.GetProperty("voice").GetString()}={p.GetProperty("weight").GetDouble()}").Order()) != "af_bella=0.5,af_sky=0.5"
+                || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke calm"))
+                ok &= Fail($"Voices: blend.save answered {saved}; blend.list {list}");
+            if (Ok(list) && list.GetProperty("result") is var lr && (lr.GetProperty("defaults").ToString() != """{"name":"","parts":[{"voice":"af_heart","weight":0.5},{"voice":"bm_george","weight":0.5}]}"""
+                || lr.GetProperty("limits").GetProperty("minVoices").GetInt32() != 2 || lr.GetProperty("limits").GetProperty("maxVoices").GetInt32() != 4
+                || lr.GetProperty("limits").GetProperty("weight").GetProperty("step").GetDouble() != 0.05))
+                ok &= Fail("Voices: blend.list's editor defaults and limits: " + lr);
+            foreach (var (name, parts, why) in new (string, object, string)[]
+                     {
+                         ("AF_Heart", Parts("af_bella", "af_sky"), "\"AF_Heart\" is a built-in voice's name: choose another"),
+                         ("smoke CALM", Parts("af_bella", "af_sky"), "A custom voice is already called \"smoke CALM\""),
+                         ("Smoke one", Parts("af_bella"), "Blend two to four voices, each with some weight"),
+                         ("Smoke five", Parts("af_bella", "af_sky", "af_heart", "bm_george", "bm_lewis"), "Blend two to four voices, each with some weight"),
+                     })
+                if (await Cmd("blend.save", new { name, parts }) is var r && (Ok(r) || Error(r) != why || AppSettings.Load().CustomVoices.Any(c => c.Name == name)))
+                    ok &= Fail($"Voices: blend.save \"{name}\" answered {r}, expected ok:false \"{why}\"");
+            _settings.Tts.Engine = "kokoro";
+            _settings.Tts.Voice = "Smoke calm";
+            _settings.Save();
+            var renamed = await Cmd("blend.rename", new { from = "Smoke calm", to = "Smoke soft" });
+            var names = AppSettings.Load().CustomVoices.Select(c => c.Name).ToList();
+            if (!Ok(renamed) || names.Contains("Smoke calm") || !names.Contains("Smoke soft") || AppSettings.Load().Tts.Voice != "Smoke soft")
+                ok &= Fail($"Voices: blend.rename answered {renamed}; saved [{string.Join(", ", names)}], voice {AppSettings.Load().Tts.Voice}");
+            if (await Cmd("blend.delete", new { name = "Smoke soft" }) is var keep && (Ok(keep) || !AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke soft")))
+                ok &= Fail("Voices: blend.delete without confirmed answered " + keep + ", expected ok:false and the voice kept");
+            var gone = await Cmd("blend.delete", new { name = "Smoke soft", confirmed = true });
+            if (!Ok(gone) || AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke soft") || AppSettings.Load().Tts.Voice != Tts.Default)
+                ok &= Fail($"Voices: blend.delete confirmed answered {gone}; the main voice is {AppSettings.Load().Tts.Voice}, expected {Tts.Default}");
+        }
+        finally
+        {
+            foreach (var model in TtsModels.All)
+                if (Directory.Exists(model.Folder))
+                    Directory.Delete(model.Folder, recursive: true);
+            _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
+            _settings.CustomVoices = JsonSerializer.Deserialize<List<CustomVoice>>(voicesBefore)!;
+            _settings.Save();
+            TtsModels.Chosen = _settings.Tts.Model;
+            RefreshVoiceStatus();
+            FillVoicePickers();
         }
         return ok;
     }

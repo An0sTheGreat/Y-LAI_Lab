@@ -528,8 +528,13 @@ public partial class MainWindow
 
     private void DeleteVoice(string name)
     {
-        if (Choose("Delete custom voice", $"Delete \"{name}\"?", ("Delete", "delete")) is null)
-            return;
+        if (Choose("Delete custom voice", $"Delete \"{name}\"?", ("Delete", "delete")) is not null)
+            DeleteVoiceNow(name);
+    }
+
+    // The delete once confirmed (here or in the web tab's Voices).
+    private void DeleteVoiceNow(string name)
+    {
         _settings.CustomVoices.RemoveAll(c => c.Name == name);
         Repoint(name, null);
         _settings.Save();
