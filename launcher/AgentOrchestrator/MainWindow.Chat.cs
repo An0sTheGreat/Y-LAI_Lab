@@ -950,7 +950,7 @@ public partial class MainWindow
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             _poll.Start(); // live speed from llama-server's /slots
-            _pump.Start();
+            StartPump();
             var exited = process.WaitForExitAsync();
             if (await Task.WhenAny(exited, suggesting.Task) == exited)
                 exitCode = process.ExitCode;
@@ -969,7 +969,7 @@ public partial class MainWindow
         finally
         {
             _poll.Stop();
-            _pump.Stop();
+            StopPump();
             _suggesting = null;
             if (!handedOver)
                 _chatProcess?.Dispose();
