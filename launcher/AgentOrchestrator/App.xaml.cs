@@ -99,6 +99,7 @@ public partial class App : Application
         var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
         if (webAppSmoke || ttsSmoke || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
+            SweepOldSmokeFolders();
             var data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data);
             new AppSettings { RolesMigrated = true }.Save(); // the smokes start in "dual" (a new install's settings would be Lead only)
@@ -117,7 +118,7 @@ public partial class App : Application
             window.Show();
             KeepBehind();
             if (webAppSmoke || ttsSmoke) // a check that never ends fails the run instead of hanging it
-                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : "webapp") + "-smoke: still running after 3 minutes"); Environment.Exit(1); });
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
@@ -125,7 +126,7 @@ public partial class App : Application
                 try { ok = ttsSmoke ? await window.TtsSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
-                try { System.IO.Directory.Delete(data, recursive: true); } catch (Exception) { } // never let cleanup hang the run
+                DeleteSmokeData(data);
                 Environment.Exit(ok && !failed ? 0 : 1); // the generated Main ignores Shutdown's exit code
             });
             return;
@@ -212,6 +213,29 @@ public partial class App : Application
         main.InitTray(hidden: e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
         MainWindow = main;
         main.Show();
+    }
+
+    // The smoke's data folder: msedgewebview2 may still hold tts-web for a moment after the window closes, so retry (about 5 s);
+    // never let cleanup hang or fail the run.
+    private static void DeleteSmokeData(string data)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            try { System.IO.Directory.Delete(data, recursive: true); return; }
+            catch (System.IO.DirectoryNotFoundException) { return; }
+            catch (Exception) { Thread.Sleep(250); }
+        }
+    }
+
+    // Earlier runs that were killed left their folders behind: remove this app's own smoke folders older than a day (best effort).
+    private static void SweepOldSmokeFolders()
+    {
+        try
+        {
+            foreach (var folder in System.IO.Directory.EnumerateDirectories(System.IO.Path.GetTempPath(), "AgentOrchestrator-smoke-*"))
+                try { if (DateTime.UtcNow - System.IO.Directory.GetLastWriteTimeUtc(folder) > TimeSpan.FromDays(1)) System.IO.Directory.Delete(folder, recursive: true); } catch (Exception) { }
+        }
+        catch (Exception) { }
     }
 
     // --ui-smoke runs behind the user's windows: every 100 ms each of this app's windows goes to the bottom of the z-order

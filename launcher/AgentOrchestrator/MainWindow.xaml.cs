@@ -6526,6 +6526,8 @@ public partial class MainWindow : Window
         }
         EndCall();
         StudioStop();
+        _exportCancel?.Cancel(); // an MP3 being encoded stops and deletes its partial file
+        try { _exportTask?.Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { } // the failure path's own delete
         _speechClosing.Cancel(); // a phone's sentence being made stops, so neither the web server nor Tts.Shutdown waits on it
         WaitForWebAppStop(TimeSpan.FromSeconds(5)); // Serve's route would outlive the app (502 on the phone)
         StopShare();

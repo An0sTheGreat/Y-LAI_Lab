@@ -183,6 +183,7 @@ internal static class Tts
             ct.ThrowIfCancellationRequested();
         try
         {
+            ct.ThrowIfCancellationRequested(); // cancelled while it waited for the gate
             ObjectDisposedException.ThrowIf(_shutdown, typeof(Tts));
             var model = TtsModels.Active;
             if (!model.Ready)

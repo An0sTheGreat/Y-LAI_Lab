@@ -197,7 +197,6 @@ public partial class MainWindow
 
     // ---- rows
 
-    // Task 3 replaces this with the Memory & Knowledge page.
     private void OpenMemoryKnowledge() => OpenLearning("mk");
 
     // A non-clickable group title over the sidebar's rows.

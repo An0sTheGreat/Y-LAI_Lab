@@ -147,7 +147,7 @@ public partial class MainWindow
 
     private void DisposeTts()
     {
-        StudioHalt(cancelMaking: false); // the take stays, and an export in flight finishes: Play resumes it in the next page
+        StudioHalt(cancelMaking: false); // the take stays, and an export in flight finishes: Play resumes it in the next page (the page asks studio.settings for hasTake)
         _ttsBridge = null;
         _readingBridge = null; // nothing is computed for a closed tab
         DropChatterboxDrafts();
@@ -181,7 +181,7 @@ public partial class MainWindow
         {
             side = Hex("NavBackground"), main = Hex("AppBackground"), field = Hex("Card"), raised = Hex("Hover"), line = Hex("Border"),
             text = Hex("TextPrimary"), muted = Hex("Muted"), accent = Hex("Accent"), accent2 = Hex("AccentLight"), onaccent = Hex("OnAccent"),
-            danger = "#ff667a", // the app's error colour (LearningRed), hard-coded in C# too
+            danger = _settings.Theme == "Parchment" ? "#C42B3C" : "#ff667a", // the app's error colour (LearningRed), hard-coded in C# too; darker on Parchment's light cards
             dark = _settings.Theme != "Parchment",
         });
     }

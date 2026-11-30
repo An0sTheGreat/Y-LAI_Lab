@@ -189,6 +189,40 @@ public partial class MainWindow
             if (Seconds(await Cmd("studio.speak", new { text = "After the stop.", voice = Tts.Default, engine = "kokoro" })) is not { } after || Math.Abs(after - 0.2) > 0.01)
                 ok &= Fail("Studio: the speak after a stop did not make its take");
 
+            // studio.settings tells a reopened page about the kept take
+            var kept = await Cmd("studio.settings");
+            if (!Ok(kept) || !kept.GetProperty("result").TryGetProperty("hasTake", out var hasTake) || !hasTake.GetBoolean()
+                || !kept.GetProperty("result").TryGetProperty("takeSeconds", out var takeSeconds) || Math.Abs(takeSeconds.GetDouble() - 0.2) > 0.01)
+                ok &= Fail("Studio: studio.settings after a speak answered " + kept + ", expected hasTake:true and takeSeconds 0.2");
+
+            // more than 100,000 characters: speak and export are refused with the same text
+            var tooLong = "Keep the text under 100,000 characters (about 2 hours of speech)";
+            var longText = new string('a', 100_001);
+            var longSpeak = await Cmd("studio.speak", new { text = longText, voice = Tts.Default, engine = "kokoro" });
+            var longExport = await Cmd("studio.export", new { text = longText, name = "long", folder = "", kbps = 128, openAfter = false });
+            if (Ok(longSpeak) || Error(longSpeak) != tooLong || Ok(longExport) || Error(longExport) != tooLong)
+                ok &= Fail($"Studio: a 100,001-character text answered {longSpeak} and {longExport}, expected ok:false \"{tooLong}\"");
+
+            // deleting a Kokoro build while the Studio is making: the speak resolves as stopped (DeleteTtsModelNow stops the Studio too)
+            var wasReading = _readingBridge;
+            RegisterTtsVoices(bridge);
+            _readingBridge = wasReading;
+            FakeTtsModel(TtsModels.Full);
+            FakeTtsModel(TtsModels.Compact);
+            entered.Reset();
+            _studioKokoro = (_, _, _, ct) => { entered.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            var deleting = Cmd("studio.speak", new { text = "Deleted under it. And again.", voice = Tts.Default, engine = "kokoro" });
+            for (var i = 0; i < 50 && !entered.IsSet; i++)
+                await Task.Delay(100);
+            var removed = await Cmd("kokoro.delete", new { id = "compact", confirmed = true });
+            var resolved = await Task.WhenAny(deleting, Task.Delay(1000)) == deleting;
+            if (!entered.IsSet || !Ok(removed) || !resolved || !(await deleting is { } speakResult && Ok(speakResult) && speakResult.GetProperty("result").TryGetProperty("stopped", out var wasStopped) && wasStopped.GetBoolean()))
+                ok &= Fail($"Studio: deleting a Kokoro build mid-speak (entered {entered.IsSet}, delete {removed}, resolved {resolved}) did not settle the speak as stopped");
+            foreach (var model in TtsModels.All)
+                if (Directory.Exists(model.Folder))
+                    Directory.Delete(model.Folder, recursive: true);
+            _studioKokoro = toneKokoro;
+
             // A call or chat read-aloud (StudioHalt) mid-making: Play plays what exists to its end and stops; a second Play rewinds;
             // an export of that take (and a speak) makes it again, and a call refuses an export that would have to
             Tts.FakeOutput? lastOut = null;
@@ -267,6 +301,7 @@ public partial class MainWindow
         var ok = true;
         var posted = new List<string>();
         var bridge = new TtsBridge(posted.Add);
+        var wasReading = _readingBridge; // the helper's bridge must not outlive it
         RegisterTtsSettings(bridge);
         var id = 0;
         async Task<JsonElement> Cmd(string cmd, object? args = null)
@@ -405,6 +440,7 @@ public partial class MainWindow
         }
         finally
         {
+            _readingBridge = wasReading;
             _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
             _settings.Microphone = "";
             _settings.Save();
@@ -419,6 +455,7 @@ public partial class MainWindow
         var ok = true;
         var posted = new List<string>();
         var bridge = new TtsBridge(posted.Add);
+        var wasReading = _readingBridge;
         RegisterTtsVoices(bridge);
         var id = 0;
         async Task<JsonElement> Cmd(string cmd, object? args = null)
@@ -551,6 +588,7 @@ public partial class MainWindow
         }
         finally
         {
+            _readingBridge = wasReading;
             foreach (var model in TtsModels.All)
                 if (Directory.Exists(model.Folder))
                     Directory.Delete(model.Folder, recursive: true);
@@ -571,6 +609,7 @@ public partial class MainWindow
         var ok = true;
         var posted = new List<string>();
         var bridge = new TtsBridge(posted.Add);
+        var wasReading = _readingBridge;
         RegisterTtsSettings(bridge); // reading.set and the reading.changed lists
         RegisterTtsVoices(bridge);
         var id = 0;
@@ -630,6 +669,14 @@ public partial class MainWindow
                 ok &= Fail($"Chatterbox: cb.state answered {state}, expected not installed, \"{notInstalled}\"");
             if (await Cmd("cb.uninstall") is var unconfirmed && (Ok(unconfirmed) || !Error(unconfirmed).Contains("confirmed")))
                 ok &= Fail("Chatterbox: cb.uninstall without confirmed answered " + unconfirmed);
+            _callNow = CallState.Listening; // Ruling 12: no previews or recording over a call
+            try
+            {
+                foreach (var (cmd, args) in new (string, object)[] { ("cb.play", new { name = "Default" }), ("cb.previewDraft", new { clipId = "x" }), ("cb.playSelection", new { clipId = "x" }), ("cb.recordStart", new { }) })
+                    if (await Cmd(cmd, args) is var inCall && (Ok(inCall) || Error(inCall) != "End the call first"))
+                        ok &= Fail($"Chatterbox: {cmd} during a call answered {inCall}, expected ok:false \"End the call first\"");
+            }
+            finally { _callNow = CallState.Idle; }
             if (await Cmd("cb.play", new { name = "Default" }) is var play && (Ok(play) || Error(play) != "Chatterbox is not installed"))
                 ok &= Fail("Chatterbox: cb.play while not installed answered " + play);
 
@@ -812,6 +859,7 @@ public partial class MainWindow
         }
         finally
         {
+            _readingBridge = wasReading;
             DropChatterboxDrafts();
             StopSpeaking();
             (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile, _cbUninstall, _cbPicking) = (synth, kokoro, mic, output, test, null, null, false);
@@ -892,7 +940,7 @@ public partial class MainWindow
         var bridge = new TtsBridge(posted.Add);
         try { await bridge.Receive("\"x\""); await bridge.Receive("{}"); }
         catch (Exception e) { ok &= Fail("Text to Speech: the bridge threw on a bad message: " + e.Message); }
-        if (posted.Count != 2 || posted.Any(p => JsonDocument.Parse(p).RootElement is not { ValueKind: JsonValueKind.Object } r || r.GetProperty("ok").GetBoolean() || r.GetProperty("id").ValueKind != JsonValueKind.Null))
+        if (posted.Count != 2 || posted.Any(p => JsonDocument.Parse(p).RootElement is not { ValueKind: JsonValueKind.Object } r || !r.TryGetProperty("ok", out var bad) || bad.ValueKind != JsonValueKind.False || !r.TryGetProperty("id", out var badId) || badId.ValueKind != JsonValueKind.Null))
             ok &= Fail("Text to Speech: bad messages should each get one ok:false reply with a null id; posted " + string.Join(" | ", posted));
         // +Images closes the tab (and starts its idle clock)
         var tabWeb = _ttsWeb;

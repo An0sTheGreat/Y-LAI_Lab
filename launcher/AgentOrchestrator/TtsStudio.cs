@@ -67,7 +67,7 @@ internal static class TtsStudio
 
     private static bool _mfStarted;
 
-    internal static void EncodeMp3(float[] samples, int rate, int kbps, string path)
+    internal static void EncodeMp3(float[] samples, int rate, int kbps, string path, CancellationToken cancel = default)
     {
         if (!_mfStarted) { MediaFoundationApi.Startup(); _mfStarted = true; }
         // At 24 kHz Media Foundation only offers MPEG-2 Layer III (160 kbps at most) and silently picks a lower rate:
@@ -91,7 +91,13 @@ internal static class TtsStudio
             BitConverter.TryWriteBytes(pcm.AsSpan(i * 4 + 2), s);
         }
         using var reader = new RawSourceWaveStream(new MemoryStream(pcm), new WaveFormat(rate, 16, 2));
-        MediaFoundationEncoder.EncodeToMp3(reader, path, kbps * 1000);
+        MediaFoundationEncoder.EncodeToMp3(new Cancellable(reader, cancel), path, kbps * 1000); // the app closing mid-export throws out of a Read
+    }
+
+    private sealed class Cancellable(IWaveProvider inner, CancellationToken cancel) : IWaveProvider
+    {
+        public WaveFormat WaveFormat => inner.WaveFormat;
+        public int Read(byte[] buffer, int offset, int count) { cancel.ThrowIfCancellationRequested(); return inner.Read(buffer, offset, count); }
     }
 
     private sealed class RawFloats(float[] data, int rate) : NAudio.Wave.ISampleProvider

@@ -38,6 +38,7 @@ public partial class MainWindow
     private async Task UninstallChatterboxNow()
     {
         StopSpeaking();
+        StudioStop();
         _cbUninstalling = true;
         PushChatterbox("cb.changed");
         try { await Task.Run(_cbUninstall ?? ChatterboxRuntime.Uninstall); } // unloads first; deleting gigabytes stays off the UI thread
@@ -74,6 +75,7 @@ public partial class MainWindow
     {
         string? failed = null;
         StopSpeaking();
+        StudioStop();
         Tts.Release();
         try
         {

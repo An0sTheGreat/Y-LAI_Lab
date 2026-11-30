@@ -23,6 +23,8 @@ public partial class MainWindow
     private StudioTake? _take;
     private CancellationTokenSource? _studioCancel;
     private JsonElement _studioVoice; // the last speak's voice arguments, which an export without its own uses
+    private CancellationTokenSource? _exportCancel; // the MP3 encoding in flight: closing the app cancels it, and it deletes its partial file
+    private Task? _exportTask;
     private IWavePlayer? _studioOut;
     private DispatcherTimer? _studioTimer;
 
@@ -101,7 +103,7 @@ public partial class MainWindow
         });
     }
 
-    private object StudioSettings() => new { engine = TtsSettings.EngineOf(_settings.Tts.Voice), folder = _settings.TtsStudio.Folder, kbps = _settings.TtsStudio.Kbps, openAfter = _settings.TtsStudio.OpenAfter, defaultFolder = TtsStudio.DefaultFolder };
+    private object StudioSettings() => new { engine = TtsSettings.EngineOf(_settings.Tts.Voice), folder = _settings.TtsStudio.Folder, kbps = _settings.TtsStudio.Kbps, openAfter = _settings.TtsStudio.OpenAfter, defaultFolder = TtsStudio.DefaultFolder, hasTake = _take is { Seconds: > 0 }, takeSeconds = _take?.Seconds ?? 0 };
 
     private static double? StudioNum(JsonElement a, string name) =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
@@ -141,6 +143,7 @@ public partial class MainWindow
     // not the engine has returned yet.
     private async Task<StudioTake?> StudioMake(string text, JsonElement voice, bool play)
     {
+        StudioTextError(text);
         var sentences = SpeechText.Sentences(text);
         if (sentences.Count == 0)
             throw new InvalidOperationException("Nothing to read");
@@ -185,6 +188,13 @@ public partial class MainWindow
             throw;
         }
         return take;
+    }
+
+    // An MP3 export holds about four copies of the samples, and a take past about 3 hours overflows its buffers.
+    private static void StudioTextError(string text)
+    {
+        if (text.Length > 100_000)
+            throw new InvalidOperationException("Keep the text under 100,000 characters (about 2 hours of speech)");
     }
 
     // What a take was made from: an export reuses the take only when its text, voice and sliders are the same.
@@ -277,6 +287,7 @@ public partial class MainWindow
     private async Task<object?> StudioExport(JsonElement a)
     {
         var text = WebField(a, "text");
+        StudioTextError(text);
         var name = WebField(a, "name");
         if (TtsStudio.NameError(name) is { } bad)
             throw new InvalidOperationException(bad);
@@ -296,13 +307,16 @@ public partial class MainWindow
         }
         var stem = string.IsNullOrWhiteSpace(name) ? TtsStudio.DefaultName(text, DateTime.Now) : name;
         var samples = take.Samples();
-        var path = await Task.Run(() =>
+        var cancel = _exportCancel = new CancellationTokenSource();
+        var encoding = Task.Run(() =>
         {
             var path = TtsStudio.ReservePath(folder, stem);
-            try { TtsStudio.EncodeMp3(samples, Tts.Rate, kbps, path); }
-            catch (Exception) { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } throw; } // the encoding's error, not the cleanup's
+            try { TtsStudio.EncodeMp3(samples, Tts.Rate, kbps, path, cancel.Token); }
+            catch (Exception) { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } throw; } // the encoding's error (or the app closing), not the cleanup's
             return path;
         });
+        _exportTask = encoding;
+        var path = await encoding;
         if (StudioFlag(a, "openAfter") == true)
             Process.Start("explorer.exe", $"/select,\"{path}\"");
         return new { path, seconds = take.Seconds };

@@ -32,6 +32,7 @@ public partial class MainWindow
             Cfg = Math.Clamp(StudioNum(a, "cfg") ?? 0.5, 0, 1),
             Fallback = WebField(a, "fallback") is { Length: > 0 } f ? Kokoro(f) : Tts.Default,
         };
+        void NotInCall() { if (InCall) throw No("End the call first"); }
         (double start, double length) Selection(JsonElement a) => (StudioNum(a, "start") ?? 0, StudioNum(a, "length") ?? 10);
 
         // the runtime
@@ -71,6 +72,7 @@ public partial class MainWindow
         On("cb.voices", _ => CbVoices());
         On("cb.play", a =>
         {
+            NotInCall();
             var name = WebField(a, "name");
             var voice = name == "Default" ? ChatterboxVoice.Default : Saved(name);
             if (CbNotReady() is { } reason)
@@ -113,6 +115,9 @@ public partial class MainWindow
         });
         On("cb.recordStart", _ =>
         {
+            NotInCall();
+            if (Dictating)
+                throw No("Finish dictating first");
             if (_cbWebRecording is null)
             {
                 var recorded = _cbWebRecorded = new List<float>();
@@ -156,6 +161,7 @@ public partial class MainWindow
         On("cb.discard", a => { _cbClips.Remove(WebField(a, "clipId")); return null; });
         On("cb.playSelection", a =>
         {
+            NotInCall();
             var audio = Clip(a);
             var (start, length) = Selection(a);
             var from = Math.Clamp((int)(start * ClipTools.Rate), 0, audio.Length);
@@ -165,6 +171,7 @@ public partial class MainWindow
         });
         On("cb.previewDraft", a =>
         {
+            NotInCall();
             var (start, length) = Selection(a);
             var (clip, problem) = ClipTools.Prepare(Clip(a), start, length);
             if (problem is not null)
