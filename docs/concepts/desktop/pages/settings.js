@@ -8,7 +8,7 @@ const css = `
 .pg-settings .nv button.on { background:var(--field); box-shadow:inset 2px 0 0 var(--accent); }
 .pg-settings .nv .foot { margin-top:auto; color:var(--muted); font-size:11.5px; display:flex; flex-direction:column; gap:10px; padding:0 10px; }
 .pg-settings .nv .foot label { display:flex; gap:8px; align-items:center; cursor:pointer; }
-.pg-settings .body { overflow:auto; padding:26px 32px 28px; min-width:0; }
+.pg-settings .body { overflow:auto; margin:46px 4px 10px 0; padding:0 28px 18px 32px; min-width:0; } /* scrollbar starts under the close button */
 .pg-settings .x { background:var(--side); z-index:2; position:absolute; top:10px; right:10px; }
 .pg-settings h1 { margin-bottom:14px; }
 .pg-settings h2 { font:500 21px/1.2 Newsreader, Georgia, serif; margin:28px 0 8px; } .pg-settings h2:first-of-type { margin-top:6px; }
