@@ -5743,7 +5743,7 @@ def delegator(config: dict[str, Any], extras: tuple[list[dict[str, Any]], dict[s
 
 INIT_PROJECT_SKILL = ROOT / "skills" / "init-projMD"  # bundled; offered on every Code turn
 START_PROJECT_SKILL = ROOT / "skills" / "start-project"  # bundled; its start_project tool only on a turn the user invoked it
-START_PROJECT_TOOL = function_tool("start_project", "Start the autonomous project run on PROJECT.md once this reply ends (the "
+START_PROJECT_TOOL = function_tool("start_project", "Ask the user to start the autonomous project run on PROJECT.md once this reply ends (the "
                                    "start-project skill). Only available when the user asked to start the project.", {}, [])
 START_WORDS = re.compile(r"(?<![\w-])[/$]?start-project(?![\w-])", re.I)
 
@@ -5805,7 +5805,8 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
             if not (Path(folders[0]["path"]) / "PROJECT.md").is_file():
                 raise WorkflowError("PROJECT.md is missing in the project root; write it first (init-projMD)")
             emit("code_start")
-            return "OK: the project run starts when this reply ends. Tell the user in a sentence or two and stop."
+            return ("Asked the user to start the project run: it starts after this reply only if they choose Start. "
+                    "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]
 
@@ -5890,6 +5891,7 @@ def run_lead_project(config: dict[str, Any], project_root: Path, once: bool, req
     finished item (record_progress) until finish, max_lead_steps model calls (default 200) or, with `once`, the first
     recorded item. `request` is a Code request (--request): its extra folders, extras, sandbox, session and effort; the
     project root is always folders[0]. The input carries STATE.md, so a new run resumes after the recorded items.
+    The request's "worker" (a configured worker; else the planner) leads: the Code conversation's own worker.
     "solo" (Lead only) has no workers and no gate: record_progress records at once. In the other workflows run_checks runs
     first and a failing check records nothing; a change of at most `review_skip_lines` (config, default 40; 0 = never)
     added/removed lines in at most 2 existing files with clean checks is recorded without the reviewer.
@@ -5906,7 +5908,10 @@ def run_lead_project(config: dict[str, Any], project_root: Path, once: bool, req
     extra = request.get("folders") if isinstance(request.get("folders"), list) else []
     folders = with_super_access(request_folders([{"path": str(project_root), "access": "write"}, *extra[1:]]), request)
     config = with_effort(config, request)
-    title, state = display_name(config, "planner"), project_root / "STATE.md"
+    lead = str(request.get("worker") or "planner")
+    if lead not in BUILTIN_ROLES and all(w["id"] != lead for w in custom_workers(config)):
+        lead = "planner"
+    title, state = display_name(config, lead), project_root / "STATE.md"
     workflow = request.get("workflow") if request.get("workflow") in ("dual", "tri", "solo") else "dual"
 
     def records() -> dict[str, bytes | None]:
@@ -5963,7 +5968,7 @@ def run_lead_project(config: dict[str, Any], project_root: Path, once: bool, req
         return "OK: the run ends now."
 
     steps = int(config.get("max_lead_steps", 200))
-    extras, handlers, note, _ = lead_setup(config, folders, request, "planner", delegations=steps, read_only_commands=workflow == "tri")
+    extras, handlers, note, _ = lead_setup(config, folders, request, lead, delegations=steps, read_only_commands=workflow == "tri")
     review, lead_delegate, command = handlers["delegate"].uncounted, handlers["delegate"], handlers["run_command"]
 
     def delegate(worker: str, **rest: Any) -> str:
@@ -6000,8 +6005,9 @@ def run_lead_project(config: dict[str, Any], project_root: Path, once: bool, req
             f"{load_text(state).strip() if state.is_file() else '(none yet)'}\n\n"
             f"FILES (project root)\n{handlers['list_files']()}")
     emit("task_start")
-    emit("chat_stage", role="planner", stage="lead", title=title)
-    code_loop(config, "planner", system, [{"role": "user", "content": user}], tools, handlers, ("max_lead_steps", 200),
+    print(f"[run] {title} leads")
+    emit("chat_stage", role=lead, stage="lead", title=title)
+    code_loop(config, lead, system, [{"role": "user", "content": user}], tools, handlers, ("max_lead_steps", 200),
               lambda: done["finished"] or (once and done["progress"] > 0), lambda: f"{LEAD_NUDGE}\n\n{done_items(project_root)}")
     return 0
 

@@ -5293,6 +5293,16 @@ class LeadRunTests(unittest.TestCase):
     def text(self, name):
         return (self.root / name).read_text(encoding="utf-8")
 
+    def test_the_requests_worker_leads_the_run(self):
+        # A run started from a Code conversation leads with its worker (a custom Remote API one here); an unknown one: the planner.
+        self.config["custom_workers"] = [{"id": "cw-deep", "title": "DeepSeek", "kind": "specialist", "description": "Chats.",
+                                          "system_prompt": "You are DeepSeek.", "base_url": "https://openrouter.ai/api/v1", "model": "deepseek/x"}]
+        for worker, lead, title in (("cw-deep", "cw-deep", "DeepSeek"), ("gone", "planner", "planner")):
+            code, log, events = self.run_project({lead: [tool_call("finish", summary="Done")]}, request={"worker": worker, "workflow": "solo"})
+            self.assertEqual((code, [entry["role"] for entry in log]), (0, [lead]), worker)
+            self.assertIn(("chat_stage", {"role": lead, "stage": "lead", "title": title}), events, worker)
+            (self.root / "STATE.md").write_text(self.STATE, encoding="utf-8")
+
     def test_runs_to_finish_and_records_progress(self):
         replies = {"planner": [tool_call("todo", items=["[ ] greeting"]), tool_call("write_file", path="hello.py", content="print('hi')"),
                                tool_call("run_checks"), tool_call("record_progress", item="Greeting script", outcome="hello.py prints hi"),

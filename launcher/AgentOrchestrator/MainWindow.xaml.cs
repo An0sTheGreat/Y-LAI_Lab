@@ -165,12 +165,13 @@ public partial class MainWindow : Window
 
             _settings.LastProject = _runProject = project;
             _settings.Save();
-            Log($"Starting workflow for {project}");
+            var lead = ChatName(CodeTarget(), RunLead); // the run's Lead: the conversation's worker (RunRequest)
+            Log($"Starting workflow for {project}, led by {lead}");
             SetRunning(true);
             _process.Start();
             RunClocks.Visibility = Visibility.Visible;
             RefreshCodeContextStack(); // the context cards move under the clocks
-            AddNote("PROJECT RUN", $"Working through PROJECT.md in {project}" + (_settings.Once ? ", stopping after the first finished item" : ""));
+            AddNote("PROJECT RUN", $"{lead} is working through PROJECT.md in {project}" + (_settings.Once ? ", stopping after the first finished item" : ""));
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
             _poll.Start(); // live speed from llama-server's /slots
@@ -221,14 +222,17 @@ public partial class MainWindow : Window
     }
 
     // The run's request: a Code turn's tools (the conversation's extra folders, search, utilities, skills, sandbox and
-    // effort) and the workflow mode ("workflow": "dual", "tri" or "solo", Settings > Models & Agents).
+    // effort) and the workflow mode ("workflow": "dual", "tri" or "solo", Settings > Models & Agents). The conversation's
+    // worker leads the run ("worker"; the engine's planner role for this run only), with its effort as on its chat turns.
     private string RunRequest(string project)
     {
-        var request = JsonNode.Parse(LauncherLogic.BuildCodeRequest("chat", "planner", [], project, CodeExtraFolders, CurrentExtras() with { ImageGen = null }, // Image Gen: Chat and Code chat turns only
-            effort: EffortFor(CardFor("planner")), session: _codeConv?.Id ?? "", sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess))!;
+        var request = JsonNode.Parse(LauncherLogic.BuildCodeRequest("chat", RunLead, [], project, CodeExtraFolders, CurrentExtras() with { ImageGen = null }, // Image Gen: Chat and Code chat turns only
+            effort: EffortFor(CardFor(RunLead)), session: _codeConv?.Id ?? "", sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess))!;
         request["workflow"] = _settings.WorkflowMode is "tri" or "solo" ? _settings.WorkflowMode : "dual";
         return request.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
+
+    private string RunLead => CodeTarget()?.Role ?? "planner";
 
     private async void Stop_Click(object sender, RoutedEventArgs e)
     {
@@ -2436,6 +2440,7 @@ public partial class MainWindow : Window
                     return Fail();
                 SetStatus("Ready", "#667085");
                 _codeStartRequested = true;
+                answer = "start"; // the user's answer to "Start the project run?"
                 CodeTurnFinished();
                 if (_codeStartRequested || _chatBusy || _chatProcess is not null || _process is not null || StatusText.Text != "Add a PROJECT.md first")
                     return Fail();
