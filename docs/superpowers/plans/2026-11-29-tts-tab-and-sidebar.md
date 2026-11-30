@@ -6,12 +6,13 @@
 that takes over every Settings › Voice setting and adds a Studio for typing text, hearing it, and exporting MP3s.
 
 **Architecture:** WPF launcher (`launcher/AgentOrchestrator`). Pure logic (names, paths, MP3, peaks) goes in a new static
-`TtsStudio` class with a self-test. The page is a new `TtsView` grid beside `LearningView`. The Settings Voice XAML
-moves into it with its `x:Name`s kept, so the existing builders (`BuildSpeakOut`, `BuildTtsModels`, `BuildChatterbox`,
-`BuildChatterboxVoices`, the microphone box) keep working untouched. The Studio is a new partial,
-`MainWindow.TtsStudio.cs`.
+`TtsStudio` class with a self-test. The Text to Speech tab is the app's first **web tab**: a pilot of a WPF frame that
+hosts web pages for occasional tabs. `TtsView` holds a WebView2 that is created when the tab opens and disposed 60 s after
+it closes. It loads embedded `web/desktop/tts.*` from a private origin and talks to C# through a JSON message bridge
+(`TtsBridge`) that calls the existing voice logic. Every part of the tab is web: Studio, Voices, Reading & playback and
+Dictation. The old WPF Settings Voice page is removed.
 
-**Tech Stack:** .NET 8 WPF, NAudio 2.2.1 (already referenced; `MediaFoundationEncoder` for MP3).
+**Tech Stack:** .NET 8 WPF, Microsoft.Web.WebView2 1.0.2849.39 and NAudio 2.2.1 (both already referenced), plain HTML/CSS/JS (no build step, no framework).
 
 **Spec:** `docs/superpowers/specs/2026-11-29-voice-tab-and-sidebar-design.md`. Concept: `docs/concepts/tts-tab-concept.html`.
 
@@ -19,7 +20,8 @@ moves into it with its `x:Name`s kept, so the existing builders (`BuildSpeakOut`
 
 - No new NuGet packages and no downloads. MP3 goes through `NAudio.MediaFoundation.MediaFoundationEncoder.EncodeToMp3`.
 - Audio never leaves the PC: no hosted text-to-speech.
-- Themed only through existing DynamicResources (`Card`, `Border`, `Muted`, `TextPrimary`, the accent brushes, `DisplayFont`); no hard-coded colours.
+- Themed only through existing DynamicResources (`Card`, `Border`, `Muted`, `TextPrimary`, the accent brushes, `DisplayFont`); no hard-coded colours. The web tab gets those colours as CSS variables pushed from the same resources.
+- The web tab loads nothing from the network: only embedded `web/` assets on its private origin.
 - Sidebar copy exactly: `New`, `Search`, header `MODEL CONTROL`, `Model Hub`, `Model Settings`, `Remote API`, header `CREATOR SUITE`, `Images`, `Text to Speech`, header `INTELLIGENCE LAB`, `Skills`, `Learning`, `Memory & Knowledge`, then the CHAT and CODE sections.
 - "Models Hub" becomes "Model Hub" everywhere the user sees it (sidebar, page title, toasts, tooltips).
 - Page title `Text to Speech` with a `TTS` tag; sub-tabs `Studio`, `Voices`, `Reading & playback`, `Dictation`, opening on Studio.
@@ -28,7 +30,7 @@ moves into it with its `x:Name`s kept, so the existing builders (`BuildSpeakOut`
 - Never overwrite: `name.mp3` exists → `name (2).mp3`, then `(3)`…
 - Quality options 128 / 192 / 320 kbps, default 192.
 - Settings › Voice is removed from the Settings window. Every "Settings > Voice" the user can read becomes "Text to Speech" (see Task 4's list).
-- Moved settings keep their behaviour. Do not rewrite their builders.
+- Moved settings keep their behaviour: every option and rule the Settings Voice page had exists in the web tab, with the same validation and saved fields. The voice logic (downloads, installs, synthesis, recording) is reused through the bridge, not rewritten.
 - Tests: the gates are a build, `--self-test` and a new narrow `--tts-smoke` (Task 2 creates it, modelled on `--webapp-smoke`: same off-screen, behind-other-windows startup in `App.xaml.cs`, a 3-minute timeout, and only this plan's checks in `MainWindow.TtsSmoke.cs`). The user does not want the full `--ui-smoke` run unless they ask, so never run it. Still keep its checks correct: where this spec changes the behaviour a `--ui-smoke` check pins (the sidebar order, Settings › Voice → TTS tab, separate Memory/Knowledge pages → one page), update that check, and add the same check to `--tts-smoke` so it actually runs. Never weaken a check.
 - Builds go to `-o "Y:\Programs\Agent Setup\.scratch\selftest-bin"` (`bin\Release` may be locked by the user's running app).
 - Commit to the branch named in your handoff with `git commit -F <file>`, ending the message with the `Co-Authored-By` line.
@@ -40,6 +42,7 @@ moves into it with its `x:Name`s kept, so the existing builders (`BuildSpeakOut`
 3. A chosen export folder that no longer exists, or can't be written to: a clear toast, nothing saved, no crash. Pinned in Task 1 (`ExportError`) and Task 5.
 4. File names Windows rejects: `CON`, a trailing dot or space, `a/b`. `NameError` flags them and Export refuses. Pinned in Task 1.
 5. Chatterbox not installed, or failing at load: the Studio reads with the voice's Kokoro stand-in and shows the same note chat shows. Pinned in Task 5's smoke with the Chatterbox seam failing.
+6. A failing bridge call, or no WebView2 runtime: the page shows the error text instead of hanging, and with no runtime the tab shows a WPF message. Pinned in Task 4 (unknown command → ok:false).
 
 ---
 
@@ -140,63 +143,168 @@ Reserved names for `NameError`: `CON PRN AUX NUL COM1–COM9 LPT1–LPT9`, case-
 
 ---
 
-### Task 4: The Text to Speech page takes over Settings › Voice
+### Task 4: The web tab host, its bridge, and Settings › Voice leaving
 
 **Files:**
-- Modify: `launcher/AgentOrchestrator/MainWindow.xaml`: add `<Grid x:Name="TtsView" Grid.Column="1" Visibility="Collapsed">` after `ImagesView` (~1379). Move the whole `StackPanel Tag="Voice"` content (~2260-2324) into it. Remove the Settings "Voice" nav `RadioButton` (~1952).
-- Create: `launcher/AgentOrchestrator/MainWindow.TtsPage.cs` (`OpenTts`, `CloseTts`, sub-tab switching)
-- Modify: every `Open*` page method that closes the others (`OpenLearning`, `OpenImages`, `OpenSkills`, `OpenModelHub`, `OpenRemoteApi`, `OpenWorkerTab`, `ShowView`): add `CloseTts()`, and add theirs to `OpenTts`
-- Modify: the user-visible "Settings > Voice" strings → "Text to Speech": `MainWindow.Dictation.cs:94,148`, `MainWindow.Call.cs:91`, `MainWindow.SpeakOut.cs:83`, `MainWindow.WebVoice.cs:15,131` (→ "on the PC (Text to Speech)"), `Chatterbox.cs:352`. Update comments mentioning it in passing. README's Voice section too.
-- Modify: `MainWindow.Dictation.cs:95`: `OpenSettings(VoiceDownloadButton)` → `OpenTts("dictation")`. Its smoke (~283-286) now checks that `TtsView` is visible on the Dictation sub-tab and that the toast reads "Download the speech model in Text to Speech".
+- Create: `launcher/AgentOrchestrator/MainWindow.TtsPage.cs` (`OpenTts`, `CloseTts`, the WebView2 lifetime, the asset origin, theme sync)
+- Create: `launcher/AgentOrchestrator/TtsBridge.cs` (the message protocol and command table; it holds no UI)
+- Create: `launcher/AgentOrchestrator/web/desktop/tts.html`, `web/desktop/tts.css`, `web/desktop/tts.js`. These are embedded automatically by the existing `web\**` rule; reuse `web/assets/fonts`.
+- Modify: `MainWindow.xaml`: add `<Grid x:Name="TtsView" Grid.Column="1" Visibility="Collapsed">` after `ImagesView`. Remove the Settings "Voice" nav `RadioButton` (~1952) and its `StackPanel Tag="Voice"` page (~2260-2324).
+- Modify: every `Open*` page method (`OpenLearning`, `OpenImages`, `OpenSkills`, `OpenModelHub`, `OpenRemoteApi`, `OpenWorkerTab`, `ShowView`): add `CloseTts()` to each, and add theirs to `OpenTts`.
+- Modify: the user-visible "Settings > Voice" strings, which become "Text to Speech":
+  - `MainWindow.Dictation.cs:94,148`, `MainWindow.Call.cs:91`, `MainWindow.SpeakOut.cs:83`, `Chatterbox.cs:352`;
+  - `MainWindow.WebVoice.cs:15,131` (→ "on the PC (Text to Speech)");
+  - the README's Voice section.
+  `MainWindow.Dictation.cs:95` `OpenSettings(VoiceDownloadButton)` becomes `OpenTts("dictation")`.
+- Modify: the code that builds the old Settings Voice controls: `BuildSpeakOut`, `BuildTtsModels`, `BuildChatterbox`, `BuildChatterboxVoices`, the microphone box, and the Voice settings handlers in `MainWindow.Voice.cs`, `MainWindow.SpeakOut.cs` and `MainWindow.ChatterboxVoices.cs`.
+  - Keep their non-UI logic, because Tasks 6-7 call it through the bridge.
+  - Delete only the WPF control building, once nothing references it.
+  - Anything kept for later is marked `// TtsBridge`.
 
 **Interfaces:**
-- Produces: `private void OpenTts(string tab = "studio")` (tabs `"studio" | "voices" | "reading" | "dictation"`), `private void CloseTts()`, `private string _ttsTab`.
-- Layout: header (title `Text to Speech` in DisplayFont 26 + a bordered `TTS` tag; intro `Write something and hear it in your voices, and set how replies and calls are read.`). Then a tab strip in the concept's style (muted text, the active tab underlined with the accent). Then four panels in a ScrollViewer, MaxWidth 860 for the settings panels:
-  - **Voices**: the existing `VoiceViewKokoro`/`VoiceViewChatterbox` switch, `KokoroSettings`, `ChatterboxSettings`.
-  - **Reading & playback**: the `Speech output` block (`EngineKokoro`/`EngineChatterbox`, `SpeakOutHint`, `SpeakOutPanel`).
-  - **Dictation**: the `Speech model` block (`VoiceDownloadButton`, `VoiceStatus`) and the microphone block (`MicrophoneBox`). The hint becomes `The microphone dictation and calls listen to. …`.
-  - **Studio**: an empty `StackPanel x:Name="TtsStudioPanel"` (Task 5 fills it).
-- Keep every moved control's `x:Name`. Anything that checked "is the Settings Voice page visible" now checks `TtsView` and `_ttsTab`.
+- Produces in C#: `private void OpenTts(string tab = "studio")`, `private void CloseTts()`. `TtsBridge` has `void Register(string cmd, Func<JsonElement, Task<object?>> handler)` and `void Push(string evt, object data)`.
+- The protocol is JSON over `CoreWebView2.PostWebMessageAsJson` / `WebMessageReceived`:
+  - page → C#: `{ "id": n, "cmd": "...", "args": {...} }`
+  - C# → page reply: `{ "id": n, "ok": true, "result": ... }` or `{ "id": n, "ok": false, "error": "message to show" }`
+  - C# → page event: `{ "event": "...", "data": ... }`
+  - A handler's exception becomes `ok:false` with its message. Unknown commands give `ok:false, error:"unknown command <cmd>"`.
+- Produces in JS: `tts.js` defines `call(cmd, args) → Promise` (rejects with the error text) and `on(evt, fn)`, which the later tasks use in the same file.
+- Origin: the WebView2 serves `https://ao-tts.local/<path>` from the embedded `web/<path>`, through `CoreWebView2.AddWebResourceRequestedFilter` and `WebServer.Asset(path)`. There is no HTTP port and no network. It navigates to `https://ao-tts.local/desktop/tts.html#<tab>`. `NavigationStarting` cancels every other origin, and new windows are denied.
+- Lifetime:
+  - The WebView2 is created on the first `OpenTts`, with its own `UserDataFolder` `<DataRoot>\tts-web`.
+  - `CloseTts` hides it and starts a timer, `internal TimeSpan TtsIdle = TimeSpan.FromSeconds(60)`. If the tab isn't reopened in that time, the WebView2 is disposed and `TtsView` emptied. Reopening sooner reuses it.
+  - If the WebView2 runtime is missing, `TtsView` shows a WPF message saying so.
+- Theme: on load and on every `ApplyTheme`, C# pushes `{event:"theme", data:{ side, main, field, raised, line, text, muted, accent, accent2, onaccent, dark }}`. The values are read from the current DynamicResources as `#rrggbb`, and the page sets them as CSS variables. The page never hard-codes a colour.
+- Commands in this task: `ping → "pong"`.
+- Page shell, as in `docs/concepts/tts-tab-concept.html`: the title `Text to Speech` + a `TTS` tag, the intro, and the sub-tab strip (`Studio`, `Voices`, `Reading & playback`, `Dictation`) bound to the hash. Each panel shows "Coming in the next step" until Tasks 5-7 fill it.
 
-- [ ] **Step 1: Update the full smoke's dictation check as above (not run), and add to `TtsSmoke`: the same dictation check, then click `+Text to Speech`, expect `TtsView` visible on Studio; click each sub-tab and expect `VoiceDownloadButton` under Dictation, `EngineKokoro` under Reading & playback, `KokoroSettings` under Voices; the Settings window has no "Voice" tab. Run; expect FAIL**
-- [ ] **Step 2: Move the XAML, add `MainWindow.TtsPage.cs`, wire the Open/Close pairs, and update the strings**
-- [ ] **Step 3: Build; `--self-test` and `--tts-smoke` exit 0. In the full smoke, update only how the earlier voice checks (Kokoro builds, Chatterbox voices, speak-out) reach the controls; their assertions stay as they are**
-- [ ] **Step 4: Commit** — `Text to Speech page: Voices, Reading & playback and Dictation move out of Settings`
+- [ ] **Step 1: In `TtsSmoke`, write these checks:**
+  - click `+Text to Speech` → `TtsView` is visible, and its page answers `ping` within 10 s (through `ExecuteScriptAsync`);
+  - an unknown command → `ok:false`;
+  - switch the theme → the page's computed `--main` equals the new theme's colour;
+  - `CloseTts` with `TtsIdle = 0` → the WebView2 is disposed;
+  - the Settings window has no "Voice" tab;
+  - with no speech model, the mic toast reads "Download the speech model in Text to Speech" and `TtsView` shows `#dictation`.
+  Update the full smoke's dictation check the same way (not run). Run `--tts-smoke`; expect FAIL.
+- [ ] **Step 2: Implement the host, bridge, shell page, XAML removal and string changes**
+- [ ] **Step 3: Build; `--self-test` and `--tts-smoke` exit 0. Full-smoke checks that drove the old Settings Voice controls are rewritten in Tasks 6-7. If one no longer compiles, replace its body with `return Fail("moved to the TTS web tab: Task 6|7")` and list it in the report**
+- [ ] **Step 4: Commit** — `Text to Speech: a web tab in the window (its own WebView2, bridge and theme), and Settings › Voice leaves`
 
 ---
 
-### Task 5: The Studio
+### Task 5: Studio (web)
 
 **Files:**
-- Create: `launcher/AgentOrchestrator/MainWindow.TtsStudio.cs`
-- Modify: `MainWindow.TtsPage.cs` (build the Studio into `TtsStudioPanel` the first time it shows)
-- Modify: `MainWindow.TtsSmoke.cs` (a Studio step)
+- Modify: `web/desktop/tts.html|css|js` (the Studio panel)
+- Create: `launcher/AgentOrchestrator/MainWindow.TtsStudio.cs` (the `studio.*` commands and the playback engine)
+- Modify: `MainWindow.TtsSmoke.cs`
 
 **Interfaces:**
-- Consumes: Task 1's `TtsStudio.*` and `AppSettings.TtsStudio`. Also `SpeechText.Sentences`, `VoiceReader(voice, kokoro, chatterbox).Read(sentence, speed, ct)` (Kokoro and Chatterbox with stand-in fallback and `Note`), `SpeechPlayer.OutputDevice(TtsSettings)`, `ChatterboxVoice`, `Tts.Rate`.
-- Produces test seams: `internal Func<string, VoiceChoice, float, CancellationToken, float[]>? _studioKokoro` and `internal ChatterboxSeam? _studioChatterbox` (null = the real engines). Also `Task StudioSpeakAsync()`, `void StudioStop()`, `Task<string?> StudioExportAsync()` (the saved path, or null with a toast).
+- Consumes:
+  - Task 1's `TtsStudio.*` and `AppSettings.TtsStudio`, and Task 4's `TtsBridge`;
+  - `SpeechText.Sentences`, `VoiceReader(voice, kokoro, chatterbox).Read(sentence, speed, ct)` (Kokoro and Chatterbox with the stand-in fallback and `Note`), `SpeechPlayer.OutputDevice(TtsSettings)`, `ChatterboxVoice`, `Tts.Rate`.
+- Test seams: `internal Func<string, VoiceChoice, float, CancellationToken, float[]>? _studioKokoro` and `internal ChatterboxSeam? _studioChatterbox` (null means the real engines).
+- Commands (args → result):
+  - `studio.voices {engine}` → `[{ id, name, speed?, ex?, cfg?, temp? }]`, current first.
+  - `studio.speak {text, voice, engine, speed?, ex?, cfg?, temp?}` → `{ seconds }` when the take is complete. While it runs it pushes `studio.progress {i, n}`, `studio.playing {pos, dur}` about 10×/s, and `studio.note {text}` on a fallback.
+  - `studio.stop`, `studio.play`, `studio.pause`, `studio.seek {pos}`, `studio.peaks {bars}` → `float[]`.
+  - `studio.export {text, name, folder, kbps, openAfter}` → `{ path }`. It refuses with the `NameError`/`ExportError` text, and generates first when there's no take or the take's text differs.
+  - `studio.defaultName {text}` → the string. `studio.nameError {name}` → a string or null.
+  - `studio.browse` → the chosen folder or null (`Microsoft.Win32.OpenFolderDialog`; saved). `studio.openText` → the contents of a .txt/.md, or null.
+  - `studio.recent` → `[{ name, path, seconds }]`. It catches IO errors and returns `[]` (Task 1's deferred minor). `studio.playFile {path}`, `studio.openFolder`.
+  - `studio.saveVoice {...}`: Kokoro writes `TtsSettings.Speed`; Chatterbox writes that voice's three values.
+  - `studio.settings` → `AppSettings.TtsStudio` + the default folder. `studio.setSettings {folder?, kbps?, openAfter?}`.
+- Page: exactly the concept's Studio.
+  - The composer: counts and the estimate (2.6 words/s ÷ speed), Open text file, Clear, and Speak (Ctrl+Enter).
+  - Read-along with the current sentence highlighted.
+  - A player with a waveform that seeks on click.
+  - The Export card, with:
+    - the name pre-filled and kept live until the user edits it, plus `.mp3` and the error line;
+    - the folder, Browse… and Use the default folder;
+    - Quality 128/192/320, After saving, the full target path, and Export MP3.
+  - The Voice card: the engine switch, the voice list, sliders, Reset, Save to this voice / Save as the reading speed, and the link to Voices.
+  - Recent exports.
+- Behaviour:
+  - Synthesis runs on a background task with a `CancellationTokenSource`.
+  - Playback goes through one `WaveOutEvent` on `OutputDevice(TtsSettings)`, with `SentencePauseMs` and `Volume`. The first sentence plays as soon as it's ready.
+  - Chat read-aloud starting, a call starting, or the WebView2 being disposed stops the Studio's playback. The take is kept, so Play resumes it.
 
-Layout, as in the concept: left column (composer, status line, player, Export MP3 card) and a right column 300 wide
-(Voice card, Recent exports). They stack under each other below 1100 px of page width.
-
-- **Composer**: multi-line `TextBox`, the count line `N words · N characters · ≈ m:ss` (2.6 words/second ÷ speed), `Open text file` (.txt/.md, UTF-8, read into the box), `Clear`, `Speak` (accent button; Ctrl+Enter in the box).
-- **Voice card**: Kokoro/Chatterbox switch, a voice list for that engine (Kokoro: `Tts` voices plus custom blends; Chatterbox: `AppSettings.ChatterboxVoices`), sliders from the chosen voice (Kokoro: Speed 0.5–2 from `TtsSettings.Speed`; Chatterbox: Exaggeration 0.25–2, Cfg / pace 0–1, Temperature 0.05–2 from that voice), `Reset to the voice's settings`, and `Save to this voice` (Chatterbox: writes the three values to that `ChatterboxVoice`) / `Save as the reading speed` (Kokoro: writes `TtsSettings.Speed`). Each save goes through the app's settings save, with a toast. Below: `Make a new Chatterbox voice, blend Kokoro voices or download builds under Voices.` with "Voices" opening that sub-tab. Starts on the engine and voice in `TtsSettings`.
-- **Speak**: splits with `SpeechText.Sentences(text)` (the raw text, not `ForSpeech`: this is prose the user typed). It synthesises one sentence at a time on a background task with a `CancellationTokenSource`. It plays each one as soon as it's ready through a `WaveOutEvent` on `OutputDevice(TtsSettings)`, adds `TtsSettings.SentencePauseMs` of silence between sentences, applies `TtsSettings.Volume`, and appends to one `List<float>` take. Status line: `Generating sentence i of n with <voice>…`, then `Ready: m:ss of speech.`. While it reads, the box turns read-only and the current sentence is highlighted (selection, or a highlighted run in an overlay; builder's call). Clicking the box or Stop cancels generation and playback and makes the box editable again. A Chatterbox fallback shows `VoiceReader.Note` as the same toast chat shows.
-- **Player**: play/pause, a waveform of `TtsStudio.Peaks(take, 90)` bars that seeks on click, and `m:ss / m:ss`.
-- **Export MP3**: file name box pre-filled with `DefaultName(text, DateTime.Now)` and updated as the text changes, until the user types their own (empty → default again), with `.mp3` after it and the `NameError` message under it. Folder box (`AppSettings.TtsStudio.Folder`, or `DefaultFolder` when empty), `Browse…` (`Microsoft.Win32.OpenFolderDialog`, saved), `Use the default folder`. Quality 128/192/320 (saved). After saving: `Stay here` / `Open the folder` (saved). A line showing the full path it will write. `Export MP3` checks `ExportError` and `NameError`. If the take is missing, or the text changed since it was made, it generates first. Then `UniquePath` and `EncodeMp3` on a background thread, a toast `Saved <file>.mp3`, and Recent refreshes.
-- **Recent exports**: `TtsStudio.Recent(folder, 5)` rows (name, length, a play button), plus `Open folder` (Explorer).
-- The Studio never blocks chat read-aloud or calls. When either starts, or the page closes, the Studio's playback stops. The take is kept, so Play resumes it.
-
-- [ ] **Step 1: Write the Studio step in `TtsSmoke`, with `_studioKokoro` returning 0.2 s of tone per sentence and the data folder redirected as the smoke already does:**
-  - type 3 sentences, `StudioSpeakAsync`, and expect the take ≈ 3×0.2 s plus 2 pauses, and the status to start with `Ready:`;
-  - `StudioExportAsync` twice with the default name: two files, the second ending ` (2).mp3`, both in `<data>\TTS_Output`, and Recent showing 2;
-  - name `a/b`: Export refuses with the `NameError` text and saves nothing;
-  - edit the text after speaking, then Export: it generates again first (the stub's call count goes up);
-  - `StudioStop` mid-generation (a stub that blocks until cancelled): the box is editable within 1 s and the status is not `Generating…`;
-  - Chatterbox chosen with `_studioChatterbox` throwing: it reads with the stand-in and the `Note` toast shows;
-  - folder set to a path under a file (not a folder): Export refuses with the `ExportError` text.
+- [ ] **Step 1: Write these checks in `TtsSmoke`. They drive the page's `call(...)` through `ExecuteScriptAsync`, with `_studioKokoro` returning 0.2 s of tone per sentence:**
+  - 3 sentences → `seconds` ≈ 3×0.2 + 2 pauses, and the page status starts `Ready:`;
+  - export twice with the default name → the second file ends ` (2).mp3`, both are in `<data>\TTS_Output`, and `studio.recent` has 2;
+  - name `a/b` → `ok:false` with the `NameError` text, and no file;
+  - edit the text, then export → it generates again (the stub's call count goes up);
+  - `studio.stop` mid-generation (a stub that blocks until cancelled) → it resolves within 1 s, and the next speak works;
+  - Chatterbox with `_studioChatterbox` throwing → it reads with the stand-in, and a `studio.note` event arrives;
+  - a folder under a file → `ok:false` with the `ExportError` text.
   Run; expect FAIL.
-- [ ] **Step 2: Implement the Studio as above**
+- [ ] **Step 2: Implement the commands and the panel**
 - [ ] **Step 3: Build; `--self-test` and `--tts-smoke` exit 0**
-- [ ] **Step 4: Manual check for the reviewer: open the page in each theme (Graphite, Dark Parchment, Parchment, OLED, Gold, Glass) and compare with `docs/concepts/tts-tab-concept.html`**
-- [ ] **Step 5: Commit** — `Text to Speech Studio: type, hear it in your voices, export MP3s`
+- [ ] **Step 4: Commit** — `Text to Speech Studio (web): type, hear it in your voices, export MP3s`
+
+---
+
+### Task 6: Reading & playback and Dictation (web)
+
+**Files:**
+- Modify: `web/desktop/tts.*` (two panels)
+- Create: `launcher/AgentOrchestrator/MainWindow.TtsSettingsBridge.cs`
+- Modify: `MainWindow.TtsSmoke.cs`, and the full smoke's speak-out and microphone checks (rewritten to drive the bridge; same assertions, not run)
+
+**Interfaces:**
+- Commands:
+  - `reading.get` → every `TtsSettings` field the old Speech output page showed: engine, voice, speed, volume, pauseMs, device, skipCode, readHeadings, tableSummary, readThinking, maxChars, autoRead, callBargeIn and workerVoices. Plus `speakers`, `voices: [{id,name}]` and `workers: [{role, voice}]`.
+  - `reading.set {field, value}`: validated as the old controls did (MaxChars is clamped by its setter; a non-number is refused). It saves through the app's settings save and takes effect live, as before.
+  - `reading.changed` is an event, pushed when the app changes these settings elsewhere.
+  - `reading.test {text?}` reads a sample.
+  - `dictation.get` → `{ model: { ready, size, status, downloading, progress }, mics, mic }`.
+  - `dictation.download`, `dictation.cancel`, `dictation.delete`, `dictation.setMic {name}`, with `dictation.progress` events.
+- Page: the concept's two panels, with every row the old Settings Voice page had.
+
+- [ ] **Step 1: In `TtsSmoke`:**
+  - each `reading.set` field round-trips through `AppSettings` re-read from disk;
+  - maxChars `"abc"` → `ok:false`;
+  - `dictation.get` shows `ready:false`;
+  - `dictation.setMic {"Windows default"}` persists.
+  Run; expect FAIL.
+- [ ] **Step 2: Implement both panels and commands; rewrite the full smoke's checks for them**
+- [ ] **Step 3: Build; `--self-test` and `--tts-smoke` exit 0**
+- [ ] **Step 4: Commit** — `Text to Speech (web): Reading & playback and Dictation`
+
+---
+
+### Task 7: Voices (web): Kokoro and Chatterbox
+
+**Files:**
+- Modify: `web/desktop/tts.*` (the Voices panel)
+- Create: `launcher/AgentOrchestrator/MainWindow.TtsVoicesBridge.cs`
+- Modify: `MainWindow.TtsSmoke.cs`, and the full smoke's Kokoro-build, custom-voice and Chatterbox-voice checks (rewritten to the bridge; same assertions, not run)
+
+**Interfaces:**
+- Kokoro:
+  - `kokoro.builds` → `[{ id, name, size, downloaded, inUse, downloading, progress }]`.
+  - `kokoro.download {id}`, `kokoro.cancel`, `kokoro.delete {id, confirmed}` (the page asks first, as the app does today), `kokoro.use {id}`, with `kokoro.progress` events.
+  - `kokoro.library {q}` → `[{ id, desc }]`. `kokoro.play {voice}`, `kokoro.useVoice {voice}`.
+  - `blend.list`, `blend.play {parts:[{voice,weight}]}`, `blend.save {name, parts}`, `blend.delete {name}`.
+- Chatterbox:
+  - `cb.state` → `{ installed, size, device, error, installing, progress }`. `cb.install`, `cb.cancel`, `cb.uninstall {confirmed}`, with `cb.progress` events.
+  - `cb.voices` → `[{ name, ex, cfg, temp, fallback }]`. `cb.preview {name}`, `cb.delete {name, confirmed}`.
+  - These three return `{ clipId, seconds, peaks }`:
+    - `cb.clipFromFile` (a C# picker; any audio file NAudio reads; test seam `internal string? _cbPickFile`);
+    - `cb.recordStart`/`cb.recordStop` (the C# microphone as today, with `cb.level` events);
+    - `cb.clipFromVoice {name}`.
+  - `cb.playSelection {clipId, start, length}`, `cb.previewDraft {clipId, start, length, ex, cfg, temp}`.
+  - `cb.save {clipId, start, length, name, fallback, ex, cfg, temp, editing?}`, under today's rules: 5–20 s, a 24 kHz mono WAV in `chatterbox\voices`, and unique names.
+- Page: the concept's Voices panel, with every section. Add a voice shows a clip waveform with a draggable selection for Start/Length.
+
+- [ ] **Step 1: In `TtsSmoke`:**
+  - `kokoro.builds` shows both builds not downloaded;
+  - `blend.save` then `blend.list` round-trips, and a duplicate name is refused;
+  - `cb.state` shows not installed;
+  - a generated 10 s WAV through `cb.clipFromFile` → `cb.save` makes a voice that `cb.voices` lists;
+  - a 3 s selection is refused with the length message.
+  Run; expect FAIL.
+- [ ] **Step 2: Implement the panel and commands; rewrite the full smoke's checks for them**
+- [ ] **Step 3: Build; `--self-test` and `--tts-smoke` exit 0. `grep` finds no reference to the deleted WPF Voice controls**
+- [ ] **Step 4: Manual check for the reviewer: every theme, and all four sub-tabs against `docs/concepts/tts-tab-concept.html`**
+- [ ] **Step 5: Commit** — `Text to Speech (web): Voices (Kokoro builds, blends, library; Chatterbox install and voices)`
