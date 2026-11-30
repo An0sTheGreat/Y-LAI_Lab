@@ -15,6 +15,13 @@ const css = `
 .pg-model-settings textarea { width:100%; min-height:90px; margin-top:10px; background:var(--main); border:1px solid var(--line); border-radius:8px; color:var(--text); padding:8px 10px; font:12.5px "JetBrains Mono",Consolas,monospace; resize:vertical; }
 .pg-model-settings .head { display:flex; align-items:center; gap:10px; }
 .pg-model-settings .head .spacer { flex:1; }
+.pg-model-settings .gpu .tot { float:right; text-align:right; margin-top:-6px; }
+.pg-model-settings .gpu .tot b { display:block; font:500 26px Newsreader,serif; color:var(--gfit); }
+.pg-model-settings .gpu .tot span { font-size:12px; color:var(--muted); }
+.pg-model-settings .gpu .bar { clear:both; display:flex; height:8px; border-radius:6px; overflow:hidden; background:var(--main); border:1px solid var(--line); margin:14px 0 8px; }
+.pg-model-settings .gpu .bar i { display:block; height:100%; transition:width .25s; }
+.pg-model-settings .gpu .lg { display:flex; gap:16px; flex-wrap:wrap; font-size:12.5px; }
+.pg-model-settings .gpu .lg span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--c); }
 `;
 const W = {
   Lead:{ model:"Qwen3.5-4B", q:"Q4_K_M", ctx:32768, kv:"q8_0", gpu:"All (auto)", reason:"Medium", temp:0.6, topp:0.95, topk:20, minp:0.05, rep:1.0, loaded:true, prompt:"You are the lead engineer. Plan the work, then hand it to the Implementer." },
@@ -22,6 +29,18 @@ const W = {
   Reviewer:{ model:"Phi-4-mini", q:"Q4_K_M", ctx:16384, kv:"f16", gpu:"24 layers", reason:"Low", temp:0.3, topp:0.95, topk:20, minp:0.05, rep:1.0, loaded:false, prompt:"You review the diff and list real problems only." },
   Voice:{ model:"Qwen3.5-4B", q:"Q4_K_M", ctx:8192, kv:"q8_0", gpu:"All (auto)", reason:"Off", temp:0.7, topp:0.95, topk:20, minp:0.05, rep:1.0, loaded:false, prompt:"Answer briefly, in plain spoken sentences." },
 };
+// ponytail: concept-only estimate; the app's VramEstimate does the real maths
+const GPU_TOTAL = 15.9, WEIGHTS = { "Qwen3.5-4B":2.6, "Phi-4-mini":2.5, "Qwen2.5-Coder-3B":2.6 };
+const KV_PER_32K = { f16:2.0, q8_0:1.1, q4_0:0.6 };
+function gpuEst(w){ const weights = WEIGHTS[w.model] ?? 2.6, kv = +(KV_PER_32K[w.kv] * (w.ctx || 32768) / 32768).toFixed(1), compute = 0.9;
+  return { weights, kv, compute, total:+(weights + kv + compute).toFixed(1) }; }
+function gpuCard(w){ const e = gpuEst(w), pct = v => (100 * v / GPU_TOTAL).toFixed(1) + "%";
+  const fit = e.total > GPU_TOTAL ? "#e5534b" : e.total > GPU_TOTAL * .8 ? "#e0a030" : "#3fb37f";
+  return `<div class="tot" style="--gfit:${fit}"><b>${e.total} GB</b><span>of ${GPU_TOTAL} GB · whole model ${e.total} GB</span></div>
+    <h3>GPU usage</h3><p class="note">${e.total > GPU_TOTAL ? "Too big for the GPU: part of the model will run on the CPU, which is much slower." : "Fits on the GPU."}</p>
+    <div class="bar"><i style="width:${pct(e.weights)};background:#5b8def"></i><i style="width:${pct(e.kv)};background:#9b6bff"></i><i style="width:${pct(e.compute)};background:#e0a030"></i></div>
+    <div class="lg"><span style="--c:#5b8def">Weights ${e.weights} GB</span><span style="--c:#9b6bff">KV cache ${e.kv} GB</span><span style="--c:#e0a030">Compute ${e.compute} GB</span></div>
+    <p class="note" style="margin-top:8px">An estimate from the model file and these settings; the real use can differ by a few hundred MB.</p>`; }
 const sel = (id, opts, v) => `<span class="inp"><select id="${id}">${opts.map(o => `<option${o === v ? " selected" : ""}>${o}</option>`).join("")}</select></span>`;
 registerPage({ id:"model-settings", title:"Model Settings", nav:"Model Settings", css, status:"Model Settings · saving reloads the model",
 render(root, ctx) {
@@ -47,6 +66,7 @@ function draw(){ const w = W[cur];
     <div class="srow" style="display:flex;justify-content:space-between;margin-top:12px"><div><b>Run on the primary PC</b><div class="note">Connect to a primary PC in Settings, Connections</div></div><input type="checkbox" class="sw"></div></div>
   <div class="card sec2"><h3>Context length</h3><span class="big" id="cv">${w.ctx.toLocaleString("en-US")}</span><p class="note">tokens configured</p>
     <input type="range" id="cr" min="0" max="131072" step="1024" value="${w.ctx}"><div class="slider"><div class="row"><span>Auto</span><span>131,072</span></div></div></div>
+  <div class="card sec2 gpu" id="gpu">${gpuCard(w)}</div>
   <details class="fold card sec2"><summary>System prompt (workflow)</summary><p class="note">The instructions this worker follows in Code conversations and project runs.</p><textarea>${w.prompt}</textarea></details>
   <div class="card sec2"><div class="head"><h3>Settings</h3><span class="spacer"></span><span class="note">Advanced</span><input type="checkbox" class="sw" id="adv"${adv ? " checked" : ""}></div>
     <div class="form2"><label class="f">Temperature<span class="inp"><input value="${w.temp}"></span></label><label class="f">Top P<span class="inp"><input value="${w.topp}"></span></label>
@@ -57,7 +77,9 @@ function draw(){ const w = W[cur];
       <label class="f">Batch size<span class="inp"><input value="2048"></span></label><label class="f">Threads<span class="inp"><input value="8"></span></label>
       <label class="f">Flash attention${sel("fa", ["Auto","On","Off"], "Auto")}</label><label class="f">Keep MoE experts on CPU${sel("moe", ["Off","On"], "Off")}</label></div>` : ""}</div>
   <div class="head"><button class="chip" id="rm">Remove worker</button><span class="spacer"></span></div>`;
-  $("#cr").oninput = e => { w.ctx = +e.target.value || 0; $("#cv").textContent = w.ctx ? w.ctx.toLocaleString("en-US") : "Auto"; };
+  $("#cr").oninput = e => { w.ctx = +e.target.value || 0; $("#cv").textContent = w.ctx ? w.ctx.toLocaleString("en-US") : "Auto"; $("#gpu").innerHTML = gpuCard(w); };
+  $("#m").onchange = e => { w.model = e.target.value; $("#gpu").innerHTML = gpuCard(w); };
+  if ($("#kv")) $("#kv").onchange = e => { w.kv = e.target.value; $("#gpu").innerHTML = gpuCard(w); };
   $("#adv").onchange = e => { adv = e.target.checked; draw(); };
   $("#lu").onclick = () => { w.loaded = !w.loaded; ctx.toast(cur + (w.loaded ? " loading…" : " unloaded")); draw(); };
   $("#save").onclick = () => ctx.toast("Saved. Reloading " + cur + "'s model…");

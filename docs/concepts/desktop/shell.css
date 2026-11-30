@@ -96,7 +96,8 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .link { color:var(--accent2); cursor:pointer; text-decoration:none; font-size:12px; }
 [data-theme="Parchment"] .link { color:var(--accent); }
 .tag { font:600 11px Inter, sans-serif; letter-spacing:.06em; vertical-align:middle; border:1px solid var(--line); color:var(--muted); border-radius:5px; padding:2px 6px; margin-left:6px; }
-.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); overflow-x:auto; }
+.tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+.tabs::-webkit-scrollbar { display:none; }
 .tabs button { border:0; background:transparent; color:var(--muted); padding:8px 12px; cursor:pointer; font-weight:500; border-bottom:2px solid transparent; margin-bottom:-1px; white-space:nowrap; }
 .tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
 .tabs button:hover { color:var(--text); }
@@ -211,3 +212,11 @@ details.fold:first-of-type { border-top:0; }
 .cc select { border:0; background:transparent; color:inherit; font-size:12px; cursor:pointer; outline:0; padding:0; }
 .cc select option { background:var(--field); color:var(--text); }
 @media (max-width:760px) { .ctxcard { min-width:0; } .convhead { padding:10px 14px 4px; } .thread { padding:12px 14px; } .composer { padding:6px 10px 10px; } .bubble { max-width:92%; } }
+
+/* Themed scrollbars everywhere (Chromium/WebView2 and Firefox) */
+* { scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+::-webkit-scrollbar { width:10px; height:10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
+::-webkit-scrollbar-thumb { background:var(--line); border-radius:10px; border:2px solid transparent; background-clip:padding-box; }
+::-webkit-scrollbar-thumb:hover { background:var(--muted); background-clip:padding-box; }
+::-webkit-scrollbar-button { display:none; width:0; height:0; }
