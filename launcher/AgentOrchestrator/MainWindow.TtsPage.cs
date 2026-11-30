@@ -153,8 +153,8 @@ public partial class MainWindow
 
     // ---- helpers the panels share (the concept's look, themed by DynamicResource only)
 
-    // The app's error colour, as the other pages show errors (one colour in every theme, so a theme switch needs no re-apply).
-    private Brush TtsRed => LearningRed;
+    // The error colour: the TtsDanger resource ApplyAccent sets per theme (darker on Parchment), followed by reference.
+    private Brush TtsRed => (Brush)FindResource("TtsDanger");
 
     private static TextBlock TtsText(string text, double size = 13, bool muted = false)
     {
@@ -166,7 +166,7 @@ public partial class MainWindow
     private TextBlock TtsError()
     {
         var error = TtsText("", 12);
-        error.Foreground = TtsRed;
+        error.SetResourceReference(TextBlock.ForegroundProperty, "TtsDanger");
         error.Margin = new Thickness(0, 6, 0, 0);
         return error;
     }
