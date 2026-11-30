@@ -12,6 +12,17 @@ internal sealed class TtsBridge(Action<string> post)
 
     public void Register(string cmd, Func<JsonElement, Task<object?>> handler) => _handlers[cmd] = handler;
 
+    // In process (the WPF page): the handler's result as JSON; an unknown cmd or a handler's exception throws TtsCommandException.
+    public async Task<JsonElement> Call(string cmd, JsonElement args)
+    {
+        if (!_handlers.TryGetValue(cmd, out var handler))
+            throw new TtsCommandException("unknown command " + cmd);
+        object? result;
+        try { result = await handler(args); }
+        catch (Exception e) { throw new TtsCommandException(e.Message); }
+        return JsonSerializer.SerializeToElement(result);
+    }
+
     public void Push(string evt, object data) => post(JsonSerializer.Serialize(new { @event = evt, data }));
 
     // One message from the page, answered through post.
@@ -38,3 +49,5 @@ internal sealed class TtsBridge(Action<string> post)
         }
     }
 }
+
+internal sealed class TtsCommandException(string message) : Exception(message);

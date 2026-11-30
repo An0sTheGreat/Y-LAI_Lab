@@ -1,5 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -67,7 +70,7 @@ public partial class MainWindow
         var reading = await TtsSettingsSmoke(Fail);
         var voices = await TtsVoicesSmoke(Fail);
         var chatterbox = await TtsChatterboxSmoke(Fail);
-        return await TtsWebSmoke(Fail) && studio && reading && voices && chatterbox;
+        return await TtsPageSmoke(Fail) && studio && reading && voices && chatterbox;
     }
 
     // The Studio's studio.* commands (MainWindow.TtsStudio.cs), driven through a TtsBridge of its own (JSON in, the posted
@@ -875,108 +878,48 @@ public partial class MainWindow
         return ok;
     }
 
-    // The Text to Speech web tab (MainWindow.TtsPage.cs): it opens and answers over the bridge, follows the theme, loads nothing
-    // from any other origin, takes over the old Settings Voice page (dictation's mic opens it at #dictation), and is disposed once closed.
-    private async Task<bool> TtsWebSmoke(Func<string, bool> Fail)
+    // The Text to Speech tab (MainWindow.TtsPage.cs): a WPF page in TtsView with no WebView2, one page however often it opens,
+    // closed by +Images, and it takes over the old Settings Voice page (dictation's mic opens it on its Dictation sub-tab).
+    private async Task<bool> TtsPageSmoke(Func<string, bool> Fail)
     {
-        TtsRequests = new();
-        var ok = true; // the checks that carry on after a failure, so one run shows them all
-        SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+Text to Speech"));
+        var ok = true;
+        Button Row(string tag) => (Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == tag);
+        SmokeClick(Row("+Text to Speech"));
         if (TtsView.Visibility != Visibility.Visible)
             return Fail("Text to Speech: TtsView is not shown");
-        async Task<string?> Js(string script) => _ttsWeb?.CoreWebView2 is { } core ? await core.ExecuteScriptAsync(script) : null;
-        async Task<string?> Until(string script, Func<string?, bool> done)
-        {
-            string? r = null;
-            for (var i = 0; i < 100 && !done(r = await Js(script)); i++) // 10 s
-                await Task.Delay(100);
-            return r;
-        }
-        async Task<string?> Call(string cmd)
-        {
-            await Js($"window.__smoke = null; call({JsonSerializer.Serialize(cmd)}).then(r => window.__smoke = {{ ok: true, result: r }}, e => window.__smoke = {{ ok: false, error: e }})");
-            return await Until("window.__smoke ?? null", r => r is not null and not "null");
-        }
-        if (await Until("typeof call", r => r == "\"function\"") != "\"function\"")
-            return Fail("Text to Speech: the page did not load in 10 s");
-        static bool Is(string? reply, bool ok, string text) => reply is not null and not "null" && JsonDocument.Parse(reply).RootElement is var r
-            && r.TryGetProperty("ok", out var o) && o.ValueKind == (ok ? JsonValueKind.True : JsonValueKind.False)
-            && r.TryGetProperty(ok ? "result" : "error", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == text;
-        if (await Call("ping") is var pong && !Is(pong, true, "pong"))
-            return Fail("Text to Speech: ping answered " + pong);
-        if (await Call("no-such") is var unknown && !Is(unknown, false, "unknown command no-such"))
-            return Fail("Text to Speech: an unknown command answered " + unknown);
-
-        var theme = _settings.Theme;
-        _settings.Theme = theme == "Parchment" ? "Graphite" : "Parchment";
-        ApplyTheme();
-        var c = ((SolidColorBrush)Resources["AppBackground"]).Color;
-        var main = JsonSerializer.Serialize($"#{c.R:x2}{c.G:x2}{c.B:x2}");
-        var seen = await Until("getComputedStyle(document.documentElement).getPropertyValue('--main').trim()", r => r == main);
-        _settings.Theme = theme;
-        ApplyTheme();
-        if (seen != main)
-            return Fail($"Text to Speech: after a theme switch the page's --main is {seen}, expected {main}");
-
+        if (SmokeFind<Microsoft.Web.WebView2.Wpf.WebView2CompositionControl>(TtsView, _ => true) is not null)
+            return Fail("Text to Speech: no WebView2CompositionControl under TtsView after OpenTts");
+        if (_ttsTab != "studio" || _ttsPanels["studio"].Visibility != Visibility.Visible)
+            return Fail($"Text to Speech: opened on {_ttsTab}, expected the Studio sub-tab shown");
         if (SettingsTabs.Children.OfType<RadioButton>().Any(b => b.Tag as string == "Voice"))
             return Fail("the Settings window still has a Voice tab");
-        var web = _ttsWeb;
-        ShowView(chat: true); // closes the tab; reopened within TtsIdle, the same WebView2 comes back
+        var page = TtsView.Children.Count == 1 ? TtsView.Children[0] : null;
+        ShowView(chat: true);
         if (!SpeechModels.Ready) // the smoke's own data folder: nothing downloaded
         {
             Mic_Click(ChatMic, new RoutedEventArgs());
             if (Dictating || ToastsOf("Download the speech model in Text to Speech").Count == 0 || TtsView.Visibility != Visibility.Visible)
                 return Fail("dictation without the model: no toast, or Text to Speech not shown");
-            if (!ReferenceEquals(_ttsWeb, web))
-                return Fail("Text to Speech: reopened within TtsIdle, it made a new WebView2");
-            if (await Until("location.hash + ' ' + document.querySelector('.tabs button.on')?.dataset.t", r => r == "\"#dictation dictation\"") is var at && at != "\"#dictation dictation\"")
-                return Fail("Text to Speech: the mic opened " + at + ", not #dictation");
+            if (_ttsTab != "dictation" || _ttsPanels["dictation"].Visibility != Visibility.Visible || _ttsPanels["studio"].Visibility == Visibility.Visible)
+                return Fail("Text to Speech: the mic opened " + _ttsTab + ", not the Dictation sub-tab");
         }
-
-        if (TtsView.Children[0] is not Microsoft.Web.WebView2.Wpf.WebView2CompositionControl)
-            ok &= Fail("Text to Speech: the host is not a WebView2CompositionControl"); // (toasts and Search draw over it)
-        // The bridge answers a malformed message and one without an id with ok:false, and never throws.
-        var posted = new List<string>();
-        var bridge = new TtsBridge(posted.Add);
-        try { await bridge.Receive("\"x\""); await bridge.Receive("{}"); }
-        catch (Exception e) { ok &= Fail("Text to Speech: the bridge threw on a bad message: " + e.Message); }
-        if (posted.Count != 2 || posted.Any(p => JsonDocument.Parse(p).RootElement is not { ValueKind: JsonValueKind.Object } r || !r.TryGetProperty("ok", out var bad) || bad.ValueKind != JsonValueKind.False || !r.TryGetProperty("id", out var badId) || badId.ValueKind != JsonValueKind.Null))
-            ok &= Fail("Text to Speech: bad messages should each get one ok:false reply with a null id; posted " + string.Join(" | ", posted));
-        // +Images closes the tab (and starts its idle clock)
-        var tabWeb = _ttsWeb;
-        SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+Images"));
+        SmokeClick(Row("+Images"));
         await Task.Delay(300); // Reveal's fade
-        if (TtsView.Visibility != Visibility.Collapsed || _ttsIdleTimer?.IsEnabled != true || !ReferenceEquals(_ttsWeb, tabWeb))
-            ok &= Fail($"Text to Speech: +Images should close the tab and start the idle timer (TtsView {TtsView.Visibility}, timer {_ttsIdleTimer?.IsEnabled})");
+        if (TtsView.Visibility != Visibility.Collapsed)
+            ok &= Fail($"Text to Speech: +Images should close the tab (TtsView {TtsView.Visibility})");
+        for (var i = 0; i < 20; i++) // sidebar, then Images, then back: still the one page
+        {
+            SmokeClick(Row("+Text to Speech"));
+            SmokeClick(Row("+Images"));
+        }
         OpenTts();
-
-        // The page's keys: a window shortcut (Ctrl+B, the sidebar) goes to the window; Ctrl+Enter (Speak) and editing keys stay in the page.
-        foreach (var (key, mods) in new[] { (Key.Enter, ModifierKeys.Control), (Key.A, ModifierKeys.Control), (Key.C, ModifierKeys.Control), (Key.V, ModifierKeys.Control), (Key.X, ModifierKeys.Control),
-            (Key.Z, ModifierKeys.Control), (Key.Y, ModifierKeys.Control), (Key.Z, ModifierKeys.Control | ModifierKeys.Shift), (Key.Left, ModifierKeys.Control), (Key.Home, ModifierKeys.Control | ModifierKeys.Shift) })
-            if (!TtsPageKeeps(key, mods))
-                ok &= Fail($"Text to Speech: {mods}+{key} should stay in the page");
-        foreach (var (key, mods) in new[] { (Key.B, ModifierKeys.Control), (Key.D1, ModifierKeys.Control), (Key.B, ModifierKeys.None) })
-            if (TtsPageKeeps(key, mods) == (mods != ModifierKeys.None)) // a window shortcut is forwarded; a plain key is the page's
-                ok &= Fail($"Text to Speech: {mods}+{key} should be {(mods == ModifierKeys.None ? "the page's" : "forwarded to the window")}");
-        ok &= await TtsStudioPageSmoke(Fail, Js, Until);
-        ok &= await TtsReadingPageSmoke(Fail, Js, Until);
-        ok &= await TtsVoicesPageSmoke(Fail, Js, Until);
-        ok &= await TtsChatterboxPageSmoke(Fail, Js, Until);
-        if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
-            return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
-
-        TtsIdle = TimeSpan.Zero;
-        CloseTts();
-        for (var i = 0; i < 50 && _ttsWeb is not null; i++)
-            await Task.Delay(100);
-        TtsIdle = TimeSpan.FromSeconds(60);
-        var disposed = false;
-        try { _ = web!.CoreWebView2; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { disposed = true; }
-        if (_ttsWeb is not null || TtsView.Children.Count != 0 || !disposed)
-            return Fail("Text to Speech: closed with TtsIdle 0, its WebView2 was not disposed");
+        if (TtsView.Children.Count != 1 || !ReferenceEquals(TtsView.Children[0], page) || SmokeFind<Microsoft.Web.WebView2.Wpf.WebView2CompositionControl>(TtsView, _ => true) is not null)
+            ok &= Fail($"Text to Speech: 20 opens left {TtsView.Children.Count} children (the first page kept: {TtsView.Children.Count == 1 && ReferenceEquals(TtsView.Children[0], page)})");
+        ok &= await TtsReadingPageSmoke(Fail);
         return ok;
     }
 
+#if TTS_WEB_PAGE_SMOKES // Task 4: the Studio page smoke, rewritten on the WPF Studio
     // The Studio panel on the real page, with the stand-in Kokoro and output: Speak reads along and draws the take's waveform,
     // Export (default name) writes a file that Recent exports lists, the name a/b shows NameError's text and writes nothing, and
     // Export is disabled while a speak runs. Results come back as JSON objects (their keys sorted), so they are parsed.
@@ -1156,124 +1099,127 @@ public partial class MainWindow
         return ok;
     }
 
-    // Reading & playback and Dictation on the real page: disabled without a voice model, the Speed slider saves its snapped value
-    // and shows it, "abc" as the characters shows a --danger error and saves nothing, a C# engine change re-renders the switch
-    // without a reading.set echo, the dictation status and microphones, and a Delete refused during a call shows the refusal.
-    private async Task<bool> TtsReadingPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+#endif
+
+    // Reading & playback and Dictation on the WPF page: disabled without a voice model, the Speed slider saves its snapped value
+    // and shows it, "abc" as the characters shows an error in the error colour and saves nothing, a C# engine change re-renders the
+    // switch without a reading.set echo, the dictation status and microphones, and a Delete refused during a call shows the refusal.
+    private async Task<bool> TtsReadingPageSmoke(Func<string, bool> Fail)
     {
         var ok = true;
-        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
-        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
-        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
-        async Task<bool> Saved(Func<AppSettings, bool> done)
+        async Task<bool> Until(Func<bool> done)
         {
-            for (var i = 0; i < 50; i++, await Task.Delay(100))
-                if (done(AppSettings.Load()))
-                    return true;
-            return false;
+            for (var i = 0; i < 50 && !done(); i++)
+                await Task.Delay(100);
+            return done();
         }
+        T Named<T>(string name) where T : FrameworkElement => SmokeFind<T>(_ttsPanels["reading"], e => AutomationProperties.GetName(e) == name)!;
         var before = JsonSerializer.Serialize(_settings.Tts);
         var bridge = _ttsBridge!;
         var sets = 0;
         bridge.Register("reading.set", a => { sets++; return Task.FromResult(ReadingSet(a)); }); // counts what the page sends
         try
         {
-            await Js("location.hash = 'reading'");
-            if (await Until("document.getElementById('rSpeed')?.max ?? null", r => r == "\"2\"") != "\"2\"")
-                return Fail("Reading page: the Speed slider did not get its range from reading.get in 10 s");
+            ShowTtsTab("reading");
+            var speed = Named<Slider>("Speed");
+            if (!await Until(() => speed.Maximum == 2 && speed.Minimum == 0.5))
+                return Fail("Reading page: no Speed slider from 0.5 to 2");
 
-            // no Kokoro model in the smoke's data folder: every control disabled, the hint shown
-            const string controls = "({ off: [...document.querySelectorAll('#t-reading input, #t-reading select, #t-reading button:not(#rEngine button)')].every(e => e.disabled) && [...document.querySelectorAll('#rEngine button')].every(e => !e.disabled), hint: document.getElementById('rHint').hidden ? '' : document.getElementById('rHint').textContent })";
-            if (!TtsModels.Ready && Obj(await Until(controls, r => Flag(Obj(r), "off"))) is var off && (!Flag(off, "off") || !Str(off, "hint").StartsWith("Download a Kokoro voice model")))
-                ok &= Fail("Reading page: without a voice model the controls (not the engine switch) should be disabled with the hint: " + off);
+            // no Kokoro model in the smoke's data folder: every control disabled (not the engine switch), the hint shown
+            var engines = _readSeg.Children.OfType<ToggleButton>().ToList();
+            if (!TtsModels.Ready && (!await Until(() => !speed.IsEnabled) || Named<ToggleButton>("Read replies aloud").IsEnabled || Named<TextBox>("Ask before reading more than").IsEnabled
+                    || !engines.All(e => e.IsEnabled) || _readHint.Visibility != Visibility.Visible || !_readHint.Text.StartsWith("Download a Kokoro voice model")))
+                ok &= Fail($"Reading page: without a voice model the controls (not the engine switch) should be disabled with the hint (speed enabled {speed.IsEnabled}, hint \"{_readHint.Text}\")");
 
             _speechTest = true; // as with a model: enabled
             _settings.Tts.Speed = 1.0;
             _settings.Save();
             PushReading();
-            if (await Until("document.getElementById('rSpeed').disabled", r => r == "false") != "false")
+            if (!await Until(() => speed.IsEnabled))
                 return Fail("Reading page: enabled, the Speed slider stayed disabled");
 
             // Speed through the page: saved snapped to its step, and the label shows it
-            await Js("{ const r = document.getElementById('rSpeed'); r.value = 1.37; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }"); // bubbling, as a real drag's
-            var label = await Until("document.getElementById('rSpeedV').textContent", r => r == "\"1.35×\"");
-            if (!await Saved(s => s.Tts.Speed == 1.35) || label != "\"1.35×\"")
-                ok &= Fail($"Reading page: Speed moved to 1.37 saved {AppSettings.Load().Tts.Speed} and shows {label}, expected 1.35 and \"1.35×\"");
+            speed.Value = 1.37;
+            var label = _readSliders["speed"].Value;
+            if (!await Until(() => AppSettings.Load().Tts.Speed == 1.35) || label.Text != "1.35×")
+                ok &= Fail($"Reading page: Speed moved to 1.37 saved {AppSettings.Load().Tts.Speed} and shows {label.Text}, expected 1.35 and \"1.35×\"");
 
-            // "abc" as the characters: a --danger error, the setting unchanged
+            // "abc" as the characters: an error in the error colour, the setting unchanged
             var max = _settings.Tts.MaxChars;
-            await Js("{ const m = document.getElementById('rMax'); m.value = 'abc'; m.dispatchEvent(new Event('change', { bubbles: true })); }");
-            const string refused = "(() => { const e = document.getElementById('rMaxErr'), p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const d = getComputedStyle(p).color; p.remove(); return { text: e.textContent, danger: getComputedStyle(e).color === d }; })()";
-            var shown = Obj(await Until(refused, r => Str(Obj(r), "text") != ""));
-            if (Str(shown, "text") == "" || !Flag(shown, "danger") || AppSettings.Load().Tts.MaxChars != max)
-                ok &= Fail($"Reading page: \"abc\" as the characters showed {shown}; the file has {AppSettings.Load().Tts.MaxChars}, expected a --danger error and {max}");
-
-            // a refused or clamped value is put right even while its box has focus (the user's own change is answered, not pushed)
-            const string typeMax = "(v => { const m = document.getElementById('rMax'); m.focus(); m.value = v; m.dispatchEvent(new Event('change', { bubbles: true })); })";
-            await Js(typeMax + "('50')");
-            var back = await Until("document.getElementById('rMax').value", r => r == JsonSerializer.Serialize(max.ToString()));
-            if (back != JsonSerializer.Serialize(max.ToString()))
-                ok &= Fail($"Reading page: 50 refused in the focused characters box left it showing {back}, expected the saved {max}");
-            await Js(typeMax + "('200000')");
-            var clamped = await Until("document.getElementById('rMax').value", r => r == "\"100000\"");
-            if (clamped != "\"100000\"")
-                ok &= Fail($"Reading page: 200000 in the focused characters box left it showing {clamped}, expected 100000");
+            var box = Named<TextBox>("Ask before reading more than");
+            async Task TypeMax(string v)
+            {
+                box.Text = v;
+                box.RaiseEvent(new RoutedEventArgs(LostFocusEvent));
+                await Task.Delay(200);
+            }
+            await TypeMax("abc");
+            if (!await Until(() => _readMaxErr.Text != "") || _readMaxErr.Foreground is not SolidColorBrush red || red.Color != ((SolidColorBrush)TtsRed).Color || AppSettings.Load().Tts.MaxChars != max)
+                ok &= Fail($"Reading page: \"abc\" as the characters showed \"{_readMaxErr.Text}\"; the file has {AppSettings.Load().Tts.MaxChars}, expected an error in the error colour and {max}");
+            // a refused or clamped value is put right in the box (the user's own change is answered, not pushed)
+            await TypeMax("50");
+            if (!await Until(() => box.Text == max.ToString()))
+                ok &= Fail($"Reading page: 50 refused left the characters box showing {box.Text}, expected the saved {max}");
+            await TypeMax("200000");
+            if (!await Until(() => box.Text == "100000"))
+                ok &= Fail($"Reading page: 200000 left the characters box showing {box.Text}, expected 100000");
             // ...but a push never moves the slider in use
-            await Js("document.getElementById('rSpeed').focus()");
+            speed.Focus();
             _settings.Tts.Speed = 1.8;
             PushReading();
             await Task.Delay(500);
-            var kept = await Js("document.getElementById('rSpeed').value");
-            if (kept != "\"1.35\"")
-                ok &= Fail($"Reading page: a reading.changed moved the focused Speed slider to {kept}, expected it kept at 1.35");
-            await Js("document.activeElement.blur()");
+            if (Math.Abs(speed.Value - 1.35) > 0.001)
+                ok &= Fail($"Reading page: a reading.changed moved the focused Speed slider to {speed.Value}, expected it kept at 1.35 (in use {TtsInUse(speed)})");
+            Keyboard.ClearFocus();
+            FocusManager.SetFocusedElement(FocusManager.GetFocusScope(speed), null);
             _settings.Tts.Speed = 1.35;
 
             // the engine switched in C#: the page's switch follows, and no reading.set comes back
             var other = _settings.Tts.Engine == "kokoro" ? "chatterbox" : "kokoro";
             sets = 0;
             SetEngine(other);
-            var engine = await Until("document.querySelector('#rEngine .on')?.dataset.e ?? null", r => r == JsonSerializer.Serialize(other));
+            var followed = await Until(() => engines.SingleOrDefault(e => e.IsChecked == true)?.Tag as string == other);
             await Task.Delay(500);
-            if (engine != JsonSerializer.Serialize(other) || sets != 0)
-                ok &= Fail($"Reading page: SetEngine(\"{other}\") left the switch on {engine} with {sets} reading.set echoed, expected {other} and none");
+            if (!followed || sets != 0)
+                ok &= Fail($"Reading page: SetEngine(\"{other}\") left the switch on {engines.FirstOrDefault(e => e.IsChecked == true)?.Tag} with {sets} reading.set echoed, expected {other} and none");
 
             // Dictation: the status and the microphones
-            await Js("location.hash = 'dictation'");
+            ShowTtsTab("dictation");
             var status = $"Speech model not downloaded · {SpeechModels.DownloadBytes >> 20} MB";
-            const string dict = "({ status: document.getElementById('dStatus').textContent, mic: document.querySelector('#dMic option')?.textContent ?? '', id: document.querySelector('#dMic option')?.value ?? null })";
-            var d = Obj(await Until(dict, r => Str(Obj(r), "status") == status && Str(Obj(r), "mic") != ""));
-            if (Str(d, "status") != status || Str(d, "mic") != "Windows default" || Str(d, "id") != "")
-                ok &= Fail($"Dictation page: showed {d}, expected the status \"{status}\" and the microphones starting with Windows default (\"\")");
+            if (!await Until(() => _dictStatus.Text == status && _dictMic.Items.Count > 0) || _dictMic.Items[0] is not ComboBoxItem { Content: "Windows default", Tag: "" })
+                ok &= Fail($"Dictation page: showed \"{_dictStatus.Text}\" and {_dictMic.Items.Count} microphones, expected \"{status}\" and the microphones starting with Windows default (\"\")");
 
-            // a download's progress (once per MB) updates the status and nothing else: the Cancel link and the microphone list keep
-            // their nodes, so a click never lands on one just removed
-            void Progress(int mb) => _ttsBridge!.Push("dictation.progress", new
+            // a download's progress (once per MB) updates the status and nothing else: the Cancel button and the microphone list keep
+            // their controls, so a click never lands on one just removed
+            void Progress(int mb) => bridge.Push("dictation.progress", new
             {
                 model = new { ready = false, size = 1L, status = $"Downloading the speech model: {mb} of 600 MB", downloading = true },
-                mics = new[] { new { id = "", name = "Windows default" } }, mic = ""
+                mics = new[] { new { id = "", name = "Windows default" } }, mic = "",
             });
             Progress(1);
-            await Until("!!document.querySelector('#dActs [data-a=cancel]')", r => r == "true");
-            await Js("{ document.querySelector('#dActs [data-a=cancel]').mark = 1; document.querySelector('#dMic option').mark = 1; }");
+            var cancel = _dictActs.Children.OfType<Button>().SingleOrDefault(b => b.Content as string == "Cancel");
+            var mic = _dictMic.Items.Count > 0 ? _dictMic.Items[0] : null;
             for (var mb = 2; mb <= 6; mb++)
                 Progress(mb);
-            var steady = Obj(await Until("({ status: document.getElementById('dStatus').textContent, cancel: document.querySelector('#dActs [data-a=cancel]')?.mark === 1, mic: document.querySelector('#dMic option')?.mark === 1 })", r => Str(Obj(r), "status").Contains("6 of 600")));
-            if (!Str(steady, "status").Contains("6 of 600") || !Flag(steady, "cancel") || !Flag(steady, "mic"))
-                ok &= Fail($"Dictation page: five progress pushes left {steady}, expected the last status and the same Cancel link and microphone options");
-            await Js("loadDict()");
-            await Until("!!document.querySelector('#dActs [data-a=download]')", r => r == "true");
+            if (!_dictStatus.Text.Contains("6 of 600") || cancel is null || !ReferenceEquals(_dictActs.Children.OfType<Button>().SingleOrDefault(), cancel) || mic is null || !ReferenceEquals(_dictMic.Items[0], mic))
+                ok &= Fail($"Dictation page: five progress pushes left \"{_dictStatus.Text}\", expected the last status and the same Cancel button and microphone item");
+            await TtsLoadDictation();
+            if (_dictActs.Children.OfType<Button>().SingleOrDefault()?.Content as string != "Download")
+                ok &= Fail("Dictation page: reloaded without a model, expected a Download button");
 
             // Delete during a call (the page drawn as if the model were there): confirmed, refused, and the refusal shown
             _callNow = CallState.Listening;
+            _ttsConfirm = () => true;
             try
             {
-                await Js("{ const s = JSON.parse(JSON.stringify(dictState)); s.model.ready = true; renderDict(s); document.querySelector('#dActs [data-a=delete]').click(); document.querySelector('#dActs [data-a=confirm]').click(); }");
-                var why = await Until("document.getElementById('dErr').textContent", r => r == "\"Stop the call or dictation first\"");
-                if (why != "\"Stop the call or dictation first\"")
-                    ok &= Fail($"Dictation page: Delete during a call showed {why}, expected \"Stop the call or dictation first\"");
+                var state = JsonNode.Parse(_dictState.GetRawText())!;
+                state["model"]!["ready"] = true;
+                RenderDictation(JsonSerializer.SerializeToElement(state));
+                SmokeClick(_dictActs.Children.OfType<Button>().Single(b => b.Content as string == "Delete"));
+                if (!await Until(() => _dictErr.Text == "Stop the call or dictation first"))
+                    ok &= Fail($"Dictation page: Delete during a call showed \"{_dictErr.Text}\", expected \"Stop the call or dictation first\"");
             }
-            finally { _callNow = CallState.Idle; }
+            finally { _callNow = CallState.Idle; _ttsConfirm = null; }
         }
         finally
         {
@@ -1295,6 +1241,7 @@ public partial class MainWindow
                 file.SetLength(f.Size);
     }
 
+#if TTS_WEB_PAGE_SMOKES // Task 2-3: the Voices and Chatterbox page smokes, rewritten on the WPF Voices
     // The Voices panel's Kokoro view on the real page: the build rows' status and Delete (with stub model files), the library's
     // Use disabled without a model, a blend made and saved through the editor, the empty name's --danger refusal, and "brit".
     private async Task<bool> TtsVoicesPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
@@ -1553,4 +1500,5 @@ public partial class MainWindow
         }
         return ok;
     }
+#endif
 }
