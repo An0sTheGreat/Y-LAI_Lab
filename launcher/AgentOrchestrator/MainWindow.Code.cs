@@ -12,7 +12,8 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private readonly List<LauncherLogic.CodeFolder> CodeExtraFolders = new(); // folders beyond the project the worker may use
-    private bool _codeStartRequested; // the worker called start_project: the run starts once the turn succeeds
+    private bool _codeStartRequested; // the worker called start_project: once the turn succeeds the user is asked to start the run
+    private Action? _startProjectHook; // --run-smoke: stands in for StartCodeProject (no engine is started)
 
     // The conversation's worker: the lead (it does the work and may delegate to the other workers), or the worker a chat
     // talked to before it worked in a folder (a Remote API model, say), while it is set up.
@@ -152,14 +153,17 @@ public partial class MainWindow
 
     private const string WorkflowRootRefusal = "Choose a project folder — the Agent Orchestrator folder itself can't be a Code project";
 
-    // A completed Code turn: its exchange is in the history; start the run if the worker asked for it (and the folder
-    // was not changed meanwhile: the run would start in another folder). StartCodeProject refuses a folder without PROJECT.md.
+    // A completed Code turn: its exchange is in the history. When the worker asked for the run (and the folder was not
+    // changed meanwhile: the run would start in another folder) the user is asked; only Start starts it. The Start project
+    // button and Ctrl+Enter, the user's own, start it at once. StartCodeProject refuses a folder without PROJECT.md.
     private void CodeTurnFinished()
     {
         SaveCodeConversation();
-        if (_codeStartRequested && SameFolder(SelectedProjectPath(), _codeConv?.Folder))
-            StartCodeProject();
+        var requested = _codeStartRequested && SameFolder(SelectedProjectPath(), _codeConv?.Folder);
         _codeStartRequested = false;
+        if (requested && Choose("Start the project run?", $"The model asked to start the project run in {Path.GetFileName(SelectedProjectPath().TrimEnd('\\', '/'))}.",
+                ("Start", "start"), ("Not now", "later")) == "start")
+            StartCodeProject();
     }
 
     // One tool call: the name and its path or pattern as the title, the result folded inside.
@@ -907,6 +911,11 @@ public partial class MainWindow
     // without one nothing starts and no model is asked to write it; the user adds it (with a model, Add PROJECT.md… or the template).
     private void StartCodeProject()
     {
+        if (_startProjectHook is { } hook)
+        {
+            hook();
+            return;
+        }
         var folder = SelectedProjectPath();
         if (_chatBusy || _process is not null || _workflowRoot is null)
             return;
