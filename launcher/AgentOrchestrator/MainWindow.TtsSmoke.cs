@@ -25,6 +25,21 @@ public partial class MainWindow
         if (tags != expected && !tags.StartsWith(expected + ",")) // what follows SECTION:CODE (its lists) is not this check's
             return Fail($"sidebar tags [{tags}], expected [{expected}]");
 
+        // Collapsing CREATOR SUITE hides its rows and is saved; a rebuild keeps it; expanding shows them again.
+        Button Header(string tag) => SidebarList.Children.OfType<Button>().First(r => r.Tag as string == tag);
+        bool Shown(string tag) => SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == tag).Visibility == Visibility.Visible;
+        _settings.SidebarSectionsCollapsed.Remove("CREATOR SUITE");
+        RefreshSidebarList();
+        SmokeClick(Header("GROUP:CREATOR SUITE"));
+        if (Shown("+Images") || Shown("+Text to Speech") || !Shown("+Skills") || !_settings.SidebarSectionsCollapsed.Contains("CREATOR SUITE"))
+            return Fail("sidebar: collapsing CREATOR SUITE hides its rows only and is saved");
+        RefreshSidebarList();
+        if (Shown("+Images") || !_settings.SidebarSectionsCollapsed.Contains("CREATOR SUITE"))
+            return Fail("sidebar: a rebuild lost the collapsed CREATOR SUITE");
+        SmokeClick(Header("GROUP:CREATOR SUITE"));
+        if (!Shown("+Images") || _settings.SidebarSectionsCollapsed.Contains("CREATOR SUITE"))
+            return Fail("sidebar: expanding CREATOR SUITE shows its rows again");
+
         // Memory & Knowledge: one page, Memory on top; a change redraws only its own section (same Knowledge row objects, same scroll offset).
         SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+Memory & Knowledge"));
         bool Has(string s) => SmokeFind<TextBlock>(LearningView, t => t.Text.Contains(s)) is not null;
