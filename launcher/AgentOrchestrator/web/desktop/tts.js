@@ -721,6 +721,7 @@ $('vView').onclick = e => {
   $('vView').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
   $('vv-kokoro').hidden = b.dataset.v !== 'kokoro';
   $('vv-chatterbox').hidden = b.dataset.v !== 'chatterbox';
+  cbDraw(); // the waveform was sized while hidden
 };
 
 // ---- Voices › Chatterbox (cb.*): the runtime row, the voices list and the voice maker ----
@@ -729,7 +730,7 @@ $('vView').onclick = e => {
 // A draft stays in C# under its clipId (one at a time); its waveform is drawn from peaks, --line bars under an --accent selection.
 const CB_DEFAULT = 'af_heart'; // Tts.Default: the pickers' first choice, as the old KokoroPicker
 let cState = null, cAsk = false, cKey = '', cBusy = false, cVoices = [], cRenaming = '', cDelAsk = '', cDelBusy = false;
-let cDraft = null, cEditing = null, cRecording = false, cSrcBusy = false, cSaveBusy = false, cGrab = null;
+let cGen = 0, cDraft = null, cEditing = null, cRecording = false, cSrcBusy = false, cSaveBusy = false, cGrab = null;
 const cErr = t => { $('cErr').textContent = t || ''; };
 const cAddErr = t => { $('cAddErr').textContent = t || ''; };
 const cNote = t => { $('cNote').textContent = t || ''; };
@@ -891,20 +892,24 @@ function cbDraw() {
 on('theme', cbDraw);
 addEventListener('resize', cbDraw);
 function cbShowDraft(c, voice = null) {
+  const keep = !voice && cEditing !== null; // a new source during an edit swaps only the clip: the name and the sliders stay (as SetDraft)
   cDraft = c;
-  cEditing = voice ? voice.name : null;
+  if (voice) cEditing = voice.name;
+  else if (!keep) cEditing = null;
   cNote(c.status);
   cAddErr('');
   $('cStart').max = c.startMax;
   $('cStart').value = 0;
   $('cLen').max = c.lengthMax;
   $('cLen').value = c.lengthDefault;
-  $('cName').value = c.suggestedName;
-  $('cTemp').value = voice ? voice.temp : 0.8;
-  $('cEx').value = voice ? voice.ex : 0.5;
-  $('cCfg').value = voice ? voice.cfg : 0.5;
-  $('cFallback').value = voice ? voice.fallback : CB_DEFAULT;
-  if (!$('cFallback').value) $('cFallback').value = CB_DEFAULT;
+  if (!keep) {
+    $('cName').value = c.suggestedName;
+    $('cTemp').value = voice ? voice.temp : 0.8;
+    $('cEx').value = voice ? voice.ex : 0.5;
+    $('cCfg').value = voice ? voice.cfg : 0.5;
+    $('cFallback').value = voice ? voice.fallback : CB_DEFAULT;
+    if (!$('cFallback').value) $('cFallback').value = CB_DEFAULT;
+  }
   $('cEditor').hidden = false;
   cbDraw();
   cbShowSel();
@@ -917,14 +922,14 @@ function cbClose() {
 const cbAt = e => { const r = $('cWv').getBoundingClientRect(); return (e.clientX - r.left) / r.width * cDraft.seconds; };
 const cbMove = t => { $('cStart').value = Math.round((t - cGrab) * 10) / 10; cbShowSel(); }; // the range clamps it to 0..startMax
 $('cWv').addEventListener('pointerdown', e => {
-  if (!cDraft) return;
+  if (!cDraft || e.button !== 0) return;
   const t = cbAt(e), s = +$('cStart').value, l = +$('cLen').value;
   cGrab = t >= s && t <= s + l ? t - s : 0; // grabbed inside: it moves with the pointer; outside: it starts there
   $('cWv').setPointerCapture(e.pointerId);
   cbMove(t);
 });
 $('cWv').addEventListener('pointermove', e => { if (cGrab !== null && cDraft) cbMove(cbAt(e)); });
-['pointerup', 'pointercancel'].forEach(t => $('cWv').addEventListener(t, () => { cGrab = null; }));
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => $('cWv').addEventListener(t, () => { cGrab = null; }));
 
 // The sources: each answers a clip (or null when the file dialog is cancelled); a busy flag stops a double click.
 async function cbSource(cmd, args, making) {
@@ -969,9 +974,11 @@ $('cRec').onclick = async () => {
       cNote(r.status);
       cAddErr('');
     } else {
+      const gen = cGen;
       const c = await call('cb.recordStop');
       cbRecDone();
-      cbShowDraft(c);
+      if (gen !== cGen) call('cb.discard', { clipId: c.clipId }).catch(() => {}); // Cancel came meanwhile: the editor stays closed
+      else cbShowDraft(c);
     }
   } catch (e) {
     const pushed = was && !cRecording; // cb.recorded (20 s) ended it first: "Not recording" is no news
@@ -981,7 +988,10 @@ $('cRec').onclick = async () => {
   cSrcBusy = false;
 };
 on('cb.level', l => { if (cRecording) $('cLevel').value = l.level; });
-on('cb.recorded', c => { if (cRecording) { cbRecDone(); cbShowDraft(c); } });
+on('cb.recorded', c => {
+  if (cRecording) { cbRecDone(); cbShowDraft(c); }
+  else if (!cDraft) call('cb.discard', { clipId: c.clipId }).catch(() => {}); // arrived after Cancel
+});
 
 const cSel = () => ({ clipId: cDraft.clipId, start: +$('cStart').value, length: +$('cLen').value });
 const cVoice = () => ({ ...cSel(), temp: +$('cTemp').value, ex: +$('cEx').value, cfg: +$('cCfg').value, fallback: $('cFallback').value });
@@ -1000,6 +1010,7 @@ $('cSave').onclick = async () => {
   cSaveBusy = false;
 };
 $('cCancel').onclick = () => { // as CloseChatterboxEditor: any recording stops and the draft goes
+  cGen++;
   if (cRecording) { cbRecDone(); call('cb.recordStop').then(c => call('cb.discard', { clipId: c.clipId }), () => {}); }
   if (cDraft) call('cb.discard', { clipId: cDraft.clipId }).catch(() => {});
   cbClose();
@@ -1032,5 +1043,5 @@ on('reading.changed', s => {
     call('blend.list').then(cbPickers, () => {});
   }
 });
-addEventListener('hashchange', () => { if (location.hash === '#voices') loadKokoro(); });
+addEventListener('hashchange', () => { if (location.hash === '#voices') { loadKokoro(); cbDraw(); } });
 loadKokoro();
