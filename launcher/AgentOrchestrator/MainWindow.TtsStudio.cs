@@ -211,9 +211,9 @@ public partial class MainWindow
     {
         if (cancelMaking)
         {
-            _studioCancel?.Cancel();
             if (_take is { Complete: false } half)
-                half.Abandoned = true;
+                half.Abandoned = true; // before the cancel, so the making never sees a cancel on a take not yet abandoned
+            _studioCancel?.Cancel();
         }
         _studioTimer?.Stop();
         if (_studioOut is not { } output)
@@ -341,6 +341,7 @@ public partial class MainWindow
             voice.Temperature = StudioNum(a, "temp") ?? voice.Temperature;
         }
         _settings.Save();
+        PushReading(); // Reading & playback shows the speed
         return null;
     }
 

@@ -181,6 +181,7 @@ async function speak() {
       hasTake = !!r.kept;
       say(r.kept ? 'Stopped. The part made so far can be played.' : 'Stopped.');
       showReader(false);
+      if (r.kept) drawWave(await call('studio.peaks', { bars: BARS }));
     }
     else {
       hasTake = true; dur = r.seconds;
@@ -274,7 +275,8 @@ $('export').onclick = async () => {
     nameTouched = false;
     defaultName();
     drawRecent();
-    if (hasTake) { dur = r.seconds; drawWave(await call('studio.peaks', { bars: BARS })); drawPos(0); } // the export may have made the take again
+    hasTake = true; dur = r.seconds; // the export made the take (or reused it), which Play plays
+    try { drawWave(await call('studio.peaks', { bars: BARS })); drawPos(0); } catch (e) { err(e); } // the file is saved: not the export's failure
   } catch (e) { expMsg(e, true); }
   finally { exporting = false; sync(); }
 };

@@ -178,6 +178,7 @@ public partial class MainWindow
         if (voice is not null) _settings.Tts.Voice = voice;
         if (speed is { } x) _settings.Tts.Speed = x;
         _settings.Save();
+        PushReading();
         return WebVoiceState();
     }
 

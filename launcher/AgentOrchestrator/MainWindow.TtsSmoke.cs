@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -64,7 +64,8 @@ public partial class MainWindow
         if (!ReferenceEquals(SmokeFind<Button>(LearningView, b => b.Tag as string == feedRemove.Tag as string), feedRemove))
             return Fail("Memory & Knowledge: a memory change redrew the Knowledge feed rows");
         var studio = await TtsStudioSmoke(Fail);
-        return await TtsWebSmoke(Fail) && studio;
+        var reading = await TtsSettingsSmoke(Fail);
+        return await TtsWebSmoke(Fail) && studio && reading;
     }
 
     // The Studio's studio.* commands (MainWindow.TtsStudio.cs), driven through a TtsBridge of its own (JSON in, the posted
@@ -253,6 +254,113 @@ public partial class MainWindow
             _studioKokoro = null;
             _studioChatterbox = null;
             _studioOutput = null;
+        }
+        return ok;
+    }
+
+    // Reading & playback and Dictation (MainWindow.TtsSettingsBridge.cs): the reading.* and dictation.* commands through a
+    // TtsBridge of their own, each change read back from the settings file.
+    private async Task<bool> TtsSettingsSmoke(Func<string, bool> Fail)
+    {
+        var ok = true;
+        var posted = new List<string>();
+        var bridge = new TtsBridge(posted.Add);
+        RegisterTtsSettings(bridge);
+        var id = 0;
+        async Task<JsonElement> Cmd(string cmd, object? args = null)
+        {
+            var mine = ++id;
+            await bridge.Receive(JsonSerializer.Serialize(new { id = mine, cmd, args }));
+            return posted.Select(p => JsonDocument.Parse(p).RootElement)
+                .LastOrDefault(r => r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.GetInt32() == mine);
+        }
+        static bool Ok(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
+        var t = _settings.Tts;
+        var before = JsonSerializer.Serialize(t);
+        try
+        {
+            // every field: set through the bridge, read back from the settings file (sliders rounded to their step, MaxChars clamped)
+            t.Device = "Gone speaker"; // saved but unplugged: still listed, so the choice is not lost
+            _settings.Save();
+            var got = await Cmd("reading.get");
+            if (!Ok(got) || !got.GetProperty("result").GetProperty("speakers").EnumerateArray().Any(s => s.GetProperty("id").GetString() == "Gone speaker"))
+                ok &= Fail("Reading: reading.get should list the saved, unplugged speaker: " + got);
+            var role = _cards.FirstOrDefault(c => !c.Hidden)?.Role;
+            var other = Tts.Voices.First(v => v.Name != Tts.Default).Name;
+            var cases = new (string Field, object Value, Func<TtsSettings, object> Read, object Expect)[]
+            {
+                ("engine", "chatterbox", s => s.Engine, "chatterbox"),
+                ("engine", "kokoro", s => s.Engine, "kokoro"),
+                ("voice", other, s => s.Voice, other),
+                ("speed", 1.37, s => s.Speed, 1.35),
+                ("volume", 0.42, s => s.Volume, 0.4),
+                ("pauseMs", 330, s => s.SentencePauseMs, 350),
+                ("device", "", s => s.Device, ""),
+                ("autoRead", !t.AutoRead, s => s.AutoRead, !t.AutoRead),
+                ("callBargeIn", !t.CallBargeIn, s => s.CallBargeIn, !t.CallBargeIn),
+                ("skipCode", !t.SkipCode, s => s.SkipCode, !t.SkipCode),
+                ("readHeadings", !t.ReadHeadings, s => s.ReadHeadings, !t.ReadHeadings),
+                ("tableSummary", !t.TableSummary, s => s.TableSummary, !t.TableSummary),
+                ("readThinking", !t.ReadThinking, s => s.ReadThinking, !t.ReadThinking),
+                ("maxChars", "5,000", s => s.MaxChars, 5000),
+                ("maxChars", 250000, s => s.MaxChars, 100000),
+                ("worker", new { role, voice = "cb:Default" }, s => s.WorkerVoices.GetValueOrDefault(role ?? "", ""), "cb:Default"),
+                ("worker", new { role, voice = "" }, s => s.WorkerVoices.GetValueOrDefault(role ?? "", "?"), "?"),
+            };
+            if (role is null)
+                ok &= Fail("Reading: no worker card to give a voice");
+            foreach (var (field, value, read, expect) in cases)
+            {
+                var r = await Cmd("reading.set", new { field, value });
+                var saved = read(AppSettings.Load().Tts);
+                if (!Ok(r) || JsonSerializer.Serialize(saved) != JsonSerializer.Serialize(expect))
+                    ok &= Fail($"Reading: reading.set {field} = {JsonSerializer.Serialize(value)} answered {r}; the file has {JsonSerializer.Serialize(saved)}, expected {JsonSerializer.Serialize(expect)}");
+            }
+
+            // MaxChars that is not a number, or below 100: refused, the saved value kept
+            foreach (var bad in new[] { "abc", "50" })
+                if (await Cmd("reading.set", new { field = "maxChars", value = bad }) is var r && (Ok(r) || AppSettings.Load().Tts.MaxChars != 100000))
+                    ok &= Fail($"Reading: maxChars \"{bad}\" answered {r}, expected ok:false and 100000 kept");
+
+            // a change made elsewhere (the engine switched outside the page) is pushed as reading.changed
+            var pushes = posted.Count(p => p.Contains("\"reading.changed\""));
+            SetEngine("chatterbox");
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            var pushed = posted.Where(p => p.Contains("\"reading.changed\"")).Skip(pushes).Select(p => JsonDocument.Parse(p).RootElement.GetProperty("data")).ToList();
+            if (!pushed.Any(d => d.GetProperty("engine").GetString() == "chatterbox"))
+                ok &= Fail($"Reading: SetEngine(\"chatterbox\") pushed {pushed.Count} reading.changed, expected one with engine chatterbox");
+
+            // Dictation: no model in the smoke's data folder; the microphone choice persists
+            var dict = await Cmd("dictation.get");
+            if (!Ok(dict) || dict.GetProperty("result").GetProperty("model") is var m && (m.GetProperty("ready").GetBoolean()
+                || m.GetProperty("status").GetString() != $"Speech model not downloaded · {SpeechModels.DownloadBytes >> 20} MB"))
+                ok &= Fail("Dictation: dictation.get in a fresh data folder answered " + dict + ", expected ready:false and the not-downloaded status");
+            _settings.Microphone = "Gone mic";
+            _settings.Save();
+            var mic = await Cmd("dictation.setMic", new { name = "Windows default" });
+            if (!Ok(mic) || AppSettings.Load().Microphone != "")
+                ok &= Fail($"Dictation: setMic Windows default answered {mic}; the file has \"{AppSettings.Load().Microphone}\", expected \"\"");
+
+            // delete: refused unless confirmed; confirmed, it removes the Parakeet files only (Kokoro shares the folder)
+            var parakeet = SpeechModels.ModelFile("tokens.txt");
+            var kokoro = Path.Combine(SpeechModels.Folder, "kokoro-smoke", "keep.bin");
+            foreach (var f in new[] { parakeet, kokoro })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+                File.WriteAllText(f, "x");
+            }
+            var unconfirmed = await Cmd("dictation.delete");
+            if (Ok(unconfirmed) || !File.Exists(parakeet))
+                ok &= Fail("Dictation: delete without confirmed answered " + unconfirmed + ", expected ok:false and the files kept");
+            var deleted = await Cmd("dictation.delete", new { confirmed = true });
+            if (!Ok(deleted) || File.Exists(parakeet) || !File.Exists(kokoro))
+                ok &= Fail($"Dictation: delete confirmed answered {deleted}; Parakeet's file {(File.Exists(parakeet) ? "kept" : "gone")}, Kokoro's {(File.Exists(kokoro) ? "kept" : "gone")}, expected gone and kept");
+        }
+        finally
+        {
+            _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
+            _settings.Microphone = "";
+            _settings.Save();
         }
         return ok;
     }
