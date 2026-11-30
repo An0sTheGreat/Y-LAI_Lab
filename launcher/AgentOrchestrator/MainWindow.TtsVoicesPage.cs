@@ -35,8 +35,8 @@ public partial class MainWindow
         AutomationProperties.SetName((ToggleButton)view.Children[0], "Kokoro settings");
         AutomationProperties.SetName((ToggleButton)view.Children[1], "Chatterbox settings");
         var kokoro = new StackPanel();
-        var chatterbox = new StackPanel { Visibility = Visibility.Collapsed, Tag = "TtsVoices:chatterbox" }; // Task 3 builds it
-        chatterbox.Children.Add(TtsText("This part of Text to Speech is being rebuilt.", 13, muted: true));
+        var chatterbox = new StackPanel { Visibility = Visibility.Collapsed, Tag = "TtsVoices:chatterbox" };
+        BuildTtsChatterbox(chatterbox);
         void Show(string v)
         {
             foreach (ToggleButton b in view.Children)
@@ -158,6 +158,7 @@ public partial class MainWindow
         }
         catch (TtsCommandException e) { BlendMsg(e.Message, bad: true); }
         await LoadLib();
+        await TtsLoadChatterbox();
     }
 
     private void RenderVoicesGate(JsonElement s)
