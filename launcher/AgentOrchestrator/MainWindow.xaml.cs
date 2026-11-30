@@ -5418,7 +5418,7 @@ public partial class MainWindow : Window
         timer.Start();
     }
 
-    // Window shortcuts. They arrive after the focused control, so a key a text box uses itself never reaches here.
+    // Window shortcuts. They run in the window's preview, before the focused control: keys a text box needs (Ctrl+Enter in the Studio) are let through by the cases below.
     // Preview, so a focused button (which clicks on Enter regardless of modifiers) cannot swallow a shortcut.
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
