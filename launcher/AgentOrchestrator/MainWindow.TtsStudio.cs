@@ -10,7 +10,8 @@ namespace AgentOrchestrator;
 // The Text to Speech tab's Studio: the studio.* bridge commands and its one take. A take is made sentence by sentence on a
 // background task (VoiceReader: Kokoro, or Chatterbox with its stand-in) and plays through one output on the saved speaker as it
 // grows, with SentencePauseMs between sentences and Volume applied as it plays. Stop cancels the making and the playing and drops a
-// half-made take; chat read-aloud, a call or the page going away (StudioHalt) cancel and stop too but keep the take, so Play resumes it.
+// half-made take; chat read-aloud or a call (StudioHalt) cancel and stop too but keep the take, so Play resumes it. The page going
+// away only stops the playing: the making (an export in flight) carries on.
 public partial class MainWindow
 {
     // --tts-smoke's stand-ins (null: the real engines and a WaveOutEvent).
@@ -21,7 +22,7 @@ public partial class MainWindow
     private TtsBridge? _studioBridge; // where the Studio's events go: the bridge last registered
     private StudioTake? _take;
     private CancellationTokenSource? _studioCancel;
-    private JsonElement _studioVoice; // the last speak's voice arguments, which an export that has to make its take uses
+    private JsonElement _studioVoice; // the last speak's voice arguments, which an export without its own uses
     private IWavePlayer? _studioOut;
     private DispatcherTimer? _studioTimer;
 
@@ -150,7 +151,7 @@ public partial class MainWindow
             chatterbox.WarmUp();
         StudioStop();
         var cancel = _studioCancel = new CancellationTokenSource();
-        var take = _take = new StudioTake(text, (float)_settings.Tts.Volume, Tts.Rate * _settings.Tts.SentencePauseMs / 1000);
+        var take = _take = new StudioTake(StudioKey(text, choice, speed), (float)_settings.Tts.Volume, Tts.Rate * _settings.Tts.SentencePauseMs / 1000);
         if (play)
             try { StudioPlay(); }
             catch (Exception) { _take = null; throw; } // the speaker is missing: say so, with no take left half made
@@ -185,6 +186,10 @@ public partial class MainWindow
         }
         return take;
     }
+
+    // What a take was made from: an export reuses the take only when its text, voice and sliders are the same.
+    private static string StudioKey(string text, VoiceChoice c, float speed) =>
+        $"{c.Name}|{speed}|{c.Chatterbox?.Exaggeration}|{c.Chatterbox?.Cfg}|{c.Chatterbox?.Temperature}\n{text}";
 
     private void StudioPush(string evt, object data) => Dispatcher.InvokeAsync(() => _studioBridge?.Push(evt, data));
 
@@ -254,7 +259,7 @@ public partial class MainWindow
             return;
         }
         if (take.Ended)
-            StudioHalt();
+            StudioHalt(false); // a complete take: there is no making left to cancel (an export's may be running)
         else
             StudioPushPlaying(true);
     }
@@ -281,11 +286,13 @@ public partial class MainWindow
         var folder = WebField(a, "folder") is { Length: > 0 } f ? f : StudioFolder;
         if (await Task.Run(() => TtsStudio.ExportError(folder)) is { } cannot)
             throw new InvalidOperationException(cannot);
-        if (_take is not { Complete: true } take || take.Text != text)
+        var voice = WebField(a, "voice") is { Length: > 0 } ? a : _studioVoice; // the page's selected voice and sliders
+        var (choice, speed) = StudioChoice(voice);
+        if (_take is not { Complete: true } take || take.Key != StudioKey(text, choice, speed))
         {
             if (InCall)
                 throw new InvalidOperationException("End the call first"); // making it would synthesise alongside the call's voice
-            take = await StudioMake(text, _studioVoice, play: false) ?? throw new InvalidOperationException("Stopped before the take was made");
+            take = await StudioMake(text, voice, play: false) ?? throw new InvalidOperationException("Stopped before the take was made");
         }
         var stem = string.IsNullOrWhiteSpace(name) ? TtsStudio.DefaultName(text, DateTime.Now) : name;
         var samples = take.Samples();
@@ -339,9 +346,9 @@ public partial class MainWindow
 
     // A take as it is made: its samples (the sentences, SentencePauseMs of silence between them) grow on the making thread while
     // the output reads them; it reads silence while waiting for the next sentence, and Volume is applied as it plays.
-    private sealed class StudioTake(string text, float volume, int pause) : IWaveProvider
+    private sealed class StudioTake(string key, float volume, int pause) : IWaveProvider
     {
-        public readonly string Text = text;
+        public readonly string Key = key; // StudioKey: the text and the voice it is made with
         public volatile bool Complete;
         public volatile bool Abandoned; // its making was cancelled: it will not grow, so playing it ends at its last sentence
         private bool Finished => Complete || Abandoned;

@@ -77,7 +77,8 @@ public partial class MainWindow
         RegisterStudio(bridge);
         var calls = 0;
         var tone = Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 2 * Math.PI * 440 / Tts.Rate))).ToArray();
-        Func<string, VoiceChoice, float, CancellationToken, float[]> toneKokoro = (_, _, _, _) => { Interlocked.Increment(ref calls); return tone; };
+        var lastVoice = "";
+        Func<string, VoiceChoice, float, CancellationToken, float[]> toneKokoro = (_, v, _, _) => { lastVoice = v.Name; Interlocked.Increment(ref calls); return tone; };
         _studioKokoro = toneKokoro;
         _studioOutput = () => new Tts.FakeOutput();
         var id = 0;
@@ -149,6 +150,13 @@ public partial class MainWindow
             var edited = await Cmd("studio.export", new { text = "One. Two. Four.", name = "edited", folder = "", kbps = 192, openAfter = false });
             if (!Ok(edited) || calls != callsBefore + 3)
                 ok &= Fail($"Studio: exporting an edited text answered {edited} after {calls - callsBefore} sentences made, expected 3");
+
+            // the same text exported with another voice: made again in that voice (an export never uses a stale voice)
+            var other = Tts.Voices.First(v => v.Name != Tts.Default).Name;
+            callsBefore = calls;
+            var revoiced = await Cmd("studio.export", new { text = "One. Two. Four.", name = "revoiced", folder = "", kbps = 192, openAfter = false, voice = other, engine = "kokoro" });
+            if (!Ok(revoiced) || calls != callsBefore + 3 || lastVoice != other)
+                ok &= Fail($"Studio: exporting with the voice {other} answered {revoiced} after {calls - callsBefore} sentences made in {lastVoice}, expected 3 in {other}");
 
             // a folder under a file: refused with ExportError's text
             var under = Path.Combine(firstPath, "sub");
@@ -325,6 +333,7 @@ public partial class MainWindow
         foreach (var (key, mods) in new[] { (Key.B, ModifierKeys.Control), (Key.D1, ModifierKeys.Control), (Key.B, ModifierKeys.None) })
             if (TtsPageKeeps(key, mods) == (mods != ModifierKeys.None)) // a window shortcut is forwarded; a plain key is the page's
                 ok &= Fail($"Text to Speech: {mods}+{key} should be {(mods == ModifierKeys.None ? "the page's" : "forwarded to the window")}");
+        ok &= await TtsStudioPageSmoke(Fail, Js, Until);
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
@@ -337,6 +346,97 @@ public partial class MainWindow
         try { _ = web!.CoreWebView2; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { disposed = true; }
         if (_ttsWeb is not null || TtsView.Children.Count != 0 || !disposed)
             return Fail("Text to Speech: closed with TtsIdle 0, its WebView2 was not disposed");
+        return ok;
+    }
+
+    // The Studio panel on the real page, with the stand-in Kokoro and output: Speak reads along and draws the take's waveform,
+    // Export (default name) writes a file that Recent exports lists, the name a/b shows NameError's text and writes nothing, and
+    // Export is disabled while a speak runs. Results come back as JSON objects (their keys sorted), so they are parsed.
+    private async Task<bool> TtsStudioPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    {
+        var ok = true;
+        var output = Path.Combine(AppSettings.DataRoot, "TTS_Output");
+        string[] Mp3s() => Directory.Exists(output) ? Directory.GetFiles(output, "*.mp3") : [];
+        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
+        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        static int Num(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+        var tone = Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 2 * Math.PI * 440 / Tts.Rate))).ToArray();
+        _studioKokoro = (_, _, _, _) => tone;
+        _studioOutput = () => new Tts.FakeOutput();
+        try
+        {
+            await Js("location.hash = 'studio'");
+            if (await Until("document.querySelectorAll('#t-studio #voice option').length", r => int.TryParse(r, out var n) && n > 0) is var listed && !(int.TryParse(listed, out var count) && count > 0))
+                return Fail("Studio page: no voices listed in 10 s (" + listed + ")");
+
+            // Speak 3 sentences: the status reaches "Ready:", a sentence is highlighted in the read-along, and the waveform has bars
+            await Js("""
+                {
+                window.__seen = { status: [], now: false };
+                const st = document.getElementById('status'), rd = document.getElementById('reader');
+                new MutationObserver(() => __seen.status.push(st.textContent)).observe(st, { childList: true, characterData: true, subtree: true });
+                new MutationObserver(rs => { for (const r of rs) if ((r.oldValue || '').includes('now') || r.target.classList?.contains('now') || [...r.addedNodes].some(n => n.classList?.contains('now'))) __seen.now = true; })
+                    .observe(rd, { attributes: true, attributeFilter: ['class'], attributeOldValue: true, childList: true, subtree: true });
+                const t = document.getElementById('text'); t.value = 'One fish swims. Two birds fly. Three cats nap.'; t.dispatchEvent(new Event('input'));
+                document.getElementById('speak').click();
+                }
+                """);
+            const string spoken = "({ ready: __seen.status.some(s => s.startsWith('Ready:')), now: __seen.now, bars: [...document.querySelectorAll('#wave i')].filter(b => parseFloat(b.style.height) > 20).length, status: __seen.status.join(' | ') })";
+            var said = Obj(await Until(spoken, r => Obj(r) is var o && Flag(o, "ready") && Flag(o, "now") && Num(o, "bars") >= 10));
+            if (!Flag(said, "ready") || !Flag(said, "now") || Num(said, "bars") < 10)
+                ok &= Fail("Studio page: Speak gave " + said + ", expected a Ready: status, a highlighted sentence and at least 10 waveform bars");
+            await Until("document.getElementById('speakLbl').textContent", r => r != "\"Stop\"");
+
+            // Export with the default name: a new file, listed under Recent exports
+            var before = Mp3s();
+            await Js("document.getElementById('export').click()");
+            string? made = null, hist = null;
+            for (var i = 0; i < 100 && (made is null || hist?.Contains(Path.GetFileName(made)) != true); i++)
+            {
+                await Task.Delay(100);
+                made = Mp3s().Except(before).FirstOrDefault();
+                hist = await Js("document.getElementById('hist').textContent");
+            }
+            if (made is null || hist?.Contains(Path.GetFileName(made)) != true)
+                ok &= Fail($"Studio page: Export made {made ?? "no file"}; Recent exports shows {hist}");
+
+            // The name a/b: the error line shows NameError's text in --danger, and Export writes nothing
+            var nameError = TtsStudio.NameError("a/b")!;
+            await Js("{ const n = document.getElementById('name'); n.value = 'a/b'; n.dispatchEvent(new Event('input')); }"); // a block: each script's consts are its own
+            const string probe = "({ text: document.getElementById('nameErr').textContent, color: getComputedStyle(document.getElementById('nameErr')).color, danger: (() => { const p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; })() })";
+            var shown = Obj(await Until(probe, r => Str(Obj(r), "text") == nameError));
+            if (Str(shown, "text") != nameError || Str(shown, "color") != Str(shown, "danger"))
+                ok &= Fail($"Studio page: the name a/b shows {shown}, expected \"{nameError}\" in the --danger colour");
+            var files = Mp3s().Length;
+            await Js("document.getElementById('export').click()");
+            var refused = Text(await Until("document.getElementById('expMsg').textContent", r => Text(r) == nameError));
+            if (refused != nameError || Mp3s().Length != files)
+                ok &= Fail($"Studio page: Export with the name a/b showed {refused} and left {Mp3s().Length - files} new files, expected \"{nameError}\" and none");
+            await Js("{ const n = document.getElementById('name'); n.value = ''; n.dispatchEvent(new Event('input')); }");
+            static string Text(string? r) => r is null or "null" ? "" : JsonDocument.Parse(r).RootElement.GetString() ?? "";
+            if (Text(await Until("document.getElementById('name').value", r => Text(r) is not ("" or "a/b"))) is var back && back is "" or "a/b")
+                ok &= Fail($"Studio page: clearing the name left \"{back}\", expected the default name back");
+
+            // While a speak runs (a Kokoro that waits until stopped), Export is disabled and Speak shows Stop; Stop ends it
+            var entered = new ManualResetEventSlim();
+            _studioKokoro = (_, _, _, ct) => { entered.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
+            await Js("{ const t = document.getElementById('text'); t.value = 'Wait for it.'; t.dispatchEvent(new Event('input')); document.getElementById('speak').click(); }");
+            const string busy = "({ label: document.getElementById('speakLbl').textContent, exportDisabled: document.getElementById('export').disabled })";
+            var running = Obj(await Until(busy, r => entered.IsSet && Str(Obj(r), "label") == "Stop"));
+            if (!entered.IsSet || Str(running, "label") != "Stop" || !Flag(running, "exportDisabled"))
+                ok &= Fail($"Studio page: while speaking the panel showed {running} (engine entered {entered.IsSet}), expected Stop and Export disabled");
+            await Js("document.getElementById('speak').click()");
+            var stopped = Obj(await Until(busy, r => Obj(r) is { ValueKind: JsonValueKind.Object } o && Str(o, "label") != "Stop"));
+            if (stopped.ValueKind != JsonValueKind.Object || Str(stopped, "label") == "Stop" || Flag(stopped, "exportDisabled"))
+                ok &= Fail($"Studio page: after Stop the panel showed {stopped}, expected Speak and Export enabled");
+        }
+        finally
+        {
+            StudioStop();
+            _studioKokoro = null;
+            _studioOutput = null;
+        }
         return ok;
     }
 }
