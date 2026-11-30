@@ -19,7 +19,7 @@ public partial class MainWindow
         bool Fail(string why) { Console.Error.WriteLine("tts-smoke: " + why); return false; }
 
         // The sidebar: the three groups, in order, with the tags the smokes find rows by.
-        const string expected = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,SECTION:CHAT,?,SECTION:CODE";
+        const string expected = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
         // a section header is a Grid whose first child carries the tag; a row with none (the empty chat line) is "?", as in --ui-smoke
         var tags = string.Join(",", SidebarList.Children.Cast<UIElement>().Select(r => (r is System.Windows.Controls.Grid { Children: [FrameworkElement first, ..] } ? first : (FrameworkElement)r).Tag as string ?? "?"));
         if (tags != expected && !tags.StartsWith(expected + ",")) // what follows SECTION:CODE (its lists) is not this check's
@@ -81,11 +81,120 @@ public partial class MainWindow
             return Fail($"Memory & Knowledge: a memory change moved the scroll ({offset} to {scroll.VerticalOffset})");
         if (!ReferenceEquals(SmokeFind<Button>(LearningView, b => b.Tag as string == feedRemove.Tag as string), feedRemove))
             return Fail("Memory & Knowledge: a memory change redrew the Knowledge feed rows");
+        var sysmon = await SystemMonitorSmoke(Fail);
         var studio = await TtsStudioSmoke(Fail);
         var reading = await TtsSettingsSmoke(Fail);
         var voices = await TtsVoicesSmoke(Fail);
         var chatterbox = await TtsChatterboxSmoke(Fail);
-        return await TtsPageSmoke(Fail) && studio && reading && voices && chatterbox;
+        return await TtsPageSmoke(Fail) && sysmon && studio && reading && voices && chatterbox;
+    }
+
+    // System Monitoring on canned rounds (no network, no nvidia-smi): this PC with a GPU, a peer without one, an offline peer.
+    // Each round's values differ, so an update in place shows.
+    private static SystemMonitor FakeSystemMonitor()
+    {
+        var n = 0; // rounds: this PC is read first in each
+        SystemStats.Snapshot Snap(string pc, bool gpu) => new(pc, 15 + n * 37 % 70, 12L << 30, 32L << 30, gpu ? 30 + n * 23 % 60 : null,
+            gpu ? 6L << 30 : null, gpu ? 24L << 30 : null, gpu ? 61 : null, gpu ? "Qwen3-8B-Q4_K_M" : null, gpu, DateTime.UtcNow);
+        IReadOnlyList<SystemStats.Peer> pcs = [new("DESKTOP", null, true), new("ATTIC", System.Net.IPAddress.Parse("100.64.0.2"), false),
+            new("LAPTOP", System.Net.IPAddress.Parse("100.64.0.3"), false), new("RACK", System.Net.IPAddress.Parse("100.64.0.4"), false)];
+        // RACK: a GPU whose VRAM total is read but not its used (nvidia-smi's [N/A]), so no VRAM row
+        SystemStats.Snapshot Rack() => Snap("RACK", true) with { VramUsed = null };
+        return new(() => pcs, () => { n++; return Task.FromResult(Snap("DESKTOP", true)); },
+            (pc, _) => Task.FromResult(pc.Name switch
+            {
+                "ATTIC" => (SystemStats.PeerStatus.Ok, (SystemStats.Snapshot?)Snap("ATTIC", false)),
+                "RACK" => (SystemStats.PeerStatus.Ok, Rack()),
+                _ => (SystemStats.PeerStatus.Offline, null),
+            }),
+            () => true);
+    }
+
+    // The page from the sidebar on the fake feed: three cards, the no-GPU card without GPU rows, the offline pill, a second round
+    // updating the same card objects with a sparkline drawn, and the monitor stopped once the page closes.
+    private async Task<bool> SystemMonitorSmoke(Func<string, bool> Fail)
+    {
+        var monitor = _systemMonitor = FakeSystemMonitor();
+        var rounds = 0;
+        IReadOnlyList<SystemMonitor.PcStats>? last = null;
+        void Count(IReadOnlyList<SystemMonitor.PcStats> round) => (rounds, last) = (rounds + 1, round);
+        monitor.Updated += Count;
+        try
+        {
+            async Task Rounds(int count)
+            {
+                for (var i = 0; i < 60 && rounds < count; i++) // SystemMonitor.Interval apart
+                    await Task.Delay(100);
+            }
+            SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+System Monitoring"));
+            await Rounds(1);
+            var cards = _pcGrid?.Children.Cast<UIElement>().ToList() ?? [];
+            if (rounds < 1 || cards.Count != 4 || !_pcCards.TryGetValue("self", out var self) || !_pcCards.TryGetValue("100.64.0.2", out var attic) || !_pcCards.TryGetValue("100.64.0.3", out var laptop)
+                || !_pcCards.TryGetValue("100.64.0.4", out var rack))
+                return Fail($"System Monitoring: {cards.Count} cards after {rounds} rounds, expected 4 (DESKTOP as self, ATTIC, LAPTOP, RACK)");
+            bool Shown(UIElement e) => e.Visibility == Visibility.Visible;
+            if (Shown(attic.Gpu.Row) || Shown(attic.Vram.Row) || Shown(attic.Temp.Row) || !Shown(attic.NoGpu) || !Shown(self.Gpu.Row) || Shown(self.NoGpu))
+                return Fail("System Monitoring: the GPU rows should show on this PC's card, and \"No NVIDIA GPU\" on ATTIC's");
+            if (!Shown(rack.Gpu.Row) || Shown(rack.Vram.Row) || rack.Temp.Value.Text != "61 °C" || rack.Model.Text.Length == 0)
+                return Fail($"System Monitoring: RACK (VRAM total without used): GPU row {Shown(rack.Gpu.Row)}, VRAM row {Shown(rack.Vram.Row)}, temp \"{rack.Temp.Value.Text}\", model \"{rack.Model.Text}\"; expected the card updated without a VRAM row");
+            if (!Shown(laptop.PillBox) || laptop.Pill.Text != "offline or older version" || Shown(laptop.Body) || Shown(self.PillBox) || Shown(attic.PillBox))
+                return Fail($"System Monitoring: LAPTOP's pill \"{laptop.Pill.Text}\" (shown {Shown(laptop.PillBox)}), expected \"offline or older version\" there and no pill on the others");
+            var cpuWas = self.Cpu.Value.Text;
+            await Rounds(2);
+            if (rounds < 2 || !cards.SequenceEqual(_pcGrid!.Children.Cast<UIElement>()) || !ReferenceEquals(_pcCards["self"], self) || self.Cpu.Value.Text == cpuWas)
+                return Fail($"System Monitoring: after round {rounds} CPU \"{cpuWas}\" -> \"{self.Cpu.Value.Text}\", same cards {cards.SequenceEqual(_pcGrid!.Children.Cast<UIElement>())}; expected the values updated in place");
+            if (self.CpuLine.Points.Count < 2 || self.GpuLine.Points.Count < 2 || attic.CpuLine.Points.Count < 2 || attic.GpuLine.Points.Count != 0)
+                return Fail($"System Monitoring: sparkline points CPU {self.CpuLine.Points.Count}, GPU {self.GpuLine.Points.Count}, ATTIC CPU {attic.CpuLine.Points.Count} GPU {attic.GpuLine.Points.Count}");
+            CloseSystemMonitor();
+            if (monitor.Running)
+                return Fail("System Monitoring: the monitor still runs after the page closed");
+            // AO_SYSMON_SHOT=<folder> (opt-in): the page at a 1440x900 window, in the default theme and on Parchment, the last round
+            // shown with a full minute of history (canned waves) so the sparklines read
+            if (Environment.GetEnvironmentVariable("AO_SYSMON_SHOT") is { Length: > 0 } shots && last is not null)
+            {
+                List<(double, double?)> Wave(bool gpu) => [.. Enumerable.Range(0, SystemMonitor.History)
+                    .Select(i => (40 + 22 * Math.Sin(i / 3.0), gpu ? 55 + 25 * Math.Sin(i / 4.5 + 1) : (double?)null))];
+                Reveal(SystemMonitorView, true);
+                ShowPcStats([.. last.Select(s => s.Now is null ? s : s with { History = Wave(s.Now.GpuPct is not null) })]);
+                await SystemMonitorShots(shots);
+                Reveal(SystemMonitorView, false);
+            }
+            return true;
+        }
+        finally
+        {
+            monitor.Updated -= Count;
+            CloseSystemMonitor();
+            _systemMonitor = null; // the real one, made again on the next open
+        }
+    }
+
+    private async Task SystemMonitorShots(string folder)
+    {
+        var (widthWas, heightWas, themeWas) = (Width, Height, _settings.Theme);
+        (Width, Height) = (1440, 900);
+        SystemMonitorView.SetResourceReference(Panel.BackgroundProperty, "AppBackground"); // the window's, which the page shows through in the app
+        try
+        {
+            foreach (var suffix in new[] { "", "-parchment" })
+            {
+                if (suffix != "")
+                {
+                    _settings.Theme = "Parchment";
+                    ApplyTheme();
+                }
+                await Task.Delay(700); // Reveal's fade and the layout at the new size
+                UpdateLayout();
+                SavePicture(SystemMonitorView, Path.Combine(folder, "sysmon" + suffix + ".png"));
+            }
+        }
+        finally
+        {
+            _settings.Theme = themeWas;
+            ApplyTheme();
+            (Width, Height) = (widthWas, heightWas);
+            SystemMonitorView.ClearValue(Panel.BackgroundProperty);
+        }
     }
 
     // The Studio's studio.* commands (MainWindow.TtsStudio.cs), driven through a TtsBridge of its own (JSON in, the posted

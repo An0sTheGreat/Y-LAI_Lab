@@ -171,6 +171,7 @@ public partial class MainWindow
         Snap("images");
         CloseImages();
         CloseTts();
+        CloseSystemMonitor();
         // Model Hub on the canned /api/models replies, the first model's detail open.
         HubHttpHandlerFactory = () => new HubFakeHandler();
         (_hubHttp, HubVramGiBOverride, HubRamGiBOverride) = (null, 16, 64);

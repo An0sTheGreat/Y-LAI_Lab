@@ -25,6 +25,8 @@ internal static class ImageShare
     // POST {"model","options"}: this PC's memory estimate for one of its shared models with those load options (ServeEstimate).
     public const string EstimatePath = "/share/estimate";
     public const string UsagePath = "/share/usage"; // the profile's token usage, every PC's (UsageStats.Receive)
+    // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
+    public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     // Query: what follows the path's "?" ("" = none). Remote: the caller's address (set by Server).
@@ -150,7 +152,7 @@ internal static class ImageShare
     {
         var reason = response.Status switch
         {
-            200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict",
+            200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict",
             413 => "Content Too Large", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway", 503 => "Service Unavailable", _ => "Internal Server Error",
         };
         var body = Encoding.UTF8.GetBytes(response.Json);
@@ -335,7 +337,7 @@ internal static class ImageShare
     }
 
     // ponytail: a task per connection, no cap; a request without the key is dropped after ReadTimeout or answered 401 at once.
-    // Add a cap if the tunnel address leaking ever becomes a load problem.
+    // Add a cap if the tunnel address leaking ever becomes a load problem. The stats-only listener (always on) has one: StatsMaxOpen.
     public sealed class Server : IDisposable
     {
         private readonly TcpListener _listener;
@@ -343,15 +345,20 @@ internal static class ImageShare
         public int Port { get; }
 
         private readonly int _upstream;
+        private readonly bool _statsOnly;
         // The current {"progress","status"} line of the generation in progress (null: none yet); read from the accept loop's threads.
         public Func<string?>? Progress { get; set; }
         // GET /share/pair, answered without the key (it checks the caller itself); null = 401 like any path without the key.
         public Func<Request, Task<Response>>? Pair { get; set; }
+        // GET /system/stats, answered without the key (it checks the caller itself, as Pair); null = 401 like any path without the key.
+        // The stats-only listener (statsOnly) answers nothing else: every other path is 404.
+        public Func<Request, Task<Response>>? Stats { get; set; }
 
         // upstream: llama-server's port on 127.0.0.1, for /v1/.
-        public Server(IPAddress ip, int port, int upstream, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle)
+        public Server(IPAddress ip, int port, int upstream, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle, bool statsOnly = false)
         {
             _upstream = upstream;
+            _statsOnly = statsOnly;
             _listener = new TcpListener(ip, port);
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -367,8 +374,60 @@ internal static class ImageShare
                 catch (Exception x) when (x is OperationCanceledException or ObjectDisposedException) { return; }
                 catch (SocketException) when (!_stop.IsCancellationRequested) { continue; }
                 catch (SocketException) { return; }
-                _ = ServeAsync(client, key, handle);
+                if (!_statsOnly)
+                    _ = ServeAsync(client, key, handle);
+                else if (Interlocked.Increment(ref _open) > StatsMaxOpen)
+                {
+                    Interlocked.Decrement(ref _open);
+                    client.Dispose(); // over the cap: closed at once
+                }
+                else
+                    _ = ServeStatsAsync(client);
             }
+        }
+
+        // The stats-only listener: at most StatsMaxOpen connections at once, each with StatsReadTimeout for its head.
+        public const int StatsMaxOpen = 16;
+        public static readonly TimeSpan StatsReadTimeout = TimeSpan.FromSeconds(3);
+        private int _open;
+
+        private async Task ServeStatsAsync(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                    Response response;
+                    try
+                    {
+                        using var read = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        read.CancelAfter(StatsReadTimeout);
+                        response = await StatsOnlyAsync(stream, remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote, Stats, read.Token);
+                    }
+                    catch (HttpError x) { response = Error(x.Status, x.Message); }
+                    catch (Exception x) when (x is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { return; }
+                    catch (Exception x) { response = Error(500, x.Message); }
+                    try { await stream.WriteAsync(Bytes(response), _stop.Token); }
+                    catch (Exception x) when (x is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
+                }
+            }
+            finally { Interlocked.Decrement(ref _open); }
+        }
+
+        // One request on the stats-only listener, routed on its head alone: anything but GET /system/stats is 404 or 405, a GET that
+        // declares a body is 413, and no body is ever read. read bounds only the head; stats gates the caller (SystemStats.ServeAsync).
+        internal static async Task<Response> StatsOnlyAsync(Stream stream, IPAddress? remote, Func<Request, Task<Response>>? stats, CancellationToken read)
+        {
+            var (request, _, _) = await ReadHeadAsync(stream, read);
+            if (request.Path != StatsPath || stats is null)
+                return Error(404, "Not found");
+            if (request.Method != "GET")
+                return Error(405, $"{StatsPath} takes GET");
+            if (request.Headers.TryGetValue("Content-Length", out var length) && length != "0")
+                return Error(413, $"{StatsPath} takes no body");
+            return await stats(request with { Remote = remote });
         }
 
         private async Task ServeAsync(TcpClient client, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle)
@@ -395,6 +454,8 @@ internal static class ImageShare
                         ? Unauthorized(request, key()) ?? await ProxyAsync(stream, lines, rest, _upstream, _stop.Token)
                         : request.Path == PairPath && Pair is { } pair
                         ? request.Method == "GET" ? await pair(request) : Error(405, $"{PairPath} takes GET")
+                        : request.Path == StatsPath && Stats is { } stats
+                        ? request.Method == "GET" ? await stats(request) : Error(405, $"{StatsPath} takes GET")
                         : Check(request, key()) ?? (request.Path == GeneratePath
                             ? await GenerateUntilGoneAsync(client.Client, stream, request, handle)
                             : await handle(request, _stop.Token));
