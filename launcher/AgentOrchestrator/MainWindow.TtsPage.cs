@@ -84,6 +84,7 @@ public partial class MainWindow
             bridge.Register("ping", _ => Task.FromResult<object?>("pong"));
             RegisterStudio(bridge);
             RegisterTtsSettings(bridge);
+            RegisterTtsVoices(bridge);
             core.WebMessageReceived += async (_, m) =>
             {
                 if (m.Source.StartsWith(TtsOrigin + "/", StringComparison.OrdinalIgnoreCase)) // only the page's own messages
