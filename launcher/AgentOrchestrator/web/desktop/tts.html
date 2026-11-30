@@ -15,7 +15,75 @@
       <button data-t="studio">Studio</button><button data-t="voices">Voices</button><button data-t="reading">Reading &amp; playback</button><button data-t="dictation">Dictation</button>
     </div>
   </div>
-  <section class="tpanel" id="t-studio"><p class="coming">Coming in the next step</p></section>
+  <section class="grid tpanel" id="t-studio">
+    <div>
+      <div class="card composer">
+        <textarea id="text" spellcheck="false" placeholder="Type or paste what you want spoken…"></textarea>
+        <div class="reader" id="reader" hidden title="Click to edit the text"></div>
+        <div class="meta">
+          <span id="count">0 words · 0 characters</span><span id="est">≈ 0:00</span>
+          <span class="spacer"></span>
+          <button class="chip" id="openTxt" title="Load a .txt or .md file">Open text file</button>
+          <button class="chip" id="clear">Clear</button>
+          <button class="speak" id="speak" disabled><span id="speakLbl">Speak</span> <kbd>Ctrl+Enter</kbd></button>
+        </div>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="err" id="err"></div>
+
+      <div class="card player">
+        <button class="play" id="play" title="Play / pause" disabled><svg viewBox="0 0 16 16"><path id="playIcon" d="M4 2.5v11l9-5.5z"/></svg></button>
+        <div class="wave" id="wave"></div>
+        <div class="time" id="time">0:00 / 0:00</div>
+      </div>
+
+      <div class="card export">
+        <h3>Export MP3</h3>
+        <label class="f">File name
+          <span class="inp" id="nameBox"><input id="name" spellcheck="false"><span class="suffix">.mp3</span></span>
+          <span class="err" id="nameErr"></span>
+        </label>
+        <label class="f">Folder
+          <span class="inp"><input id="folder" spellcheck="false"><button class="chip" id="browse" style="padding:3px 8px">Browse…</button></span>
+          <span class="err"><a class="link" id="resetFolder">Use the default folder</a></span>
+        </label>
+        <label class="f">Quality
+          <span class="inp"><select id="kbps"><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="320">320 kbps</option></select></span>
+        </label>
+        <label class="f">After saving
+          <span class="inp"><select id="after"><option value="0">Stay here</option><option value="1">Open the folder</option></select></span>
+        </label>
+        <div class="exportrow">
+          <span class="where" id="where"></span>
+          <button class="speak" id="export" disabled>Export MP3</button>
+        </div>
+        <div class="exportrow"><span class="msg" id="expMsg"></span></div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="card panel">
+        <h3>Voice</h3>
+        <div class="seg" id="engine"><button data-e="kokoro" class="on">Kokoro</button><button data-e="chatterbox">Chatterbox</button></div>
+        <label class="f">Voice
+          <span class="inp"><select id="voice"></select></span>
+        </label>
+        <div id="sliders"></div>
+        <div class="note" id="vnote"></div>
+        <div style="display:flex; gap:12px; flex-wrap:wrap">
+          <a class="link" id="resetV">Reset to the voice's settings</a>
+          <a class="link" id="saveV">Save to this voice</a>
+        </div>
+        <div class="note">Make a new Chatterbox voice, blend Kokoro voices or download builds under <a class="link" href="#voices">Voices</a>.</div>
+      </div>
+
+      <div class="card panel hist">
+        <h3>Recent exports</h3>
+        <div id="hist"></div>
+        <a class="link" id="openFolder">Open the export folder</a>
+      </div>
+    </aside>
+  </section>
   <section class="tpanel" id="t-voices"><p class="coming">Coming in the next step</p></section>
   <section class="tpanel" id="t-reading"><p class="coming">Coming in the next step</p></section>
   <section class="tpanel" id="t-dictation"><p class="coming">Coming in the next step</p></section>
