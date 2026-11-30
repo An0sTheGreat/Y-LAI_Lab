@@ -399,6 +399,9 @@ $('rDevice').addEventListener('mousedown', freshSpeakers);
 $('rDevice').addEventListener('focus', freshSpeakers);
 on('reading.changed', s => render(s, true));
 
+// Buttons that look like links (focusable, unlike a bare <a>); el() builds every node here from textContent
+const el = (tag, cls = '', text) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const lnk = (act, text, cls = '') => { const b = el('button', 'lnk ' + cls, text); b.dataset.a = act; return b; };
 // Dictation: the speech model's row (Download / Cancel with its progress, Delete after a confirm) and the microphone
 let dActsKey = '', dMicKey = '';
 function renderDict(s) {
@@ -408,8 +411,7 @@ function renderDict(s) {
   // show changes, so a click never lands on a node just removed and an open list stays open.
   const actsKey = JSON.stringify([s.model.downloading, s.model.ready, confirming]), micKey = JSON.stringify([s.mics, s.mic]);
   if (actsKey === dActsKey && micKey === dMicKey) return;
-  const a = (act, text, cls = '') => { const e = document.createElement('a'); e.dataset.a = act; e.textContent = text; e.className = cls; return e; };
-  const ask = document.createElement('span');
+  const a = lnk, ask = document.createElement('span');
   ask.textContent = 'Delete the speech model?';
   if (actsKey !== dActsKey) $('dActs').replaceChildren(...(s.model.downloading ? [a('cancel', 'Cancel')]
     : !s.model.ready ? [a('download', 'Download')]
@@ -432,7 +434,7 @@ async function dict(cmd, args) {
 }
 
 $('dActs').onclick = e => {
-  const act = e.target.closest('a')?.dataset.a;
+  const act = e.target.closest('button[data-a]')?.dataset.a;
   if (!act) return;
   if (act === 'delete' || act === 'keep') {
     confirming = act === 'delete';
@@ -460,12 +462,10 @@ loadDict();
 // ---- Voices › Kokoro (kokoro.*, blend.*): the build rows, the custom voice editor and saved list, the library ----
 // Nodes are built with textContent only; problems show in --danger. While reading.get's enabled is false (no Kokoro model) the
 // Custom voices and Voice library controls are disabled under the old hint; the build rows stay usable (that is where one downloads).
-let kBuilds = null, kAsk = '', kEnabled = true, blends = null, blendRows = [], blendEditing = null, savedAsk = '', renaming = '', libSeq = 0;
+let kBuilds = null, kAsk = '', kEnabled = true, blends = null, blendRows = [], blendEditing = null, savedAsk = '', renaming = '', libSeq = 0, kBusy = false, saveBusy = false, delBusy = false;
 const kRowKeys = {};
 const GATED = '#kCustom input, #kCustom select, #kCustom button, #kLibrary input, #kLibrary button';
-const el = (tag, cls = '', text) => { const e = document.createElement(tag); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const playBtn = label => { const b = el('button', 'mini'); b.innerHTML = `<svg viewBox="0 0 16 16"><path d="${PLAY}"/></svg>`; b.setAttribute('aria-label', label); b.title = label; return b; };
-const lnk = (act, text, cls = '') => { const b = el('button', 'lnk ' + cls, text); b.dataset.a = act; return b; };
 const ask = (title, text, ...acts) => { const d = el('div', 'ask'); d.append(el('b', '', title), el('span', '', text), ...acts); return d; };
 const gate = () => document.querySelectorAll(GATED).forEach(e => { e.disabled = !kEnabled; });
 function renderGate(s) {
@@ -496,11 +496,12 @@ function renderBuilds(list, push = false) {
     row.querySelector('b').textContent = b.name;
     row.querySelector('.d').textContent = b.status;
     if (!push || radio !== document.activeElement) radio.checked = b.chosen;
-    const asking = kAsk === b.id && b.canDelete;
+    if (!b.canDelete && kAsk === b.id) kAsk = '';
+    const asking = kAsk === b.id;
     const key = JSON.stringify([b.downloading, b.downloaded, b.canDelete, asking, b.label, b.deleteNote]);
     if (kRowKeys[b.id] === key) continue;
     kRowKeys[b.id] = key;
-    const a = (act, text, label, cls = '') => { const e = el('a', cls, text); e.dataset.a = act; if (label) e.setAttribute('aria-label', label); return e; };
+    const a = (act, text, label, cls = '') => { const e = lnk(act, text, cls); if (label) e.setAttribute('aria-label', label); return e; };
     row.querySelector('.acts').replaceChildren(...(b.downloading ? [a('cancel', 'Cancel')]
       : !b.downloaded ? [a('download', 'Download', 'Download ' + b.label, 'btnlike')]
       : b.canDelete && !asking ? [a('delete', 'Delete', 'Delete ' + b.label)] : []));
@@ -521,7 +522,7 @@ async function kokoro(cmd, args) {
 }
 
 $('kBuilds').onclick = e => {
-  const a = e.target.closest('a[data-a]');
+  const a = e.target.closest('button[data-a]');
   if (!a) return;
   const id = a.closest('.row2').dataset.id, act = a.dataset.a;
   if (act === 'delete' || act === 'keep') {
@@ -530,10 +531,14 @@ $('kBuilds').onclick = e => {
     return;
   }
   kAsk = '';
-  if (act === 'confirm') kokoro('kokoro.delete', { id, confirmed: true });
-  else kokoro('kokoro.' + act, act === 'cancel' ? {} : { id });
+  if (act === 'confirm') {
+    if (kBusy) return; // a second click while the delete is in flight
+    kBusy = true;
+    renderBuilds(kBuilds); // the confirm goes at once
+    kokoro('kokoro.delete', { id, confirmed: true }).finally(() => { kBusy = false; });
+  } else kokoro('kokoro.' + act, act === 'cancel' ? {} : { id });
 };
-$('kBuilds').onchange = e => { if (e.target.name === 'kBuild') kokoro('kokoro.use', { id: e.target.value }); };
+$('kBuilds').onchange = e => { if (e.target.name === 'kBuild') { kAsk = ''; kokoro('kokoro.use', { id: e.target.value }); } };
 on('kokoro.changed', l => renderBuilds(l, true));
 on('kokoro.progress', l => renderBuilds(l, true));
 
@@ -582,11 +587,14 @@ $('kPlay').onclick = () => {
   call('blend.play', name ? { parts: blendRows, name } : { parts: blendRows }).then(() => blendMsg(''), e => blendMsg(e, true));
 };
 $('kSave').onclick = async () => {
+  if (saveBusy) return;
+  saveBusy = true;
   try {
     renderBlends(await call('blend.save', { name: $('kName').value.trim(), parts: blendRows, replacing: blendEditing ?? '' }));
     resetEditor();
     blendMsg('Custom voice saved');
   } catch (e) { blendMsg(e, true); }
+  saveBusy = false;
 };
 
 // The saved custom voices: play, name, mix, Rename (inline: Enter or leaving the box commits, Esc cancels; a refused name keeps
@@ -629,9 +637,11 @@ $('kSaved').onclick = e => {
   const name = b.closest('.row2').dataset.name, act = b.dataset.a;
   if (act === 'play') call('blend.playSaved', { name }).then(() => savedErr(''), savedErr);
   else if (act === 'edit') {
+    const v = blends.voices.find(v => v.name === name);
+    if (!v) return savedErr('No such custom voice');
     blendEditing = name;
     $('kName').value = name;
-    blendRows = blends.voices.find(v => v.name === name).mix.map(p => ({ voice: p.voice, weight: p.weight }));
+    blendRows = v.mix.map(p => ({ voice: p.voice, weight: p.weight }));
     renderEditor();
     blendMsg('');
   } else if (act === 'rename') {
@@ -645,18 +655,22 @@ $('kSaved').onclick = e => {
     savedAsk = act === 'delete' ? name : '';
     renderBlends(blends);
   } else if (act === 'confirm') {
+    if (delBusy) return; // a second click while the delete is in flight
+    delBusy = true;
     savedAsk = '';
-    blendCall('blend.delete', { name, confirmed: true });
+    renderBlends(blends); // the confirm goes at once
+    blendCall('blend.delete', { name, confirmed: true }).finally(() => { delBusy = false; });
   }
 };
 async function commitRename(inp) {
   const from = inp.dataset.rename, to = inp.value.trim();
   if (renaming !== from || inp.dataset.busy) return; // already committed or cancelled
-  if (to === from) { renaming = ''; renderBlends(blends); return; }
+  // unchanged: the box becomes the name in place, so a button being clicked is not replaced under the pointer
+  if (to === from) { renaming = ''; inp.closest('.inp').replaceWith(el('div', 't', from)); return; }
   inp.dataset.busy = '1';
   try {
     const b = await call('blend.rename', { from, to });
-    renaming = '';
+    if (renaming === from) renaming = '';
     renderBlends(b);
     savedErr('');
   } catch (e) { savedErr(e); } // the box stays open, as the old one did
