@@ -41,6 +41,17 @@ internal static class TtsStudio
         return path;
     }
 
+    // UniquePath, with the file made empty at once so a second export started meanwhile picks the next name (the encoder overwrites it).
+    internal static string ReservePath(string folder, string name)
+    {
+        while (true)
+        {
+            var path = UniquePath(folder, name);
+            try { new FileStream(path, FileMode.CreateNew).Dispose(); return path; }
+            catch (IOException) when (File.Exists(path)) { } // taken since UniquePath looked: pick again
+        }
+    }
+
     internal static string? ExportError(string folder)
     {
         try

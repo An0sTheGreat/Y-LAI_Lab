@@ -120,9 +120,12 @@ public partial class MainWindow
     // Ctrl+A/C/V/X/Z/Y, the arrows, Home and End. True: the window took it (the page doesn't see it). The window has no Alt
     // shortcuts; push to talk is a global low-level hook (MainWindow.PushToTalk.cs), so it is heard whatever has focus.
     internal bool TtsForward(Key key, ModifierKeys mods) =>
-        (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.Control
-        && key is not (Key.Enter or Key.A or Key.C or Key.V or Key.X or Key.Z or Key.Y or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End)
-        && WindowShortcut(key, mods.HasFlag(ModifierKeys.Shift));
+        (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == ModifierKeys.Control && !TtsPageKeeps(key, mods) && WindowShortcut(key, mods.HasFlag(ModifierKeys.Shift));
+
+    // The keep-list as a decision: true when the page keeps the key (it is not a Ctrl key, or one the page edits with).
+    internal static bool TtsPageKeeps(Key key, ModifierKeys mods) =>
+        (mods & (ModifierKeys.Control | ModifierKeys.Alt)) != ModifierKeys.Control
+        || key is Key.Enter or Key.A or Key.C or Key.V or Key.X or Key.Z or Key.Y or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End;
 
     // Hides the tab; its WebView2 is disposed TtsIdle later unless the tab opens again.
     private void CloseTts()
