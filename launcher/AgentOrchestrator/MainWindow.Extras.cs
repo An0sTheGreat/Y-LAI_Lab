@@ -98,7 +98,7 @@ public partial class MainWindow
 
     private static readonly (string Value, string Label)[] Efforts =
         [("", "Default"), ("off", "Off (no thinking)"), ("minimal", "Minimal"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"), ("max", "Max")];
-    private static readonly string[] AnyEfforts = ["off", "low", "medium", "high", "max"]; // a remote API, or a template that could not be read
+    private static readonly string[] AnyEfforts = ["off", "low", "medium", "high", "xhigh", "max"]; // a remote API, or a template that could not be read
 
     // The effort levels a worker's model takes besides Default (empty: it does not think), from the model saved in the active
     // config.json (roles[role] for a built-in worker, its custom_workers entry for a custom one), loaded or not: the GGUF's
@@ -141,6 +141,21 @@ public partial class MainWindow
 
     private static string EffortLabel(string value) => Efforts.FirstOrDefault(e => e.Value == value).Label ?? "Default";
 
+    private static string EffortChip(string value) => $"Effort: {EffortLabel(value).Split(" (")[0]}  ▾"; // "Off", "Extra high"
+
+    // The menu's choices for a model taking `levels`: Default, then those levels in Efforts' order.
+    private static IEnumerable<(string Value, string Label)> EffortChoices(string[] levels) => Efforts.Where(e => e.Value.Length == 0 || levels.Contains(e.Value));
+
+    // A remote API (or an unreadable template) is offered Extra high between High and Max, and a saved Extra high survives
+    // settings.json and labels the chip in full.
+    internal static void EffortSelfTest()
+    {
+        if (string.Join(",", EffortChoices(AnyEfforts).Select(e => e.Label)) != "Default,Off (no thinking),Low,Medium,High,Extra high,Max" ||
+            AppSettings.Parse(JsonSerializer.Serialize(new AppSettings { ChatEffort = "xhigh" })).ChatEffort != "xhigh" ||
+            EffortChip("xhigh") != "Effort: Extra high  ▾" || EffortChip("off") != "Effort: Off  ▾" || EffortChip("") != "Effort: Default  ▾")
+            throw new InvalidOperationException("Effort menu: Extra high missing or not kept");
+    }
+
     // The worker the box talks to and its saved model ("Lead · Qwen3.8 27B"), loaded or not.
     private string EffortTarget(RoleCard card) => $"{ChatName(card, card.Role)} · {card.ModelName}";
 
@@ -152,7 +167,7 @@ public partial class MainWindow
         {
             var levels = EffortLevels(card);
             var sent = EffortFor(card);
-            chip.Content = $"Effort: {EffortLabel(sent).Split(' ')[0]}  ▾";
+            chip.Content = EffortChip(sent);
             chip.IsEnabled = levels.Length > 0;
             chip.ToolTip = levels.Length == 0 ? "This model doesn't think"
                 : $"How much {EffortTarget(card!)} thinks before it answers" +
@@ -177,7 +192,7 @@ public partial class MainWindow
             menu.Items.Add(new Separator());
         }
         var sent = EffortFor(card);
-        foreach (var (value, label) in Efforts.Where(e => e.Value.Length == 0 || levels.Contains(e.Value)))
+        foreach (var (value, label) in EffortChoices(levels))
         {
             var item = PresetItem(label, () =>
             {
