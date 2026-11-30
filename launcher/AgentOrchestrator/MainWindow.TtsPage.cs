@@ -74,7 +74,7 @@ public partial class MainWindow
             _ttsPanels[key] = panel;
             page.Children.Add(panel);
         }
-        _ttsPanels["studio"].Children.Add(TtsText("This part of Text to Speech is being rebuilt.", 13, muted: true)); // Task 4 builds it
+        BuildTtsStudio(_ttsPanels["studio"]);
         BuildTtsVoices(_ttsPanels["voices"]);
         BuildTtsReading(_ttsPanels["reading"]);
         BuildTtsDictation(_ttsPanels["dictation"]);
@@ -85,7 +85,12 @@ public partial class MainWindow
     // Shows one sub-tab and loads what it shows (the web page's on-switch behaviour).
     private void ShowTtsTab(string tab)
     {
+        var was = _ttsTab;
         _ttsTab = _ttsPanels.ContainsKey(tab) ? tab : "studio";
+        if (was == "studio" && _ttsTab != "studio" && (_stPlaying || _stRunning)) // making: the first sentence may not play yet
+            _ = StCall("studio.pause");
+        else if (was != "studio" && _ttsTab == "studio")
+            _ = StRefreshVoices(); // not while making or exporting
         foreach (var (key, panel) in _ttsPanels)
         {
             panel.Visibility = key == _ttsTab ? Visibility.Visible : Visibility.Collapsed;
@@ -107,11 +112,15 @@ public partial class MainWindow
             case "reading.changed":
                 RenderReading(data, push: true);
                 RenderVoicesGate(data);
+                _ = StRefreshVoices(); // a voice or the speed changed elsewhere
                 if (_blends.ValueKind == JsonValueKind.Object) // a blend saved, renamed or deleted elsewhere
                     _ = TtsRelistBlends();
                 if (_cVoices.ValueKind == JsonValueKind.Array) // a Chatterbox voice saved, renamed or deleted elsewhere
                     _ = TtsRelistCb();
                 break;
+            case "studio.progress": StOnProgress(data); break;
+            case "studio.note": StErr(S(data, "text")); break;
+            case "studio.playing": StOnPlaying(data); break;
             case "dictation.progress": RenderDictation(data); break;
             case "kokoro.changed" or "kokoro.progress": RenderBuilds(data, push: true); break;
             case "cb.changed" or "cb.progress": RenderCb(data); break;
