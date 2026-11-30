@@ -132,6 +132,8 @@ Make pictures with local image models (Qwen-Image, FLUX, Z-Image and others) or 
 - **Read aloud:** have any reply spoken, or every reply.
 - **Voice calls:** a spoken back-and-forth with your models. Talk over a reply at any time to interrupt it.
 
+The speech and voice models, the voices, the reading settings and the microphone are on the **Text to Speech** page in the sidebar (they were under Settings > Voice).
+
 All speech is handled on your PC. No voice or text goes to an online speech service.
 
 ![A voice call in progress](docs/images/voice.png)

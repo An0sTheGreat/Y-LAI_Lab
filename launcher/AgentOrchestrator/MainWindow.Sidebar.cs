@@ -200,11 +200,6 @@ public partial class MainWindow
     // Task 3 replaces this with the Memory & Knowledge page.
     private void OpenMemoryKnowledge() => OpenLearning("mk");
 
-    // Task 4: the Text to Speech tab (tab: "studio", "voices", ...).
-    private void OpenTts(string tab = "studio")
-    {
-    }
-
     // A non-clickable group title over the sidebar's rows.
     private FrameworkElement SidebarGroup(string title)
     {

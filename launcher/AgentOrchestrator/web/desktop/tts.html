@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text to Speech</title>
+<link rel="stylesheet" href="tts.css">
+</head>
+<body>
+<!-- The desktop app's Text to Speech tab (MainWindow.TtsPage.cs serves it at https://ao-tts.local; nothing loads from the network) -->
+<main class="pg">
+  <div class="tthead">
+    <h1>Text to Speech <span class="tag">TTS</span></h1>
+    <p class="sub">Write something and hear it in your voices, and set how replies and calls are read. Everything that was in Settings › Voice now lives here.</p>
+    <div class="tabs" id="ttabs">
+      <button data-t="studio">Studio</button><button data-t="voices">Voices</button><button data-t="reading">Reading &amp; playback</button><button data-t="dictation">Dictation</button>
+    </div>
+  </div>
+  <section class="tpanel" id="t-studio"><p class="coming">Coming in the next step</p></section>
+  <section class="tpanel" id="t-voices"><p class="coming">Coming in the next step</p></section>
+  <section class="tpanel" id="t-reading"><p class="coming">Coming in the next step</p></section>
+  <section class="tpanel" id="t-dictation"><p class="coming">Coming in the next step</p></section>
+</main>
+<script src="tts.js"></script>
+</body>
+</html>

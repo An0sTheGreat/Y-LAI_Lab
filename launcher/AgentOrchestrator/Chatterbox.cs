@@ -349,7 +349,7 @@ internal static class Chatterbox
                 finally { Slot.Touch(); }
             }
             if (!ChatterboxRuntime.Ready)
-                throw new InvalidOperationException("Install Chatterbox in Settings > Voice");
+                throw new InvalidOperationException("Install Chatterbox in Text to Speech");
             var engine = Load(ct);
             var clip = ChatterboxRuntime.ClipPath(voice);
             var key = clip + "|" + File.GetLastWriteTimeUtc(clip).Ticks;

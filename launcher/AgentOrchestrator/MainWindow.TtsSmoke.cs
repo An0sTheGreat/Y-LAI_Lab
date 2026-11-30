@@ -1,5 +1,7 @@
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace AgentOrchestrator;
 
@@ -59,6 +61,77 @@ public partial class MainWindow
             return Fail($"Memory & Knowledge: a memory change moved the scroll ({offset} to {scroll.VerticalOffset})");
         if (!ReferenceEquals(SmokeFind<Button>(LearningView, b => b.Tag as string == feedRemove.Tag as string), feedRemove))
             return Fail("Memory & Knowledge: a memory change redrew the Knowledge feed rows");
+        return await TtsWebSmoke(Fail);
+    }
+
+    // The Text to Speech web tab (MainWindow.TtsPage.cs): it opens and answers over the bridge, follows the theme, loads nothing
+    // from any other origin, takes over Settings > Voice (dictation's mic opens it at #dictation), and is disposed once closed.
+    private async Task<bool> TtsWebSmoke(Func<string, bool> Fail)
+    {
+        TtsRequests = new();
+        SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+Text to Speech"));
+        if (TtsView.Visibility != Visibility.Visible)
+            return Fail("Text to Speech: TtsView is not shown");
+        async Task<string?> Js(string script) => _ttsWeb?.CoreWebView2 is { } core ? await core.ExecuteScriptAsync(script) : null;
+        async Task<string?> Until(string script, Func<string?, bool> done)
+        {
+            string? r = null;
+            for (var i = 0; i < 100 && !done(r = await Js(script)); i++) // 10 s
+                await Task.Delay(100);
+            return r;
+        }
+        async Task<string?> Call(string cmd)
+        {
+            await Js($"window.__smoke = null; call({JsonSerializer.Serialize(cmd)}).then(r => window.__smoke = {{ ok: true, result: r }}, e => window.__smoke = {{ ok: false, error: e }})");
+            return await Until("window.__smoke ?? null", r => r is not null and not "null");
+        }
+        if (await Until("typeof call", r => r == "\"function\"") != "\"function\"")
+            return Fail("Text to Speech: the page did not load in 10 s");
+        static bool Is(string? reply, bool ok, string text) => reply is not null and not "null" && JsonDocument.Parse(reply).RootElement is var r
+            && r.GetProperty("ok").GetBoolean() == ok && r.GetProperty(ok ? "result" : "error").GetString() == text;
+        if (await Call("ping") is var pong && !Is(pong, true, "pong"))
+            return Fail("Text to Speech: ping answered " + pong);
+        if (await Call("no-such") is var unknown && !Is(unknown, false, "unknown command no-such"))
+            return Fail("Text to Speech: an unknown command answered " + unknown);
+
+        var theme = _settings.Theme;
+        _settings.Theme = theme == "Parchment" ? "Graphite" : "Parchment";
+        ApplyTheme();
+        var c = ((SolidColorBrush)Resources["AppBackground"]).Color;
+        var main = JsonSerializer.Serialize($"#{c.R:x2}{c.G:x2}{c.B:x2}");
+        var seen = await Until("getComputedStyle(document.documentElement).getPropertyValue('--main').trim()", r => r == main);
+        _settings.Theme = theme;
+        ApplyTheme();
+        if (seen != main)
+            return Fail($"Text to Speech: after a theme switch the page's --main is {seen}, expected {main}");
+
+        if (SettingsTabs.Children.OfType<RadioButton>().Any(b => b.Tag as string == "Voice"))
+            return Fail("the Settings window still has a Voice tab");
+        var web = _ttsWeb;
+        ShowView(chat: true); // closes the tab; reopened within TtsIdle, the same WebView2 comes back
+        if (!SpeechModels.Ready) // the smoke's own data folder: nothing downloaded
+        {
+            Mic_Click(ChatMic, new RoutedEventArgs());
+            if (Dictating || ToastsOf("Download the speech model in Text to Speech").Count == 0 || TtsView.Visibility != Visibility.Visible)
+                return Fail("dictation without the model: no toast, or Text to Speech not shown");
+            if (!ReferenceEquals(_ttsWeb, web))
+                return Fail("Text to Speech: reopened within TtsIdle, it made a new WebView2");
+            if (await Until("location.hash + ' ' + document.querySelector('.tabs button.on')?.dataset.t", r => r == "\"#dictation dictation\"") is var at && at != "\"#dictation dictation\"")
+                return Fail("Text to Speech: the mic opened " + at + ", not #dictation");
+        }
+
+        if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
+            return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
+
+        TtsIdle = TimeSpan.Zero;
+        CloseTts();
+        for (var i = 0; i < 50 && _ttsWeb is not null; i++)
+            await Task.Delay(100);
+        TtsIdle = TimeSpan.FromSeconds(60);
+        var disposed = false;
+        try { _ = web!.CoreWebView2; } catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException) { disposed = true; }
+        if (_ttsWeb is not null || TtsView.Children.Count != 0 || !disposed)
+            return Fail("Text to Speech: closed with TtsIdle 0, its WebView2 was not disposed");
         return true;
     }
 }

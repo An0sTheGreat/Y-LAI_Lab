@@ -6092,6 +6092,7 @@ public partial class MainWindow : Window
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseTts();
         NavCode.IsChecked = code;
         NavChat.IsChecked = chat;
         RefreshCardVisibility(); // the run output skips RefreshChatTarget below
@@ -6332,6 +6333,7 @@ public partial class MainWindow : Window
         if (bui) // the site's radii: chips 6, controls 8, cards 10, windows 14
             (Resources["ControlRadius"], Resources["CardRadius"], Resources["PanelRadius"], Resources["SmallRadius"]) = (new CornerRadius(8), new CornerRadius(10), new CornerRadius(14), new CornerRadius(6));
         ThemeBackdrop.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
+        PushTtsTheme(); // the Text to Speech page's colours
     }
 
     // Accent colours selectable for every theme: key, label, accent, light accent, text on the accent.

@@ -91,8 +91,8 @@ public partial class MainWindow
         StopDictation(); // the other box's
         if (_dictationTranscribe is null && !SpeechModels.Ready)
         {
-            Toast("Download the speech model in Settings > Voice");
-            OpenSettings(VoiceDownloadButton);
+            Toast("Download the speech model in Text to Speech");
+            OpenTts("dictation");
             return;
         }
         var (mic, meter) = DictationOf(box);
@@ -145,7 +145,7 @@ public partial class MainWindow
         session.Ended += reason => Dispatcher.BeginInvoke(() =>
         {
             if (reason == "nothing heard")
-                Toast("Nothing heard — check the microphone in Settings > Voice", "#F7C873");
+                Toast("Nothing heard — check the microphone in Text to Speech", "#F7C873");
             if (_dictation == session)
                 StopDictation();
         });
@@ -280,10 +280,8 @@ public partial class MainWindow
             if (!SpeechModels.Ready) // the smoke's own data folder: nothing downloaded
             {
                 Mic_Click(ChatMic, new RoutedEventArgs());
-                var voiceShown = SettingsPages.Children.OfType<FrameworkElement>().Any(p => (string)p.Tag == "Voice" && p.Visibility == Visibility.Visible);
-                _settingsWindow?.Close();
-                if (Dictating || ToastsOf("Download the speech model in Settings > Voice").Count == 0 || !voiceShown)
-                    return Fail("without the model: no toast, or Settings > Voice not shown");
+                if (Dictating || ToastsOf("Download the speech model in Text to Speech").Count == 0 || TtsView.Visibility != Visibility.Visible || _ttsTab != "dictation")
+                    return Fail("without the model: no toast, or Text to Speech not shown at Dictation");
             }
             Action<float[]>? feed = null;
             _dictationFeed = f => feed = f;

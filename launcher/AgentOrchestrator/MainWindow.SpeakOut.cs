@@ -80,7 +80,7 @@ public partial class MainWindow
     {
         if (!_speechTest && !TtsModels.Ready)
         {
-            Toast("Download the voice model in Settings > Voice");
+            Toast("Download the voice model in Text to Speech");
             return;
         }
         var s = _settings.Tts;
