@@ -10,7 +10,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private readonly Dictionary<TtsModel, (long Done, long Total)> _kokoroProgress = new(); // each build download's last progress
-    private readonly ConcurrentDictionary<string, byte> _kokoroPushQueued = new();
+    private readonly ConcurrentDictionary<string, byte> _voicesPushQueued = new(); // the kokoro.* and cb.* events queued
 
     private void RegisterTtsVoices(TtsBridge bridge)
     {
@@ -115,6 +115,7 @@ public partial class MainWindow
             DeleteVoiceNow(name);
             return Blends();
         });
+        RegisterTtsChatterbox(bridge);
     }
 
     // Download through ModelDownload into the build's Settings > Voice row (Cancel while running); each MB is pushed as kokoro.progress.
@@ -137,15 +138,17 @@ public partial class MainWindow
         PushKokoro("kokoro.changed"); // started, or cancelled
     }
 
-    // One push per burst, as PushReading. From any thread.
-    private void PushKokoro(string evt)
+    private void PushKokoro(string evt) => PushVoices(evt, KokoroBuilds);
+
+    // One push per burst, as PushReading, data read when it goes. From any thread.
+    private void PushVoices(string evt, Func<object> data)
     {
-        if (!_kokoroPushQueued.TryAdd(evt, 0))
+        if (!_voicesPushQueued.TryAdd(evt, 0))
             return;
         Dispatcher.InvokeAsync(() =>
         {
-            _kokoroPushQueued.TryRemove(evt, out _);
-            _readingBridge?.Push(evt, KokoroBuilds());
+            _voicesPushQueued.TryRemove(evt, out _);
+            _readingBridge?.Push(evt, data());
         });
     }
 

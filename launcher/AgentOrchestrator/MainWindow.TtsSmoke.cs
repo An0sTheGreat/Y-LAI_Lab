@@ -66,7 +66,8 @@ public partial class MainWindow
         var studio = await TtsStudioSmoke(Fail);
         var reading = await TtsSettingsSmoke(Fail);
         var voices = await TtsVoicesSmoke(Fail);
-        return await TtsWebSmoke(Fail) && studio && reading && voices;
+        var chatterbox = await TtsChatterboxSmoke(Fail);
+        return await TtsWebSmoke(Fail) && studio && reading && voices && chatterbox;
     }
 
     // The Studio's studio.* commands (MainWindow.TtsStudio.cs), driven through a TtsBridge of its own (JSON in, the posted
@@ -537,6 +538,146 @@ public partial class MainWindow
             _settings.Save();
             TtsModels.Chosen = _settings.Tts.Model;
             RefreshVoiceStatus();
+            FillVoicePickers();
+        }
+        return ok;
+    }
+
+    // The Voices sub-tab's Chatterbox half (MainWindow.TtsChatterboxBridge.cs): the cb.* commands through a TtsBridge of their own,
+    // with the _cb* stubs (no engine, microphone or speaker) and WAVs written to the smoke's data folder; Chatterbox not installed.
+    private async Task<bool> TtsChatterboxSmoke(Func<string, bool> Fail)
+    {
+        var ok = true;
+        var posted = new List<string>();
+        var bridge = new TtsBridge(posted.Add);
+        RegisterTtsVoices(bridge);
+        var id = 0;
+        async Task<JsonElement> Cmd(string cmd, object? args = null)
+        {
+            var mine = ++id;
+            await bridge.Receive(JsonSerializer.Serialize(new { id = mine, cmd, args }));
+            return posted.Select(p => JsonDocument.Parse(p).RootElement)
+                .LastOrDefault(r => r.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number && i.GetInt32() == mine);
+        }
+        static bool Ok(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
+        static string Error(JsonElement r) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty("error", out var e) ? e.GetString() ?? "" : "";
+        static float[] Tone(double seconds, float amp, int rate) => Enumerable.Range(0, (int)(seconds * rate)).Select(i => amp * MathF.Sin(i * 0.07f)).ToArray();
+        static void Wav(string path, double seconds)
+        {
+            var stereo = Tone(seconds, 0.3f, 44100).SelectMany(x => new[] { x, x }).ToArray();
+            using var writer = new NAudio.Wave.WaveFileWriter(path, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
+            writer.WriteSamples(stereo, 0, stereo.Length);
+        }
+        async Task<JsonElement> FromFile(string path)
+        {
+            _cbPickFile = path;
+            return await Cmd("cb.clipFromFile");
+        }
+        var (synth, kokoro, mic, output, test) = (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest);
+        var before = JsonSerializer.Serialize(_settings.Tts);
+        var cbBefore = _settings.ChatterboxVoices.ToList();
+        var dir = AppSettings.DataRoot;
+        string good = Path.Combine(dir, "smoke-cb-voice.wav"), shortWav = Path.Combine(dir, "smoke-cb-short.wav"), junk = Path.Combine(dir, "smoke-cb-junk.wav");
+        _cbSynth = (text, voice, ct) => new float[Chatterbox.Rate / 2];
+        _cbKokoro = (text, voice, speed, ct) => Tone(text.Length * 0.07, 0.3f, Tts.Rate);
+        _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
+        _cbOutput = () => new Tts.FakeOutput();
+        try
+        {
+            // not installed: the old row's exact status; uninstall needs confirming; ▶ says why it can't play
+            var state = await Cmd("cb.state");
+            var notInstalled = $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
+            if (!Ok(state) || state.GetProperty("result") is var s && (s.GetProperty("installed").GetBoolean() || s.GetProperty("installing").GetBoolean()
+                || s.GetProperty("status").GetString() != notInstalled || s.GetProperty("size").GetInt64() != ChatterboxRuntime.InstallBytes))
+                ok &= Fail($"Chatterbox: cb.state answered {state}, expected not installed, \"{notInstalled}\"");
+            if (await Cmd("cb.uninstall") is var unconfirmed && (Ok(unconfirmed) || !Error(unconfirmed).Contains("confirmed")))
+                ok &= Fail("Chatterbox: cb.uninstall without confirmed answered " + unconfirmed);
+            if (await Cmd("cb.play", new { name = "Default" }) is var play && (Ok(play) || Error(play) != "Chatterbox is not installed"))
+                ok &= Fail("Chatterbox: cb.play while not installed answered " + play);
+
+            // the clips: under 5 s and unreadable refused with the old texts; 8 s gives its waveform, status and limits
+            Directory.CreateDirectory(dir);
+            Wav(good, 8);
+            Wav(shortWav, 3);
+            File.WriteAllText(junk, "not audio");
+            if (await FromFile(shortWav) is var tooShort && (Ok(tooShort) || Error(tooShort) != "The recording is 3.0 s: a voice needs at least 5 s"))
+                ok &= Fail("Chatterbox: a 3 s file answered " + tooShort);
+            if (await FromFile(junk) is var unreadable && (Ok(unreadable) || !Error(unreadable).StartsWith("Couldn't read smoke-cb-junk.wav: ")))
+                ok &= Fail("Chatterbox: an unreadable file answered " + unreadable);
+            var clip = await FromFile(good);
+            var c = Ok(clip) ? clip.GetProperty("result") : default;
+            if (!Ok(clip) || c.GetProperty("peaks").GetArrayLength() != 200 || c.GetProperty("status").GetString() != "8.0 s of audio: choose up to 20 s where only this voice speaks"
+                || c.GetProperty("suggestedName").GetString() != "smoke-cb-voice" || Math.Abs(c.GetProperty("seconds").GetDouble() - 8) > 0.01
+                || Math.Abs(c.GetProperty("startMax").GetDouble() - 3) > 0.01 || Math.Abs(c.GetProperty("lengthMax").GetDouble() - 8) > 0.01 || Math.Abs(c.GetProperty("lengthDefault").GetDouble() - 8) > 0.01)
+                ok &= Fail("Chatterbox: an 8 s file answered " + clip);
+            var clipId = Ok(clip) ? c.GetProperty("clipId").GetString() : "none";
+
+            // save: a built-in's name, then a 3 s selection, are refused; a good one is listed and its clip is a 24 kHz mono WAV
+            if (await Cmd("cb.save", new { clipId, start = 0, length = 8, name = "AF_Heart" }) is var builtIn && (Ok(builtIn) || Error(builtIn) != "A voice is already called \"AF_Heart\""))
+                ok &= Fail("Chatterbox: cb.save as AF_Heart answered " + builtIn);
+            if (await Cmd("cb.save", new { clipId, start = 0, length = 3, name = "Smoke voice" }) is var shortSel && (Ok(shortSel) || Error(shortSel) != "The selection is 3.0 s: a voice needs at least 5 s"))
+                ok &= Fail("Chatterbox: a 3 s selection answered " + shortSel);
+            var saved = await Cmd("cb.save", new { clipId, start = 0, length = 8, name = "Smoke voice", temp = 0.6, fallback = "bm_george" });
+            var voice = _settings.ChatterboxVoices.FirstOrDefault(v => v.Name == "Smoke voice");
+            var listed = Ok(await Cmd("cb.voices") is var vs ? vs : default) ? vs.GetProperty("result").EnumerateArray().ToList() : [];
+            if (!Ok(saved) || voice is null || listed.Count < 2 || listed[0].GetProperty("name").GetString() != "Default" || !listed[0].GetProperty("builtIn").GetBoolean()
+                || !listed.Any(v => v.GetProperty("name").GetString() == "Smoke voice" && Math.Abs(v.GetProperty("temp").GetDouble() - 0.6) < 1e-6 && v.GetProperty("fallback").GetString() == "bm_george"
+                    && v.GetProperty("detail").GetString() == $"temperature 0.60 · stand-in {VoiceLabel("bm_george")}")
+                || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Smoke voice"))
+                ok &= Fail($"Chatterbox: cb.save answered {saved}; cb.voices {vs}");
+            else
+                using (var reader = new NAudio.Wave.WaveFileReader(ChatterboxRuntime.ClipPath(voice)))
+                    if (reader.WaveFormat.SampleRate != 24000 || reader.WaveFormat.Channels != 1 || reader.TotalTime.TotalSeconds is < 5 or > 20
+                        || !Path.GetDirectoryName(ChatterboxRuntime.ClipPath(voice))!.Equals(ChatterboxRuntime.VoicesFolder, StringComparison.OrdinalIgnoreCase))
+                        ok &= Fail($"Chatterbox: the clip is {reader.WaveFormat} for {reader.TotalTime.TotalSeconds:0.0} s");
+            if (await Cmd("cb.save", new { clipId, start = 0, length = 8, name = "Smoke again" }) is var dropped && (Ok(dropped) || Error(dropped) != "Choose a recording first"))
+                ok &= Fail("Chatterbox: saving dropped the draft, yet a second save answered " + dropped);
+
+            // the other sources: editing a saved voice's clip, a Kokoro voice, the microphone (cb.level while recording)
+            if (await Cmd("cb.clipFromEdit", new { name = "Smoke voice" }) is var edit && (!Ok(edit) || edit.GetProperty("result").GetProperty("suggestedName").GetString() != "Smoke voice"))
+                ok &= Fail("Chatterbox: cb.clipFromEdit answered " + edit);
+            if (await Cmd("cb.clipFromVoice", new { kokoroVoice = "bm_george" }) is var copy && (!Ok(copy) || copy.GetProperty("result").GetProperty("suggestedName").GetString() != "George copy"))
+                ok &= Fail("Chatterbox: cb.clipFromVoice answered " + copy);
+            var start = await Cmd("cb.recordStart");
+            await Task.Delay(100);
+            var recorded = await Cmd("cb.recordStop");
+            if (!Ok(start) || !Ok(recorded) || recorded.GetProperty("result") is var rc && (rc.GetProperty("suggestedName").GetString() != "My voice" || Math.Abs(rc.GetProperty("seconds").GetDouble() - 6) > 0.05)
+                || !posted.Any(p => p.Contains("\"event\":\"cb.level\"")))
+                ok &= Fail($"Chatterbox: recording answered {start} then {recorded}");
+            _cbTest = true; // ▶ Preview as if installed: it writes voices\preview.wav
+            if (Ok(recorded) && await Cmd("cb.previewDraft", new { clipId = recorded.GetProperty("result").GetProperty("clipId").GetString(), start = 0, length = 6 }) is var preview
+                && (!Ok(preview) || !File.Exists(Path.Combine(ChatterboxRuntime.VoicesFolder, "preview.wav"))))
+                ok &= Fail("Chatterbox: cb.previewDraft answered " + preview);
+            _cbTest = false;
+
+            // rename (the main voice follows), delete (confirmed only; the clip goes and the main voice falls back)
+            _settings.Tts.Engine = "chatterbox";
+            _settings.Tts.Voice = "cb:Smoke voice";
+            _settings.Save();
+            if (await Cmd("cb.rename", new { from = "Smoke voice", to = "default" }) is var ontoDefault && Ok(ontoDefault))
+                ok &= Fail("Chatterbox: cb.rename onto Default answered " + ontoDefault);
+            var renamed = await Cmd("cb.rename", new { from = "Smoke voice", to = "Smoke renamed" });
+            if (!Ok(renamed) || AppSettings.Load().Tts.Voice != "cb:Smoke renamed" || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Smoke renamed"))
+                ok &= Fail($"Chatterbox: cb.rename answered {renamed}; the main voice is {AppSettings.Load().Tts.Voice}");
+            if (await Cmd("cb.delete", new { name = "Smoke renamed" }) is var keep && (Ok(keep) || AppSettings.Load().ChatterboxVoices.All(v => v.Name != "Smoke renamed")))
+                ok &= Fail("Chatterbox: cb.delete without confirmed answered " + keep);
+            var clipFile = voice is null ? "" : ChatterboxRuntime.ClipPath(voice);
+            var gone = await Cmd("cb.delete", new { name = "Smoke renamed", confirmed = true });
+            if (!Ok(gone) || File.Exists(clipFile) || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke renamed") || AppSettings.Load().Tts.Voice != VoiceChoice.ChatterboxDefault)
+                ok &= Fail($"Chatterbox: cb.delete confirmed answered {gone}; clip {(File.Exists(clipFile) ? "kept" : "gone")}, the main voice is {AppSettings.Load().Tts.Voice}");
+        }
+        finally
+        {
+            DropChatterboxDrafts();
+            StopSpeaking();
+            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile) = (synth, kokoro, mic, output, test, null);
+            _settings.Tts = JsonSerializer.Deserialize<TtsSettings>(before)!;
+            _settings.ChatterboxVoices = cbBefore;
+            _settings.Save();
+            foreach (var f in new[] { good, shortWav, junk })
+                File.Delete(f);
+            if (Directory.Exists(ChatterboxRuntime.Folder))
+                Directory.Delete(ChatterboxRuntime.Folder, recursive: true);
             FillVoicePickers();
         }
         return ok;

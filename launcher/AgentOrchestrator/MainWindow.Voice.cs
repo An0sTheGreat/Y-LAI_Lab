@@ -43,6 +43,7 @@ public partial class MainWindow
         RefreshSpeakOut();
         PushDictation();
         PushKokoro("kokoro.changed");
+        PushChatterbox("cb.changed");
     }
 
     // A Kokoro build's status (its row here, and the web tab's kokoro.builds) when it is not downloading.
@@ -73,21 +74,35 @@ public partial class MainWindow
                 RefreshVoiceStatus();
                 return;
             }
-            ModelDownload("Chatterbox voice engine", _chatterboxInstallButton, _chatterboxStatus, ChatterboxRuntime.InstallAsync,
-            ChatterboxRuntime.Folder, () => _chatterboxInstall, c => _chatterboxInstall = c);
+            ChatterboxInstall();
         };
         _chatterboxRemoveButton.Click += async (_, _) =>
         {
             if (Choose("Remove Chatterbox", $"Remove Chatterbox ({ChatterboxRuntime.InstallBytes / (double)(1L << 30):0.0} GB)?", ("Remove", "remove")) is null)
                 return;
-            StopSpeaking();
-            await Task.Run(ChatterboxRuntime.Uninstall); // unloads first; deleting gigabytes stays off the UI thread
-            Log("Chatterbox removed");
-            RefreshVoiceStatus();
+            await UninstallChatterboxNow();
         };
         var label = new TextBlock { Text = "Chatterbox Turbo (lively voices, GPU)", MinWidth = 170, VerticalAlignment = VerticalAlignment.Center };
         ChatterboxRuntimePanel.Children.Add(new DockPanel { Margin = new Thickness(0, 10, 0, 0),
             Children = { Docked(_chatterboxRemoveButton, Dock.Right), Docked(_chatterboxInstallButton, Dock.Right), Docked(label, Dock.Left), _chatterboxStatus } });
+    }
+
+    // The uninstall once confirmed (here or in the web tab's Voices).
+    private async Task UninstallChatterboxNow()
+    {
+        StopSpeaking();
+        await Task.Run(ChatterboxRuntime.Uninstall); // unloads first; deleting gigabytes stays off the UI thread
+        Log("Chatterbox removed");
+        RefreshVoiceStatus();
+    }
+
+    // The Chatterbox row's status (here, and the web tab's cb.state) when it is not installing.
+    private static string ChatterboxStatus()
+    {
+        var failure = ChatterboxRuntime.Ready ? Chatterbox.Failure : null;
+        return failure is not null ? $"Couldn't start: {failure.TrimEnd('.')} — Kokoro reads meanwhile"
+            : ChatterboxRuntime.Ready ? "Installed · " + (Chatterbox.Provider is { } where ? $"runs on {where}" : "loads when a voice reads")
+            : $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
     }
 
     private void RefreshChatterbox()
@@ -96,9 +111,7 @@ public partial class MainWindow
             return; // installing: the row shows the progress and Cancel
         var ready = ChatterboxRuntime.Ready;
         var failure = ready ? Chatterbox.Failure : null; // expires on its own after a minute
-        _chatterboxStatus.Text = failure is not null ? $"Couldn't start: {failure.TrimEnd('.')} — Kokoro reads meanwhile"
-            : ready ? "Installed · " + (Chatterbox.Provider is { } where ? $"runs on {where}" : "loads when a voice reads")
-            : $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
+        _chatterboxStatus.Text = ChatterboxStatus();
         _chatterboxInstallButton.Content = failure is not null ? "Retry" : "Install";
         AutomationProperties.SetName(_chatterboxInstallButton, failure is not null ? "Retry Chatterbox" : "Install Chatterbox");
         _chatterboxInstallButton.Visibility = ready && failure is null ? Visibility.Collapsed : Visibility.Visible;

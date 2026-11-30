@@ -335,17 +335,52 @@ public partial class MainWindow
 
     // ---- the sources: each makes a draft (24 kHz) or says why not
 
-    private async Task<string?> LoadChatterboxFile(string path)
+    // An audio file as 24 kHz audio (decoded off the UI thread), or why it can't be read.
+    private static async Task<(float[]? audio, string? why)> ReadChatterboxFile(string path)
     {
-        float[] audio;
-        try { audio = await Task.Run(() => ClipTools.Load(path)); }
+        try { return (await Task.Run(() => ClipTools.Load(path)), null); }
         catch (Exception e) when (e is not OutOfMemoryException) // NAudio/Media Foundation throw many kinds for a file they can't read
         {
-            var why = $"Couldn't read {System.IO.Path.GetFileName(path)}: {e.Message}";
+            return (null, $"Couldn't read {System.IO.Path.GetFileName(path)}: {e.Message}");
+        }
+    }
+
+    private async Task<string?> LoadChatterboxFile(string path)
+    {
+        var (audio, why) = await ReadChatterboxFile(path);
+        if (why is not null)
+        {
             Say(why, true);
             return why;
         }
-        return SetDraft(audio, System.IO.Path.GetFileNameWithoutExtension(path));
+        return SetDraft(audio!, System.IO.Path.GetFileNameWithoutExtension(path));
+    }
+
+    // The microphone (or _cbMic) recording into recorded (16 kHz); onLevel gets each buffer's level, and whether 20 s is
+    // reached, on the UI thread. Throws NAudio.MmException when it doesn't open.
+    private IDisposable OpenChatterboxMic(List<float> recorded, Action<float, bool> onLevel)
+    {
+        void Feed(float[] samples) // on the capture thread
+        {
+            bool full;
+            lock (recorded)
+            {
+                recorded.AddRange(samples);
+                full = recorded.Count >= Speech.Rate * ClipTools.MaxSeconds;
+            }
+            var level = Speech.LevelOf(samples);
+            Dispatcher.BeginInvoke(() => onLevel(level, full));
+        }
+        return _cbMic is { } mic ? mic(Feed) : OpenMicrophone(Feed);
+    }
+
+    // A recording's first 20 s at 24 kHz.
+    private static float[] RecordedClip(List<float> recorded)
+    {
+        float[] samples;
+        lock (recorded)
+            samples = recorded.Take((int)(Speech.Rate * ClipTools.MaxSeconds)).ToArray();
+        return Speech.Resample(samples, Speech.Rate, ClipTools.Rate);
     }
 
     private void ToggleChatterboxRecording()
@@ -356,23 +391,15 @@ public partial class MainWindow
             return;
         }
         var recorded = _cbRecorded = new List<float>();
-        void Feed(float[] samples) // 16 kHz, on the capture thread
+        try
         {
-            bool full;
-            lock (recorded)
-            {
-                recorded.AddRange(samples);
-                full = recorded.Count >= Speech.Rate * ClipTools.MaxSeconds;
-            }
-            var level = Speech.LevelOf(samples);
-            Dispatcher.BeginInvoke(() =>
+            _cbRecording = OpenChatterboxMic(recorded, (level, full) =>
             {
                 _cbLevel.Value = level;
                 if (full && _cbRecorded == recorded)
                     StopChatterboxRecording();
             });
         }
-        try { _cbRecording = _cbMic is { } mic ? mic(Feed) : OpenMicrophone(Feed); }
         catch (NAudio.MmException e)
         {
             Say("The microphone didn't open: " + e.Message, true);
@@ -394,10 +421,7 @@ public partial class MainWindow
         _cbLevel.Visibility = Visibility.Collapsed;
         if (!keep)
             return;
-        float[] samples;
-        lock (_cbRecorded!)
-            samples = _cbRecorded.Take((int)(Speech.Rate * ClipTools.MaxSeconds)).ToArray();
-        SetDraft(Speech.Resample(samples, Speech.Rate, ClipTools.Rate), "My voice");
+        SetDraft(RecordedClip(_cbRecorded!), "My voice");
     }
 
     private async Task ChatterboxFromKokoro()
@@ -405,11 +429,9 @@ public partial class MainWindow
         if (_cbKokoroPick.SelectedItem is not ComboBoxItem { Tag: string name })
             return;
         Say("Making the clip…", false);
-        var choice = VoiceChoice.Find(name, _settings.CustomVoices);
-        var make = _cbKokoro;
         try
         {
-            var samples = await Task.Run(() => SpeechText.Sentences(ChatterboxRuntime.DefaultReference).SelectMany(s => make(s, choice, 1f, CancellationToken.None)).ToArray());
+            var samples = await KokoroReference(name);
             SetDraft(samples, VoiceLabel(name).Split(' ')[0] + " copy"); // Tts.Rate is 24 kHz
         }
         catch (Exception e) // the Kokoro engine's errors: shown, never the app's error box
@@ -417,6 +439,16 @@ public partial class MainWindow
             Say("Couldn't make the clip: " + e.Message, true);
         }
     }
+
+    // The reference paragraph read by a Kokoro voice or blend (_cbKokoro), off the UI thread: 24 kHz like a clip.
+    private Task<float[]> KokoroReference(string name)
+    {
+        var choice = VoiceChoice.Find(name, _settings.CustomVoices);
+        var make = _cbKokoro;
+        return Task.Run(() => SpeechText.Sentences(ChatterboxRuntime.DefaultReference).SelectMany(s => make(s, choice, 1f, CancellationToken.None)).ToArray());
+    }
+
+    private static string DraftStatus(double seconds) => $"{seconds:0.0} s of audio: choose up to 20 s where only this voice speaks";
 
     // Opens the editor on the audio; a source under 5 s is refused here (null when shown).
     private string? SetDraft(float[] audio, string suggested)
@@ -437,7 +469,7 @@ public partial class MainWindow
         DrawWave(audio);
         ShowSelection();
         _cbEditor.Visibility = Visibility.Visible;
-        Say($"{seconds:0.0} s of audio: choose up to 20 s where only this voice speaks", false);
+        Say(DraftStatus(seconds), false);
         return null;
     }
 
@@ -553,33 +585,44 @@ public partial class MainWindow
     private string? SaveChatterboxVoice()
     {
         var name = _cbName.Text.Trim();
-        var problem = _cbDraft is null ? "Choose a recording first" : ClipTools.NameProblem(name, TakenNames(_cbEditing));
-        float[] clip = [];
-        if (problem is null)
-            (clip, problem) = ClipTools.Prepare(_cbDraft!, _cbStart.Value, _cbLength.Value);
+        var problem = SaveChatterboxVoiceNow(_cbDraft, _cbStart.Value, _cbLength.Value, name, _cbEditing, new ChatterboxVoice { Temperature = _cbTemp.Value,
+            Exaggeration = _cbExag.Value, Cfg = _cbCfg.Value, Fallback = _cbFallback.SelectedItem is ComboBoxItem { Tag: string fallback } ? fallback : Tts.Default });
         if (problem is not null)
         {
             Say(problem, true);
             return problem;
         }
+        CloseChatterboxEditor();
+        Toast($"Voice \"{name}\" saved");
+        return null;
+    }
+
+    // The save (here or in the web tab's Voices): the selection of audio as name's clip with settings' sliders and stand-in,
+    // replacing editing when given. Checked in this order: a recording, the name, the selection. Null when saved, else the problem.
+    private string? SaveChatterboxVoiceNow(float[]? audio, double start, double length, string name, string? editing, ChatterboxVoice settings)
+    {
+        var problem = audio is null ? "Choose a recording first" : ClipTools.NameProblem(name, TakenNames(editing));
+        float[] clip = [];
+        if (problem is null)
+            (clip, problem) = ClipTools.Prepare(audio!, start, length);
+        if (problem is not null)
+            return problem;
         Directory.CreateDirectory(ChatterboxRuntime.VoicesFolder);
         var file = $"{Guid.NewGuid():N}.wav";
         Chatterbox.WriteWav(System.IO.Path.Combine(ChatterboxRuntime.VoicesFolder, file), clip);
-        var voice = new ChatterboxVoice { Name = name, Clip = file, Temperature = _cbTemp.Value, Exaggeration = _cbExag.Value, Cfg = _cbCfg.Value,
-            Fallback = _cbFallback.SelectedItem is ComboBoxItem { Tag: string fallback } ? fallback : Tts.Default };
-        var at = _settings.ChatterboxVoices.FindIndex(c => c.Name == _cbEditing);
+        var voice = new ChatterboxVoice { Name = name, Clip = file, Temperature = settings.Temperature, Exaggeration = settings.Exaggeration, Cfg = settings.Cfg,
+            Fallback = settings.Fallback };
+        var at = _settings.ChatterboxVoices.FindIndex(c => c.Name == editing);
         if (at >= 0)
         {
             DeleteClip(_settings.ChatterboxVoices[at]);
             _settings.ChatterboxVoices[at] = voice;
-            Repoint("cb:" + _cbEditing, "cb:" + name);
+            Repoint("cb:" + editing, "cb:" + name);
         }
         else
             _settings.ChatterboxVoices.Add(voice);
         _settings.Save();
-        CloseChatterboxEditor();
         FillVoicePickers();
-        Toast($"Voice \"{name}\" saved");
         return null;
     }
 
@@ -599,8 +642,13 @@ public partial class MainWindow
 
     private void DeleteChatterboxVoice(string name)
     {
-        if (Choose("Delete Chatterbox voice", $"Delete \"{name}\" and its clip?", ("Delete", "delete")) is null)
-            return;
+        if (Choose("Delete Chatterbox voice", $"Delete \"{name}\" and its clip?", ("Delete", "delete")) is not null)
+            DeleteChatterboxVoiceNow(name);
+    }
+
+    // The delete once confirmed (here or in the web tab's Voices).
+    private void DeleteChatterboxVoiceNow(string name)
+    {
         foreach (var voice in _settings.ChatterboxVoices.Where(c => c.Name == name).ToList())
         {
             DeleteClip(voice);
