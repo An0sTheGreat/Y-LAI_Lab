@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<RoleCard> _cards = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
     private readonly DispatcherTimer _pump = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer _quiet = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1) }; // the silence timer (ShowQuiet)
     private readonly Queue<StreamBlock> _pendingTools = new();
     private StreamBlock? _stream;
     private bool _stopRequested;
@@ -66,6 +67,7 @@ public partial class MainWindow : Window
         _cards.CollectionChanged += (_, _) => RefreshCardVisibility(); // a preset rebuilds the cards
         InitWorkerTabs();
         _pump.Tick += (_, _) => DrainLines();
+        _quiet.Tick += (_, _) => ShowQuiet();
         _clock.Tick += (_, _) => ShowClocks();
         SizeChanged += (_, _) => FitDetailsColumn();
         Loaded += (_, _) => FitDetailsColumn();
@@ -172,10 +174,10 @@ public partial class MainWindow : Window
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
             _poll.Start(); // live speed from llama-server's /slots
-            _pump.Start();
+            StartPump();
             await _process.WaitForExitAsync();
             var exitCode = _process.ExitCode;
-            _pump.Stop();
+            StopPump();
             DrainLines();
             EndStream(false);
             Log($"Process exited with code {exitCode}.");
@@ -196,7 +198,7 @@ public partial class MainWindow : Window
         {
             try { File.Delete(requestFile); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
             _poll.Stop();
-            _pump.Stop();
+            StopPump();
             DrainLines();
             EndStream(false);
             if (_process is not null)
@@ -389,6 +391,7 @@ public partial class MainWindow : Window
             }
             if (ev is { } e && Str(e, "e") == "delta")
             {
+                Heard(Str(e, "kind"), Str(e, "name"), Str(e, "text"));
                 var next = (Str(e, "role"), Str(e, "kind"), (int)Num(e, "index"));
                 if (key is { } current && current != next)
                     Flush();
@@ -399,6 +402,8 @@ public partial class MainWindow : Window
                 continue;
             }
             Flush();
+            if (ev is { } result && Str(result, "e") == "tool")
+                Heard("", "", ""); // the call has run: the model's turn again
             try
             {
                 if (ev is { } other)
@@ -779,6 +784,60 @@ public partial class MainWindow : Window
         call.ShownMs = now;
         var seconds = (now - call.StartMs) / 1000;
         line.Text = LauncherLogic.LiveLine(ChatName(CardFor(role), role), seconds > 0 ? call.Chunks / seconds : 0, call.Chunks);
+    }
+
+    // The silence timer: while a turn runs and no delta has come for 5 s, the live line (or, before one, the reply's status)
+    // counts the wait instead of a frozen tok/s, naming the tool call once one has begun. A delta, a tool's result or the
+    // turn's end puts the line's own text back.
+    private double _quietSince;
+    private string _quietTool = "";
+    private (TextBlock Line, string Saved, string Shown)? _quietShown;
+
+    // A delta, or (kind "") a tool's result or a turn's start, is progress. An empty delta of the call already named is not
+    // (the non-Pi stream sends them between argument chunks); one naming a new call is (Pi's toolcall_start).
+    private void Heard(string kind, string name, string text)
+    {
+        var tool = kind != "tool" ? "" : name.Length > 0 ? name : _quietTool;
+        if (kind.Length > 0 && text.Length == 0 && tool == _quietTool)
+            return;
+        (_quietSince, _quietTool) = (_clockMs(), tool);
+        EndQuiet();
+    }
+
+    private void ShowQuiet()
+    {
+        var line = _chatBusy ? _reply?.Block?.Live ?? (_reply?.Status is { Visibility: Visibility.Visible } status ? status : null) : _stream?.Live;
+        var args = _quietTool.Length == 0 ? "" : _chatBusy ? _toolArgs.ToString() : _stream is { Kind: "tool" } call ? call.Text.ToString() : "";
+        var file = ToolPath.Match(args) is { Success: true } m ? System.IO.Path.GetFileName(m.Groups[1].Value.Replace("\\\\", "\\")) : "";
+        var text = line is null ? null : LauncherLogic.SilenceLine(_quietSince, _clockMs(), _quietTool, file);
+        if (_quietShown is { } shown && (shown.Line != line || shown.Line.Text != shown.Shown || text is null))
+            EndQuiet(); // another line now, or one something else has written since: that text stays
+        if (line is null || text is null)
+            return;
+        _quietShown = (line, _quietShown?.Saved ?? line.Text, text);
+        line.Text = text;
+    }
+
+    private void EndQuiet()
+    {
+        if (_quietShown is { } shown && shown.Line.Text == shown.Shown)
+            shown.Line.Text = shown.Saved;
+        _quietShown = null;
+    }
+
+    // The pump runs only while a turn does, and so does the silence timer.
+    private void StartPump()
+    {
+        Heard("", "", "");
+        _pump.Start();
+        _quiet.Start();
+    }
+
+    private void StopPump()
+    {
+        _pump.Stop();
+        _quiet.Stop();
+        EndQuiet();
     }
 
     private static void DropLive(StreamBlock block)

@@ -91,6 +91,19 @@ internal static class LauncherLogic
         return string.Join(" · ", parts);
     }
 
+    // A turn's silence (a provider often sends a whole write in one piece at the end): null under 5 s since the last delta,
+    // then "Waiting for the model… 0:12", or with a tool call begun "Writing index.html… 1:42" / "Calling bash… 0:30".
+    public static string? SilenceLine(double lastDeltaMs, double nowMs, string tool, string file)
+    {
+        var quiet = TimeSpan.FromMilliseconds(nowMs - lastDeltaMs);
+        if (quiet.TotalSeconds < 5)
+            return null;
+        var what = tool.Length == 0 ? "Waiting for the model"
+            : tool.Contains("write", StringComparison.OrdinalIgnoreCase) || tool.Contains("edit", StringComparison.OrdinalIgnoreCase)
+                ? "Writing " + (file.Length > 0 ? file : "a file") : "Calling " + tool;
+        return $"{what}… {(int)quiet.TotalMinutes}:{quiet.Seconds:00}";
+    }
+
     public static string TotalsLine(long turn, long task) => $"Turn: {ContextSnapshot.Tokens(turn)} tokens · Task: {ContextSnapshot.Tokens(task)} tokens";
 
     // "just now", "3 minutes ago", "2 hours ago", "yesterday", then a date, as the footer under a message shows it.
@@ -2310,7 +2323,12 @@ internal static class LauncherLogic
             TotalsLine(12345, 45600) != "Turn: 12.3k tokens · Task: 45.6k tokens" || TotalsLine(950, 1_200_000) != "Turn: 950 tokens · Task: 1.2M tokens" ||
             LiveLine("Planner", 37.5, 1204) != "Planner · 37.5 tok/s · 1,204 tokens" || LiveLine("Planner", 0, 1) != "Planner · 1 tokens")
             throw new InvalidOperationException("Stats formatting failed.");
-        var at = new DateTimeOffset(2026, 6, 15, 12, 0, 0, DateTimeOffset.Now.Offset);
+        if (SilenceLine(1000, 5999, "", "") is not null || SilenceLine(1000, 13_000, "", "") != "Waiting for the model… 0:12" ||
+            SilenceLine(0, 102_400, "write", "index.html") != "Writing index.html… 1:42" || SilenceLine(0, 30_000, "bash", "") != "Calling bash… 0:30" ||
+            SilenceLine(0, 7000, "edit", "") != "Writing a file… 0:07" || SilenceLine(0, 4999, "bash", "") is not null ||
+            SilenceLine(0, 3_725_000, "write_file", "a.py") != "Writing a.py… 62:05")
+            throw new InvalidOperationException("The silence line failed.");
+        var at =new DateTimeOffset(2026, 6, 15, 12, 0, 0, DateTimeOffset.Now.Offset);
         if (RelativeTime(at.AddSeconds(-30), at) != "just now" || RelativeTime(at.AddSeconds(5), at) != "just now" ||
             RelativeTime(at.AddMinutes(-1), at) != "1 minute ago" || RelativeTime(at.AddMinutes(-3), at) != "3 minutes ago" ||
             RelativeTime(at.AddHours(-1), at) != "1 hour ago" || RelativeTime(at.AddHours(-2), at) != "2 hours ago" ||
