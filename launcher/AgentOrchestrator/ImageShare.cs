@@ -337,7 +337,7 @@ internal static class ImageShare
     }
 
     // ponytail: a task per connection, no cap; a request without the key is dropped after ReadTimeout or answered 401 at once.
-    // Add a cap if the tunnel address leaking ever becomes a load problem.
+    // Add a cap if the tunnel address leaking ever becomes a load problem. The stats-only listener (always on) has one: StatsMaxOpen.
     public sealed class Server : IDisposable
     {
         private readonly TcpListener _listener;
@@ -374,8 +374,60 @@ internal static class ImageShare
                 catch (Exception x) when (x is OperationCanceledException or ObjectDisposedException) { return; }
                 catch (SocketException) when (!_stop.IsCancellationRequested) { continue; }
                 catch (SocketException) { return; }
-                _ = ServeAsync(client, key, handle);
+                if (!_statsOnly)
+                    _ = ServeAsync(client, key, handle);
+                else if (Interlocked.Increment(ref _open) > StatsMaxOpen)
+                {
+                    Interlocked.Decrement(ref _open);
+                    client.Dispose(); // over the cap: closed at once
+                }
+                else
+                    _ = ServeStatsAsync(client);
             }
+        }
+
+        // The stats-only listener: at most StatsMaxOpen connections at once, each with StatsReadTimeout for its head.
+        public const int StatsMaxOpen = 16;
+        public static readonly TimeSpan StatsReadTimeout = TimeSpan.FromSeconds(3);
+        private int _open;
+
+        private async Task ServeStatsAsync(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                    Response response;
+                    try
+                    {
+                        using var read = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        read.CancelAfter(StatsReadTimeout);
+                        response = await StatsOnlyAsync(stream, remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote, Stats, read.Token);
+                    }
+                    catch (HttpError x) { response = Error(x.Status, x.Message); }
+                    catch (Exception x) when (x is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { return; }
+                    catch (Exception x) { response = Error(500, x.Message); }
+                    try { await stream.WriteAsync(Bytes(response), _stop.Token); }
+                    catch (Exception x) when (x is OperationCanceledException or IOException or SocketException or ObjectDisposedException) { }
+                }
+            }
+            finally { Interlocked.Decrement(ref _open); }
+        }
+
+        // One request on the stats-only listener, routed on its head alone: anything but GET /system/stats is 404 or 405, a GET that
+        // declares a body is 413, and no body is ever read. read bounds only the head; stats gates the caller (SystemStats.ServeAsync).
+        internal static async Task<Response> StatsOnlyAsync(Stream stream, IPAddress? remote, Func<Request, Task<Response>>? stats, CancellationToken read)
+        {
+            var (request, _, _) = await ReadHeadAsync(stream, read);
+            if (request.Path != StatsPath || stats is null)
+                return Error(404, "Not found");
+            if (request.Method != "GET")
+                return Error(405, $"{StatsPath} takes GET");
+            if (request.Headers.TryGetValue("Content-Length", out var length) && length != "0")
+                return Error(413, $"{StatsPath} takes no body");
+            return await stats(request with { Remote = remote });
         }
 
         private async Task ServeAsync(TcpClient client, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle)
@@ -398,9 +450,7 @@ internal static class ImageShare
                     }
                     var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
                     request = request with { Remote = remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote };
-                    response = _statsOnly && request.Path != StatsPath
-                        ? Error(404, "Not found")
-                        : request.Path.StartsWith(ChatPrefix, StringComparison.Ordinal)
+                    response = request.Path.StartsWith(ChatPrefix, StringComparison.Ordinal)
                         ? Unauthorized(request, key()) ?? await ProxyAsync(stream, lines, rest, _upstream, _stop.Token)
                         : request.Path == PairPath && Pair is { } pair
                         ? request.Method == "GET" ? await pair(request) : Error(405, $"{PairPath} takes GET")

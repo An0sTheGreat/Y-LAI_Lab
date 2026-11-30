@@ -21,7 +21,7 @@ public partial class MainWindow
     private async Task<SystemStats.Snapshot> LocalStatsAsync()
     {
         var (model, busy) = await Dispatcher.InvokeAsync(AppStats);
-        return await Task.Run(() => SystemStats.Collect(model, busy));
+        return await SystemStats.CollectAsync(model, busy);
     }
 
     private ImageShare.Server? _statsServer;
