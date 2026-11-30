@@ -1485,6 +1485,8 @@ public partial class MainWindow
             if (Named<Button>("Delete Smoke cb page") is { } del)
                 SmokeClick(del);
             await Task.Delay(300);
+            if (_codeChoiceSeen != ("Delete \"Smoke cb page\" and its clip?", "Delete"))
+                ok &= Fail($"Chatterbox page: Delete asked \"{_codeChoiceSeen.Message}\" with [{_codeChoiceSeen.Labels}]; expected `Delete \"Smoke cb page\" and its clip?` with [Delete]");
             if (asked.SingleOrDefault() != "Delete Chatterbox voice" || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
                 ok &= Fail($"Chatterbox page: Delete cancelled asked [{string.Join(", ", asked)}], expected one \"Delete Chatterbox voice\" and the voice kept");
             asked.Clear();
@@ -1558,13 +1560,33 @@ public partial class MainWindow
             if (keptName != "Edit me" || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count + 1 || edited.Count != 1 || clipAfter.Length == 0 || clipAfter.AsSpan().SequenceEqual(clipBefore) || _cEditor.Visibility == Visibility.Visible)
                 ok &= Fail($"Chatterbox page: a new file during an edit kept the name \"{keptName}\", {AppSettings.Load().ChatterboxVoices.Count - cbBefore.Count} voices added, clip changed {!clipAfter.AsSpan().SequenceEqual(clipBefore)}, error \"{_cAddErr.Text}\"; expected \"Edit me\", one voice and a new clip");
 
+            // renaming the voice being edited: Edit X, Rename X -> Y, Save -> exactly one voice Y with the new clip, no X
+            SmokeClick(Named<Button>("Edit Edit me")!);
+            await Until(() => _cName.Text == "Edit me" && _cEditor.Visibility == Visibility.Visible);
+            var renameClip = File.ReadAllBytes(ChatterboxRuntime.ClipPath(_settings.ChatterboxVoices.First(v => v.Name == "Edit me")));
+            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+                writer.WriteSamples(stereo, 0, stereo.Length);
+            SmokeClick(Named<Button>("From a file…")!);
+            await Until(() => _cNote.Text == eight);
+            SmokeClick(Named<Button>("Rename Edit me")!);
+            if (All<TextBox>(_cList).FirstOrDefault(b => AutomationProperties.GetName(b) == "Rename Edit me") is { } rbox)
+            {
+                rbox.Text = "Edit renamed";
+                rbox.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent)); // Commit runs on losing focus
+            }
+            await Until(() => Listed().Contains("Edit renamed"));
+            await SaveAs("Edit renamed"); // the name box still reads the old name: the user types the new one
+            var afterRename = AppSettings.Load().ChatterboxVoices.Where(v => v.Name is "Edit me" or "Edit renamed").ToList();
+            if (afterRename.Count != 1 || afterRename[0].Name != "Edit renamed" || !File.Exists(ChatterboxRuntime.ClipPath(afterRename[0])) || File.ReadAllBytes(ChatterboxRuntime.ClipPath(afterRename[0])).AsSpan().SequenceEqual(renameClip) || _cEditor.Visibility == Visibility.Visible)
+                ok &= Fail($"Chatterbox page: Edit, Rename, Save left [{string.Join(", ", afterRename.Select(v => v.Name))}], error \"{_cAddErr.Text}\" list error \"{_cListErr.Text}\" list {Listed()} renaming \"{_cRenaming}\"; expected exactly one voice \"Edit renamed\" with the new clip");
+
             // the tab closing mid-recording: Record back, the editor closed
             SmokeClick(Named<Button>("From a file…")!);
             await Until(() => _cEditor.Visibility == Visibility.Visible);
             SmokeClick(Named<Button>("Record from the microphone")!);
             await Until(() => _cRecording);
             DisposeTts();
-            if (_cRecording || _cRec.Content as string != "Record" || _cLevelBox.Visibility == Visibility.Visible || _cEditor.Visibility == Visibility.Visible || _cDraft is not null)
+            if (_cRecording || _cbWebRecording is not null || _cRec.Content as string != "Record" || _cLevelBox.Visibility == Visibility.Visible || _cEditor.Visibility == Visibility.Visible || _cDraft is not null)
                 ok &= Fail($"Chatterbox page: closing the tab mid-recording left the button {_cRec.Content}, editor {_cEditor.Visibility}; expected Record and the editor closed");
 
             // Uninstall on an installed state (pushed): asks "Remove Chatterbox" (removeText); cancelled nothing runs, Remove runs it
@@ -1581,6 +1603,8 @@ public partial class MainWindow
             if (Named<Button>("Uninstall Chatterbox") is { } un)
                 SmokeClick(un);
             await Task.Delay(300);
+            if (_codeChoiceSeen != (removeText, "Remove"))
+                ok &= Fail($"Chatterbox page: Uninstall asked \"{_codeChoiceSeen.Message}\" with [{_codeChoiceSeen.Labels}]; expected \"{removeText}\" with [Remove]");
             if (asked.SingleOrDefault() != "Remove Chatterbox" || ran)
                 ok &= Fail($"Chatterbox page: Uninstall cancelled asked [{string.Join(", ", asked)}] and ran {ran}; expected one \"Remove Chatterbox\" and nothing run");
             answer = "remove";

@@ -504,6 +504,7 @@ public partial class MainWindow
     // Test hooks for --ui-smoke: pick a folder and answer Choose (by its title) without showing a dialog.
     private Func<string?>? _codeFolderPick;
     private Func<string, string?>? _codeChoice;
+    private (string Message, string Labels) _codeChoiceSeen; // what the last hooked Choose showed besides its title: the message, the option labels joined by "|"
 
     private string? PickFolder(string title, string? initial = null)
     {
@@ -525,6 +526,7 @@ public partial class MainWindow
         if (_codeChoice is { } answer)
         {
             _choiceBody = null;
+            _codeChoiceSeen = (message, string.Join("|", options.Select(o => o.Label)));
             return answer(title);
         }
         string? result = null;
