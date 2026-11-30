@@ -181,7 +181,7 @@ async function speak() {
       hasTake = !!r.kept;
       say(r.kept ? 'Stopped. The part made so far can be played.' : 'Stopped.');
       showReader(false);
-      if (r.kept) drawWave(await call('studio.peaks', { bars: BARS }));
+      if (r.kept) await call('studio.peaks', { bars: BARS }).then(drawWave, () => {}); // the take stays playable if the waveform fails
     }
     else {
       hasTake = true; dur = r.seconds;

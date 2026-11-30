@@ -142,6 +142,7 @@ public partial class MainWindow
             (panel.IsEnabled, panel.Opacity) = (ready, ready ? 1 : 0.5);
         SpeakOutHint.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         RefreshChatterboxVoices();
+        PushReading(); // enabled follows the voice model
     }
 
     // ---- the engine (TtsSettings.Engine) and which engine's settings show

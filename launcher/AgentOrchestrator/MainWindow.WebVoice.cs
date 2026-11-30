@@ -16,6 +16,7 @@ public partial class MainWindow
 
     // The smoke's stand-in for Speech.Recognizer(), so a phrase comes back without the models (null: the real recognizer).
     private Func<float[], string>? _webTranscribe;
+    private int _webDictating; // phone dictations in flight
 
     private (int, object) WebDictateState() => (200, new { ready = _webTranscribe is not null || SpeechModels.Ready });
 
@@ -28,6 +29,9 @@ public partial class MainWindow
         var stand = _webTranscribe;
         if (stand is null && !SpeechModels.Ready)
             return (409, new { error = WebDictateNotReady });
+        Interlocked.Increment(ref _webDictating);
+        try
+        {
         return await Task.Run<(int, object)>(() =>
         {
             Func<float[], string> transcribe;
@@ -36,6 +40,8 @@ public partial class MainWindow
             try { return (200, new { text = WebTranscribe(transcribe, body) }); }
             catch (Exception exception) { return (500, new { error = "Transcription failed: " + exception.Message }); }
         });
+        }
+        finally { Interlocked.Decrement(ref _webDictating); }
     }
 
     // Fed in 100 ms chunks, as the desktop's microphone feeds it. A session ends on its own after 2 s of silence or 10 s with
