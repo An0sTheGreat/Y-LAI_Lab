@@ -14,7 +14,9 @@ public partial class MainWindow
     private readonly List<LauncherLogic.CodeFolder> CodeExtraFolders = new(); // folders beyond the project the worker may use
     private bool _codeStartRequested; // the worker called start_project: the run starts once the turn succeeds
 
-    private RoleCard? CodeTarget() => CardFor("planner"); // the lead: it does the work and may delegate to the other workers
+    // The conversation's worker: the lead (it does the work and may delegate to the other workers), or the worker a chat
+    // talked to before it worked in a folder (a Remote API model, say), while it is set up.
+    private RoleCard? CodeTarget() => TalkTarget(_codeConv?.Worker);
 
     // A project run keeps working while the user opens another Code conversation: its view and state are parked off screen
     // and keep collecting its output; opening that conversation again brings them back (as ParkChatTurn does for Chat).
@@ -562,7 +564,7 @@ public partial class MainWindow
 
     // Pick the folder (unless given: a project's "+") and start a new conversation there (with the "Lead" preset, or an older
     // "Main" one, when there is one), in sidebar project `groupId` when given. Earlier ones stay in the sidebar; a folder may have several.
-    private void NewCodeConversation(string? folder = null, string? groupId = null)
+    private void NewCodeConversation(string? folder = null, string? groupId = null, bool preset = true)
     {
         if (_chatBusy && _turn.IsCode)
         {
@@ -579,7 +581,7 @@ public partial class MainWindow
         if (groupId is not null)
             StoreChange(() => _store.MoveToGroup(_codeConv!.Id, groupId));
         WorkerPreset? Named(string name) => _settings.Presets.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (!CodeBusy && (Named("Lead") ?? Named("Main")) is { } lead) // not under work that is using the workers
+        if (preset && !CodeBusy && (Named("Lead") ?? Named("Main")) is { } lead) // not under work that is using the workers
             ApplyPreset(lead);
         RefreshCodeFolders();
         RefreshChatTarget();
@@ -634,8 +636,8 @@ public partial class MainWindow
             }
             CloseCodeConversation();
             ProjectPath = conversation.Folder;
+            _codeConv = conversation; // before the replay: CodeTarget is its worker
             ResumeCodeConversation(conversation, SelectedProjectPath());
-            _codeConv = conversation;
             _settings.LastConversation = id;
             _settings.Save();
         }
@@ -729,7 +731,6 @@ public partial class MainWindow
         if (_codeConv is not { } c)
             return;
         c.Folders = CodeExtraFolders.ToList();
-        c.Worker = "planner"; // the lead
         c.Messages = _code.History.ToList();
         c.Context = _codeContext;
         c.Contexts = new(_codeContexts);
