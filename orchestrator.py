@@ -6018,15 +6018,8 @@ def pi_command() -> list[str]:
 def pi_model_config(client: ApiClient, model: str, sampling: dict[str, Any], n_ctx: int) -> dict[str, Any]:
     """models.json for Pi: one provider "ao" at the role's endpoint (the key comes from AO_PI_KEY), serving the loaded
     model with the role's sampling, thinking switch and output limit sent on every request, as this engine sends them."""
-    params = reasoning_budget({key: value for key, value in sampling.items() if key != "max_tokens"}, client.remote)
-    if client.remote and not client.send_extra_body:
-        params = {key: value for key, value in params.items() if key not in LOCAL_ONLY_FIELDS}
-    if client.thinking_off and not client.remote:
-        params = client._thinking(params, False)
-    elif client.llama_port and "enable_thinking" in params:
-        params = client._thinking(params, bool(params["enable_thinking"]))
-    if client.llama_port and "reasoning_effort" in params:
-        params["chat_template_kwargs"] = {**(params.get("chat_template_kwargs") or {}), "reasoning_effort": params.pop("reasoning_effort")}
+    # the same thinking, reasoning and sampling fields as a normal request; Pi sends its own maxTokens
+    params = {key: value for key, value in request_defaults(client, sampling).items() if key != "max_tokens"}
     # Max tokens empty: the model's own output limit (its provider's list), else the window; a set one never above that limit
     top = getattr(client, "max_output", lambda: None)()
     # none listed: llama-server stops at its window by itself; another server gets the room Pi leaves past its compaction
