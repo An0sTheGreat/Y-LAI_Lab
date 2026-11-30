@@ -1446,6 +1446,9 @@ public partial class MainWindow
             case "unloading":
                 Toast($"Unloading {Str(ev, "model")} to make room", "#F7C873");
                 break;
+            case "notice": // the engine changed something the user chose (an effort level the model lacks)
+                Toast(Str(ev, "text"), "#F7C873");
+                break;
             case "model":
                 EndChatBlock();
                 Activate(role, "Working");

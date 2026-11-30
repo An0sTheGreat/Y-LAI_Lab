@@ -318,6 +318,40 @@ class ThinkSplitter:
 
 LOCAL_ONLY_FIELDS = ("top_k", "repetition_penalty", "min_p", "chat_template_kwargs", "enable_thinking")  # dropped for remote roles
 
+EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# (base_url, model) -> the reasoning_effort levels its server said it takes (a 400 naming them): later requests send the
+# nearest of those from the start. A local GGUF's levels are only known from that first error; nothing probes for them.
+EFFORT_LEVELS: dict[tuple[str, str], list[str]] = {}
+
+
+def supported_efforts(error: str) -> list[str]:
+    """The levels in llama-server's 'reasoning_effort "high" is not supported by the chat template, supported levels: low,
+    medium, xhigh'; [] when the error names none."""
+    found = re.search(r"supported levels:\s*([\w ,|/-]+)", error, re.I)
+    return [level for level in re.split(r"[\s,|/]+", found.group(1).lower()) if level in EFFORT_ORDER] if found else []
+
+
+def nearest_effort(level: str, levels: list[str]) -> str | None:
+    """The level in `levels` nearest `level` in EFFORT_ORDER, the higher one on a tie; None when either is unknown."""
+    known = [item for item in levels if item in EFFORT_ORDER]
+    if level not in EFFORT_ORDER or not known:
+        return None
+    rank = EFFORT_ORDER.index
+    return min(known, key=lambda item: (abs(rank(item) - rank(level)), rank(item) < rank(level)))
+
+
+def effort_of(body: dict[str, Any]) -> str:
+    """The reasoning_effort a request sends: top level (a remote API) or in chat_template_kwargs (our llama-server)."""
+    return str(body.get("reasoning_effort") or (body.get("chat_template_kwargs") or {}).get("reasoning_effort") or "")
+
+
+def with_effort_level(body: dict[str, Any], level: str) -> dict[str, Any]:
+    """Copy of `body` sending `level` wherever it sends reasoning_effort."""
+    if "reasoning_effort" in body:
+        return {**body, "reasoning_effort": level}
+    kwargs = body.get("chat_template_kwargs") or {}
+    return {**body, "chat_template_kwargs": {**kwargs, "reasoning_effort": level}} if "reasoning_effort" in kwargs else body
+
 
 class ApiClient:
     def __init__(self, settings: dict[str, Any]):
@@ -409,6 +443,28 @@ class ApiClient:
         body = {key: value for key, value in body.items() if key != "enable_thinking"}
         return {**body, "chat_template_kwargs": {**(body.get("chat_template_kwargs") or {}), "enable_thinking": on}}
 
+    def known_effort(self, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        """`body` with a reasoning_effort this server said its model lacks (EFFORT_LEVELS) swapped for the nearest it takes."""
+        level = effort_of(body)
+        better = nearest_effort(level, EFFORT_LEVELS.get((self.base_url, model), [])) if level else None
+        return with_effort_level(body, better) if better and better != level else body
+
+    def _effort_fallback(self, model: str, body: dict[str, Any], error: str) -> dict[str, Any] | None:
+        """The request again at the nearest level the server named, when it rejected the effort sent (a 400 listing its
+        supported levels) and this server and model have not done so before; the levels are kept for later requests and
+        the user is told once. None otherwise."""
+        level, levels, key = effort_of(body), supported_efforts(error), (self.base_url, model)
+        if "api 400 " not in error.lower() or not level or not levels or level in levels or key in EFFORT_LEVELS:
+            return None
+        EFFORT_LEVELS[key] = levels
+        better = nearest_effort(level, levels)
+        if not better:
+            return None
+        note = f"{level[:1].upper()}{level[1:]} isn't supported by this model; used {better}"
+        print(f"[{self.title or self.role}] {note}")
+        emit("notice", role=self.role, text=note)
+        return with_effort_level(body, better)
+
     def _thinking_off(self, body: dict[str, Any]) -> bool:
         field = (body.get("chat_template_kwargs") or {}) if self.llama_port else body
         return field.get("enable_thinking") is False
@@ -427,7 +483,8 @@ class ApiClient:
         compacted_on_error = False
         sent = slim_tool_results(messages, n_ctx or DEFAULT_WINDOW)
         self.slimmed = slim_notice(self.slimmed, messages, sent, self.role)
-        body: dict[str, Any] = {"model": model, "messages": with_ponytail(with_images(sent)), **request_defaults(self, sampling)}
+        body: dict[str, Any] = {"model": model, "messages": with_ponytail(with_images(sent)),
+                                **self.known_effort(model, request_defaults(self, sampling))}
         if tools:
             body.update({"tools": tools, "tool_choice": "auto"})
         fell_back = False
@@ -442,6 +499,9 @@ class ApiClient:
                     payload = self._request("POST", "/chat/completions", body)
             except WorkflowError as exc:
                 text = str(exc).lower()
+                if (retry := self._effort_fallback(model, body, str(exc))) is not None:
+                    body = retry  # the nearest effort level the server takes, once
+                    continue
                 if "api 400 " in text and "reasoning" in text and "reasoning" in body:
                     # a model that cannot switch thinking off (OpenRouter: reasoning is mandatory) rejects "none": ask without it
                     print(f"[{self.title or self.role}] this model cannot turn thinking off; retrying with its default")
@@ -6019,7 +6079,8 @@ def pi_model_config(client: ApiClient, model: str, sampling: dict[str, Any], n_c
     """models.json for Pi: one provider "ao" at the role's endpoint (the key comes from AO_PI_KEY), serving the loaded
     model with the role's sampling, thinking switch and output limit sent on every request, as this engine sends them."""
     # the same thinking, reasoning and sampling fields as a normal request; Pi sends its own maxTokens
-    params = {key: value for key, value in request_defaults(client, sampling).items() if key != "max_tokens"}
+    # Pi talks to the server itself: an effort level this server already refused in this process goes as the nearest it takes
+    params = {key: value for key, value in client.known_effort(model, request_defaults(client, sampling)).items() if key != "max_tokens"}
     # Max tokens empty: the model's own output limit (its provider's list), else the window; a set one never above that limit
     top = getattr(client, "max_output", lambda: None)()
     # none listed: llama-server stops at its window by itself; another server gets the room Pi leaves past its compaction

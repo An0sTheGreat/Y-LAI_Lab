@@ -25,6 +25,7 @@ public partial class App : Application
             ComputerLogic.SelfTest();
             AgentOrchestrator.MainWindow.ToolCallSelfTest();
             AgentOrchestrator.MainWindow.RemoteApiSelfTest();
+            AgentOrchestrator.MainWindow.EffortSelfTest();
             AgentOrchestrator.MainWindow.SearchSelfTest();
             AgentOrchestrator.MainWindow.SkillCompleteSelfTest();
             AgentOrchestrator.MainWindow.RunLogSelfTest();
