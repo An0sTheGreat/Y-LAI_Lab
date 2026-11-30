@@ -40,7 +40,6 @@ public partial class MainWindow
         Reveal(TtsView, true);
         if (_ttsWeb is { } shown)
         {
-            shown.Visibility = Visibility.Visible;
             if (shown.CoreWebView2 is { } core) // else the first navigation takes _ttsTab
                 _ = core.ExecuteScriptAsync("location.hash = " + JsonSerializer.Serialize(tab));
             return;
@@ -136,7 +135,6 @@ public partial class MainWindow
         Reveal(TtsView, false);
         if (_ttsWeb is not { } web || !wasShown || _ttsIdleTimer?.IsEnabled == true) // already closed: the idle clock keeps running
             return;
-        web.Visibility = Visibility.Collapsed; // at once: a WebView2's window doesn't fade with Reveal
         _ttsIdleTimer ??= new DispatcherTimer(TtsIdle, DispatcherPriority.Background, (_, _) =>
         {
             _ttsIdleTimer!.Stop();

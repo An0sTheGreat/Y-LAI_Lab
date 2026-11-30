@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace AgentOrchestrator;
 
 // The Text to Speech tab's Voices, Kokoro half: the kokoro.* (builds, library) and blend.* (custom voices) bridge commands, the
-// same rules as Settings > Voice's Kokoro controls (MainWindow.Voice.cs, MainWindow.SpeakOut.cs). Deletes are confirmed in the
+// same rules as the old Settings Voice page's Kokoro controls (MainWindow.Voice.cs, MainWindow.SpeakOut.cs). Deletes are confirmed in the
 // page (confirmed:true), never with Choose. kokoro.changed and kokoro.progress carry the builds (KokoroBuilds) whenever they or a
 // download change, whoever changed them; the voice lists follow through FillVoicePickers' reading.changed.
 public partial class MainWindow

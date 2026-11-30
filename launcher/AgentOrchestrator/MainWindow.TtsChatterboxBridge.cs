@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace AgentOrchestrator;
 
-// The Text to Speech tab's Voices, Chatterbox half: the cb.* bridge commands, the same rules as Settings > Voice's Chatterbox row
+// The Text to Speech tab's Voices, Chatterbox half: the cb.* bridge commands, the same rules as the old Settings Voice page's Chatterbox row
 // (MainWindow.Voice.cs) and Chatterbox voices (MainWindow.ChatterboxVoices.cs). Uninstall and delete are confirmed in the page
 // (confirmed:true), never with Choose. A draft's audio stays here under a clipId until it is saved, discarded or the tab closes.
 // cb.changed and cb.progress carry cb.state, whoever changed it; voice changes reach the page through FillVoicePickers' reading.changed.

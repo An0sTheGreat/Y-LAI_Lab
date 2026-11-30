@@ -195,7 +195,7 @@ internal sealed class TtsSettings
     // The main voice; setting it sets Engine to the voice's ("cb:" = Chatterbox), so Engine follows wherever a voice is chosen.
     public string Voice { get => _voice; set { _voice = value; _engine = EngineOf(value); } }
     private string _voice = AgentOrchestrator.Tts.Default;
-    // Which engine reads replies and calls (Settings > Voice): "kokoro" or "chatterbox"; a file without it takes the saved voice's.
+    // Which engine reads replies and calls (Text to Speech › Reading & playback): "kokoro" or "chatterbox"; a file without it takes the saved voice's.
     public string Engine { get => _engine ?? EngineOf(_voice); set => _engine = value; }
     private string? _engine;
     public string OtherVoice { get; set; } = ""; // the other engine's main voice, back when the engine is switched back
@@ -336,16 +336,16 @@ internal sealed class AppSettings
     public int WebAppPort { get; set; } = 8790;
     // Ponytail (prompts/ponytail.txt) added after every model's system prompt: "" (off), lite, full or ultra (/ponytail).
     public string Ponytail { get; set; } = "";
-    // Settings > Voice: the microphone dictation listens to, by its Windows name (Speech.DeviceNumber); "" = the Windows default.
+    // Text to Speech › Dictation: the microphone dictation listens to, by its Windows name (Speech.DeviceNumber); "" = the Windows default.
     public string Microphone { get; set; } = "";
     // A call's microphone (the button left of the call button): "open" (heard whenever it listens) or "hotkey" (only while
     // PushToTalkKey is held), and that key (Settings > Controls), as MainWindow.FormatKeyCombo writes it.
     public string CallMicMode { get; set; } = "open";
     public string PushToTalkKey { get; set; } = "F8";
-    // Settings > Voice > Speech output (Tts.cs, SpeechText.cs): the reading voice and rules, and the saved custom blends.
+    // Text to Speech › Reading & playback (Tts.cs, SpeechText.cs): the reading voice and rules, and the saved custom blends.
     public TtsSettings Tts { get; set; } = new();
     public List<CustomVoice> CustomVoices { get; set; } = new();
-    // Settings > Voice > Chatterbox voices (MainWindow.ChatterboxVoices.cs); chosen anywhere a voice name is stored as "cb:" + Name.
+    // Text to Speech › Voices › Chatterbox voices (MainWindow.ChatterboxVoices.cs); chosen anywhere a voice name is stored as "cb:" + Name.
     public List<ChatterboxVoice> ChatterboxVoices { get; set; } = [];
     public bool NotifyWhenDone { get; set; } // a desktop notification when a reply or project run finishes (MainWindow.Notify.cs)
     public string CommandPermissions { get; set; } = "safe"; // run_command: "ask", "safe" or "all" (the Code composer's permissions dropup)

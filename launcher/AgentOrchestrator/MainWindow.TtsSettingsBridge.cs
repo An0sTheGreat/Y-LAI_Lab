@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace AgentOrchestrator;
 
 // The Text to Speech tab's Reading & playback and Dictation: the reading.* and dictation.* bridge commands, the same settings
-// and rules as Settings > Voice's controls (MainWindow.SpeakOut.cs, MainWindow.Voice.cs). reading.changed is pushed whenever
+// and rules as the old Settings Voice page's controls (MainWindow.SpeakOut.cs, MainWindow.Voice.cs). reading.changed is pushed whenever
 // something else changes them (PushReading); dictation.progress carries the dictation state while the model downloads.
 public partial class MainWindow
 {

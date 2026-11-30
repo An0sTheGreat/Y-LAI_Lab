@@ -97,7 +97,7 @@ Launcher build and self-test:
 
 ```powershell
 dotnet build .\launcher\AgentOrchestrator\AgentOrchestrator.csproj -c Release -r win-x64 --self-contained true --no-restore
-$p = Start-Process '.\launcher\AgentOrchestrator\bin\Release\net8.0-windows\win-x64\Agent Orchestrator.exe' -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+$p = Start-Process '.\launcher\AgentOrchestrator\bin\Release\net8.0-windows10.0.17763.0\win-x64\Agent Orchestrator.exe' -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
 $p.ExitCode
 ```
 
