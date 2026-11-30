@@ -14,6 +14,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private const int WebTermInputMax = 64 * 1024; // UTF-8 bytes per input call
+    private const int WebTermFirst = 256 * 1024; // chars the phone's first read (no `since`) gets: the newest, not the whole ring
     private readonly TermRing _termRing = new(); // the last output written, for the phone and for a reopened panel (guarded by _termOut)
 
     // The pty's output (reader thread) and the app's own lines: to the next frame for the panel, and to the phone's buffer.
@@ -26,14 +27,15 @@ public partial class MainWindow
         }
     }
 
-    // GET /api/terminal?since=: what followed `since`; the whole buffer when `since` is older than it (or missing, or ahead).
+    // GET /api/terminal?since=: what followed `since`; the whole buffer when `since` is older than it (or ahead); with none, the
+    // newest WebTermFirst chars led by the modes set where they start.
     private (int, object) WebTerminal(string? since)
     {
         long seq;
         string text;
         lock (_termOut)
         {
-            text = _termRing.Since(long.TryParse(since, out var s) ? s : -1, out seq);
+            text = long.TryParse(since, out var s) ? _termRing.Since(s, out seq) : _termRing.Tail(WebTermFirst, out seq);
         }
         return (200, new { seq, text, running = _pty is not null, cwd = TerminalFolder.Text });
     }
@@ -144,7 +146,7 @@ public partial class MainWindow
         if (WebPromptOpen())
             return (409, new { error = "DialogOpen" });
         if (action != "options")
-            await EnsureBrowserRestored(); // tabs freed while the browser was closed, before an index or a page is used
+            await EnsureBrowserRestored(wait: action != "navigate"); // tabs freed while the browser was closed, before an index or a page is used
         int? Index() => body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var v) && v.TryGetInt32(out var i) && i >= 0 && i < _tabs.Count ? i : null;
         bool? Flag(string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
         void Panel()
