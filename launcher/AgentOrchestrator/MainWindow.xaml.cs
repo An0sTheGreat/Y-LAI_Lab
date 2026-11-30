@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -5430,14 +5430,20 @@ public partial class MainWindow : Window
         if (e.Handled || (Keyboard.Modifiers & ModifierKeys.Control) == 0 || (Keyboard.Modifiers & ModifierKeys.Alt) != 0 ||
             Keyboard.FocusedElement is Visual focused && WorkerSettingsHost.IsAncestorOf(focused)) // typing in the worker tab
             return;
-        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-        switch (e.Key)
+        if (TtsView.IsKeyboardFocusWithin ? TtsForward(e.Key, Keyboard.Modifiers) : WindowShortcut(e.Key, (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
+            e.Handled = true;
+    }
+
+    // A Ctrl shortcut (Ctrl held, Alt not): true when it did something. OnPreviewKeyDown, and the Text to Speech page's keys (TtsForward).
+    private bool WindowShortcut(Key key, bool shift)
+    {
+        switch (key)
         {
             case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible:
                 StartCodeProject();
                 break;
             case Key.X when shift && (_process is not null || _chatBusy) && Keyboard.FocusedElement is not (TextBox or PasswordBox):
-                StopWork_Click(CodeStop, e);
+                StopWork_Click(CodeStop, new RoutedEventArgs());
                 break;
             case Key.D1 or Key.NumPad1 when !shift:
                 ShowView(chat: true);
@@ -5458,9 +5464,9 @@ public partial class MainWindow : Window
                 SetAllExpanded(!shift);
                 break;
             default:
-                return;
+                return false;
         }
-        e.Handled = true;
+        return true;
     }
 
     private void SetStatus(string text, string color)

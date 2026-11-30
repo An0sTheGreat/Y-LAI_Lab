@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace AgentOrchestrator;
@@ -89,7 +90,8 @@ public partial class MainWindow
         if (await Until("typeof call", r => r == "\"function\"") != "\"function\"")
             return Fail("Text to Speech: the page did not load in 10 s");
         static bool Is(string? reply, bool ok, string text) => reply is not null and not "null" && JsonDocument.Parse(reply).RootElement is var r
-            && r.GetProperty("ok").GetBoolean() == ok && r.GetProperty(ok ? "result" : "error").GetString() == text;
+            && r.TryGetProperty("ok", out var o) && o.ValueKind == (ok ? JsonValueKind.True : JsonValueKind.False)
+            && r.TryGetProperty(ok ? "result" : "error", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == text;
         if (await Call("ping") is var pong && !Is(pong, true, "pong"))
             return Fail("Text to Speech: ping answered " + pong);
         if (await Call("no-such") is var unknown && !Is(unknown, false, "unknown command no-such"))
@@ -138,6 +140,15 @@ public partial class MainWindow
             ok &= Fail($"Text to Speech: +Images should close the tab and start the idle timer (TtsView {TtsView.Visibility}, timer {_ttsIdleTimer?.IsEnabled})");
         OpenTts();
 
+        // The page's keys: a window shortcut (Ctrl+B, the sidebar) goes to the window; Ctrl+Enter (Speak) and editing keys stay in the page.
+        var collapsed = _settings.SidebarCollapsed;
+        if (!TtsForward(Key.B, ModifierKeys.Control) || _settings.SidebarCollapsed == collapsed)
+            ok &= Fail("Text to Speech: Ctrl+B in the page should toggle the sidebar");
+        if (_settings.SidebarCollapsed != collapsed)
+            SetSidebar(collapsed);
+        foreach (var (key, mods) in new[] { (Key.Enter, ModifierKeys.Control), (Key.C, ModifierKeys.Control), (Key.Z, ModifierKeys.Control | ModifierKeys.Shift), (Key.Left, ModifierKeys.Control), (Key.Home, ModifierKeys.Control | ModifierKeys.Shift), (Key.B, ModifierKeys.None) })
+            if (TtsForward(key, mods))
+                ok &= Fail($"Text to Speech: {mods}+{key} should stay in the page");
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
