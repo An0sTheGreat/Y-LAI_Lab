@@ -62,23 +62,7 @@ public partial class MainWindow
     private void OpenBrowser(string? url, bool trusted = false, bool navigate = true)
     {
         StopColumnTween(); // a slide still running finishes first
-        if (_parkedTabs is { } parked && _tabs.Count == 0)
-        {
-            _parkedTabs = null;
-            var made = new List<BrowserTab>();
-            foreach (var (address, title) in parked)
-            {
-                if (NewTab() is not { } tab)
-                    break; // the browser can't start
-                tab.Url = address; // no page yet: it loads as it is shown (SelectTab)
-                tab.Title.Text = title;
-                tab.Chip.ToolTip = address;
-                made.Add(tab);
-            }
-            _followTabs.AddRange(_parkedFollow.Where(i => i < made.Count).Select(i => made[i]));
-            if (made.Count > _parkedShown)
-                SelectTab(made[_parkedShown]);
-        }
+        RestoreParkedTabs();
         if (!BrowserPanel.IsVisible)
         {
             ShowColumnPage(BrowserPanel); // from the rail the column slides open
@@ -123,13 +107,37 @@ public partial class MainWindow
             await Task.WhenAny(loaded.Task, Task.Delay(20000));
     }
 
-    // Before a call that needs a live page: tabs freed while the browser was closed come back (the browser opens on them, as the
-    // globe button does), and the shown tab's page loads if it is still starting (a restored tab loads as it is first shown).
-    private async Task EnsureBrowserRestored()
+    // Tabs freed while the browser was closed come back, hosted whether or not the pane shows; only the shown one loads now, each
+    // other as it is first shown. False when none were freed.
+    private bool RestoreParkedTabs()
     {
-        if (_parkedTabs is not null && _tabs.Count == 0)
-            OpenBrowser(null, navigate: false);
-        await BrowserReady();
+        if (_parkedTabs is not { } parked || _tabs.Count > 0)
+            return false;
+        _parkedTabs = null;
+        var made = new List<BrowserTab>();
+        foreach (var (address, title) in parked)
+        {
+            if (NewTab() is not { } tab)
+                break; // the browser can't start
+            tab.Url = address; // no page yet: it loads as it is shown (SelectTab)
+            tab.Title.Text = title;
+            tab.Chip.ToolTip = address;
+            made.Add(tab);
+        }
+        _followTabs.AddRange(_parkedFollow.Where(i => i < made.Count).Select(i => made[i]));
+        if (made.Count > _parkedShown)
+            SelectTab(made[_parkedShown]);
+        return true;
+    }
+
+    // Before the phone's call that needs a live page: tabs freed while the browser was closed come back with the pane as it was
+    // (closed, BrowserOpen unchanged, freed again once idle), and (wait) the shown tab's page loads if it is still starting.
+    private async Task EnsureBrowserRestored(bool wait = true)
+    {
+        if (RestoreParkedTabs() && !BrowserShown)
+            ArmWebIdle();
+        if (wait)
+            await BrowserReady();
     }
 
     // The tabs as the user knows them: the open ones, or while they are freed the ones that come back.
@@ -155,14 +163,11 @@ public partial class MainWindow
     private void WebIdleTick(object? sender, EventArgs e)
     {
         _webIdle!.Stop();
-        if (BrowserPanel.Visibility != Visibility.Visible && _tabs.Count > 0)
+        if (BrowserPanel.Visibility != Visibility.Visible && _tabs.Count > 0 &&
+            (_browserCalls > 0 || _pointerOwner is not null || PhoneBrowsing || _tabs.Any(t => t.Downloads > 0 || t.Web.CoreWebView2?.IsDocumentPlayingAudio == true)))
+            _webIdle.Start(); // in use (or a download or a page's sound would stop): the browser later; the terminal below still goes
+        else if (BrowserPanel.Visibility != Visibility.Visible && _tabs.Count > 0)
         {
-            if (_browserCalls > 0 || _pointerOwner is not null || PhoneBrowsing ||
-                _tabs.Any(t => t.Downloads > 0 || t.Web.CoreWebView2?.IsDocumentPlayingAudio == true))
-            {
-                _webIdle.Start(); // in use (or a download or a page's sound would stop): later
-                return;
-            }
             var kept = _tabs.Where(t => t.Url.Length > 0).ToList();
             _parkedTabs = kept.Select(t => (t.Url, t.Title.Text)).ToList();
             _parkedShown = Math.Max(kept.IndexOf(_tab!), 0);
@@ -353,6 +358,7 @@ public partial class MainWindow
 
     private static string TabTitle(BrowserTab tab) =>
         tab.Web.CoreWebView2?.DocumentTitle is { Length: > 0 } title ? title
+        : tab.Web.CoreWebView2 is null && tab.Title.Text is { Length: > 0 } saved && saved != "New tab" ? saved // restored, not shown yet
         : Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) ? (uri.IsFile ? Path.GetFileName(uri.LocalPath) : uri.Host) : "New tab";
 
     private void RefreshTab(BrowserTab tab)

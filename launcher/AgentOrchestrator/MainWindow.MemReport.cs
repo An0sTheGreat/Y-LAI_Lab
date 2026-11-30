@@ -13,7 +13,7 @@ namespace AgentOrchestrator;
 // bytes, and the summed working set of its msedgewebview2 descendants, after a full collect. Then checks (the idle shortened to 1 s):
 // an opened and closed browser leaves no WebView2 alive; its freed tabs come back on reopening (addresses, the shown one, the
 // model's); the model and the phone see them while freed, and the model's read brings them back; a download in progress keeps
-// the browser from being freed. Exit 1 when a check fails.
+// the browser from being freed; the phone's screenshot brings them back without opening the PC's browser. Exit 1 when a check fails.
 public partial class MainWindow
 {
     internal async Task<bool> MemReport(string file)
@@ -121,6 +121,16 @@ public partial class MainWindow
             busy.Downloads = 0;
         var freedAfter = await Until(() => _tabs.Count == 0, 5000);
         output.WriteLine($"busy check: kept while downloading {keptBusy}, freed after {freedAfter} -> {(keptBusy && freedAfter ? "ok" : "FAILED")}");
+
+        // (d) The phone's screenshot (its 3 s poll) of the freed browser brings the tabs back behind the closed pane: the PC's browser
+        // stays closed with BrowserOpen false, and once the phone stops browsing they are freed again.
+        var (shot, _) = await WebBrowserShot();
+        var backTabs = _tabs.Count;
+        var headless = !BrowserShown && !_settings.BrowserOpen && backTabs == 2;
+        _phoneBrowserAt = long.MinValue / 2;
+        var freedAgain = await Until(() => _tabs.Count == 0, 5000);
+        output.WriteLine($"phone check: tabs back {backTabs}, pane shown {BrowserShown}, BrowserOpen {_settings.BrowserOpen}, " +
+                         $"shot {shot}, freed again {freedAgain} -> {(headless && freedAgain ? "ok" : "FAILED")}");
         WebIdle = idle;
 
         // The release check: each page that rebuilds on every visit, once left (the next page opened), has no children in its host.
@@ -135,7 +145,7 @@ public partial class MainWindow
                 kept.Add($"{hosts[i - 1].Item1} ({left.Children.Count})");
         }
         output.WriteLine("released pages: " + (kept.Count == 0 ? "all four empty after leaving" : "still built: " + string.Join(", ", kept)));
-        return started && made.Count > 0 && alive == 0 && restored && model && keptBusy && freedAfter && kept.Count == 0;
+        return started && made.Count > 0 && alive == 0 && restored && model && keptBusy && freedAfter && headless && freedAgain && kept.Count == 0;
 
         void OpenPage(string name) =>
             SidebarList.Children.OfType<Button>().First(r => r.Tag as string == "+" + name).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
