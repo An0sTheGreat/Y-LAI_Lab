@@ -434,7 +434,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- A filter menu (Models Hub): the Tag (Select All and its line) stays at the top; only the items scroll, 9 rows of 32 -->
+        <!-- A filter menu (Model Hub): the Tag (Select All and its line) stays at the top; only the items scroll, 9 rows of 32 -->
         <Style x:Key="PinnedHeaderMenu" TargetType="ContextMenu" BasedOn="{StaticResource {x:Type ContextMenu}}">
             <Setter Property="Template">
                 <Setter.Value>
@@ -1370,7 +1370,7 @@
 
             <!-- The Remote API page (the sidebar's Remote API), built by MainWindow.RemoteApi.cs; in place of Code and Chat while open -->
             <Grid x:Name="RemoteApiView" Grid.Column="1" Visibility="Collapsed" />
-            <!-- The Models Hub page (the sidebar's Models Hub), built by MainWindow.ModelHub.cs; in place of Code and Chat while open -->
+            <!-- The Model Hub page (the sidebar's Model Hub), built by MainWindow.ModelHub.cs; in place of Code and Chat while open -->
             <Grid x:Name="ModelHubView" Grid.Column="1" Visibility="Collapsed" />
             <!-- The Skills page (the sidebar's Skills), built by MainWindow.SkillsPage.cs; in place of Code and Chat while open -->
             <Grid x:Name="SkillsView" Grid.Column="1" Visibility="Collapsed" />

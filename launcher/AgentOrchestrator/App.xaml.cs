@@ -96,7 +96,8 @@ public partial class App : Application
         // --ui-smoke: run the real window off-screen through its templates and animations; exit 1 on any exception.
         // --webapp-smoke: the same window, the phone app's checks only (MainWindow.WebApp.cs WebAppSmoke).
         var webAppSmoke = e.Args.Contains("--webapp-smoke", StringComparer.OrdinalIgnoreCase);
-        if (webAppSmoke || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
+        var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
+        if (webAppSmoke || ttsSmoke || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
             var data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data);
@@ -115,13 +116,13 @@ public partial class App : Application
             };
             window.Show();
             KeepBehind();
-            if (webAppSmoke) // a check that never ends fails the run instead of hanging it
-                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("webapp-smoke: still running after 3 minutes"); Environment.Exit(1); });
+            if (webAppSmoke || ttsSmoke) // a check that never ends fails the run instead of hanging it
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : "webapp") + "-smoke: still running after 3 minutes"); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = ttsSmoke ? await window.TtsSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 try { System.IO.Directory.Delete(data, recursive: true); } catch (Exception) { } // never let cleanup hang the run

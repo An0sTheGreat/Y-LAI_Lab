@@ -16,7 +16,7 @@ using HubVariant = AgentOrchestrator.HubLogic.HubVariant;
 
 namespace AgentOrchestrator;
 
-// The Models Hub page (the sidebar's Models Hub, under Remote API), in the centre column in place of Code and Chat: search
+// The Model Hub page (the sidebar's Model Hub, under Model Control), in the centre column in place of Code and Chat: search
 // Hugging Face's GGUF models (HubLogic: URLs, paging, fuzzy filter, ranking), sort them, and see one in the detail pane.
 // docs/model-hub-findings.md has the facts and the plan.
 public partial class MainWindow
@@ -1647,7 +1647,7 @@ public partial class MainWindow
 
     // ---- --ui-smoke
 
-    // The sidebar's Models Hub (under Remote API) opens the page in place of Code, Chat and Remote API; on canned replies the
+    // The sidebar's Model Hub (under Model Control) opens the page in place of Code, Chat and Remote API; on canned replies the
     // rows show (the diffusion repo dropped) with their counts and tiles; a row fills the detail; Up/Down/Enter; a typo finds
     // its model; the first page is cached; each sort asks HF for its own order; the fit filter (downloaded repos stay);
     // paging; a 429 and Retry; Remote API and New chat close it.
@@ -1696,8 +1696,8 @@ public partial class MainWindow
         async Task<bool> OpenFromSidebar()
         {
             var items = SidebarList.Children.OfType<FrameworkElement>().Select(e => e.Tag as string).ToList();
-            var at = items.IndexOf("+Remote API");
-            if (at < 0 || at + 1 >= items.Count || items[at + 1] != "+Models Hub")
+            var at = items.IndexOf("GROUP:MODEL CONTROL");
+            if (at < 0 || at + 1 >= items.Count || items[at + 1] != "+Model Hub")
                 return false;
             SmokeClick((Button)SidebarList.Children[at + 1]);
             await Settled();
@@ -1718,7 +1718,7 @@ public partial class MainWindow
             (_settings.HubSort, _settings.HubFitsGpu, _settings.HubDownloadFolder, _settings.HubKinds, _settings.HubBrands) = ("trending", false, "", (int)HubKind.Text, []);
 
             if (!await OpenFromSidebar())
-                return Fail("no Models Hub right under Remote API in the sidebar");
+                return Fail("no Model Hub right under the Model Control header in the sidebar");
             if (ModelHubView.Visibility != Visibility.Visible || CodeView.Visibility == Visibility.Visible || ChatView.Visibility == Visibility.Visible || RemoteApiView.Visibility == Visibility.Visible)
                 return Fail($"page {ModelHubView.Visibility}, code {CodeView.Visibility}, chat {ChatView.Visibility}, remote api {RemoteApiView.Visibility}");
             if (Rows() != $"{Qwen}, {Tiny}" || !fake.Seen.Contains(Url("", "trending")) || fake.Seen.Any(u => !u.Contains("filter=gguf")))
