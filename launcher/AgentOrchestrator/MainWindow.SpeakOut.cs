@@ -188,7 +188,7 @@ public partial class MainWindow
         ChatterboxVoicesPanel.Children.Clear();
         _voicePickers.Clear();
         var t = _settings.Tts;
-        void Save() => _settings.Save();
+        void Save() { _settings.Save(); PushReading(); } // the web tab follows
 
         p.Children.Add(Row("Read replies aloud", Toggle(t.AutoRead, on => { t.AutoRead = on; Save(); })));
         p.Children.Add(Hint("Each finished reply is read with its worker's voice. A new reply, Stop, or switching conversation ends it."));
@@ -362,19 +362,30 @@ public partial class MainWindow
             var role = box.Tag as string;
             var chosen = role is null ? t.Voice : t.WorkerVoices.GetValueOrDefault(role, "");
             box.Items.Clear();
-            if (role is not null)
-                box.Items.Add(new ComboBoxItem { Content = "Same as the main voice", Tag = "" });
-            var (kokoro, chatterbox) = (role is not null || t.Engine == "kokoro", role is not null || t.Engine == "chatterbox"); // the main one: the engine's only
-            foreach (var c in _settings.CustomVoices.Where(_ => kokoro))
-                box.Items.Add(new ComboBoxItem { Content = c.Name + " (custom)", Tag = c.Name });
-            foreach (var name in ChatterboxNames().Where(_ => chatterbox))
-                box.Items.Add(new ComboBoxItem { Content = name + " (Chatterbox)", Tag = "cb:" + name });
-            foreach (var v in Tts.Voices.Where(_ => kokoro))
-                box.Items.Add(new ComboBoxItem { Content = $"{VoiceLabel(v.Name)} · {v.Language}", Tag = v.Name });
+            foreach (var (id, name) in VoiceItems(role is not null))
+                box.Items.Add(new ComboBoxItem { Content = name, Tag = id });
             box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == chosen) ?? box.Items[0];
         }
         FillSavedVoices();
         FillChatterboxVoices();
+        PushReading();
+    }
+
+    // A picker's choices (Tag, Content): a worker's start with "Same as the main voice" and list both engines; the main one
+    // lists the engine's only. The web tab's reading.get lists the same.
+    private List<(string Id, string Name)> VoiceItems(bool worker)
+    {
+        var items = new List<(string, string)>();
+        if (worker)
+            items.Add(("", "Same as the main voice"));
+        var (kokoro, chatterbox) = (worker || _settings.Tts.Engine == "kokoro", worker || _settings.Tts.Engine == "chatterbox");
+        foreach (var c in _settings.CustomVoices.Where(_ => kokoro))
+            items.Add((c.Name, c.Name + " (custom)"));
+        foreach (var name in ChatterboxNames().Where(_ => chatterbox))
+            items.Add(("cb:" + name, name + " (Chatterbox)"));
+        foreach (var v in Tts.Voices.Where(_ => kokoro))
+            items.Add((v.Name, $"{VoiceLabel(v.Name)} · {v.Language}"));
+        return items;
     }
 
     private void FillSavedVoices()

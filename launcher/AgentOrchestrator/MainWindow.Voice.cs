@@ -44,6 +44,7 @@ public partial class MainWindow
         }
         RefreshChatterbox();
         RefreshSpeakOut();
+        PushDictation();
     }
 
     private CancellationTokenSource? _chatterboxInstall;
