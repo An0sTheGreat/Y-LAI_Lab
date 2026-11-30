@@ -147,5 +147,14 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 #kBlendMsg:empty, #kSavedErr:empty, #kLibErr:empty, #kErr:empty { display:none; }
 #t-voices [disabled] { opacity:.5; cursor:default; }
 
+/* Voices › Chatterbox: the clip's waveform (a canvas) with its draggable selection, the editor's two-column fields */
+.form2 { display:grid; grid-template-columns:1fr 1fr; gap:10px 16px; margin-bottom:10px; }
+.clip { margin:12px 0; background:var(--main); border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
+.clip .wv { position:relative; cursor:ew-resize; touch-action:none; }
+.clip canvas { display:block; width:100%; height:56px; }
+.clip .sel { position:absolute; top:0; bottom:0; border:1.5px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 25%, transparent); pointer-events:none; }
+#cLevelBox { margin:0 0 10px; } #cLevel { width:240px; accent-color:var(--accent); }
+#cErr:empty, #cListErr:empty, #cAddErr:empty, #cNote:empty { display:none; }
+
 @media (max-width:1100px) { .grid { grid-template-columns:1fr; } }
-@media (max-width:760px) { .rng, .w240 { width:160px; } .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }
+@media (max-width:760px) { .form2 { grid-template-columns:1fr; } .rng, .w240 { width:160px; } .export { grid-template-columns:1fr; } .grid > * { min-width:0; } .meta, .exportrow { flex-wrap:wrap; } }

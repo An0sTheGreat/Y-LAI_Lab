@@ -250,7 +250,7 @@ public partial class MainWindow
 
     private void PushChatterbox(string evt) => PushVoices(evt, CbState);
 
-    // installed, size (on disk), removing (an uninstall is running), downloadSize, device (Provider, null until loaded), loaded, error (Failure), canRetry, installing,
+    // installed, voicesReady (the voices section shown: installed, or _cbTest), size (on disk), removing (an uninstall is running), downloadSize, device (Provider, null until loaded), loaded, error (Failure), canRetry, installing,
     // progress {done, total} or null, status (RefreshChatterbox's text, or the install's progress), removeText (the uninstall confirm).
     private object CbState()
     {
@@ -262,6 +262,7 @@ public partial class MainWindow
         {
             installed = ready, size = ChatterboxRuntime.InstallBytes, downloadSize = ChatterboxRuntime.DownloadBytes, device = Chatterbox.Provider,
             loaded = Chatterbox.Loaded, error = failure, canRetry = ready && failure is not null, installing, removing = _cbUninstalling,
+            voicesReady = ready || _cbTest, // the Chatterbox voices section is shown (RefreshChatterboxVoices)
             progress = progress is { } q ? new { q.done, q.total } : null,
             status = progress is { } p ? $"Downloading the {what}: {p.done >> 20} of {p.total >> 20} MB ({p.done * 100 / Math.Max(1, p.total)}%)"
                 : installing ? $"Downloading the {what}…" : ChatterboxStatus(),
