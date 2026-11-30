@@ -422,7 +422,27 @@ public partial class MainWindow
         _hubCts?.Cancel();
         _hubDetailCts?.Cancel();
         _hubDebounce?.Stop();
-        Reveal(ModelHubView, false);
+        Reveal(ModelHubView, false, released: HubReleasePage);
+    }
+
+    // The page is gone: drop it and every field that points into it (a running download goes on and writes to the throwaway
+    // stand-ins; its state is in _hubDl, which HubDlShowProgress reads when the page is built again).
+    private void HubReleasePage()
+    {
+        ModelHubView.Children.Clear();
+        _hubDebounce?.Stop();
+        _hubDebounce = null;
+        (_hubBrowseOnly, _hubInstalledHost, _hubInstalledFilter) = ([], new Border(), new TextBox());
+        (_hubInstalledRows, _hubInstalledTotals, _hubInstalledKinds) = (new StackPanel(), new StackPanel(), new StackPanel());
+        (_hubModeBrowse, _hubModeInstalled) = (new Button(), new Button());
+        (_hubStrip, _hubDlSlot, _hubDlNotice) = (new Border(), new Border(), new Border());
+        (_hubStripText, _hubDlText, _hubDlFill) = (new TextBlock(), new TextBlock(), new Border());
+        (_hubSearch, _hubList, _hubStatus) = (new TextBox(), new StackPanel(), new StackPanel());
+        (_hubFooter, _hubSortLabel, _hubKindsLabel) = (new TextBlock(), new TextBlock(), new TextBlock());
+        (_hubBrandDot, _hubDetail, _hubDetailScroll, _hubChips) = (new System.Windows.Shapes.Ellipse(), new Border(), new ScrollViewer(), new WrapPanel());
+        (_hubWeights, _hubReadme, _hubSaveTo) = (new Border(), new Border(), new Border());
+        (_hubFolderChip, _hubFacts, _hubDownloadButton) = (new Border { Tag = new TextBlock() }, new TextBlock(), new Button());
+        (_hubScroll, _hubImageError) = (null, null);
     }
 
     // VRAM (the override, else the first GPU's, read once per run off the UI thread), RAM, the repos on disk.
