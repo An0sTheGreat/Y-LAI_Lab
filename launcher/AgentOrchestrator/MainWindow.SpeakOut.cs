@@ -716,6 +716,8 @@ public partial class MainWindow
                 return last.ValueKind == System.Text.Json.JsonValueKind.Object && last.GetProperty("workers").GetArrayLength() > 0
                     && new[] { "voices", "workerChoices" }.All(k => last.GetProperty(k).EnumerateArray().Any(v => v.GetProperty("id").GetString() == name));
             }
+            try
+            {
             await Listed(""); // pushes queued so far go out before the save, or one would carry the blend itself
             if (SaveBlend("Smoke calm", mix, null) is not null || !await Listed("Smoke calm"))
                 return Fail("a blend did not save into the pickers");
@@ -726,10 +728,11 @@ public partial class MainWindow
                 return Fail("the settings did not persist");
             DeleteVoice("Smoke soft");
             var stillListed = await Listed("Smoke soft");
-            _readingBridge = wasBridge;
             if (stillListed || _settings.CustomVoices.Any(c => c.Name == "Smoke soft") || _settings.Tts.Voice != Tts.Default
                 || AppSettings.Load().CustomVoices.Any(c => c.Name == "Smoke soft"))
                 return Fail("delete");
+            }
+            finally { _readingBridge = wasBridge; }
 
             // the voice model (stub files of the exact sizes in the smoke's data folder): Full by default; an int8-only install reads
             // on Compact and says Full is not downloaded; each build Ready on its own; switching persists, stops a reading and reads
