@@ -132,7 +132,12 @@ Make pictures with local image models (Qwen-Image, FLUX, Z-Image and others) or 
 - **Read aloud:** have any reply spoken, or every reply.
 - **Voice calls:** a spoken back-and-forth with your models. Talk over a reply at any time to interrupt it.
 
-The speech and voice models, the voices, the reading settings and the microphone are on the **Text to Speech** page in the sidebar (they were under Settings > Voice).
+Everything about speech lives on the **Text to Speech** page in the sidebar, in four sub-tabs:
+
+- **Studio:** type or paste text, pick a voice and press Speak. Export it as an MP3 into `%APPDATA%\Agent Orchestrator\TTS_Output`, named `YYYY-MM-DD_HH-MM_<first words>` by default.
+- **Voices:** the Kokoro voice builds, your custom voices and the voice library, plus the optional Chatterbox install and voice maker.
+- **Reading & playback:** the voice, speed, volume and rules for how replies and calls are read aloud.
+- **Dictation:** the speech model and the microphone.
 
 All speech is handled on your PC. No voice or text goes to an online speech service.
 

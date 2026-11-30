@@ -6,7 +6,7 @@ using SherpaOnnx;
 
 namespace AgentOrchestrator;
 
-// Kokoro-82M v1.0 (multi-language) for sherpa-onnx in <DataRoot>\speech, downloaded only from Settings > Voice, in two builds:
+// Kokoro-82M v1.0 (multi-language) for sherpa-onnx in <DataRoot>\speech, downloaded only from the Text to Speech tab (Voices), in two builds:
 // Full quality (fp32, the default) and Compact (int8, a third of the size; it sounds tinnier, with a high-pitched edge). Each
 // from Hugging Face at a pinned revision (https://huggingface.co/<repo>/resolve/<revision>/<file>), by HubDownloader into
 // speech\<repo name>\. Checked 2026-11-26: csukuangfj/kokoro-multi-lang-v1_0 at f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b and
@@ -187,7 +187,7 @@ internal static class Tts
             var model = TtsModels.Active;
             if (!model.Ready)
                 throw new InvalidOperationException("Download the voice model in Text to Speech");
-            if (model != _loaded) // switched (Settings > Voice) or deleted: this sentence reads with the new model, never one mid-way
+            if (model != _loaded) // switched (Text to Speech › Voices) or deleted: this sentence reads with the new model, never one mid-way
             {
                 Unload();
                 _loaded = model;

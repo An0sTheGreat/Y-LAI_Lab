@@ -828,7 +828,7 @@ public partial class MainWindow
     }
 
     // The Text to Speech web tab (MainWindow.TtsPage.cs): it opens and answers over the bridge, follows the theme, loads nothing
-    // from any other origin, takes over Settings > Voice (dictation's mic opens it at #dictation), and is disposed once closed.
+    // from any other origin, takes over the old Settings Voice page (dictation's mic opens it at #dictation), and is disposed once closed.
     private async Task<bool> TtsWebSmoke(Func<string, bool> Fail)
     {
         TtsRequests = new();
