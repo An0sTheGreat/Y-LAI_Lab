@@ -1,11 +1,13 @@
+using System.Net;
+
 namespace AgentOrchestrator;
 
-// System Monitoring's app side (SystemStats.cs): this PC's snapshot with the app's state, GET /system/stats on the share server
-// (StartImageShare wires ServeSystemStatsAsync), and the monitor the page starts on open and stops on close.
+// System Monitoring's app side (SystemStats.cs): this PC's snapshot with the app's state, GET /system/stats on the stats-only listener
+// (ModelShare.StatsPort, up while signed in to Tailscale, whether or not models are shared), and the monitor the page starts on open and stops on close.
 public partial class MainWindow
 {
     private SystemMonitor? _systemMonitor;
-    internal SystemMonitor SystemMonitor => _systemMonitor ??= new(MonitoredPcs, LocalStatsAsync, SystemStats.FetchPeerStats);
+    internal SystemMonitor SystemMonitor => _systemMonitor ??= new(MonitoredPcs, LocalStatsAsync, SystemStats.FetchPeerStats, () => _tailnet is not null);
 
     // This PC, then the account's online Windows PCs (the last Tailscale status read, MainWindow.Tailnet.cs).
     internal IReadOnlyList<SystemStats.Peer> MonitoredPcs() => SystemStats.MonitoredPcs(_tailnet);
@@ -22,7 +24,27 @@ public partial class MainWindow
         return await Task.Run(() => SystemStats.Collect(model, busy));
     }
 
-    // On the server's thread; the own account from the last status read (every minute), as the profile card shows it.
-    private Task<ImageShare.Response> ServeSystemStatsAsync(ImageShare.Request request) =>
-        SystemStats.ServeAsync(request, Tailscale.WhoIsAsync, () => _tailnet is { SignedIn: true } t ? t.Self!.UserId : null, LocalStatsAsync);
+    private ImageShare.Server? _statsServer;
+    private IPAddress? _statsIp;
+
+    // After each status read: the listener runs on this PC's Tailscale IPv4 while signed in, moves with the address, stops otherwise.
+    private void SyncStatsListener()
+    {
+        var ip = _tailnet is { SignedIn: true, Self.Ip: { AddressFamily: System.Net.Sockets.AddressFamily.InterNetwork } at } ? at : null;
+        if (Equals(ip, _statsIp) && (ip is null || _statsServer is not null))
+            return;
+        StopStatsListener();
+        if (ip is null)
+            return;
+        _statsIp = ip;
+        try { _statsServer = SystemStats.StartListener(ip, ModelShare.StatsPort, SystemStats.CachedWhoIs, () => _tailnet is { SignedIn: true } t ? t.Self!.UserId : null, LocalStatsAsync); }
+        catch (System.Net.Sockets.SocketException) { _statsServer = null; } // the port is taken: tried again at the next status read
+    }
+
+    private void StopStatsListener()
+    {
+        _statsServer?.Dispose();
+        _statsServer = null;
+        _statsIp = null;
+    }
 }

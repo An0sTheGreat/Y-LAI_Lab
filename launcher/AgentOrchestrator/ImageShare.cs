@@ -25,7 +25,7 @@ internal static class ImageShare
     // POST {"model","options"}: this PC's memory estimate for one of its shared models with those load options (ServeEstimate).
     public const string EstimatePath = "/share/estimate";
     public const string UsagePath = "/share/usage"; // the profile's token usage, every PC's (UsageStats.Receive)
-    // GET without the key: this PC's live system stats, for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
+    // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
     public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
@@ -345,17 +345,20 @@ internal static class ImageShare
         public int Port { get; }
 
         private readonly int _upstream;
+        private readonly bool _statsOnly;
         // The current {"progress","status"} line of the generation in progress (null: none yet); read from the accept loop's threads.
         public Func<string?>? Progress { get; set; }
         // GET /share/pair, answered without the key (it checks the caller itself); null = 401 like any path without the key.
         public Func<Request, Task<Response>>? Pair { get; set; }
         // GET /system/stats, answered without the key (it checks the caller itself, as Pair); null = 401 like any path without the key.
+        // The stats-only listener (statsOnly) answers nothing else: every other path is 404.
         public Func<Request, Task<Response>>? Stats { get; set; }
 
         // upstream: llama-server's port on 127.0.0.1, for /v1/.
-        public Server(IPAddress ip, int port, int upstream, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle)
+        public Server(IPAddress ip, int port, int upstream, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle, bool statsOnly = false)
         {
             _upstream = upstream;
+            _statsOnly = statsOnly;
             _listener = new TcpListener(ip, port);
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -395,7 +398,9 @@ internal static class ImageShare
                     }
                     var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
                     request = request with { Remote = remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote };
-                    response = request.Path.StartsWith(ChatPrefix, StringComparison.Ordinal)
+                    response = _statsOnly && request.Path != StatsPath
+                        ? Error(404, "Not found")
+                        : request.Path.StartsWith(ChatPrefix, StringComparison.Ordinal)
                         ? Unauthorized(request, key()) ?? await ProxyAsync(stream, lines, rest, _upstream, _stop.Token)
                         : request.Path == PairPath && Pair is { } pair
                         ? request.Method == "GET" ? await pair(request) : Error(405, $"{PairPath} takes GET")
