@@ -108,11 +108,18 @@ public partial class MainWindow
                 RenderReading(data, push: true);
                 RenderVoicesGate(data);
                 if (_blends.ValueKind == JsonValueKind.Object) // a blend saved, renamed or deleted elsewhere
-                    _ = TtsTry("blend.list", null, _kSavedErr).ContinueWith(t => { if (t.Result is { } b) RenderBlends(b, push: true); }, TaskScheduler.FromCurrentSynchronizationContext());
+                    _ = TtsRelistBlends();
                 break;
             case "dictation.progress": RenderDictation(data); break;
             case "kokoro.changed" or "kokoro.progress": RenderBuilds(data, push: true); break;
         }
+    }
+
+    // The saved blends again after a push; a failure is ignored and leaves the status line alone, as the web page did.
+    private async Task TtsRelistBlends()
+    {
+        try { RenderBlends(await TtsCall("blend.list"), push: true); }
+        catch (TtsCommandException) { }
     }
 
     // Hides the tab and stops Studio playback (the take stays; an export in flight lands); Chatterbox drafts are dropped.

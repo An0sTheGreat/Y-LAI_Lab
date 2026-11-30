@@ -24,6 +24,7 @@ public partial class MainWindow
     private readonly List<(string Voice, double Weight)> _blendParts = new();
     private string? _blendEditing; // the saved voice the editor was loaded from (Edit): Save replaces it
     private string _kRenaming = "";
+    private TextBox? _kRenameBox; // the open rename box, focused when Rename draws it
     private int _libSeq;
 
     private void BuildTtsVoices(Panel p)
@@ -145,8 +146,8 @@ public partial class MainWindow
     // first time) and the library.
     private async Task TtsLoadVoices()
     {
-        if (await TtsTry("reading.get") is { } s)
-            RenderVoicesGate(s);
+        try { RenderVoicesGate(await TtsCall("reading.get")); }
+        catch (TtsCommandException) { } // as the web page: the gate keeps its last state
         await Kokoro("kokoro.builds");
         try
         {
@@ -317,7 +318,7 @@ public partial class MainWindow
             var body = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             if (_kRenaming == name)
             {
-                var box = new TextBox { Text = name, MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
+                var box = _kRenameBox = new TextBox { Text = name, MinHeight = 28, VerticalContentAlignment = VerticalAlignment.Center };
                 AutomationProperties.SetName(box, "Rename " + name);
                 var busy = false;
                 async Task Commit()
@@ -376,7 +377,7 @@ public partial class MainWindow
             {
                 _kRenaming = name;
                 RenderBlends(_blends, push: false);
-                if (SmokeFind<TextBox>(_kSaved, t => AutomationProperties.GetName(t) == "Rename " + name) is { } box)
+                if (_kRenaming == name && _kRenameBox is { } box)
                 {
                     box.Focus();
                     box.SelectAll();
@@ -384,10 +385,17 @@ public partial class MainWindow
             });
             Act("Edit", () =>
             {
+                // the list may be stale (a push skips it while it has focus): edit the voice as it is now, or refuse
+                var now = _blends.GetProperty("voices").EnumerateArray().FirstOrDefault(x => S(x, "name") == name);
+                if (now.ValueKind != JsonValueKind.Object)
+                {
+                    _kSavedErr.Text = "No such custom voice";
+                    return;
+                }
                 _blendEditing = name;
                 _kName.Text = name;
                 _blendParts.Clear();
-                _blendParts.AddRange(v.GetProperty("mix").EnumerateArray().Select(p => (S(p, "voice"), p.GetProperty("weight").GetDouble())));
+                _blendParts.AddRange(now.GetProperty("mix").EnumerateArray().Select(p => (S(p, "voice"), p.GetProperty("weight").GetDouble())));
                 RenderEditor();
                 BlendMsg("");
             });
