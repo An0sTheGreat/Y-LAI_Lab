@@ -37,6 +37,8 @@ public partial class MainWindow
 
     private void BuildTtsPage()
     {
+        // The web build's WebView2 profile, no longer used: free its disk space (it may be locked by a stray process: then later).
+        try { System.IO.Directory.Delete(System.IO.Path.Combine(AppSettings.DataRoot, "tts-web"), true); } catch (Exception) { }
         var bridge = _ttsBridge = new TtsBridge(json =>
         {
             using var message = JsonDocument.Parse(json);
