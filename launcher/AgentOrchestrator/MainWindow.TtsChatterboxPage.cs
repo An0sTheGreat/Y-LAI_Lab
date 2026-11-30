@@ -83,13 +83,14 @@ public partial class MainWindow
 
         var e = _cEditor = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
         add.Children.Add(e);
-        _cWave = new Canvas { Width = 440, Height = 56, ClipToBounds = true, HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.SizeWE };
-        _cWave.SetResourceReference(Panel.BackgroundProperty, "AppBackground");
+        _cWave = new Canvas { Height = 56, ClipToBounds = true, Cursor = Cursors.SizeWE };
+        _cWave.SizeChanged += (_, _) => { if (_cDraft is not null) { CbDraw(); CbShowSel(); } };
         AutomationProperties.SetName(_cWave, "The clip's waveform; drag to move the selection");
-        _cSel = new Shapes.Rectangle { Height = 56, RadiusX = 6, RadiusY = 6, Opacity = 0.3, IsHitTestVisible = false };
+        _cSel = new Shapes.Rectangle { Height = 56, RadiusX = 6, RadiusY = 6, StrokeThickness = 1.5, IsHitTestVisible = false };
+        _cSel.SetResourceReference(Shapes.Shape.StrokeProperty, "Accent");
         _cSel.SetResourceReference(Shapes.Shape.FillProperty, "Accent");
         // pressed inside the selection it moves with the pointer; outside it starts there (Start clamps to its range)
-        double At(MouseEventArgs a) => a.GetPosition(_cWave).X / _cWave.Width * _cDraft!.Value.GetProperty("seconds").GetDouble();
+        double At(MouseEventArgs a) => a.GetPosition(_cWave).X / Math.Max(1, _cWave.ActualWidth) * _cDraft!.Value.GetProperty("seconds").GetDouble();
         void Move(double t) => _cStart.Value = Math.Round((t - _cGrab!.Value) * 10) / 10;
         _cWave.MouseLeftButtonDown += (_, a) =>
         {
@@ -103,7 +104,10 @@ public partial class MainWindow
         _cWave.MouseMove += (_, a) => { if (_cGrab is not null && _cDraft is not null) Move(At(a)); };
         _cWave.MouseLeftButtonUp += (_, _) => { _cGrab = null; _cWave.ReleaseMouseCapture(); };
         _cWave.LostMouseCapture += (_, _) => _cGrab = null;
-        e.Children.Add(_cWave);
+        var waveBox = new Border { Padding = new Thickness(4), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = _cWave };
+        waveBox.SetResourceReference(Border.BorderBrushProperty, "Border");
+        waveBox.SetResourceReference(Border.BackgroundProperty, "AppBackground");
+        e.Children.Add(waveBox);
         // the sliders send nothing themselves (as the web page): the selection follows them live, ▶, Preview and Save read them
         Slider Slide(string label, string name, double min, double max, double step, double value, Func<double, string> format)
         {
@@ -179,8 +183,11 @@ public partial class MainWindow
             _cNote.Text = making;
         try
         {
+            var gen = _cGen;
             var c = await TtsCall(cmd, args);
-            if (c.ValueKind == JsonValueKind.Object)
+            if (c.ValueKind == JsonValueKind.Object && gen != _cGen) // the tab closed or Cancel came meanwhile
+                _ = CbDiscard(S(c, "clipId"));
+            else if (c.ValueKind == JsonValueKind.Object)
                 CbShowDraft(c);
             else
                 _cNote.Text = before; // the file dialog was cancelled
@@ -232,7 +239,7 @@ public partial class MainWindow
     private void CbDraw()
     {
         var peaks = _cDraft!.Value.GetProperty("peaks").EnumerateArray().Select(p => p.GetDouble()).ToArray();
-        double height = _cWave.Height, w = _cWave.Width / Math.Max(1, peaks.Length);
+        double height = _cWave.Height, w = _cWave.ActualWidth / Math.Max(1, peaks.Length);
         var geometry = new StreamGeometry();
         using (var g = geometry.Open())
             for (var i = 0; i < peaks.Length; i++)
@@ -256,8 +263,8 @@ public partial class MainWindow
             return;
         var seconds = d.GetProperty("seconds").GetDouble();
         var (s, l) = (_cStart.Value, Math.Max(0, Math.Min(_cLen.Value, seconds - _cStart.Value)));
-        Canvas.SetLeft(_cSel, s / seconds * _cWave.Width);
-        _cSel.Width = l / seconds * _cWave.Width;
+        Canvas.SetLeft(_cSel, s / seconds * _cWave.ActualWidth);
+        _cSel.Width = l / seconds * _cWave.ActualWidth;
     }
 
     private void CbClose()
@@ -496,6 +503,8 @@ public partial class MainWindow
                         var r = await TtsCall("cb.rename", new { from = name, to });
                         if (_cRenaming == name)
                             _cRenaming = "";
+                        if (_cEditing == name)
+                            _cEditing = to;
                         RenderCbVoices(r, push: false);
                         _cListErr.Text = "";
                     }
