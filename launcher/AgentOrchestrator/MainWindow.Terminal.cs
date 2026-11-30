@@ -217,24 +217,47 @@ public partial class MainWindow
         _termFlush.Start();
     }
 
-    // The ring: the output's last TermRing.Max chars (about 5000 lines), and the last-seen state of the modes a TUI sets once
-    // (alternate screen, bracketed paste, mouse), so a new page can be put back in them before the ring replays.
+    // The ring: the output's last TermRing.Max chars (about 5000 lines), and the modes a TUI sets once (alternate screen, bracketed
+    // paste, mouse) as they were where it starts, so a new page is put back in them before the ring replays.
     internal static void TermRingSelfTest()
     {
-        const string Alt = "\x1b[?1049h";
+        const string Alt = "\x1b[?1049h", Exit = "\x1b[?1049l";
         var r = new TermRing();
         r.Append("a" + Alt + "b");
-        r.Append(new string('x', 300_000));
-        if (!r.Replay().StartsWith(Alt, StringComparison.Ordinal))
-            throw new InvalidOperationException("Terminal: the alternate screen set before the ring's window must lead the replay");
-        r.Append("\x1b[?1049l");
-        if (r.Replay().StartsWith("\x1b[?", StringComparison.Ordinal))
-            throw new InvalidOperationException("Terminal: a reset mode must drop out of the replay");
-        r.Append("\x1b[?20");
-        r.Append("04h"); // split across two chunks
-        r.Append("\x1b[?1000;1006h");
-        if (!r.Replay().StartsWith("\x1b[?1000h\x1b[?1006h\x1b[?2004h", StringComparison.Ordinal))
+        r.Append(new string('x', TermRing.Max));
+        if (!r.Replay().StartsWith(Alt + "x", StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: a TUI started before the ring's window must lead the replay with its alternate screen");
+        r.Append(Exit);
+        if (!r.Replay().StartsWith(Alt + "x", StringComparison.Ordinal) || !r.Replay().EndsWith(Exit, StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: a TUI that ends within the window starts in its alternate screen and leaves it there");
+        // PowerShell's output, then vim within the window (the ring trimmed once since): the history replays on the normal screen,
+        // vim's own 1049h switches, its 1049l (:q) brings the history back
+        var v = new TermRing();
+        v.Append(new string('p', TermRing.Max));
+        v.Append("PS> vim" + Alt + "vim screen");
+        if (!v.Replay().StartsWith("p", StringComparison.Ordinal) || !v.Replay().Contains("PS> vim" + Alt))
+            throw new InvalidOperationException("Terminal: a 1049h within the kept output must not lead the replay");
+        // mode sequences split between two chunks, longer than a few chars, then trimmed
+        var s = new TermRing();
+        s.Append("\x1b[?1000;1002;1003;10");
+        s.Append("06h\x1b[?20");
+        s.Append("04h");
+        s.Append(new string('z', TermRing.Max));
+        if (!s.Replay().StartsWith("\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004hz", StringComparison.Ordinal))
             throw new InvalidOperationException("Terminal: split and combined mode sequences must be tracked");
+        // a trim that would split a mode sequence goes past its end
+        var c = new TermRing();
+        var cut = TermRing.Max + 100 - TermRing.Max * 3 / 4;
+        c.Append(new string('a', cut - 3) + Alt + new string('b', TermRing.Max + 100 - cut - 5));
+        if (!c.Replay().StartsWith(Alt + "b", StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: a trim must not split a mode sequence");
+        // the phone's first read: the newest chars, led by the modes where they start
+        var t = new TermRing();
+        t.Append("xw" + Alt + new string('y', 1000));
+        if (t.Tail(500, out var tailSeq) != Alt + new string('y', 500) || tailSeq != t.Seq || t.Tail(5000, out _) != t.Replay())
+            throw new InvalidOperationException("Terminal: the tail must start in the modes set where it starts");
+        if (!t.Tail(1009, out _).StartsWith("w" + Alt, StringComparison.Ordinal))
+            throw new InvalidOperationException("Terminal: a 1049h within the tail must not lead it");
         r.Append(new string('z', 2 * TermRing.Max) + "END");
         var all = r.Replay();
         if (!all.EndsWith("END", StringComparison.Ordinal) || all.Length > TermRing.Max + 64 || all.Contains('a'))
@@ -308,40 +331,70 @@ public partial class MainWindow
 }
 
 // Terminal output kept for a page that opens later and for the phone: the last Max chars, the total ever written (Seq), and which of
-// the modes a TUI sets once (alternate screen, bracketed paste, mouse) were last set. The caller locks.
+// the modes a TUI sets once (alternate screen, bracketed paste, mouse) were set where the ring starts. The caller locks.
 internal sealed class TermRing
 {
     internal const int Max = 1024 * 1024; // about 5000 lines of typical output, the scrollback xterm kept
     private static readonly Regex ModeSeq = new(@"\x1b\[\?([0-9;]+)([hl])", RegexOptions.Compiled);
     private static readonly HashSet<int> Tracked = [1000, 1002, 1003, 1006, 1049, 2004];
     private readonly StringBuilder _buf = new();
-    private readonly SortedDictionary<int, bool> _modes = [];
-    private string _carry = ""; // the last chars of the previous chunk: a sequence split between two chunks
+    private readonly SortedDictionary<int, bool> _head = []; // the modes where the ring starts: changed only by text trimmed off its front
     internal long Seq { get; private set; } // chars ever written: the end of the ring
 
+    // Modes are read from the ring's own text as it is trimmed, so a sequence split between two chunks is whole by then.
     internal void Append(string text)
     {
         _buf.Append(text);
         Seq += text.Length;
-        if (_buf.Length > Max) // down to three quarters, so a full buffer is not moved on every chunk
-            _buf.Remove(0, _buf.Length - Max * 3 / 4);
-        var s = _carry + text; // ponytail: trimming by chars can split an escape sequence or a surrogate pair at the ring's start; xterm.js skips it
-        foreach (Match m in ModeSeq.Matches(s))
-            foreach (var p in m.Groups[1].Value.Split(';'))
-                if (int.TryParse(p, out var mode) && Tracked.Contains(mode))
-                    _modes[mode] = m.Groups[2].Value == "h";
-        _carry = s.Length > 16 ? s[^16..] : s;
+        if (_buf.Length <= Max)
+            return;
+        var cut = Whole(_buf.Length - Max * 3 / 4); // down to three quarters, so a full buffer is not moved on every chunk
+        Apply(_head, _buf.ToString(0, cut)); // ponytail: a cut can still split another escape sequence or a surrogate pair; xterm.js skips it
+        _buf.Remove(0, cut);
     }
 
     internal void Clear()
     {
         _buf.Clear();
-        _modes.Clear();
-        _carry = "";
+        _head.Clear();
     }
 
-    // The modes now set, then the ring: a page that did not see the sequences before the ring's start is put back in those modes.
-    internal string Replay() => string.Concat(_modes.Where(m => m.Value).Select(m => $"\x1b[?{m.Key}h")) + _buf;
+    // The modes set where the ring starts, then the ring: a page that did not see the sequences before it is put back in those
+    // modes; the ones the ring itself sets (a vim started within it) take effect in their place, as they did.
+    internal string Replay() => Prefix(_head) + _buf;
+
+    // The newest `chars` of the ring (all of it when shorter), led by the modes set where they start, and the seq they end at.
+    internal string Tail(int chars, out long seq)
+    {
+        seq = Seq;
+        if (_buf.Length <= chars)
+            return Replay();
+        var from = Whole(_buf.Length - chars);
+        var modes = new SortedDictionary<int, bool>(_head);
+        Apply(modes, _buf.ToString(0, from));
+        return Prefix(modes) + _buf.ToString(from, _buf.Length - from);
+    }
+
+    // `at`, moved past the end of a mode sequence (of up to 64 chars) that straddles it, so a cut never splits one.
+    private int Whole(int at)
+    {
+        var from = Math.Max(at - 64, 0);
+        var esc = _buf.ToString(from, at - from).LastIndexOf('\x1b');
+        if (esc < 0)
+            return at;
+        var m = ModeSeq.Match(_buf.ToString(from + esc, Math.Min(128, _buf.Length - from - esc)));
+        return m.Success && m.Index == 0 && from + esc + m.Length > at ? from + esc + m.Length : at;
+    }
+
+    private static void Apply(SortedDictionary<int, bool> modes, string text)
+    {
+        foreach (Match m in ModeSeq.Matches(text))
+            foreach (var p in m.Groups[1].Value.Split(';'))
+                if (int.TryParse(p, out var mode) && Tracked.Contains(mode))
+                    modes[mode] = m.Groups[2].Value == "h";
+    }
+
+    private static string Prefix(SortedDictionary<int, bool> modes) => string.Concat(modes.Where(m => m.Value).Select(m => $"\x1b[?{m.Key}h"));
 
     // What followed `since` (the whole ring when it is older than the ring, missing (-1) or ahead), and the seq it ends at.
     internal string Since(long since, out long seq)
