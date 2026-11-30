@@ -25,6 +25,8 @@ internal static class ImageShare
     // POST {"model","options"}: this PC's memory estimate for one of its shared models with those load options (ServeEstimate).
     public const string EstimatePath = "/share/estimate";
     public const string UsagePath = "/share/usage"; // the profile's token usage, every PC's (UsageStats.Receive)
+    // GET without the key: this PC's live system stats, for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
+    public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     // Query: what follows the path's "?" ("" = none). Remote: the caller's address (set by Server).
@@ -150,7 +152,7 @@ internal static class ImageShare
     {
         var reason = response.Status switch
         {
-            200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict",
+            200 => "OK", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 409 => "Conflict",
             413 => "Content Too Large", 431 => "Request Header Fields Too Large", 502 => "Bad Gateway", 503 => "Service Unavailable", _ => "Internal Server Error",
         };
         var body = Encoding.UTF8.GetBytes(response.Json);
@@ -347,6 +349,8 @@ internal static class ImageShare
         public Func<string?>? Progress { get; set; }
         // GET /share/pair, answered without the key (it checks the caller itself); null = 401 like any path without the key.
         public Func<Request, Task<Response>>? Pair { get; set; }
+        // GET /system/stats, answered without the key (it checks the caller itself, as Pair); null = 401 like any path without the key.
+        public Func<Request, Task<Response>>? Stats { get; set; }
 
         // upstream: llama-server's port on 127.0.0.1, for /v1/.
         public Server(IPAddress ip, int port, int upstream, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle)
@@ -395,6 +399,8 @@ internal static class ImageShare
                         ? Unauthorized(request, key()) ?? await ProxyAsync(stream, lines, rest, _upstream, _stop.Token)
                         : request.Path == PairPath && Pair is { } pair
                         ? request.Method == "GET" ? await pair(request) : Error(405, $"{PairPath} takes GET")
+                        : request.Path == StatsPath && Stats is { } stats
+                        ? request.Method == "GET" ? await stats(request) : Error(405, $"{StatsPath} takes GET")
                         : Check(request, key()) ?? (request.Path == GeneratePath
                             ? await GenerateUntilGoneAsync(client.Client, stream, request, handle)
                             : await handle(request, _stop.Token));
