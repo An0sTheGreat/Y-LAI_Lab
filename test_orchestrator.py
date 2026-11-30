@@ -7900,5 +7900,54 @@ class MaxTokensTests(unittest.TestCase):
         self.assertEqual(self.max_tokens(65536, {"max_tokens": 1000}), (1000, 1000))
 
 
+class PiSamplingParamsTests(unittest.TestCase):
+    """Pi's samplingParams are the fields a normal request sends for the same worker (less max_tokens, which Pi sends as
+    maxTokens): a remote model with Thinking off must not think in Code conversations either."""
+
+    def remote(self):
+        listed = {"data": [{"id": "deepseek/v", "context_length": 163840, "top_provider": {"max_completion_tokens": 65536}}]}
+        client = orchestrator.ApiClient({"base_url": "https://openrouter.ai/api/v1", "model": "deepseek/v", "api_key": "k"})
+        client._request_at = lambda *_: listed
+        return client
+
+    def local(self):
+        client = orchestrator.ApiClient({"base_url": "http://127.0.0.1:8080/v1", "api_key": "no-key", "model": "",
+                                         "auto_load": {"model_path": "m.gguf", "max_seq_length": 32768}})
+        client.llama_port = client.llama_base = 8080
+        return client
+
+    def params(self, client, sampling):
+        with patch.dict(orchestrator.CONTEXT_SIZES, clear=True), patch.dict(orchestrator.MAX_OUTPUTS, clear=True):
+            config = orchestrator.pi_model_config(client, "m", sampling, 32768)
+            sent = orchestrator.request_defaults(client, sampling)
+        sent.pop("max_tokens", None)
+        self.assertEqual(config["providers"]["ao"]["models"][0]["samplingParams"], sent)
+        return sent
+
+    def test_remote_thinking_off_sends_reasoning_effort_none(self):
+        params = self.params(self.remote(), {"temperature": 0.6, "enable_thinking": False, "reasoning_effort": "high",
+                                             "max_tokens": 1000})
+        self.assertEqual(params["reasoning"], {"effort": "none"})
+        self.assertNotIn("reasoning_effort", params)
+
+    def test_remote_thinking_off_after_a_truncation_fallback(self):
+        client = self.remote()
+        client.thinking_off = True
+        self.assertIs(self.params(client, {"temperature": 0.6})["enable_thinking"], False)
+
+    def test_remote_reasoning_effort_and_budget(self):
+        self.assertEqual(self.params(self.remote(), {"reasoning_effort": "xhigh"})["reasoning_effort"], "xhigh")
+        self.assertEqual(self.params(self.remote(), {"reasoning_max_tokens": 4096})["reasoning"], {"max_tokens": 4096})
+
+    def test_local_llama_server_thinking_on_and_off(self):
+        for on in (True, False):
+            params = self.params(self.local(), {"temperature": 0.7, "top_k": 20, "enable_thinking": on})
+            self.assertEqual(params["chat_template_kwargs"], {"enable_thinking": on})
+            self.assertNotIn("enable_thinking", params)
+        client = self.local()
+        client.thinking_off = True
+        self.assertEqual(self.params(client, {"enable_thinking": True})["chat_template_kwargs"], {"enable_thinking": False})
+
+
 if __name__ == "__main__":
     unittest.main()
