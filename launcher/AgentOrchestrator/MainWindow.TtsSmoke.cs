@@ -82,9 +82,16 @@ public partial class MainWindow
         SystemStats.Snapshot Snap(string pc, bool gpu) => new(pc, 15 + n * 37 % 70, 12L << 30, 32L << 30, gpu ? 30 + n * 23 % 60 : null,
             gpu ? 6L << 30 : null, gpu ? 24L << 30 : null, gpu ? 61 : null, gpu ? "Qwen3-8B-Q4_K_M" : null, gpu, DateTime.UtcNow);
         IReadOnlyList<SystemStats.Peer> pcs = [new("DESKTOP", null, true), new("ATTIC", System.Net.IPAddress.Parse("100.64.0.2"), false),
-            new("LAPTOP", System.Net.IPAddress.Parse("100.64.0.3"), false)];
+            new("LAPTOP", System.Net.IPAddress.Parse("100.64.0.3"), false), new("RACK", System.Net.IPAddress.Parse("100.64.0.4"), false)];
+        // RACK: a GPU whose VRAM total is read but not its used (nvidia-smi's [N/A]), so no VRAM row
+        SystemStats.Snapshot Rack() => Snap("RACK", true) with { VramUsed = null };
         return new(() => pcs, () => { n++; return Task.FromResult(Snap("DESKTOP", true)); },
-            (pc, _) => Task.FromResult(pc.Name == "ATTIC" ? (SystemStats.PeerStatus.Ok, (SystemStats.Snapshot?)Snap("ATTIC", false)) : (SystemStats.PeerStatus.Offline, null)),
+            (pc, _) => Task.FromResult(pc.Name switch
+            {
+                "ATTIC" => (SystemStats.PeerStatus.Ok, (SystemStats.Snapshot?)Snap("ATTIC", false)),
+                "RACK" => (SystemStats.PeerStatus.Ok, Rack()),
+                _ => (SystemStats.PeerStatus.Offline, null),
+            }),
             () => true);
     }
 
@@ -107,16 +114,19 @@ public partial class MainWindow
             SmokeClick((Button)SidebarList.Children.OfType<FrameworkElement>().First(r => r.Tag as string == "+System Monitoring"));
             await Rounds(1);
             var cards = _pcGrid?.Children.Cast<UIElement>().ToList() ?? [];
-            if (rounds < 1 || cards.Count != 3 || !_pcCards.TryGetValue("DESKTOP", out var self) || !_pcCards.TryGetValue("100.64.0.2", out var attic) || !_pcCards.TryGetValue("100.64.0.3", out var laptop))
-                return Fail($"System Monitoring: {cards.Count} cards after {rounds} rounds, expected 3 (DESKTOP, ATTIC, LAPTOP)");
+            if (rounds < 1 || cards.Count != 4 || !_pcCards.TryGetValue("self", out var self) || !_pcCards.TryGetValue("100.64.0.2", out var attic) || !_pcCards.TryGetValue("100.64.0.3", out var laptop)
+                || !_pcCards.TryGetValue("100.64.0.4", out var rack))
+                return Fail($"System Monitoring: {cards.Count} cards after {rounds} rounds, expected 4 (DESKTOP as self, ATTIC, LAPTOP, RACK)");
             bool Shown(UIElement e) => e.Visibility == Visibility.Visible;
             if (Shown(attic.Gpu.Row) || Shown(attic.Vram.Row) || Shown(attic.Temp.Row) || !Shown(attic.NoGpu) || !Shown(self.Gpu.Row) || Shown(self.NoGpu))
-                return Fail("System Monitoring: the GPU rows should show on this PC's card only, and \"No NVIDIA GPU\" on ATTIC's");
-            if (!Shown(laptop.PillBox) || laptop.Pill.Text != "offline" || Shown(laptop.Body) || Shown(self.PillBox) || Shown(attic.PillBox))
-                return Fail($"System Monitoring: LAPTOP's pill \"{laptop.Pill.Text}\" (shown {Shown(laptop.PillBox)}), expected \"offline\" there and no pill on the others");
+                return Fail("System Monitoring: the GPU rows should show on this PC's card, and \"No NVIDIA GPU\" on ATTIC's");
+            if (!Shown(rack.Gpu.Row) || Shown(rack.Vram.Row) || rack.Temp.Value.Text != "61 °C" || rack.Model.Text.Length == 0)
+                return Fail($"System Monitoring: RACK (VRAM total without used): GPU row {Shown(rack.Gpu.Row)}, VRAM row {Shown(rack.Vram.Row)}, temp \"{rack.Temp.Value.Text}\", model \"{rack.Model.Text}\"; expected the card updated without a VRAM row");
+            if (!Shown(laptop.PillBox) || laptop.Pill.Text != "offline or older version" || Shown(laptop.Body) || Shown(self.PillBox) || Shown(attic.PillBox))
+                return Fail($"System Monitoring: LAPTOP's pill \"{laptop.Pill.Text}\" (shown {Shown(laptop.PillBox)}), expected \"offline or older version\" there and no pill on the others");
             var cpuWas = self.Cpu.Value.Text;
             await Rounds(2);
-            if (rounds < 2 || !cards.SequenceEqual(_pcGrid!.Children.Cast<UIElement>()) || !ReferenceEquals(_pcCards["DESKTOP"], self) || self.Cpu.Value.Text == cpuWas)
+            if (rounds < 2 || !cards.SequenceEqual(_pcGrid!.Children.Cast<UIElement>()) || !ReferenceEquals(_pcCards["self"], self) || self.Cpu.Value.Text == cpuWas)
                 return Fail($"System Monitoring: after round {rounds} CPU \"{cpuWas}\" -> \"{self.Cpu.Value.Text}\", same cards {cards.SequenceEqual(_pcGrid!.Children.Cast<UIElement>())}; expected the values updated in place");
             if (self.CpuLine.Points.Count < 2 || self.GpuLine.Points.Count < 2 || attic.CpuLine.Points.Count < 2 || attic.GpuLine.Points.Count != 0)
                 return Fail($"System Monitoring: sparkline points CPU {self.CpuLine.Points.Count}, GPU {self.GpuLine.Points.Count}, ATTIC CPU {attic.CpuLine.Points.Count} GPU {attic.GpuLine.Points.Count}");

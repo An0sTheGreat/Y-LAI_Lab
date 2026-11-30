@@ -34,29 +34,39 @@ public partial class MainWindow
         SystemMonitor.Updated -= ShowPcStats; // opened again while open: one subscription
         SystemMonitor.Updated += ShowPcStats;
         SystemMonitor.Start();
+        _systemMonitorOpen = true;
     }
 
     private void CloseSystemMonitor()
     {
         Reveal(SystemMonitorView, false);
+        _systemMonitorOpen = false;
         if (_systemMonitor is null)
             return;
         _systemMonitor.Updated -= ShowPcStats;
         _systemMonitor.Stop();
     }
 
-    private static string PcKey(SystemStats.Peer pc) => pc.Ip?.ToString() ?? pc.Name; // as SystemMonitor keys its history
+    // The page is open (polling unless the window is in the tray: HideToTray stops the monitor, ShowFromTray starts it again).
+    private bool _systemMonitorOpen;
+    private bool _pcCardFailed; // a card's update threw once: logged once, not every round
 
     private void ShowPcStats(IReadOnlyList<SystemMonitor.PcStats> round)
     {
-        var keys = round.Select(s => PcKey(s.Pc)).ToList();
+        var keys = round.Select(s => s.Pc.Key).ToList();
         foreach (var gone in _pcCards.Keys.Except(keys).ToList())
             _pcCards.Remove(gone);
         foreach (var stats in round)
         {
-            if (!_pcCards.TryGetValue(PcKey(stats.Pc), out var card))
-                _pcCards[PcKey(stats.Pc)] = card = new PcCard(stats.Pc);
-            card.Show(stats);
+            if (!_pcCards.TryGetValue(stats.Pc.Key, out var card))
+                _pcCards[stats.Pc.Key] = card = new PcCard(stats.Pc);
+            try { card.Show(stats); }
+            catch (Exception x) when (!_pcCardFailed) // one bad snapshot: that card keeps its last values, the others still update
+            {
+                _pcCardFailed = true;
+                Log($"System Monitoring: {stats.Pc.Name}'s card could not show a round: {x.Message}");
+            }
+            catch (Exception) { }
         }
         if (!_pcGrid!.Children.Cast<UIElement>().SequenceEqual(keys.Select(k => _pcCards[k].Root))) // the list changed: same card objects, new order
         {
@@ -165,18 +175,19 @@ public partial class MainWindow
 
             CpuLine.SetResourceReference(Shape.StrokeProperty, "Accent");
             GpuLine.SetResourceReference(Shape.StrokeProperty, "AccentLight");
+            GpuLine.StrokeDashArray = GpuDash(); // where Accent and AccentLight look alike (Graphite) the dash tells them apart
             _strip.Children.Add(CpuLine);
             _strip.Children.Add(GpuLine);
             _strip.SizeChanged += (_, _) => Draw();
             var strip = new Border { Child = _strip, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 4, 0, 0) };
             strip.SetResourceReference(Border.BackgroundProperty, "AppBackground");
-            StackPanel Key(string label, string brush)
+            StackPanel Key(string label, string brush, DoubleCollection? dash = null)
             {
-                var swatch = new Rectangle { Width = 10, Height = 2, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
-                swatch.SetResourceReference(Shape.FillProperty, brush);
+                var swatch = new Line { X2 = 12, StrokeThickness = 1.5, StrokeDashArray = dash, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+                swatch.SetResourceReference(Shape.StrokeProperty, brush);
                 return new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0), Children = { swatch, LearningText(label, 10) } };
             }
-            GpuKey = Key("GPU", "AccentLight");
+            GpuKey = Key("GPU", "AccentLight", GpuDash());
             var span = LearningText("60 s", 10);
             DockPanel.SetDock(span, Dock.Right);
             var legend = new DockPanel { Margin = new Thickness(0, 12, 0, 0), Children = { span, new StackPanel { Orientation = Orientation.Horizontal, Children = { Key("CPU", "Accent"), GpuKey } } } };
@@ -185,19 +196,20 @@ public partial class MainWindow
                 Body.Children.Add(row);
             Body.Margin = new Thickness(0, 6, 0, 0);
             Root = new Border { Width = 262, Margin = new Thickness(0, 0, 14, 14), Padding = new Thickness(16, 14, 16, 14), BorderThickness = new Thickness(1),
-                VerticalAlignment = VerticalAlignment.Top, Child = new StackPanel { Children = { head, Body } }, Tag = "PcCard:" + PcKey(pc) };
+                VerticalAlignment = VerticalAlignment.Top, Child = new StackPanel { Children = { head, Body } }, Tag = "PcCard:" + pc.Key };
             Root.SetResourceReference(Border.BackgroundProperty, "Card");
             Root.SetResourceReference(Border.BorderBrushProperty, "Border");
             Root.SetResourceReference(Border.CornerRadiusProperty, "CardRadius");
         }
 
         private static void Shown(UIElement e, bool show) => e.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        private static DoubleCollection GpuDash() => [3, 2];
 
         public void Show(SystemMonitor.PcStats stats)
         {
             Pill.Text = stats.Status switch
             {
-                SystemStats.PeerStatus.Offline => "offline",
+                SystemStats.PeerStatus.Offline => "offline or older version", // an older app has no stats port; other ports are not probed
                 SystemStats.PeerStatus.Outdated => "update to see stats",
                 SystemStats.PeerStatus.Denied => "not your account",
                 SystemStats.PeerStatus.Connecting => "connecting…",
@@ -208,12 +220,14 @@ public partial class MainWindow
             _history = stats.History;
             if (stats.Now is not { } s)
                 return;
-            Cpu.Set(s.CpuPct, $"{s.CpuPct:0}%");
+            Cpu.Set(s.CpuPct ?? 0, s.CpuPct is { } cpu ? $"{cpu:0}%" : "…"); // none after a gap (SystemStats.CpuGap): one round of "…"
             Ram.Set(s.RamTotal > 0 ? 100.0 * s.RamUsed / s.RamTotal : 0, $"{s.RamUsed / Gb:0.0} / {s.RamTotal / Gb:0.0} GB");
             Shown(Gpu.Row, s.GpuPct is not null);
             Gpu.Set(s.GpuPct ?? 0, $"{s.GpuPct:0}%");
-            Shown(Vram.Row, s is { VramUsed: not null, VramTotal: > 0 });
-            Vram.Set(s.VramTotal > 0 ? 100.0 * s.VramUsed!.Value / s.VramTotal.Value : 0, $"{s.VramUsed / Gb:0.0} / {s.VramTotal / Gb:0.0} GB");
+            var vram = s is { VramUsed: { } used, VramTotal: { } total and > 0 } ? (Used: used, Total: total) : ((long Used, long Total)?)null;
+            Shown(Vram.Row, vram is not null);
+            if (vram is { } v)
+                Vram.Set(100.0 * v.Used / v.Total, $"{v.Used / Gb:0.0} / {v.Total / Gb:0.0} GB");
             Shown(Temp.Row, s.GpuTempC is not null);
             Temp.Value.Text = $"{s.GpuTempC:0} °C";
             Shown(NoGpu, s is { GpuPct: null, VramUsed: null, VramTotal: null, GpuTempC: null });

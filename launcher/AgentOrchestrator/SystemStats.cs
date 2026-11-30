@@ -11,7 +11,7 @@ namespace AgentOrchestrator;
 
 // System Monitoring (INTELLIGENCE LAB): live CPU, RAM and NVIDIA GPU stats for this PC and the account's other online PCs.
 // This PC's machine stats are sampled at most every Sample (CPU from GetSystemTimes deltas, RAM from GlobalMemoryStatusEx, the
-// first GPU from one nvidia-smi query) and cached; the UI thread never waits on a sample (TtlCache, as Chatterbox.FreeGpuBytes).
+// first GPU from one nvidia-smi query) by one read at a time (Sampler): a caller that finds the sample stale awaits the read in progress.
 // Another PC answers GET /system/stats (ImageShare.StatsPath) on its stats-only listener (ModelShare.StatsPort, bound to its Tailscale
 // IPv4 while signed in, independent of model sharing), only to a caller whose Tailscale whois is this PC's own account
 // (Tailscale.MayPair, as /share/pair); SystemMonitor polls every PC while the page is open.
@@ -19,16 +19,21 @@ internal static class SystemStats
 {
     // Bytes for RAM and VRAM; the Gpu fields are null without an NVIDIA GPU (or a field nvidia-smi does not report).
     // Model: the llama-server models loaded on that PC ("a, b"), null = none; Busy: a chat/code turn, a run or a picture is in progress.
-    public sealed record Snapshot(string Pc, double CpuPct, long RamUsed, long RamTotal, double? GpuPct, long? VramUsed, long? VramTotal, double? GpuTempC,
+    // CpuPct is null for a sample taken after a gap of more than CpuGap (the delta would be an average over the gap), shown as "…".
+    public sealed record Snapshot(string Pc, double? CpuPct, long RamUsed, long RamTotal, double? GpuPct, long? VramUsed, long? VramTotal, double? GpuTempC,
         string? Model, bool Busy, DateTime At);
 
     public sealed record Gpu(double? Pct, long? VramUsed, long? VramTotal, double? TempC);
-    private sealed record Machine(double CpuPct, long RamUsed, long RamTotal, Gpu? Gpu);
+    private sealed record Machine(double? CpuPct, long RamUsed, long RamTotal, Gpu? Gpu);
 
     // A PC on the page: this one (Self, read here) or one of the account's online PCs (asked over Tailscale at Ip).
-    public sealed record Peer(string Name, IPAddress? Ip, bool Self);
-    // Ok: Snapshot is set; Offline: not reachable (app closed, models not shared, or the PC asleep); Outdated: an app without
-    // /system/stats ("update to see stats"); Denied: it refused this PC (another account, or its Tailscale status not read yet);
+    // Key: its card and history; "self" for this PC, so they survive the first Tailscale status read (which renames it and gives its IP).
+    public sealed record Peer(string Name, IPAddress? Ip, bool Self)
+    {
+        public string Key => Self ? "self" : Ip?.ToString() ?? Name;
+    }
+    // Ok: Snapshot is set; Offline: nothing answers on the stats port (app closed, an older app without it, Tailscale off, or the PC
+    // asleep: "offline or older version"); Outdated: a 401/404 or an unreadable 200 there ("update to see stats"); Denied: it refused this PC (another account, or its Tailscale status not read yet);
     // Connecting: a refusal in the first ConnectingWindow after the monitor started, or before this PC's own status is known (SystemMonitor sets it).
     public enum PeerStatus { Ok, Offline, Outdated, Denied, Connecting }
     public static readonly TimeSpan ConnectingWindow = TimeSpan.FromSeconds(90);
@@ -40,13 +45,13 @@ internal static class SystemStats
     public static readonly TimeSpan Sample = TimeSpan.FromSeconds(1);
     public static readonly TimeSpan PeerTimeout = TimeSpan.FromSeconds(1.5);
 
-    private static readonly TtlCache<Machine> Now = new(ReadMachine, Sample);
+    private static readonly Sampler<Machine> Now = new(ReadMachine, Sample);
 
-    // This PC's snapshot: the cached machine sample (the last one, possibly empty, on the UI thread) with the app's own state.
-    public static Snapshot Collect(string? model, bool busy)
+    // This PC's snapshot: the machine sample (read now if stale, or the read already in progress) with the app's own state.
+    public static async Task<Snapshot> CollectAsync(string? model, bool busy)
     {
-        var m = Now.Get(wait: System.Windows.Application.Current?.Dispatcher.CheckAccess() != true);
-        return new(Environment.MachineName, m?.CpuPct ?? 0, m?.RamUsed ?? 0, m?.RamTotal ?? 0, m?.Gpu?.Pct, m?.Gpu?.VramUsed, m?.Gpu?.VramTotal, m?.Gpu?.TempC,
+        var m = await Now.GetAsync();
+        return new(Environment.MachineName, m.CpuPct, m.RamUsed, m.RamTotal, m.Gpu?.Pct, m.Gpu?.VramUsed, m.Gpu?.VramTotal, m.Gpu?.TempC,
             model, busy, DateTime.UtcNow);
     }
 
@@ -62,19 +67,22 @@ internal static class SystemStats
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 
-    private static readonly object CpuGate = new();
+    // A CPU delta over a longer gap (the first sample, or the page opened again) is not shown: it would be an average over hours.
+    public static readonly TimeSpan CpuGap = TimeSpan.FromSeconds(10);
     private static (long Idle, long Total) _lastCpu;
+    private static DateTime _lastCpuAt = DateTime.MinValue;
 
+    // Only through Now, one read at a time: two deltas taken microseconds apart would read about 0 %.
     private static Machine ReadMachine()
     {
-        double cpu = 0;
+        double? cpu = null;
         if (GetSystemTimes(out var idle, out var kernel, out var user)) // kernel time includes idle time
-            lock (CpuGate)
-            {
-                var now = (idle, kernel + user);
-                cpu = CpuPct(_lastCpu, now); // the first sample: the average since boot
-                _lastCpu = now;
-            }
+        {
+            var now = (idle, kernel + user);
+            if (DateTime.UtcNow - _lastCpuAt <= CpuGap)
+                cpu = CpuPct(_lastCpu, now);
+            (_lastCpu, _lastCpuAt) = (now, DateTime.UtcNow);
+        }
         var mem = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         var (used, total) = GlobalMemoryStatusEx(ref mem) ? ((long)(mem.TotalPhys - mem.AvailPhys), (long)mem.TotalPhys) : (0L, 0L);
         return new(cpu, used, total, ReadGpu());
@@ -90,8 +98,14 @@ internal static class SystemStats
             using var process = Process.Start(new ProcessStartInfo("nvidia-smi",
                     "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits")
                 { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true });
-            var output = process?.StandardOutput.ReadToEndAsync();
-            return process is not null && process.WaitForExit(5000) ? ParseGpu(output!.GetAwaiter().GetResult()) : null;
+            if (process is null)
+                return null;
+            var output = process.StandardOutput.ReadToEndAsync();
+            if (process.WaitForExit(5000))
+                return ParseGpu(output.GetAwaiter().GetResult());
+            try { process.Kill(entireProcessTree: true); } // hung (a wedged driver): not left running
+            catch (InvalidOperationException) { } // it exited meanwhile
+            return null;
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; } // no NVIDIA driver
     }
@@ -107,6 +121,38 @@ internal static class SystemStats
         long? Mib(int i) => At(i) is { } mib ? (long)mib << 20 : null;
         var gpu = new Gpu(At(0), Mib(1), Mib(2), At(3));
         return gpu is { Pct: null, VramUsed: null, VramTotal: null, TempC: null } ? null : gpu;
+    }
+
+    // The last value read, kept for ttl; a stale one is read again, one read at a time: every caller that finds it stale meanwhile
+    // awaits that read (TtlCache starts a read per waiting caller). A read that throws is not kept, and the next call reads again.
+    internal sealed class Sampler<T>(Func<T> read, TimeSpan ttl)
+    {
+        private readonly object _gate = new();
+        private T _value = default!;
+        private DateTime _at = DateTime.MinValue;
+        private Task<T>? _reading;
+
+        public Task<T> GetAsync()
+        {
+            lock (_gate)
+                return DateTime.UtcNow - _at < ttl ? Task.FromResult(_value) : _reading ??= Task.Run(Read);
+        }
+
+        private T Read()
+        {
+            try
+            {
+                var value = read();
+                lock (_gate)
+                    (_value, _at) = (value, DateTime.UtcNow);
+                return value;
+            }
+            finally
+            {
+                lock (_gate)
+                    _reading = null;
+            }
+        }
     }
 
     // ---- the wire: {"v":1,"pc":…,"cpuPct":…,…}; a newer v keeps these fields, so an older reader still reads them ----
@@ -131,19 +177,44 @@ internal static class SystemStats
     // ---- the endpoint and its client ----
 
     // tailscale whois per caller IP, so a 2 s poll does not start a process per request: an answer is kept 60 s, a refusal (null) 10 s.
+    // One lookup per IP at a time (every request meanwhile awaits it), and at most MaxRunning at once across IPs: over that a request
+    // is answered 503 at once (HttpError), and its IP is looked up again on its next request.
     public sealed class WhoIsCache(Func<IPAddress, Task<string?>> whois, Func<DateTime>? clock = null)
     {
         public static readonly TimeSpan Keep = TimeSpan.FromSeconds(60), KeepRefused = TimeSpan.FromSeconds(10);
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<IPAddress, (string? User, DateTime Until)> _seen = new();
+        public const int MaxRunning = 4;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<IPAddress, Lazy<Task<(string? User, DateTime Until)>>> _seen = new();
+        private readonly SemaphoreSlim _running = new(MaxRunning);
         private DateTime Now => clock?.Invoke() ?? DateTime.UtcNow;
 
         public async Task<string?> LookUpAsync(IPAddress ip)
         {
-            if (_seen.TryGetValue(ip, out var hit) && hit.Until > Now)
-                return hit.User;
-            var user = await whois(ip);
-            _seen[ip] = (user, Now + (user is null ? KeepRefused : Keep));
-            return user;
+            var lookup = _seen.GetOrAdd(ip, New);
+            if (lookup.Value is { IsCompletedSuccessfully: true } done && done.Result.Until <= Now) // expired: the first caller to see it replaces it
+            {
+                var fresh = New(ip);
+                lookup = _seen.TryUpdate(ip, fresh, lookup) ? fresh : _seen.GetOrAdd(ip, New);
+            }
+            try { return (await lookup.Value).User; }
+            catch
+            {
+                _seen.TryRemove(KeyValuePair.Create(ip, lookup)); // a failed (or over the cap) lookup is not kept
+                throw;
+            }
+        }
+
+        private Lazy<Task<(string? User, DateTime Until)>> New(IPAddress ip) => new(() => RunAsync(ip));
+
+        private async Task<(string? User, DateTime Until)> RunAsync(IPAddress ip)
+        {
+            if (!_running.Wait(0))
+                throw new ImageShare.HttpError(503, "Too many lookups in progress; try again");
+            try
+            {
+                var user = await whois(ip);
+                return (user, Now + (user is null ? KeepRefused : Keep));
+            }
+            finally { _running.Release(); }
         }
     }
 
@@ -167,7 +238,8 @@ internal static class SystemStats
 
     private static readonly HttpClient Http = new() { Timeout = PeerTimeout };
 
-    // One PC's stats. An app that answers 401 or 404 on the stats port is Outdated; a PC whose listener is not up (old app, Tailscale off): Offline.
+    // One PC's stats. An app that answers 401 or 404 (or an unreadable 200) on the stats port is Outdated; a PC whose listener is not
+    // up (an older app without it, Tailscale off): Offline. Other ports are not probed, so an older app reads as "offline or older version".
     public static async Task<(PeerStatus Status, Snapshot? Snapshot)> FetchPeerStats(Peer peer, CancellationToken ct)
     {
         if (peer.Ip is null)
@@ -217,7 +289,7 @@ internal static class SystemStats
         var at = new DateTime(2026, 11, 30, 9, 0, 0, DateTimeKind.Utc);
         var full = new Snapshot("desk", 12.5, 8L << 30, 32L << 30, 40, 6L << 30, 24L << 30, 63, "Qwen3 8B", true, at);
         Check(Parse(Json(full)) == full && Json(full).StartsWith("{\"v\":1,", StringComparison.Ordinal), "the JSON round trip");
-        var cpuOnly = full with { GpuPct = null, VramUsed = null, VramTotal = null, GpuTempC = null, Model = null, Busy = false };
+        var cpuOnly = full with { CpuPct = null, GpuPct = null, VramUsed = null, VramTotal = null, GpuTempC = null, Model = null, Busy = false };
         Check(Parse(Json(cpuOnly)) == cpuOnly, "the JSON round trip without a GPU or a model");
         var newer = Json(full).Replace("{\"v\":1,", "{\"v\":7,\"fans\":[1200,900],\"npuPct\":3,", StringComparison.Ordinal);
         Check(Parse(newer) == full, "a newer v still reads the known fields");
@@ -264,6 +336,37 @@ internal static class SystemStats
         cache.LookUpAsync(stranger).GetAwaiter().GetResult();
         Check(runs == 4, "whois: a refusal is kept only 10 s");
 
+        // whois under load: 50 requests from one IP while its lookup runs share it; MaxRunning IPs in flight and a 5th is 503 at once
+        var held = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var slow = new WhoIsCache(_ => { Interlocked.Increment(ref started); return held.Task; });
+        static T Off<T>(Func<T> f) => Task.Run(f).Result; // off the dispatcher: the lookups' awaits must not need the blocked UI thread
+        var waiting = Off(() => Enumerable.Range(0, 50).Select(_ => slow.LookUpAsync(known)).ToArray()); // all 50 in flight together
+        var others = Off(() => Enumerable.Range(10, 3).Select(i => slow.LookUpAsync(IPAddress.Parse($"100.80.1.{i}"))).ToArray()); // 4 IPs in flight
+        var over = Off(() => slow.LookUpAsync(IPAddress.Parse("100.80.1.20")));
+        Check(over.IsFaulted && over.Exception!.InnerException is ImageShare.HttpError { Status: 503 }, "whois: over 4 lookups in flight is 503 at once");
+        held.SetResult("111");
+        Check(Task.WhenAll(waiting).Wait(5000) && waiting.All(t => t.Result == "111") && Task.WhenAll(others).Wait(5000) && started == 4,
+            "whois: 50 requests from one IP run one lookup");
+        Check(Off(() => slow.LookUpAsync(IPAddress.Parse("100.80.1.20"))).Wait(5000) && started == 5, "whois: the IP refused for load is looked up on its next request");
+
+        // the sampler: 10 callers at once while it is stale run one read (one nvidia-smi, one CPU delta), and all get its value
+        var reads = 0;
+        var sampler = new Sampler<int>(() => { Thread.Sleep(200); return Interlocked.Increment(ref reads); }, TimeSpan.FromMinutes(1));
+        var samples = Enumerable.Range(0, 10).Select(_ => Task.Run(sampler.GetAsync)).ToArray();
+        Check(Task.WhenAll(samples).Wait(5000) && reads == 1 && samples.All(t => t.Result == 1), $"sampler: 10 callers at once ran {reads} reads, expected 1");
+        Check(sampler.GetAsync().Result == 1 && reads == 1, "sampler: a fresh sample is not read again");
+
+        // the stats-only listener's routing reads the head only: a stream that throws once the head is consumed stands in for the body
+        ImageShare.Response Route(string head) =>
+            ImageShare.Server.StatsOnlyAsync(new HeadOnly(head), IPAddress.Parse("100.80.1.3"), _ => Task.FromResult(new ImageShare.Response(200, "{}")), CancellationToken.None)
+                .GetAwaiter().GetResult();
+        Check(Route($"POST {ImageShare.StatsPath} HTTP/1.1\r\nContent-Length: 900000\r\n\r\n").Status == 405, "stats-only: a POST with a body is 405, the body not read");
+        Check(Route($"GET {ImageShare.StatsPath} HTTP/1.1\r\nContent-Length: 5\r\n\r\n").Status == 413, "stats-only: a GET declaring a body is 413, the body not read");
+        Check(Route($"PUT {ImageShare.PairPath} HTTP/1.1\r\nContent-Length: 10\r\n\r\n").Status == 404, "stats-only: another path is 404, the body not read");
+        Check(Route($"GET {ImageShare.StatsPath} HTTP/1.1\r\nContent-Length: 0\r\n\r\n").Status == 200 && Route($"GET {ImageShare.StatsPath} HTTP/1.1\r\n\r\n").Status == 200,
+            "stats-only: a GET without a body is served");
+
         // the stats-only listener: only GET /system/stats is routed (and gated: a loopback caller is not on Tailscale, so 403); the rest is 404
         using (var server = StartListener(IPAddress.Loopback, 0, new WhoIsCache(_ => Task.FromResult<string?>("111")), () => "111", Snap))
         using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) })
@@ -286,6 +389,15 @@ internal static class SystemStats
             """);
         Check(MonitoredPcs(tailnet).Select(p => (p.Name, p.Self)).SequenceEqual([("desk", true), ("laptop", false)]), "the PCs: this one and the account's online Windows PCs");
         Check(MonitoredPcs(null) is [{ Self: true }], "the PCs without Tailscale: this one");
+        Check(MonitoredPcs(null)[0].Key == MonitoredPcs(tailnet)[0].Key && MonitoredPcs(tailnet)[1].Key == "100.80.1.3",
+            "the PCs: this PC's key is the same before and after the Tailscale status read");
+    }
+
+    // A request's head, then a throw on any further read: routing that reads a body fails the self-test.
+    private sealed class HeadOnly(string head) : System.IO.MemoryStream(System.Text.Encoding.ASCII.GetBytes(head))
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) =>
+            Position < Length ? base.ReadAsync(buffer, ct) : throw new InvalidOperationException("the body was read");
     }
 }
 
@@ -351,11 +463,10 @@ internal sealed class SystemMonitor(Func<IReadOnlyList<SystemStats.Peer>> pcs, F
             {
                 var (fetched, snap) = results[i];
                 var status = SystemStats.Settle(fetched, since, known);
-                var key = list[i].Ip?.ToString() ?? list[i].Name;
-                if (!_rings.TryGetValue(key, out var ring))
-                    _rings[key] = ring = new();
-                if (status == SystemStats.PeerStatus.Ok && snap is not null)
-                    SystemStats.Push(ring, (snap.CpuPct, snap.GpuPct));
+                if (!_rings.TryGetValue(list[i].Key, out var ring))
+                    _rings[list[i].Key] = ring = new();
+                if (status == SystemStats.PeerStatus.Ok && snap is { CpuPct: { } cpu }) // no CPU figure this round ("…"): no sample
+                    SystemStats.Push(ring, (cpu, snap.GpuPct));
                 round.Add(new(list[i], status, status == SystemStats.PeerStatus.Ok ? snap : null, ring.ToList()));
             }
             Updated?.Invoke(round);
