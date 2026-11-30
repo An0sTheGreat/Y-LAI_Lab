@@ -13,10 +13,8 @@ namespace AgentOrchestrator;
 // driving" badge, no Model input switch). The panel may open inside the window; the window is never shown or activated.
 public partial class MainWindow
 {
-    private const int WebTermRing = 256 * 1024; // chars of terminal output the phone can read back
     private const int WebTermInputMax = 64 * 1024; // UTF-8 bytes per input call
-    private readonly StringBuilder _termRing = new(); // the last WebTermRing chars written (guarded by _termOut)
-    private long _termSeq; // chars ever written: the end of _termRing
+    private readonly TermRing _termRing = new(); // the last output written, for the phone and for a reopened panel (guarded by _termOut)
 
     // The pty's output (reader thread) and the app's own lines: to the next frame for the panel, and to the phone's buffer.
     // ponytail: trimming by chars can split an escape sequence or a surrogate pair at the buffer's start; xterm.js skips it.
@@ -24,11 +22,7 @@ public partial class MainWindow
     {
         lock (_termOut)
         {
-            _termOut.Append(text);
             _termRing.Append(text);
-            _termSeq += text.Length;
-            if (_termRing.Length > WebTermRing) // down to three quarters, so a full buffer is not moved on every chunk
-                _termRing.Remove(0, _termRing.Length - WebTermRing * 3 / 4);
         }
     }
 
@@ -39,10 +33,7 @@ public partial class MainWindow
         string text;
         lock (_termOut)
         {
-            seq = _termSeq;
-            var start = seq - _termRing.Length;
-            var from = long.TryParse(since, out var s) && s >= start && s <= seq ? s : start;
-            text = _termRing.ToString((int)(from - start), (int)(seq - from));
+            text = _termRing.Since(long.TryParse(since, out var s) ? s : -1, out seq);
         }
         return (200, new { seq, text, running = _pty is not null, cwd = TerminalFolder.Text });
     }
@@ -59,7 +50,7 @@ public partial class MainWindow
             else if (_pty is null)
                 StartTerminal(); // in the folder the desktop picks; an open panel shows it, a later one replays the buffer
             long seq;
-            lock (_termOut) seq = _termSeq;
+            lock (_termOut) seq = _termRing.Seq;
             return (200, new { seq, running = _pty is not null, cwd = TerminalFolder.Text });
         }
         var data = WebField(body, "data");
