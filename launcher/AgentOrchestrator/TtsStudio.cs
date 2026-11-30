@@ -59,11 +59,41 @@ internal static class TtsStudio
     internal static void EncodeMp3(float[] samples, int rate, int kbps, string path)
     {
         if (!_mfStarted) { MediaFoundationApi.Startup(); _mfStarted = true; }
-        var pcm = new byte[samples.Length * 2];
+        // At 24 kHz Media Foundation only offers MPEG-2 Layer III (160 kbps at most) and silently picks a lower rate:
+        // resample to 48 kHz so the asked bitrate is honoured.
+        if (rate is not (44100 or 48000))
+        {
+            var wdl = new NAudio.Wave.SampleProviders.WdlResamplingSampleProvider(new RawFloats(samples, rate), 48000);
+            var outBuf = new List<float>(samples.Length * 2 + 16);
+            var chunk = new float[4096];
+            int n;
+            while ((n = wdl.Read(chunk, 0, chunk.Length)) > 0) outBuf.AddRange(chunk.AsSpan(0, n).ToArray());
+            samples = outBuf.ToArray();
+            rate = 48000;
+        }
+        // Mono and stereo at the same bitrate: Media Foundation's mono MP3 types stop at 128 kbps, so write the one channel twice.
+        var pcm = new byte[samples.Length * 4];
         for (var i = 0; i < samples.Length; i++)
-            BitConverter.TryWriteBytes(pcm.AsSpan(i * 2), (short)Math.Round(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue));
-        using var reader = new RawSourceWaveStream(new MemoryStream(pcm), new WaveFormat(rate, 16, 1));
+        {
+            var s = (short)Math.Round(Math.Clamp(samples[i], -1f, 1f) * short.MaxValue);
+            BitConverter.TryWriteBytes(pcm.AsSpan(i * 4), s);
+            BitConverter.TryWriteBytes(pcm.AsSpan(i * 4 + 2), s);
+        }
+        using var reader = new RawSourceWaveStream(new MemoryStream(pcm), new WaveFormat(rate, 16, 2));
         MediaFoundationEncoder.EncodeToMp3(reader, path, kbps * 1000);
+    }
+
+    private sealed class RawFloats(float[] data, int rate) : NAudio.Wave.ISampleProvider
+    {
+        private int _pos;
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(rate, 1);
+        public int Read(float[] buffer, int offset, int count)
+        {
+            var n = Math.Min(count, data.Length - _pos);
+            Array.Copy(data, _pos, buffer, offset, n);
+            _pos += n;
+            return n;
+        }
     }
 
     internal static float[] Peaks(float[] samples, int bars)
@@ -105,6 +135,14 @@ internal static class TtsStudio
             var mp3 = Path.Combine(dir, "tone.mp3");
             EncodeMp3(tone, 24000, 192, mp3);
             using (var r = new Mp3FileReader(mp3)) Check(Math.Abs(r.TotalTime.TotalSeconds - 2) < 0.15, "mp3 length");
+            foreach (var kbps in new[] { 192, 320 })
+            {
+                var rated = Path.Combine(dir, "made", $"rate{kbps}.mp3"); // out of dir itself: the recent check below wants tone.mp3 newest there
+                EncodeMp3(tone, 24000, kbps, rated);
+                using var rr = new Mp3FileReader(rated);
+                var got = rr.Mp3WaveFormat.AverageBytesPerSecond * 8;
+                Check(Math.Abs(got - kbps * 1000) <= 1000, $"bitrate {kbps} kbps, got {got}");
+            }
             var p = Peaks(tone, 90);
             Check(p.Length == 90 && p.All(v => v is > 0.4f and <= 0.51f) && Peaks([], 10).All(v => v == 0), "peaks");
             Check(Recent(dir, 2).Count == 2 && Path.GetFileName(Recent(dir, 2)[0]) == "tone.mp3" && Recent(Path.Combine(dir, "missing"), 5).Count == 0, "recent");
