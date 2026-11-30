@@ -141,7 +141,7 @@ function stats() {
 }
 function edited() { stats(); clearTimeout(nameTimer); nameTimer = setTimeout(defaultName, 300); }
 $('text').oninput = edited;
-$('text').addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); if (!running) speak(); } });
+$('text').addEventListener('keydown', e => { if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); if (!running && !$('speak').disabled) speak(); } });
 $('clear').onclick = () => { $('text').value = ''; showReader(false); edited(); };
 $('openTxt').onclick = async () => {
   try {
@@ -177,7 +177,11 @@ async function speak() {
   sync();
   try {
     const r = await call('studio.speak', { text, ...voiceArgs() });
-    if (r.stopped) { say('Stopped.'); showReader(false); }
+    if (r.stopped) { // a halt (a call, a chat read-aloud) can leave the part made, which Play plays
+      hasTake = !!r.kept;
+      say(r.kept ? 'Stopped. The part made so far can be played.' : 'Stopped.');
+      showReader(false);
+    }
     else {
       hasTake = true; dur = r.seconds;
       say(`Ready: ${fmt(dur)} of speech.${playing ? ' Playing…' : ''}`);
@@ -210,7 +214,7 @@ function drawPos(pos) {
 }
 on('studio.playing', d => {
   playing = d.playing;
-  dur = Math.max(dur, d.dur);
+  dur = d.dur;
   drawPos(d.pos);
   if (d.playing) { playI = d.i; if (!$('reader').hidden) mark(d.i, running ? made : Infinity); }
   if (!d.playing && !running && hasTake && d.pos >= d.dur - 0.05) { // the take played to its end
@@ -230,7 +234,11 @@ $('wave').onclick = e => {
 // Export: the name (the live default until edited; cleared, the default again), the folder, the quality, after saving
 async function defaultName() {
   if (nameTouched) return;
-  try { $('name').value = await call('studio.defaultName', { text: $('text').value }); } catch (e) { err(e); }
+  try {
+    const n = await call('studio.defaultName', { text: $('text').value });
+    if (nameTouched) return; // typed meanwhile
+    $('name').value = n;
+  } catch (e) { err(e); }
   checkName();
 }
 async function checkName() {
@@ -266,6 +274,7 @@ $('export').onclick = async () => {
     nameTouched = false;
     defaultName();
     drawRecent();
+    if (hasTake) { dur = r.seconds; drawWave(await call('studio.peaks', { bars: BARS })); drawPos(0); } // the export may have made the take again
   } catch (e) { expMsg(e, true); }
   finally { exporting = false; sync(); }
 };
@@ -295,6 +304,8 @@ addEventListener('hashchange', () => { if (location.hash !== '#studio' && playin
     const s = await call('studio.settings');
     $('kbps').value = String(s.kbps);
     $('after').value = s.openAfter ? '1' : '0';
+    engine = s.engine;
+    $('engine').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.e === engine));
     setFolder(s);
   } catch (e) { err(e); }
   await loadVoices();
