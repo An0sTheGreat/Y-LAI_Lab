@@ -17,10 +17,10 @@ internal sealed class TtsBridge(Action<string> post)
     // One message from the page, answered through post.
     public async Task Receive(string json)
     {
-        JsonElement id = default;
-        object reply;
+        JsonElement? id = null;
         try
         {
+            object reply;
             using var message = JsonDocument.Parse(json);
             var root = message.RootElement;
             id = root.GetProperty("id").Clone();
@@ -29,11 +29,12 @@ internal sealed class TtsBridge(Action<string> post)
             reply = _handlers.TryGetValue(cmd, out var handler)
                 ? new { id, ok = true, result = await handler(args) }
                 : new { id, ok = false, error = "unknown command " + cmd };
+            post(JsonSerializer.Serialize(reply));
         }
         catch (Exception e)
         {
-            reply = new { id, ok = false, error = e.Message };
+            try { post(JsonSerializer.Serialize(new { id, ok = false, error = e.Message })); }
+            catch (Exception) { } // the page is gone: nobody to tell
         }
-        post(JsonSerializer.Serialize(reply));
     }
 }

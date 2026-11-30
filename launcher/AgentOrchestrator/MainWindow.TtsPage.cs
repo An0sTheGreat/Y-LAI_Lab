@@ -16,7 +16,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private const string TtsOrigin = "https://ao-tts.local";
-    private WebView2? _ttsWeb;
+    private WebView2CompositionControl? _ttsWeb;
     private TtsBridge? _ttsBridge;
     private string _ttsTab = "studio"; // the sub-tab to show once the page has loaded
     private DispatcherTimer? _ttsIdleTimer;
@@ -44,11 +44,11 @@ public partial class MainWindow
                 _ = core.ExecuteScriptAsync("location.hash = " + JsonSerializer.Serialize(tab));
             return;
         }
-        WebView2 web;
+        WebView2CompositionControl web;
         try
         {
             var back = ((SolidColorBrush)Resources["AppBackground"]).Color; // no white flash before the page's theme arrives
-            web = new WebView2
+            web = new WebView2CompositionControl
             {
                 CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = Path.Combine(AppSettings.DataRoot, "tts-web") },
                 DefaultBackgroundColor = System.Drawing.Color.FromArgb(back.R, back.G, back.B),
@@ -72,7 +72,14 @@ public partial class MainWindow
                 return;
             }
             var core = web.CoreWebView2;
-            var bridge = _ttsBridge = new TtsBridge(core.PostWebMessageAsJson);
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            var bridge = _ttsBridge = new TtsBridge(json =>
+            {
+                if (_ttsWeb == web) // a no-op once disposed
+                    try { core.PostWebMessageAsJson(json); } catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException) { }
+            });
             bridge.Register("ping", _ => Task.FromResult<object?>("pong"));
             core.WebMessageReceived += async (_, m) =>
             {
@@ -96,8 +103,10 @@ public partial class MainWindow
             core.NewWindowRequested += (_, w) => w.Handled = true; // no new windows
             core.NavigationCompleted += (_, n) =>
             {
-                if (n.IsSuccess)
-                    PushTtsTheme();
+                if (!n.IsSuccess)
+                    return;
+                PushTtsTheme();
+                _ = core.ExecuteScriptAsync("location.hash = " + JsonSerializer.Serialize(_ttsTab)); // the tab asked for since the page was made
             };
             core.Navigate($"{TtsOrigin}/desktop/tts.html#{_ttsTab}");
         };
@@ -107,8 +116,9 @@ public partial class MainWindow
     // Hides the tab; its WebView2 is disposed TtsIdle later unless the tab opens again.
     private void CloseTts()
     {
+        var wasShown = TtsView.Visibility == Visibility.Visible;
         Reveal(TtsView, false);
-        if (_ttsWeb is not { } web)
+        if (_ttsWeb is not { } web || !wasShown || _ttsIdleTimer?.IsEnabled == true) // already closed: the idle clock keeps running
             return;
         web.Visibility = Visibility.Collapsed; // at once: a WebView2's window doesn't fade with Reveal
         _ttsIdleTimer ??= new DispatcherTimer(TtsIdle, DispatcherPriority.Background, (_, _) =>
