@@ -101,7 +101,7 @@ public partial class MainWindow
                 _cbPicking = true;
                 try
                 {
-                    await System.Windows.Threading.Dispatcher.Yield(); // out of WebView2's message handler before a modal dialog
+                    await System.Windows.Threading.Dispatcher.Yield(); // out of the click that asked before a modal dialog
                     var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose a recording of the voice",
                         Filter = "Audio (*.wav;*.mp3;*.m4a;*.flac)|*.wav;*.mp3;*.m4a;*.flac|All files (*.*)|*.*" };
                     if (dialog.ShowDialog(this) != true)

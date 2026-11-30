@@ -263,14 +263,14 @@ public partial class MainWindow
             if (!Ok(regen) || calls != callsBefore + 2)
                 ok &= Fail($"Studio: exporting a halted take answered {regen} after {calls - callsBefore} sentences made, expected it made again (2)");
 
-            // the page's WebView2 going away (DisposeTts) mid-export: the export still finishes
+            // the tab closing (CloseTts) mid-export: the export still finishes
             var inFlight = new ManualResetEventSlim();
             var release = new ManualResetEventSlim();
             _studioKokoro = (_, _, _, _) => { inFlight.Set(); release.Wait(5000); return tone; };
             var disposing = Cmd("studio.export", new { text = "Disposed mid export.", name = "disposed", folder = "", kbps = 128, openAfter = false });
             for (var i = 0; i < 50 && !inFlight.IsSet; i++)
                 await Task.Delay(100);
-            DisposeTts();
+            CloseTts();
             release.Set();
             var disposed = await disposing;
             if (!Ok(disposed) || !File.Exists(disposed.GetProperty("result").GetProperty("path").GetString()))
@@ -854,9 +854,7 @@ public partial class MainWindow
             // the tab closing frees the drafts
             var draft = await FromFile(good);
             var draftId = Ok(draft) ? draft.GetProperty("result").GetProperty("clipId").GetString() : "none";
-            TtsIdle = TimeSpan.Zero;
-            DisposeTts();
-            TtsIdle = TimeSpan.FromSeconds(60);
+            CloseTts();
             if (await Cmd("cb.save", new { clipId = draftId, start = 0, length = 8, name = "Smoke closed" }) is var closed && (Ok(closed) || Error(closed) != "Choose a recording first"))
                 ok &= Fail("Chatterbox: after the tab closed, a draft was still there: " + closed);
         }
@@ -919,7 +917,83 @@ public partial class MainWindow
         ok &= await TtsVoicesPageSmoke(Fail);
         ok &= await TtsChatterboxPageSmoke(Fail);
         ok &= await TtsStudioPageSmoke(Fail);
+
+        // every sub-tab visited: still no WebView2 of either kind under TtsView. (The app keeps no hook on CoreWebView2Environment
+        // creation, so that the tab made no environment is not checked beyond this.)
+        OpenTts();
+        foreach (var tab in new[] { "studio", "voices", "reading", "dictation" })
+        {
+            ShowTtsTab(tab);
+            TtsView.UpdateLayout();
+        }
+        if (SmokeFind<FrameworkElement>(TtsView, e => e is Microsoft.Web.WebView2.Wpf.WebView2 or Microsoft.Web.WebView2.Wpf.WebView2CompositionControl) is { } web)
+            ok &= Fail($"Text to Speech: a {web.GetType().Name} under TtsView after visiting every sub-tab");
+
+        // the Studio is one column under 1100 wide (the Voice card and Recent below), two above
+        ShowTtsTab("studio");
+        var aside = SmokeFind<StackPanel>(_ttsPanels["studio"], s => s.Tag as string == "StAside")!;
+        var widthWas = Width;
+        var layouts = new List<string>();
+        foreach (var w in new[] { 1000.0, 1700.0 })
+        {
+            Width = w;
+            UpdateLayout();
+            layouts.Add($"{((FrameworkElement)aside.Parent).ActualWidth:0}:{Grid.GetColumn(aside)}/{Grid.GetRow(aside)}");
+        }
+        Width = widthWas;
+        UpdateLayout();
+        if (layouts is not [var narrow, var wide] || !narrow.EndsWith(":0/1") || !wide.EndsWith(":1/0") || double.Parse(narrow.Split(':')[0]) >= 1100 || double.Parse(wide.Split(':')[0]) < 1100)
+            ok &= Fail($"Studio page: the aside at widths:column/row [{string.Join(", ", layouts)}], expected one column (0/1) under 1100 and two (1/0) above");
+
+        // AO_TTS_SHOTS=<folder> (opt-in): each sub-tab's picture at a 1440x900 window, in the default theme and on Parchment
+        if (Environment.GetEnvironmentVariable("AO_TTS_SHOTS") is { Length: > 0 } shots)
+            await TtsShots(shots);
         return ok;
+    }
+
+    private async Task TtsShots(string folder)
+    {
+        var (widthWas, heightWas, themeWas) = (Width, Height, _settings.Theme);
+        (Width, Height) = (1440, 900);
+        var cbView = SmokeFind<ToggleButton>(_ttsPanels["voices"], b => AutomationProperties.GetName(b) == "Chatterbox settings")!;
+        var kView = SmokeFind<ToggleButton>(_ttsPanels["voices"], b => AutomationProperties.GetName(b) == "Kokoro settings")!;
+        try
+        {
+            _stText.Text = "The quick brown fox jumps over the lazy dog. It lands softly and trots away.";
+            _studioKokoro = (_, _, _, _) => Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 0.06))).ToArray();
+            _studioOutput = () => new Tts.FakeOutput();
+            OpenTts("studio");
+            await StInit(); // the saved (Kokoro) voice, as the Studio smoke left a Chatterbox one shown
+            SmokeClick(_stSpeak); // content shown: the take's waveform and status
+            for (var i = 0; i < 100 && (_stRunning || !_stHasTake); i++)
+                await Task.Delay(100);
+            foreach (var suffix in new[] { "", "-parchment" })
+            {
+                if (suffix != "")
+                {
+                    _settings.Theme = "Parchment";
+                    ApplyTheme();
+                }
+                foreach (var (name, tab, cb) in new[] { ("studio", "studio", false), ("voices-kokoro", "voices", false), ("voices-chatterbox", "voices", true), ("reading", "reading", false), ("dictation", "dictation", false) })
+                {
+                    ShowTtsTab(tab);
+                    SmokeClick(cb ? cbView : kView);
+                    await Task.Delay(700); // the sub-tab's load and Reveal's fade
+                    SmokeFind<ScrollViewer>(TtsView, s => s.Tag as string == "TtsPage")?.ScrollToTop();
+                    UpdateLayout();
+                    SavePicture(TtsView, Path.Combine(folder, name + suffix + ".png"));
+                }
+            }
+        }
+        finally
+        {
+            StudioStop();
+            (_studioKokoro, _studioOutput) = (null, null);
+            _settings.Theme = themeWas;
+            ApplyTheme();
+            (Width, Height) = (widthWas, heightWas);
+            SmokeClick(kView);
+        }
     }
 
     // The Studio panel on the WPF page, with the stand-in Kokoro and output: Speak reads along (the highlighted sentence moves) and
@@ -963,7 +1037,7 @@ public partial class MainWindow
         var codeStart = CodeStartButton.IsEnabled;
         try
         {
-            ShowTtsTab("studio");
+            OpenTts("studio"); // the Chatterbox page smoke closed the tab
             if (!await Until(() => _stVoice.Items.Count > 0))
                 return Fail("Studio page: no voices listed in 10 s");
 
@@ -1022,8 +1096,8 @@ public partial class MainWindow
             _studioKokoro = (_, _, _, ct) => { entered.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
             _stText.Text = "Wait for it.";
             SmokeClick(_stSpeak);
-            if (!await Until(() => entered.IsSet && _stSpeakLbl.Text == "Stop") || _stExport.IsEnabled)
-                ok &= Fail($"Studio page: while speaking the panel showed \"{_stSpeakLbl.Text}\" with Export enabled {_stExport.IsEnabled} (engine entered {entered.IsSet}), expected Stop and Export disabled");
+            if (!await Until(() => entered.IsSet && _stSpeakLbl.Text == "Stop") || _stExport.IsEnabled || AutomationProperties.GetName(_stSpeak) != "Stop")
+                ok &= Fail($"Studio page: while speaking the panel showed \"{_stSpeakLbl.Text}\" (named \"{AutomationProperties.GetName(_stSpeak)}\") with Export enabled {_stExport.IsEnabled} (engine entered {entered.IsSet}), expected Stop and Export disabled");
             SmokeClick(_stSpeak);
             if (!await Until(() => _stSpeakLbl.Text != "Stop") || !_stExport.IsEnabled)
                 ok &= Fail($"Studio page: after Stop the panel showed \"{_stSpeakLbl.Text}\" with Export enabled {_stExport.IsEnabled}, expected Speak and Export enabled");
@@ -1090,7 +1164,8 @@ public partial class MainWindow
             _stText.Text = "Export makes this.";
             SmokeClick(_stExport);
             await Until(() => making.IsSet && _stExport.Content as string == "Exporting…");
-            CtrlEnter();
+            if (!CtrlEnter())
+                ok &= Fail("Studio page: Ctrl could not be held for Ctrl+Enter during an export");
             await Task.Delay(300);
             go.Set();
             if (!await Until(() => !_stExporting) || !_stExpMsg.Text.StartsWith("Saved "))
@@ -1617,7 +1692,7 @@ public partial class MainWindow
             await Until(() => _cEditor.Visibility == Visibility.Visible);
             SmokeClick(Named<Button>("Record from the microphone")!);
             await Until(() => _cRecording);
-            DisposeTts();
+            CloseTts();
             if (_cRecording || _cbWebRecording is not null || _cRec.Content as string != "Record" || _cLevelBox.Visibility == Visibility.Visible || _cEditor.Visibility == Visibility.Visible || _cDraft is not null)
                 ok &= Fail($"Chatterbox page: closing the tab mid-recording left the button {_cRec.Content}, editor {_cEditor.Visibility}; expected Record and the editor closed");
 
