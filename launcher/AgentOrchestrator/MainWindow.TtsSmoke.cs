@@ -828,6 +828,7 @@ public partial class MainWindow
         ok &= await TtsStudioPageSmoke(Fail, Js, Until);
         ok &= await TtsReadingPageSmoke(Fail, Js, Until);
         ok &= await TtsVoicesPageSmoke(Fail, Js, Until);
+        ok &= await TtsChatterboxPageSmoke(Fail, Js, Until);
         if (!TtsRequests.Any(u => u.EndsWith("/desktop/tts.js")) || TtsRequests.FirstOrDefault(u => !u.StartsWith("https://ao-tts.local/")) is { } foreign)
             return Fail("Text to Speech: the page asked for something not on https://ao-tts.local: " + string.Join(", ", TtsRequests));
 
@@ -1209,6 +1210,125 @@ public partial class MainWindow
             RefreshVoiceStatus();
             FillVoicePickers();
             PushReading();
+        }
+        return ok;
+    }
+
+    // The Voices panel's Chatterbox view on the real page, with the _cb* stubs: the not-installed status and hint, then with _cbTest
+    // (shown as if installed) an 8 s file through the page opens the editor (its waveform drawn, SetDraft's status), "AF_Heart" is
+    // refused in --danger, a valid name saves into the list, Delete confirms in the page first, Record turns into Stop and leaves a
+    // draft, and Uninstall (on a pushed installed state) confirms with removeText.
+    private async Task<bool> TtsChatterboxPageSmoke(Func<string, bool> Fail, Func<string, Task<string?>> Js, Func<string, Func<string?, bool>, Task<string?>> Until)
+    {
+        var ok = true;
+        static JsonElement Obj(string? r) => r is null or "null" ? default : JsonDocument.Parse(r).RootElement;
+        static bool Flag(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        static string Str(JsonElement r, string k) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        static float[] Tone(double seconds, float amp, int rate) => Enumerable.Range(0, (int)(seconds * rate)).Select(i => amp * MathF.Sin(i * 0.07f)).ToArray();
+        var (synth, kokoro, mic, output, test) = (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest);
+        var cbBefore = _settings.ChatterboxVoices.ToList();
+        var wav = Path.Combine(AppSettings.DataRoot, "smoke-cb-page.wav");
+        // an element's text, whether it is shown (no hidden ancestor) and whether its colour is --danger
+        const string probe = "(id => { const e = document.getElementById(id), p = document.createElement('i'); p.style.color = 'var(--danger)'; document.body.append(p); const d = getComputedStyle(p).color; p.remove(); return e ? { text: e.textContent, shown: !e.closest('[hidden]'), danger: getComputedStyle(e).color === d } : null; })";
+        const string row = "(n => [...document.querySelectorAll('#cList .row2')].find(r => r.dataset.name === n))";
+        const string ink = "(() => { const c = document.getElementById('cWave'); if (!c || !c.width) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return true; return false; })()";
+        try
+        {
+            await Js("location.hash = 'voices'");
+            await Js("document.querySelector('#vView [data-v=chatterbox]').click()");
+            var notInstalled = $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
+            const string hint = "Install Chatterbox above to make lively voices from a short recording. Until then a Chatterbox voice reads with its Kokoro stand-in.";
+            var status = Obj(await Until(probe + "('cStatus')", r => Str(Obj(r), "text") == notInstalled));
+            var hinted = Obj(await Js(probe + "('cHint')"));
+            var section = Obj(await Js(probe + "('cSection')"));
+            if (Str(status, "text") != notInstalled || !Flag(status, "shown") || Str(hinted, "text") != hint || !Flag(hinted, "shown") || Flag(section, "shown"))
+                return Fail($"Chatterbox page: not installed showed status {status}, hint {hinted}, section {section}; expected \"{notInstalled}\", the install hint and no Add a voice");
+
+            _cbSynth = (text, voice, ct) => new float[Chatterbox.Rate / 2];
+            _cbKokoro = (text, voice, speed, ct) => Tone(text.Length * 0.07, 0.3f, Tts.Rate);
+            _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
+            _cbOutput = () => new Tts.FakeOutput();
+            _cbTest = true; // shown as if installed, as the old section
+            PushChatterbox("cb.changed");
+            if (!Flag(Obj(await Until(probe + "('cSection')", r => Flag(Obj(r), "shown"))), "shown"))
+                return Fail("Chatterbox page: with _cbTest the Add a voice section was not shown");
+
+            // an 8 s file picked through the page: the editor, its waveform drawn and SetDraft's status
+            var stereo = Tone(8, 0.3f, 44100).SelectMany(x => new[] { x, x }).ToArray();
+            using (var writer = new NAudio.Wave.WaveFileWriter(wav, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2)))
+                writer.WriteSamples(stereo, 0, stereo.Length);
+            _cbPickFile = wav;
+            await Js("document.getElementById('cFile').click()");
+            const string eight = "8.0 s of audio: choose up to 20 s where only this voice speaks";
+            var note = Obj(await Until(probe + "('cNote')", r => Str(Obj(r), "text") == eight));
+            var editor = Obj(await Js(probe + "('cEditor')"));
+            var drawn = await Until(ink, r => r == "true");
+            if (Str(note, "text") != eight || !Flag(editor, "shown") || drawn != "true")
+                ok &= Fail($"Chatterbox page: an 8 s file showed status {note}, editor {editor}, waveform drawn {drawn}; expected \"{eight}\" with the editor and a drawing");
+
+            // "AF_Heart" (a Kokoro voice's name): NameProblem's text in --danger, nothing saved
+            const string taken = "A voice is already called \"AF_Heart\"";
+            await Js("{ const n = document.getElementById('cName'); n.value = 'AF_Heart'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('cSave').click(); }");
+            var refused = Obj(await Until(probe + "('cAddErr')", r => Str(Obj(r), "text") == taken));
+            if (Str(refused, "text") != taken || !Flag(refused, "danger") || !Flag(refused, "shown") || AppSettings.Load().ChatterboxVoices.Count != cbBefore.Count)
+                ok &= Fail($"Chatterbox page: Save as AF_Heart showed {refused}, expected \"{taken}\" in --danger and nothing saved");
+
+            // a valid name: saved, listed with its detail line, the editor closed
+            await Js("{ const n = document.getElementById('cName'); n.value = 'Smoke cb page'; n.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('cSave').click(); }");
+            const string detail = "temperature 0.80 · stand-in ";
+            var listed = await Until($"{row}('Smoke cb page')?.querySelector('.d')?.textContent ?? null", r => r?.Contains(detail) == true);
+            if (listed?.Contains(detail) != true || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page") || Flag(Obj(await Js(probe + "('cEditor')")), "shown"))
+                ok &= Fail($"Chatterbox page: Save as \"Smoke cb page\" listed {listed}, expected its row (\"{detail}…\"), the voice saved and the editor closed");
+
+            // Delete: the first click only asks, the second deletes it from the list and the settings
+            await Js($"{row}('Smoke cb page').querySelector('[data-a=delete]').click()");
+            var asked = await Js($"{row}('Smoke cb page')?.querySelector('.ask')?.textContent ?? null");
+            if (asked?.Contains("Delete \\\"Smoke cb page\\\" and its clip?") != true || !AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
+                ok &= Fail($"Chatterbox page: the first Delete click showed {asked}, expected the confirm and the voice kept");
+            await Js($"{row}('Smoke cb page').querySelector('[data-a=confirm]').click()");
+            var gone = await Until($"!{row}('Smoke cb page')", r => r == "true");
+            if (gone != "true" || AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page"))
+                ok &= Fail($"Chatterbox page: after the confirm the row is gone {gone}, voice saved {AppSettings.Load().ChatterboxVoices.Any(v => v.Name == "Smoke cb page")}; expected both gone");
+
+            // Record (the _cbMic stub, 6 s): the button reads Stop with the level bar and status; Stop leaves a draft
+            await Js("document.getElementById('cRec').click()");
+            const string recording = "Recording: speak for 5 to 20 seconds, then Stop";
+            var stop = await Until("document.getElementById('cRec').textContent", r => r == "\"Stop\"");
+            var recNote = Obj(await Until(probe + "('cNote')", r => Str(Obj(r), "text") == recording));
+            var level = Obj(await Js(probe + "('cLevelBox')"));
+            if (stop != "\"Stop\"" || Str(recNote, "text") != recording || !Flag(level, "shown"))
+                ok &= Fail($"Chatterbox page: while recording the button read {stop}, status {recNote}, level {level}; expected Stop, \"{recording}\" and the Microphone level bar");
+            await Js("document.getElementById('cRec').click()");
+            const string six = "6.0 s of audio: choose up to 20 s where only this voice speaks";
+            var draft = Obj(await Until(probe + "('cNote')", r => Str(Obj(r), "text") == six));
+            var named = await Js("document.getElementById('cName').value");
+            var back = await Js("document.getElementById('cRec').textContent");
+            if (Str(draft, "text") != six || named != "\"My voice\"" || back != "\"Record\"" || !Flag(Obj(await Js(probe + "('cEditor')")), "shown"))
+                ok &= Fail($"Chatterbox page: Stop showed {draft}, name {named}, button {back}; expected \"{six}\", \"My voice\", Record and the editor");
+            await Js("document.getElementById('cCancel').click()");
+
+            // Uninstall on an installed state (pushed): the page's confirm carries removeText and Remove
+            var installed = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(CbState()))!;
+            installed["installed"] = true;
+            installed["status"] = "Installed · loads when a voice reads";
+            _readingBridge?.Push("cb.changed", installed);
+            var removeText = $"Remove Chatterbox ({ChatterboxRuntime.InstallBytes / (double)(1L << 30):0.0} GB)?";
+            var offered = await Until("!!document.querySelector('#cActs [data-a=uninstall]')", r => r == "true");
+            await Js("document.querySelector('#cActs [data-a=uninstall]')?.click()");
+            var confirm = await Js("document.querySelector('#cRow .ask')?.textContent ?? null");
+            var remove = await Js("document.querySelector('#cRow .ask [data-a=confirm]')?.textContent ?? null");
+            if (offered != "true" || confirm?.Contains(removeText) != true || remove != "\"Remove\"")
+                ok &= Fail($"Chatterbox page: Uninstall offered {offered}, its confirm read {confirm} / {remove}; expected \"{removeText}\" with Remove");
+            await Js("document.querySelector('#cRow .ask [data-a=keep]')?.click()");
+        }
+        finally
+        {
+            (_cbSynth, _cbKokoro, _cbMic, _cbOutput, _cbTest, _cbPickFile) = (synth, kokoro, mic, output, test, null);
+            DropChatterboxDrafts();
+            foreach (var v in _settings.ChatterboxVoices.Except(cbBefore).ToList())
+                DeleteChatterboxVoiceNow(v.Name);
+            File.Delete(wav);
+            PushChatterbox("cb.changed");
         }
         return ok;
     }

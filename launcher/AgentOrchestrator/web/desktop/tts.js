@@ -723,6 +723,296 @@ $('vView').onclick = e => {
   $('vv-chatterbox').hidden = b.dataset.v !== 'chatterbox';
 };
 
+// ---- Voices › Chatterbox (cb.*): the runtime row, the voices list and the voice maker ----
+// The row's status updates in place; its links (and the Remove confirm) are rebuilt only when what they offer changes, so a progress
+// push never replaces Cancel under the pointer. The voices section shows when voicesReady (installed), as the old page's did.
+// A draft stays in C# under its clipId (one at a time); its waveform is drawn from peaks, --line bars under an --accent selection.
+const CB_DEFAULT = 'af_heart'; // Tts.Default: the pickers' first choice, as the old KokoroPicker
+let cState = null, cAsk = false, cKey = '', cBusy = false, cVoices = [], cRenaming = '', cDelAsk = '', cDelBusy = false;
+let cDraft = null, cEditing = null, cRecording = false, cSrcBusy = false, cSaveBusy = false, cGrab = null;
+const cErr = t => { $('cErr').textContent = t || ''; };
+const cAddErr = t => { $('cAddErr').textContent = t || ''; };
+const cNote = t => { $('cNote').textContent = t || ''; };
+const cListErr = t => { $('cListErr').textContent = t || ''; };
+
+function renderCb(s) {
+  cState = s;
+  $('cStatus').textContent = s.status;
+  $('cHint').hidden = s.voicesReady;
+  $('cSection').hidden = !s.voicesReady;
+  if (!s.installed || s.installing) cAsk = false;
+  const key = JSON.stringify([s.installing, s.installed, s.canRetry, s.removing, cAsk, s.removeText]);
+  if (key === cKey) return;
+  cKey = key;
+  const a = (act, text, label, cls = '') => { const e = lnk(act, text, cls); if (label) e.setAttribute('aria-label', label); e.disabled = s.removing; return e; };
+  const acts = [];
+  if (s.installing) acts.push(a('cancel', 'Cancel'));
+  else {
+    if (!s.installed || s.canRetry) acts.push(s.canRetry ? a('install', 'Retry', 'Retry Chatterbox', 'btnlike') : a('install', 'Install', 'Install Chatterbox', 'btnlike'));
+    if (s.installed && !cAsk) acts.push(a('uninstall', 'Uninstall', 'Uninstall Chatterbox'));
+  }
+  $('cActs').replaceChildren(...acts);
+  $('cRow').querySelector('.ask')?.remove();
+  if (cAsk) $('cRow').append(ask('Remove Chatterbox', s.removeText, a('confirm', 'Remove', '', 'danger'), a('keep', 'Keep it')));
+}
+async function cbRuntime(cmd, args) {
+  try {
+    renderCb(await call(cmd, args));
+    cErr('');
+  } catch (e) {
+    cErr(e);
+    cKey = '';
+    if (cState) renderCb(cState);
+  }
+}
+$('cRow').onclick = e => {
+  const b = e.target.closest('button[data-a]');
+  if (!b || b.disabled) return;
+  const act = b.dataset.a;
+  if (act === 'uninstall' || act === 'keep') {
+    cAsk = act === 'uninstall';
+    renderCb(cState);
+    return;
+  }
+  if (cBusy) return; // a second click while the last one is in flight
+  cBusy = true;
+  cAsk = false;
+  renderCb(cState); // the confirm goes at once
+  cbRuntime(act === 'confirm' ? 'cb.uninstall' : 'cb.' + act, act === 'confirm' ? { confirmed: true } : {}).finally(() => { cBusy = false; });
+};
+on('cb.changed', renderCb);
+on('cb.progress', renderCb);
+
+// The voices: Default (built in) and the saved ones, each with ▶, and Rename (inline: Enter or leaving the box commits, Esc cancels;
+// a refused name keeps the box open), Edit (into the editor) and Delete after a confirm on the saved ones. A push skips a list in use.
+function renderCbVoices(list, push = false) {
+  cVoices = list;
+  if (push && $('cList').contains(document.activeElement)) return;
+  $('cList').replaceChildren(...list.map(v => {
+    const row = el('div', 'row2'), body = el('div', 'body'), acts = el('div', 'acts'), play = playBtn('Play ' + v.name);
+    row.dataset.name = v.name;
+    play.dataset.a = 'play';
+    if (cRenaming === v.name) {
+      const box = el('span', 'inp'), inp = el('input');
+      Object.assign(inp, { value: v.name, spellcheck: false });
+      inp.dataset.rename = v.name;
+      inp.setAttribute('aria-label', 'Rename ' + v.name);
+      box.append(inp);
+      body.append(box);
+    } else body.append(el('div', 't', v.name));
+    body.append(el('div', 'd', v.detail));
+    if (!v.builtIn && cDelAsk !== v.name) acts.append(lnk('rename', 'Rename'), lnk('edit', 'Edit'), lnk('delete', 'Delete'));
+    row.append(play, body, acts);
+    if (cDelAsk === v.name) row.append(ask('Delete Chatterbox voice', `Delete "${v.name}" and its clip?`, lnk('confirm', 'Delete', 'danger'), lnk('keep', 'Keep it')));
+    return row;
+  }));
+}
+$('cList').onclick = e => {
+  const b = e.target.closest('button[data-a]');
+  if (!b) return;
+  const name = b.closest('.row2').dataset.name, act = b.dataset.a;
+  if (act === 'play') call('cb.play', { name }).then(() => cListErr(''), cListErr);
+  else if (act === 'edit') cbEdit(name);
+  else if (act === 'rename') {
+    cRenaming = name;
+    cDelAsk = '';
+    renderCbVoices(cVoices);
+    const i = $('cList').querySelector('[data-rename]');
+    i.focus();
+    i.select();
+  } else if (act === 'delete' || act === 'keep') {
+    cDelAsk = act === 'delete' ? name : '';
+    renderCbVoices(cVoices);
+  } else if (act === 'confirm') {
+    if (cDelBusy) return; // a second click while the delete is in flight
+    cDelBusy = true;
+    cDelAsk = '';
+    renderCbVoices(cVoices); // the confirm goes at once
+    call('cb.delete', { name, confirmed: true }).then(l => { renderCbVoices(l); cListErr(''); }, cListErr).finally(() => { cDelBusy = false; });
+  }
+};
+async function cbCommitRename(inp) {
+  const from = inp.dataset.rename, to = inp.value.trim();
+  if (cRenaming !== from || inp.dataset.busy) return; // already committed or cancelled
+  if (to === from) { cRenaming = ''; inp.closest('.inp').replaceWith(el('div', 't', from)); return; }
+  inp.dataset.busy = '1';
+  try {
+    const l = await call('cb.rename', { from, to });
+    if (cRenaming === from) cRenaming = '';
+    if (cEditing === from) cEditing = to;
+    renderCbVoices(l);
+    cListErr('');
+  } catch (e) { cListErr(e); } // the box stays open, as the old one did
+  delete inp.dataset.busy;
+}
+$('cList').addEventListener('keydown', e => {
+  if (e.target.dataset.rename === undefined) return;
+  if (e.key === 'Enter') cbCommitRename(e.target);
+  else if (e.key === 'Escape') { cRenaming = ''; renderCbVoices(cVoices); cListErr(''); }
+});
+$('cList').addEventListener('focusout', e => { if (e.target.dataset?.rename !== undefined) cbCommitRename(e.target); });
+
+// The Kokoro pickers (copy from, stand-in): the custom voices, then the built-ins, as KokoroPicker. A push skips a focused one.
+function cbPickers(b) {
+  const items = [...b.voices.map(v => ({ id: v.name, name: v.name + ' (custom)' })), ...b.choices];
+  for (const s of [$('cFrom'), $('cFallback')]) {
+    if (s === document.activeElement) continue;
+    fill(s, items, s.value || CB_DEFAULT);
+    if (!s.value) s.value = CB_DEFAULT;
+  }
+}
+
+// The editor: Start (0..startMax, 0.1) and Length (5..lengthMax, 0.5) move the selection, and dragging it moves Start.
+const cFix = (id, d) => (+$(id).value).toFixed(d);
+function cbLabels() {
+  $('cStartV').textContent = cFix('cStart', 1) + ' s';
+  $('cLenV').textContent = cFix('cLen', 1) + ' s';
+  $('cTempV').textContent = cFix('cTemp', 2);
+  $('cExV').textContent = cFix('cEx', 2);
+  $('cCfgV').textContent = cFix('cCfg', 2);
+}
+function cbShowSel() {
+  cbLabels();
+  if (!cDraft) return;
+  const s = +$('cStart').value, l = Math.max(0, Math.min(+$('cLen').value, cDraft.seconds - s));
+  $('cSel').style.left = s / cDraft.seconds * 100 + '%';
+  $('cSel').style.width = l / cDraft.seconds * 100 + '%';
+}
+function cbDraw() {
+  if (!cDraft || $('cEditor').hidden) return;
+  const c = $('cWave'), r = devicePixelRatio || 1;
+  c.width = Math.round((c.clientWidth || 440) * r);
+  c.height = Math.round((c.clientHeight || 56) * r);
+  const g = c.getContext('2d'), n = cDraft.peaks.length, w = c.width / n;
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = getComputedStyle(document.body).getPropertyValue('--line').trim();
+  cDraft.peaks.forEach((p, i) => { const h = Math.max(r, Math.min(1, p) * c.height); g.fillRect(i * w, (c.height - h) / 2, Math.max(1, w - r), h); });
+}
+on('theme', cbDraw);
+addEventListener('resize', cbDraw);
+function cbShowDraft(c, voice = null) {
+  cDraft = c;
+  cEditing = voice ? voice.name : null;
+  cNote(c.status);
+  cAddErr('');
+  $('cStart').max = c.startMax;
+  $('cStart').value = 0;
+  $('cLen').max = c.lengthMax;
+  $('cLen').value = c.lengthDefault;
+  $('cName').value = c.suggestedName;
+  $('cTemp').value = voice ? voice.temp : 0.8;
+  $('cEx').value = voice ? voice.ex : 0.5;
+  $('cCfg').value = voice ? voice.cfg : 0.5;
+  $('cFallback').value = voice ? voice.fallback : CB_DEFAULT;
+  if (!$('cFallback').value) $('cFallback').value = CB_DEFAULT;
+  $('cEditor').hidden = false;
+  cbDraw();
+  cbShowSel();
+}
+function cbClose() {
+  cDraft = cEditing = null;
+  $('cEditor').hidden = true;
+}
+['cStart', 'cLen', 'cTemp', 'cEx', 'cCfg'].forEach(id => $(id).addEventListener('input', cbShowSel));
+const cbAt = e => { const r = $('cWv').getBoundingClientRect(); return (e.clientX - r.left) / r.width * cDraft.seconds; };
+const cbMove = t => { $('cStart').value = Math.round((t - cGrab) * 10) / 10; cbShowSel(); }; // the range clamps it to 0..startMax
+$('cWv').addEventListener('pointerdown', e => {
+  if (!cDraft) return;
+  const t = cbAt(e), s = +$('cStart').value, l = +$('cLen').value;
+  cGrab = t >= s && t <= s + l ? t - s : 0; // grabbed inside: it moves with the pointer; outside: it starts there
+  $('cWv').setPointerCapture(e.pointerId);
+  cbMove(t);
+});
+$('cWv').addEventListener('pointermove', e => { if (cGrab !== null && cDraft) cbMove(cbAt(e)); });
+['pointerup', 'pointercancel'].forEach(t => $('cWv').addEventListener(t, () => { cGrab = null; }));
+
+// The sources: each answers a clip (or null when the file dialog is cancelled); a busy flag stops a double click.
+async function cbSource(cmd, args, making) {
+  if (cSrcBusy) return;
+  cSrcBusy = true;
+  const before = $('cNote').textContent;
+  if (making) cNote(making);
+  try {
+    const c = await call(cmd, args);
+    if (c) cbShowDraft(c);
+    else cNote(before);
+  } catch (e) { cNote(before); cAddErr(e); }
+  cSrcBusy = false;
+}
+$('cFile').onclick = () => cbSource('cb.clipFromFile');
+$('cFromVoice').onclick = () => cbSource('cb.clipFromVoice', { kokoroVoice: $('cFrom').value }, 'Making the clip…');
+async function cbEdit(name) {
+  const v = cVoices.find(v => v.name === name);
+  if (!v || cSrcBusy) return;
+  cSrcBusy = true;
+  try { cbShowDraft(await call('cb.clipFromEdit', { name }), v); } catch (e) { cAddErr(e); }
+  cSrcBusy = false;
+}
+function cbRecDone() {
+  cRecording = false;
+  $('cRec').textContent = 'Record';
+  $('cRec').setAttribute('aria-label', 'Record from the microphone');
+  $('cLevelBox').hidden = true;
+  $('cLevel').value = 0;
+}
+$('cRec').onclick = async () => {
+  if (cSrcBusy) return;
+  cSrcBusy = true;
+  const was = cRecording;
+  try {
+    if (!was) {
+      const r = await call('cb.recordStart');
+      cRecording = true;
+      $('cRec').textContent = 'Stop';
+      $('cRec').setAttribute('aria-label', 'Stop recording');
+      $('cLevelBox').hidden = false;
+      cNote(r.status);
+      cAddErr('');
+    } else {
+      const c = await call('cb.recordStop');
+      cbRecDone();
+      cbShowDraft(c);
+    }
+  } catch (e) {
+    const pushed = was && !cRecording; // cb.recorded (20 s) ended it first: "Not recording" is no news
+    if (cRecording) cbRecDone();
+    if (!pushed) cAddErr(e);
+  }
+  cSrcBusy = false;
+};
+on('cb.level', l => { if (cRecording) $('cLevel').value = l.level; });
+on('cb.recorded', c => { if (cRecording) { cbRecDone(); cbShowDraft(c); } });
+
+const cSel = () => ({ clipId: cDraft.clipId, start: +$('cStart').value, length: +$('cLen').value });
+const cVoice = () => ({ ...cSel(), temp: +$('cTemp').value, ex: +$('cEx').value, cfg: +$('cCfg').value, fallback: $('cFallback').value });
+$('cPlaySel').onclick = () => { if (cDraft) call('cb.playSelection', cSel()).then(() => cAddErr(''), cAddErr); };
+$('cPreview').onclick = () => { if (cDraft) call('cb.previewDraft', { ...cVoice(), text: $('cText').value, name: $('cName').value.trim() }).then(() => cAddErr(''), cAddErr); };
+$('cSave').onclick = async () => {
+  if (!cDraft || cSaveBusy) return;
+  cSaveBusy = true;
+  const name = $('cName').value.trim();
+  try {
+    renderCbVoices(await call('cb.save', { ...cVoice(), name, ...(cEditing ? { editing: cEditing } : {}) }));
+    cbClose();
+    cAddErr('');
+    cNote(`Voice "${name}" saved`);
+  } catch (e) { cAddErr(e); }
+  cSaveBusy = false;
+};
+$('cCancel').onclick = () => { // as CloseChatterboxEditor: any recording stops and the draft goes
+  if (cRecording) { cbRecDone(); call('cb.recordStop').then(c => call('cb.discard', { clipId: c.clipId }), () => {}); }
+  if (cDraft) call('cb.discard', { clipId: cDraft.clipId }).catch(() => {});
+  cbClose();
+  cNote('');
+  cAddErr('');
+};
+
+function loadCb() {
+  call('cb.state').then(renderCb, cErr);
+  call('cb.voices').then(l => renderCbVoices(l), cListErr);
+  call('blend.list').then(cbPickers, () => {});
+}
+
 async function loadKokoro() {
   call('reading.get').then(renderGate, () => {});
   kokoro('kokoro.builds');
@@ -732,10 +1022,15 @@ async function loadKokoro() {
     if (first) resetEditor();
   } catch (e) { blendMsg(e, true); }
   loadLib();
+  loadCb();
 }
 on('reading.changed', s => {
   renderGate(s);
   if (blends) call('blend.list').then(b => renderBlends(b, true), () => {}); // a blend saved, renamed or deleted elsewhere
+  if (cState) { // a Chatterbox voice or a blend changed: the list and the Kokoro pickers
+    call('cb.voices').then(l => renderCbVoices(l, true), () => {});
+    call('blend.list').then(cbPickers, () => {});
+  }
 });
 addEventListener('hashchange', () => { if (location.hash === '#voices') loadKokoro(); });
 loadKokoro();
