@@ -34,6 +34,7 @@ public partial class MainWindow
         try
         {
             _tailnet = await Tailscale.StatusAsync();
+            SyncStatsListener();
             if (_tailnet is { SignedIn: true } state && !_settings.ShareModels && !await SharedHostAnswersAsync())
                 await PairAsync(state);
             await SyncProfileAsync();

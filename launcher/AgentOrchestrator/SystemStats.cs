@@ -12,8 +12,9 @@ namespace AgentOrchestrator;
 // System Monitoring (INTELLIGENCE LAB): live CPU, RAM and NVIDIA GPU stats for this PC and the account's other online PCs.
 // This PC's machine stats are sampled at most every Sample (CPU from GetSystemTimes deltas, RAM from GlobalMemoryStatusEx, the
 // first GPU from one nvidia-smi query) and cached; the UI thread never waits on a sample (TtlCache, as Chatterbox.FreeGpuBytes).
-// Another PC answers GET /system/stats (ImageShare.StatsPath) on its share server, only to a caller whose Tailscale whois is this
-// PC's own account (Tailscale.MayPair, as /share/pair); SystemMonitor polls every PC while the page is open.
+// Another PC answers GET /system/stats (ImageShare.StatsPath) on its stats-only listener (ModelShare.StatsPort, bound to its Tailscale
+// IPv4 while signed in, independent of model sharing), only to a caller whose Tailscale whois is this PC's own account
+// (Tailscale.MayPair, as /share/pair); SystemMonitor polls every PC while the page is open.
 internal static class SystemStats
 {
     // Bytes for RAM and VRAM; the Gpu fields are null without an NVIDIA GPU (or a field nvidia-smi does not report).
@@ -27,8 +28,14 @@ internal static class SystemStats
     // A PC on the page: this one (Self, read here) or one of the account's online PCs (asked over Tailscale at Ip).
     public sealed record Peer(string Name, IPAddress? Ip, bool Self);
     // Ok: Snapshot is set; Offline: not reachable (app closed, models not shared, or the PC asleep); Outdated: an app without
-    // /system/stats ("update to see stats"); Denied: it refused this PC (another account, or its Tailscale status not read yet).
-    public enum PeerStatus { Ok, Offline, Outdated, Denied }
+    // /system/stats ("update to see stats"); Denied: it refused this PC (another account, or its Tailscale status not read yet);
+    // Connecting: a refusal in the first ConnectingWindow after the monitor started, or before this PC's own status is known (SystemMonitor sets it).
+    public enum PeerStatus { Ok, Offline, Outdated, Denied, Connecting }
+    public static readonly TimeSpan ConnectingWindow = TimeSpan.FromSeconds(90);
+
+    // Denied reads as Connecting while this PC is still settling in: both sides read their Tailscale status only once a minute.
+    public static PeerStatus Settle(PeerStatus status, TimeSpan sinceStart, bool ownKnown) =>
+        status == PeerStatus.Denied && (sinceStart < ConnectingWindow || !ownKnown) ? PeerStatus.Connecting : status;
 
     public static readonly TimeSpan Sample = TimeSpan.FromSeconds(1);
     public static readonly TimeSpan PeerTimeout = TimeSpan.FromSeconds(1.5);
@@ -123,6 +130,30 @@ internal static class SystemStats
 
     // ---- the endpoint and its client ----
 
+    // tailscale whois per caller IP, so a 2 s poll does not start a process per request: an answer is kept 60 s, a refusal (null) 10 s.
+    public sealed class WhoIsCache(Func<IPAddress, Task<string?>> whois, Func<DateTime>? clock = null)
+    {
+        public static readonly TimeSpan Keep = TimeSpan.FromSeconds(60), KeepRefused = TimeSpan.FromSeconds(10);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<IPAddress, (string? User, DateTime Until)> _seen = new();
+        private DateTime Now => clock?.Invoke() ?? DateTime.UtcNow;
+
+        public async Task<string?> LookUpAsync(IPAddress ip)
+        {
+            if (_seen.TryGetValue(ip, out var hit) && hit.Until > Now)
+                return hit.User;
+            var user = await whois(ip);
+            _seen[ip] = (user, Now + (user is null ? KeepRefused : Keep));
+            return user;
+        }
+    }
+
+    public static readonly WhoIsCache CachedWhoIs = new(Tailscale.WhoIsAsync);
+
+    // The stats-only listener: GET /system/stats and nothing else (every other path 404), behind ServeAsync's gate. It is bound to ip only.
+    public static ImageShare.Server StartListener(IPAddress ip, int port, WhoIsCache whois, Func<string?> ownUser, Func<Task<Snapshot>> snapshot) =>
+        new(ip, port, 0, () => "", (_, _) => Task.FromResult(ImageShare.Error(404, "Not found")), statsOnly: true)
+            { Stats = request => ServeAsync(request, whois.LookUpAsync, ownUser, snapshot) };
+
     // GET /system/stats: the snapshot for a caller on a Tailscale address whose whois is this PC's own account (ownUser: its id,
     // null while signed out or not read yet); 403 for anyone else. whois and ownUser are seams for the self-test.
     public static async Task<ImageShare.Response> ServeAsync(ImageShare.Request request, Func<IPAddress, Task<string?>> whois, Func<string?> ownUser,
@@ -136,14 +167,14 @@ internal static class SystemStats
 
     private static readonly HttpClient Http = new() { Timeout = PeerTimeout };
 
-    // One PC's stats. An app from before /system/stats answers 401 (the key check comes first there) or 404: Outdated.
+    // One PC's stats. An app that answers 401 or 404 on the stats port is Outdated; a PC whose listener is not up (old app, Tailscale off): Offline.
     public static async Task<(PeerStatus Status, Snapshot? Snapshot)> FetchPeerStats(Peer peer, CancellationToken ct)
     {
         if (peer.Ip is null)
             return (PeerStatus.Offline, null);
         try
         {
-            using var reply = await Http.GetAsync(ModelShare.ImagesUrl(peer.Ip.ToString()) + ImageShare.StatsPath, ct);
+            using var reply = await Http.GetAsync(ModelShare.StatsUrl(peer.Ip.ToString()) + ImageShare.StatsPath, ct);
             return (int)reply.StatusCode switch
             {
                 200 => Parse(await reply.Content.ReadAsStringAsync(ct)) is { } s ? (PeerStatus.Ok, s) : (PeerStatus.Outdated, null),
@@ -195,7 +226,7 @@ internal static class SystemStats
         var ring = new Queue<double>();
         for (var i = 0; i < SystemMonitor.History + 15; i++)
             Push(ring, i);
-        Check(ring.Count == SystemMonitor.History && ring.Peek() == 15 && ring.Last() == SystemMonitor.History + 14, "the ring keeps exactly the last 60");
+        Check(SystemMonitor.History == 30 && ring.Count == 30 && ring.Peek() == 15 && ring.Last() == 44, "the ring keeps exactly the last 30 (60 s at 2 s)");
 
         // the gate: this account's PC gets the snapshot; another account's, an unknown one, a non-Tailscale address or a signed-out PC: 403
         Task<Snapshot> Snap() => Task.FromResult(full);
@@ -205,6 +236,46 @@ internal static class SystemStats
         Check(Status("100.80.1.3", "222", "111") == 403, "stats: another account's PC is refused");
         Check(Status("100.80.1.3", null, "111") == 403 && Status("192.168.1.3", "111", "111") == 403 && Status("100.80.1.3", "111", null) == 403,
             "stats: an unknown caller, a non-Tailscale address, a signed-out PC");
+
+        // Connecting: a refusal early on, or before this PC's own status is known; later it is Denied; other statuses are untouched
+        var early = TimeSpan.FromSeconds(30);
+        var late = TimeSpan.FromSeconds(91);
+        Check(Settle(PeerStatus.Denied, early, true) == PeerStatus.Connecting && Settle(PeerStatus.Denied, late, false) == PeerStatus.Connecting &&
+              Settle(PeerStatus.Denied, late, true) == PeerStatus.Denied && Settle(PeerStatus.Offline, early, false) == PeerStatus.Offline &&
+              Settle(PeerStatus.Ok, early, false) == PeerStatus.Ok, "connecting: a refusal in the first 90 s or before this PC's status is known");
+
+        // the whois cache: 60 s for an answer, 10 s for a refusal, per IP; a counting fake stands in for tailscale
+        var clock = new DateTime(2026, 11, 30, 9, 0, 0, DateTimeKind.Utc);
+        int runs = 0;
+        var cache = new WhoIsCache(ip => { runs++; return Task.FromResult<string?>(ip.ToString() == "100.80.1.3" ? "111" : null); }, () => clock);
+        var known = IPAddress.Parse("100.80.1.3");
+        var stranger = IPAddress.Parse("100.80.1.9");
+        Check(cache.LookUpAsync(known).GetAwaiter().GetResult() == "111" && cache.LookUpAsync(known).GetAwaiter().GetResult() == "111" && runs == 1, "whois: a second call within 60 s does not run it again");
+        clock += TimeSpan.FromSeconds(59);
+        cache.LookUpAsync(known).GetAwaiter().GetResult();
+        Check(runs == 1, "whois: still cached at 59 s");
+        clock += TimeSpan.FromSeconds(2);
+        cache.LookUpAsync(known).GetAwaiter().GetResult();
+        Check(runs == 2, "whois: asked again after 60 s");
+        cache.LookUpAsync(stranger).GetAwaiter().GetResult();
+        cache.LookUpAsync(stranger).GetAwaiter().GetResult();
+        Check(runs == 3, "whois: a refusal is cached too, per IP");
+        clock += TimeSpan.FromSeconds(11);
+        cache.LookUpAsync(stranger).GetAwaiter().GetResult();
+        Check(runs == 4, "whois: a refusal is kept only 10 s");
+
+        // the stats-only listener: only GET /system/stats is routed (and gated: a loopback caller is not on Tailscale, so 403); the rest is 404
+        using (var server = StartListener(IPAddress.Loopback, 0, new WhoIsCache(_ => Task.FromResult<string?>("111")), () => "111", Snap))
+        using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) })
+        {
+            int Reply(HttpMethod method, string path) =>
+                (int)http.Send(new HttpRequestMessage(method, $"http://127.0.0.1:{server.Port}{path}")).StatusCode;
+            Check(Reply(HttpMethod.Get, ImageShare.StatsPath) == 403, "listener: /system/stats is gated (not a Tailscale caller)");
+            Check(Reply(HttpMethod.Post, ImageShare.StatsPath) == 405, "listener: /system/stats takes GET");
+            Check(Reply(HttpMethod.Get, ImageShare.PairPath) == 404 && Reply(HttpMethod.Get, "/") == 404 && Reply(HttpMethod.Get, ImageShare.ModelsPath) == 404 &&
+                  Reply(HttpMethod.Get, "/v1/models") == 404 && Reply(HttpMethod.Get, ImageShare.UsagePath) == 404 && Reply(HttpMethod.Post, ImageShare.GeneratePath) == 404,
+                  "listener: everything else is 404");
+        }
 
         var tailnet = Tailscale.ParseStatus("""
             {"BackendState":"Running","Self":{"UserID":111,"HostName":"desk","OS":"windows","TailscaleIPs":["100.80.1.2"],"Online":true},
@@ -220,10 +291,11 @@ internal static class SystemStats
 
 // Polls every PC every Interval while started: this PC through local(), the others through fetch(); keeps the last History
 // samples (CPU %, GPU %) per PC and raises Updated once per round on the UI thread. Start on the page's open, Stop on its close.
+// ownKnown: this PC's own Tailscale status has been read (a refusal before that is Connecting, not Denied).
 internal sealed class SystemMonitor(Func<IReadOnlyList<SystemStats.Peer>> pcs, Func<Task<SystemStats.Snapshot>> local,
-    Func<SystemStats.Peer, CancellationToken, Task<(SystemStats.PeerStatus, SystemStats.Snapshot?)>> fetch)
+    Func<SystemStats.Peer, CancellationToken, Task<(SystemStats.PeerStatus, SystemStats.Snapshot?)>> fetch, Func<bool> ownKnown)
 {
-    public const int History = 60; // samples per PC (one per round, Interval apart)
+    public const int History = 30; // samples per PC (one per round, Interval apart): 60 s at 2 s
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
 
     // One PC in a round: Now is null unless Status is Ok; History is oldest first (GPU null without an NVIDIA GPU).
@@ -236,6 +308,7 @@ internal sealed class SystemMonitor(Func<IReadOnlyList<SystemStats.Peer>> pcs, F
     private DispatcherTimer? _timer;
     private CancellationTokenSource? _stop;
     private bool _busy;
+    private DateTime _startedAt;
 
     // On the UI thread. Idempotent; the first round starts at once.
     public void Start()
@@ -243,6 +316,7 @@ internal sealed class SystemMonitor(Func<IReadOnlyList<SystemStats.Peer>> pcs, F
         if (_timer is not null)
             return;
         _stop = new();
+        _startedAt = DateTime.UtcNow;
         _timer = new DispatcherTimer { Interval = Interval };
         _timer.Tick += async (_, _) => await RoundAsync();
         _timer.Start();
@@ -270,10 +344,13 @@ internal sealed class SystemMonitor(Func<IReadOnlyList<SystemStats.Peer>> pcs, F
             var results = await Task.WhenAll(list.Select(async pc => pc.Self ? (SystemStats.PeerStatus.Ok, await local()) : await fetch(pc, ct)));
             if (ct.IsCancellationRequested)
                 return;
+            var since = DateTime.UtcNow - _startedAt;
+            var known = ownKnown();
             var round = new List<PcStats>();
             for (var i = 0; i < list.Count; i++)
             {
-                var (status, snap) = results[i];
+                var (fetched, snap) = results[i];
+                var status = SystemStats.Settle(fetched, since, known);
                 var key = list[i].Ip?.ToString() ?? list[i].Name;
                 if (!_rings.TryGetValue(key, out var ring))
                     _rings[key] = ring = new();
