@@ -343,7 +343,7 @@ public partial class MainWindow
     private void ApplyChatWidth()
     {
         Markdown.Roomy = _settings.ReadingSize != "compact";
-        foreach (var part in new FrameworkElement?[] { _chat.Panel, _parked?.Panel, CodePanel, ChatComposer, CodeComposer }.OfType<FrameworkElement>())
+        foreach (var part in new FrameworkElement?[] { _chat.Panel, _parked?.Panel, CodePanel, ChatComposer, CodeComposer, ChatTodo, CodeTodo }.OfType<FrameworkElement>())
             part.MaxWidth = _settings.CenterChat ? ChatWidth : double.PositiveInfinity;
     }
 

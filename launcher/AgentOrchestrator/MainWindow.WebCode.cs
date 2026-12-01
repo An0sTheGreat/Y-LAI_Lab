@@ -528,6 +528,9 @@ public partial class MainWindow
             if (await Send(code) is not { Status: 200, Body: { } withTodo } || withTodo["todo"] is not JsonArray todo || todo.Count != 3 ||
                 todo[0]?["state"]?.ToString() != "done" || todo[1]?["state"]?.ToString() != "doing" || todo[2]?["text"]?.ToString() != "ship" || todo[2]?["state"]?.ToString() != "")
                 return Fail($"todo: {(await Send(code)).Body?["todo"]}");
+            if (CodeTodo.MaxWidth != CodeComposer.MaxWidth || CodeTodo.Margin.Left != CodeComposer.Margin.Left || CodeTodo.Margin.Right != CodeComposer.Margin.Right
+                || ChatTodo.MaxWidth != ChatComposer.MaxWidth) // the card is exactly as wide as the message box, centred or not
+                return Fail($"todo card width {CodeTodo.MaxWidth}/{CodeTodo.Margin} vs message box {CodeComposer.MaxWidth}/{CodeComposer.Margin}");
             var todoRows = CodeTodoList.Children.OfType<FrameworkElement>().Select(r => $"{r.Tag}:{System.Windows.Automation.AutomationProperties.GetName(r)}");
             if (CodeTodo.Visibility != Visibility.Visible || !todoRows.SequenceEqual(["done:plan", "doing:build", ":ship"]) || ChatTodo.Visibility != Visibility.Collapsed)
                 return Fail($"desktop todo card: {CodeTodo.Visibility} [{string.Join(", ", todoRows)}], chat card {ChatTodo.Visibility}");
