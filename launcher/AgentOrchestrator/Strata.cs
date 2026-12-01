@@ -14,22 +14,34 @@ internal static class Strata
         DefaultModel = "qwen3.8-flash-next-iq3_xxs", SharePath = "/share/strata", Prefix = "/strata/v1/";
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(20);
 
-    // (command, args, cancelled at the call's limit) -> (exit code, stdout). The real one runs the command hidden; tests put a fake here.
-    public static Func<string, string[], CancellationToken, Task<(int Code, string Output)>> Runner = RunHiddenAsync;
+    // (command, STRATA_DATA_DIR or "", args, cancelled at the call's limit) -> (exit code, stdout). The real one runs the command
+    // hidden; tests put a fake here.
+    public static Func<string, string, string[], CancellationToken, Task<(int Code, string Output)>> Runner = RunHiddenAsync;
     private static readonly SemaphoreSlim Gate = new(1, 1);
-    // Each call's limit (status and profile, stop, start; --strata-smoke shortens them): then it fails and the gate is free again.
-    public static TimeSpan ShortTimeout = TimeSpan.FromSeconds(30), StopTimeout = TimeSpan.FromSeconds(90), StartTimeout = TimeSpan.FromSeconds(120);
+    // Each call's limit (status and presets, stop, start; --strata-smoke shortens them): then it fails and the gate is free again.
+    public static TimeSpan ShortTimeout = TimeSpan.FromSeconds(30), StopTimeout = TimeSpan.FromSeconds(90), StartTimeout = TimeSpan.FromSeconds(15);
     // How long a model about to load waits for Strata's stop; then it goes ahead.
     public static TimeSpan MakeWayBound = TimeSpan.FromSeconds(90);
+    // The start (`launch --preset ... --no-tui`) returns only once the model is ready, minutes later (Strata's runtime.start waits
+    // 10-30 min). It is never cancelled: the detached runtime host is still a child in its process tree, so a kill would take the
+    // server with it. It skips the gate (a stop or a status runs meanwhile) and is waited on for StartTimeout, long enough for a
+    // refusal (no such preset, say); then the start stops waiting (StillLoading) and the polls carry on. Launch: that call.
+    public const int StillLoading = -2;
+    public static Task<(int Code, string Output)>? Launch { get; private set; }
 
-    public static async Task<(int Code, string Output)> RunAsync(string command, params string[] args)
+    public static async Task<(int Code, string Output)> RunAsync(string command, string dataDir, params string[] args)
     {
-        var limit = args is ["runtime", "start", ..] ? StartTimeout : args is ["runtime", "stop", ..] ? StopTimeout : ShortTimeout;
+        if (args is ["launch", "--preset", ..])
+        {
+            var launch = Launch = Task.Run(() => Runner(command, dataDir, args, CancellationToken.None));
+            return await Task.WhenAny(launch, Task.Delay(StartTimeout)).ConfigureAwait(false) == launch ? await launch.ConfigureAwait(false) : (StillLoading, "");
+        }
+        var limit = args is ["runtime", "stop", ..] or ["launch", "--stop"] ? StopTimeout : ShortTimeout;
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
             using var cancel = new CancellationTokenSource();
-            var run = Task.Run(() => Runner(command, args, cancel.Token));
+            var run = Task.Run(() => Runner(command, dataDir, args, cancel.Token));
             if (await Task.WhenAny(run, Task.Delay(limit)).ConfigureAwait(false) == run)
                 return await run.ConfigureAwait(false);
             cancel.Cancel(); // the real runner kills the process tree
@@ -38,12 +50,15 @@ internal static class Strata
         finally { Gate.Release(); }
     }
 
-    // Done when the process exits, not when its pipes close: a server it leaves running may hold them open.
-    private static async Task<(int, string)> RunHiddenAsync(string command, string[] args, CancellationToken ct)
+    // Done when the process exits, not when its pipes close: a server it leaves running may hold them open. A failure's text is
+    // stderr when stdout is not JSON (`launch` prints its steps on stdout and "strata: <why>" on stderr).
+    private static async Task<(int, string)> RunHiddenAsync(string command, string dataDir, string[] args, CancellationToken ct)
     {
         var info = new ProcessStartInfo(command) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in args)
             info.ArgumentList.Add(arg);
+        if (dataDir.Length > 0)
+            info.Environment["STRATA_DATA_DIR"] = dataDir;
         try
         {
             using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
@@ -67,7 +82,8 @@ internal static class Strata
             }
             await Task.WhenAny(drained.Task, Task.Delay(2000)); // the last lines, unless a child keeps the pipe
             string Text(StringBuilder b) { lock (b) return b.ToString(); }
-            return (process.ExitCode, Text(output).Trim().Length > 0 ? Text(output) : Text(error));
+            var stdout = Text(output);
+            return (process.ExitCode, stdout.Trim().Length > 0 && (process.ExitCode == 0 || stdout.TrimStart().StartsWith('{') || Text(error).Trim().Length == 0) ? stdout : Text(error));
         }
         catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -84,6 +100,58 @@ internal static class Strata
     // `strata profile list`: the first line's first word ("launch-iq3_xxs-128k  4a873be040381b8c").
     public static string? FirstProfile(string output) =>
         output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0)?.Split(' ', '\t')[0] is { Length: > 0 } p && !p.StartsWith('{') ? p : null;
+
+    // STRATA_DATA_DIR: the setting, else the folder above the install's terminal\ (W:\Strata\terminal\current\bin\strata.cmd -> W:\Strata).
+    public static string DataDir(string setting, string command) =>
+        setting.Trim() is { Length: > 0 } set ? set : Up(command, 4) ?? "";
+
+    private static string? Up(string path, int levels)
+    {
+        string? dir = path;
+        for (var i = 0; i < levels && dir is not null; i++)
+            dir = Path.GetDirectoryName(dir);
+        return dir is { Length: > 0 } ? dir : null;
+    }
+
+    // The start, as dist/Strata.bat's: the preset, vision on the CPU or off, the experimental speed projection (layers 4-44) set
+    // or its four settings turned off (an "off" --set removes the flag, also the one the preset itself carries), headless.
+    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection)
+    {
+        var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
+        var file = Path.Combine(Up(command, 2) ?? "", "data", "experimental-speed-projection", "Qwen3.8-Flash-Next-experimental-speed-projection.gguf");
+        string[] sets = projection
+            ? [$"control-vector-scaled={file}:1.0", "control-vector-layer-range=4-44", "cvec-mode=project", "cvec-dir=per-layer"]
+            : ["control-vector-scaled=off", "control-vector-layer-range=off", "cvec-mode=off", "cvec-dir=off"];
+        foreach (var set in sets)
+            args.AddRange(["--set", set]);
+        args.AddRange(["--restart", "--no-tui"]);
+        return [.. args];
+    }
+
+    // The preset to start: the setting, else from `launch --list-presets --output json` the one named "Best Speed", else the first.
+    public static string? Preset(string setting, string listJson)
+    {
+        if (setting.Trim() is { Length: > 0 } set)
+            return set;
+        try
+        {
+            var names = JsonNode.Parse(listJson)?["presets"]?.AsArray().Select(p => (string?)p?["name"]).OfType<string>().ToList() ?? [];
+            return names.FirstOrDefault(n => n.Equals("Best Speed", StringComparison.OrdinalIgnoreCase)) ?? names.FirstOrDefault();
+        }
+        catch (Exception x) when (x is JsonException or InvalidOperationException) { return null; }
+    }
+
+    // `launch --status --output json`: the profiles of what launch runs (a start from here, dist/Strata.bat or Strata's app);
+    // null when the reply is not that (the call failed).
+    public static string[]? Running(string output)
+    {
+        try
+        {
+            return JsonNode.Parse(output) is { } json && json["ok"]?.GetValueKind() == JsonValueKind.True && json["running"] is JsonArray running
+                ? running.Select(r => (string?)r?["profile"]).OfType<string>().Where(p => p.Length > 0).ToArray() : null;
+        }
+        catch (Exception x) when (x is JsonException or InvalidOperationException) { return null; }
+    }
 
     public sealed record Status(bool Ready, string State, int Port, string Error)
     {
@@ -158,5 +226,22 @@ internal static class Strata
         Assert(ParseStatus(0, """{"ok": true, "state": "loading", "generation_ready": false}""") is { Down: false } && ParseStatus(0, """{"ok": true, "state": "stopped"}""") is { Down: true }
             && ParseStatus(3, """{"ok": false, "error": {"message": "x"}}""") is { Down: true }, "which statuses are down");
         Assert(Command(" C:\\x\\strata.cmd ") == @"C:\x\strata.cmd", "the command setting wins");
+
+        Assert(DataDir("", DefaultCommand) == @"W:\Strata" && DataDir(" D:\\S ", DefaultCommand) == @"D:\S" && DataDir("", "strata.cmd") == "", "the data folder");
+        const string cmd = @"D:\St\terminal\current\bin\strata.cmd", tail = " --restart --no-tui";
+        const string on = @" --set control-vector-scaled=D:\St\terminal\current\data\experimental-speed-projection\Qwen3.8-Flash-Next-experimental-speed-projection.gguf:1.0"
+            + " --set control-vector-layer-range=4-44 --set cvec-mode=project --set cvec-dir=per-layer";
+        const string off = " --set control-vector-scaled=off --set control-vector-layer-range=off --set cvec-mode=off --set cvec-dir=off";
+        foreach (var (vision, projection, want) in new[] { (true, true, "cpu" + on), (true, false, "cpu" + off), (false, true, "off" + on), (false, false, "off" + off) })
+        {
+            var got = string.Join(' ', LaunchArgs(cmd, "Best Speed", vision, projection));
+            Assert(got == "launch --preset Best Speed --vision " + want + tail, $"the launch for vision {vision}, projection {projection}: {got}");
+        }
+        Assert(LaunchArgs(cmd, "Best Speed", true, true)[2] == "Best Speed", "the preset is one argument");
+        const string presets = """{"schema_version": 1, "ok": true, "presets": [{"name": "Office"}, {"name": "best speed"}]}""";
+        Assert(Preset("", presets) == "best speed" && Preset("", """{"ok": true, "presets": [{"name": "Office"}, {"name": "Home"}]}""") == "Office"
+            && Preset(" Home ", presets) == "Home" && Preset("", """{"ok": true, "presets": []}""") is null && Preset("", "") is null, "the preset");
+        Assert(Running("""{"schema_version": 1, "ok": true, "running": [{"name": "best-speed", "profile": "launch-best-speed", "state": "starting", "port": 8080, "url": "http://127.0.0.1:8080"}]}""")
+            is ["launch-best-speed"] && Running("""{"ok": true, "running": []}""") is [] && Running("") is null && Running("""{"ok": false}""") is null, "the launch status");
     }
 }
