@@ -4639,7 +4639,7 @@ EMPTY_FINISH = ("Your last reply was empty. Continue the task with your next too
 
 def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dict[str, str]],
               tools: list[dict[str, Any]], handlers: dict[str, Any], cap: tuple[str, int] = ("max_tool_steps", 30),
-              stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None) -> str:
+              stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None) -> str:
     """Tool loop without task gates: runs tool calls until the model replies without any; returns that reply. With
     `steers` (with_steers' list: a lead's own loop, never a sub-agent's), the launcher's Send now messages join after a
     tool batch, before the next model call; one still waiting when the model replies without a tool call is left
@@ -4649,13 +4649,15 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     calls. After a batch that ran another model (delegate, generate_image), the role's model is ensured again: a single-model server may
     have swapped it (ensure_model keeps a compatible loaded model, so this reloads only when the worker needed another). Without
     `nudge`, a batch that made a picture ends the turn there: its reply is the picture's details line (the last one's), the model
-    not asked again; a steer still waiting is left undelivered."""
+    not asked again; a steer still waiting is left undelivered. `todo`: the checklist the turn starts with (the lead's fed-back
+    one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch."""
     client, sampling = role_settings(config, role)
     model = client.ensure_model(role, False)
     messages = [{"role": "system", "content": system}, *messages]
     max_steps, name, prev_text_calls, cutoffs, nudges = step_cap(config, role, *cap, remote=getattr(client, "remote", False)), display_name(config, role), None, 0, 0
     last_run: tuple[str, str] | None = None  # this turn's last run_command (command, result): a repeat that changed nothing is said so
     repeats: dict[tuple[str, str, str], int] = {}  # (tool, arguments, result): how often (the repeat guard)
+    since_todo = 0  # tool calls since the last todo call (the todo reminder)
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
     for _ in range(max_steps):
         try:
@@ -4734,6 +4736,9 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             if repeats[key] > CALL_REPEATS:
                 result = repeat_warning(tool, repeats[key])
             emit("tool", role=role, name=tool, args=str(function.get("arguments") or ""), result=result[:6000])
+            since_todo = 0 if tool == "todo" else since_todo + 1
+            if tool == "todo" and (items := todo_items(function.get("arguments"))) is not None:
+                todo = items
             if tool == "generate_image" and not result.startswith("ERROR"):
                 picture = f"{picture}\n{result}" if picture else str(result)  # several in one reply: each picture's line
             images += getattr(result, "images", [])
@@ -4749,6 +4754,9 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             messages.append({"role": "user", "content": "TOOL RESULTS\n" + "\n".join(results)})
         if images:  # tool messages carry text only: a screenshot goes to the model in a user message after them
             messages.append({"role": "user", "content": SHOT_NOTE, "images": images})
+        if since_todo >= TODO_REMINDER_CALLS and todo_open(todo):
+            since_todo = 0
+            messages.append({"role": "user", "content": TODO_REMINDER})
         if steers:
             with STDIN_LOCK:  # (the stdin reader adds to it under this lock)
                 taken, steers[:] = steers[:], []
@@ -4776,9 +4784,32 @@ DELEGATE_TOOL = function_tool(
      "acceptance": {"type": "array", "items": {"type": "string"}, "description": "How to tell the work is done."}},
     ["worker", "brief"])
 TODO_TOOL = function_tool("todo", "Set your short checklist for this turn: pass the whole list each time, finished items as "
-                          "'[x] ...', the one item you are working on now as '[-] ...', the rest as '[ ] ...'. Call it again "
+                          "'[x] ...', the one item you are working on now as '[-] ...', the rest as '[ ] ...'. Keep one item per "
+                          "unit of work (one file, one client, one check) so items finish often. Call it again "
                           "each time you finish an item and start the next, so the user sees where you are. Returns the list.",
                           {"items": {"type": "array", "items": {"type": "string"}}}, ["items"])
+TODO_REMINDER_CALLS = 10  # tool calls since the last todo call before an unfinished list gets TODO_REMINDER (both engines)
+TODO_REMINDER = "Update your todo list: mark what you finished '[x]' and what you're on now '[-]'."
+
+
+def todo_open(items: Any) -> bool:
+    """A todo list (strings '[x] ...', '[-] ...', '[ ] ...') with an item not done."""
+    return isinstance(items, list) and any(not str(i).lstrip().lower().startswith("[x]") for i in items)
+
+
+def todo_items(arguments: Any) -> list[Any] | None:
+    """A todo call's items (its arguments as sent: an object, or JSON text of one); None when it has none."""
+    if isinstance(arguments, str):
+        arguments = _parsed_arguments(arguments or "{}")
+    items = arguments.get("items") if isinstance(arguments, dict) else None
+    return None if items is None else items if isinstance(items, list) else [items]
+
+
+def todo_note(request: dict[str, Any]) -> str:
+    """The conversation's last checklist (the launcher's "todo"), for the start of the turn, only while an item is not done."""
+    items = request.get("todo")
+    return ("\n\nYour checklist from the last reply (update it with todo as you go):\n" + "\n".join(map(str, items))
+            if todo_open(items) else "")
 CHECKS_TOOL = function_tool("run_checks", "Run the project's available checks (syntax, JavaScript code check, page load, configured "
                             "validation commands) on the project root; returns a short result.", {}, [])
 CHAT_DELEGATIONS, SUB_REPORT_LIMIT, CHECKS_LIMIT, RESEARCH_LIMIT = 3, 4000, 3000, 8000
@@ -5809,9 +5840,9 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     tools, handlers, note, _ = lead_setup(config, folders, request, role)
     system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}"
     tools = CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools
-    messages = compact_conversation(config, (role,), system, messages, tools, request)
+    messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
-    return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers))
+    return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers, todo=request.get("todo")))
 
 
 def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: dict[str, Any], role: str, delegations: int | None = None,
@@ -6309,7 +6340,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
         command += ["--session-dir", str(home / "sessions"), "--session-id", session]
     else:
         command += ["--no-session"]
-    prompt = messages[-1]["content"]
+    prompt = with_note(messages, todo_note(request))[-1]["content"]
     if len(messages) > 1 and not (session and seeded.is_file()):  # a new Pi session: the conversation so far, once
         earlier = render_history(messages[:-1])[-n_ctx:]  # ponytail: ~n_ctx/4 tokens of the latest history; older text is cut
         prompt = f"Earlier in this conversation:\n{earlier}\n\nCurrent message:\n{prompt}"
@@ -6353,6 +6384,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     # the one after them ends the turn) and the role's "Tool calls per reply" (max_tool_steps: model calls that call tools, as
     # code_loop counts them), which Pi has no limit of its own for. guarded: our abort for either; stopped: why the turn ends.
     repeats, guarded, stopped, rounds = {}, False, "", 0
+    todo, since_todo = request.get("todo"), 0  # the latest checklist and the tool calls since the last todo call (code_loop's reminder)
     max_rounds = step_cap(config, role, "max_tool_steps", 30, remote=getattr(client, "remote", False))
 
     def write_out() -> None:
@@ -6422,8 +6454,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                 started, first_out, call_chars, cut = time.time(), None, {}, 0
                 streamed, checked = "", 0
             elif kind == "message_end" and (event.get("message") or {}).get("role") == "user":  # the prompt, then each steer
-                if notes and pi_text((event.get("message") or {}).get("content")).strip() == notes[0]:
-                    notes.pop(0)  # our own cut-call note, not one of the launcher's steers
+                if (text := pi_text((event.get("message") or {}).get("content")).strip()) in notes:
+                    notes.remove(text)  # our own note (a cut call, a todo reminder), not one of the launcher's steers
                 elif prompted and steers:
                     emit("steered", role=role, key=steers.pop(0))
                     answer = ""  # a reply before the steer does not answer it: the model's next one does, or fails
@@ -6516,6 +6548,13 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                 result = pi_text((event.get("result") or {}).get("content"))
                 tool, args = str(event.get("toolName")), json.dumps(args_by_call.pop(event.get("toolCallId"), {}), sort_keys=True)
                 emit("tool", role=role, name=tool, args=args, result=(("ERROR: " if event.get("isError") else "") + result)[:PI_TOOL_RESULT_LIMIT])
+                since_todo = 0 if tool == "todo" else since_todo + 1
+                if tool == "todo" and (items := todo_items(json.loads(args))) is not None:
+                    todo = items
+                if since_todo >= TODO_REMINDER_CALLS and todo_open(todo) and not stopped:
+                    since_todo = 0  # a steer: Pi delivers it after this reply's tool calls, before the next model call
+                    notes.append(TODO_REMINDER)
+                    outbox.put({"type": "steer", "message": TODO_REMINDER})
                 key = (tool, args, result)
                 repeats[key] = repeats.get(key, 0) + 1
                 if repeats[key] > CALL_REPEATS and not stopped:

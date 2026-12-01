@@ -868,6 +868,43 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "")
         self.assertEqual(len(first.sent), 1)
 
+    def test_an_open_todo_list_is_reminded_after_ten_calls_without_a_todo_call(self):
+        tool = [{"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": {}}}} for n in ("look", "todo")]
+
+        def call(name, args="{}"):
+            return {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "type": "function", "function": {"name": name, "arguments": args}}]}
+
+        class Client:
+            cut_off, title = False, "Lead"
+
+            def __init__(self, replies):
+                self.replies, self.sent = list(replies), []
+
+            def ensure_model(self, role, interactive):
+                return "m"
+
+            def complete(self, model, messages, sampling, tools=None):
+                self.sent.append([dict(m) for m in messages])
+                return self.replies.pop(0)
+
+        def reminded(todo, replies):
+            seen = iter(range(100))
+            client = Client(replies + [{"role": "assistant", "content": "Done."}])
+            handlers = {"look": lambda: f"page {next(seen)}", "todo": lambda items: "CHECKLIST"}
+            with patch.object(orchestrator, "role_settings", return_value=(client, {})), patch.object(orchestrator, "emit"):
+                self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, handlers, todo=todo), "Done.")
+            return [i for i, m in enumerate(client.sent[-1]) if m.get("content") == orchestrator.TODO_REMINDER], client.sent[-1]
+
+        looks = [call("look")] * orchestrator.TODO_REMINDER_CALLS
+        at, sent = reminded(["[x] plan", "[-] build", "[ ] ship"], looks)  # the fed-back open list
+        self.assertEqual(len(at), 1)
+        self.assertEqual(sent[at[0] - 1]["role"], "tool")  # after the 10th call's result
+        self.assertEqual(reminded(["[x] plan", "[x] build"], looks)[0], [])  # all done
+        self.assertEqual(reminded(None, looks)[0], [])  # no list
+        self.assertEqual(reminded(None, [call("todo", '{"items": ["[-] build"]}')] + looks[:-1])[0], [])  # the todo call itself counts as none
+        self.assertEqual(len(reminded(None, [call("todo", '{"items": ["[-] build"]}')] + looks)[0]), 1)  # this turn's own list
+        self.assertEqual(reminded(["[ ] a"], looks[:5] + [call("todo", '{"items": ["[x] a"]}')] + looks)[0], [])  # finished by the turn
+
     def test_a_final_reply_cut_off_at_the_output_limit_says_so(self):
         class Client:
             cut_off, cut_limit, title = False, 16384, "Lead"
@@ -3135,6 +3172,15 @@ class CodeTests(unittest.TestCase):
 
     MSGS = [{"role": "user", "content": "add a readme"}]
 
+    def test_an_unfinished_checklist_is_fed_back_at_the_start_of_the_turn(self):
+        todo = ["[x] plan", "[-] build", "[ ] ship"]
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS, "todo": todo}, {"planner": ["done"]})
+        self.assertTrue(log[0]["messages"][-1]["content"].startswith("add a readme"))
+        self.assertIn("Your checklist from the last reply (update it with todo as you go):\n[x] plan\n[-] build\n[ ] ship",
+                      log[0]["messages"][-1]["content"])
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS, "todo": ["[x] plan", "[x] build"]}, {"planner": ["done"]})
+        self.assertEqual(log[0]["messages"][-1]["content"], "add a readme")  # all done: not sent
+
     def test_memory_touched_code_turn_refuses_hosted_model(self):
         # a Code conversation memory touched while it had no folder keeps the rule once it gets one
         with self.assertRaises(orchestrator.WorkflowError) as caught:
@@ -4917,11 +4963,37 @@ class PiSteerTests(unittest.TestCase):
                  ["user", None], ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
         self.assertEqual(self.steered(steps, *({"steer": f"note {k}", "key": k} for k in ("k1", "k2", "k3"))), ["k1", "k2"])
 
-    def run_fake(self, steps, role_extra=None):
+    def run_fake(self, steps, role_extra=None, **request):
         script = self.cfg / "fake_pi.py"
         script.write_text(FAKE_PI, encoding="utf-8")
         with patch.object(orchestrator, "pi_command", lambda: [sys.executable, str(script)]),                 patch.dict(os.environ, {"FAKE_PI_STEPS": json.dumps(steps), "FAKE_PI_NOTEFILE": str(self.cfg / "note.txt")}):
-            return self.turn([], [{"role": "user", "content": "build it"}], role_extra=role_extra)
+            return self.turn([], [{"role": "user", "content": "build it"}], role_extra=role_extra, **request)
+
+    def test_an_unfinished_checklist_is_fed_back_in_the_pi_prompt(self):
+        steps = [["take", "prompt"], ["note_prompt", None], ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
+        self.run_fake(steps, todo=["[x] plan", "[-] build", "[ ] ship"])
+        note = (self.cfg / "note.txt").read_text(encoding="utf-8")
+        self.assertTrue(note.startswith("build it"))
+        self.assertIn("Your checklist from the last reply (update it with todo as you go):\n[x] plan\n[-] build\n[ ] ship", note)
+        self.run_fake(steps, todo=["[x] plan", "[x] build"])
+        self.assertEqual((self.cfg / "note.txt").read_text(encoding="utf-8"), "build it")  # all done: not sent
+
+    def test_an_open_pi_todo_list_is_reminded_after_ten_calls_without_a_todo_call(self):
+        drained = self.cfg / "drained.json"
+
+        def steers(todo, first=()):
+            tools = [x for n in range(orchestrator.TODO_REMINDER_CALLS) for x in (["tool", {"name": "read_file", "args": {"path": str(n)}, "result": str(n)}], ["ctx", None])]
+            steps = [["take", "prompt"], ["user", None], *first, *tools, ["say", {"text": "Done."}], ["ctx", None], ["settle", None], ["drain", str(drained)]]
+            _, events, _ = self.run_fake(steps, todo=todo)
+            self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+            self.assertEqual([d for e, d in events if e == "steered"], [])  # the reminder is not one of the launcher's steers
+            return json.loads(drained.read_text(encoding="utf-8")).count("steer")
+
+        self.assertEqual(steers(["[x] plan", "[-] build"]), 1)  # the fed-back open list
+        self.assertEqual(steers(["[x] plan", "[x] build"]), 0)  # all done
+        self.assertEqual(steers(None), 0)  # no list
+        todo = [["tool", {"name": "todo", "args": {"items": ["[-] build"]}, "result": "CHECKLIST"}], ["ctx", None]]
+        self.assertEqual(steers(None, todo), 1)  # this turn's own list
 
     def test_a_tool_call_past_the_role_limit_is_aborted_and_the_model_told_to_send_pieces(self):
         # 5,000 characters stream into a call limited to 3,000: the engine queues its note, aborts, and the turn goes on to the

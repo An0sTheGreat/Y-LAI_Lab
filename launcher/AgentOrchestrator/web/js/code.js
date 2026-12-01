@@ -36,6 +36,12 @@ export function todoFromTool(ev) {
     : { text: String(i.text ?? i.content ?? i.title ?? ''), state: STATES[String(i.state ?? i.status ?? '').toLowerCase()] || (i.done ? 'done' : '') });
 }
 
+// The items as the card shows them: while the reply runs (busy) and the model marked none '[-]', the first open one spins.
+export function todoShown(items, busy) {
+  const at = busy && items && !items.some(i => i.state === 'doing') ? items.findIndex(i => i.state !== 'done') : -1;
+  return at < 0 ? items : items.map((i, n) => n === at ? { ...i, state: 'doing' } : i);
+}
+
 // A run-stream line for an engine event: {kind: 'head'|'note'|'line'|'verdict'|'record'|'complete', tag?, text, pass?}; null = not shown.
 const first = t => String(t || '').trim().split('\n')[0].slice(0, 200);
 export function runLine(ev) {
@@ -96,6 +102,7 @@ if (typeof document !== 'undefined') {
   function drawTodo(items) {
     const box = $('#codetodo');
     box.hidden = !items?.length;
+    items = todoShown(items, snap?.busy);
     box.querySelector('ol').replaceChildren(...(items || []).map(i => h('li', { class: i.state || null }, i.text)));
   }
 
@@ -120,7 +127,7 @@ if (typeof document !== 'undefined') {
     if (mine !== gen) return;
     snap = s; at = Date.now();
     drawHead();
-    if (s.todo) drawTodo(s.todo);
+    drawTodo(s.todo); // saved with the conversation: null when it has none
   }
 
   function addRunLine(ev) {
