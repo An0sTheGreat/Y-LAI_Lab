@@ -394,6 +394,9 @@ internal sealed class AppSettings
     public bool LocalApi { get; set; }
     public int LocalApiPort { get; set; } = 8830;
     public string ShareHost { get; set; } = "";
+    // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
+    public string StrataCommand { get; set; } = "";
+    public string StrataProfile { get; set; } = "";
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).
