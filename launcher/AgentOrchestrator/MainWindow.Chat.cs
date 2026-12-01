@@ -2201,12 +2201,17 @@ public partial class MainWindow
 
     private void OnMarkdownFrame(object? sender, EventArgs e) => MarkdownFrame();
 
-    // One frame: each streaming view shows more of what it received, max(1, backlog * dt / 120 ms) characters, so a burst
-    // is caught up within about 120 ms and the text never lags far behind.
+    // At most one reveal every RevealEveryMs (about 20 redraws a second), not every screen frame.
+    internal const double RevealEveryMs = 50;
+
+    // One reveal: each streaming view shows more of what it received, max(1, backlog * dt / 120 ms) characters rounded to a
+    // whole word, so a burst is caught up within about 120 ms and the text never lags far behind.
     private void MarkdownFrame()
     {
         var now = _clockMs();
         var dt = now - _frameAt;
+        if (dt < RevealEveryMs)
+            return;
         _frameAt = now;
         foreach (var view in _markdownDirty.ToList())
         {
@@ -2215,7 +2220,7 @@ public partial class MainWindow
             var backlog = text.Length - s.Shown;
             if (backlog > 0)
             {
-                s.Shown += Math.Clamp((int)Math.Ceiling(backlog * dt / 120), 1, backlog);
+                s.Shown = WordEnd(text, s.Shown, s.Shown + Math.Clamp((int)Math.Ceiling(backlog * dt / 120), 1, backlog));
                 if (s.Shown < text.Length && char.IsHighSurrogate(text[s.Shown - 1]))
                     s.Shown++; // never half an emoji
                 RenderShown(view, s, text);
@@ -2225,6 +2230,28 @@ public partial class MainWindow
         }
         if (_markdownDirty.Count == 0)
             StopFrames();
+    }
+
+    // Where a reveal from `shown` aiming at `target` stops: after the first whitespace at or past the target, else after the
+    // last one before it; a backlog with no whitespace at all (a long token still arriving) shows up to the target.
+    internal static int WordEnd(string text, int shown, int target)
+    {
+        for (var i = target - 1; i < text.Length; i++)
+            if (char.IsWhiteSpace(text[i]))
+                return i + 1;
+        for (var i = target - 2; i >= shown; i--)
+            if (char.IsWhiteSpace(text[i]))
+                return i + 1;
+        return target;
+    }
+
+    internal static void WordEndSelfTest()
+    {
+        // shown 0, aiming 2 chars into "Hello world": on to the space after Hello; a partial tail word waits for its space;
+        // a backlog with no space at all shows up to the target
+        if (WordEnd("Hello world", 0, 2) != 6 || WordEnd("one two thr", 0, 9) != 8 || WordEnd("one two thr", 4, 5) != 8 ||
+            WordEnd("abcdefgh", 0, 3) != 3 || WordEnd("a\nb", 0, 1) != 2)
+            throw new InvalidOperationException("Streaming: reveals do not stop at whole words");
     }
 
     private void StopFrames()

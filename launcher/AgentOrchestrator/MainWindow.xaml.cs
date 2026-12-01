@@ -2055,7 +2055,7 @@ public partial class MainWindow : Window
                 bool Frame()
                 {
                     var before = answer.Shown;
-                    fakeMs += 16;
+                    fakeMs += RevealEveryMs; // one reveal a step
                     MarkdownFrame();
                     var text = answer.Raw.Text;
                     if (answer.Shown < before || answer.Shown > text.Length || (answer.Shown < text.Length && char.IsLowSurrogate(text[answer.Shown])) ||
