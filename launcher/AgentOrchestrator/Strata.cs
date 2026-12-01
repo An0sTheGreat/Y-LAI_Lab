@@ -17,6 +17,29 @@ internal static class Strata
     // (command, STRATA_DATA_DIR or "", args, cancelled at the call's limit) -> (exit code, stdout). The real one runs the command
     // hidden; tests put a fake here.
     public static Func<string, string, string[], CancellationToken, Task<(int Code, string Output)>> Runner = RunHiddenAsync;
+
+    // Unload all: the Strata engine processes still running after the CLI's stops (a server started some other way, or one a
+    // stop missed): strata*.exe (strata, strata-vision, strata-hy4, strata-inkling); the CLI is python and never listed.
+    // --strata-smoke replaces both.
+    public static Func<IReadOnlyList<(int Pid, string Name)>> Leftovers = () =>
+    {
+        var found = new List<(int, string)>();
+        foreach (var p in Process.GetProcesses())
+            using (p)
+                if (p.ProcessName.StartsWith("strata", StringComparison.OrdinalIgnoreCase))
+                    found.Add((p.Id, p.ProcessName));
+        return found;
+    };
+    public static Action<int> Kill = pid =>
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            p.Kill(entireProcessTree: true);
+            p.WaitForExit(5000);
+        }
+        catch (Exception x) when (x is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { } // gone already, or not ours to end
+    };
     private static readonly SemaphoreSlim Gate = new(1, 1);
     // Each call's limit (status and presets, stop, start; --strata-smoke shortens them): then it fails and the gate is free again.
     public static TimeSpan ShortTimeout = TimeSpan.FromSeconds(30), StopTimeout = TimeSpan.FromSeconds(90), StartTimeout = TimeSpan.FromSeconds(15);

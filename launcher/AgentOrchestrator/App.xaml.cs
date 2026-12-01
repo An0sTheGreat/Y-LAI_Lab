@@ -115,6 +115,7 @@ public partial class App : Application
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data);
             new AppSettings { RolesMigrated = true }.Save(); // the smokes start in "dual" (a new install's settings would be Lead only)
             Strata.Runner = (_, _, _, _) => Task.FromResult((1, "")); // never the real Strata: the user may be using it
+            (Strata.Leftovers, Strata.Kill) = (() => [], _ => { }); // nor its processes (Unload all ends any it finds)
             AgentOrchestrator.MainWindow.NoFeedSchedule = true; // no feed fetches from a smoke
             var failed = false;
             DispatcherUnhandledException += (_, args) =>

@@ -589,7 +589,7 @@ public partial class MainWindow
     internal async Task<(string Text, bool Warn)> UnloadAllAsync()
     {
         UnloadLocalModels();
-        await StrataMakeWayAsync("Unload all"); // the primary PC: Strata too, at most Strata.MakeWayBound (a connected PC's goes through /share/unload)
+        await StrataSweepAsync("Unload all"); // the primary PC: every Strata, also one started another way (a connected PC's goes through /share/unload)
         var remote = "";
         if (_settings.ShareHost.Length > 0)
         {

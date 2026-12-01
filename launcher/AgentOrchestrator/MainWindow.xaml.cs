@@ -2306,10 +2306,14 @@ public partial class MainWindow : Window
                 _settings.LastConversation = "";
                 RefreshSidebarList();
             }
-            // Code always talks to the lead: the chip names the Planner's model, a pick does not move it, no request carries a mode,
-            // and the chip's dropdown is Options… alone.
+            // Code talks to the conversation's worker (7c2c991, b647a6a): a pick moves the chip and the target, and picking the lead
+            // moves them back; no request carries a mode, and every listed worker is shown.
             bool NoMode(string action) => JsonNode.Parse(CodeRequest(action, "planner", action == "chat" ? "Fix it" : null, @"Y:\app"))!["mode"] is null;
             PickWorker(_code, "implementer");
+            RefreshChatTarget();
+            if (CodeTarget()?.Role != "implementer" || (string)CodeTargetChip.Content != "Implementer  ▾")
+                return Fail();
+            PickWorker(_code, "planner");
             RefreshChatTarget();
             if (CodeTarget()?.Role != "planner" || (string)CodeTargetChip.Content != "Lead  ▾" ||
                 !NoMode("chat") || !NoMode("write_project") || ListedWorkers(_code).Any(k => k.Hidden) || CodePlus.Visibility != Visibility.Visible)
