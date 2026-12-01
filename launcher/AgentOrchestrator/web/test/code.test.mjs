@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { codeView, tick, fmtClock, todoFromTool, runLine, crumbs, diffClass, workflowRecords, latestCode } from '../js/code.js';
+import { codeView, tick, fmtClock, todoFromTool, todoShown, runLine, crumbs, diffClass, workflowRecords, latestCode } from '../js/code.js';
 
 test('codeView: the header and run strip from the snapshot', () => {
   const v = codeView({ title: '', folder: 'C:\\dev\\weather\\', taskId: null, startLabel: 'Resume Project — 2', canStart: true, busy: true, once: true, hasProjectMd: true });
@@ -29,6 +29,16 @@ test('todoFromTool: the engine\'s marked strings ([x] done, [-] [~] [>] doing), 
   assert.equal(todoFromTool({ e: 'tool', name: 'write_file', args: '{}' }), null);
   assert.equal(todoFromTool({ e: 'tool', name: 'todo', args: 'not json' }), null);
   assert.equal(todoFromTool({ e: 'delta', name: 'todo' }), null);
+});
+
+test('todoShown: while the reply runs with no item doing, the first open one spins; an explicit doing wins', () => {
+  const items = [{ text: 'plan', state: 'done' }, { text: 'build', state: '' }, { text: 'ship', state: '' }];
+  assert.deepEqual(todoShown(items, true).map(i => i.state), ['done', 'doing', '']);
+  assert.equal(todoShown(items, false), items);
+  const marked = [{ text: 'plan', state: '' }, { text: 'build', state: 'doing' }];
+  assert.equal(todoShown(marked, true), marked);
+  assert.deepEqual(todoShown([{ text: 'a', state: 'done' }], true).map(i => i.state), ['done']);
+  assert.equal(todoShown(null, true), null);
 });
 
 test('runLine: events become heads, notes, tool lines, verdict badges and records', () => {

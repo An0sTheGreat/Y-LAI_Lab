@@ -471,10 +471,12 @@ internal static class LauncherLogic
     // action "chat" (messages end with the user's) or "write_project" (the conversation so far, possibly empty).
     public static string BuildCodeRequest(string action, string worker, IEnumerable<ChatMessage> messages, string projectFolder, IEnumerable<CodeFolder> extraFolders,
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
-        string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false) =>
+        string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false,
+        IEnumerable<string>? todo = null) =>
         JsonSerializer.Serialize(new
         {
             action = action == "write_project" ? "write_project" : "chat",
+            todo = todo ?? [], // the conversation's last todo list ("[x] ...", "[-] ...", "[ ] ..."): the engine feeds it back while an item is open
             memory_used = memoryUsed, // memory touched this conversation (as a folderless chat): hosted models are refused
             review, // "Review every turn": the reviewer checks the turn at its end
             engine = engine == "pi" ? "pi" : "",
@@ -2368,6 +2370,8 @@ internal static class LauncherLogic
             throw new InvalidOperationException("Sandbox request failed.");
         if ((bool)code["memory_used"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], memoryUsed: true))!["memory_used"]!)
             throw new InvalidOperationException("the code request carries memory_used");
+        if (code["todo"]!.AsArray().Count != 0 || (string?)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], todo: ["[ ] ship"]))!["todo"]![0] != "[ ] ship")
+            throw new InvalidOperationException("the code request carries the todo list");
         if ((bool)code["sandbox"]!["full_access"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], fullAccess: true))!["sandbox"]!["full_access"]!)
             throw new InvalidOperationException("Full access request failed.");
         if ((bool)code["sandbox"]!["super_access"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:pp", [], superAccess: true))!["sandbox"]!["super_access"]!)
