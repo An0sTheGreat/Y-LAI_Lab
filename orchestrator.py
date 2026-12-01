@@ -1822,6 +1822,8 @@ def request_defaults(client: ApiClient, sampling: dict[str, Any]) -> dict[str, A
     if client.remote and (urlsplit(client.base_url).hostname or "").endswith("openrouter.ai") and body.get("enable_thinking") is False:
         body.pop("reasoning_effort", None)
         body["reasoning"] = {"effort": "none"}  # OpenRouter's switch for no thinking (enable_thinking is llama.cpp's)
+    elif client.remote and body.get("enable_thinking") is False and not body.get("reasoning_effort"):
+        body["reasoning_effort"] = "none"  # enable_thinking goes below; "none" is how an OpenAI-compatible server (Strata) hears Off
     if client.remote and not client.send_extra_body:  # a remote API may reject llama.cpp-only fields
         for key in LOCAL_ONLY_FIELDS:
             body.pop(key, None)

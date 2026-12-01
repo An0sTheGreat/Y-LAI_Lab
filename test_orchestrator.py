@@ -268,6 +268,15 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(defaults["reasoning"], {"effort": "none"})
         self.assertNotIn("sk-secret", json.dumps(result))
 
+    def test_thinking_off_reaches_a_remote_api_as_reasoning_effort_none(self):
+        # enable_thinking is dropped for remote APIs (LOCAL_ONLY_FIELDS), so Effort: Off must still say "no thinking" another way:
+        # reasoning_effort "none" (Strata and other OpenAI-compatible servers); OpenRouter keeps its own reasoning switch
+        client = orchestrator.ApiClient({"base_url": "http://127.0.0.1:8080/v1", "model": "qwen", "api_key": "k"})
+        self.assertEqual(orchestrator.request_defaults(client, {"temperature": 1, "enable_thinking": False})["reasoning_effort"], "none")
+        self.assertNotIn("enable_thinking", orchestrator.request_defaults(client, {"enable_thinking": False}))
+        self.assertNotIn("reasoning_effort", orchestrator.request_defaults(client, {"enable_thinking": True}))  # on: the server's default
+        self.assertEqual(orchestrator.request_defaults(client, {"enable_thinking": True, "reasoning_effort": "low"})["reasoning_effort"], "low")
+
     def test_api_target_loads_a_local_worker_and_moves_thinking_into_the_template(self):
         role = {"auto_load": {"model_path": "m.gguf"}, "sampling": {"enable_thinking": True}}
         def ensure(client, role_id):
