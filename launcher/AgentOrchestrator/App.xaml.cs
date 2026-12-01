@@ -118,6 +118,7 @@ public partial class App : Application
             Strata.Runner = (_, _, _, _) => Task.FromResult((1, "")); // never the real Strata: the user may be using it
             (Strata.Leftovers, Strata.Kill) = (() => [], _ => { }); // nor its processes (Unload all ends any it finds)
             AgentOrchestrator.MainWindow.NoFeedSchedule = true; // no feed fetches from a smoke
+            AgentOrchestrator.MainWindow.NoStrataWatch = true; // nor background Strata looks
             var failed = false;
             DispatcherUnhandledException += (_, args) =>
             {

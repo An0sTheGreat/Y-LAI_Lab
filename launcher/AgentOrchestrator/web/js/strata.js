@@ -1,10 +1,10 @@
 // The drawer's Start Strata button: the PC's sidebar button (/api/strata), which always starts Strata on the primary PC.
-// "Start Strata" (a sheet with Vision and Projection, the PC's last choices) -> "Starting Strata… m:ss" -> "Strata running";
+// "Start Strata" (a sheet with Vision and Projection, the PC's last choices) -> "Starting Strata… m:ss" -> "Stop Strata" (red);
 // a tap while starting or running stops it.
 
 export const label = (state, seconds = 0) =>
   state === 'starting' ? `Starting Strata… ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-  : state === 'running' ? 'Strata running' : 'Start Strata';
+  : state === 'running' ? 'Stop Strata' : 'Start Strata';
 
 // How often to ask the PC while the drawer is open: every 2 s while starting, else every 10 s.
 // The Context picker's sizes as the PC's window shows them: 131072 -> "128k".
@@ -24,6 +24,7 @@ if (typeof document !== 'undefined') {
     text.textContent = label(now.state, now.seconds);
     btn.setAttribute('aria-label', now.state === 'off' ? 'Start Strata on the primary PC' : 'Stop Strata');
     btn.querySelector('use').setAttribute('href', now.state === 'off' ? '#i-play' : '#i-stop');
+    btn.classList.toggle('danger', now.state === 'running'); // running: the tap stops it, in red
   };
   const take = s => {
     now = { state: s.state, seconds: s.seconds || 0 };
