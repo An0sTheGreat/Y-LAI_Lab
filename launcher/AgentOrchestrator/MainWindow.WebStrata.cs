@@ -20,6 +20,8 @@ public partial class MainWindow
         state = _strataState,
         error = _strataError,
         seconds = _strataState == "starting" ? (int)(DateTime.Now - _strataSince).TotalSeconds : 0,
+        vision = _settings.StrataVision, // the last choices, as the PC's Start Strata window shows them
+        projection = _settings.StrataProjection,
     };
 
     private async Task<(int, object)> WebStrataSet(JsonElement body)
@@ -28,7 +30,7 @@ public partial class MainWindow
         if (action is not ("start" or "stop"))
             return (400, new { error = "The body is not {\"action\":\"start\"|\"stop\"}" });
         if (action == "start" && _strataState == "off")
-            await StrataStartAsync(_settings.StrataVision, _settings.StrataProjection); // the saved choices: no window on the PC
+            await StrataStartAsync(WebBool(body, "vision") ?? _settings.StrataVision, WebBool(body, "projection") ?? _settings.StrataProjection); // no window on the PC
         else if (action == "stop" && _strataState != "off")
             await StrataPressAsync(); // not off: the press stops it
         return action == "start" && _strataState == "off"
@@ -84,6 +86,21 @@ public partial class MainWindow
             return Fail($"POST stop: {stopped}, the sidebar shows \"{StrataText.Text}\"");
         if (windows != 0)
             return Fail("the phone's start opened a window on the PC");
+
+        // The phone's toggles: a start with them launches with them and saves them; GET shows the saved ones.
+        (_settings.StrataVision, _settings.StrataProjection) = (true, true);
+        var launched = "";
+        var runner = Strata.Runner;
+        Strata.Runner = (c, d, args, ct) => { if (string.Join(' ', args) is var l && l.StartsWith("launch --preset")) launched = l; return runner(c, d, args, ct); };
+        if (Json(await api("POST", new { action = "start", vision = false, projection = true })) is var chosen && !chosen.StartsWith("200 {\"state\":\"starting\"")
+            || _settings is not { StrataVision: false, StrataProjection: true } || !chosen.Contains("\"vision\":false,\"projection\":true"))
+            return Fail($"POST start with toggles: {chosen}, saved {_settings.StrataVision}/{_settings.StrataProjection}");
+        if (Json(await api("GET", null)) is var shown && !shown.Contains("\"vision\":false,\"projection\":true"))
+            return Fail("GET after a start with toggles: " + shown);
+        if (!launched.Contains("--vision off"))
+            return Fail("Vision off did not reach the launch: " + launched);
+        await api("POST", new { action = "stop" });
+        Strata.Runner = runner;
         if ((await api("POST", new { action = "toggle" })).Item1 != 400)
             return Fail("an unknown action was not refused");
         return true;
