@@ -431,7 +431,8 @@ public partial class MainWindow
         var temp = Path.Combine(Path.GetTempPath(), $"ao-webcode-{Guid.NewGuid():N}");
         string proj = Path.Combine(temp, "proj"), extra = Path.Combine(temp, "extra"), outside = Path.Combine(temp, "outside");
         string? id = null, other = null;
-        var once = _settings.Once;
+        var (once, todoCollapsed) = (_settings.Once, _settings.TodoCollapsed);
+        _settings.TodoCollapsed = false; // the to-do card checks start from the whole list
         try
         {
             foreach (var d in new[] { Path.Combine(proj, "src"), extra, outside })
@@ -530,6 +531,13 @@ public partial class MainWindow
             var todoRows = CodeTodoList.Children.OfType<FrameworkElement>().Select(r => $"{r.Tag}:{System.Windows.Automation.AutomationProperties.GetName(r)}");
             if (CodeTodo.Visibility != Visibility.Visible || !todoRows.SequenceEqual(["done:plan", "doing:build", ":ship"]) || ChatTodo.Visibility != Visibility.Collapsed)
                 return Fail($"desktop todo card: {CodeTodo.Visibility} [{string.Join(", ", todoRows)}], chat card {ChatTodo.Visibility}");
+            SmokeClick(CodeTodoHandle); // the grab bar folds the card to the item being worked on, for both views and the next start
+            if (!todoRows.SequenceEqual(["doing:build"]) || !AppSettings.Load().TodoCollapsed ||
+                System.Windows.Automation.AutomationProperties.GetName(CodeTodoHandle) != "Expand to-do list")
+                return Fail($"folded todo card: [{string.Join(", ", todoRows)}], saved {AppSettings.Load().TodoCollapsed}");
+            SmokeClick(CodeTodoHandle);
+            if (!todoRows.SequenceEqual(["done:plan", "doing:build", ":ship"]) || AppSettings.Load().TodoCollapsed)
+                return Fail($"unfolded todo card: [{string.Join(", ", todoRows)}], saved {AppSettings.Load().TodoCollapsed}");
             var reread = new ConversationStore(AppSettings.DataRoot); // the app restarted: the list was saved with the conversation
             reread.Load();
             if (reread.Get(id!)?.Todo is not { } saved || !saved.Select(t => $"{t.State}:{t.Text}").SequenceEqual(["done:plan", "doing:build", ":ship"]))
@@ -567,7 +575,7 @@ public partial class MainWindow
         }
         finally
         {
-            _settings.Once = once;
+            (_settings.Once, _settings.TodoCollapsed) = (once, todoCollapsed);
             _settings.Save();
             if (other is not null)
                 _store.Delete(other);
