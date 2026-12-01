@@ -2028,7 +2028,8 @@ public partial class MainWindow : Window
                 _chatHistory[3].Content != "Half an ans\n\n(Stopped before the reply finished.)")
                 return Fail();
             StartChatTurn("Will fail");
-            if (FinishChatTurn(1, false, "boom") || _chatHistory.Count != 6 || _chatHistory[5].Content != "(The reply failed: boom)" ||
+            _reply!.Earlier.Add("q1 done. Next: q2."); // a progress line that streamed before a tool call: kept with the failure
+            if (FinishChatTurn(1, false, "boom") || _chatHistory.Count != 6 || _chatHistory[5].Content != "q1 done. Next: q2.\n\n(The reply failed: boom)" ||
                 _store.Get(_chatConv!.Id)?.Messages.Count != 6) // saved, not only shown
                 return Fail();
             NewChat_Click(ChatSend, new RoutedEventArgs());
