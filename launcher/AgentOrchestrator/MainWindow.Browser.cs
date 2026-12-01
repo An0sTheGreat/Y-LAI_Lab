@@ -665,7 +665,7 @@ public partial class MainWindow
                 }
             }
         }
-        catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException or ArgumentException or IOException or JsonException)
+        catch (Exception e) // the model's call is answered whatever happens (its caller is forgotten, so nothing may escape)
         {
             (result, image) = ($"ERROR: the browser failed: {e.Message}", null);
         }
@@ -675,34 +675,87 @@ public partial class MainWindow
             _tab?.Web.CoreWebView2 is { } core ? PageReport(_tab, core) : Task.FromResult(BrowserMessage.IsVisible ? $"ERROR: {BrowserMessage.Text}" : "ERROR: the browser has no page yet");
     }
 
-    // Sites (origins) the user let the model run scripts on, until the app closes.
+    // Sites the user let the model run scripts on, until the app closes: an http(s) page's origin, else the whole URL.
     private readonly HashSet<string> _scriptOrigins = new(StringComparer.OrdinalIgnoreCase);
 
+    // How long a script (and the turning of its value into JSON) may take; the smoke shortens it.
+    internal static TimeSpan ScriptLimit = TimeSpan.FromSeconds(60);
+    private const int ScriptCap = 400_000; // characters of the value the engine gets, like the page's text
+
+    // Runs in the page on a script's object value: [its JSON's length, the first `cap` characters], or null when it has none.
+    private const string StringifyScript = """
+        function (cap) { if (this instanceof Node) return null;
+                         let s; try { s = JSON.stringify(this); } catch (e) { return null; }
+                         if (s === undefined) s = 'undefined';
+                         return [s.length, s.slice(0, cap)]; }
+        """;
+
     // The model's 'script': `code` evaluated in the tab's page (CDP Runtime.evaluate in REPL mode: an expression or a block
-    // ending in a value, top-level await allowed), its value as JSON. Command permissions other than Allow All ask once per
-    // origin per app session, in the same popup the sandbox's approvals use (the phone may answer it).
+    // ending in a value, top-level await allowed, top-level declarations kept for the next call), its value as JSON. Command
+    // permissions other than Allow All ask once per site per app session, in the same popup the sandbox's approvals use (the
+    // phone may answer it).
     private async Task<string> ScriptAsync(BrowserTab tab, CoreWebView2 core, string code)
     {
-        var origin = Uri.TryCreate(core.Source, UriKind.Absolute, out var u) && u.GetLeftPart(UriPartial.Authority) is { Length: > 0 } o ? o : core.Source;
-        if (_settings.CommandPermissions != "all" && !_scriptOrigins.Contains(origin))
+        var web = Uri.TryCreate(core.Source, UriKind.Absolute, out var u) && u.Scheme is "http" or "https";
+        var site = web ? u!.GetLeftPart(UriPartial.Authority) : core.Source; // file/about/data: the whole URL
+        var guard = "";
+        if (_settings.CommandPermissions != "all")
         {
-            if (Choose(remote: RunningId, "Allow scripts on this site?", $"Let the model run scripts on {origin}? It will show each script in the chat.",
-                    ("Allow", "allow"), ("Deny", "deny")) != "allow")
-                return $"ERROR: the user declined scripts on {origin}";
-            _scriptOrigins.Add(origin);
+            if (!_scriptOrigins.Contains(site))
+            {
+                if (Choose(remote: RunningId, "Allow scripts on this site?", $"Let the model run scripts on {site}? It will show each script in the chat.",
+                        ("Allow", "allow"), ("Deny", "deny")) != "allow")
+                    return $"ERROR: the user declined scripts on {site}";
+                _scriptOrigins.Add(site);
+            }
+            // The page can change during the approval or before the call reaches it, so the check runs with the code itself.
+            // On the same line and not wrapped: REPL mode keeps the code's top-level declarations for the next call.
+            guard = $"if (location.{(web ? "origin" : "href")} !== {JsonSerializer.Serialize(site)}) throw \"AO-navigated\"; ";
         }
-        var run = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new { expression = code, awaitPromise = true, returnByValue = true, replMode = true }));
-        if (await Task.WhenAny(run, Task.Delay(10000)) != run)
+        var json = await Cdp("Runtime.evaluate", new { expression = guard + code, awaitPromise = true, replMode = true, objectGroup = "ao-script" });
+        if (json is null)
+            return $"ERROR: the script did not finish within {ScriptLimit.TotalSeconds:0} s";
+        var root = (await Task.Run(() => JsonDocument.Parse(json))).RootElement; // a long string value comes whole
+        if (root.TryGetProperty("exceptionDetails", out var thrown))
+            return thrown.TryGetProperty("exception", out var ex) && ex.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String && v.GetString() == "AO-navigated"
+                ? "ERROR: the page changed to another site before the script ran; open it again and retry"
+                : "ERROR: " + ExceptionText(json);
+        var result = root.GetProperty("result");
+        string text;
+        int? length = null;
+        if (result.TryGetProperty("unserializableValue", out var odd)) // NaN, Infinity, -0, 1n
+            text = odd.GetString() ?? "";
+        else if (result.TryGetProperty("objectId", out var id)) // the page turns it into JSON and cuts it, so only the cut part comes back
         {
-            Forget(core.CallDevToolsProtocolMethodAsync("Runtime.terminateExecution", "{}")); // a loop that never ends would hang the page
-            return "ERROR: the script did not finish within 10 s";
+            var made = await Cdp("Runtime.callFunctionOn", new { objectId = id.GetString(), functionDeclaration = StringifyScript, arguments = new[] { new { value = ScriptCap } }, returnByValue = true });
+            _ = core.CallDevToolsProtocolMethodAsync("Runtime.releaseObjectGroup", """{"objectGroup":"ao-script"}""").ContinueWith(t => t.Exception);
+            if (made is null)
+                return $"ERROR: turning the result into JSON did not finish within {ScriptLimit.TotalSeconds:0} s";
+            var back = JsonDocument.Parse(made).RootElement;
+            if (back.TryGetProperty("exceptionDetails", out _))
+                return "ERROR: " + ExceptionText(made);
+            if (back.GetProperty("result").GetProperty("value") is not { ValueKind: JsonValueKind.Array } pair)
+                return "ERROR: the result can't be turned into JSON; return plain values (strings, numbers, arrays, objects)";
+            (length, text) = (pair[0].GetInt32(), pair[1].GetString() ?? "");
         }
-        var json = await run;
-        var root = JsonDocument.Parse(json).RootElement;
-        if (root.TryGetProperty("exceptionDetails", out _))
-            return "ERROR: " + ExceptionText(json);
-        var value = root.GetProperty("result").TryGetProperty("value", out var v) ? v.GetRawText() : "undefined";
-        return $"TAB: {_tabs.IndexOf(tab) + 1} of {_tabs.Count}\nURL: {core.Source}\nSCRIPT RESULT:\n{(value.Length > 400_000 ? value[..400_000] : value)}"; // the engine cuts it to the model's window
+        else
+            text = result.TryGetProperty("value", out var value) ? value.GetRawText() : "undefined";
+        length ??= text.Length;
+        return $"TAB: {_tabs.IndexOf(tab) + 1} of {_tabs.Count}\nURL: {core.Source}\nSCRIPT RESULT:\n" + // the engine cuts it to the model's window
+               (length > ScriptCap ? $"{text[..Math.Min(text.Length, ScriptCap)]}\n… [cut: {ScriptCap} of {length} characters]" : text);
+
+        // A DevTools call within ScriptLimit; null when it runs over.
+        async Task<string?> Cdp(string method, object args)
+        {
+            var run = core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(args));
+            if (await Task.WhenAny(run, Task.Delay(ScriptLimit)) == run)
+                return await run;
+            _ = run.ContinueWith(t => t.Exception);
+            _ = core.CallDevToolsProtocolMethodAsync("Runtime.terminateExecution", "{}").ContinueWith(t => t.Exception); // a loop that never ends would hang the page
+            // A script that only awaits has nothing running to stop, and V8 would stop the page's own next handler instead: this takes it.
+            _ = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", """{"expression":"0"}""").ContinueWith(t => t.Exception);
+            return null;
+        }
     }
 
     // Scrolls the first shown element whose text contains `find` (any case) to the top; "true" when there is one.
