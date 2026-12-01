@@ -1292,7 +1292,9 @@ public partial class MainWindow
             {
                 var note = stopped ? "(Stopped before the reply finished.)" : $"(The reply failed: {problem})";
                 c.History.AddRange(TurnMessages(lost));
-                c.History.Add(new LauncherLogic.ChatMessage("assistant", shownText is { Length: > 0 } ? $"{shownText.TrimEnd()}\n\n{note}" : note, Now(), TurnShots(), stats, changes));
+                // what streamed before its tool calls (the progress lines) stays with the note, not only the note
+                var keptText = shownText ?? string.Join("\n\n", reply.Earlier.Where(t => t.Length > 0));
+                c.History.Add(new LauncherLogic.ChatMessage("assistant", keptText.Length > 0 ? $"{keptText.TrimEnd()}\n\n{note}" : note, Now(), TurnShots(), stats, changes));
                 kept = true;
             }
             if (!stopped && problem is null)
