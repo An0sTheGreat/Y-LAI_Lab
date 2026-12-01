@@ -7,6 +7,9 @@ export const label = (state, seconds = 0) =>
   : state === 'running' ? 'Strata running' : 'Start Strata';
 
 // How often to ask the PC while the drawer is open: every 2 s while starting, else every 10 s.
+// The Context picker's sizes as the PC's window shows them: 131072 -> "128k".
+export const contextText = size => `${size / 1024}k`;
+
 export const pollEvery = state => state === 'starting' ? 2 : 10;
 
 if (typeof document !== 'undefined') {
@@ -14,6 +17,7 @@ if (typeof document !== 'undefined') {
   const { fail, toast, openSheet, closeOverlays } = await import('./main.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
+  const context = document.getElementById('stratacontext');
   let now = { state: 'off', seconds: 0 }, ticks = 0, timer = null, busy = false;
 
   const draw = () => {
@@ -27,6 +31,15 @@ if (typeof document !== 'undefined') {
     draw();
     vision.classList.toggle('on', s.vision !== false);
     projection.classList.toggle('on', s.projection !== false);
+    if (s.contexts?.length) // the PC's sizes, its saved one lit (main.js lights a tapped one and keeps data-value)
+      context.replaceChildren(...s.contexts.map(size => {
+        const b = document.createElement('button');
+        b.textContent = contextText(size);
+        b.dataset.segOn = String(size);
+        b.classList.toggle('on', size === s.context);
+        return b;
+      }));
+    context.dataset.value = String(s.context ?? '');
   };
   const look = async () => { try { take(await api.get('/api/strata')); } catch { /* the next look tries again */ } };
   const open = () => document.getElementById('drawer').classList.contains('open');
@@ -57,6 +70,7 @@ if (typeof document !== 'undefined') {
   for (const s of [vision, projection]) s.addEventListener('click', () => s.classList.toggle('on'));
   document.getElementById('stratago').addEventListener('click', () => {
     closeOverlays();
-    send({ action: 'start', vision: vision.classList.contains('on'), projection: projection.classList.contains('on') });
+    const size = Number(context.dataset.value);
+    send({ action: 'start', vision: vision.classList.contains('on'), projection: projection.classList.contains('on'), ...(size ? { context: size } : {}) });
   });
 }
