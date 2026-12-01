@@ -89,6 +89,7 @@ if (typeof document !== 'undefined') {
   const $ = s => document.querySelector(s);
   const view = $('#view-code');
   let id = null, snap = null, at = 0, gen = 0, poll = 0, timer = 0, dir = '', browse = null;
+  let busy = null; // the stream's live busy (chat.js applyEvent): newer than the last refresh's snap.busy; null until an event
   const url = (verb, q = '') => '/api/code/' + encodeURIComponent(id) + (verb ? '/' + verb : '') + q;
   const shown = () => view.classList.contains('on');
 
@@ -102,7 +103,7 @@ if (typeof document !== 'undefined') {
   function drawTodo(items) {
     const box = $('#codetodo');
     box.hidden = !items?.length;
-    items = todoShown(items, snap?.busy);
+    items = todoShown(items, busy ?? snap?.busy);
     box.querySelector('ol').replaceChildren(...(items || []).map(i => h('li', { class: i.state || null }, i.text)));
   }
 
@@ -144,8 +145,9 @@ if (typeof document !== 'undefined') {
   }
 
   // Events of the open conversation, from chat.js's stream.
-  chat.tapEvents(ev => {
+  chat.tapEvents((ev, live) => {
     if (!shown() || !id) return;
+    busy = live.busy;
     const todo = todoFromTool(ev);
     if (todo) drawTodo(todo);
     addRunLine(ev);
@@ -278,7 +280,7 @@ if (typeof document !== 'undefined') {
     const mine = ++gen;
     clearInterval(poll); clearInterval(timer);
     id = params?.id ?? null;
-    snap = null; dir = '';
+    snap = null; dir = ''; busy = null;
     drawTodo(null);
     $('#runstream').replaceChildren();
     view.querySelector('.panes').hidden = !id;

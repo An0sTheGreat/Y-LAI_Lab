@@ -34,6 +34,7 @@ public partial class MainWindow
     }
 
     private ParkedCode? _codeParked; // kept after the work ends, until its conversation is opened or another one is parked
+    private readonly Dictionary<string, QueuedMessage> _codeUnsent = new(); // a replaced parked entry's Unsent, by conversation id (OpenCodeConversation)
     private Conversation? _runCode; // the project run's conversation (ResetRunView)
     private string _runProject = ""; // the project run's folder (Start_Click)
     private Conversation RunConv => _runCode ?? _code;
@@ -61,6 +62,8 @@ public partial class MainWindow
     {
         var view = _code;
         Unqueue(view); // queued for the conversation being left: back to the input, not sent into the next one
+        if (_codeParked is { Unsent: { } unsent, Conv: { } left })
+            _codeUnsent[left.Id] = unsent; // the entry it replaces: its interruption stays its own, back in its input when opened
         _codeParked = new ParkedCode { View = view, Conv = _codeConv, Folder = ProjectPath, Folders = CodeExtraFolders.ToList(), Contexts = new(_codeContexts), Context = _codeContext };
         var panel = new StackPanel { Margin = view.Panel.Margin, MaxWidth = view.Panel.MaxWidth };
         _code = new Conversation { IsCode = true, Panel = panel, Scroll = CodeScroll, Empty = CodeEmpty, Jump = CodeJumpPill, Send = CodeSend, Stop = CodeStop,
@@ -98,11 +101,16 @@ public partial class MainWindow
         RefreshCodeFolders();
         RefreshChatTarget();
         Jump(view);
-        if (p.Unsent is { } unsent)
-        {
-            _codeQueue.Insert(0, unsent);
-            Unqueue(_code, unsent);
-        }
+        RestoreUnsent(p.Unsent);
+    }
+
+    // A parked turn's interruption, back in the shown conversation's input.
+    private void RestoreUnsent(QueuedMessage? unsent)
+    {
+        if (unsent is null)
+            return;
+        _codeQueue.Insert(0, unsent);
+        Unqueue(_code, unsent);
     }
 
     // action "chat" sends the typed message; "write_project" asks the worker (the Planner, say) to write PROJECT.md from
@@ -645,6 +653,7 @@ public partial class MainWindow
             ProjectPath = conversation.Folder;
             _codeConv = conversation; // before the replay: CodeTarget is its worker
             ResumeCodeConversation(conversation, SelectedProjectPath());
+            RestoreUnsent(_codeUnsent.Remove(id, out var unsent) ? unsent : null);
             _settings.LastConversation = id;
             _settings.Save();
         }
