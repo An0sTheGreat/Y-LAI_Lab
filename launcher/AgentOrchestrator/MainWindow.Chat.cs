@@ -580,6 +580,14 @@ public partial class MainWindow
     // its shared chat model; with Keep models loaded on, this frees the memory without the round trip through Settings.
     private async void UnloadModels_Click(object sender, RoutedEventArgs e)
     {
+        var (text, warn) = await UnloadAllAsync();
+        Toast(text, warn ? "#F7C873" : null);
+    }
+
+    // The work behind Unload all models (the menu item and the phone's Settings > Models): the toast's text, and whether the
+    // primary PC failed (a warning).
+    internal async Task<(string Text, bool Warn)> UnloadAllAsync()
+    {
         UnloadLocalModels();
         await StrataMakeWayAsync("Unload all"); // the primary PC: Strata too, at most Strata.MakeWayBound (a connected PC's goes through /share/unload)
         var remote = "";
@@ -594,13 +602,12 @@ public partial class MainWindow
             }
             catch (Exception x) when (x is InvalidOperationException or System.Net.Http.HttpRequestException or TaskCanceledException)
             {
-                Toast("Unloaded here; the primary PC: " + x.Message, "#F7C873");
                 RefreshChatInput();
-                return;
+                return ("Unloaded here; the primary PC: " + x.Message, true);
             }
         }
-        Toast("Models unloaded" + remote);
         RefreshChatInput();
+        return ("Models unloaded" + remote, false);
     }
 
     // This PC's models leave memory (Unload all, Start Strata): the chat server, the image server, the speech models.

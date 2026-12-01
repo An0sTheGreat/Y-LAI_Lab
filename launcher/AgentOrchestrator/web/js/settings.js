@@ -92,6 +92,8 @@ export function rows(page, s) {
       sw('suggestNext', a.suggestNext, 'Suggest a next message', 'After a Chat reply the model suggests what you might send next, as a chip above the box. Needs Keep models loaded.')];
     case 'models': return [
       head('Loading'), sw('keepLoaded', m.keepLoaded, 'Keep models loaded', 'Replies start faster; off frees GPU memory after each reply.'),
+      { type: 'button', label: 'Unload all models', action: 'unload' },
+      note("Frees memory now, as the PC's Load models menu does: the chat model, Strata, image and speech models (and the primary PC's shared model)."),
       head('Several models at once'), radio('multiModel', m.multiModel, [['never', 'Never', 'One model at a time'],
         ['fit', 'If they fit the GPU', 'Side by side in free GPU memory (NVIDIA)'], ['always', 'Load anyway', 'What does not fit runs slower from RAM']]),
       head('Share models with my other PCs'), sw('share.on', m.share.on, "Share this PC's models", 'For the app on your other PCs'),
@@ -149,6 +151,14 @@ if (typeof document !== 'undefined') {
     }, ask.yes);
   }
 
+  // A button row's action on the PC; its answer is a toast.
+  async function act(action, btn) {
+    if (action !== 'unload') return;
+    btn.disabled = true;
+    try { toast((await api.post('/api/unload')).text); } catch (err) { fail(err); }
+    finally { btn.disabled = false; }
+  }
+
   const label = r => h('div', {}, r.label && h('b', {}, r.label), r.text != null && h('small', {}, r.text), r.hint && h('small', {}, r.hint));
   function row(r) {
     switch (r.type) {
@@ -174,6 +184,7 @@ if (typeof document !== 'undefined') {
           oninput: e => { pill.textContent = tabsText(+e.target.value); }, onchange: e => change(r.key, +e.target.value) });
         return [h('div', { class: 'rowline' }, label(r), pill), input];
       }
+      case 'button': return h('div', { class: 'pad' }, h('button', { class: 'btn ghost', onclick: e => act(r.action, e.currentTarget) }, r.label));
       case 'accents': return h('div', { class: 'accents' }, r.options.map(o => {
         const b = h('button', { class: 'acc' + (o.key === r.value ? ' on' : ''), 'aria-label': o.name, onclick: () => change(r.key, o.key) });
         b.style.setProperty('--a', o.color);

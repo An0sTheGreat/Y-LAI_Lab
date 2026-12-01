@@ -114,3 +114,9 @@ test('the phone confirms Full access going on (naming the sandbox isolation and 
   assert.ok(confirmFor('resetStats', true));
   for (const key of ['sandboxNetwork', 'computerUse', 'theme']) assert.equal(confirmFor(key, true), null);
 });
+
+test("settings: Models has Unload all models right after Keep models loaded, as the PC's Load models menu", () => {
+  const list = rows('models', s);
+  const at = list.findIndex(r => r.key === 'keepLoaded');
+  assert.deepEqual(list[at + 1], { type: 'button', label: 'Unload all models', action: 'unload' });
+});
