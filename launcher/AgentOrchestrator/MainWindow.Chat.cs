@@ -1694,7 +1694,8 @@ public partial class MainWindow
     private readonly StringBuilder _toolArgs = new();
     private static readonly System.Text.RegularExpressions.Regex ToolPath = new("\"(?:path|file_path)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
 
-    private static readonly System.Text.RegularExpressions.Regex ToolBody = new("\"(?:content|contents|text|new_string|newText|new_str|code)\"\\s*:\\s*\"");
+    // The first such argument that is not empty: the browser's script call sends "text": "" beside its code.
+    private static readonly System.Text.RegularExpressions.Regex ToolBody = new("\"(?:content|contents|text|new_string|newText|new_str|code)\"\\s*:\\s*\"(?!\")");
 
     // The JSON string that starts at `start` (just past its opening quote) as far as it has streamed: escapes decoded, a cut-off
     // escape held back, and it ends at the closing quote.
