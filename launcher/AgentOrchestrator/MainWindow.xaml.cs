@@ -87,6 +87,7 @@ public partial class MainWindow : Window
         ThemeBeautifulRadio.IsChecked = _settings.Theme == "Beautiful";
         ApplyTheme();
         InitRuntime();
+        InitFeedSchedule();
         InitVoice();
         _initializing = false;
         InitChat();

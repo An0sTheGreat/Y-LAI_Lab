@@ -27,6 +27,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.RemoteApiSelfTest();
             AgentOrchestrator.MainWindow.EffortSelfTest();
             AgentOrchestrator.MainWindow.WordEndSelfTest();
+            AgentOrchestrator.MainWindow.FeedScheduleSelfTest();
             AgentOrchestrator.MainWindow.SearchSelfTest();
             AgentOrchestrator.MainWindow.SkillCompleteSelfTest();
             AgentOrchestrator.MainWindow.RunLogSelfTest();
@@ -114,6 +115,7 @@ public partial class App : Application
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data);
             new AppSettings { RolesMigrated = true }.Save(); // the smokes start in "dual" (a new install's settings would be Lead only)
             Strata.Runner = (_, _, _) => Task.FromResult((1, "")); // never the real Strata: the user may be using it
+            AgentOrchestrator.MainWindow.NoFeedSchedule = true; // no feed fetches from a smoke
             var failed = false;
             DispatcherUnhandledException += (_, args) =>
             {
@@ -136,7 +138,7 @@ public partial class App : Application
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() : strataSmoke ? await window.StrataSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);
