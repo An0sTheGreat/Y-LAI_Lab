@@ -354,6 +354,7 @@ public partial class MainWindow
             ("GET", "/api/primary/models") => await WebPrimaryModels(),
             ("GET", "/api/dictate") => WebDictateState(),
             ("POST", "/api/dictate") => await WebDictate(body),
+            ("GET", "/api/system") => await WebSystem(),
             ("POST", "/api/unload") => await await Dispatcher.InvokeAsync(WebUnload),
             ("GET", "/api/strata") => await await Dispatcher.InvokeAsync(WebStrata),
             ("POST", "/api/strata") => await await Dispatcher.InvokeAsync(() => WebStrataSet(WebBody(body))),
@@ -728,6 +729,8 @@ public partial class MainWindow
                 return Fail("the owner, others, and the tailnet's origins");
             if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
+            if (await WebSystemSmoke() is { } system)
+                return Fail("system: " + system);
 
             // the server stops with a stream open: its subscription goes
             if (_store.Create("", "chat") is not { } idle)

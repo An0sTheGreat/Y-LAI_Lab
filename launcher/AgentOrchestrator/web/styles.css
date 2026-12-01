@@ -847,3 +847,25 @@ html { background-color: #1E1E1E; }
 .imgviewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; -webkit-user-drag: none; user-select: none; }
 .imgviewer-bar { display: flex; gap: 8px; justify-content: center; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
 .imgviewer-bar .btn { margin-top: 0; }
+
+/* System Monitoring (js/system.js): a card per PC, as the PC's page */
+.pchead { display: flex; align-items: center; gap: 8px; }
+.pchead b { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pchead small { color: var(--muted); font-size: 11px; }
+.pchead .pill { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+.meter { display: grid; grid-template-columns: 46px 1fr 112px; align-items: center; gap: 10px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+.meter .track { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.meter .track > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.meter .mono { font-family: var(--mono); font-size: 11.5px; color: var(--text); text-align: right; }
+.pccard .muted { color: var(--muted); font-size: 11.5px; margin-top: 8px; }
+.pcmodel { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; }
+.pcmodel > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcmodel .chip { margin-left: auto; padding: 1px 8px; font-size: 10.5px; }
+.pclegend { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 10.5px; color: var(--muted); }
+.pclegend span::before { content: ''; display: inline-block; width: 12px; margin-right: 4px; vertical-align: middle; border-top: 1.5px solid var(--accent); }
+.pclegend .gpu::before { border-top: 1.5px dashed var(--accent-light); }
+.pclegend small { margin-left: auto; }
+.spark { display: block; width: 100%; height: 44px; margin-top: 4px; border-radius: 6px; background: var(--bg); }
+.spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.spark .cpu { stroke: var(--accent); }
+.spark .gpu { stroke: var(--accent-light); stroke-dasharray: 3 2; }
