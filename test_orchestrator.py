@@ -4993,6 +4993,20 @@ class PiSteerTests(unittest.TestCase):
         steps = [["take", "prompt"], ["user", None], ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
         self.assertEqual([d["text"] for e, d in self.run_fake(steps)[1] if e == "code_reply"], ["Done."])
 
+    def test_an_empty_finish_after_tool_calls_is_asked_to_continue_once(self):
+        # the model ends right after a tool result with nothing written: once the run settles, a prompt asks it to go on
+        tool = ["tool", {"name": "read_file", "result": "page"}]
+        steps = [["take", "prompt"], ["user", None], tool, ["ctx", None], ["say", {"text": ""}], ["ctx", None], ["settle", None],
+                 ["take", "prompt"], ["note_prompt", None], ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
+        _, events, _ = self.run_fake(steps)
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+        self.assertEqual((self.cfg / "note.txt").read_text(encoding="utf-8"), orchestrator.EMPTY_FINISH)
+        # still empty after the nudge: the error, as before
+        steps = [["take", "prompt"], ["user", None], tool, ["ctx", None], ["say", {"text": ""}], ["ctx", None], ["settle", None],
+                 ["take", "prompt"], ["note_prompt", None], ["say", {"text": ""}], ["ctx", None], ["settle", None]]
+        with self.assertRaisesRegex(orchestrator.WorkflowError, "empty reply"):
+            self.run_fake(steps)
+
     def test_a_reply_cut_off_while_thinking_is_saved_and_continued(self):
         # the whole output limit spent thinking, nothing written: once the run settles a new prompt points to the saved reasoning
         steps = [["take", "prompt"], ["user", None], ["start", None], ["think", ["ARCHITECTURE: js/main.js, js/dungeon.js"]],

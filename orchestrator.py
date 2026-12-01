@@ -6347,6 +6347,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     # A reply that wrote nothing: one that loops (aborted as it repeats) or hits the output limit while still thinking. Its text is
     # saved in the project and the model is told to continue from it, at most PI_RESUMES times a turn.
     streamed, checked, looped, resume, resumes = "", 0, False, "", 0
+    tooled = False  # a tool ran since the last empty-finish nudge: an empty finish now gets one (EMPTY_FINISH)
     # The repeat guard (as code_loop's: each of the CALL_WARNINGS calls past CALL_REPEATS is warned about with an abort and a note,
     # the one after them ends the turn) and the role's "Tool calls per reply" (max_tool_steps: model calls that call tools, as
     # code_loop counts them), which Pi has no limit of its own for. guarded: our abort for either; stopped: why the turn ends.
@@ -6502,11 +6503,15 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     error = str(message.get("errorMessage") or message.get("stopReason"))
                 elif not calls:
                     answer = pi_text(message.get("content")).strip() or answer
+                    if not answer and tooled and not resume and message.get("stopReason") == "stop":
+                        tooled, resume = False, EMPTY_FINISH  # it took its own progress line as the answer: once, ask it on
+                        print(f"[{title}] empty reply after tool calls; asking it to continue")
                     if message.get("stopReason") == "length" and answer:
                         answer += cut_note(completion)
             elif kind == "tool_execution_start":
                 args_by_call[event.get("toolCallId")] = event.get("args")
             elif kind == "tool_execution_end":
+                tooled = True
                 result = pi_text((event.get("result") or {}).get("content"))
                 tool, args = str(event.get("toolName")), json.dumps(args_by_call.pop(event.get("toolCallId"), {}), sort_keys=True)
                 emit("tool", role=role, name=tool, args=args, result=(("ERROR: " if event.get("isError") else "") + result)[:PI_TOOL_RESULT_LIMIT])
