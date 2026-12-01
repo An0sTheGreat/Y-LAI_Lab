@@ -139,7 +139,7 @@ public partial class App : Application
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.CodeParkSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);

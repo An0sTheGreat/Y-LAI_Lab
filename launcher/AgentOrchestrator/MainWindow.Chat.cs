@@ -57,7 +57,7 @@ public partial class MainWindow
     private string _turnWorker = ""; // the Chat target when the turn started (opening another chat changes ChatWorker)
 
     // The saved conversation a reply or project run is using (null: none): it cannot be deleted meanwhile.
-    private string? RunningId => _process is not null ? CodeConvOf(RunConv)?.Id : !_chatBusy ? null : _turn.IsCode ? _codeConv?.Id : _parked is not null ? _parkedConv?.Id : _chatConv?.Id;
+    private string? RunningId => _process is not null ? CodeConvOf(RunConv)?.Id : !_chatBusy ? null : _turn.IsCode ? CodeConvOf(_turn)?.Id : _parked is not null ? _parkedConv?.Id : _chatConv?.Id;
 
     private bool ChatTurnShown => _chatBusy && !_turn.IsCode && _turn == _chat;
 
@@ -92,6 +92,11 @@ public partial class MainWindow
     {
         if (_turn == _parked)
             _parkedContext = s;
+        else if (ParkedOf(_turn) is not null) // a Code reply parked: kept with its view
+        {
+            if (s is not null)
+                CodeContextOf(_turn, s);
+        }
         else if (_turn.IsCode && s is not null)
             SetCodeContext(s);
         else
@@ -1309,9 +1314,9 @@ public partial class MainWindow
                 }
                 completed = true;
                 // a Markdown or text file the turn created opens for review; not in a call (spoken), nor over unsaved edits
-                if (c != _parked && !InCall && !EditorChanged && CreatedNote(changes, _turnBegan) is { } note)
+                if (c != _parked && ParkedOf(c) is null && !InCall && !EditorChanged && CreatedNote(changes, _turnBegan) is { } note)
                     OpenEditor(note);
-                if (_turn != _parked) // Read replies aloud: only the conversation shown, after the turn has wound down
+                if (_turn != _parked && ParkedOf(_turn) is null) // Read replies aloud: only the conversation shown, after the turn has wound down
                     Dispatcher.BeginInvoke(() => ReadFinished(reply));
             }
             if (answer is not null)
@@ -1339,11 +1344,11 @@ public partial class MainWindow
             c.Input.Focus();
         _turnCompleted = completed;
         if (c.IsCode && completed)
-            CodeTurnFinished();
+            CodeTurnFinished(c);
         else if (completed || kept) // a failed or stopped turn too: the message and what arrived, with a note (roles alternate)
         {
             if (c.IsCode)
-                SaveCodeConversation();
+                SaveCodeConversation(c);
             else
                 SaveChatConversation();
         }
@@ -1378,7 +1383,7 @@ public partial class MainWindow
         pending.Add(new("assistant", reply, _pendingUserTime, TurnShots()));
         if (c.IsCode)
         {
-            if (_codeConv is { } code)
+            if (CodeConvOf(c) is { } code) // a parked Code reply: its own conversation
             {
                 (code.Messages, code.Summary, code.SummaryCovers) = (pending, c.Summary, c.SummaryCovers);
                 code.MemoryUsed |= c.MemoryUsed;
@@ -1556,7 +1561,7 @@ public partial class MainWindow
                 if (Str(ev, "e") == "history_compacted" && Str(ev, "summary") is { Length: > 0 } summary)
                     (_turn.Summary, _turn.SummaryCovers) = (summary, (int)Num(ev, "covers"));
                 // the ring drops now, not at the next call's context event; in Code, the compacted worker's card
-                if ((_turn == _parked ? _parkedContext : _turn.IsCode ? _codeContexts.GetValueOrDefault(role.Length > 0 ? role : CodeLead) : ContextOf(false)) is { } full)
+                if ((_turn == _parked ? _parkedContext : _turn.IsCode ? ContextsOf(_turn).GetValueOrDefault(role.Length > 0 ? role : CodeLead) : ContextOf(false)) is { } full)
                     TurnContext(full.Compacted((long)Num(ev, "after")));
                 EndChatBlock();
                 if (_reply is { } compactReply)
