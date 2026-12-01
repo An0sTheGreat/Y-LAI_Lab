@@ -22,6 +22,8 @@ public partial class MainWindow
         seconds = _strataState == "starting" ? (int)(DateTime.Now - _strataSince).TotalSeconds : 0,
         vision = _settings.StrataVision, // the last choices, as the PC's Start Strata window shows them
         projection = _settings.StrataProjection,
+        context = _settings.StrataContext,
+        contexts = Strata.Contexts,
     };
 
     private async Task<(int, object)> WebStrataSet(JsonElement body)
@@ -30,7 +32,11 @@ public partial class MainWindow
         if (action is not ("start" or "stop"))
             return (400, new { error = "The body is not {\"action\":\"start\"|\"stop\"}" });
         if (action == "start" && _strataState == "off")
+        {
+            if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Strata.Contexts.Contains(size))
+                _settings.StrataContext = size; // saved with the toggles by StrataStartAsync, as the PC's window does; anything else: the saved one
             await StrataStartAsync(WebBool(body, "vision") ?? _settings.StrataVision, WebBool(body, "projection") ?? _settings.StrataProjection); // no window on the PC
+        }
         else if (action == "stop" && _strataState != "off")
             await StrataPressAsync(); // not off: the press stops it
         return action == "start" && _strataState == "off"
@@ -99,6 +105,19 @@ public partial class MainWindow
             return Fail("GET after a start with toggles: " + shown);
         if (!launched.Contains("--vision off"))
             return Fail("Vision off did not reach the launch: " + launched);
+        await api("POST", new { action = "stop" });
+
+        // The phone's Context: a size from Strata.Contexts reaches the launch and is saved; GET shows it; another size is ignored.
+        _settings.StrataContext = Strata.Contexts[0];
+        if (Json(await api("POST", new { action = "start", context = 262144 })) is var big && !big.StartsWith("200 {\"state\":\"starting\"")
+            || !launched.Contains("--context 262144") || AppSettings.Load().StrataContext != 262144)
+            return Fail($"POST start with context 262144: {big}, launch [{launched}], saved {AppSettings.Load().StrataContext}");
+        if (Json(await api("GET", null)) is var sized && !sized.Contains("\"context\":262144"))
+            return Fail("GET after a start with context 262144: " + sized);
+        await api("POST", new { action = "stop" });
+        await api("POST", new { action = "start", context = 1000 });
+        if (!launched.Contains("--context 262144"))
+            return Fail("a context outside Strata.Contexts was used: " + launched);
         await api("POST", new { action = "stop" });
         Strata.Runner = runner;
         if ((await api("POST", new { action = "toggle" })).Item1 != 400)
