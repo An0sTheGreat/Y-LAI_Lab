@@ -205,8 +205,11 @@ public partial class MainWindow
     // RunTurn's end (only the latest turn's). Completed: send the next queued message once the dispatcher is idle (after the
     // turn's own saving); otherwise every queued message goes back into its input.
     // An interruption goes first, the queue stays behind it; it carries the interrupted note unless the turn completed anyway.
+    // One whose Code turn ended parked (its conversation was left) stays with it: back in its input when it is opened again.
     private void AfterTurn(bool completed)
     {
+        if (_interruption is { } unsent && ParkedOf(_turn) is { } parked)
+            (_interruption, parked.Unsent) = (null, unsent);
         if (_interruption is { } next)
         {
             _interruption = null;

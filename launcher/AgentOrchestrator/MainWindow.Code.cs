@@ -30,6 +30,7 @@ public partial class MainWindow
         public required List<LauncherLogic.CodeFolder> Folders;
         public required Dictionary<string, ContextSnapshot> Contexts;
         public ContextSnapshot? Context;
+        public QueuedMessage? Unsent; // an interruption whose turn ended parked: back in the input when the conversation is opened (AfterTurn)
     }
 
     private ParkedCode? _codeParked; // kept after the work ends, until its conversation is opened or another one is parked
@@ -74,10 +75,11 @@ public partial class MainWindow
         Jump(_code);
     }
 
-    private void UnparkCode()
+    // p: the parked entry, taken before CloseCodeConversation, which may park the shown conversation in its place.
+    private void UnparkCode(ParkedCode p)
     {
-        var p = _codeParked!;
-        _codeParked = null;
+        if (_codeParked == p)
+            _codeParked = null;
         var view = p.View;
         (view.Scroll, view.Empty, view.Jump, view.Follow) = (CodeScroll, CodeEmpty, CodeJumpPill, true);
         _code = view;
@@ -96,6 +98,11 @@ public partial class MainWindow
         RefreshCodeFolders();
         RefreshChatTarget();
         Jump(view);
+        if (p.Unsent is { } unsent)
+        {
+            _codeQueue.Insert(0, unsent);
+            Unqueue(_code, unsent);
+        }
     }
 
     // action "chat" sends the typed message; "write_project" asks the worker (the Planner, say) to write PROJECT.md from
@@ -244,11 +251,15 @@ public partial class MainWindow
     }
 
     // A finished turn's changes: its tool calls, files and the folders the model works in (saved with the reply). Null: no calls.
-    private LauncherLogic.ChatChanges? TurnChanges(ChatReply r) => r.ToolCalls == 0 ? null
-        : new(r.ToolCalls, r.Files.Select(f => new LauncherLogic.FileChange(f.Key, f.Value.Added, f.Value.Removed,
+    // A parked turn's folders are its own conversation's, not the one shown.
+    private LauncherLogic.ChatChanges? TurnChanges(ChatReply r) => r.ToolCalls == 0 ? null : ParkedOf(_turn) is { } p ? TurnChanges(r, p.Folder, p.Folders)
+        : TurnChanges(r, SelectedProjectPath(), CodeExtraFolders);
+
+    private LauncherLogic.ChatChanges TurnChanges(ChatReply r, string project, List<LauncherLogic.CodeFolder> extra) =>
+        new(r.ToolCalls, r.Files.Select(f => new LauncherLogic.FileChange(f.Key, f.Value.Added, f.Value.Removed,
                 // ponytail: edits over 300k characters are not kept (the file opens without its Changes view)
                 r.Edits.TryGetValue(f.Key, out var e) && e.Sum(x => x.Old.Length + x.New.Length) <= 300_000 ? e : null)).ToList(),
-            new[] { SelectedProjectPath() }.Concat(CodeExtraFolders.Select(f => f.Path)).Append(_turnFolder ?? "").Where(f => f.Length > 0).ToList());
+            new[] { project }.Concat(extra.Select(f => f.Path)).Append(_turnFolder ?? "").Where(f => f.Length > 0).ToList());
 
     // The files a turn changed, as the site's file chips under a "N tool calls" line: the name, +added in green, −removed in red.
     private void AddFileChips(StackPanel content, LauncherLogic.ChatChanges? changes)
@@ -606,12 +617,12 @@ public partial class MainWindow
     private void OpenCodeConversation(string id)
     {
         _newReplies.Remove(id); // its new reply is seen
-        if (_codeConv?.Id != id && _codeParked?.Conv?.Id == id)
+        if (_codeConv?.Id != id && _codeParked is { } parked && parked.Conv?.Id == id)
         {
             if (DiscardWorkerEdits())
             {
-                CloseCodeConversation();
-                UnparkCode();
+                CloseCodeConversation(); // a working one shown is parked in its place (this one's work has ended: one at a time)
+                UnparkCode(parked);
                 _settings.LastConversation = id;
                 _settings.Save();
             }

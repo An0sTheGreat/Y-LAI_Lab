@@ -575,8 +575,8 @@ public partial class MainWindow
     {
         if (ConversationNow(id) is not (var saved, var busy, var messages, var queued, var prompt, var reply))
             return (404, new { error = "No such conversation" });
-        // the open view's measure while it is shown (a turn updates it before saving), else the saved one
-        var context = (id == _chatConv?.Id ? _chatContext : id == _codeConv?.Id ? _codeContext : null) ?? saved.Context;
+        // the open view's measure while it is shown (a turn updates it before saving), a parked Code reply's own, else the saved one
+        var context = (id == _chatConv?.Id ? _chatContext : id == _codeConv?.Id ? _codeContext : _codeParked is { } p && p.Conv?.Id == id ? p.Context : null) ?? saved.Context;
         return (200, new
         {
             id, title = ConversationStore.TitleOf(saved), kind = Kind(saved.Kind), worker = WebWorker(saved), busy, queued, prompt, reply,

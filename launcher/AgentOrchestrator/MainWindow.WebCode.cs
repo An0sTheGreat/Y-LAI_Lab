@@ -92,8 +92,6 @@ public partial class MainWindow
         var group = WebField(body, "project");
         if (group.Length > 0 && _store.View().Groups.All(g => g.Id != group))
             return (400, new { error = "No such project" });
-        if (_chatBusy && _turn.IsCode)
-            return WebCodeError(WebBusy);
         if (WorkerEditsPending)
             return WebCodeError("Save or discard the worker settings on the PC first");
         NewCodeConversation(folder, group.Length > 0 ? group : null);
@@ -105,8 +103,6 @@ public partial class MainWindow
     {
         if (_codeConv?.Id == conv.Id)
             return null;
-        if (_chatBusy && _turn.IsCode)
-            return WebCodeError(WebBusy);
         if (conv.Folder.Length > 0 && !Path.IsPathFullyQualified(conv.Folder))
             return WebCodeError("This chat has no folder, so it can't be opened");
         if (WorkerEditsPending)
@@ -457,6 +453,19 @@ public partial class MainWindow
                 snap["folders"]!.AsArray().Count != 0 || snap["canStart"]?.GetValue<bool>() != false || snap["running"]?.GetValue<bool>() != false ||
                 snap["todo"] is not null || snap["taskTime"]?["seconds"]?.GetValue<int>() != 0 || snap["startLabel"] is null || snap["activity"] is null)
                 return Fail($"snapshot: {(await Send(code)).Body}");
+            // a Code reply is parked when the phone opens another Code chat, as on the PC; its context meter is the parked one's
+            StartTurn(_code, "Hello", "planner");
+            var replying = _code;
+            CodeContextOf(replying, new ContextSnapshot { NCtx = 4096, Prompt = 1000 });
+            if (await Send("/api/code/new", new { folder = extra }) is not { Status: 200, Body: { } other } || other["id"]?.ToString() is not { Length: > 0 } otherId || otherId == id ||
+                ParkedOf(replying) is null || RunningId != id)
+                return Fail($"new during a Code reply: {(await Send("/api/code/new", new { folder = extra })).Status}, parked {ParkedOf(replying) is not null}");
+            var meter = (await Send("/api/conversation/" + id)).Body?["context"]?["nCtx"]?.GetValue<long>();
+            SetChatBusy(false);
+            OpenCodeConversation(id); // back, which deletes the empty other one
+            _store.Delete(otherId);
+            if (meter != 4096 || _codeConv?.Id != id)
+                return Fail($"a parked reply's context meter on the phone: {meter}; shown {_codeConv?.Id}");
             if (await Send(code + "/start", new { }) is not { Status: 409 } start ||
                 start.Body?["error"]?.ToString() != "Project not started: add a PROJECT.md to this folder (create it with a model, Add PROJECT.md… or Start from template)" || _process is not null)
                 return Fail($"start without PROJECT.md: {(await Send(code + "/start", new { })).Body}");
