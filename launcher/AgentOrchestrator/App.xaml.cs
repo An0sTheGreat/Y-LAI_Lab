@@ -41,6 +41,7 @@ public partial class App : Application
             Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();
+            Strata.SelfTest();
             SystemStats.SelfTest();
             WebServer.SelfTest();
             LocalApi.SelfTest();
@@ -101,15 +102,17 @@ public partial class App : Application
         var webAppSmoke = e.Args.Contains("--webapp-smoke", StringComparer.OrdinalIgnoreCase);
         var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
         var runSmoke = e.Args.Contains("--run-smoke", StringComparer.OrdinalIgnoreCase); // starting a project run from Code (MainWindow.RunSmoke.cs)
+        var strataSmoke = e.Args.Contains("--strata-smoke", StringComparer.OrdinalIgnoreCase); // Start Strata with a fake CLI (MainWindow.Strata.cs)
         // --mem-report <file>: the memory after each page opens, written to <file> (MainWindow.MemReport.cs)
         var memReport = Array.FindIndex(e.Args, a => a.Equals("--mem-report", StringComparison.OrdinalIgnoreCase)) is var mem and >= 0 && mem + 1 < e.Args.Length
             ? System.IO.Path.GetFullPath(e.Args[mem + 1]) : null;
-        if (webAppSmoke || ttsSmoke || runSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
+        if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
             SweepOldSmokeFolders();
             var data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data);
             new AppSettings { RolesMigrated = true }.Save(); // the smokes start in "dual" (a new install's settings would be Lead only)
+            Strata.Runner = (_, _) => Task.FromResult((1, "")); // never the real Strata: the user may be using it
             var failed = false;
             DispatcherUnhandledException += (_, args) =>
             {
@@ -124,15 +127,15 @@ public partial class App : Application
             };
             window.Show();
             KeepBehind();
-            if (webAppSmoke || ttsSmoke || runSmoke) // a check that never ends fails the run instead of hanging it
-                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
+            if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke) // a check that never ends fails the run instead of hanging it
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : strataSmoke ? "strata" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             if (memReport is not null) // about 2 minutes of waits and checks
                 _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("mem-report: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() : strataSmoke ? await window.StrataSmoke() : webAppSmoke ? await window.WebAppSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);

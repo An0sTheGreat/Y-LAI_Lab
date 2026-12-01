@@ -275,7 +275,7 @@ public partial class MainWindow
                 temp = prepared.IsTemp ? prepared.Path : null;
                 var info = LauncherLogic.BuildApiTargetStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, role, busy);
                 if (!busy && autoLoad)
-                    FreeGpuForChat();
+                    FreeGpuForChat(role);
                 ApplyRuntime(info);
                 return (busy, (System.Diagnostics.ProcessStartInfo?)info);
             });

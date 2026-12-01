@@ -526,7 +526,7 @@ public partial class MainWindow
             var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out _);
             (folder, temp) = (prepared.Path, prepared.IsTemp ? prepared.Path : null);
             var info = LauncherLogic.BuildLoadRoleStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, role);
-            FreeGpuForChat();
+            FreeGpuForChat(role);
             ApplyRuntime(info);
             using var process = new Process { StartInfo = info };
             var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -580,16 +580,9 @@ public partial class MainWindow
     // its shared chat model; with Keep models loaded on, this frees the memory without the round trip through Settings.
     private async void UnloadModels_Click(object sender, RoutedEventArgs e)
     {
-        if (_process is null) // a run may be using the local server
-            StopLocalServer();
-        if (!ImageBusy) // a generation may be using sd-server
-            StopImageServer();
-        WorkerContextsCleared();
-        // the speech models too: reading and dictation stop, then Chatterbox (GPU), Kokoro and the recognizer are freed off the UI thread
-        EndCall();
-        StopSpeaking();
-        StopDictation();
-        _ = Task.Run(() => { Chatterbox.Unload(); Tts.Release(); Speech.Release(); });
+        UnloadLocalModels();
+        if (_settings.ShareHost.Length == 0 && _strataState != "off") // the primary PC: Strata too (a connected PC's goes through /share/unload)
+            await StrataStopHereAsync();
         var remote = "";
         if (_settings.ShareHost.Length > 0)
         {
@@ -609,6 +602,21 @@ public partial class MainWindow
         }
         Toast("Models unloaded" + remote);
         RefreshChatInput();
+    }
+
+    // This PC's models leave memory (Unload all, Start Strata): the chat server, the image server, the speech models.
+    private void UnloadLocalModels()
+    {
+        if (_process is null) // a run may be using the local server
+            StopLocalServer();
+        if (!ImageBusy) // a generation may be using sd-server
+            StopImageServer();
+        WorkerContextsCleared();
+        // the speech models too: reading and dictation stop, then Chatterbox (GPU), Kokoro and the recognizer are freed off the UI thread
+        EndCall();
+        StopSpeaking();
+        StopDictation();
+        _ = Task.Run(() => { Chatterbox.Unload(); Tts.Release(); Speech.Release(); });
     }
 
     private bool ModelsLoaded => _modelsLoadedStub?.Invoke() ?? File.Exists(_llamaStateFile);
@@ -933,7 +941,7 @@ public partial class MainWindow
             Directory.CreateDirectory(LauncherLogic.LearningFolder); // memory and knowledge work from the first chat, not only once a page was opened
             File.WriteAllText(requestFile, buildRequest(role));
             var startInfo = buildStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, requestFile);
-            FreeGpuForChat();
+            FreeGpuForChat(role);
             ApplyRuntime(startInfo);
             var process = _chatProcess = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             // Once the turn has ended at "suggesting" the process only brings the suggestion: its other lines never reach a later turn.

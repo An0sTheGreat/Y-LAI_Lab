@@ -1265,8 +1265,11 @@ public partial class MainWindow
     // The reverse, before the engine loads a chat model (a reply, Load models, a project run): an image model the Images page left
     // loaded leaves the GPU, unless Keep both is on or a picture is being made (the chat's own: generate_image runs inside its turn).
     private (Func<bool> Loaded, Action Unload)? _freeGpuChatterbox; // --ui-smoke (CallSmoke): the engine as FreeGpuForChat sees it
-    private void FreeGpuForChat()
+    // role: the worker about to load (null: a local one); Strata makes way unless it is a remote API worker (MainWindow.Strata.cs).
+    private void FreeGpuForChat(string? role = null)
     {
+        if (role is null || LocalWorker(role))
+            _ = StrataMakeWayAsync("a chat model");
         // Chatterbox (about 3.5 GB of GPU, Chatterbox.NeedBytes) leaves first when the chat model would not fit beside it: in the
         // background (its read is cancelled, then the engine freed), never waited on here; FreeGpuBytes is the cached value.
         // While the chat model loads it does not load again (reads go to Kokoro), at most 5 minutes. A call whose voice fits beside
@@ -2066,6 +2069,7 @@ public partial class MainWindow
     {
         if (_sdServer is { HasExited: false } && _sdContext.SequenceEqual(context))
             return false;
+        await StrataMakeWayAsync("an image model");
         StopImageServer();
         ImageStatus("Loading…", indeterminate: true);
         using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))

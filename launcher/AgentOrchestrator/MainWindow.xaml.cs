@@ -96,6 +96,7 @@ public partial class MainWindow : Window
         RestoreWindowBounds();
         InitWebApp();
         InitShare();
+        InitStrata();
         InitLocalApi();
 
         Closing += OnClosing;
@@ -157,7 +158,7 @@ public partial class MainWindow : Window
             File.WriteAllText(requestFile, RunRequest(project));
             var python = LauncherLogic.FindPython();
             var startInfo = LauncherLogic.BuildStartInfo(python, _workflowRoot, project, _settings.Once, requestFile);
-            FreeGpuForChat();
+            FreeGpuForChat(RunLead); // the run's Lead decides whether Strata makes way
             ApplyRuntime(startInfo);
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             _process.OutputDataReceived += (_, args) => { if (args.Data is not null) _lines.Enqueue(args.Data); };

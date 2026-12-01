@@ -198,7 +198,7 @@ public partial class MainWindow
     // Idempotent; the key is read on every request, so New key signs other PCs out at once. Also --image-share-loopback (App.xaml.cs).
     internal void StartImageShare(IPAddress ip, int port) =>
         _imageShare ??= new ImageShare.Server(ip, port, ModelShare.ChatPort, () => Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv) ?? "", ServeImageShareAsync)
-            { Progress = () => _shareProgress, Pair = ServePairAsync };
+            { Progress = () => _shareProgress, Pair = ServePairAsync, Strata = StrataUpstream, MakeWay = () => StrataMakeWayAsync("a shared chat model") };
 
     // On the server's thread: the model list scans the folder here; a generation runs on the UI thread like the page's own.
     private async Task<ImageShare.Response> ServeImageShareAsync(ImageShare.Request request, CancellationToken ct)
@@ -207,6 +207,7 @@ public partial class MainWindow
         {
             await UnloadSharedChatModelsAsync(ct);
             await Dispatcher.InvokeAsync(() => { if (!ImageBusy) StopImageServer(); }); // the image models too, unless a picture is being made
+            await StrataMakeWayAsync("Unload all on another PC"); // and Strata
             return new(200, "{}");
         }
         if (request.Path == ImageShare.ProfilePath)
@@ -241,6 +242,8 @@ public partial class MainWindow
                 }
                 return new ImageShare.Response(200, ModelShare.PresetsJson(_settings.ModelPresets.ToList(), _sharedModels));
             });
+        if (request.Path == Strata.SharePath)
+            return await ServeStrataAsync(request);
         if (request.Path == ImageShare.LoadPath)
             return await Dispatcher.InvokeAsync(() => ServeShareLoad(request));
         if (request.Path == ImageShare.EstimatePath)
