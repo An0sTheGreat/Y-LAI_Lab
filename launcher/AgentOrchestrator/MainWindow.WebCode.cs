@@ -456,7 +456,7 @@ public partial class MainWindow
             StartTurn(_code, "Hello", "planner");
             var replying = _code;
             CodeContextOf(replying, new ContextSnapshot { NCtx = 4096, Prompt = 1000 });
-            if (await Send("/api/code/new", new { folder = extra }) is not { Status: 200, Body: { } other } || other["id"]?.ToString() is not { Length: > 0 } otherId || otherId == id ||
+            if (await Send("/api/code/new", new { folder = extra }) is not { Status: 200, Body: { } newReply } || newReply["id"]?.ToString() is not { Length: > 0 } otherId || otherId == id ||
                 ParkedOf(replying) is null || RunningId != id)
                 return Fail($"new during a Code reply: {(await Send("/api/code/new", new { folder = extra })).Status}, parked {ParkedOf(replying) is not null}");
             var meter = (await Send("/api/conversation/" + id)).Body?["context"]?["nCtx"]?.GetValue<long>();
