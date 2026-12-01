@@ -154,7 +154,7 @@ let replaceScreen = () => {};
 // A new chat's first send made it: the Chat screen's history entry becomes that chat, shown.
 export const follow = id => replaceScreen('chat', { id });
 // The Code screen (code.js) draws its conversation with this screen's code: showIn(its view, {id}) draws there instead, and
-// tapEvents(fn) hands it every event of the open conversation's stream.
+// tapEvents(fn) hands it every event of the open conversation's stream, with the live state after it (fn(ev, live)).
 let tap = null;
 export const tapEvents = fn => { tap = fn; };
 export let showIn = () => {};
@@ -427,7 +427,7 @@ if (typeof document !== 'undefined') {
   function onEvent(mine, ev) {
     if (mine !== gen) return;
     live = applyEvent(live, ev);
-    tap?.(ev);
+    tap?.(ev, live);
     if (ev.e === 'context') context = live.context;
     if (live.refetch) { live = { ...live, refetch: false }; load(mine, cutOf(live, ev), true); }
     if (live.reopen) { live = { ...live, reopen: false }; listen(mine); }
