@@ -4633,6 +4633,10 @@ def repeat_stop(name: str, tool: str) -> str:
             "conversation or another model; a strongly quantized or merged model loops more")
 
 
+EMPTY_FINISH = ("Your last reply was empty. Continue the task with your next tool call, or, if the task is done, "
+                "give your final answer.")
+
+
 def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dict[str, str]],
               tools: list[dict[str, Any]], handlers: dict[str, Any], cap: tuple[str, int] = ("max_tool_steps", 30),
               stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None) -> str:
@@ -4690,7 +4694,13 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             messages.append({"role": "user", "content": FAKE_PICTURE})
             continue
         if not calls and not nudge:
-            return final_reply(client, response)
+            text = final_reply(client, response)
+            if text or nudges or not any(m.get("role") == "tool" for m in messages):
+                return text
+            nudges += 1  # an empty finish right after tool results (it took its own progress line as its answer): once, ask it on
+            print(f"[{name}] empty reply after tool calls; asking it to continue ...")
+            messages[-1] = {"role": "user", "content": EMPTY_FINISH}  # the empty reply itself is not replayed
+            continue
         if not calls:
             if nudges >= 3:
                 raise WorkflowError(f"{name} replied {nudges + 1} times in a row without a tool call; stopping the run")

@@ -836,6 +836,38 @@ class OrchestratorTests(unittest.TestCase):
         self.assertTrue(all(s.startswith("REPEATED CALL: you have now made this exact look call") for s in client.sent[4:7]))
         self.assertIn("Making it 3 more times ends your reply", client.sent[4])
 
+    def test_an_empty_finish_after_tool_calls_is_asked_to_continue_once(self):
+        tool = [{"type": "function", "function": {"name": "look", "parameters": {"type": "object", "properties": {}}}}]
+        call = {"role": "assistant", "content": "Next: Carter.", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "look", "arguments": "{}"}}]}
+
+        class Client:
+            cut_off, title = False, "Lead"
+
+            def __init__(self, replies):
+                self.replies, self.sent = list(replies), []
+
+            def ensure_model(self, role, interactive):
+                return "m"
+
+            def complete(self, model, messages, sampling, tools=None):
+                self.sent.append([dict(m) for m in messages])
+                return self.replies.pop(0)
+
+        empty = {"role": "assistant", "content": ""}
+        client = Client([call, empty, {"role": "assistant", "content": "All done."}])
+        with patch.object(orchestrator, "role_settings", return_value=(client, {})), patch.object(orchestrator, "emit"):
+            self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "All done.")
+        last = client.sent[2]
+        self.assertEqual(last[-1], {"role": "user", "content": orchestrator.EMPTY_FINISH})
+        self.assertEqual(last[-2]["role"], "tool")  # the empty reply itself is not replayed
+        stuck = Client([call, empty, empty])  # still empty after the nudge: the error, as before
+        with patch.object(orchestrator, "role_settings", return_value=(stuck, {})), patch.object(orchestrator, "emit"):
+            self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "")
+        first = Client([empty])  # no tool ran yet: no nudge
+        with patch.object(orchestrator, "role_settings", return_value=(first, {})), patch.object(orchestrator, "emit"):
+            self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "")
+        self.assertEqual(len(first.sent), 1)
+
     def test_a_final_reply_cut_off_at_the_output_limit_says_so(self):
         class Client:
             cut_off, cut_limit, title = False, 16384, "Lead"
