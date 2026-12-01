@@ -590,6 +590,16 @@
         <button class="btn" type="submit">Create</button>
       </form>
 
+      <div class="sheet" id="sheet-strata" role="dialog" aria-label="Start Strata">
+        <div class="grab"></div>
+        <p class="confirm-title">Start Strata</p>
+        <p class="hintline tight">On the primary PC; other models there leave the GPU.</p>
+        <div class="rowline"><div><b>Vision</b><small>On: pictures are read on the CPU. Off: text only</small></div><button class="switch" id="stratavision" aria-label="Vision"></button></div>
+        <div class="rowline"><div><b>Projection</b><small>On: experimental speed projection, layers 4-44</small></div><button class="switch" id="strataprojection" aria-label="Projection"></button></div>
+        <button class="drawer-item" id="stratago"><svg class="ic sm"><use href="#i-play"/></svg> Start</button>
+        <button class="drawer-item" data-close>Cancel</button>
+      </div>
+
       <div class="sheet" id="sheet-confirm" role="dialog" aria-label="Confirm">
         <div class="grab"></div>
         <p class="confirm-title"></p>
