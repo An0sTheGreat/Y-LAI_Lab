@@ -158,7 +158,8 @@ public partial class MainWindow : Window
             File.WriteAllText(requestFile, RunRequest(project));
             var python = LauncherLogic.FindPython();
             var startInfo = LauncherLogic.BuildStartInfo(python, _workflowRoot, project, _settings.Once, requestFile);
-            FreeGpuForChat(RunLead); // the run's Lead decides whether Strata makes way
+            StrataMakeWayForRun();
+            FreeGpuForChat(RunLead);
             ApplyRuntime(startInfo);
             _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             _process.OutputDataReceived += (_, args) => { if (args.Data is not null) _lines.Enqueue(args.Data); };
@@ -234,6 +235,16 @@ public partial class MainWindow : Window
     }
 
     private string RunLead => CodeTarget()?.Role ?? "planner";
+    // Strata makes way when any worker of the run is a local model; not awaited: StartCodeProject and the web app read _process as
+    // soon as Start_Click reaches its first await.
+    private void StrataMakeWayForRun()
+    {
+        if (RunRoles.Any(LocalWorker))
+            _ = StrataMakeWayAsync("a project run");
+    }
+
+    // The run's workers: the Lead, the Reviewer (not solo), the Implementer (tri).
+    private string[] RunRoles => _settings.WorkflowMode switch { "solo" => [RunLead], "tri" => [RunLead, "reviewer", "implementer"], _ => [RunLead, "reviewer"] };
 
     private async void Stop_Click(object sender, RoutedEventArgs e)
     {

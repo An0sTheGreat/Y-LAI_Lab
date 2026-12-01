@@ -21,6 +21,7 @@ public partial class MainWindow
     private DispatcherTimer? _strataTimer;
     private int _strataTicks;
     private bool _strataPolling;
+    private int _strataDown; // polls in a row, while starting, that found Strata stopped or failed
 
     private string StrataCommand => Strata.Command(_settings.StrataCommand);
 
@@ -40,8 +41,15 @@ public partial class MainWindow
         if (await StrataProfileAsync() is not { } profile)
             return;
         var status = Strata.ParseStatus(await Strata.RunAsync(StrataCommand, "runtime", "status", "--profile", profile, "--output", "json") is var (code, output) ? code : 0, output);
-        if (gen == _strataGen && status.Ready)
-            await StrataReadyAsync(status);
+        if (gen != _strataGen)
+            return;
+        if (status.Ready)
+            await StrataReadyAsync(status, gen);
+        else if (!status.Down) // still loading: the button shows it and the polls carry on
+        {
+            (_strataState, _strataSince, _strataDown) = ("starting", DateTime.Now, 0);
+            RefreshStrata();
+        }
     }
 
     private async Task<string?> StrataProfileAsync()
@@ -98,14 +106,21 @@ public partial class MainWindow
             }
             var profile = await StrataProfileAsync() ?? "";
             var (code, output) = await Strata.RunAsync(StrataCommand, "runtime", "status", "--profile", profile, "--output", "json");
-            if (gen == _strataGen && Strata.ParseStatus(code, output) is { Ready: true } status)
-                await StrataReadyAsync(status);
+            if (gen != _strataGen)
+                return;
+            var status = Strata.ParseStatus(code, output);
+            if (status.Ready)
+                await StrataReadyAsync(status, gen);
+            else if (!status.Down)
+                _strataDown = 0;
+            else if (++_strataDown >= 2) // twice in a row: it stopped by itself (a failed load, say), not a moment before it starts
+                StrataFailed(status.Error.Length > 0 ? status.Error : "Strata stopped while starting");
         }
         catch (InvalidOperationException) { } // a connected PC: the primary is out of reach; the next look tries again
         finally { _strataPolling = false; }
     }
 
-    private async Task StrataReadyAsync(Strata.Status status)
+    private async Task StrataReadyAsync(Strata.Status status, int gen)
     {
         _strataPort = status.Port;
         try
@@ -114,6 +129,8 @@ public partial class MainWindow
             _strataModel = (string?)JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{status.Port}/health"))?["model"] is { Length: > 0 } model ? model : _strataModel;
         }
         catch (Exception x) when (x is HttpRequestException or TaskCanceledException or JsonException) { }
+        if (gen != _strataGen)
+            return; // stopped while /health answered
         var was = _strataState;
         (_strataState, _strataError) = ("running", "");
         RefreshStrata();
@@ -162,7 +179,7 @@ public partial class MainWindow
         if (_strataState != "off")
             return null;
         var gen = ++_strataGen;
-        (_strataState, _strataError, _strataSince) = ("starting", "", DateTime.Now);
+        (_strataState, _strataError, _strataSince, _strataDown) = ("starting", "", DateTime.Now, 0);
         RefreshStrata();
         UnloadLocalModels();
         await UnloadSharedChatModelsAsync(CancellationToken.None);
@@ -189,14 +206,21 @@ public partial class MainWindow
     }
 
     // Strata makes way for another model on this GPU (the primary only: a connected PC's own models use its own GPU). Any thread.
-    private Task StrataMakeWayAsync(string why) =>
-        _settings.ShareHost.Length > 0 || _strataState == "off" ? Task.CompletedTask : Dispatcher.InvokeAsync(async () =>
+    // Done when the stop is, or after Strata.MakeWayBound: a stuck stop never holds a load (or another PC's chat) for longer.
+    private async Task StrataMakeWayAsync(string why)
+    {
+        if (_settings.ShareHost.Length > 0 || _strataState == "off")
+            return;
+        var stop = Dispatcher.InvokeAsync(async () =>
         {
             if (_strataState == "off")
                 return;
             Log($"Strata stopped to make room for {why}");
             await StrataStopHereAsync();
         }).Task.Unwrap();
+        if (await Task.WhenAny(stop, Task.Delay(Strata.MakeWayBound)) != stop)
+            Dispatcher.Invoke(() => Log($"Strata had not stopped after {Strata.MakeWayBound.TotalSeconds:0} s; {why} goes ahead"));
+    }
 
     // Whether role runs on a local model: a remote API worker (Flash Next Fast, which is Strata itself) never makes Strata leave.
     private bool LocalWorker(string role)
@@ -298,22 +322,34 @@ public partial class MainWindow
         bool Fail(string why) { Console.Error.WriteLine("strata-smoke: " + why); return false; }
         var calls = new List<string>();
         var fakeState = "stopped";
-        Strata.Runner = (_, args) =>
+        var (hang, stopDelay, stopDone) = (false, 0, false);
+        (Strata.ShortTimeout, Strata.StopTimeout, Strata.StartTimeout, Strata.MakeWayBound) = (TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
+        Strata.Runner = async (_, args, _) =>
         {
             var line = string.Join(' ', args);
             lock (calls)
                 calls.Add(line);
             if (line == "profile list")
-                return Task.FromResult((0, "smoke-profile  0000\n"));
+                return (0, "smoke-profile  0000\n");
             if (line.StartsWith("runtime start"))
+            {
+                if (hang)
+                    await new TaskCompletionSource().Task; // never answers, and never looks at its cancel
                 fakeState = "loading";
+            }
             if (line.StartsWith("runtime stop"))
-                fakeState = "stopped";
-            return Task.FromResult(line.StartsWith("runtime status")
+            {
+                stopDone = false;
+                await Task.Delay(stopDelay);
+                (fakeState, stopDone) = ("stopped", true);
+            }
+            return line.StartsWith("runtime status")
                 ? fakeState == "stopped" ? (3, """{"ok": false, "error": {"code": 3, "message": "not running"}}""")
+                : fakeState == "failed" ? (3, """{"ok": false, "error": {"code": 3, "message": "smoke load failed"}}""")
                 : (0, $$"""{"ok": true, "state": "{{fakeState}}", "generation_ready": {{(fakeState == "ready" ? "true" : "false")}}, "api_url": "http://127.0.0.1:1"}""")
-                : (0, """{"ok": true}"""));
+                : (0, """{"ok": true}""");
         };
+        int Count(string start) { lock (calls) return calls.Count(c => c.StartsWith(start)); }
         bool Saw(string start) { lock (calls) return calls.Any(c => c.StartsWith(start)); }
         void Clear() { lock (calls) calls.Clear(); }
         async Task<bool> Until(Func<bool> done)
@@ -336,6 +372,23 @@ public partial class MainWindow
         await StrataPressAsync();
         if (!Saw("runtime stop --profile smoke-profile --json") || StrataText.Text != "Start Strata")
             return Fail($"after Stop: \"{StrataText.Text}\"");
+
+        // A CLI call that never ends: it fails at its limit with that message, and the next press works (the gate is free).
+        hang = true;
+        var press = StrataPressAsync();
+        if (await Task.WhenAny(press, Task.Delay(10000)) != press || _strataState != "off" || !_strataError.Contains("did not finish"))
+            return Fail($"a hung strata call: done {press.IsCompleted}, state {_strataState}, error \"{_strataError}\"");
+        hang = false;
+        Clear();
+        press = StrataPressAsync();
+        if (await Task.WhenAny(press, Task.Delay(10000)) != press || !Saw("runtime start") || _strataState != "starting")
+            return Fail($"after a hung call the next start: state {_strataState}, calls [{string.Join("|", calls)}]");
+
+        // Strata stops by itself while starting: its error is toasted within two polls, not after 20 minutes.
+        fakeState = "failed";
+        Clear();
+        if (!await Until(() => _strataState == "off") || !ToastsOf("Strata: smoke load failed").Any() || Count("runtime status") > 2)
+            return Fail($"a failed start: state {_strataState}, error \"{_strataError}\", status calls {Count("runtime status")}");
 
         async Task<string?> Running()
         {
@@ -374,6 +427,32 @@ public partial class MainWindow
             catch (Exception) { } // no sd-server in the smoke's data folder: only the make-way before it matters
             if (!Saw("runtime stop") || _strataState != "off")
                 return Fail("an image generation did not stop Strata");
+
+            // A turn's engine starts after Strata's stop has finished (the callers await FreeGpuForChatAsync, then Start).
+            if (await Running() is { } e4) return Fail(e4);
+            stopDelay = 500;
+            await FreeGpuForChatAsync(local.Role);
+            stopDelay = 0;
+            if (!stopDone || _strataState != "off")
+                return Fail($"the engine would start before Strata stopped: stop done {stopDone}");
+
+            // A project run led by a remote worker makes way when its Reviewer is local; Lead only (solo) does not.
+            var (conv, mode) = (_codeConv, _settings.WorkflowMode);
+            try
+            {
+                _codeConv = new ConversationStore.Conversation { Worker = flash.Role };
+                _settings.WorkflowMode = "solo";
+                if (await Running() is { } e5) return Fail(e5);
+                StrataMakeWayForRun();
+                await Task.Delay(300);
+                if (Saw("runtime stop") || RunLead != flash.Role)
+                    return Fail($"a solo run led by Flash Next Fast stopped Strata (lead {RunLead})");
+                _settings.WorkflowMode = "dual";
+                StrataMakeWayForRun();
+                if (!await Until(() => Saw("runtime stop")) || _strataState != "off")
+                    return Fail("a run with a remote Lead and a local Reviewer did not stop Strata");
+            }
+            finally { (_codeConv, _settings.WorkflowMode) = (conv, mode); }
         }
         finally
         {

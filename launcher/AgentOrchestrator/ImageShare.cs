@@ -493,7 +493,9 @@ internal static class ImageShare
             if (Strata is not { } strata || !request.Path.StartsWith(AgentOrchestrator.Strata.Prefix, StringComparison.Ordinal))
                 return Error(404, $"No such path: {request.Path}");
             var (port, key) = strata();
-            return await ProxyAsync(stream, lines, rest, port, _stop.Token, l => AgentOrchestrator.Strata.ForwardHead(l, key),
+            if (AgentOrchestrator.Strata.ForwardHead(lines, key) is null)
+                return Error(400, "That path is not under /strata/v1/");
+            return await ProxyAsync(stream, lines, rest, port, _stop.Token, l => AgentOrchestrator.Strata.ForwardHead(l, key)!,
                 "Strata is not running on the primary PC: press Start Strata");
         }
 
