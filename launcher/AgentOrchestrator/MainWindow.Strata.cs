@@ -34,10 +34,13 @@ public partial class MainWindow
         Strata.RunAsync(StrataCommand, Strata.DataDir(_settings.StrataDataDir, StrataCommand), args);
 
     // Strata's status: of the first thing `launch` runs (started here, by dist/Strata.bat or Strata's app), else of the profile
-    // setting's (or the first profile's) runtime; null when there is no profile to ask.
+    // setting's (or the first profile's) runtime; null when there is no profile to ask. While a launch from here is at work and not
+    // listed yet (stopping the old server), it is starting: another profile's runtime says nothing about it.
     private async Task<Strata.Status?> StrataStatusAsync()
     {
         var running = Strata.Running((await StrataRunAsync("launch", "--status", "--output", "json")).Output);
+        if (running is not [_, ..] && _strataLaunch is { IsCompleted: false })
+            return new(false, "starting", 8080, "");
         if ((running is [var first, ..] ? first : await StrataProfileAsync()) is not { } profile)
             return null;
         var (code, output) = await StrataRunAsync("runtime", "status", "--profile", profile, "--output", "json");
@@ -172,11 +175,14 @@ public partial class MainWindow
     }
 
     // The whole start without the window (its Start, and the phone's web app): here, or on a connected PC through the primary.
-    // The choices are saved (AppSettings.StrataVision/StrataProjection) as the next ones shown.
+    // A start (Strata off) saves the choices (AppSettings.StrataVision/StrataProjection) as the next ones shown.
     internal Task StrataStartAsync(bool vision, bool projection)
     {
-        (_settings.StrataVision, _settings.StrataProjection) = (vision, projection);
-        _settings.Save();
+        if (_strataState == "off")
+        {
+            (_settings.StrataVision, _settings.StrataProjection) = (vision, projection);
+            _settings.Save();
+        }
         return StrataActAsync((vision, projection));
     }
 
@@ -263,24 +269,26 @@ public partial class MainWindow
             return code != 0 ? Strata.Message(output) ?? $"strata exited with code {code}" : "no Strata launch preset found (strata launch --list-presets)";
         if (gen != _strataGen)
             return null; // stopped meanwhile
-        (code, output) = await StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection));
+        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection));
+        _strataLaunch = Strata.Launch; // before the StartTimeout wait: the polls meanwhile know a launch is at work
+        (code, output) = await launch;
         if (gen != _strataGen)
             return null;
-        _strataLaunch = Strata.Launch;
         if (code is not (0 or Strata.StillLoading))
             return Strata.Message(output) ?? $"strata exited with code {code}";
         Log($"Strata starting (preset {preset}, vision {(vision ? "cpu" : "off")}, projection {(projection ? "on" : "off")})");
         return null;
     }
 
-    // `launch --stop`; when launch runs nothing, the runtime of the profile setting (or the first profile): one started another way.
+    // `launch --stop`; when launch runs nothing and no launch from here is at work (it may not be listed yet), the runtime of the
+    // profile setting (or the first profile): one started another way.
     private async Task<string?> StrataStopHereAsync()
     {
+        var fromHere = _strataLaunch is { IsCompleted: false };
         _strataGen++;
         (_strataState, _strataLaunch) = ("off", null);
         RefreshStrata();
-        var running = Strata.Running((await StrataRunAsync("launch", "--status", "--output", "json")).Output);
-        var (code, output) = running is []
+        var (code, output) = !fromHere && Strata.Running((await StrataRunAsync("launch", "--status", "--output", "json")).Output) is []
             ? await StrataRunAsync("runtime", "stop", "--profile", await StrataProfileAsync() ?? "", "--json")
             : await StrataRunAsync("launch", "--stop");
         Log("Strata stopped" + (code == 0 ? "" : $" (exit code {code})"));
@@ -416,6 +424,7 @@ public partial class MainWindow
         var calls = new List<string>();
         var (fakeState, launchEnv) = ("stopped", "");
         var (launched, hangPresets, stopDelay, stopDone, launchCancelled) = (false, false, 0, false, false);
+        var quietLaunch = false; // set: `launch --preset` leaves Strata stopped and unlisted (still stopping the old server)
         TaskCompletionSource? hangLaunch = null; // set: `launch --preset` answers only when it completes, as a 10-30 minute load
         (Strata.ShortTimeout, Strata.StopTimeout, Strata.StartTimeout, Strata.MakeWayBound) = (TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
         Strata.Runner = async (command, dataDir, args, ct) =>
@@ -433,7 +442,9 @@ public partial class MainWindow
                 case ["launch", "--status", ..]:
                     return (0, launched && fakeState != "stopped" ? """{"ok": true, "running": [{"name": "best-speed", "profile": "launch-best-speed", "state": "starting"}]}""" : """{"ok": true, "running": []}""");
                 case ["launch", "--preset", ..]:
-                    (launchEnv, launched, fakeState) = (command + "|" + dataDir, true, "loading");
+                    launchEnv = command + "|" + dataDir;
+                    if (!quietLaunch)
+                        (launched, fakeState) = (true, "loading");
                     ct.Register(() => launchCancelled = true); // a kill would take the server with it
                     if (hangLaunch is { } loading)
                         await loading.Task;
@@ -526,6 +537,9 @@ public partial class MainWindow
         if (await popped is not null || !Saw("launch --preset Best Speed --vision off" + on) || _strataState != "starting"
             || AppSettings.Load() is not { StrataVision: false, StrataProjection: true })
             return Fail($"StrataStartAsync: state {_strataState}, calls [{Calls()}]");
+        await StrataStartAsync(true, false); // already starting: nothing starts, nothing is saved
+        if (_strataState != "starting" || AppSettings.Load() is not { StrataVision: false, StrataProjection: true })
+            return Fail($"StrataStartAsync while starting: state {_strataState}, saved {AppSettings.Load().StrataVision}/{AppSettings.Load().StrataProjection}");
         await StrataPressAsync();
         if (_strataState != "off")
             return Fail("Stop after StrataStartAsync");
@@ -575,6 +589,40 @@ public partial class MainWindow
         hangLaunch = null;
         if (cancelled)
             return Fail("the loading launch was cancelled");
+
+        // `launch --restart` still stopping the old server (launch --status lists nothing, the runtime is stopped) through several
+        // polls, all inside the StartTimeout window: the start keeps waiting on the launch, then runs.
+        (quietLaunch, hangLaunch, fakeState, launched, Strata.StartTimeout) = (true, new TaskCompletionSource(), "stopped", false, TimeSpan.FromSeconds(10));
+        Clear();
+        answered = Answer(true);
+        press = StrataPressAsync();
+        for (var i = 0; i < 50 && _strataState == "starting"; i++)
+            await Task.Delay(100);
+        if (await answered is null || _strataState != "starting" || Count("launch --status") < 2)
+            return Fail($"an unlisted launch failed the start: state {_strataState}, error \"{_strataError}\", calls [{Calls()}]");
+        (launched, fakeState) = (true, "ready");
+        if (!await Until(() => _strataState == "running"))
+            return Fail($"the unlisted launch never ran: state {_strataState}");
+        hangLaunch.SetResult();
+        if (await Task.WhenAny(press, Task.Delay(10000)) != press)
+            return Fail("the start never finished after its launch did");
+        await StrataPressAsync();
+
+        // Stop in that window stops the launch (`launch --stop`), never the first profile's runtime.
+        (hangLaunch, fakeState, launched, Strata.StartTimeout) = (new TaskCompletionSource(), "stopped", false, TimeSpan.FromSeconds(2));
+        Clear();
+        answered = Answer(true);
+        press = StrataPressAsync();
+        if (!await Until(() => Saw("launch --preset")) || await answered is null)
+            return Fail("no launch for the stop in the unlisted window");
+        Clear();
+        await StrataPressAsync();
+        if (!Saw("launch --stop") || Saw("runtime stop") || _strataState != "off")
+            return Fail($"Stop of an unlisted launch: state {_strataState}, calls [{Calls()}]");
+        hangLaunch.SetResult();
+        (hangLaunch, quietLaunch) = (null, false);
+        if (await Task.WhenAny(press, Task.Delay(10000)) != press)
+            return Fail("the stopped start never finished");
 
         // Unload all stops Strata.
         if (await Running() is { } e1) return Fail(e1);
