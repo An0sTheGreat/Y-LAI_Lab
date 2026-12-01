@@ -4915,6 +4915,8 @@ for step, arg in json.loads(os.environ["FAKE_PI_STEPS"]):
     elif step == "note_prompt":  # the engine's continuation prompt, delivered: its user message
         out({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": taken["prompt"]["message"]}]}})
         open(os.environ["FAKE_PI_NOTEFILE"], "w").write(taken["prompt"]["message"])
+    elif step == "note_steer":  # the last steer taken, delivered: its user message
+        out({"type": "message_end", "message": {"role": "user", "content": [{"type": "text", "text": taken["steer"]["message"]}]}})
     elif step == "settle":
         out({"type": "agent_settled"})
     elif step == "drain":  # the types of every command the engine sent that no "take" asked for, once it closes Pi's stdin
@@ -4936,7 +4938,7 @@ class PiSteerTests(unittest.TestCase):
     setUp = CodeTests.setUp
     turn = PiEngineTests.turn
 
-    def steered(self, steps, *steers):
+    def steered(self, steps, *steers, **request):
         """Runs a turn whose launcher sends `steers` at once (before the engine is ready for them); returns its steered keys."""
         script = self.cfg / "fake_pi.py"
         script.write_text(FAKE_PI, encoding="utf-8")
@@ -4952,7 +4954,7 @@ class PiSteerTests(unittest.TestCase):
         threading.Thread(target=send_now, daemon=True).start()  # (a big steer waits for the engine's reader)
         with patch.object(orchestrator.sys, "stdin", stdin), patch.object(orchestrator, "pi_command", lambda: [sys.executable, str(script)]), \
                 patch.dict(os.environ, {"FAKE_PI_STEPS": json.dumps(steps)}):
-            code, events, _ = self.turn([], [{"role": "user", "content": "look around"}])
+            code, events, _ = self.turn([], [{"role": "user", "content": "look around"}], **request)
         self.assertEqual(code, 0)
         self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
         return [d["key"] for e, d in events if e == "steered"]
@@ -4962,6 +4964,25 @@ class PiSteerTests(unittest.TestCase):
         steps = [["take", "prompt"], ["take", "steer"], ["take", "steer"], ["take", "steer"], ["user", None], ["user", None],
                  ["user", None], ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
         self.assertEqual(self.steered(steps, *({"steer": f"note {k}", "key": k} for k in ("k1", "k2", "k3"))), ["k1", "k2"])
+
+    def test_our_reminder_is_not_a_launcher_steer_while_an_earlier_note_waits(self):
+        # a repeat warning is queued (not yet delivered) when the todo reminder goes out; Pi delivers the reminder, then the
+        # launcher's k1 (k2 stays the launcher's): k1 counts once, the reminder never, though the warning is first among our notes
+        same = ["tool", {"name": "read", "args": {"path": "a"}, "result": "x"}]
+        tools = [x for n in range(orchestrator.TODO_REMINDER_CALLS - 4) for x in (["tool", {"name": "read", "args": {"path": str(n)}, "result": str(n)}], ["ctx", None])]
+        steps = [["take", "prompt"], ["take", "steer"], ["take", "steer"], ["user", None], *[same, ["ctx", None]] * 4, *tools,
+                 ["take", "steer"], ["note_steer", None], ["user", None], ["say", {"text": "Done."}], ["ctx", None], ["settle", None]]
+        self.assertEqual(self.steered(steps, *({"steer": f"note {k}", "key": k} for k in ("k1", "k2")), todo=["[-] build"]), ["k1"])
+
+    def test_the_reply_to_a_reminder_taken_after_the_report_does_not_replace_it(self):
+        # Pi took the reminder after starting the call that wrote the report, then answered it: the report stays the answer
+        tools = [x for n in range(orchestrator.TODO_REMINDER_CALLS) for x in (["tool", {"name": "read", "args": {"path": str(n)}, "result": str(n)}], ["ctx", None])]
+        head = [["take", "prompt"], ["user", None], *tools, ["say", {"text": "Report."}], ["ctx", None], ["take", "steer"], ["note_steer", None]]
+        todo = [["tool", {"name": "todo", "args": {"items": ["[x] build"]}, "result": "CHECKLIST"}], ["ctx", None]]
+        for after, reply in (([], "Report."), (todo, "Report."),  # answered in words, or with a todo call and words
+                             ([["tool", {"name": "read", "args": {"path": "z"}, "result": "z"}], ["ctx", None]], "Updated.")):  # back at work
+            _, events, _ = self.run_fake([*head, *after, ["say", {"text": "Updated."}], ["ctx", None], ["settle", None]], todo=["[-] build"])
+            self.assertEqual([d["text"] for e, d in events if e == "code_reply"], [reply])
 
     def run_fake(self, steps, role_extra=None, **request):
         script = self.cfg / "fake_pi.py"
