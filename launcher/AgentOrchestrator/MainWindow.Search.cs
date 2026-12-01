@@ -390,14 +390,7 @@ public partial class MainWindow
             await _searchRun;
             if (Rows() != "code,chat")
                 return Fail("Show archived off: " + Rows());
-            // refused while a Code reply runs: a toast, the palette stays
-            ToastStack.Children.Clear();
-            (_chatBusy, _turn) = (true, _code);
-            SelectSearchRow(0);
-            Press(Key.Enter);
-            (_chatBusy, _turn) = (busy, turn);
-            if (!Toasted("Wait for the reply or run to finish") || SearchOverlay.Visibility != Visibility.Visible)
-                return Fail("a refused open");
+            SelectSearchRow(0); // (a Code reply no longer refuses an open: it is parked, CodeParkSmoke)
             Press(Key.Down);
             Press(Key.Enter);
             if (SearchOverlay.Visibility == Visibility.Visible || NavChat.IsChecked != true || _chatConv?.Id != chat.Id)

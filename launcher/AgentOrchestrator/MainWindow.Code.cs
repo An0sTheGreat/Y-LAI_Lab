@@ -19,8 +19,9 @@ public partial class MainWindow
     // talked to before it worked in a folder (a Remote API model, say), while it is set up.
     private RoleCard? CodeTarget() => TalkTarget(_codeConv?.Worker);
 
-    // A project run keeps working while the user opens another Code conversation: its view and state are parked off screen
-    // and keep collecting its output; opening that conversation again brings them back (as ParkChatTurn does for Chat).
+    // A project run or a Code reply keeps working while the user opens another Code conversation: its view and state are parked
+    // off screen and keep collecting its output; opening that conversation again brings them back (as ParkChatTurn does for Chat).
+    // Only one thing works at a time (RunTurn refuses a second), so one parked view is enough: a finished one it replaces is saved.
     private sealed class ParkedCode
     {
         public required Conversation View;
@@ -35,7 +36,7 @@ public partial class MainWindow
     private Conversation? _runCode; // the project run's conversation (ResetRunView)
     private string _runProject = ""; // the project run's folder (Start_Click)
     private Conversation RunConv => _runCode ?? _code;
-    private bool CodeWorking => _process is not null && RunConv == _code;
+    private bool CodeWorking => _process is not null && RunConv == _code || _chatBusy && _turn == _code;
 
     private ParkedCode? ParkedOf(Conversation c) => _codeParked is { } p && p.View == c ? p : null;
     private ConversationStore.Conversation? CodeConvOf(Conversation c) => ParkedOf(c) is { } p ? p.Conv : _codeConv;
@@ -156,10 +157,11 @@ public partial class MainWindow
     // A completed Code turn: its exchange is in the history. When the worker asked for the run (and the folder was not
     // changed meanwhile: the run would start in another folder) the user is asked; only Start starts it. The Start project
     // button and Ctrl+Enter, the user's own, start it at once. StartCodeProject refuses a folder without PROJECT.md.
-    private void CodeTurnFinished()
+    // A turn that finished parked (the user is in another conversation) is saved to its own; its run request is dropped.
+    private void CodeTurnFinished(Conversation? of = null)
     {
-        SaveCodeConversation();
-        var requested = _codeStartRequested && SameFolder(SelectedProjectPath(), _codeConv?.Folder);
+        SaveCodeConversation(of);
+        var requested = _codeStartRequested && (of is null || ParkedOf(of) is null) && SameFolder(SelectedProjectPath(), _codeConv?.Folder);
         _codeStartRequested = false;
         if (requested && Choose("Start the project run?", $"The model asked to start the project run in {Path.GetFileName(SelectedProjectPath().TrimEnd('\\', '/'))}.",
                 ("Start", "start"), ("Not now", "later")) == "start")
@@ -570,11 +572,6 @@ public partial class MainWindow
     // "Main" one, when there is one), in sidebar project `groupId` when given. Earlier ones stay in the sidebar; a folder may have several.
     private void NewCodeConversation(string? folder = null, string? groupId = null, bool preset = true)
     {
-        if (_chatBusy && _turn.IsCode)
-        {
-            Toast("Wait for the reply or run to finish", "#F7C873");
-            return;
-        }
         if ((folder ?? PickFolder("Choose the folder to work in")) is not { } chosen || !DiscardWorkerEdits()) // the switch below rebuilds the tab
             return;
         CloseCodeConversation();
@@ -604,8 +601,8 @@ public partial class MainWindow
         return true;
     }
 
-    // A sidebar row: shows the saved conversation in the Code view, in its own folder. Refused while a Code turn is active
-    // (it would change the conversation that turn belongs to); a project run's conversation is parked (CloseCodeConversation).
+    // A sidebar row: shows the saved conversation in the Code view, in its own folder. A working conversation (a project run
+    // or a Code reply) is parked meanwhile (CloseCodeConversation); its row brings it back.
     private void OpenCodeConversation(string id)
     {
         _newReplies.Remove(id); // its new reply is seen
@@ -621,12 +618,6 @@ public partial class MainWindow
         }
         else if (_codeConv?.Id != id && _store.Get(id) is { } conversation)
         {
-            if (_chatBusy && _turn.IsCode) // a chat's reply leaves Code conversations free
-            {
-                Toast("Wait for the reply or run to finish", "#F7C873");
-                RefreshSidebarList(); // the clicked row unchecks itself
-                return;
-            }
             if (conversation.Folder.Length > 0 && !Path.IsPathFullyQualified(conversation.Folder)) // hand-edited or damaged ("": no folder yet)
             {
                 Toast("This chat has no folder, so it can't be opened", "#FF667A");
@@ -730,17 +721,20 @@ public partial class MainWindow
     }
 
     // After a completed turn or an extra-folder change; the sidebar shows the new title and time.
-    private void SaveCodeConversation()
+    // of: a turn's view, which may be parked (then its own conversation, folders and contexts are saved).
+    private void SaveCodeConversation(Conversation? of = null)
     {
-        if (_codeConv is not { } c)
+        var view = of ?? _code;
+        var p = ParkedOf(view);
+        if (CodeConvOf(view) is not { } c)
             return;
-        c.Folders = CodeExtraFolders.ToList();
-        c.Messages = _code.History.ToList();
-        c.Context = _codeContext;
-        c.Contexts = new(_codeContexts);
-        c.Tokens = _code.Tokens;
-        (c.Summary, c.SummaryCovers) = (_code.Summary, _code.SummaryCovers);
-        c.MemoryUsed |= _code.MemoryUsed;
+        c.Folders = (p?.Folders ?? CodeExtraFolders).ToList();
+        c.Messages = view.History.ToList();
+        c.Context = p is null ? _codeContext : p.Context;
+        c.Contexts = new(ContextsOf(view));
+        c.Tokens = view.Tokens;
+        (c.Summary, c.SummaryCovers) = (view.Summary, view.SummaryCovers);
+        c.MemoryUsed |= view.MemoryUsed;
         c.Title ??= TakeTurnTitle();
         StoreDo(() => _store.Save(c));
         RefreshSidebarList();

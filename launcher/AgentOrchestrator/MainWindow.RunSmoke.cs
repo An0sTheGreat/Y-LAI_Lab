@@ -64,4 +64,65 @@ public partial class MainWindow
             try { Directory.Delete(folder, true); } catch (IOException) { }
         }
     }
+
+    // --run-smoke too: a Code reply keeps running while the user opens another Code conversation. Its view is parked and keeps
+    // streaming (and its to-do list stays its own); its end saves to its own conversation; opening it again shows it live.
+    internal async Task<bool> CodeParkSmoke()
+    {
+        await Task.Delay(100);
+        bool Fail(string why) { Console.Error.WriteLine("codepark-smoke: " + why); return false; }
+        var folder = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        ConversationStore.Conversation? a = null, b = null;
+        void Ev(string json) { _lines.Enqueue(LauncherLogic.EventPrefix + json); DrainLines(); }
+        try
+        {
+            NewCodeConversation(folder, preset: false);
+            if ((a = _codeConv) is null)
+                return Fail("no Code conversation A");
+            b = _store.Create(folder)!;
+            (b.Title, b.Messages) = ("Other", [new("user", "Earlier"), new("assistant", "Before")]);
+            _store.Save(b);
+            StartTurn(_code, "Hello A", "planner");
+            var viewA = _code;
+            ToastStack.Children.Clear();
+            OpenCodeConversation(b.Id);
+            if (_codeConv != b || _code == viewA || ToastStack.Children.Count != 0 || !_chatBusy || RunningId != a.Id || _code.History.Count != 2)
+                return Fail($"opening B during A's reply: shown {_codeConv?.Title}, toasts {ToastStack.Children.Count}, running {RunningId}");
+            var shownB = CodePanel.Children.Count;
+            Ev("""{"e":"delta","role":"planner","kind":"text","text":"Parked reply"}""");
+            bool InA(DependencyObject? o) { while (o is not null && o != viewA.Panel) o = LogicalTreeHelper.GetParent(o); return o is not null; }
+            if (_reply is not { } reply || !InA(reply.Content) || reply.Block?.Text.ToString() != "Parked reply" || CodePanel.Children.Count != shownB)
+                return Fail($"the delta did not land in A's parked view: in A {_reply is { } r && InA(r.Content)}, block \"{_reply?.Block?.Text}\", B's panel {shownB} -> {CodePanel.Children.Count}");
+            Ev("""{"e":"tool","role":"planner","name":"todo","args":"{\"items\":[\"[x] one\",\"[-] two\"]}","result":"ok"}""");
+            if (_webTodos.GetValueOrDefault(a.Id) is not { Count: 2 } || _webTodos.ContainsKey(b.Id) || CodeTodo.Visibility == Visibility.Visible)
+                return Fail("the to-do list is not A's alone");
+            // Enter in B while A replies: queued for B, A's reply is not stopped
+            CodeInput.Text = "for B";
+            SendOrQueue(_code, interrupts: true);
+            if (_codeQueue.Count != 1 || _interruption is not null || !_chatBusy)
+                return Fail("a message typed in B during A's reply was not queued");
+            _codeQueue.Clear();
+            RefreshQueue(_code);
+            FinishChatTurn(0, false, null);
+            if (_store.Get(a.Id)?.Messages is not [{ Content: "Hello A" }, { Role: "assistant" } said] || !said.Content.Contains("Parked reply"))
+                return Fail("A's saved messages lack the reply");
+            if (_store.Get(b.Id)?.Messages is not { Count: 2 } bSaved || bSaved.Any(m => m.Content.Contains("Parked reply")) || _codeConv != b || _code.History.Count != 2)
+                return Fail("the reply reached B");
+            OpenCodeConversation(a.Id);
+            if (_codeConv != a || _code != viewA || CodePanel != viewA.Panel || _code.History.Count != 2 || !InA(reply.Content))
+                return Fail("reopening A does not show its reply");
+            return true;
+        }
+        finally
+        {
+            if (_chatBusy)
+                SetChatBusy(false);
+            CloseCodeConversation();
+            foreach (var c in new[] { a, b })
+                if (c is not null)
+                    _store.Delete(c.Id);
+            try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+    }
 }
