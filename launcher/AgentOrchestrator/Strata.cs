@@ -12,7 +12,7 @@ internal static class Strata
 {
     public const string DefaultCommand = @"W:\Strata\terminal\current\bin\strata.cmd", KeyEnv = "STRATA_API_KEY", WorkerTitle = "Flash Next Fast",
         DefaultModel = "qwen3.8-flash-next-iq3_xxs", SharePath = "/share/strata", Prefix = "/strata/v1/";
-    public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(20);
+    public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(40); // loads take up to 30
 
     // (command, STRATA_DATA_DIR or "", args, cancelled at the call's limit) -> (exit code, stdout). The real one runs the command
     // hidden; tests put a fake here.
@@ -25,7 +25,8 @@ internal static class Strata
     // The start (`launch --preset ... --no-tui`) returns only once the model is ready, minutes later (Strata's runtime.start waits
     // 10-30 min). It is never cancelled: the detached runtime host is still a child in its process tree, so a kill would take the
     // server with it. It skips the gate (a stop or a status runs meanwhile) and is waited on for StartTimeout, long enough for a
-    // refusal (no such preset, say); then the start stops waiting (StillLoading) and the polls carry on. Launch: that call.
+    // refusal (no such preset, say); then the start stops waiting (StillLoading) and the polls carry on. Launch: that call, set
+    // before RunAsync's first await (the caller reads it before awaiting the StartTimeout window).
     public const int StillLoading = -2;
     public static Task<(int Code, string Output)>? Launch { get; private set; }
 
@@ -54,6 +55,8 @@ internal static class Strata
     // stderr when stdout is not JSON (`launch` prints its steps on stdout and "strata: <why>" on stderr).
     private static async Task<(int, string)> RunHiddenAsync(string command, string dataDir, string[] args, CancellationToken ct)
     {
+        if (args is ["launch", "--preset", ..])
+            return await RunLaunchAsync(command, dataDir, args);
         var info = new ProcessStartInfo(command) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in args)
             info.ArgumentList.Add(arg);
@@ -91,6 +94,44 @@ internal static class Strata
         }
     }
 
+    // The launch runs for minutes and outlives AO, so AO holds none of its pipes (one that breaks when AO quits could kill it): cmd
+    // sends its output to <data>\logs\strata-launch.log (new each start). The outcome is its exit code; a failure's text the log's
+    // last line.
+    private static async Task<(int, string)> RunLaunchAsync(string command, string dataDir, string[] args)
+    {
+        var log = Path.Combine(MainWindow.LogsRoot, "strata-launch.log");
+        try
+        {
+            if (args.Prepend(command).Any(a => a.Contains('"')))
+                throw new InvalidOperationException("an argument has a quote");
+            Directory.CreateDirectory(MainWindow.LogsRoot);
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), LaunchLine(command, args, log)) { UseShellExecute = false, CreateNoWindow = true };
+            if (dataDir.Length > 0)
+                info.Environment["STRATA_DATA_DIR"] = dataDir;
+            using var process = Process.Start(info)!;
+            await process.WaitForExitAsync();
+            if (process.ExitCode == 0)
+                return (0, "");
+            using var reader = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); // the server it started may hold it
+            var last = "";
+            while (await reader.ReadLineAsync() is { } line)
+                last = line.Trim().Length > 0 ? line.Trim() : last;
+            return (process.ExitCode, last);
+        }
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return (-1, JsonSerializer.Serialize(new { ok = false, error = new { message = $"Could not run {command}: {x.Message}" } }));
+        }
+    }
+
+    // cmd's arguments for the launch: /s drops only the outer quotes, so the quoted command, the arguments with spaces or cmd's
+    // operators (a preset "Best Speed") and the log keep theirs. No argument holds a quote (RunLaunchAsync refuses one).
+    public static string LaunchLine(string command, string[] args, string log)
+    {
+        static string Quote(string arg) => arg.Length == 0 || arg.IndexOfAny([' ', '\t', '&', '|', '<', '>', '^', '(', ')']) >= 0 ? $"\"{arg}\"" : arg;
+        return $"/d /s /c \"\"{command}\" {string.Join(' ', args.Select(Quote))} > \"{log}\" 2>&1\"";
+    }
+
     // The setting, else strata.cmd on PATH, else the default install.
     public static string Command(string setting) =>
         setting.Trim().Length > 0 ? setting.Trim()
@@ -101,27 +142,32 @@ internal static class Strata
     public static string? FirstProfile(string output) =>
         output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0)?.Split(' ', '\t')[0] is { Length: > 0 } p && !p.StartsWith('{') ? p : null;
 
-    // STRATA_DATA_DIR: the setting, else the folder above the install's terminal\ (W:\Strata\terminal\current\bin\strata.cmd -> W:\Strata).
+    // STRATA_DATA_DIR: the setting, else the folder above the install's terminal\ (W:\Strata\terminal\current\bin\strata.cmd -> W:\Strata);
+    // "" for a command of another shape (the environment's own STRATA_DATA_DIR, if any, stays).
     public static string DataDir(string setting, string command) =>
-        setting.Trim() is { Length: > 0 } set ? set : Up(command, 4) ?? "";
+        setting.Trim() is { Length: > 0 } set ? set : Install(command)?.Root ?? "";
 
-    private static string? Up(string path, int levels)
+    // <root>\terminal\<x>\bin\strata.cmd -> (<root>, <root>\terminal\<x>); null for any other command (nothing is derived from it).
+    private static (string Root, string Dir)? Install(string command)
     {
-        string? dir = path;
-        for (var i = 0; i < levels && dir is not null; i++)
-            dir = Path.GetDirectoryName(dir);
-        return dir is { Length: > 0 } ? dir : null;
+        static bool Is(string? path, string name) => string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase);
+        var bin = Path.GetDirectoryName(command);
+        var dir = Path.GetDirectoryName(bin);
+        var terminal = Path.GetDirectoryName(dir);
+        return Is(command, "strata.cmd") && Is(bin, "bin") && Is(terminal, "terminal") && Path.GetDirectoryName(terminal) is { Length: > 0 } root ? (root, dir!) : null;
     }
 
     // The start, as dist/Strata.bat's: the preset, vision on the CPU or off, the experimental speed projection (layers 4-44) set
-    // or its four settings turned off (an "off" --set removes the flag, also the one the preset itself carries), headless.
+    // or its four settings turned off (an "off" --set removes the flag, also the one the preset itself carries), headless. The
+    // projection's file is in the install (Install); a command of another shape sets nothing for it, as the preset has it.
     public static string[] LaunchArgs(string command, string preset, bool vision, bool projection)
     {
         var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
-        var file = Path.Combine(Up(command, 2) ?? "", "data", "experimental-speed-projection", "Qwen3.8-Flash-Next-experimental-speed-projection.gguf");
-        string[] sets = projection
-            ? [$"control-vector-scaled={file}:1.0", "control-vector-layer-range=4-44", "cvec-mode=project", "cvec-dir=per-layer"]
-            : ["control-vector-scaled=off", "control-vector-layer-range=off", "cvec-mode=off", "cvec-dir=off"];
+        string[] sets = !projection ? ["control-vector-scaled=off", "control-vector-layer-range=off", "cvec-mode=off", "cvec-dir=off"]
+            : Install(command) is { } install
+            ? [$"control-vector-scaled={Path.Combine(install.Dir, "data", "experimental-speed-projection", "Qwen3.8-Flash-Next-experimental-speed-projection.gguf")}:1.0",
+               "control-vector-layer-range=4-44", "cvec-mode=project", "cvec-dir=per-layer"]
+            : [];
         foreach (var set in sets)
             args.AddRange(["--set", set]);
         args.AddRange(["--restart", "--no-tui"]);
@@ -238,6 +284,17 @@ internal static class Strata
             Assert(got == "launch --preset Best Speed --vision " + want + tail, $"the launch for vision {vision}, projection {projection}: {got}");
         }
         Assert(LaunchArgs(cmd, "Best Speed", true, true)[2] == "Best Speed", "the preset is one argument");
+        // Only an install's shape (<root>\terminal\<x>\bin\strata.cmd) gives the data folder and the projection's file.
+        Assert(DataDir("", @"d:\st\Terminal\v2\BIN\Strata.CMD") == @"d:\st" && DataDir("", @"C:\a\b\c\strata.cmd") == "" && DataDir("", @"C:\tools\strata.cmd") == ""
+            && DataDir("", @"C:\a\terminal\x\bin\other.cmd") == "", "the data folder only from an install's command");
+        foreach (var other in new[] { @"C:\a\b\c\strata.cmd", @"C:\tools\strata.cmd", "strata.cmd" })
+            Assert(string.Join(' ', LaunchArgs(other, "Best Speed", false, true)) == "launch --preset Best Speed --vision off" + tail
+                && string.Join(' ', LaunchArgs(other, "Best Speed", false, false)) == "launch --preset Best Speed --vision off" + off + tail, "no projection file from " + other);
+        // The launch through cmd: the quoted command, a preset and a path with spaces each one argument, the output to the log.
+        var line = LaunchLine(@"C:\Program Files\S\terminal\current\bin\strata.cmd", ["launch", "--preset", "Best Speed", "--set", @"control-vector-scaled=C:\A B\p.gguf:1.0", "--set", "cvec-mode=off", "--no-tui"],
+            @"C:\Users\A B\logs\strata-launch.log");
+        Assert(line == @"/d /s /c """"C:\Program Files\S\terminal\current\bin\strata.cmd"" launch --preset ""Best Speed"" --set ""control-vector-scaled=C:\A B\p.gguf:1.0"" --set cvec-mode=off --no-tui > ""C:\Users\A B\logs\strata-launch.log"" 2>&1""",
+            "the launch's cmd line: " + line);
         const string presets = """{"schema_version": 1, "ok": true, "presets": [{"name": "Office"}, {"name": "best speed"}]}""";
         Assert(Preset("", presets) == "best speed" && Preset("", """{"ok": true, "presets": [{"name": "Office"}, {"name": "Home"}]}""") == "Office"
             && Preset(" Home ", presets) == "Home" && Preset("", """{"ok": true, "presets": []}""") is null && Preset("", "") is null, "the preset");
