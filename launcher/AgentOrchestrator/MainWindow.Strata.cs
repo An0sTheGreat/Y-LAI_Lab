@@ -57,6 +57,12 @@ public partial class MainWindow
             Forget(StrataProbeAsync()); // Strata may be running from before AO started
     }
 
+    private async Task StrataWatchAsync()
+    {
+        try { await StrataProbeAsync(); }
+        finally { _strataPolling = false; }
+    }
+
     private async Task StrataProbeAsync()
     {
         var gen = _strataGen;
@@ -84,19 +90,33 @@ public partial class MainWindow
         StrataText.Text = _strataState switch
         {
             "starting" => $"Starting Strata… {(int)(DateTime.Now - _strataSince).TotalMinutes}:{(DateTime.Now - _strataSince).Seconds:00}",
-            "running" => "Strata running",
+            "running" => "Stop Strata",
             _ => "Start Strata",
         };
+        if (_strataState == "running") // running: the press stops it, in red
+            StrataText.Foreground = StrataStopBrush;
+        else
+            StrataText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
         StrataButton.ToolTip = _strataState == "off" ? "Start Strata on the primary PC" : "Stop Strata";
     }
 
+    private static readonly System.Windows.Media.SolidColorBrush StrataStopBrush = new(System.Windows.Media.Color.FromRgb(0xFF, 0x66, 0x7A));
+    internal static bool NoStrataWatch; // smokes: no background looks for a Strata started elsewhere (App sets it)
+
     // Each second: the label's clock; every 2 s while starting, the state (here: Strata's status; a connected PC: the primary's);
-    // a connected PC also looks every 10 s while the sidebar shows.
+    // a connected PC also looks every 10 s while the sidebar shows; the primary, while off, every 15 s (a Strata started from
+    // dist/Strata.bat, Strata's app or the command line shows as running, so the button can stop it).
     private void StrataTick()
     {
         _strataTicks++;
         RefreshStrata();
         var connected = _settings.ShareHost.Length > 0;
+        if (!connected && !NoStrataWatch && !_strataPolling && _strataState == "off" && _strataTicks % 15 == 0)
+        {
+            _strataPolling = true;
+            Forget(StrataWatchAsync());
+            return;
+        }
         if (_strataPolling || !(_strataState == "starting" && _strataTicks % (int)Strata.Poll.TotalSeconds == 0 || connected && !_settings.SidebarCollapsed && IsVisible && _strataTicks % 10 == 0))
             return;
         Forget(StrataPollAsync());
@@ -566,7 +586,7 @@ public partial class MainWindow
         if (_settings is not { StrataVision: true, StrataProjection: false, StrataContext: 262144 } || AppSettings.Load() is not { StrataVision: true, StrataProjection: false, StrataContext: 262144 })
             return Fail("Start did not save the choices");
         fakeState = "ready";
-        if (!await Until(() => StrataText.Text == "Strata running"))
+        if (!await Until(() => StrataText.Text == "Stop Strata"))
             return Fail($"never running: \"{StrataText.Text}\"");
         Clear();
         await StrataPressAsync();
@@ -757,7 +777,7 @@ public partial class MainWindow
             if (!StrataText.Text.StartsWith("Starting Strata"))
                 return Fail($"the connected PC's button: \"{StrataText.Text}\"");
             primaryState = "running";
-            if (!await Until(() => StrataText.Text == "Strata running"))
+            if (!await Until(() => StrataText.Text == "Stop Strata"))
                 return Fail($"the connected PC never showed the primary's running Strata: \"{StrataText.Text}\"");
             await StrataPressAsync();
             if (!asked.Any(a => a.StartsWith("POST /share/strata {\"action\":\"stop\"}")) || StrataText.Text != "Start Strata")

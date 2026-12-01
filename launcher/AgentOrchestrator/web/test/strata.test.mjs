@@ -6,7 +6,7 @@ test("strata: the button's words follow the PC's sidebar button", () => {
   assert.equal(label('off'), 'Start Strata');
   assert.equal(label('starting', 0), 'Starting Strata… 0:00');
   assert.equal(label('starting', 75), 'Starting Strata… 1:15');
-  assert.equal(label('running'), 'Strata running');
+  assert.equal(label('running'), 'Stop Strata');
   assert.equal(label(undefined), 'Start Strata');
 });
 
