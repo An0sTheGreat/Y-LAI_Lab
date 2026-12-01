@@ -263,6 +263,7 @@ public partial class MainWindow
         try
         {
             using var cap = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            var free = false;
             var (busy, info) = await Dispatcher.InvokeAsync(() =>
             {
                 var busy = ModelsWorking || _loadingRole is not null;
@@ -274,13 +275,14 @@ public partial class MainWindow
                 var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out _);
                 temp = prepared.IsTemp ? prepared.Path : null;
                 var info = LauncherLogic.BuildApiTargetStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, role, busy);
-                if (!busy && autoLoad)
-                    FreeGpuForChat();
+                free = !busy && autoLoad;
                 ApplyRuntime(info);
                 return (busy, (System.Diagnostics.ProcessStartInfo?)info);
             });
             if (_localApiTargetTest is { } test)
                 return await test(role, busy, cap.Token);
+            if (free) // Strata's stop finishes first
+                await Dispatcher.InvokeAsync(() => FreeGpuForChatAsync(role)).Task.Unwrap();
             using var process = new System.Diagnostics.Process { StartInfo = info! };
             string? last = null, error = null;
             process.OutputDataReceived += (_, a) => { if (a.Data is { Length: > 0 } line) last = line; };
