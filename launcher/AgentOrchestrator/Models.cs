@@ -397,6 +397,12 @@ internal sealed class AppSettings
     // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
     public string StrataCommand { get; set; } = "";
     public string StrataProfile { get; set; } = "";
+    // Its STRATA_DATA_DIR ("" = the folder above the install's terminal\), launch preset ("" = "Best Speed", else the first saved
+    // one) and the Start Strata window's last choices (as dist/Strata.bat: both on).
+    public string StrataDataDir { get; set; } = "";
+    public string StrataPreset { get; set; } = "";
+    public bool StrataVision { get; set; } = true;
+    public bool StrataProjection { get; set; } = true;
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).

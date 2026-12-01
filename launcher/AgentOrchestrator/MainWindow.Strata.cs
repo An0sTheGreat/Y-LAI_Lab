@@ -4,6 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 
 namespace AgentOrchestrator;
@@ -23,7 +26,23 @@ public partial class MainWindow
     private bool _strataPolling;
     private int _strataDown; // polls in a row, while starting, that found Strata stopped or failed
 
+    private Task<(int Code, string Output)>? _strataLaunch; // this start's `launch` call (Strata.Launch), until it stops or fails
+
     private string StrataCommand => Strata.Command(_settings.StrataCommand);
+
+    private Task<(int Code, string Output)> StrataRunAsync(params string[] args) =>
+        Strata.RunAsync(StrataCommand, Strata.DataDir(_settings.StrataDataDir, StrataCommand), args);
+
+    // Strata's status: of the first thing `launch` runs (started here, by dist/Strata.bat or Strata's app), else of the profile
+    // setting's (or the first profile's) runtime; null when there is no profile to ask.
+    private async Task<Strata.Status?> StrataStatusAsync()
+    {
+        var running = Strata.Running((await StrataRunAsync("launch", "--status", "--output", "json")).Output);
+        if ((running is [var first, ..] ? first : await StrataProfileAsync()) is not { } profile)
+            return null;
+        var (code, output) = await StrataRunAsync("runtime", "status", "--profile", profile, "--output", "json");
+        return Strata.ParseStatus(code, output);
+    }
 
     private void InitStrata()
     {
@@ -38,10 +57,7 @@ public partial class MainWindow
     private async Task StrataProbeAsync()
     {
         var gen = _strataGen;
-        if (await StrataProfileAsync() is not { } profile)
-            return;
-        var status = Strata.ParseStatus(await Strata.RunAsync(StrataCommand, "runtime", "status", "--profile", profile, "--output", "json") is var (code, output) ? code : 0, output);
-        if (gen != _strataGen)
+        if (await StrataStatusAsync() is not { } status || gen != _strataGen)
             return;
         if (status.Ready)
             await StrataReadyAsync(status, gen);
@@ -56,7 +72,7 @@ public partial class MainWindow
     {
         if (_settings.StrataProfile.Trim() is { Length: > 0 } set)
             return set;
-        var (_, output) = await Strata.RunAsync(StrataCommand, "profile", "list");
+        var (_, output) = await StrataRunAsync("profile", "list");
         return Strata.FirstProfile(output);
     }
 
@@ -104,17 +120,16 @@ public partial class MainWindow
                 StrataFailed($"Strata was not ready after {Strata.GiveUp.TotalMinutes:0} minutes");
                 return;
             }
-            var profile = await StrataProfileAsync() ?? "";
-            var (code, output) = await Strata.RunAsync(StrataCommand, "runtime", "status", "--profile", profile, "--output", "json");
+            var status = await StrataStatusAsync() ?? new(false, "stopped", 8080, "");
             if (gen != _strataGen)
                 return;
-            var status = Strata.ParseStatus(code, output);
             if (status.Ready)
                 await StrataReadyAsync(status, gen);
-            else if (!status.Down)
+            else if (!status.Down || _strataLaunch is { IsCompleted: false }) // loading, or launch still at work (stopping the old one, a download)
                 _strataDown = 0;
             else if (++_strataDown >= 2) // twice in a row: it stopped by itself (a failed load, say), not a moment before it starts
-                StrataFailed(status.Error.Length > 0 ? status.Error : "Strata stopped while starting");
+                StrataFailed(_strataLaunch is { IsCompletedSuccessfully: true, Result: var (c, o) } && c != 0 ? Strata.Message(o) ?? $"strata exited with code {c}"
+                    : status.Error.Length > 0 ? status.Error : "Strata stopped while starting");
         }
         catch (InvalidOperationException) { } // a connected PC: the primary is out of reach; the next look tries again
         finally { _strataPolling = false; }
@@ -141,7 +156,7 @@ public partial class MainWindow
     private void StrataFailed(string message)
     {
         _strataGen++;
-        (_strataState, _strataError) = ("off", message);
+        (_strataState, _strataError, _strataLaunch) = ("off", message, null);
         RefreshStrata();
         Toast("Strata: " + message, "#FF667A");
     }
@@ -150,15 +165,22 @@ public partial class MainWindow
 
     internal async Task StrataPressAsync()
     {
+        var stop = _strataState != "off";
+        var choice = (Vision: _settings.StrataVision, Projection: _settings.StrataProjection);
+        if (!stop)
+        {
+            if (ChooseStrata() is not { } chosen)
+                return;
+            choice = chosen;
+        }
         StrataButton.IsEnabled = false;
         try
         {
-            var stop = _strataState != "off";
             if (_settings.ShareHost.Length > 0)
             {
                 try
                 {
-                    var reply = await StrataShareAsync(HttpMethod.Post, stop ? "stop" : "start");
+                    var reply = await StrataShareAsync(HttpMethod.Post, stop ? (object)new { action = "stop" } : new { action = "start", vision = choice.Vision, projection = choice.Projection });
                     _strataGen++;
                     StrataFromPrimary(reply);
                     if (!stop)
@@ -167,40 +189,90 @@ public partial class MainWindow
                 catch (InvalidOperationException x) { Toast("Strata: " + x.Message, "#FF667A"); }
                 return;
             }
-            if ((stop ? await StrataStopHereAsync() : await StrataStartHereAsync()) is { } error)
+            if ((stop ? await StrataStopHereAsync() : await StrataStartHereAsync(choice.Vision, choice.Projection)) is { } error)
                 StrataFailed(error);
         }
         finally { StrataButton.IsEnabled = true; }
     }
 
-    // The primary PC: the other models leave the GPU (as Unload all), then Strata starts; it polls until ready. The error or null.
-    private async Task<string?> StrataStartHereAsync()
+    // The Start Strata window: Vision and Projection, from the last choices (saved on Start); null when cancelled.
+    private (bool Vision, bool Projection)? ChooseStrata()
+    {
+        (bool, bool)? result = null;
+        DialogShell? dialog = null;
+        var rows = new StackPanel { MinWidth = 340 };
+        ToggleButton Row(string name, string on, string off, bool value)
+        {
+            var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            AutomationProperties.SetName(toggle, name);
+            var hint = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            void Show() => hint.Text = toggle.IsChecked == true ? on : off;
+            toggle.Checked += (_, _) => Show();
+            toggle.Unchecked += (_, _) => Show();
+            Show();
+            DockPanel.SetDock(toggle, Dock.Right);
+            rows.Children.Add(new DockPanel
+            {
+                Margin = new Thickness(0, rows.Children.Count == 0 ? 0 : 12, 0, 0),
+                Children = { toggle, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold }, hint } } },
+            });
+            return toggle;
+        }
+        var vision = Row("Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision);
+        var projection = Row("Projection", "On: experimental speed projection, layers 4-44", "Off", _settings.StrataProjection);
+        var start = new Button { Content = "Start", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(14, 5, 14, 5), IsDefault = true };
+        start.Click += (_, _) =>
+        {
+            result = (vision.IsChecked == true, projection.IsChecked == true);
+            (_settings.StrataVision, _settings.StrataProjection) = result.Value;
+            _settings.Save();
+            dialog!.Close();
+        };
+        var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        cancel.Click += (_, _) => dialog!.Close();
+        rows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0), Children = { cancel, start } });
+        dialog = new DialogShell(this, "Start Strata", rows) { ShowActivated = !_dialogsQuiet };
+        dialog.ShowDialog();
+        return result;
+    }
+
+    // The primary PC: the other models leave the GPU (as Unload all), then Strata starts as dist/Strata.bat starts it (headless);
+    // it polls until ready. The error or null.
+    private async Task<string?> StrataStartHereAsync(bool vision, bool projection)
     {
         if (_strataState != "off")
             return null;
         var gen = ++_strataGen;
-        (_strataState, _strataError, _strataSince, _strataDown) = ("starting", "", DateTime.Now, 0);
+        (_strataState, _strataError, _strataSince, _strataDown, _strataLaunch) = ("starting", "", DateTime.Now, 0, null);
         RefreshStrata();
         UnloadLocalModels();
         await UnloadSharedChatModelsAsync(CancellationToken.None);
-        if (await StrataProfileAsync() is not { } profile)
-            return "no Strata profile found (strata profile list)";
-        var (code, output) = await Strata.RunAsync(StrataCommand, "runtime", "start", "--profile", profile, "--json");
+        var (code, output) = _settings.StrataPreset.Trim().Length > 0 ? (0, "") : await StrataRunAsync("launch", "--list-presets", "--output", "json");
+        if (Strata.Preset(_settings.StrataPreset, output) is not { } preset)
+            return code != 0 ? Strata.Message(output) ?? $"strata exited with code {code}" : "no Strata launch preset found (strata launch --list-presets)";
         if (gen != _strataGen)
             return null; // stopped meanwhile
-        if (code != 0)
+        (code, output) = await StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection));
+        if (gen != _strataGen)
+            return null;
+        _strataLaunch = Strata.Launch;
+        if (code is not (0 or Strata.StillLoading))
             return Strata.Message(output) ?? $"strata exited with code {code}";
-        Log($"Strata starting (profile {profile})");
+        Log($"Strata starting (preset {preset}, vision {(vision ? "cpu" : "off")}, projection {(projection ? "on" : "off")})");
         return null;
     }
 
+    // `launch --stop`; when launch runs nothing, the runtime of the profile setting (or the first profile): one started another way.
     private async Task<string?> StrataStopHereAsync()
     {
         _strataGen++;
-        _strataState = "off";
+        (_strataState, _strataLaunch) = ("off", null);
         RefreshStrata();
-        var profile = await StrataProfileAsync() ?? "";
-        var (code, output) = await Strata.RunAsync(StrataCommand, "runtime", "stop", "--profile", profile, "--json");
+        var running = Strata.Running((await StrataRunAsync("launch", "--status", "--output", "json")).Output);
+        var (code, output) = running is []
+            ? await StrataRunAsync("runtime", "stop", "--profile", await StrataProfileAsync() ?? "", "--json")
+            : await StrataRunAsync("launch", "--stop");
         Log("Strata stopped" + (code == 0 ? "" : $" (exit code {code})"));
         return code == 0 ? null : Strata.Message(output) ?? $"strata exited with code {code}";
     }
@@ -244,13 +316,18 @@ public partial class MainWindow
         if (request.Method == "GET")
             return new(200, await Dispatcher.InvokeAsync(StrataJson));
         string? action = null;
-        try { action = (string?)JsonNode.Parse(Encoding.UTF8.GetString(request.Body))?["action"]; }
-        catch (Exception x) when (x is JsonException or InvalidOperationException) { }
+        bool? vision = null, projection = null; // the connected PC's choices; missing = this PC's last ones
+        try
+        {
+            var body = JsonNode.Parse(Encoding.UTF8.GetString(request.Body));
+            (action, vision, projection) = ((string?)body?["action"], (bool?)body?["vision"], (bool?)body?["projection"]);
+        }
+        catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { action = null; }
         if (action is not ("start" or "stop"))
             return ImageShare.Error(400, "The body is not {\"action\":\"start\"|\"stop\"}");
         return await await Dispatcher.InvokeAsync(async () =>
         {
-            var error = action == "start" ? await StrataStartHereAsync() : await StrataStopHereAsync();
+            var error = action == "start" ? await StrataStartHereAsync(vision ?? _settings.StrataVision, projection ?? _settings.StrataProjection) : await StrataStopHereAsync();
             if (error is not null)
             {
                 StrataFailed(error);
@@ -263,12 +340,12 @@ public partial class MainWindow
     private (int Port, string Key) StrataUpstream() => (_strataPort, ApiKeys.Get(Strata.KeyEnv) ?? "");
 
     // A connected PC's call to the primary's /share/strata; InvalidOperationException with the message when it fails.
-    private async Task<string> StrataShareAsync(HttpMethod method, string? action)
+    private async Task<string> StrataShareAsync(HttpMethod method, object? payload)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
         using var request = new HttpRequestMessage(method, ModelShare.ImagesUrl(_settings.ShareHost) + Strata.SharePath);
-        if (action is not null)
-            request.Content = new StringContent(JsonSerializer.Serialize(new { action }), Encoding.UTF8, "application/json");
+        if (payload is not null)
+            request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         request.Headers.Authorization = new("Bearer", Environment.GetEnvironmentVariable(ModelShare.KeyEnv) ?? "");
         try
         {
@@ -324,7 +401,7 @@ public partial class MainWindow
         var fakeState = "stopped";
         var (hang, stopDelay, stopDone) = (false, 0, false);
         (Strata.ShortTimeout, Strata.StopTimeout, Strata.StartTimeout, Strata.MakeWayBound) = (TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4));
-        Strata.Runner = async (_, args, _) =>
+        Strata.Runner = async (_, _, args, _) =>
         {
             var line = string.Join(' ', args);
             lock (calls)
@@ -393,7 +470,7 @@ public partial class MainWindow
         async Task<string?> Running()
         {
             fakeState = "loading";
-            await StrataStartHereAsync();
+            await StrataStartHereAsync(true, true);
             fakeState = "ready";
             if (!await Until(() => _strataState == "running"))
                 return "Strata never came up";
