@@ -4775,8 +4775,9 @@ DELEGATE_TOOL = function_tool(
      "files": {"type": "array", "items": {"type": "string"}, "description": "The files involved."},
      "acceptance": {"type": "array", "items": {"type": "string"}, "description": "How to tell the work is done."}},
     ["worker", "brief"])
-TODO_TOOL = function_tool("todo", "Set your short checklist for this turn: pass the whole list each time, open items as "
-                          "'[ ] ...' and finished ones as '[x] ...'. Returns the list.",
+TODO_TOOL = function_tool("todo", "Set your short checklist for this turn: pass the whole list each time, finished items as "
+                          "'[x] ...', the one item you are working on now as '[-] ...', the rest as '[ ] ...'. Call it again "
+                          "each time you finish an item and start the next, so the user sees where you are. Returns the list.",
                           {"items": {"type": "array", "items": {"type": "string"}}}, ["items"])
 CHECKS_TOOL = function_tool("run_checks", "Run the project's available checks (syntax, JavaScript code check, page load, configured "
                             "validation commands) on the project root; returns a short result.", {}, [])
