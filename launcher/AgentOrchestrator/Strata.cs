@@ -95,16 +95,19 @@ internal static class Strata
     }
 
     // The launch runs for minutes and outlives AO, so AO holds none of its pipes (one that breaks when AO quits could kill it): cmd
-    // sends its output to <data>\logs\strata-launch.log (new each start). The outcome is its exit code; a failure's text the log's
+    // sends its output to <data>\logs\strata-launch-<time>.log (one per start). The outcome is its exit code; a failure's text the log's
     // last line.
     private static async Task<(int, string)> RunLaunchAsync(string command, string dataDir, string[] args)
     {
-        var log = Path.Combine(MainWindow.LogsRoot, "strata-launch.log");
+        // a log of its own per start: the server an earlier launch started inherits that launch's log and may still hold it open
+        var log = Path.Combine(MainWindow.LogsRoot, $"strata-launch-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
             if (args.Prepend(command).Any(a => a.Contains('"')))
                 throw new InvalidOperationException("an argument has a quote");
             Directory.CreateDirectory(MainWindow.LogsRoot);
+            foreach (var old in Directory.GetFiles(MainWindow.LogsRoot, "strata-launch*.log"))
+                try { File.Delete(old); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // still held: kept
             var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), LaunchLine(command, args, log)) { UseShellExecute = false, CreateNoWindow = true };
             if (dataDir.Length > 0)
                 info.Environment["STRATA_DATA_DIR"] = dataDir;
