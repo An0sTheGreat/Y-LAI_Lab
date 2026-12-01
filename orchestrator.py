@@ -6385,6 +6385,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     # code_loop counts them), which Pi has no limit of its own for. guarded: our abort for either; stopped: why the turn ends.
     repeats, guarded, stopped, rounds = {}, False, "", 0
     todo, since_todo = request.get("todo"), 0  # the latest checklist and the tool calls since the last todo call (code_loop's reminder)
+    # Pi can take the todo reminder (a steer) after it already started the model call that writes the final report, then run one
+    # more call for it: that reply ("Updated.") is not the answer. reported: the report it came after, kept unless the model then
+    # calls a tool other than todo; last_calls: whether the latest reply called tools.
+    reported, last_calls = "", True
     max_rounds = step_cap(config, role, "max_tool_steps", 30, remote=getattr(client, "remote", False))
 
     def write_out() -> None:
@@ -6456,9 +6460,11 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
             elif kind == "message_end" and (event.get("message") or {}).get("role") == "user":  # the prompt, then each steer
                 if (text := pi_text((event.get("message") or {}).get("content")).strip()) in notes:
                     notes.remove(text)  # our own note (a cut call, a todo reminder), not one of the launcher's steers
+                    if text == TODO_REMINDER and not last_calls:
+                        reported = answer  # taken after the final report: the reply to it does not replace that
                 elif prompted and steers:
                     emit("steered", role=role, key=steers.pop(0))
-                    answer = ""  # a reply before the steer does not answer it: the model's next one does, or fails
+                    answer, reported = "", ""  # a reply before the steer does not answer it: the model's next one does, or fails
                 prompted = True
             elif kind == "message_update":
                 update = event.get("assistantMessageEvent") or {}
@@ -6500,7 +6506,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                         outbox.put({"type": "abort"})
             elif kind == "message_end" and (event.get("message") or {}).get("role") == "assistant":
                 message = event["message"]
-                calls = any(b.get("type") == "toolCall" for b in message.get("content") or [] if isinstance(b, dict))
+                called = [b.get("name") for b in message.get("content") or [] if isinstance(b, dict) and b.get("type") == "toolCall"]
+                calls = last_calls = bool(called)
+                if any(name != "todo" for name in called):
+                    reported = ""  # back at work after the reminder: its own final reply is the answer
                 usage = message.get("usage") or {}
                 # Pi counts a prompt's cached part apart from the rest: the whole prompt is their sum
                 prompt_tokens = sum(int(usage.get(k) or 0) for k in ("input", "cacheRead", "cacheWrite"))
@@ -6598,6 +6607,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
         sys.stdout = stdout
     if stopped:
         raise WorkflowError(f"{title} (Pi): {stopped}")
+    answer = reported or answer
     if not answer and error:
         raise WorkflowError(f"{title} (Pi): {error}")
     return answer
