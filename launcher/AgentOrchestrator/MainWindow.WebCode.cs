@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows;
 
 namespace AgentOrchestrator;
 
@@ -31,6 +32,7 @@ public partial class MainWindow
             var list = items.ValueKind == JsonValueKind.Array ? items.EnumerateArray().Select(i => i.ToString()).ToList() : [items.ToString()];
             _webTodos[conversationId] = list.Select(item => item.TrimStart() is var t && t.Length >= 3 && t[0] == '[' && t[2] == ']'
                 ? (t[3..].Trim(), char.ToLowerInvariant(t[1]) switch { 'x' => "done", '-' or '~' or '>' => "doing", _ => "" }) : (item.Trim(), "")).ToList();
+            RefreshTodoCards(); // the desktop's card over the message box
         }
         catch (JsonException) { }
     }
@@ -508,10 +510,17 @@ public partial class MainWindow
             if (await Send(code + "/once", new { on = !once }) is not { Status: 200 } o || _settings.Once == once || AppSettings.Load().Once == once || o.Body?["once"]?.GetValue<bool>() != !once ||
                 (await Send(code + "/once", new { on = "yes" })).Status != 400)
                 return Fail("once");
-            KeepWebTodo(id, JsonDocument.Parse("""{"e":"tool","name":"todo","args":"{\"items\":[\"[x] plan\",\"[-] build\",\"[ ] ship\"]}"}""").RootElement);
+            var todoEvent = JsonDocument.Parse("""{"e":"tool","name":"todo","args":"{\"items\":[\"[x] plan\",\"[-] build\",\"[ ] ship\"]}"}""").RootElement;
+            KeepWebTodo("smoke-other-conversation", todoEvent); // another conversation's list: the shown one has none
+            if (_codeConv?.Id != id || CodeTodo.Visibility != Visibility.Collapsed || ChatTodo.Visibility != Visibility.Collapsed)
+                return Fail($"desktop todo card shown for a conversation with no list (shown {_codeConv?.Id}, card {CodeTodo.Visibility})");
+            KeepWebTodo(id, todoEvent);
             if (await Send(code) is not { Status: 200, Body: { } withTodo } || withTodo["todo"] is not JsonArray todo || todo.Count != 3 ||
                 todo[0]?["state"]?.ToString() != "done" || todo[1]?["state"]?.ToString() != "doing" || todo[2]?["text"]?.ToString() != "ship" || todo[2]?["state"]?.ToString() != "")
                 return Fail($"todo: {(await Send(code)).Body?["todo"]}");
+            var todoRows = CodeTodoList.Children.OfType<FrameworkElement>().Select(r => $"{r.Tag}:{System.Windows.Automation.AutomationProperties.GetName(r)}");
+            if (CodeTodo.Visibility != Visibility.Visible || !todoRows.SequenceEqual(["done:plan", "doing:build", ":ship"]) || ChatTodo.Visibility != Visibility.Collapsed)
+                return Fail($"desktop todo card: {CodeTodo.Visibility} [{string.Join(", ", todoRows)}], chat card {ChatTodo.Visibility}");
             if ((await Send("/api/code/nope")).Status != 404 || (await Send("/api/code/nope/files")).Status != 404)
                 return Fail("an unknown conversation is not 404");
 
@@ -536,6 +545,7 @@ public partial class MainWindow
             _settings.Once = once;
             _settings.Save();
             _webTodos.Remove(id ?? "");
+            _webTodos.Remove("smoke-other-conversation");
             if (id is not null)
             {
                 if (_codeConv?.Id == id)

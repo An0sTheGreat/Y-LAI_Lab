@@ -1529,7 +1529,7 @@
                 </StackPanel>
                 <Grid x:Name="CodeChat" Grid.Row="1">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid Margin="0,8,0,0">
                         <ScrollViewer x:Name="CodeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,2,0" ScrollChanged="ChatScroll_ScrollChanged"
@@ -1558,7 +1558,12 @@
                                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Visibility="Collapsed" Opacity="0"
                                 ToolTip="Scroll to the newest reply and keep following it" Click="ChatJump_Click" />
                     </Grid>
-                    <Border x:Name="CodeComposer" Grid.Row="1" Style="{StaticResource ChatBox}" Margin="20,4,20,16">
+                    <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
+                    <Border x:Name="CodeTodo" Grid.Row="1" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="10"
+                            Padding="14,0" Margin="28,4,28,0" Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="228"><StackPanel x:Name="CodeTodoList" /></ScrollViewer>
+                    </Border>
+                    <Border x:Name="CodeComposer" Grid.Row="2" Style="{StaticResource ChatBox}" Margin="20,4,20,16">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                             <!-- Attached files, photos and folders (MainWindow.Attachments.cs), sent with the next message -->
@@ -1804,7 +1809,7 @@
             <!-- Chat: replaces the work area (the splitter and worker cards stay) -->
             <Grid x:Name="ChatView" Grid.Column="1" Visibility="Collapsed">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <StackPanel Margin="20,16,20,8">
                 <DockPanel LastChildFill="False">
@@ -1834,7 +1839,12 @@
                             HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Visibility="Collapsed" Opacity="0"
                             ToolTip="Scroll to the newest reply and keep following it" Click="ChatJump_Click" />
                 </Grid>
-                <Border x:Name="ChatComposer" Grid.Row="2" Style="{StaticResource ChatBox}" Margin="20,4,20,16">
+                <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
+                <Border x:Name="ChatTodo" Grid.Row="2" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="10"
+                        Padding="14,0" Margin="28,4,28,0" Visibility="Collapsed">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="228"><StackPanel x:Name="ChatTodoList" /></ScrollViewer>
+                </Border>
+                <Border x:Name="ChatComposer" Grid.Row="3" Style="{StaticResource ChatBox}" Margin="20,4,20,16">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <!-- Attached files, photos and folders (MainWindow.Attachments.cs), sent with the next message -->

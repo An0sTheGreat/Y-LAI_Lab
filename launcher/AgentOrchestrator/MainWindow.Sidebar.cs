@@ -106,6 +106,7 @@ public partial class MainWindow
         }
         ApplySections();
         RefreshTitleChat(view);
+        RefreshTodoCards(); // the shown chat may have changed
     }
 
     // The collapsible sections of the unified sidebar: header name, index of its header in SidebarList (its rows run to the next one), chevron.
