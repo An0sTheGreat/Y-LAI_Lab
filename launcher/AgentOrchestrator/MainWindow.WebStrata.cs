@@ -1,0 +1,78 @@
+using System.Text.Json;
+using System.Windows;
+
+namespace AgentOrchestrator;
+
+// The phone app's Start Strata button (web/js/strata.js): GET /api/strata = the sidebar button's state, POST {"action":"start"|"stop"}
+// presses the sidebar button (MainWindow.Strata.cs) when the state calls for it, so the phone runs the desktop's own start and stop.
+public partial class MainWindow
+{
+    // UI thread. A connected PC first asks the primary, since its mirror only refreshes while its sidebar shows.
+    private async Task<(int, object)> WebStrata()
+    {
+        if (_settings.ShareHost.Length > 0 && !_strataPolling)
+            await StrataPollAsync();
+        return (200, WebStrataState());
+    }
+
+    private object WebStrataState() => new
+    {
+        state = _strataState,
+        error = _strataError,
+        seconds = _strataState == "starting" ? (int)(DateTime.Now - _strataSince).TotalSeconds : 0,
+    };
+
+    private async Task<(int, object)> WebStrataSet(JsonElement body)
+    {
+        var action = WebField(body, "action");
+        if (action is not ("start" or "stop"))
+            return (400, new { error = "The body is not {\"action\":\"start\"|\"stop\"}" });
+        if (action == "start" == (_strataState == "off"))
+            await StrataPressAsync();
+        return action == "start" && _strataState == "off"
+            ? (500, new { error = _strataError.Length > 0 ? _strataError : "Strata did not start" })
+            : (200, WebStrataState());
+    }
+
+    // --strata-smoke, after StrataSmoke: the phone's GET and POST start and stop Strata through the sidebar button (a fake CLI).
+    internal async Task<bool> WebStrataSmoke()
+    {
+        bool Fail(string why) { Console.Error.WriteLine("strata-smoke (web): " + why); return false; }
+        var fake = "stopped";
+        Strata.Runner = (_, args, _) =>
+        {
+            var line = string.Join(' ', args);
+            if (line == "profile list")
+                return Task.FromResult((0, "smoke-profile  0000\n"));
+            if (line.StartsWith("runtime start"))
+                fake = "loading";
+            if (line.StartsWith("runtime stop"))
+                fake = "stopped";
+            return Task.FromResult(line.StartsWith("runtime status")
+                ? fake == "stopped" ? (3, """{"ok": false, "error": {"code": 3, "message": "not running"}}""")
+                : (0, $$"""{"ok": true, "state": "{{fake}}", "generation_ready": {{(fake == "ready" ? "true" : "false")}}, "api_url": "http://127.0.0.1:1"}""")
+                : (0, """{"ok": true}"""));
+        };
+        string Json((int Status, object Body) r) => r.Status + " " + JsonSerializer.Serialize(r.Body);
+        var api = (string method, object? body) => WebApi(method, "/api/strata", new Dictionary<string, string>(),
+            body is null ? [] : JsonSerializer.SerializeToUtf8Bytes(body), "application/json", null);
+
+        if (Json(await api("GET", null)) is var off && !off.StartsWith("200 {\"state\":\"off\""))
+            return Fail("GET before a start: " + off);
+        if (Json(await api("POST", new { action = "start" })) is var started && !started.StartsWith("200 {\"state\":\"starting\"") || !StrataText.Text.StartsWith("Starting Strata"))
+            return Fail($"POST start: {started}, the sidebar shows \"{StrataText.Text}\"");
+        await api("POST", new { action = "start" }); // already starting: no second press (it would stop Strata)
+        if (_strataState != "starting")
+            return Fail("a second start stopped Strata: " + _strataState);
+        fake = "ready";
+        for (var i = 0; i < 100 && _strataState != "running"; i++)
+            await Task.Delay(100);
+        if (Json(await api("GET", null)) is var running && !running.StartsWith("200 {\"state\":\"running\""))
+            return Fail("GET once ready: " + running);
+        if (Json(await api("POST", new { action = "stop" })) is var stopped && !stopped.StartsWith("200 {\"state\":\"off\"") || StrataText.Text != "Start Strata")
+            return Fail($"POST stop: {stopped}, the sidebar shows \"{StrataText.Text}\"");
+        if ((await api("POST", new { action = "toggle" })).Item1 != 400)
+            return Fail("an unknown action was not refused");
+        return true;
+    }
+}

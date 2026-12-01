@@ -354,6 +354,8 @@ public partial class MainWindow
             ("GET", "/api/primary/models") => await WebPrimaryModels(),
             ("GET", "/api/dictate") => WebDictateState(),
             ("POST", "/api/dictate") => await WebDictate(body),
+            ("GET", "/api/strata") => await await Dispatcher.InvokeAsync(WebStrata),
+            ("POST", "/api/strata") => await await Dispatcher.InvokeAsync(() => WebStrataSet(WebBody(body))),
             ("GET", "/api/voice") => await Dispatcher.InvokeAsync(WebVoiceState),
             ("POST", "/api/voice") => await Dispatcher.InvokeAsync(() => WebVoiceSet(WebBody(body))),
             ("POST", "/api/speak") => await WebSpeak(WebBody(body)),
