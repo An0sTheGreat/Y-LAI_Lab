@@ -139,7 +139,8 @@ public partial class MainWindow
             project, CodeExtraFolders, CurrentExtras(initProject: (_code.History.FirstOrDefault()?.Content ?? text) == InitProjectMessage, message: text) with { Images = images }, title: action == "chat" && _code.History.Count == 0, effort: EffortFor(CardFor(role)),
             summary: action == "chat" ? _code.Summary ?? "" : "", summaryCovers: action == "chat" ? _code.SummaryCovers : 0, // write_project reads it all
             engine: _settings.CodeEngine, session: _codeConv?.Id ?? "", piHome: LauncherLogic.PiHome, sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess,
-            review: _settings.ReviewEveryTurn, memoryUsed: _code.MemoryUsed);
+            review: _settings.ReviewEveryTurn, memoryUsed: _code.MemoryUsed,
+            todo: _codeConv?.Todo?.Select(t => (t.State switch { "done" => "[x] ", "doing" => "[-] ", _ => "[ ] " }) + t.Text));
     }
 
     // A Code turn or run never gets write access to the Agent Orchestrator folder (templates, prompts, orchestrator.py).

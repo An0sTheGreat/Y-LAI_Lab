@@ -95,7 +95,7 @@ public partial class MainWindow
             if (_reply is not { } reply || !InA(reply.Content) || reply.Block?.Text.ToString() != "Parked reply" || CodePanel.Children.Count != shownB)
                 return Fail($"the delta did not land in A's parked view: in A {_reply is { } r && InA(r.Content)}, block \"{_reply?.Block?.Text}\", B's panel {shownB} -> {CodePanel.Children.Count}");
             Ev("""{"e":"tool","role":"planner","name":"todo","args":"{\"items\":[\"[x] one\",\"[-] two\"]}","result":"ok"}""");
-            if (_webTodos.GetValueOrDefault(a.Id) is not { Count: 2 } || _webTodos.ContainsKey(b.Id) || CodeTodo.Visibility == Visibility.Visible)
+            if (a.Todo is not { Count: 2 } || b.Todo is not null || CodeTodo.Visibility == Visibility.Visible)
                 return Fail("the to-do list is not A's alone");
             // Enter in B while A replies: queued for B, A's reply is not stopped
             CodeInput.Text = "for B";

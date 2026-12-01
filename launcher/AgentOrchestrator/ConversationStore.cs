@@ -28,7 +28,10 @@ internal sealed class ConversationStore
         public string? Summary { get; set; } // the engine's summary of Messages[..SummaryCovers] (history_compacted); null: none yet
         public int SummaryCovers { get; set; }
         public bool MemoryUsed { get; set; } // memory touched a turn (the engine's memory_used): hosted models can't continue it; absent in older files
+        public List<TodoItem>? Todo { get; set; } // the model's last todo list (KeepWebTodo), for the to-do cards and the next turn; absent in older files
     }
+
+    public sealed record TodoItem(string Text, string State); // State: "done", "doing" or "" (open)
 
     private sealed class Group
     {
@@ -429,11 +432,12 @@ internal sealed class ConversationStore
             a.Messages.Add(new("assistant", "Done."));
             a.Folders.Add(new(@"C:\Ref", "read"));
             a.Worker = "reviewer";
+            a.Todo = [new("plan", "done"), new("build", "")];
             Check(s.Save(a), "save");
             s = Reload();
             var la = s.Get(a.Id);
             Check(la is not null && la.Folder == a.Folder && la.Worker == "reviewer" && la.Created == a.Created &&
-                  la.Messages.SequenceEqual(a.Messages) && la.Folders.SequenceEqual(a.Folders), "round trip");
+                  la.Messages.SequenceEqual(a.Messages) && la.Folders.SequenceEqual(a.Folders) && la.Todo!.SequenceEqual(a.Todo), "round trip");
             Check(la!.Messages[0].Time == new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.FromHours(2)) && la.Messages[1].Time is null, "message time saved and loaded");
             Check(Ids(s.View().Ungrouped) == Of(c, b, a), "newest first");
             Check(TitleOf(la!) == "Fix the login bug please, it fails whene…" && TitleOf(s.Get(b.Id)!) == "Alpha" &&

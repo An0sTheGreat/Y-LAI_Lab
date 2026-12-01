@@ -8,8 +8,9 @@ using System.Windows.Shapes;
 namespace AgentOrchestrator;
 
 // The model's to-do list over each view's message box, as Claude shows it: the shown conversation's last `todo` call
-// (_webTodos, the phone's TODO card too). Rebuilt when a todo arrives (KeepWebTodo) and when the shown chat changes
-// (RefreshSidebarList); collapsed while the conversation has none.
+// (its saved Todo, the phone's TODO card too). Rebuilt when a todo arrives (KeepWebTodo) and when the shown chat or the running
+// reply changes (RefreshSidebarList); collapsed while the conversation has none. While its reply runs and the model marked no
+// item '[-]', the first open one spins.
 public partial class MainWindow
 {
     private void RefreshTodoCards()
@@ -17,10 +18,11 @@ public partial class MainWindow
         foreach (var (card, list, conv) in new[] { (ChatTodo, ChatTodoList, _chatConv), (CodeTodo, CodeTodoList, _codeConv) })
         {
             list.Children.Clear();
-            var items = conv is null ? null : _webTodos.GetValueOrDefault(conv.Id);
+            var items = conv is null ? null : _store.Get(conv.Id)?.Todo;
             card.Visibility = items is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-            foreach (var (text, state) in items ?? [])
-                list.Children.Add(TodoRow(text, state));
+            var spin = items is not null && conv!.Id == RunningId && !items.Any(t => t.State == "doing") ? items.FindIndex(t => t.State != "done") : -1;
+            for (var n = 0; n < (items?.Count ?? 0); n++)
+                list.Children.Add(TodoRow(items![n].Text, n == spin ? "doing" : items[n].State));
         }
     }
 
