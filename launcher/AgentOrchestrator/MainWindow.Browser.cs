@@ -580,7 +580,7 @@ public partial class MainWindow
         var input = new BrowserInput(Opt("x"), Opt("y"), Opt("to_x"), Opt("to_y"), Opt("dx"), Opt("dy"), Str(ev, "button") is { Length: > 0 } button ? button : "left",
             Math.Max((int)Num(ev, "clicks"), 1), Str(ev, "text"), Str(ev, "keys"), !(ev.TryGetProperty("shot", out var shot) && shot.ValueKind == JsonValueKind.False));
         var (result, image) = await BrowserAnswerAsync(Str(ev, "action"), Str(ev, "url"),
-            ev.TryGetProperty("new_tab", out var flag) && flag.ValueKind == JsonValueKind.True, (int)Num(ev, "tab"), Str(ev, "find"), input);
+            ev.TryGetProperty("new_tab", out var flag) && flag.ValueKind == JsonValueKind.True, (int)Num(ev, "tab"), Str(ev, "find"), input, Str(ev, "code"));
         bool gone;
         try
         {
@@ -596,7 +596,7 @@ public partial class MainWindow
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, image }));
     }
 
-    private async Task<(string Result, string? Image)> BrowserAnswerAsync(string action, string url, bool newTab, int number, string find, BrowserInput? input = null)
+    private async Task<(string Result, string? Image)> BrowserAnswerAsync(string action, string url, bool newTab, int number, string find, BrowserInput? input = null, string code = "")
     {
         string result;
         string? image = null;
@@ -641,12 +641,14 @@ public partial class MainWindow
                     if (number > 0)
                         SelectTab(_tabs[number - 1]);
                     await BrowserReady(); // a restored tab loads as it is first shown
-                    if (action is not ("screenshot" or "zoom"))
+                    if (action is not ("screenshot" or "zoom" or "script"))
                         result = await Report();
                     else if (_tab?.Web.CoreWebView2 is not { } core)
                         result = await Report(); // the error
                     else if (action == "zoom")
                         (result, image) = await ZoomBrowserAsync(_tab, core, input ?? new BrowserInput(null, null, null, null, null, null, "left", 1, "", "", true));
+                    else if (action == "script")
+                        result = await ScriptAsync(_tab, core, code);
                     else
                     {
                         await Task.Delay(320); // a column that just opened lays the page out first
@@ -671,6 +673,36 @@ public partial class MainWindow
         return (result, image);
         Task<string> Report() =>
             _tab?.Web.CoreWebView2 is { } core ? PageReport(_tab, core) : Task.FromResult(BrowserMessage.IsVisible ? $"ERROR: {BrowserMessage.Text}" : "ERROR: the browser has no page yet");
+    }
+
+    // Sites (origins) the user let the model run scripts on, until the app closes.
+    private readonly HashSet<string> _scriptOrigins = new(StringComparer.OrdinalIgnoreCase);
+
+    // The model's 'script': `code` evaluated in the tab's page (CDP Runtime.evaluate in REPL mode: an expression or a block
+    // ending in a value, top-level await allowed), its value as JSON. Command permissions other than Allow All ask once per
+    // origin per app session, in the same popup the sandbox's approvals use (the phone may answer it).
+    private async Task<string> ScriptAsync(BrowserTab tab, CoreWebView2 core, string code)
+    {
+        var origin = Uri.TryCreate(core.Source, UriKind.Absolute, out var u) && u.GetLeftPart(UriPartial.Authority) is { Length: > 0 } o ? o : core.Source;
+        if (_settings.CommandPermissions != "all" && !_scriptOrigins.Contains(origin))
+        {
+            if (Choose(remote: RunningId, "Allow scripts on this site?", $"Let the model run scripts on {origin}? It will show each script in the chat.",
+                    ("Allow", "allow"), ("Deny", "deny")) != "allow")
+                return $"ERROR: the user declined scripts on {origin}";
+            _scriptOrigins.Add(origin);
+        }
+        var run = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new { expression = code, awaitPromise = true, returnByValue = true, replMode = true }));
+        if (await Task.WhenAny(run, Task.Delay(10000)) != run)
+        {
+            Forget(core.CallDevToolsProtocolMethodAsync("Runtime.terminateExecution", "{}")); // a loop that never ends would hang the page
+            return "ERROR: the script did not finish within 10 s";
+        }
+        var json = await run;
+        var root = JsonDocument.Parse(json).RootElement;
+        if (root.TryGetProperty("exceptionDetails", out _))
+            return "ERROR: " + ExceptionText(json);
+        var value = root.GetProperty("result").TryGetProperty("value", out var v) ? v.GetRawText() : "undefined";
+        return $"TAB: {_tabs.IndexOf(tab) + 1} of {_tabs.Count}\nURL: {core.Source}\nSCRIPT RESULT:\n{(value.Length > 400_000 ? value[..400_000] : value)}"; // the engine cuts it to the model's window
     }
 
     // Scrolls the first shown element whose text contains `find` (any case) to the top; "true" when there is one.

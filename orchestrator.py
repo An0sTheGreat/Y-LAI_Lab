@@ -5057,7 +5057,9 @@ BROWSER_TOOL = function_tool(
     "'screenshot' returns an image of what the shown tab (or tab N) shows, scrolled to `find` when given: use it to see "
     "a page's look or its pictures. 'zoom' (x,y to to_x,to_y: a box of the last screenshot) returns that part rendered again "
     "at up to 4x detail, to read small text or tell small controls apart; clicks still use the last full screenshot's pixels. "
-    "'tabs' lists the open tabs. You also drive the page with a mouse and keyboard of its "
+    "'tabs' lists the open tabs. 'script' runs `code` (JavaScript, an expression or a block ending in a value; may await) in "
+    "the shown tab (or tab N) and returns its result as JSON text. Use it to READ the page: field values, table rows, "
+    "attributes. Never change the page, submit a form or click through script — use click/type for that. You also drive the page with a mouse and keyboard of its "
     "own (the user's are untouched): take a screenshot first, then x and y are pixels of that screenshot. 'click' "
     "(x,y, or `find` = a visible text to click, the surest way to hit a labelled button or link; button left|right|middle; "
     "clicks 1-3 for a double or triple click; the reply names what was under the pointer, so aim again if that is not "
@@ -5071,7 +5073,8 @@ BROWSER_TOOL = function_tool(
     "returns what changed and, unless `shot` is false, a new screenshot. Browser menus, file pickers and a <select>'s "
     "list are not reachable (focus a <select> and press ArrowDown); alert/confirm dialogs are cancelled and reported; "
     "copy, cut and paste are refused (the clipboard is the user's).",
-    {"action": {"type": "string", "enum": ["open", "read", "screenshot", "zoom", "tabs", *BROWSER_INPUT]}, "url": {"type": "string"},
+    {"action": {"type": "string", "enum": ["open", "read", "screenshot", "zoom", "tabs", "script", *BROWSER_INPUT]}, "url": {"type": "string"},
+     "code": {"type": "string", "description": "script: the JavaScript to run in the page"},
      "new_tab": {"type": "boolean"}, "tab": {"type": "integer", "description": "a tab number from 'tabs'"},
      "offset": {"type": "integer", "description": "read the text from this character (the reply says where to read on)"},
      "find": {"type": "string", "description": "read from, screenshot at, or click, the first place with this text"},
@@ -5106,11 +5109,13 @@ def browser_handler(folders: list[dict[str, str]], request: dict[str, Any], visi
 
     def browser(action: str = "open", url: str = "", new_tab: bool = False, tab: int = 0, offset: Any = 0, find: str = "",
                 x: Any = None, y: Any = None, to_x: Any = None, to_y: Any = None, dx: Any = None, dy: Any = None,
-                button: str = "left", clicks: Any = 1, text: str = "", keys: str = "", shot: bool = True) -> str:
+                button: str = "left", clicks: Any = 1, text: str = "", keys: str = "", shot: bool = True, code: str = "") -> str:
         if action in BROWSER_INPUT:
             return browser_input(action, tab, find, x, y, to_x, to_y, dx, dy, button, clicks, text, keys, shot)
-        if action not in ("open", "read", "tabs", "screenshot", "zoom"):
-            raise WorkflowError("action must be 'open', 'read', 'screenshot', 'zoom', 'tabs', " + ", ".join(f"'{a}'" for a in BROWSER_INPUT))
+        if action not in ("open", "read", "tabs", "screenshot", "zoom", "script"):
+            raise WorkflowError("action must be 'open', 'read', 'screenshot', 'zoom', 'tabs', 'script', " + ", ".join(f"'{a}'" for a in BROWSER_INPUT))
+        if action == "script" and not str(code or "").strip():
+            raise WorkflowError("script needs code: JavaScript whose value is returned, e.g. document.getElementById('start').value")
         if action in ("screenshot", "zoom") and not vision:
             raise WorkflowError("this model's settings switch vision off, so it cannot see a screenshot; use read")
         if action == "zoom":
@@ -5139,7 +5144,9 @@ def browser_handler(folders: list[dict[str, str]], request: dict[str, Any], visi
                     raise WorkflowError(f"No such file: {raw}")
                 target = path.as_uri()
         find = str(find or "").strip()
-        extra = {"new_tab": True} if action == "open" and new_tab else {"tab": int(tab)} if action in ("read", "screenshot") and tab else {}
+        extra = {"new_tab": True} if action == "open" and new_tab else {"tab": int(tab)} if action in ("read", "screenshot", "script") and tab else {}
+        if action == "script":
+            extra["code"] = str(code)
         answer = launcher_call("browser", action=action, url=target, **extra, **({"find": find} if action == "screenshot" and find else {}))
         if answer is None:
             return "ERROR: the in-app browser is only there when the app runs this turn"
@@ -5147,7 +5154,7 @@ def browser_handler(folders: list[dict[str, str]], request: dict[str, Any], visi
         if action == "screenshot":
             image = str(answer.get("image") or "")
             return ToolResult(result, [image]) if image.startswith("data:image/") else result
-        head, marker, text = result.partition("VISIBLE TEXT:\n")
+        head, marker, text = result.partition("SCRIPT RESULT:\n" if action == "script" else "VISIBLE TEXT:\n")
         if not marker:
             return clip(result, CHECKS_LIMIT * 3)  # an error or the tab list
         start = max(int(offset or 0), 0)

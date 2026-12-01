@@ -3800,6 +3800,22 @@ class CodeTests(unittest.TestCase):
                 orchestrator.browser_handler(self.folders, {}, vision=False)("zoom", x=1, y=2, to_x=9, to_y=9)
             self.assertEqual(len(asked), 1)
 
+    def test_browser_script_sends_the_code_to_the_launcher_and_returns_its_result(self):
+        asked = []
+        reply = 'TAB: 2 of 2\nURL: https://example.org/\nSCRIPT RESULT:\n"10/21/2026"'
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: asked.append((event, d)) or {"result": reply}):
+            browse = orchestrator.browser_handler(self.folders, {})
+            got = browse("script", code="document.getElementById('d').value", tab=2)
+            self.assertEqual(asked, [("browser", {"action": "script", "url": "", "tab": 2, "code": "document.getElementById('d').value"})])
+            self.assertEqual(got, 'TAB: 2 of 2\nURL: https://example.org/\nTEXT FROM CHARACTER 0 OF 12:\n"10/21/2026"')  # cap_result's offset header
+            self.assertTrue(browse("script", code="x", offset=4).endswith("TEXT FROM CHARACTER 4 OF 12:\n21/2026\""))
+            with self.assertRaisesRegex(orchestrator.WorkflowError, "script needs code"):
+                browse("script", code="  ")
+            self.assertEqual(len(asked), 2)
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": "ERROR: ReferenceError: x is not defined"}):
+            self.assertEqual(orchestrator.browser_handler(self.folders, {})("script", code="x"), "ERROR: ReferenceError: x is not defined")
+        self.assertIn("script", orchestrator.BROWSER_TOOL["function"]["parameters"]["properties"]["action"]["enum"])
+
     @patch.object(orchestrator, "KEEP_TOOL_ROUNDS", 2)
     def test_a_browser_screenshot_goes_to_the_model_as_an_image(self):
         asked, image = [], "data:image/jpeg;base64,/9j/AAAA"
