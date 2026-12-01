@@ -27,8 +27,10 @@ public partial class MainWindow
         var action = WebField(body, "action");
         if (action is not ("start" or "stop"))
             return (400, new { error = "The body is not {\"action\":\"start\"|\"stop\"}" });
-        if (action == "start" == (_strataState == "off"))
-            await StrataPressAsync();
+        if (action == "start" && _strataState == "off")
+            await StrataStartAsync(_settings.StrataVision, _settings.StrataProjection); // the saved choices: no window on the PC
+        else if (action == "stop" && _strataState != "off")
+            await StrataPressAsync(); // not off: the press stops it
         return action == "start" && _strataState == "off"
             ? (500, new { error = _strataError.Length > 0 ? _strataError : "Strata did not start" })
             : (200, WebStrataState());
@@ -39,14 +41,23 @@ public partial class MainWindow
     {
         bool Fail(string why) { Console.Error.WriteLine("strata-smoke (web): " + why); return false; }
         var fake = "stopped";
-        Strata.Runner = (_, args, _) =>
+        var windows = 0;
+        Strata.Runner = (_, _, args, _) =>
         {
             var line = string.Join(' ', args);
             if (line == "profile list")
                 return Task.FromResult((0, "smoke-profile  0000\n"));
-            if (line.StartsWith("runtime start"))
+            if (line.StartsWith("launch --list-presets"))
+                return Task.FromResult((0, """{"ok": true, "presets": [{"name": "Best Speed"}]}"""));
+            if (line.StartsWith("launch --status"))
+                return Task.FromResult((0, fake == "stopped" ? """{"ok": true, "running": []}"""
+                    : """{"ok": true, "running": [{"name": "best-speed", "profile": "launch-best-speed", "state": "starting"}]}"""));
+            if (line.StartsWith("launch --preset"))
+            {
                 fake = "loading";
-            if (line.StartsWith("runtime stop"))
+                windows += Dispatcher.Invoke(() => OwnedWindows.OfType<DialogShell>().Count(w => w.IsVisible)); // the phone's start opens nothing on the PC
+            }
+            if (line.StartsWith("launch --stop") || line.StartsWith("runtime stop"))
                 fake = "stopped";
             return Task.FromResult(line.StartsWith("runtime status")
                 ? fake == "stopped" ? (3, """{"ok": false, "error": {"code": 3, "message": "not running"}}""")
@@ -71,6 +82,8 @@ public partial class MainWindow
             return Fail("GET once ready: " + running);
         if (Json(await api("POST", new { action = "stop" })) is var stopped && !stopped.StartsWith("200 {\"state\":\"off\"") || StrataText.Text != "Start Strata")
             return Fail($"POST stop: {stopped}, the sidebar shows \"{StrataText.Text}\"");
+        if (windows != 0)
+            return Fail("the phone's start opened a window on the PC");
         if ((await api("POST", new { action = "toggle" })).Item1 != 400)
             return Fail("an unknown action was not refused");
         return true;
