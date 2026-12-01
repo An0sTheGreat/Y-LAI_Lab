@@ -75,7 +75,7 @@ public partial class MainWindow
         string extraA = Path.Combine(folder, "extraA"), folderB = Path.Combine(folder, "b");
         Directory.CreateDirectory(extraA);
         Directory.CreateDirectory(folderB);
-        ConversationStore.Conversation? a = null, b = null;
+        ConversationStore.Conversation? a = null, b = null, third = null;
         void Ev(string json) { _lines.Enqueue(LauncherLogic.EventPrefix + json); DrainLines(); }
         var sent = new List<(Conversation Into, string Text)>();
         // RunTurn's end: FinishChatTurn, then AfterTurn (the interruption or the next queued message, sent by SendQueued)
@@ -153,6 +153,19 @@ public partial class MainWindow
             await EndTurn(stopped: true);
             if (sent.Count != 0 || _codeQueue.Count != 0 || _interruption is not null || CodeInput.Text.Contains("Use red"))
                 return Fail($"A's interruption went to B: sent [{string.Join(", ", sent.Select(s => s.Text))}], queued {_codeQueue.Count}, B's input \"{CodeInput.Text}\"");
+            // B replies and a third conversation is opened: B is parked in A's place, A's interruption stays A's
+            StartTurn(_code, "Hello B again", "planner");
+            var viewB2 = _code;
+            third = _store.Create(folderB)!;
+            third.Title = "Third";
+            _store.Save(third);
+            OpenCodeConversation(third.Id);
+            if (_codeConv != third || ParkedOf(viewB2) is null || ParkedOf(viewA) is not null)
+                return Fail($"opening a third conversation while B replies: shown {_codeConv?.Title}, B parked {ParkedOf(viewB2) is not null}");
+            Ev("""{"e":"delta","role":"planner","kind":"text","text":"B again"}""");
+            await EndTurn(stopped: false);
+            if (sent.Count != 0 || CodeInput.Text.Contains("Use red"))
+                return Fail($"A's interruption went elsewhere: sent [{string.Join(", ", sent.Select(s => s.Text))}], the third's input \"{CodeInput.Text}\"");
             OpenCodeConversation(a.Id);
             if (_codeConv != a || CodeInput.Text != "Use red")
                 return Fail($"reopening A: its input is \"{CodeInput.Text}\"");
@@ -167,9 +180,10 @@ public partial class MainWindow
             CodeInput.Clear();
             CloseCodeConversation();
             _codeParked = null;
-            foreach (var c in new[] { a, b })
-                if (c is not null)
-                    _store.Delete(c.Id);
+            _codeUnsent.Clear();
+            foreach (var conv in new[] { a, b, third })
+                if (conv is not null)
+                    _store.Delete(conv.Id);
             try { Directory.Delete(folder, true); } catch (IOException) { }
         }
     }
