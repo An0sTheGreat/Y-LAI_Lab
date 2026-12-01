@@ -207,7 +207,7 @@ public partial class MainWindow
         {
             await UnloadSharedChatModelsAsync(ct);
             await Dispatcher.InvokeAsync(() => { if (!ImageBusy) StopImageServer(); }); // the image models too, unless a picture is being made
-            await StrataMakeWayAsync("Unload all on another PC"); // and Strata
+            await StrataSweepAsync("Unload all on another PC"); // and every Strata
             return new(200, "{}");
         }
         if (request.Path == ImageShare.ProfilePath)

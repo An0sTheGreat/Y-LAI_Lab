@@ -328,6 +328,32 @@ public partial class MainWindow
             Dispatcher.Invoke(() => Log($"Strata had not stopped after {Strata.MakeWayBound.TotalSeconds:0} s; {why} goes ahead"));
     }
 
+    // Unload all on the primary PC: Strata as the button knows it (StrataMakeWayAsync), then any launch Strata still lists
+    // (`launch --stop`: one started from dist/Strata.bat, Strata's app or the command line), then any Strata engine process
+    // still running, ended (Strata.Leftovers). A connected PC: nothing here (its Unload all asks the primary). Any thread.
+    private async Task StrataSweepAsync(string why)
+    {
+        if (_settings.ShareHost.Length > 0)
+            return;
+        await StrataMakeWayAsync(why);
+        if (Strata.Running((await StrataRunAsync("launch", "--status", "--output", "json")).Output) is [_, ..])
+            await StrataRunAsync("launch", "--stop");
+        var left = Strata.Leftovers();
+        foreach (var (pid, _) in left)
+            Strata.Kill(pid);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (left.Count > 0)
+                Log($"{why}: ended {left.Count} Strata process(es) still running ({string.Join(", ", left.Select(l => $"{l.Name} {l.Pid}"))})");
+            if (_strataState != "off")
+            {
+                _strataGen++;
+                (_strataState, _strataLaunch) = ("off", null);
+                RefreshStrata();
+            }
+        });
+    }
+
     // Whether role runs on a local model: a remote API worker (Flash Next Fast, which is Strata itself) never makes Strata leave.
     private bool LocalWorker(string role)
     {
@@ -755,6 +781,21 @@ public partial class MainWindow
             if ((await ServeStrataAsync(Post("""{"action":"stop"}"""))).Status != 200 || !Saw("launch --stop") || _strataState != "off")
                 return Fail($"the share's stop: state {_strataState}, calls [{Calls()}]");
         }
+
+        // Unload all: a Strata the button never started (launch lists it, the button is off) is stopped, and an engine process
+        // still running after that is ended.
+        Clear();
+        (launched, fakeState) = (true, "ready");
+        var killed = new List<int>();
+        var (leftovers, kill) = (Strata.Leftovers, Strata.Kill);
+        (Strata.Leftovers, Strata.Kill) = (() => [(4242, "strata-vision")], killed.Add);
+        try
+        {
+            await UnloadAllAsync();
+            if (!Saw("launch --stop") || killed is not [4242] || _strataState != "off")
+                return Fail($"Unload all with a Strata started elsewhere: calls [{Calls()}], killed [{string.Join(",", killed)}], state {_strataState}");
+        }
+        finally { (Strata.Leftovers, Strata.Kill) = (leftovers, kill); }
         return true;
     }
 }
