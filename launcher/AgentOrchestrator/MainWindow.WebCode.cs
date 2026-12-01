@@ -16,13 +16,10 @@ public partial class MainWindow
     private const int WebCodeMaxBytes = 2_000_000; // the editor's EditorMaxBytes
     private const string WebBusy = "Wait for the reply or run to finish";
 
-    // The last `todo` tool call's items per conversation (DrainLines feeds it): the model passes its whole list each time.
-    // ponytail: in memory only; saved messages keep no tool rows, so the list is gone after a restart.
-    private readonly Dictionary<string, List<(string Text, string State)>> _webTodos = [];
-
+    // The last `todo` tool call's items (DrainLines feeds it), saved with the conversation: the model passes its whole list each time.
     private void KeepWebTodo(string? conversationId, JsonElement ev)
     {
-        if (conversationId is null || Str(ev, "e") != "tool" || Str(ev, "name") != "todo")
+        if (conversationId is null || Str(ev, "e") != "tool" || Str(ev, "name") != "todo" || _store.Get(conversationId) is not { } conv)
             return;
         try
         {
@@ -30,8 +27,10 @@ public partial class MainWindow
             if (args.RootElement.ValueKind != JsonValueKind.Object || !args.RootElement.TryGetProperty("items", out var items))
                 return;
             var list = items.ValueKind == JsonValueKind.Array ? items.EnumerateArray().Select(i => i.ToString()).ToList() : [items.ToString()];
-            _webTodos[conversationId] = list.Select(item => item.TrimStart() is var t && t.Length >= 3 && t[0] == '[' && t[2] == ']'
-                ? (t[3..].Trim(), char.ToLowerInvariant(t[1]) switch { 'x' => "done", '-' or '~' or '>' => "doing", _ => "" }) : (item.Trim(), "")).ToList();
+            conv.Todo = list.Select(item => item.TrimStart() is var t && t.Length >= 3 && t[0] == '[' && t[2] == ']'
+                ? new ConversationStore.TodoItem(t[3..].Trim(), char.ToLowerInvariant(t[1]) switch { 'x' => "done", '-' or '~' or '>' => "doing", _ => "" })
+                : new(item.Trim(), "")).ToList();
+            StoreDo(() => _store.Save(conv)); // the cards show it after a restart; the next turn gets it back while an item is open
             RefreshTodoCards(); // the desktop's card over the message box
         }
         catch (JsonException) { }
@@ -135,7 +134,7 @@ public partial class MainWindow
             running, busy, taskId = usable ? LauncherLogic.CurrentTaskId(folder) : null,
             status = busy || _codeConv?.Id == conv.Id ? StatusText.Text : "Ready",
             taskTime = Clock(_taskWatch), turnTime = Clock(_turnWatch), once = _settings.Once,
-            todo = _webTodos.GetValueOrDefault(conv.Id)?.Select(t => new { text = t.Text, state = t.State }).ToList(),
+            todo = conv.Todo, // the phone spins the first open item while busy and none is doing, as RefreshTodoCards
             activity,
         };
     }
@@ -431,7 +430,7 @@ public partial class MainWindow
 
         var temp = Path.Combine(Path.GetTempPath(), $"ao-webcode-{Guid.NewGuid():N}");
         string proj = Path.Combine(temp, "proj"), extra = Path.Combine(temp, "extra"), outside = Path.Combine(temp, "outside");
-        string? id = null;
+        string? id = null, other = null;
         var once = _settings.Once;
         try
         {
@@ -520,7 +519,8 @@ public partial class MainWindow
                 (await Send(code + "/once", new { on = "yes" })).Status != 400)
                 return Fail("once");
             var todoEvent = JsonDocument.Parse("""{"e":"tool","name":"todo","args":"{\"items\":[\"[x] plan\",\"[-] build\",\"[ ] ship\"]}"}""").RootElement;
-            KeepWebTodo("smoke-other-conversation", todoEvent); // another conversation's list: the shown one has none
+            other = _store.Create(proj)!.Id;
+            KeepWebTodo(other, todoEvent); // another conversation's list: the shown one has none
             if (_codeConv?.Id != id || CodeTodo.Visibility != Visibility.Collapsed || ChatTodo.Visibility != Visibility.Collapsed)
                 return Fail($"desktop todo card shown for a conversation with no list (shown {_codeConv?.Id}, card {CodeTodo.Visibility})");
             KeepWebTodo(id, todoEvent);
@@ -530,6 +530,22 @@ public partial class MainWindow
             var todoRows = CodeTodoList.Children.OfType<FrameworkElement>().Select(r => $"{r.Tag}:{System.Windows.Automation.AutomationProperties.GetName(r)}");
             if (CodeTodo.Visibility != Visibility.Visible || !todoRows.SequenceEqual(["done:plan", "doing:build", ":ship"]) || ChatTodo.Visibility != Visibility.Collapsed)
                 return Fail($"desktop todo card: {CodeTodo.Visibility} [{string.Join(", ", todoRows)}], chat card {ChatTodo.Visibility}");
+            var reread = new ConversationStore(AppSettings.DataRoot); // the app restarted: the list was saved with the conversation
+            reread.Load();
+            if (reread.Get(id!)?.Todo is not { } saved || !saved.Select(t => $"{t.State}:{t.Text}").SequenceEqual(["done:plan", "doing:build", ":ship"]))
+                return Fail($"todo not saved: [{string.Join(", ", reread.Get(id!)?.Todo?.Select(t => $"{t.State}:{t.Text}") ?? [])}]");
+            var (wasBusy, wasTurn) = (_chatBusy, _turn);
+            (_chatBusy, _turn) = (true, _code); // its reply runs, the model marked no item '[-]': the first open one spins
+            try
+            {
+                KeepWebTodo(id, JsonDocument.Parse("""{"e":"tool","name":"todo","args":"{\"items\":[\"[x] plan\",\"[ ] build\",\"[ ] ship\"]}"}""").RootElement);
+                if (RunningId != id || !todoRows.SequenceEqual(["done:plan", "doing:build", ":ship"]))
+                    return Fail($"spinner fallback (running {RunningId}): [{string.Join(", ", todoRows)}]");
+            }
+            finally { (_chatBusy, _turn) = (wasBusy, wasTurn); }
+            RefreshTodoCards();
+            if (!todoRows.SequenceEqual(["done:plan", ":build", ":ship"]))
+                return Fail($"spinner after the reply: [{string.Join(", ", todoRows)}]");
             if ((await Send("/api/code/nope")).Status != 404 || (await Send("/api/code/nope/files")).Status != 404)
                 return Fail("an unknown conversation is not 404");
 
@@ -553,8 +569,8 @@ public partial class MainWindow
         {
             _settings.Once = once;
             _settings.Save();
-            _webTodos.Remove(id ?? "");
-            _webTodos.Remove("smoke-other-conversation");
+            if (other is not null)
+                _store.Delete(other);
             if (id is not null)
             {
                 if (_codeConv?.Id == id)
