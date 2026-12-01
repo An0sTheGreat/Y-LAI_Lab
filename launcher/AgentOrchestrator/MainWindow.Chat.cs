@@ -526,7 +526,7 @@ public partial class MainWindow
             var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out _);
             (folder, temp) = (prepared.Path, prepared.IsTemp ? prepared.Path : null);
             var info = LauncherLogic.BuildLoadRoleStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, role);
-            FreeGpuForChat(role);
+            await FreeGpuForChatAsync(role);
             ApplyRuntime(info);
             using var process = new Process { StartInfo = info };
             var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -581,8 +581,7 @@ public partial class MainWindow
     private async void UnloadModels_Click(object sender, RoutedEventArgs e)
     {
         UnloadLocalModels();
-        if (_settings.ShareHost.Length == 0 && _strataState != "off") // the primary PC: Strata too (a connected PC's goes through /share/unload)
-            await StrataStopHereAsync();
+        await StrataMakeWayAsync("Unload all"); // the primary PC: Strata too, at most Strata.MakeWayBound (a connected PC's goes through /share/unload)
         var remote = "";
         if (_settings.ShareHost.Length > 0)
         {
@@ -941,7 +940,7 @@ public partial class MainWindow
             Directory.CreateDirectory(LauncherLogic.LearningFolder); // memory and knowledge work from the first chat, not only once a page was opened
             File.WriteAllText(requestFile, buildRequest(role));
             var startInfo = buildStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, requestFile);
-            FreeGpuForChat(role);
+            await FreeGpuForChatAsync(role);
             ApplyRuntime(startInfo);
             var process = _chatProcess = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             // Once the turn has ended at "suggesting" the process only brings the suggestion: its other lines never reach a later turn.

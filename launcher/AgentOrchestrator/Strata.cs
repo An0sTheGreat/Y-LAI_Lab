@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -13,29 +14,60 @@ internal static class Strata
         DefaultModel = "qwen3.8-flash-next-iq3_xxs", SharePath = "/share/strata", Prefix = "/strata/v1/";
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(20);
 
-    // (command, args) -> (exit code, stdout). The real one runs the command hidden; tests put a fake here.
-    public static Func<string, string[], Task<(int Code, string Output)>> Runner = RunHiddenAsync;
+    // (command, args, cancelled at the call's limit) -> (exit code, stdout). The real one runs the command hidden; tests put a fake here.
+    public static Func<string, string[], CancellationToken, Task<(int Code, string Output)>> Runner = RunHiddenAsync;
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    // Each call's limit (status and profile, stop, start; --strata-smoke shortens them): then it fails and the gate is free again.
+    public static TimeSpan ShortTimeout = TimeSpan.FromSeconds(30), StopTimeout = TimeSpan.FromSeconds(90), StartTimeout = TimeSpan.FromSeconds(120);
+    // How long a model about to load waits for Strata's stop; then it goes ahead.
+    public static TimeSpan MakeWayBound = TimeSpan.FromSeconds(90);
 
     public static async Task<(int Code, string Output)> RunAsync(string command, params string[] args)
     {
+        var limit = args is ["runtime", "start", ..] ? StartTimeout : args is ["runtime", "stop", ..] ? StopTimeout : ShortTimeout;
         await Gate.WaitAsync().ConfigureAwait(false);
-        try { return await Task.Run(() => Runner(command, args)).ConfigureAwait(false); }
+        try
+        {
+            using var cancel = new CancellationTokenSource();
+            var run = Task.Run(() => Runner(command, args, cancel.Token));
+            if (await Task.WhenAny(run, Task.Delay(limit)).ConfigureAwait(false) == run)
+                return await run.ConfigureAwait(false);
+            cancel.Cancel(); // the real runner kills the process tree
+            return (-1, JsonSerializer.Serialize(new { ok = false, error = new { message = $"strata {string.Join(' ', args.Take(2))} did not finish within {limit.TotalSeconds:0} s" } }));
+        }
         finally { Gate.Release(); }
     }
 
-    private static async Task<(int, string)> RunHiddenAsync(string command, string[] args)
+    // Done when the process exits, not when its pipes close: a server it leaves running may hold them open.
+    private static async Task<(int, string)> RunHiddenAsync(string command, string[] args, CancellationToken ct)
     {
         var info = new ProcessStartInfo(command) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in args)
             info.ArgumentList.Add(arg);
         try
         {
-            using var process = Process.Start(info) ?? throw new InvalidOperationException("strata did not start");
-            var error = process.StandardError.ReadToEndAsync();
-            var output = await process.StandardOutput.ReadToEndAsync();
-            await process.WaitForExitAsync();
-            return (process.ExitCode, output.Trim().Length > 0 ? output : await error);
+            using var process = new Process { StartInfo = info, EnableRaisingEvents = true };
+            var (output, error) = (new StringBuilder(), new StringBuilder());
+            var (exited, drained) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            process.OutputDataReceived += (_, a) => { if (a.Data is null) drained.TrySetResult(); else lock (output) output.AppendLine(a.Data); };
+            process.ErrorDataReceived += (_, a) => { if (a.Data is not null) lock (error) error.AppendLine(a.Data); };
+            process.Exited += (_, _) => exited.TrySetResult();
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            using (ct.Register(() => exited.TrySetCanceled()))
+            {
+                try { await exited.Task; }
+                catch (OperationCanceledException)
+                {
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (Exception x) when (x is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
+                    return (-1, "");
+                }
+            }
+            await Task.WhenAny(drained.Task, Task.Delay(2000)); // the last lines, unless a child keeps the pipe
+            string Text(StringBuilder b) { lock (b) return b.ToString(); }
+            return (process.ExitCode, Text(output).Trim().Length > 0 ? Text(output) : Text(error));
         }
         catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -53,7 +85,11 @@ internal static class Strata
     public static string? FirstProfile(string output) =>
         output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0)?.Split(' ', '\t')[0] is { Length: > 0 } p && !p.StartsWith('{') ? p : null;
 
-    public sealed record Status(bool Ready, string State, int Port, string Error);
+    public sealed record Status(bool Ready, string State, int Port, string Error)
+    {
+        // Neither running nor on its way (stopped, failed, or the status call itself failed); "loading" and the like are on their way.
+        public bool Down => !Ready && (Error.Length > 0 || State is "" or "stopped" or "failed");
+    }
 
     // `runtime status --output json`: ready = generation_ready; the port from api_url (8080 when absent); Error from error.message.
     public static Status ParseStatus(int code, string output)
@@ -78,11 +114,15 @@ internal static class Strata
     }
 
     // A request's head for Strata: /strata/v1/... becomes /v1/..., Connection: close in place of the client's, and the client's
-    // Authorization (the share key) replaced by Strata's own key ("" = none sent).
-    public static string[] ForwardHead(string[] lines, string key)
+    // Authorization (the share key) replaced by Strata's own key ("" = none sent). Null for a target that could leave /v1/ (a ".."
+    // segment, an encoded dot, slash or backslash, a backslash): the share answers 400.
+    public static string[]? ForwardHead(string[] lines, string key)
     {
         var first = lines[0].Split(' ');
-        first[1] = first[1][Prefix.Length..].Insert(0, "/v1/");
+        var target = first[1];
+        if (target.Contains('\\') || target.Split('?')[0].Split('/').Contains("..") || new[] { "%2e", "%2f", "%5c" }.Any(e => target.Contains(e, StringComparison.OrdinalIgnoreCase)))
+            return null;
+        first[1] = target[Prefix.Length..].Insert(0, "/v1/");
         var head = new List<string> { string.Join(' ', first) };
         head.AddRange(lines.Skip(1).Where(l => l[..l.IndexOf(':')].Trim() is var name && !name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)));
         if (key.Length > 0)
@@ -90,9 +130,10 @@ internal static class Strata
         return [.. head];
     }
 
-    // A share request that loads a router model: POST /v1/chat/completions or /v1/completions (not GETs like /v1/models).
+    // A share request that loads a router model: anything but GET/HEAD under /v1/ (router mode loads on chat, completions,
+    // embeddings, messages, responses, rerank...); GET /v1/models does not.
     public static bool LoadsModel(string method, string path) =>
-        method == "POST" && (path == "/v1/chat/completions" || path == "/v1/completions");
+        method is not ("GET" or "HEAD") && path.StartsWith("/v1/", StringComparison.Ordinal);
 
     public static void SelfTest()
     {
@@ -107,8 +148,15 @@ internal static class Strata
         Assert(ParseStatus(3, """{"schema_version": 1, "ok": false, "error": {"code": 3, "message": "stopped by itself"}}""") is { Ready: false, State: "stopped", Error: "stopped by itself" }, "a failed status");
         Assert(Message("""{"error":"no profile"}""") == "no profile" && Message("plain text") == "plain text" && Message("{}") is null, "messages");
         var head = ForwardHead(["POST /strata/v1/chat/completions?x=1 HTTP/1.1", "Host: a", "authorization: Bearer share", "Content-Length: 2"], "sk");
-        Assert(string.Join("|", head) == "POST /v1/chat/completions?x=1 HTTP/1.1|Host: a|Content-Length: 2|Authorization: Bearer sk", "the forwarded head: " + string.Join("|", head));
-        Assert(LoadsModel("POST", "/v1/chat/completions") && LoadsModel("POST", "/v1/completions") && !LoadsModel("GET", "/v1/models") && !LoadsModel("POST", "/v1/embeddings2"), "which share requests load a model");
+        Assert(string.Join("|", head!) == "POST /v1/chat/completions?x=1 HTTP/1.1|Host: a|Content-Length: 2|Authorization: Bearer sk", "the forwarded head: " + string.Join("|", head!));
+        foreach (var bad in new[] { "/strata/v1/../health", "/strata/v1/a/..", "/strata/v1/%2e%2e/health", "/strata/v1/%2E%2E/x", "/strata/v1/..%2fhealth", "/strata/v1/..%2Fx",
+                     "/strata/v1/..%5chealth", "/strata/v1/..%5Cx", "/strata/v1/..\\health", "/strata/v1/models?x=%2f" })
+            Assert(ForwardHead([$"GET {bad} HTTP/1.1", "Host: a"], "sk") is null, "a target that could leave /v1/ is refused: " + bad);
+        Assert(LoadsModel("POST", "/v1/chat/completions") && LoadsModel("POST", "/v1/completions") && LoadsModel("POST", "/v1/embeddings") && LoadsModel("POST", "/v1/messages")
+            && LoadsModel("POST", "/v1/responses") && LoadsModel("POST", "/v1/rerank") && LoadsModel("PUT", "/v1/x") && !LoadsModel("GET", "/v1/models")
+            && !LoadsModel("HEAD", "/v1/models") && !LoadsModel("POST", "/share/strata"), "which share requests load a model");
+        Assert(ParseStatus(0, """{"ok": true, "state": "loading", "generation_ready": false}""") is { Down: false } && ParseStatus(0, """{"ok": true, "state": "stopped"}""") is { Down: true }
+            && ParseStatus(3, """{"ok": false, "error": {"message": "x"}}""") is { Down: true }, "which statuses are down");
         Assert(Command(" C:\\x\\strata.cmd ") == @"C:\x\strata.cmd", "the command setting wins");
     }
 }
