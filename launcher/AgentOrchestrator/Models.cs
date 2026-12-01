@@ -260,6 +260,7 @@ internal sealed class AppSettings
     public bool Once { get; set; } = true;
     public string SelectedWorker { get; set; } = ""; // the worker tab shown in the details column ("" = the first)
     public bool SidebarCollapsed { get; set; }
+    public bool TodoCollapsed { get; set; } // the to-do cards over the message boxes show only the current item (MainWindow.Todo.cs)
     // The sidebar's section headers (MODEL CONTROL, CHAT, ...) the user collapsed; empty = all expanded. (SidebarCollapsed is the whole sidebar.)
     public List<string> SidebarSectionsCollapsed { get; set; } = new();
     // The sidebar's profile: a display name ("" = the Windows user name) and the picture copied into the data folder.

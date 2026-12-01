@@ -826,6 +826,24 @@
                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}" /></Trigger>
             </Style.Triggers>
         </Style>
+        <!-- The to-do card's grab bar (MainWindow.Todo.cs): a small pill at its top edge that folds the list to the current item -->
+        <Style x:Key="TodoHandle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Width="72" Padding="0,6,0,2">
+                            <Border x:Name="Pill" Width="36" Height="4" CornerRadius="2" Background="{DynamicResource Muted}" Opacity="0.5" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Opacity" Value="1" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Pill" Property="Opacity" Value="1" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="ScrollBar">
             <Setter Property="Width" Value="10" /><Setter Property="Background" Value="Transparent" />
             <Setter Property="Template">
@@ -1559,9 +1577,11 @@
                                 ToolTip="Scroll to the newest reply and keep following it" Click="ChatJump_Click" />
                     </Grid>
                     <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
-                    <Border x:Name="CodeTodo" Grid.Row="1" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="10"
-                            Padding="14,0" Margin="28,4,28,0" Visibility="Collapsed">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="228"><StackPanel x:Name="CodeTodoList" /></ScrollViewer>
+                    <Border x:Name="CodeTodo" Grid.Row="1" Style="{StaticResource ChatBox}" CornerRadius="10" Padding="14,0" Margin="28,4,28,0" Visibility="Collapsed">
+                        <DockPanel>
+                            <Button x:Name="CodeTodoHandle" DockPanel.Dock="Top" Style="{StaticResource TodoHandle}" Click="TodoHandle_Click" />
+                            <ScrollViewer x:Name="CodeTodoScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="228"><StackPanel x:Name="CodeTodoList" /></ScrollViewer>
+                        </DockPanel>
                     </Border>
                     <Border x:Name="CodeComposer" Grid.Row="2" Style="{StaticResource ChatBox}" Margin="20,4,20,16">
                         <Grid>
@@ -1840,9 +1860,11 @@
                             ToolTip="Scroll to the newest reply and keep following it" Click="ChatJump_Click" />
                 </Grid>
                 <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
-                <Border x:Name="ChatTodo" Grid.Row="2" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="10"
-                        Padding="14,0" Margin="28,4,28,0" Visibility="Collapsed">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="228"><StackPanel x:Name="ChatTodoList" /></ScrollViewer>
+                <Border x:Name="ChatTodo" Grid.Row="2" Style="{StaticResource ChatBox}" CornerRadius="10" Padding="14,0" Margin="28,4,28,0" Visibility="Collapsed">
+                    <DockPanel>
+                        <Button x:Name="ChatTodoHandle" DockPanel.Dock="Top" Style="{StaticResource TodoHandle}" Click="TodoHandle_Click" />
+                        <ScrollViewer x:Name="ChatTodoScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="228"><StackPanel x:Name="ChatTodoList" /></ScrollViewer>
+                    </DockPanel>
                 </Border>
                 <Border x:Name="ChatComposer" Grid.Row="3" Style="{StaticResource ChatBox}" Margin="20,4,20,16">
                     <Grid>
