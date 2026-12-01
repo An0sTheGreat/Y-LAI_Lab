@@ -72,15 +72,33 @@ public partial class MainWindow
         await Task.Delay(100);
         bool Fail(string why) { Console.Error.WriteLine("codepark-smoke: " + why); return false; }
         var folder = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(folder);
+        string extraA = Path.Combine(folder, "extraA"), folderB = Path.Combine(folder, "b");
+        Directory.CreateDirectory(extraA);
+        Directory.CreateDirectory(folderB);
         ConversationStore.Conversation? a = null, b = null;
         void Ev(string json) { _lines.Enqueue(LauncherLogic.EventPrefix + json); DrainLines(); }
+        var sent = new List<(Conversation Into, string Text)>();
+        // RunTurn's end: FinishChatTurn, then AfterTurn (the interruption or the next queued message, sent by SendQueued)
+        async Task EndTurn(bool stopped)
+        {
+            FinishChatTurn(stopped ? -1 : 0, stopped, null);
+            if (_chatBusy)
+                SetChatBusy(false);
+            RefreshCodeFolder();
+            AfterTurn(!stopped);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle); // SendQueued has run
+        }
         try
         {
+            if (_workflowRoot is null)
+                return Fail("no Agent Orchestrator folder: SendQueued sends nothing");
+            _sendQueuedHook = (c, m) => sent.Add((c, m.Text));
             NewCodeConversation(folder, preset: false);
             if ((a = _codeConv) is null)
                 return Fail("no Code conversation A");
-            b = _store.Create(folder)!;
+            CodeExtraFolders.Add(new LauncherLogic.CodeFolder(extraA, "read"));
+            SaveCodeConversation();
+            b = _store.Create(folderB)!;
             (b.Title, b.Messages) = ("Other", [new("user", "Earlier"), new("assistant", "Before")]);
             _store.Save(b);
             StartTurn(_code, "Hello A", "planner");
@@ -104,21 +122,51 @@ public partial class MainWindow
                 return Fail("a message typed in B during A's reply was not queued");
             _codeQueue.Clear();
             RefreshQueue(_code);
-            FinishChatTurn(0, false, null);
+            await EndTurn(stopped: false);
             if (_store.Get(a.Id)?.Messages is not [{ Content: "Hello A" }, { Role: "assistant" } said] || !said.Content.Contains("Parked reply"))
                 return Fail("A's saved messages lack the reply");
-            if (_store.Get(b.Id)?.Messages is not { Count: 2 } bSaved || bSaved.Any(m => m.Content.Contains("Parked reply")) || _codeConv != b || _code.History.Count != 2)
-                return Fail("the reply reached B");
+            if (_store.Get(b.Id)?.Messages is not { Count: 2 } bSaved || bSaved.Any(m => m.Content.Contains("Parked reply")) || _codeConv != b || _code.History.Count != 2 || sent.Count != 0)
+                return Fail($"the reply reached B (sent into B: {sent.Count})");
+            // its changes list A's folders, not B's (shown when it finished)
+            if (said.Changes?.Folders is not { } folders || !folders.Contains(extraA) || folders.Any(f => SameFolder(f, folderB)))
+                return Fail($"A's changes have the folders [{string.Join(", ", said.Changes?.Folders ?? [])}]");
+            // B replies, A (finished, parked) is opened: A is shown, B parked and still running; B's end saves to B
+            StartTurn(_code, "Hello B", "planner");
+            var viewB = _code;
             OpenCodeConversation(a.Id);
-            if (_codeConv != a || _code != viewA || CodePanel != viewA.Panel || _code.History.Count != 2 || !InA(reply.Content))
-                return Fail("reopening A does not show its reply");
+            if (_codeConv != a || _code != viewA || CodePanel != viewA.Panel || _code.History.Count != 2 || !InA(reply.Content) || ParkedOf(viewB) is null || !_chatBusy || RunningId != b.Id)
+                return Fail($"opening A while B replies shows {_codeConv?.Title}; B parked {ParkedOf(viewB) is not null}, running {RunningId}");
+            Ev("""{"e":"delta","role":"planner","kind":"text","text":"B's reply"}""");
+            await EndTurn(stopped: false);
+            if (_store.Get(b.Id)?.Messages is not [.., { Content: "Hello B" }, { Role: "assistant" } saidB] || !saidB.Content.Contains("B's reply") ||
+                _store.Get(a.Id)?.Messages.Count != 2 || _codeConv != a || _code.History.Count != 2 || sent.Count != 0)
+                return Fail("B's parked reply did not save to B alone");
+            // Enter in A interrupts it, A is left before its turn ends: the message stays A's (its input), nothing goes into B
+            StartTurn(_code, "Again A", "planner");
+            CodeInput.Text = "Use red";
+            SendOrQueue(_code, interrupts: true);
+            if (_interruption?.Text != "Use red")
+                return Fail("Enter in A did not interrupt its reply");
+            OpenCodeConversation(b.Id);
+            if (_codeConv != b || ParkedOf(viewA) is null)
+                return Fail("opening B while A stops did not park A");
+            await EndTurn(stopped: true);
+            if (sent.Count != 0 || _codeQueue.Count != 0 || _interruption is not null || CodeInput.Text.Contains("Use red"))
+                return Fail($"A's interruption went to B: sent [{string.Join(", ", sent.Select(s => s.Text))}], queued {_codeQueue.Count}, B's input \"{CodeInput.Text}\"");
+            OpenCodeConversation(a.Id);
+            if (_codeConv != a || CodeInput.Text != "Use red")
+                return Fail($"reopening A: its input is \"{CodeInput.Text}\"");
             return true;
         }
         finally
         {
             if (_chatBusy)
                 SetChatBusy(false);
+            (_sendQueuedHook, _interruption) = (null, null);
+            _codeQueue.Clear();
+            CodeInput.Clear();
             CloseCodeConversation();
+            _codeParked = null;
             foreach (var c in new[] { a, b })
                 if (c is not null)
                     _store.Delete(c.Id);
