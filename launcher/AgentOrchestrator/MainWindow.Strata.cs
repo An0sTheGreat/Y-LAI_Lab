@@ -198,7 +198,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    var reply = await StrataShareAsync(HttpMethod.Post, stop ? (object)new { action = "stop" } : new { action = "start", vision = choice.Vision, projection = choice.Projection });
+                    var reply = await StrataShareAsync(HttpMethod.Post, stop ? (object)new { action = "stop" } : new { action = "start", vision = choice.Vision, projection = choice.Projection, context = _settings.StrataContext });
                     _strataGen++;
                     StrataFromPrimary(reply);
                     if (!stop)
@@ -239,10 +239,25 @@ public partial class MainWindow
         }
         var vision = Row("Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision);
         var projection = Row("Projection", "On: experimental speed projection, layers 4-44", "Off", _settings.StrataProjection);
+        var context = new ComboBox { Tag = "Context", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        AutomationProperties.SetName(context, "Context");
+        foreach (var size in Strata.Contexts)
+            context.Items.Add(new ComboBoxItem { Content = $"{size / 1024}k", Tag = size, IsSelected = size == _settings.StrataContext });
+        if (context.SelectedIndex < 0)
+            context.SelectedIndex = 0;
+        var contextHint = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = "How much text it remembers. More leaves less graphics memory for experts, so answers can be slower" };
+        contextHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        DockPanel.SetDock(context, Dock.Right);
+        rows.Children.Add(new DockPanel
+        {
+            Margin = new Thickness(0, 12, 0, 0),
+            Children = { context, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = "Context", FontWeight = FontWeights.SemiBold }, contextHint } } },
+        });
         var start = new Button { Content = "Start", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(14, 5, 14, 5), IsDefault = true };
         start.Click += (_, _) =>
         {
             result = (vision.IsChecked == true, projection.IsChecked == true);
+            _settings.StrataContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the toggles by StrataStartAsync
             dialog!.Close();
         };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
@@ -255,7 +270,7 @@ public partial class MainWindow
 
     // The primary PC: the other models leave the GPU (as Unload all), then Strata starts as dist/Strata.bat starts it (headless);
     // it polls until ready. The error or null.
-    private async Task<string?> StrataStartHereAsync(bool vision, bool projection)
+    private async Task<string?> StrataStartHereAsync(bool vision, bool projection, int? context = null)
     {
         if (_strataState != "off")
             return null;
@@ -269,14 +284,15 @@ public partial class MainWindow
             return code != 0 ? Strata.Message(output) ?? $"strata exited with code {code}" : "no Strata launch preset found (strata launch --list-presets)";
         if (gen != _strataGen)
             return null; // stopped meanwhile
-        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection));
+        var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.StrataContext; // a connected PC's choice, else this PC's
+        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size));
         _strataLaunch = Strata.Launch; // before the StartTimeout wait: the polls meanwhile know a launch is at work
         (code, output) = await launch;
         if (gen != _strataGen)
             return null;
         if (code is not (0 or Strata.StillLoading))
             return Strata.Message(output) ?? $"strata exited with code {code}";
-        Log($"Strata starting (preset {preset}, vision {(vision ? "cpu" : "off")}, projection {(projection ? "on" : "off")})");
+        Log($"Strata starting (preset {preset}, vision {(vision ? "cpu" : "off")}, projection {(projection ? "on" : "off")}, context {size / 1024}k)");
         return null;
     }
 
@@ -335,17 +351,18 @@ public partial class MainWindow
             return new(200, await Dispatcher.InvokeAsync(StrataJson));
         string? action = null;
         bool? vision = null, projection = null; // the connected PC's choices; missing = this PC's last ones
+        int? context = null;
         try
         {
             var body = JsonNode.Parse(Encoding.UTF8.GetString(request.Body));
-            (action, vision, projection) = ((string?)body?["action"], (bool?)body?["vision"], (bool?)body?["projection"]);
+            (action, vision, projection, context) = ((string?)body?["action"], (bool?)body?["vision"], (bool?)body?["projection"], (int?)body?["context"]);
         }
         catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { action = null; }
         if (action is not ("start" or "stop"))
             return ImageShare.Error(400, "The body is not {\"action\":\"start\"|\"stop\"}");
         return await await Dispatcher.InvokeAsync(async () =>
         {
-            var error = action == "start" ? await StrataStartHereAsync(vision ?? _settings.StrataVision, projection ?? _settings.StrataProjection) : await StrataStopHereAsync();
+            var error = action == "start" ? await StrataStartHereAsync(vision ?? _settings.StrataVision, projection ?? _settings.StrataProjection, context) : await StrataStopHereAsync();
             if (error is not null)
             {
                 StrataFailed(error);
@@ -474,7 +491,7 @@ public partial class MainWindow
         }
         // Answers the Start Strata window the next press opens: the toggles (null = as shown), then Start or Cancel. What it showed,
         // or null when no window opened.
-        Task<(bool Vision, bool Projection)?> Answer(bool start, bool? vision = null, bool? projection = null) => Dispatcher.InvokeAsync(async () =>
+        Task<(bool Vision, bool Projection)?> Answer(bool start, bool? vision = null, bool? projection = null, int? context = null) => Dispatcher.InvokeAsync(async () =>
         {
             for (var i = 0; i < 100; i++)
             {
@@ -484,6 +501,8 @@ public partial class MainWindow
                     (bool, bool) shown = (v.IsChecked == true, p.IsChecked == true);
                     v.IsChecked = vision ?? shown.Item1;
                     p.IsChecked = projection ?? shown.Item2;
+                    if (context is { } size && SmokeFind<ComboBox>(dialog, c => "Context".Equals(c.Tag)) is { } box)
+                        box.SelectedItem = box.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == size);
                     SmokeClick(SmokeFind<Button>(dialog, b => b.Content as string == (start ? "Start" : "Cancel"))!);
                     return ((bool, bool)?)shown;
                 }
@@ -491,9 +510,9 @@ public partial class MainWindow
             }
             return null;
         }).Task.Unwrap();
-        async Task<(bool Vision, bool Projection)?> PressStart(bool start, bool? vision = null, bool? projection = null)
+        async Task<(bool Vision, bool Projection)?> PressStart(bool start, bool? vision = null, bool? projection = null, int? context = null)
         {
-            var answer = Answer(start, vision, projection);
+            var answer = Answer(start, vision, projection, context);
             await StrataPressAsync();
             return await answer;
         }
@@ -512,13 +531,13 @@ public partial class MainWindow
         // starting (clock) -> running -> stop.
         if (StrataText.Text != "Start Strata")
             return Fail($"the button starts as \"{StrataText.Text}\"");
-        (_settings.StrataVision, _settings.StrataProjection) = (true, true);
+        (_settings.StrataVision, _settings.StrataProjection, _settings.StrataContext) = (true, true, Strata.Contexts[0]);
         if (await PressStart(false, false, false) is not (true, true) || Calls().Length > 0 || _strataState != "off" || _settings is not { StrataVision: true, StrataProjection: true })
             return Fail($"Cancel: state {_strataState}, calls [{Calls()}]");
-        if (await PressStart(true, projection: false) is not (true, true) || !Saw("launch --preset Best Speed --vision cpu" + off) || launchEnv != cmd + @"|X:\Smoke"
+        if (await PressStart(true, projection: false, context: 262144) is not (true, true) || !Saw("launch --preset Best Speed --vision cpu" + off + " --context 262144") || launchEnv != cmd + @"|X:\Smoke"
             || !StrataText.Text.StartsWith("Starting Strata… 0:0"))
             return Fail($"after Start: \"{StrataText.Text}\", env {launchEnv}, calls [{Calls()}]");
-        if (_settings is not { StrataVision: true, StrataProjection: false } || AppSettings.Load() is not { StrataVision: true, StrataProjection: false })
+        if (_settings is not { StrataVision: true, StrataProjection: false, StrataContext: 262144 } || AppSettings.Load() is not { StrataVision: true, StrataProjection: false, StrataContext: 262144 })
             return Fail("Start did not save the choices");
         fakeState = "ready";
         if (!await Until(() => StrataText.Text == "Strata running"))
@@ -704,7 +723,7 @@ public partial class MainWindow
             _settings.ShareHost = "127.0.0.1"; // the fake primary on loopback:ModelShare.ImagePort (a real share binds the Tailscale address)
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Clear();
-            if (await PressStart(true, false, true) is null || asked.FirstOrDefault() is not { } first || first != "POST /share/strata {\"action\":\"start\",\"vision\":false,\"projection\":true}"
+            if (await PressStart(true, false, true) is null || asked.FirstOrDefault() is not { } first || first != "POST /share/strata {\"action\":\"start\",\"vision\":false,\"projection\":true,\"context\":262144}"
                 || Saw("launch") || Saw("runtime"))
                 return Fail($"the connected PC asked [{string.Join("|", asked)}], ran [{Calls()}]");
             if (ownFlash.Config.Remote is not { Model: "smoke-model", KeyEnv: ModelShare.KeyEnv } r || r.BaseUrl != $"http://127.0.0.1:{ModelShare.ImagePort}/strata/v1")
@@ -728,7 +747,7 @@ public partial class MainWindow
         // The primary serves a connected PC's start: with its choices when the body carries them (not saved here), else its own.
         (_settings.StrataVision, _settings.StrataProjection) = (true, false);
         ImageShare.Request Post(string body) => new("POST", Strata.SharePath, new(), Encoding.UTF8.GetBytes(body));
-        foreach (var (body, want) in new[] { ("""{"action":"start","vision":false,"projection":true}""", "launch --preset Best Speed --vision off" + on), ("""{"action":"start"}""", "launch --preset Best Speed --vision cpu" + off) })
+        foreach (var (body, want) in new[] { ("""{"action":"start","vision":false,"projection":true,"context":196608}""", "launch --preset Best Speed --vision off" + on + " --context 196608"), ("""{"action":"start"}""", "launch --preset Best Speed --vision cpu" + off) })
         {
             Clear();
             if ((await ServeStrataAsync(Post(body))).Status != 200 || !Saw(want) || _settings is not { StrataVision: true, StrataProjection: false })

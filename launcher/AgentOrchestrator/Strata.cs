@@ -163,7 +163,10 @@ internal static class Strata
     // The start, as dist/Strata.bat's: the preset, vision on the CPU or off, the experimental speed projection (layers 4-44) set
     // or its four settings turned off (an "off" --set removes the flag, also the one the preset itself carries), headless. The
     // projection's file is in the install (Install); a command of another shape sets nothing for it, as the preset has it.
-    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection)
+    // The context sizes the Start Strata window offers (no lower than Strata's own 128k default); 0 = the preset's own.
+    public static readonly int[] Contexts = [131072, 163840, 196608, 262144];
+
+    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0)
     {
         var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
         string[] sets = !projection ? ["control-vector-scaled=off", "control-vector-layer-range=off", "cvec-mode=off", "cvec-dir=off"]
@@ -174,6 +177,8 @@ internal static class Strata
         foreach (var set in sets)
             args.AddRange(["--set", set]);
         args.AddRange(["--restart", "--no-tui"]);
+        if (context > 0)
+            args.AddRange(["--context", context.ToString()]);
         return [.. args];
     }
 
