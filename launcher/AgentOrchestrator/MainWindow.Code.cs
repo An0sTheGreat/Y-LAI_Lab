@@ -398,10 +398,14 @@ public partial class MainWindow
         (CodeEmptyTitle.Text, CodeEmptyText.Text) = !usable
             ? ("New code conversation", "Chat as you would in Chat. Add a folder when the lead should read, search and edit its files.")
             : hasMd ? ("Start a conversation", "Message the lead below: it can work through PROJECT.md with you. Or press Start project for an autonomous run.")
-            : ("Add a PROJECT.md to start the project", "Discuss the project with the lead, then say init-projMD: it writes PROJECT.md and you can " +
+            : ("Add a PROJECT.md to start a project", "Discuss the project with the lead, then say init-projMD: it writes PROJECT.md and you can " +
                 "ask it to begin work. Start project runs it autonomously instead.");
+        var noMd = usable && !hasMd; // the description moves into the (i) beside the title
+        CodeEmptyInfo.ToolTip = noMd ? CodeEmptyText.Text : null;
+        CodeEmptyInfo.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
+        CodeEmptyText.Visibility = noMd ? Visibility.Collapsed : Visibility.Visible;
         CodeEmptyChoose.Visibility = !usable ? Visibility.Visible : Visibility.Collapsed;
-        CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = CodeEmptyTemplate.Visibility = usable && !hasMd ? Visibility.Visible : Visibility.Collapsed;
+        CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         RefreshChatInput(); // the Project menu needs a folder; Start project needs PROJECT.md
     }
 
@@ -433,8 +437,6 @@ public partial class MainWindow
     }
 
     private void CodeEmptyAddMd_Click(object sender, RoutedEventArgs e) => UseProjectMd();
-
-    private void CodeEmptyTemplate_Click(object sender, RoutedEventArgs e) => StartProjectMdFromTemplate();
 
     // Copies the workflow root's PROJECT.md template into a folder that has none, then opens it to be filled in.
     private void StartProjectMdFromTemplate()
@@ -944,7 +946,7 @@ public partial class MainWindow
         if (!HasProjectMd())
         {
             SetStatus("Add a PROJECT.md first", "#F7C873");
-            Toast("Project not started: add a PROJECT.md to this folder (create it with a model, Add PROJECT.md… or Start from template)", "#F7C873");
+            Toast("Project not started: add a PROJECT.md to this folder (create it with a model, or Add PROJECT.md…)", "#F7C873");
             RefreshCodeFolder();
             return;
         }

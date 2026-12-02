@@ -1556,7 +1556,13 @@
                         <ContentControl x:Name="CodeContextPin" HorizontalAlignment="Right" VerticalAlignment="Top" Width="314" Margin="0,0,20,0" Visibility="Collapsed"
                                         SizeChanged="CodeContextPin_SizeChanged" />
                         <StackPanel x:Name="CodeEmpty" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <TextBlock x:Name="CodeEmptyTitle" Text="Choose a folder to start" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                <TextBlock x:Name="CodeEmptyTitle" Text="Choose a folder to start" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <!-- No PROJECT.md: the description lives in this (i) instead of under the title -->
+                                <TextBlock x:Name="CodeEmptyInfo" Text="&#xE946;" Style="{StaticResource RailGlyph}" FontSize="15" Margin="9,3,0,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Muted}" Cursor="Help" Visibility="Collapsed" ToolTipService.InitialShowDelay="100"
+                                           AutomationProperties.Name="About PROJECT.md" />
+                            </StackPanel>
                             <!-- MainWindow.Code.cs RefreshCodeFolder sets the text and buttons: no folder, a folder without PROJECT.md, or one with it -->
                             <TextBlock x:Name="CodeEmptyText" Text="Choose the working folder; the worker can read, search and edit the files in it." Foreground="{DynamicResource Muted}"
                                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460" />
@@ -1564,10 +1570,9 @@
                                 <Button x:Name="CodeEmptyChoose" Content="Add a folder…" Style="{StaticResource PrimaryButton}" Padding="16,7" Click="CodeChooseFolder_Click" />
                                 <Button x:Name="CodeEmptyInit" Content="Create PROJECT.md with a model…" Style="{StaticResource PrimaryButton}" Padding="16,7" Click="CodeEmptyInit_Click"
                                         Visibility="Collapsed" ToolTip="Pick a worker (the Planner by default); it interviews you with the init-projMD skill and writes PROJECT.md" />
-                                <Button x:Name="CodeEmptyAddMd" Content="Add PROJECT.md…" Style="{StaticResource GhostButton}" Padding="16,7" Margin="8,0,0,0" Click="CodeEmptyAddMd_Click"
-                                        Visibility="Collapsed" ToolTip="Copy a PROJECT.md you already have into this folder" />
-                                <Button x:Name="CodeEmptyTemplate" Content="Start from template" Style="{StaticResource GhostButton}" Padding="16,7" Margin="8,0,0,0"
-                                        Click="CodeEmptyTemplate_Click" Visibility="Collapsed" ToolTip="Copy the PROJECT.md template into this folder and open it to fill in" />
+                                <!-- a filled button too, in the plain accent (Create keeps the accent gradient), so the two read as a pair -->
+                                <Button x:Name="CodeEmptyAddMd" Content="Add PROJECT.md…" Style="{StaticResource PrimaryButton}" Background="{DynamicResource Accent}" Padding="16,7"
+                                        Margin="8,0,0,0" Click="CodeEmptyAddMd_Click" Visibility="Collapsed" ToolTip="Copy a PROJECT.md you already have into this folder" />
                             </StackPanel>
                         </StackPanel>
                         <Button x:Name="CodeJumpPill" Style="{StaticResource PrimaryButton}" Content="Jump to latest  ↓" FontSize="12" Padding="16,7"
