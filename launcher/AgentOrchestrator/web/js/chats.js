@@ -5,7 +5,7 @@ import { h, icon } from './h.js';
 import { ago, longPress } from './util.js';
 
 const $ = s => document.querySelector(s);
-let data = { projects: [], recents: [], archived: [] }, kind = 'all', loads = 0;
+let data = { projects: [], recents: [], projectChats: [], archived: [] }, kind = 'all', loads = 0;
 
 const clone = id => document.getElementById(id).content.firstElementChild.cloneNode(true);
 
@@ -70,9 +70,11 @@ function filter() {
 }
 
 function draw() {
-  const { projects, recents, archived } = data;
+  const { projects, recents, archived } = data, projectChats = data.projectChats || [];
   $('#projects').replaceChildren(...projects.flatMap(projectRows));
   $('#recents').replaceChildren(...recents.map(c => chatRow('tpl-chat', c)));
+  $('#projectchats').replaceChildren(...projectChats.map(c => chatRow('tpl-chat', c))); // + New Project's conversations (the PC's PROJECTS)
+  $('#projectchats').previousElementSibling.hidden = !projectChats.length;
   $('#archived').replaceChildren(...archived.map(c => chatRow('tpl-chat', c)));
   $('#projects').previousElementSibling.hidden = !projects.length;
   $('#recents').previousElementSibling.hidden = !recents.length;
@@ -85,7 +87,7 @@ function draw() {
 // Titles containing the query; with no query, the three latest chats as SUGGESTED (the concept's sheet).
 function search() {
   const q = $('#sheet-search input').value.trim().toLowerCase();
-  const all = [...data.projects.flatMap(p => p.items), ...data.recents, ...(q ? data.archived : [])];
+  const all = [...data.projects.flatMap(p => p.items), ...data.recents, ...(data.projectChats || []), ...(q ? data.archived : [])];
   const hits = q ? all.filter(c => c.title.toLowerCase().includes(q))
     : all.sort((a, b) => new Date(b.updated) - new Date(a.updated)).slice(0, 3);
   $('#searchResults').replaceChildren(

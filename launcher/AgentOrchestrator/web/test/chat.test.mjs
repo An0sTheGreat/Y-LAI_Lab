@@ -183,6 +183,9 @@ test('chat menu: a chat in a project; moves to the other projects of its kind (n
   assert.deepEqual([x.archived, x.archiveLabel], [true, 'Unarchive']);
   assert.equal(chatMenu(list, 'nope'), null);
   assert.equal(chatMenu(undefined, 'a'), null);
+  // a project conversation (projectChats): found, and never offered a group to move to
+  const pc = chatMenu({ ...list, projectChats: [{ ...c('pj', 'code'), project: true }] }, 'pj');
+  assert.deepEqual([pc.kind, pc.project, pc.archived, pc.targets], ['code', null, false, []]);
 });
 
 test("copy reply: the last reply's text, skipping the user's messages and empty replies", () => {

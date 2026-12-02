@@ -136,14 +136,14 @@ export function workSummary(run) {
 // archived, the Archive item's label and the projects it may move to (the other projects of its kind; a project without a kind
 // takes either kind, as on the desktop). null when the list does not have it.
 export function chatMenu(list, id) {
-  const { projects = [], recents = [], archived = [] } = list || {};
+  const { projects = [], recents = [], projectChats = [], archived = [] } = list || {};
   const home = projects.find(p => p.items.some(c => c.id === id));
-  const chat = home?.items.find(c => c.id === id) || recents.find(c => c.id === id) || archived.find(c => c.id === id);
+  const chat = home?.items.find(c => c.id === id) || recents.find(c => c.id === id) || projectChats.find(c => c.id === id) || archived.find(c => c.id === id);
   if (!chat) return null;
   const kind = chat.kind || 'chat', isArchived = archived.some(c => c.id === id);
   return { kind, project: home ? { id: home.id, name: home.name } : null, archived: isArchived,
     archiveLabel: isArchived ? 'Unarchive' : 'Archive',
-    targets: projects.filter(p => p !== home && (!p.kind || p.kind === kind)).map(p => ({ id: p.id, name: p.name })) };
+    targets: chat.project ? [] : projects.filter(p => p !== home && (!p.kind || p.kind === kind)).map(p => ({ id: p.id, name: p.name })) };
 }
 // The text of the last reply (not the user's) in a conversation's messages; '' when there is none.
 export const lastReply = messages => [...(messages || [])].reverse().find(m => m.role !== 'user' && m.text)?.text || '';

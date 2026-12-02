@@ -557,12 +557,17 @@ public partial class MainWindow
     private (int, object) WebConversations()
     {
         var (view, running) = (_store.View(), RunningId);
-        var item = (ConversationStore.Entry e) => new { id = e.Id, title = e.Title, kind = Kind(e.Kind), updated = e.Updated, busy = e.Id == running, folder = e.Folder, worker = WebWorker(_store.Get(e.Id)) };
+        var item = (ConversationStore.Entry e) => new { id = e.Id, title = e.Title, kind = Kind(e.Kind), updated = e.Updated, busy = e.Id == running, folder = e.Folder,
+            worker = WebWorker(_store.Get(e.Id)), project = e.Project };
+        List<object> Items(IEnumerable<ConversationStore.Entry> entries, bool projects) => entries.Where(e => e.Project == projects).Select(item).ToList<object>();
+        // projects (the API's name for the sidebar's groups) and recents hold regular chats only; project conversations are in
+        // projectChats while Settings has Projects on, archived ones in archived (flagged); with it off they are left out
         return (200, new
         {
-            projects = view.Groups.Select(g => new { id = g.Id, name = g.Name, kind = g.Kind, items = g.Items.Select(item).ToList() }).ToList(),
-            recents = view.Ungrouped.Select(item).ToList(),
-            archived = view.Archived.Select(item).ToList(),
+            projects = view.Groups.Select(g => new { id = g.Id, name = g.Name, kind = g.Kind, items = Items(g.Items, false) }).ToList(),
+            recents = Items(view.Ungrouped, false),
+            projectChats = _settings.Projects ? Items(view.Groups.SelectMany(g => g.Items).Concat(view.Ungrouped), true) : [],
+            archived = view.Archived.Where(e => _settings.Projects || !e.Project).Select(item).ToList(),
         });
     }
 

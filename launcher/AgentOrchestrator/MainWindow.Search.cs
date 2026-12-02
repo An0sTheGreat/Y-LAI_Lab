@@ -108,7 +108,7 @@ public partial class MainWindow
         // The texts as they are now, copied here (the store is the UI thread's); collapsed off it.
         var view = _store.View();
         var copied = view.Groups.SelectMany(g => g.Items).Concat(view.Ungrouped).Select(e => (e, false))
-            .Concat(view.Archived.Select(e => (e, true)))
+            .Concat(view.Archived.Select(e => (e, true))).Where(p => _settings.Projects || !p.e.Project) // Projects off: no project conversations
             .Select(p => (p.e, archived: p.Item2, texts: _store.Get(p.e.Id)?.Messages.Select(m => m.Content ?? "").ToArray() ?? [])).ToList();
         _searchDocs = Task.Run(() => copied.Select(c => new SearchDoc(c.e, c.archived, c.texts.Select(Collapse).ToArray())).ToList());
         (_searchTab, _searchArchived) = ("All", false);
