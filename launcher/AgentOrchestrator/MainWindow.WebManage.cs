@@ -93,7 +93,14 @@ public partial class MainWindow
     }
 
     // The user's first (OrderBy is stable: each group stays by name).
-    private (int, object) WebSkills() => (200, new { skills = AllSkills().OrderBy(s => s.BuiltIn).Select(WebSkillJson).ToList() });
+    private (int, object) WebSkills() => (200, new { skills = AllSkills().OrderBy(s => s.BuiltIn).Select(WebSkillJson).ToList(), error = SkillsReadOnly ? SkillsOfflineLine : _skillsNote });
+
+    // The phone's Skills tab opening: a connected PC syncs with the primary first (MainWindow.SkillSync.cs).
+    private async Task<(int, object)> WebSkillsAsync()
+    {
+        await SyncSkillsAsync();
+        return WebSkills();
+    }
 
     private (int, object) WebSkill(string? key)
     {
@@ -127,6 +134,8 @@ public partial class MainWindow
     // NewSkill without its dialog and editor: the same checks and messages, the same SKILL.md (the phone's description in it), on.
     private (int, object) WebNewSkill(JsonElement body)
     {
+        if (SkillsReadOnly)
+            return (409, new { error = SkillsOfflineWhy });
         var name = WebField(body, "name").Trim();
         var description = string.Join(' ', WebField(body, "description").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.')) // Windows drops a trailing dot
@@ -147,6 +156,7 @@ public partial class MainWindow
         }
         SetSkill(name, true);
         RefreshSkillsPageIfShown();
+        _ = SyncSkillsAsync(); // to the primary PC (MainWindow.SkillSync.cs)
         return (200, new { key = name });
     }
 
@@ -157,6 +167,8 @@ public partial class MainWindow
             return (404, new { error = "No such skill" });
         if (skill.BuiltIn)
             return (403, new { error = "Built-in skills can't be edited" });
+        if (SkillsReadOnly)
+            return (409, new { error = SkillsOfflineWhy });
         if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("text", out var t) || t.ValueKind != JsonValueKind.String)
             return (400, new { error = "text is missing" });
         var text = t.GetString()!;
@@ -174,6 +186,7 @@ public partial class MainWindow
             return (409, new { error = $"Couldn't save it: {e.Message}" });
         }
         RefreshSkillsPageIfShown(); // its name or description may have changed
+        _ = SyncSkillsAsync(); // to the primary PC (MainWindow.SkillSync.cs)
         return (200, new { ok = true });
     }
 

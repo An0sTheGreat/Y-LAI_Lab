@@ -39,6 +39,7 @@ public partial class MainWindow
                 await PairAsync(state);
             await SyncProfileAsync();
             await SyncFeedsAtStartAsync(); // MainWindow.FeedSync.cs
+            await SyncSkillsAtStartAsync(); // MainWindow.SkillSync.cs
         }
         finally { _tailnetBusy = false; }
     }

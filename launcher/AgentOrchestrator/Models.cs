@@ -371,6 +371,10 @@ internal sealed class AppSettings
     // The skills bundled with the app start on; these are the ones the user switched off (folder names). A newly bundled skill is on.
     public List<string> SkillsOff { get; set; } = new();
     public static string SkillsRoot => Path.Combine(DataRoot, "skills");
+    // A connected PC: the primary PC its own skills were first merged into, and each user skill's content hash as both PCs last
+    // agreed on it (folder name: hash), which tells an edit or delete here from one there (MainWindow.SkillSync.cs).
+    public string SkillsSyncedHost { get; set; } = "";
+    public Dictionary<string, string> SkillsSynced { get; set; } = new();
     public ImageSettings ImageGen { get; set; } = new(); // the Images page's last-used settings (MainWindow.ImageGen.cs)
     // The composer's Image Gen, always on once a model is chosen: the chat model may call generate_image (the request's "image_gen",
     // MainWindow.ImageGen.cs AnswerImageAsync). ChatImage: the chat's own image model (RecipeId/LocalModel, SharedModel or RemoteModel, as on the page) and size (Aspect, the
