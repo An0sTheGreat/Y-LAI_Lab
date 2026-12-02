@@ -10,7 +10,11 @@ public partial class MainWindow
     private System.Windows.Forms.NotifyIcon? _notifier;
     private Action<string, string>? _notifyHook; // --ui-smoke: receives the notification instead of Windows
 
-    private void InitNotify() => NotifyToggle.IsChecked = _settings.NotifyWhenDone;
+    private void InitNotify()
+    {
+        NotifyToggle.IsChecked = _settings.NotifyWhenDone;
+        ProjectsToggle.IsChecked = _settings.Projects; // General's other switch (MainWindow.Sidebar.cs Projects_Click)
+    }
 
     private void Notify_Click(object sender, RoutedEventArgs e)
     {
