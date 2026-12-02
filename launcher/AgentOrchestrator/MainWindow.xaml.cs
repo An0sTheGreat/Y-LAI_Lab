@@ -1819,6 +1819,13 @@ public partial class MainWindow : Window
             if (Directory.Exists(presetProject))
                 Directory.Delete(presetProject, recursive: true);
         }
+        // The chat and Code checks work in a project with a PROJECT.md, so Start project is offered after a turn. The Agent
+        // Orchestrator folder (the startup project here) has none since the templates moved to templates\. The smoke data
+        // folder is deleted when the smoke ends.
+        var smokeProject = Path.Combine(AppSettings.DataRoot, "smoke-project");
+        Directory.CreateDirectory(smokeProject);
+        File.Copy(LauncherLogic.TemplateFile(_workflowRoot!, "PROJECT.md"), Path.Combine(smokeProject, "PROJECT.md"), overwrite: true);
+        ProjectPath = smokeProject;
         // Chat view, driven without Python: worker menu, target chip, Single and Multi turns fed by fake events.
         {
             var outputCount = OutputPanel.Children.Count;
