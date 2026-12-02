@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Phone frame</title>
+<style>
+html,body{margin:0}
+body{background:radial-gradient(120% 90% at 50% 0%,#191919 0%,#111 55%,#0b0b0b 100%);min-height:100vh;box-sizing:border-box;
+  padding:60px;display:flex;gap:90px;align-items:center;justify-content:center;width:max-content;min-width:100%;font-family:system-ui,sans-serif}
+.phone{position:relative;overflow:hidden;background:var(--bg);box-shadow:0 0 0 11px #141414,0 0 0 12px #2e2e2e,0 26px 70px rgba(0,0,0,.75);flex:none}
+.portrait{width:390px;height:844px;border-radius:46px}
+.landscape{width:844px;height:390px;border-radius:34px}
+.island{position:absolute;top:9px;left:50%;margin-left:-58px;width:116px;height:26px;border-radius:14px;background:#000;z-index:3}
+.status{height:44px;display:flex;align-items:center;justify-content:space-between;padding:6px 30px 0;box-sizing:border-box;color:#fff;font-size:15px;font-weight:600}
+.status .r{display:flex;gap:6px;align-items:center}
+.screen{display:block;border:0;width:100%;background:var(--bg)}
+.portrait .screen{height:800px}.portrait .screen.nobar{height:844px}
+.landscape .screen{height:390px}
+</style></head><body>
+<script>
+// Params: url (page to embed) or img (screenshot to show); orient=portrait|landscape|both (default portrait);
+// status=0 hides the portrait status bar; bg=#hex is the status-bar/screen colour (default 1e1e1e).
+// orient=both shows a portrait phone (url/img) and a landscape one (url2/img2) side by side.
+const q = new URLSearchParams(location.search), bg = '#' + (q.get('bg') || '1e1e1e').replace('#', '');
+document.documentElement.style.setProperty('--bg', bg);
+const orient = q.get('orient') || 'portrait', bar = q.get('status') !== '0';
+function phone(kind, src, isImg) {
+  const p = document.createElement('div'); p.className = 'phone ' + kind;
+  if (kind === 'portrait') {
+    p.innerHTML = '<div class="island"></div>' + (bar ? '<div class="status"><span>9:41</span><span class="r">' +
+      '<svg width="18" height="12" viewBox="0 0 18 12" fill="#fff"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2.5" width="3" height="9.5" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>' +
+      '<svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#fff" opacity=".5"/><rect x="2" y="2" width="19" height="9" rx="2" fill="#fff"/><rect x="24" y="4.5" width="2" height="4" rx="1" fill="#fff" opacity=".5"/></svg></span></div>' : '');
+  }
+  const el = document.createElement(isImg ? 'img' : 'iframe');
+  el.className = 'screen' + (kind === 'portrait' && !bar ? ' nobar' : ''); el.src = src;
+  if (isImg) el.style.objectFit = 'cover'; else el.setAttribute('allow', 'clipboard-read; clipboard-write');
+  p.appendChild(el); document.body.appendChild(p);
+}
+const pick = (a, b) => q.get(a) ? [q.get(a), false] : q.get(b) ? [q.get(b), true] : null;
+const one = pick('url', 'img'), two = pick('url2', 'img2');
+if (orient === 'both') { if (one) phone('portrait', ...one); if (two) phone('landscape', ...two); }
+else if (one) phone(orient, ...one);
+</script></body></html>
