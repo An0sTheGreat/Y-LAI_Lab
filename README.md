@@ -225,7 +225,7 @@ Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy on
 
 ### Option 1: Local only
 
-the app and local models. No Tailscale, no Strata, nothing to sign in to.
+The app and local models. No Tailscale, no Strata, nothing to sign in to.
 
 ```text
 Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC, local only: no Tailscale, no Strata.
@@ -259,7 +259,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
 
 ### Option 2: Full feature set
 
-everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
+Everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
 
 ```text
 Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
