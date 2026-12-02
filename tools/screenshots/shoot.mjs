@@ -42,7 +42,8 @@ const FAKE = { // path -> the answer the page gets (`body`: the app's own, parse
 };
 
 /* ---------- the app and the browser ---------- */
-const app = spawn(exe, ['--webapp-dev', String(APP)], { stdio: 'ignore', env: { ...process.env, TEMP: path.join(work, 'tmp'), TMP: path.join(work, 'tmp') } });
+const app = spawn(exe, ['--webapp-dev', String(APP)], { stdio: 'ignore', env: { ...process.env, TEMP: path.join(work, 'tmp'), TMP: path.join(work, 'tmp'),
+  AO_DEMO_PICTURE: path.join(import.meta.dirname, 'demo-splash.jpg') } }); // the hero's picture chat
 let browser;
 try {
   await until(() => fetch(BASE + 'api/hello').then(r => r.ok), 60000);
@@ -100,6 +101,9 @@ try {
   await tablet(1376, 1008, 'Plan a weather', 't-chat');
   await tablet(1376, 1008, 'Add the 7-day', 't-code');
   await tablet(1032, 1352, 'Plan a weather', 't-portrait-chat');
+  // the README's hero (hero-frame.html): the picture chat on the phone and the iPad
+  await fresh(390, 800); await click('Make splash art'); await sleep(2500); await shot('p-hero');
+  await tablet(1376, 1008, 'Make splash art', 't-hero');
   console.log('raw shots in', out);
 } finally {
   await browser?.close();

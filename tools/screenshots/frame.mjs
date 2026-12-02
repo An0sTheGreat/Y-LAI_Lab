@@ -9,8 +9,10 @@ const [raw, out] = process.argv.slice(2).map(p => p && path.resolve(p));
 if (!raw || !out) { console.error('usage: node frame.mjs <raw folder> <output folder>'); process.exit(2); }
 const work = path.resolve(import.meta.dirname, '../../.scratch/screenshots-frame'); // gitignored; deleted at the end
 const file = name => pathToFileURL(path.join(import.meta.dirname, name)).href + '?';
-const PHONE = file('phone-frame.html'), IPAD = file('ipad-frame.html');
+const PHONE = file('phone-frame.html'), IPAD = file('ipad-frame.html'), HERO = file('hero-frame.html');
 const img = (key, n) => `&${key}=` + encodeURIComponent(pathToFileURL(path.join(raw, n + '.png')).href);
+// the README's opening picture also needs the desktop app's hero-desktop.png (its --screenshots run) copied into the raw folder
+const hero = fs.existsSync(path.join(raw, 'hero-desktop.png')) ? [['hero', 1600, 900, HERO + img('desk', 'hero-desktop') + img('ipad', 't-hero') + img('phone', 'p-hero')]] : [];
 // [picture, window width, height, frame page + params]: the window is the screen plus 2 x (60 padding + bezel).
 const jobs = [
   ['phone-chats', 540, 990, PHONE + img('img', 'p-chats')],
@@ -26,6 +28,7 @@ const jobs = [
   ['ipad-hero', 1530, 1186, IPAD + 'orient=landscape' + img('img', 't-chat')],
   ['ipad-landscape-code', 1530, 1186, IPAD + 'orient=landscape' + img('img', 't-code')],
   ['ipad-portrait-chat', 1186, 1530, IPAD + 'orient=portrait' + img('img', 't-portrait-chat')],
+  ...hero,
 ];
 const browser = await edge(9334, work);
 try {

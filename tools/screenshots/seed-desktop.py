@@ -91,7 +91,20 @@ code = save("code", str(project), "Add the 7-day forecast chart", [
     ("assistant", "I'll add `chart.js` beside `weather.js` and draw the daily highs and lows as two lines.\n\n"
                   "- `weather.js`: `forecast()` now returns seven days\n- `chart.js`: new, draws the chart on a `<canvas>`\n- `index.html`: a canvas under `#today`\n\n"
                   "The fetch test passes (4 of 4). Open `index.html` to see the chart.")], 10)
-(data / "sidebar.json").write_text(json.dumps({"groups": [], "items": [code, chat1]}), encoding="utf-8")
+# the README's hero picture: a picture made on this PC, in the reply (MainWindow.Screenshots.cs "hero-desktop")
+SPLASH_PROMPT = "Snowy alpine village at blue hour, warm glowing windows, winding river, pink and violet sunset over jagged peaks, digital painting"
+(data / "images").mkdir(parents=True, exist_ok=True)
+splash = data / "images" / "splash-art.png"  # PNG: the Images page's gallery lists PNGs; the newest, so it is on the stage
+Image.open(Path(__file__).parent / "demo-splash.jpg").save(splash)
+splash.with_suffix(".json").write_text(json.dumps({"Prompt": SPLASH_PROMPT, "Steps": 8, "Width": 1536, "Height": 1024, "Seed": 996093226}), encoding="utf-8")
+hero = save("chat", "", "Splash art for the dashboard", [
+    ("user", "Make splash art for the weather dashboard: a snowy alpine village at blue hour, warm windows, a sunset over the peaks."),
+    ("assistant", "Here's the splash art, painted on this PC's GPU in 26 s. Nothing left your machine.\n\n"
+                  "Want a daytime version for the light theme too?")], 3, worker="planner")
+doc = json.loads((conv / f"{hero}.json").read_text(encoding="utf-8"))
+doc["messages"][1]["images"] = [str(splash)]
+(conv / f"{hero}.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+(data / "sidebar.json").write_text(json.dumps({"groups": [], "items": [code, chat1, hero]}), encoding="utf-8")
 
 # ---- memory and knowledge
 learn = data / "learning"
@@ -163,5 +176,5 @@ scene(images / "night-city.png", (10, 15, 40), (40, 50, 90), (150, 150, (235, 23
 scene(images / "forest-mist.png", (170, 190, 180), (230, 235, 225), (400, 250, (245, 245, 235)),
       [(480, (90, 120, 100)), (560, (60, 95, 75)), (640, (35, 70, 50))], "Misty pine forest, layered ridges", 2400)
 
-(data / "settings.json").write_text(json.dumps({"RolesMigrated": True, "ImageGen": {"Prompt": "Rolling hills at sunset, warm light, painterly"}}), encoding="utf-8")
+(data / "settings.json").write_text(json.dumps({"RolesMigrated": True, "ImageGen": {"Prompt": SPLASH_PROMPT, "Width": 1536, "Height": 1024}}), encoding="utf-8")
 print("seeded", data)

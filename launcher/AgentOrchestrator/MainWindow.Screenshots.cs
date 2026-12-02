@@ -236,6 +236,12 @@ public partial class MainWindow
         OpenImages();
         await Settle();
         Snap("images");
+        // and the README's hero (tools/screenshots/hero-frame.html) in a smaller window, so its text reads at README size
+        (Width, Height) = (1440, 900);
+        await Settle();
+        Snap("hero-desktop");
+        (Width, Height) = (1920, 1080);
+        await Settle();
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
