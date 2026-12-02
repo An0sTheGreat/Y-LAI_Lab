@@ -24,6 +24,8 @@ public partial class MainWindow
             NewCodeConversation(folder, preset: false);
             if (_codeConv is null || !SameFolder(SelectedProjectPath(), _codeConv.Folder))
                 return Fail("no Code conversation in the smoke folder");
+            _codeConv.Project = true; // Start project and start_project are a project's only (ProjectSmoke: a regular chat has neither)
+            RefreshCodeFolder();
 
             // Start project sits in the header row between the View thinking toggle and the folder chip.
             if (CodeStartButton.Parent is not System.Windows.Controls.Panel row || CodeFolderText.Parent != row ||
@@ -67,6 +69,80 @@ public partial class MainWindow
             _cards.Remove(card);
             (_codeChoice, _codeFolderPick, _startProjectHook) = (choice, pick, null);
             try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+    }
+
+    // --run-smoke too: projects. A regular Code chat in a folder with a PROJECT.md has no project UI; + New Project makes a
+    // project conversation, listed under PROJECTS only, on the PROJECT.md screen; Settings' Projects off hides it all, on brings it back.
+    internal async Task<bool> ProjectSmoke()
+    {
+        await Task.Delay(100);
+        bool Fail(string why) { Console.Error.WriteLine("project-smoke: " + why); return false; }
+        var root = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
+        string withMd = Path.Combine(root, "md"), empty = Path.Combine(root, "empty");
+        Directory.CreateDirectory(withMd);
+        Directory.CreateDirectory(empty);
+        File.WriteAllText(Path.Combine(withMd, "PROJECT.md"), "# Smoke\n");
+        var (choice, pick, asked) = (_codeChoice, _codeFolderPick, new List<string>());
+        ConversationStore.Conversation? regular = null, project = null;
+        List<string> Tags() => SidebarList.Children.Cast<UIElement>()
+            .Select(r => (r is System.Windows.Controls.Grid { Children: [FrameworkElement main, ..] } ? main : r as FrameworkElement)?.Tag as string ?? "?").ToList();
+        // the section a conversation's row sits in: the last section header above it
+        string SectionOf(string id) => Tags().TakeWhile(t => t != id).LastOrDefault(t => t.StartsWith("SECTION:")) is { } s && Tags().Contains(id) ? s : "none";
+        string ProjectUi() => $"{CodeStartButton.Visibility}|{CodeStartButton.IsEnabled}|{CodeProjectButton.Content}|{CodeEmptyTitle.Text}|{CodeEmptyInfo.Visibility}|{CodeEmptyInit.Visibility}";
+        try
+        {
+            _codeChoice = title => { asked.Add(title); return "start"; };
+            // A regular chat whose folder has a PROJECT.md: no Start, no PROJECT.md screen, Folders… for Project ▾, start_project ignored.
+            NewCodeConversation(withMd, preset: false);
+            if ((regular = _codeConv) is null || regular.Project)
+                return Fail("no regular Code conversation");
+            RefreshCodeFolder();
+            if (ProjectUi() != "Collapsed|False|Folders…|Start a conversation|Collapsed|Collapsed" || CodeEmptyText.Text.Contains("PROJECT.md"))
+                return Fail($"a regular chat shows project UI: {ProjectUi()} \"{CodeEmptyText.Text}\"");
+            _codeStartRequested = true;
+            CodeTurnFinished();
+            if (asked.Count != 0 || _codeStartRequested)
+                return Fail($"a regular chat's start_project asked [{string.Join("|", asked)}]");
+            if (SectionOf(regular.Id) != "SECTION:CODE")
+                return Fail($"the regular chat is in {SectionOf(regular.Id)}: {string.Join(",", Tags())}");
+            CloseCodeConversation();
+
+            // + New Project: the folder picked, a project conversation under PROJECTS on the PROJECT.md screen.
+            _codeFolderPick = () => empty;
+            var newProjectRow = SidebarList.Children.OfType<System.Windows.Controls.Grid>()
+                .Single(g => g.Children.OfType<System.Windows.Controls.Button>().Any(b => b.Tag as string == "+New Project"));
+            if (!newProjectRow.Children.OfType<System.Windows.Controls.TextBlock>().Any(t => t.Tag as string == "ProjectInfo" && t.ToolTip is string { Length: > 0 }))
+                return Fail("+ New Project has no (i) with a tooltip");
+            var newProject = newProjectRow.Children.OfType<System.Windows.Controls.Button>().Single();
+            newProject.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if ((project = _codeConv) is not { Project: true } || !SameFolder(project.Folder, empty) || _store.Get(project.Id) is not { Project: true })
+                return Fail("+ New Project made no project conversation in the picked folder");
+            const string mdScreen = "Visible|False|Project  ▾|Add a PROJECT.md to start a project|Visible|Visible";
+            if (ProjectUi() != mdScreen || SectionOf(project.Id) != "SECTION:PROJECTS")
+                return Fail($"the new project: {ProjectUi()}, in {SectionOf(project.Id)}");
+
+            // Projects off: no + New Project, no PROJECTS, and the open project shows no project UI; on: all back.
+            SetProjects(false);
+            if (Tags().Contains("+New Project") || Tags().Contains("SECTION:PROJECTS") || SectionOf(project.Id) != "none" ||
+                ProjectUi() != "Collapsed|False|Folders…|Start a conversation|Collapsed|Collapsed" || ProjectsToggle.IsChecked != false)
+                return Fail($"Projects off: {ProjectUi()}, sidebar {string.Join(",", Tags())}");
+            SetProjects(true);
+            if (!Tags().Contains("+New Project") || SectionOf(project.Id) != "SECTION:PROJECTS" || ProjectUi() != mdScreen || ProjectsToggle.IsChecked != true)
+                return Fail($"Projects on again: {ProjectUi()}, sidebar {string.Join(",", Tags())}");
+            return true;
+        }
+        finally
+        {
+            (_codeChoice, _codeFolderPick, _codeStartRequested) = (choice, pick, false);
+            if (!_settings.Projects)
+                SetProjects(true);
+            CloseCodeConversation();
+            foreach (var conv in new[] { regular, project })
+                if (conv is not null && _store.Get(conv.Id) is not null)
+                    _store.Delete(conv.Id);
+            RefreshSidebarList();
+            try { Directory.Delete(root, true); } catch (IOException) { }
         }
     }
 
