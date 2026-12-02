@@ -411,7 +411,7 @@ internal sealed class AppSettings
     public string StrataPreset { get; set; } = "";
     public bool StrataVision { get; set; } = true;
     public bool StrataProjection { get; set; } = true;
-    public int StrataContext { get; set; } = Strata.Contexts[0]; // tokens; Strata's own default, 128k
+    public int StrataContext { get; set; } = Strata.DefaultContext; // tokens; Strata's own default, 128k
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).
