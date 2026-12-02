@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/ylai-banner.png" alt="Y-LAI Lab: Your AI. Your hardware. Nobody else's business." width="100%"></p>
+
 # Agent Orchestrator
 
 **A desktop app that turns the AI models on your own PC into a team: they chat with you, write code, make pictures and talk, all without your data leaving your computer.**
