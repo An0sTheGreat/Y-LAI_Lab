@@ -6726,7 +6726,7 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     if request.get("review") and not (PICTURE_REPLY and text == PICTURE_REPLY and before == project_texts(folders)):  # a picture that changed no files: nothing to review, the reply stays the bare caption line
         text = reviewed_turn(config, folders, messages, request, role, lead, text, before)
     emit("code_reply", role=role, text=text)
-    if request.get("title") and (title := chat_title(plain, "planner", messages, text)):
+    if request.get("title") and (title := chat_title(plain, role, messages, text)):
         emit("chat_title", text=title)
     return 0
 
