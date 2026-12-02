@@ -45,7 +45,7 @@ public partial class MainWindow
             return new StackPanel { Children = { head, about, section } };
         }
         var memory = Part("Memory", "Used in chat with models on this PC only. Never sent to hosted models.", _memorySection);
-        var knowledge = Part("Knowledge", "What the feeds you follow said, fetched every 24 hours or when you press Fetch now. Local models can quote it in chat, with its source and date.", _knowledgeSection);
+        var knowledge = Part("Knowledge", "What the feeds you follow said, fetched when the app starts, every 24 hours while it stays open, or when you press Fetch now. Local models can quote it in chat, with its source and date.", _knowledgeSection);
         _knowledgePart = knowledge;
         var jumps = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
         foreach (var (name, target) in new[] { ("Memory", memory), ("Knowledge", knowledge) })
@@ -325,33 +325,41 @@ public partial class MainWindow
         RenderKnowledgePage(error);
     }
 
-    // The feeds fetch on their own once a day: checked 2 minutes after start and then hourly, a fetch runs when the last one
-    // (by Fetch now or by this) is 24 hours old. Smokes never fetch (App sets NoFeedSchedule).
+    // The feeds fetch on their own: on every launch (30 s after start), unless the last fetch is under FeedLaunchFloor old (a
+    // restart soon after another, as a publish does, does not ask the same feeds again), then while the app stays open every
+    // 24 hours (checked hourly) after the last fetch, by Fetch now or by this. Fetching is plain HTTP (no model). Smokes never
+    // fetch (App sets NoFeedSchedule).
     internal static bool NoFeedSchedule;
-    internal static readonly TimeSpan FeedEvery = TimeSpan.FromHours(24);
+    internal static readonly TimeSpan FeedEvery = TimeSpan.FromHours(24), FeedLaunchFloor = TimeSpan.FromMinutes(30);
     private DispatcherTimer? _feedTimer;
 
     private void InitFeedSchedule()
     {
         if (NoFeedSchedule)
             return;
-        _feedTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
+        var launch = true;
+        _feedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _feedTimer.Tick += (_, _) =>
         {
             _feedTimer.Interval = TimeSpan.FromHours(1);
-            if (FeedsDue(_settings.FeedsFetchedUtc, DateTime.UtcNow) && !_digestRunning)
+            if (FeedsDue(_settings.FeedsFetchedUtc, DateTime.UtcNow, launch) && !_digestRunning)
                 _ = FetchFeeds();
+            launch = false;
         };
         _feedTimer.Start();
     }
 
-    internal static bool FeedsDue(DateTime? last, DateTime now) => last is not { } at || now - at >= FeedEvery;
+    // launch: the first look after start, due once the last fetch is FeedLaunchFloor old; later looks, once it is FeedEvery old.
+    internal static bool FeedsDue(DateTime? last, DateTime now, bool launch = false) =>
+        last is not { } at || now - at >= (launch ? FeedLaunchFloor : FeedEvery);
 
     internal static void FeedScheduleSelfTest()
     {
         var now = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
         if (!FeedsDue(null, now) || FeedsDue(now.AddHours(-23), now) || !FeedsDue(now.AddHours(-24), now) || !FeedsDue(now.AddDays(-3), now))
             throw new InvalidOperationException("Knowledge feeds: not due once a day");
+        if (!FeedsDue(null, now, true) || !FeedsDue(now.AddHours(-2), now, true) || FeedsDue(now.AddMinutes(-10), now, true))
+            throw new InvalidOperationException("Knowledge feeds: not fetched on launch (or again right after a restart)");
     }
 
     private async Task FetchFeeds()
