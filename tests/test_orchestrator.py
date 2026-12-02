@@ -3554,6 +3554,14 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(log[1]["sampling"]["enable_thinking"], False)
         self.assertNotIn("reasoning_effort", log[1]["sampling"])
 
+    def test_title_is_written_by_the_worker_that_answered_not_the_lead(self):
+        # the Lead's model may be another one on the same GPU (a shared model): loading it for the title evicted Strata
+        code, log, events, *_ = self.code({"action": "chat", "worker": "implementer", "messages": self.MSGS, "title": True},
+                                          {"implementer": ["done", "Readme"]})
+        self.assertEqual(code, 0)
+        self.assertEqual(len(log), 2)
+        self.assertIn(("chat_title", {"text": "Readme"}), events)
+
     def test_request_validation(self):
         good = {"action": "chat", "worker": "implementer", "messages": self.MSGS, "folders": self.folders}
         cases = [
