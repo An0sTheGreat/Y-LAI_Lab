@@ -735,6 +735,8 @@ public partial class MainWindow
                 return Fail("system: " + system);
             if (await WebKnowledgeSmoke() is { } knowledge)
                 return Fail("knowledge: " + knowledge);
+            if (await FeedSyncSmoke() is { } feedSync)
+                return Fail("feed sync: " + feedSync);
 
             // the server stops with a stream open: its subscription goes
             if (_store.Create("", "chat") is not { } idle)

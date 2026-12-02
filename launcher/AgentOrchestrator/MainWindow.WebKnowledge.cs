@@ -15,10 +15,10 @@ public partial class MainWindow
         var folder = LauncherLogic.LearningFolder;
         var words = query.GetValueOrDefault("q", "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var offset = int.TryParse(query.GetValueOrDefault("offset"), NumberStyles.None, CultureInfo.InvariantCulture, out var o) ? o : 0;
-        var feeds = offset == 0 ? RunLearningAsync("knowledge.py", folder, "feeds") : Task.FromResult<(JsonElement?, string?)>((null, null));
+        var feeds = offset == 0 ? KnowledgeAsync("feeds") : Task.FromResult<(JsonElement?, string?)>((null, null)); // MainWindow.FeedSync.cs
         var claims = RunLearningAsync("knowledge.py", [folder, "claims", offset.ToString(CultureInfo.InvariantCulture), .. words]);
         var ((f, feedsError), (c, claimsError)) = (await feeds, await claims);
-        var error = feedsError ?? claimsError;
+        var error = feedsError ?? claimsError ?? (offset == 0 && _feedsOffline && FeedsConnected ? FeedsOfflineLine : null);
         if (error is not null && f is null && c is null)
             return (500, new { error });
         var page = c is { ValueKind: JsonValueKind.Array } list ? list : JsonDocument.Parse("[]").RootElement;
@@ -56,7 +56,7 @@ public partial class MainWindow
         };
         if (args is null)
             return (400, new { error = "Unknown action, or its url or id is missing." });
-        var (result, error) = await RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. args]);
+        var (result, error) = await KnowledgeAsync(args); // a connected PC's feed change goes to the primary PC (MainWindow.FeedSync.cs)
         if (result is not { } r)
             return (400, new { error });
         if (action == "delete-claim")
