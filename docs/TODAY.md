@@ -4,14 +4,14 @@ Everything changed in this session, in order, written so a fresh chat can contin
 
 ## Quick start for the next chat
 
-- Python tests: `python -m unittest test_orchestrator` → **58 tests, OK** at end of session. `python -m py_compile orchestrator.py` clean.
+- Python tests: `python -m unittest test_orchestrator` → **58 tests, OK** at end of session. `python -m py_compile orchestrator.py` clean. (Since then the engine is in `engine\` and its tests in `tests\`: run `python -m unittest discover -s tests -t .` from the root.)
 - Launcher (now buildable here — .NET 8 SDK 8.0.427 was installed via winget; `dotnet` is at `C:\Program Files\dotnet`, prepend to PATH if a shell doesn't see it):
   - Build: `dotnet build .\launcher\AgentOrchestrator\AgentOrchestrator.csproj -c Release -r win-x64 --self-contained true --no-restore`
   - Self-test: run `bin\Release\net8.0-windows10.0.17763.0\win-x64\Agent Orchestrator.exe --self-test` (exit 0 = pass; must run from inside the workflow tree).
   - UI smoke: same exe with `--ui-smoke` (exit 0 = pass; failures print `ui-smoke: check failed at MainWindow.xaml.cs:<line>` to stderr). Set `AGENT_ORCHESTRATOR_SNAPSHOTS=<folder>` to save PNGs of each UI state (idle, running, compact, collapsed, themes).
   - Publish: `dotnet publish .\launcher\AgentOrchestrator\AgentOrchestrator.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\dist` — **close the app first** (it can't overwrite a running exe).
 - `dist\Agent Orchestrator.exe` was republished at the end of the session with everything below; self-test and ui-smoke pass on the published exe.
-- `orchestrator.py` runs in place (the launcher calls it from this folder), so Python changes are live immediately — no publish step.
+- `orchestrator.py` runs in place (the launcher calls it from this folder's `engine\`), so Python changes are live immediately — no publish step.
 - MSBuild gotcha: if you restore a source file from a backup with `Copy-Item`, set its `LastWriteTime` to now before rebuilding, or MSBuild skips the rebuild and you test a stale exe.
 - Known flaky check: the ui-smoke "toasts leave on their own" timing check fails roughly 1 run in 8–12, on the old exe too. Not a regression.
 
