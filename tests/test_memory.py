@@ -171,6 +171,62 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(all(r["text"] == "" for r in here.export() if r["deleted"]))
         self.assertIsNotNone(here.add("fact", "Only this PC knows Sam keeps bees"))
 
+    def test_change_beats_a_version_from_a_clock_ahead(self):
+        from unittest import mock
+        for change in ("edit", "delete"):
+            with self.subTest(change):
+                a, b = self.pc("a-" + change), self.pc("b-" + change)
+                with mock.patch.object(memory.time, "time", return_value=time.time() + 3600):  # A's clock is an hour ahead
+                    a.add("fact", "Sam keeps bees")
+                self.sync(b, a)
+                item = b.items()[0]
+                b.edit(item["id"], "Sam keeps wasps now") if change == "edit" else b.delete(item["id"])
+                self.sync(b, a)
+                want = ["Sam keeps wasps now"] if change == "edit" else []
+                self.assertEqual((self.texts(a), self.texts(b)), (want, want))
+
+    def test_two_processes_open_an_old_store_at_once(self):
+        import sqlite3
+        import threading
+        db = sqlite3.connect(str(self.folder / "memory.db"))
+        db.executescript("""CREATE TABLE items (id INTEGER PRIMARY KEY, kind TEXT, text TEXT, reason TEXT, created REAL,
+            updated REAL); INSERT INTO items VALUES (1, 'fact', 'Sam lives in Leeds', '', 1.0, 1.0);""")
+        db.close()
+        # both read the old columns before either adds any, as two processes starting together can
+        real, gate = sqlite3.connect, threading.Barrier(2, timeout=1)
+
+        class Racing(sqlite3.Connection):
+            def execute(self, sql, *args):
+                result = super().execute(sql, *args)
+                if sql.startswith("PRAGMA table_info"):
+                    rows = result.fetchall()
+                    try:
+                        gate.wait()
+                    except threading.BrokenBarrierError:
+                        pass  # the other one waits on the write lock: what the fix does
+                    return iter(rows)
+                return result
+
+        errors, opened = [], []
+
+        def open_store():
+            try:
+                opened.append(memory.Memory(self.folder))
+            except Exception as e:  # noqa: BLE001 - the test reports any failure
+                errors.append(e)
+
+        from unittest import mock
+        with mock.patch.object(memory.sqlite3, "connect", lambda *a, **k: real(*a, factory=Racing, check_same_thread=False, **k)):
+            threads = [threading.Thread(target=open_store) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+        for mem in opened:
+            self.addCleanup(mem.close)
+        self.assertEqual(errors, [])
+        self.assertEqual([i["text"] for i in opened[0].items()], ["Sam lives in Leeds"])
+
     def test_import_skips_what_is_not_a_record(self):
         mem = self.memory()
         good = {"uid": "a1", "kind": "fact", "text": "Sam has a red bike", "reason": "", "created": 1.0, "updated": 1.0,
