@@ -196,6 +196,15 @@ const landscape = matchMedia('(orientation: landscape) and (max-height: 560px)')
 const applyLandscape = () => document.body.classList.toggle('landscape', landscape.matches);
 landscape.addEventListener('change', applyLandscape);
 applyLandscape();
+// A tablet wide enough (an iPad in landscape, a 13" in portrait): the drawer stays pinned on the left as a sidebar.
+export const pinned = matchMedia('(min-width: 1000px) and (min-height: 561px)');
+const applyPinned = () => {
+  document.body.classList.toggle('pinned', pinned.matches);
+  if (pinned.matches) closeOverlays();
+  $('#drawer').setAttribute('aria-hidden', String(!pinned.matches));
+};
+pinned.addEventListener('change', applyPinned);
+applyPinned();
 
 /* ---------- the PC: /api/hello, the banners, retry ---------- */
 let retryWait = 1000, retryTimer = 0, connected = false;

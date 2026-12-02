@@ -144,11 +144,12 @@ body.landscape #view-chat .composer { padding: 6px 18px 10px; }
 body.landscape #view-chat .composer .inputwrap { max-width: 720px; margin: 0 auto; }
 
 /* code: conversation (left) beside files or the browser (right) */
-body.landscape #view-code .panes { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: minmax(0, 1fr); }
-body.landscape #view-code .pane { position: static; display: none; grid-row: 1; min-width: 0; min-height: 0; }
-body.landscape #view-code .pane.on { display: flex; grid-column: 1; }
-body.landscape #view-code #pane-files.on,
-body.landscape #view-code #pane-browser.on { grid-column: 2; border-left: 1px solid var(--border); }
+body.pinned #view-code .panes, body.landscape #view-code .panes { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: minmax(0, 1fr); }
+body.pinned #view-code .pane, body.landscape #view-code .pane { position: static; display: none; grid-row: 1; min-width: 0; min-height: 0; }
+body.pinned #view-code .pane.on, body.landscape #view-code .pane.on { display: flex; grid-column: 1; }
+body.pinned #view-code #pane-files.on, body.landscape #view-code #pane-files.on,
+body.pinned #view-code #pane-browser.on, body.landscape #view-code #pane-browser.on { grid-column: 2; border-left: 1px solid var(--border); }
+body.pinned #view-code .panes:not(:has(#pane-files.on)):not(:has(#pane-browser.on)) #pane-files,
 body.landscape #view-code .panes:not(:has(#pane-files.on)):not(:has(#pane-browser.on)) #pane-files {
   display: flex; grid-column: 2; grid-row: 1; border-left: 1px solid var(--border);
 }
@@ -887,3 +888,31 @@ html { background-color: #1E1E1E; }
   box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
 }
 .fab:hover { border-color: var(--accent); }
+
+/* ============================== iPad and other tablets (768 px and wider, not a phone on its side) ============================== */
+/* the whole screen, with the reading parts in comfortable columns; sheets become centred dialogs. The phone layout is unchanged. */
+@media (min-width: 768px) and (min-height: 561px) {
+  .shell { max-width: none; }
+  #view-chat .msgs { max-width: 780px; width: 100%; margin: 0 auto; }
+  #view-chat .composer .inputwrap { max-width: 780px; margin-left: auto; margin-right: auto; }
+  .spage .vbody { padding-left: max(18px, calc((100% - 780px) / 2)); padding-right: max(18px, calc((100% - 780px) / 2)); }
+  #view-chats .vbody { padding-left: max(18px, calc((100% - 1040px) / 2)); padding-right: max(18px, calc((100% - 1040px) / 2)); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; }
+  .cols .col { min-width: 0; }
+  .fabs { right: max(18px, calc((100% - 1040px) / 2)); }
+  .sheet {
+    left: 50%; right: auto; top: 50%; bottom: auto; width: min(580px, calc(100% - 48px)); max-height: 80%;
+    border: 1px solid var(--border); border-radius: 18px; padding: 10px 18px 18px;
+    transform: translate(-50%, -46%); opacity: 0;
+    transition: transform .2s ease, opacity .2s ease, visibility 0s linear .2s;
+  }
+  .sheet.open { transform: translate(-50%, -50%); opacity: 1; box-shadow: 0 24px 60px rgba(0, 0, 0, .6); transition: transform .2s ease, opacity .2s ease; }
+  .sheet .grab { display: none; }
+  .toast { bottom: 84px; }
+}
+/* pinned (1000 px and wider): the drawer is a sidebar beside the screens and the tab bar; no menu buttons */
+body.pinned .shell > :not(.drawer):not(.scrim):not(.sheet):not(.toast) { margin-left: 290px; }
+body.pinned .drawer { width: 290px; transform: none; transition: none; z-index: 1; }
+body.pinned .drawer-top { padding-top: 14px; }
+body.pinned [data-drawer] { display: none; }
+body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
