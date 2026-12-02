@@ -484,7 +484,7 @@ public partial class MainWindow
         if (gen != _strataGen)
             return null; // stopped meanwhile
         var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.StrataContext; // a connected PC's choice, else this PC's
-        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size));
+        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size, _settings.StrataProjectionFile));
         (_strataLaunch, _strataContextSize) = (Strata.Launch, size); // before the StartTimeout wait: the polls meanwhile know a launch is at work
         (code, output) = await launch;
         if (gen != _strataGen)

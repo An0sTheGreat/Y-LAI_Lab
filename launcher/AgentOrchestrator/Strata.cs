@@ -190,13 +190,15 @@ internal static class Strata
     public static readonly int[] Contexts = [32768, 65536, 98304, 131072, 163840, 196608, 262144];
     public const int DefaultContext = 131072;
 
-    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0)
+    // projectionFile (AppSettings.StrataProjectionFile): another projection vector, e.g. a refusal direction; used when it exists,
+    // else the install's own.
+    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0, string projectionFile = "")
     {
         var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
+        var file = projectionFile.Trim() is { Length: > 0 } own && File.Exists(own) ? own
+            : Install(command) is { } install ? Path.Combine(install.Dir, "data", "experimental-speed-projection", "Qwen3.8-Flash-Next-experimental-speed-projection.gguf") : null;
         string[] sets = !projection ? ["control-vector-scaled=off", "control-vector-layer-range=off", "cvec-mode=off", "cvec-dir=off"]
-            : Install(command) is { } install
-            ? [$"control-vector-scaled={Path.Combine(install.Dir, "data", "experimental-speed-projection", "Qwen3.8-Flash-Next-experimental-speed-projection.gguf")}:1.0",
-               "control-vector-layer-range=4-44", "cvec-mode=project", "cvec-dir=per-layer"]
+            : file is not null ? [$"control-vector-scaled={file}:1.0", "control-vector-layer-range=4-44", "cvec-mode=project", "cvec-dir=per-layer"]
             : [];
         foreach (var set in sets)
             args.AddRange(["--set", set]);
@@ -316,6 +318,16 @@ internal static class Strata
             Assert(got == "launch --preset Best Speed --vision " + want + tail, $"the launch for vision {vision}, projection {projection}: {got}");
         }
         Assert(LaunchArgs(cmd, "Best Speed", true, true)[2] == "Best Speed", "the preset is one argument");
+        // A projection file of its own replaces the install's while it exists; a missing one falls back to the install's.
+        var own = Path.GetTempFileName();
+        try
+        {
+            var mine = string.Join(' ', LaunchArgs(cmd, "Best Speed", false, true, 0, own));
+            Assert(mine.Contains($"control-vector-scaled={own}:1.0 --set control-vector-layer-range=4-44") && !mine.Contains("experimental-speed-projection"), "the own projection file: " + mine);
+            Assert(string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, own)) == "launch --preset Best Speed --vision off" + off + tail, "projection off ignores the own file");
+        }
+        finally { File.Delete(own); }
+        Assert(string.Join(' ', LaunchArgs(cmd, "Best Speed", false, true, 0, own)) == "launch --preset Best Speed --vision off" + on + tail, "a missing own file falls back to the install's");
         // Only an install's shape (<root>\terminal\<x>\bin\strata.cmd) gives the data folder and the projection's file.
         Assert(DataDir("", @"d:\st\Terminal\v2\BIN\Strata.CMD") == @"d:\st" && DataDir("", @"C:\a\b\c\strata.cmd") == "" && DataDir("", @"C:\tools\strata.cmd") == ""
             && DataDir("", @"C:\a\terminal\x\bin\other.cmd") == "", "the data folder only from an install's command");
