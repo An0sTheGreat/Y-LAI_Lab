@@ -237,41 +237,76 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <details>
 <summary><b>Have your AI agent set it up</b></summary>
 
-Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy the box below into it and answer its questions as it goes.
+Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy one of the boxes below into it and answer its questions as it goes. Both end with the agent walking you through the steps only you can do, one at a time.
+
+**Local only:** the app and local models. No Tailscale, no Strata, nothing to sign in to.
 
 ```text
-Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC for me.
+Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC, local only: no Tailscale, no Strata.
 Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
 
-1. Prerequisites. Check for each one, and install only what is missing with winget:
-   - Git:            winget install --id Git.Git -e
-   - Git LFS:        winget install --id GitHub.GitLFS -e
-   - Python 3.11+:   winget install --id Python.Python.3.12 -e   (it must be on PATH)
-   After installing, open a fresh shell so PATH updates apply, then confirm `git --version`, `git lfs version` and `python --version`.
-
-2. Get the app. Ask me which folder to put it in (suggest my user folder), then run there:
+1. Prerequisites. Install only what is missing, with winget, then open a fresh shell and confirm each version:
+   Git:          winget install --id Git.Git -e
+   Git LFS:      winget install --id GitHub.GitLFS -e
+   Python 3.11+: winget install --id Python.Python.3.12 -e   (it must be on PATH)
+   The app carries its own .NET runtime; nothing else is needed.
+2. Get the app. Ask me which folder to use (suggest my user folder), then run there:
    git lfs install
    git clone https://github.com/An0sTheGreat/agent-orchestrator.git
-   Check that agent-orchestrator\dist\Agent Orchestrator.exe is several MB. If it is a tiny text file (an LFS pointer), run `git lfs pull` inside the folder.
-
-3. Check my hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. If there is no NVIDIA card, tell me the models will run more slowly on another GPU or the CPU.
-
-4. Download the starter models into the Hugging Face cache, where the app finds them automatically. Tell me the total size (about 6 GB) and ask before starting:
+   If agent-orchestrator\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. With no NVIDIA card, models run more slowly on another GPU or the CPU.
+4. Starter models, about 6 GB (ask first). They go to the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
    hf download unsloth/Qwen3.5-4B-GGUF --include "*Q4_K_M*"
    hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
-   (If the `hf` command is missing, use `huggingface-cli download` with the same arguments.)
-   Optional, only if I want the three-worker workflow (Lead + Implementer + Reviewer), about 3 GB more:
-   hf download unsloth/Qwen2.5-Coder-3B-Instruct-GGUF --include "*Q8_0*"
+   (No `hf` command? Use `huggingface-cli download` with the same arguments.) If I would rather choose my own, skip this.
+5. Start agent-orchestrator\dist\Agent Orchestrator.exe.
 
-5. Start the app: agent-orchestrator\dist\Agent Orchestrator.exe
+After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
+- Settings (the gear at the bottom left) > System > Download llama-server. It installs the engine that runs the models (CUDA, Vulkan or CPU, for my hardware).
+- If I skipped step 4: the Model Hub (sidebar, under Model Control) to find and download a first model that fits my graphics card.
+- Press New to start a chat, or + beside CODE to work in a folder.
+- Tell me plainly what stays on this PC (models, chats, code, memory, voice, images) and what uses the internet, only when I use it: hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads.
+- Only point me to these for later, do not set them up: hosted models on the Remote API page (pick a service such as OpenRouter and paste its key in the API key box; Key help says where to get one); the phone app (Settings > Connections > Phone app over Tailscale) and Settings > Connections > Share models with my other PCs, which both need Tailscale (the README's full feature set setup covers them).
+Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the agent-orchestrator folder).
+```
 
-6. The last step happens inside the app. Ask me to do it, or do it yourself if you can control my screen:
-   Settings (the gear at the bottom left) > System > Download llama-server.
-   This installs the engine that runs the models. The app picks the right build (CUDA, Vulkan or CPU) for my hardware.
+**Full feature set:** everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
 
-7. Finish with a short summary: what was installed, where the app is, and how to update it later
-   (close the app, then run `git pull` in the agent-orchestrator folder).
+```text
+Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
+Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
+Never type passwords, sign-in or verification codes, or API keys for me: hand those steps to me.
+
+1. Prerequisites. Install only what is missing, with winget, then open a fresh shell and confirm each version:
+   Git:          winget install --id Git.Git -e
+   Git LFS:      winget install --id GitHub.GitLFS -e
+   Python 3.11+: winget install --id Python.Python.3.12 -e   (it must be on PATH)
+   Tailscale:    winget install --id Tailscale.Tailscale -e
+   The app carries its own .NET runtime; nothing else is needed.
+2. Get the app. Ask me which folder to use (suggest my user folder), then run there:
+   git lfs install
+   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
+   If agent-orchestrator\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory.
+4. Starter models, about 6 GB (ask first), into the Hugging Face cache, where the app finds them:
+   python -m pip install -U huggingface_hub
+   hf download unsloth/Qwen3.5-4B-GGUF --include "*Q4_K_M*"
+   hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
+   (No `hf` command? Use `huggingface-cli download` with the same arguments.)
+5. Strata (skip if I don't use it). It is a separate local inference server, not part of this repo. Ask me whether I have it and where I got it; never guess a download address, and install it only with Strata's own installer or instructions. Then check that `strata.cmd` is on PATH (the app looks for it there), that `strata profile list` shows a profile, and that `strata launch --list-presets` shows a preset (`strata launch` makes one).
+6. Start agent-orchestrator\dist\Agent Orchestrator.exe.
+
+After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
+- Settings (the gear at the bottom left) > System > Download llama-server.
+- Tailscale: I sign in on this PC, then install Tailscale on my phone and sign in to the same account. In the Tailscale admin console, HTTPS certificates and Serve must be on for my tailnet.
+- Settings > Connections > Phone app over Tailscale: switch it on (if Tailscale reports a problem, the line under it says what, with an Enable Serve link when there is one). Open the address, or scan the QR code, on my phone, then add it to the home screen: the browser menu > Add to Home screen (Android), or Share > Add to Home Screen (iPhone).
+- Settings > General > Start with Windows, so the app keeps running in the tray for the phone.
+- A second PC, if I have one: here, Settings > Connections > Share models with my other PCs, then Copy the connection code; on the other PC (Tailscale and the app set up the same way), paste it under Connect to another PC and press Connect. The code is a key: keep it private.
+- Strata: the Strata pill in the title bar starts it with Vision, Projection and Context (a first load can take many minutes) and stops it. To chat with it on this PC, add a custom worker (the + by the worker tabs) named Flash Next Fast; then on the Remote API page pick Custom URL, enter Strata's address with /v1 (its api_url, often http://127.0.0.1:8080/v1), press Load models, name the key variable STRATA_API_KEY, paste Strata's key, and Apply to that worker. A connected PC gets its own Flash Next Fast worker the first time it starts Strata.
+- Hosted models, if I want them: on the Remote API page pick a service (OpenRouter, OpenAI, Groq and others), a model, and Apply to an agent; I paste the key in the API key box (Key help says where to get one). Keys stay encrypted on this PC.
+- Tell me plainly what stays local and what leaves the PC: models, chats, code, memory, voice and images stay here; the phone app and model sharing go only between my own devices, encrypted by Tailscale; hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads use the internet when I use them.
+Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the agent-orchestrator folder).
 ```
 
 </details>
