@@ -25,6 +25,11 @@ public partial class MainWindow
             if (_codeConv is null || !SameFolder(SelectedProjectPath(), _codeConv.Folder))
                 return Fail("no Code conversation in the smoke folder");
 
+            // Start project sits in the header row between the View thinking toggle and the folder chip.
+            if (CodeStartButton.Parent is not System.Windows.Controls.Panel row || CodeFolderText.Parent != row ||
+                row.Children.IndexOf((System.Windows.UIElement)CodeThinkingToggle.Parent) is var t && (t < 0 || t >= row.Children.IndexOf(CodeStartButton) || row.Children.IndexOf(CodeStartButton) >= row.Children.IndexOf(CodeFolderText)))
+                return Fail("Start project is not between the View thinking toggle and the folder chip");
+
             // The model's start_project asks first: Not now starts nothing, Start starts the run.
             foreach (var (reply, runs) in new[] { ("later", 0), ("start", 1) })
             {
