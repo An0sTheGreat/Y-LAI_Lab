@@ -263,7 +263,9 @@ public partial class MainWindow
         LoadModelsButton.IsEnabled = !_chatBusy && !runActive && _loadingRole is null;
         CodeFoldersList.IsEnabled = AddCodeFolderButton.IsEnabled = !_chatBusy && !runActive;
         var hasMd = HasProjectMd();
-        CodeStartButton.IsEnabled = !_chatBusy && !runActive && _workflowRoot is not null && hasMd;
+        CodeStartButton.Visibility = IsProjectShown ? Visibility.Visible : Visibility.Collapsed; // projects only
+        CodeStartButton.IsEnabled = !_chatBusy && !runActive && _workflowRoot is not null && hasMd && IsProjectShown; // off: Ctrl+Enter starts nothing
+        CodeProjectButton.Content = IsProjectShown ? "Project  \u25BE" : "Folders…";
         CodeStartButton.ToolTip = hasMd ? "Start or resume the project run in this folder (Ctrl+Enter)"
             : "This folder has no PROJECT.md: create one with a model or add one to start the project";
         CodeProjectButton.IsEnabled = !_chatBusy && !runActive && SelectedProjectPath().Length > 0;
