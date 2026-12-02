@@ -25,6 +25,8 @@ internal static class ImageShare
     // POST {"model","options"}: this PC's memory estimate for one of its shared models with those load options (ServeEstimate).
     public const string EstimatePath = "/share/estimate";
     public const string UsagePath = "/share/usage"; // the profile's token usage, every PC's (UsageStats.Receive)
+    // GET: this PC's followed knowledge feeds; POST {"action":"add"|"remove","url"}: changes them; both answer the list (MainWindow.FeedSync.cs).
+    public const string FeedsPath = "/share/feeds";
     // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
     public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -110,7 +112,7 @@ internal static class ImageShare
     {
         if (Unauthorized(request, key) is { } refused)
             return refused;
-        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", LoadPath or ProfilePath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
+        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", LoadPath or ProfilePath or FeedsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
         return method is null ? Error(404, $"No such path: {request.Path}") : request.Method == method ? null : Error(405, $"{request.Path} takes {method}");
     }
 
@@ -270,6 +272,13 @@ internal static class ImageShare
 
     public static Task<string> ExchangeUsageAsync(HttpClient http, string baseUrl, string key, string report, CancellationToken ct) =>
         SendAsync(http, new(HttpMethod.Post, baseUrl + UsagePath) { Content = new StringContent(report, Encoding.UTF8, "application/json") }, key, ct);
+
+    // The primary PC's followed feeds (knowledge.py's list as JSON), and one added or removed there; the answer is the list as it is now.
+    public static Task<string> FetchFeedsAsync(HttpClient http, string baseUrl, string key, CancellationToken ct) =>
+        SendAsync(http, new(HttpMethod.Get, baseUrl + FeedsPath), key, ct);
+
+    public static Task<string> ChangeFeedAsync(HttpClient http, string baseUrl, string key, string action, string url, CancellationToken ct) =>
+        SendAsync(http, new(HttpMethod.Post, baseUrl + FeedsPath) { Content = new StringContent(JsonSerializer.Serialize(new { action, url }), Encoding.UTF8, "application/json") }, key, ct);
 
     public static async Task<Profile?> FetchProfileAsync(HttpClient http, string baseUrl, string key, CancellationToken ct) =>
         ParseProfile(await SendAsync(http, new(HttpMethod.Get, baseUrl + ProfilePath), key, ct));
@@ -602,6 +611,9 @@ internal static class ImageShare
         Assert(Check(R("GET", LoadPath, null), "key")?.Status == 401 && Check(R("POST", LoadPath, "Bearer nope"), "key")?.Status == 401 &&
             Check(R("GET", LoadPath, "Bearer key"), "key") is null && Check(R("POST", LoadPath, "Bearer key"), "key") is null && Check(R("PUT", LoadPath, "Bearer key"), "key")?.Status == 405,
             "/share/load: GET and POST with the key, 401 without");
+        Assert(Check(R("GET", FeedsPath, null), "key")?.Status == 401 && Check(R("GET", FeedsPath, "Bearer key"), "key") is null &&
+            Check(R("POST", FeedsPath, "Bearer key"), "key") is null && Check(R("PUT", FeedsPath, "Bearer key"), "key")?.Status == 405,
+            "/share/feeds: GET and POST with the key, 401 without");
         Assert(Parse("GET /share/load?model=Qwen%20%C2%B7%20Q4 HTTP/1.1\r\n\r\n") is { Path: LoadPath, Query: "model=Qwen%20%C2%B7%20Q4" } && Parse("GET /x HTTP/1.1\r\n\r\n").Query == "",
             "the query"); 
 
