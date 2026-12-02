@@ -17,7 +17,7 @@ A Windows desktop app that turns the AI models on your own PC into a team: they 
 
 > Y-LAI Lab was formerly called Agent Orchestrator; some file and folder names (the repository, `Agent Orchestrator.exe`, the `%APPDATA%\Agent Orchestrator` data folder) still use that name.
 
-![Y-LAI Lab in the Graphite theme: a conversation with headings, a list, a table and a code block](docs/images/chat-Graphite.png)
+![Y-LAI Lab on a desktop, an iPad and a phone: a picture painted on this PC's GPU, on the Images page and in a chat](docs/images/hero.jpg)
 
 A **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished step before the next one starts. Describe what you want in plain words and watch it happen, or just chat.
 
@@ -175,7 +175,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <tr>
 <td align="center"><a href="docs/images/chat-Glass.png"><img src="docs/images/chat-Glass.png" width="260" alt="Liquid Glass theme"></a><br><sub>Liquid Glass</sub></td>
 <td align="center"><a href="docs/images/chat-Gold.png"><img src="docs/images/chat-Gold.png" width="260" alt="Track Gold theme"></a><br><sub>Track Gold</sub></td>
-<td></td>
+<td align="center"><a href="docs/images/chat-Graphite.png"><img src="docs/images/chat-Graphite.png" width="260" alt="Graphite theme, the default"></a><br><sub>Graphite (default)</sub></td>
 </tr>
 </table>
 

@@ -168,6 +168,15 @@ public partial class MainWindow
         Seed("", "chat", new("user", "Reviewer keeps failing chart.js", now.AddHours(-20)), new("assistant", "It expects 7 points; the data has 6.", now.AddHours(-20)));
         Seed("", "chat", new("user", "Theme tokens for Graphite", now.AddDays(-2)), new("assistant", "`#1E1E1E` window, `#303030` cards.", now.AddDays(-2)));
         _store.Archive(Seed("", "chat", new("user", "Docs: remote access page", now.AddDays(-8)), new("assistant", "Drafted.", now.AddDays(-8))), true);
+        // the README's hero picture (tools/screenshots/shoot.mjs sets AO_DEMO_PICTURE to demo-splash.jpg): a picture made on this PC
+        if (Environment.GetEnvironmentVariable("AO_DEMO_PICTURE") is { Length: > 0 } demo && File.Exists(demo))
+        {
+            var splash = Path.Combine(images, "splash-art" + Path.GetExtension(demo));
+            File.Copy(demo, splash, true);
+            Seed("", "chat", new("user", "Make splash art for the weather dashboard: a snowy alpine village at blue hour, warm windows, a sunset over the peaks.", now.AddMinutes(-3)),
+                new("assistant", "Here's the splash art, painted on this PC's GPU in 26 s. Nothing left your machine.\n\nWant a daytime version for the light theme too?",
+                    now.AddMinutes(-2), [splash], "31 tok/s"));
+        }
 
         var server = new WebServer(() => _webTailnet?.Login, () => _webTailnet?.OwnerOrigins, WebApi) { DevLogin = _webTailnet?.Login };
         if (!server.Start(port) || server.Port != port)

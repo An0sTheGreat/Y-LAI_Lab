@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hero</title>
+<style>
+html,body{margin:0}
+body{width:1600px;height:900px;position:relative;overflow:hidden;font-family:system-ui,sans-serif;
+  background:radial-gradient(60% 55% at 50% 8%,rgba(236,120,170,.30) 0%,rgba(236,120,170,0) 70%),
+             radial-gradient(90% 80% at 50% 100%,#1b1638 0%,#0e1022 60%,#080a16 100%)}
+.desk{position:absolute;left:250px;top:56px;width:1100px;border-radius:12px;overflow:hidden;
+  box-shadow:0 0 0 1px #3a3a46,0 40px 90px rgba(0,0,0,.7)}
+.desk img{display:block;width:100%}
+/* the iPad and phone: drawn at their real CSS size, then scaled */
+.ipad{position:absolute;left:70px;top:430px;width:1376px;height:1032px;border-radius:18px;transform:scale(.4);transform-origin:0 0;
+  box-shadow:0 0 0 16px #141414,0 0 0 17px #2e2e2e,0 40px 100px rgba(0,0,0,.8)}
+.phone{position:absolute;left:1305px;top:300px;width:390px;height:844px;border-radius:46px;overflow:hidden;transform:scale(.66);transform-origin:0 0;
+  background:#1e1e1e;box-shadow:0 0 0 11px #141414,0 0 0 12px #2e2e2e,0 40px 100px rgba(0,0,0,.8)}
+.glass{width:100%;height:100%;border-radius:inherit;overflow:hidden;background:#1e1e1e;display:flex;flex-direction:column}
+.bar{flex:none;display:flex;align-items:center;justify-content:space-between;color:#fff;font-weight:600}
+.ipad .bar{height:24px;padding:0 22px;font-size:13px}
+.phone .bar{height:44px;padding:6px 30px 0;box-sizing:border-box;font-size:15px}
+.island{position:absolute;top:9px;left:50%;margin-left:-58px;width:116px;height:26px;border-radius:14px;background:#000}
+.screen{display:block;flex:1;min-height:0;width:100%;object-fit:cover;object-position:top}
+</style></head><body>
+<div class="desk"><img id="desk"></div>
+<div class="ipad"><div class="glass"><div class="bar"><span>9:41&nbsp;&nbsp;Tue 2 Dec</span><span>100%</span></div><img class="screen" id="ipad"></div></div>
+<div class="phone"><div class="island"></div><div class="glass"><div class="bar"><span>9:41</span><span></span></div><img class="screen" id="phone"></div></div>
+<script>
+// The README's opening picture: the desktop window (desk), the iPad (ipad) and the phone (phone) screenshots, as file URLs.
+const q = new URLSearchParams(location.search);
+for (const id of ['desk', 'ipad', 'phone']) document.getElementById(id).src = q.get(id) || '';
+</script></body></html>
