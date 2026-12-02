@@ -77,6 +77,7 @@ public partial class MainWindow
 
     internal void ShowFromTray()
     {
+        ShowActivated = true; // a --tray start set it false; WPF refuses to show a maximized window that does not activate
         Show();
         if (_systemMonitorOpen)
             SystemMonitor.Start();
@@ -149,6 +150,17 @@ public partial class MainWindow
             if (!handled || IsVisible)
                 return Fail("Alt+F4 did not go to the tray");
             ShowFromTray();
+            await settle();
+            // a --tray start (ShowActivated false) whose saved size is maximized: the tray (and --quit) bring it back without a crash
+            (ShowActivated, WindowState) = (false, WindowState.Maximized); // a --tray start, then opened maximized and sent back to the tray
+            HideToTray(quiet: true);
+            await settle();
+            try { ShowFromTray(); }
+            catch (InvalidOperationException x) { return Fail("showing a maximized --tray window threw: " + x.Message); }
+            await settle();
+            if (!IsVisible || WindowState != WindowState.Maximized)
+                return Fail($"a maximized --tray window came back {(IsVisible ? WindowState.ToString() : "hidden")}");
+            WindowState = WindowState.Normal;
             await settle();
             StartupToggle.IsChecked = true;
             Startup_Click(StartupToggle, new RoutedEventArgs());
