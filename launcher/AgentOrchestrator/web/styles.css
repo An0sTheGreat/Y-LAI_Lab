@@ -913,6 +913,7 @@ html { background-color: #1E1E1E; }
 /* pinned (1000 px and wider): the drawer is a sidebar beside the screens and the tab bar; no menu buttons */
 body.pinned .shell > :not(.drawer):not(.scrim):not(.sheet):not(.toast) { margin-left: 290px; }
 body.pinned .drawer { width: 290px; transform: none; transition: none; z-index: 1; }
-body.pinned .drawer-top { padding-top: 14px; }
+body.pinned .drawer-top { padding-top: calc(env(safe-area-inset-top) + 14px); } /* below the iPad's status bar, as the screens beside it */
+@media (display-mode: standalone) { body.pinned .drawer-top { padding-top: calc(env(safe-area-inset-top) + 26px); } }
 body.pinned [data-drawer] { display: none; }
 body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
