@@ -90,7 +90,7 @@ public partial class MainWindow
             SidebarList.Children.Add(SidebarAction("\uE767", "Text to Speech", () => OpenTts("studio")));
             SidebarList.Children.Add(SidebarGroup("INTELLIGENCE LAB"));
             SidebarList.Children.Add(SidebarAction("", "Skills", OpenSkills));
-            SidebarList.Children.Add(SidebarAction("\uE7BE", "Learning", OpenLearningPage));
+            SidebarList.Children.Add(SidebarAction("\uE7BE", "Learning", OpenLearningPage, badge: "WIP")); // still being built
             SidebarList.Children.Add(SidebarAction("", "Memory & Knowledge", OpenMemoryKnowledge));
             SidebarList.Children.Add(SidebarAction("", "System Monitoring", OpenSystemMonitor));
             AddSidebarSection(view, chat: true, "CHAT");
@@ -255,11 +255,24 @@ public partial class MainWindow
     {
         return SectionHeader(title, "GROUP:" + title, 10.5, "Muted", new Thickness(0, 10, 0, 0), new Thickness(10, 2, 10, 2));
     }
-    private Button SidebarAction(string glyph, string label, Action click)
+    // badge: a small pill just after the label (Learning's "WIP"), read out with the name.
+    private Button SidebarAction(string glyph, string label, Action click, string? badge = null)
     {
         var icon = new TextBlock { Text = glyph, FontSize = 12, Width = 22, HorizontalAlignment = HorizontalAlignment.Left };
         icon.SetResourceReference(StyleProperty, "RailGlyph");
-        var button = new Button { Content = new DockPanel { Children = { icon, new TextBlock { Text = label } } }, Tag = "+" + label, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 1) };
+        var content = new DockPanel { Children = { icon, new TextBlock { Text = label } } };
+        if (badge is not null) // the label docks left too, and the pill fills the rest from its left edge
+        {
+            var text = new TextBlock { Text = badge, FontSize = 9, FontWeight = FontWeights.SemiBold };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "WipAmber");
+            var pill = new Border { Child = text, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(5, 0, 5, 1),
+                Margin = new Thickness(7, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85, Tag = "Badge" };
+            pill.SetResourceReference(Border.BorderBrushProperty, "WipAmber");
+            content.Children.Add(pill);
+        }
+        var button = new Button { Content = content, Tag = "+" + label, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 1) };
+        if (badge is not null)
+            AutomationProperties.SetName(button, $"{label} ({badge})");
         button.SetResourceReference(StyleProperty, "SidebarRow");
         button.Click += (_, _) => click();
         return button;

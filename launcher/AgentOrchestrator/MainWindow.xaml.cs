@@ -6477,6 +6477,8 @@ public partial class MainWindow : Window
         SetThemeBrush("OnAccent", accent.On);
         // Error text (the Text to Speech page): the usual red, darker on the light theme so it stays readable.
         Resources["TtsDanger"] = new SolidColorBrush(_settings.Theme == "Parchment" ? Color.FromRgb(0xC4, 0x2B, 0x3C) : Color.FromRgb(0xFF, 0x66, 0x7A));
+        // The sidebar's WIP pill (Learning): amber, darker on the light theme so it stays readable.
+        Resources["WipAmber"] = new SolidColorBrush(_settings.Theme == "Parchment" ? Color.FromRgb(0x9A, 0x5B, 0x00) : Color.FromRgb(0xE8, 0xA8, 0x38));
         // The editor's selection: the accent, see-through, so the selected text keeps its colours and still shows on any theme
         Resources["EditorSelection"] = new SolidColorBrush(Color.FromArgb(0x5C, accentColor.R, accentColor.G, accentColor.B));
         AccentLabel.Text = accent.Label;
