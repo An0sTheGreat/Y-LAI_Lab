@@ -114,13 +114,21 @@ public partial class MainWindow
     // serving a learning folder of its own with ServeMemoryAsync. The page opening syncs: a union with one copy of what both
     // remembered; a memory added on this page reaches the primary; one added and one edited there reach this PC; a delete here
     // goes there; an unreachable primary leaves the page read-only, with the line, and this PC's copy still readable by chats.
+    // Both stores are the smoke's own, in a temp folder it makes: for its run AGENT_ORCHESTRATOR_DATA points there, so this
+    // window's LearningFolder is that folder's, and the data folder it was started with (its memory.db) is never opened.
     internal async Task<string?> MemorySyncSmoke()
     {
+        var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
+        if (dataBefore is null || !Path.GetFullPath(dataBefore).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
+            return $"refused: AGENT_ORCHESTRATOR_DATA must be a temp folder, not {dataBefore ?? "unset (the real data)"}";
+        var configured = Path.Combine(LauncherLogic.LearningFolder, "memory.db");
+        static (bool, long, DateTime) Stamp(string file) => File.Exists(file) ? (true, new FileInfo(file).Length, File.GetLastWriteTimeUtc(file)) : (false, 0, default);
+        var configuredBefore = Stamp(configured);
         var (root, host, sharing, keyBefore) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
         _workflowRoot = LauncherLogic.FindWorkflowRoot();
         _memorySynced = DateTime.MaxValue; // the Tailscale tick stays out of it
-        var (mine, theirs) = (LauncherLogic.LearningFolder, Path.Combine(AppSettings.DataRoot, "smoke-primary-learning"));
-        var (db, kept) = (Path.Combine(mine, "memory.db"), Path.Combine(mine, "memory.db.smoke-kept"));
+        var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-memory-{Guid.NewGuid():N}"); // swept as other smoke folders if left
+        var (mine, theirs) = (Path.Combine(area, "learning"), Path.Combine(area, "primary-learning")); // mine: LearningFolder once area is the data folder
         var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => ServeMemoryAsync(r, theirs));
         async Task<string> Texts(string folder) => (await RunLearningAsync("memory.py", folder, "list")).Result is { } l
             ? string.Join("|", l.GetProperty("items").EnumerateArray().Select(i => Str(i, "text")).Order()) : "(none)";
@@ -140,11 +148,10 @@ public partial class MainWindow
         Button? Find(string tag) => _memorySection is { } m ? SmokeFind<Button>(m, b => tag.Equals(b.Tag)) : null;
         try
         {
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", area);
             (_settings.ShareHost, _settings.ShareModels) = ("127.0.0.1", false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Directory.CreateDirectory(theirs);
-            if (File.Exists(db))
-                File.Move(db, kept, true); // this PC's own memory, put back after
             await RunLearningAsync("memory.py", mine, "add", "fact", "Smoke here only knows Sam keeps bees");
             await RunLearningAsync("memory.py", mine, "add", "preference", "Smoke Sam likes strong green tea");
             await RunLearningAsync("memory.py", theirs, "add", "fact", "Smoke the primary knows Sam rows on Sundays");
@@ -174,19 +181,18 @@ public partial class MainWindow
             if (!(await Texts(mine)).Contains("Smoke added on the primary"))
                 return $"this PC's copy while unreachable: [{await Texts(mine)}]";
             CloseLearning();
+            if (Stamp(configured) != configuredBefore || File.Exists(configured + ".smoke-kept"))
+                return $"the data folder's own memory.db was touched: {configured}";
             return null;
         }
         finally
         {
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             primary.Dispose();
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels) = (root, host, sharing);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             (_memoryOffline, _memoryNote, _memorySynced) = (false, null, DateTime.MinValue);
-            if (Directory.Exists(theirs))
-                Directory.Delete(theirs, true);
-            File.Delete(db);
-            if (File.Exists(kept))
-                File.Move(kept, db);
+            try { Directory.Delete(area, true); } catch (IOException) { }
         }
     }
 }

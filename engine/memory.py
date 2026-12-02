@@ -47,7 +47,9 @@ class Memory:
                 updated REAL);
             CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(text, reason);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);""")
-        # a store from before sync: each item gets its uid, and nothing is deleted
+        # a store from before sync: each item gets its uid, and nothing is deleted. Under the write lock, with the columns
+        # looked at again inside it, so two processes opening an old store at once do not both add them.
+        self.db.execute("BEGIN IMMEDIATE")
         have = {r[1] for r in self.db.execute("PRAGMA table_info(items)")}
         if "uid" not in have:
             self.db.execute("ALTER TABLE items ADD COLUMN uid TEXT")
@@ -108,7 +110,8 @@ class Memory:
         if not text:
             raise ValueError("empty text")
         reason = self._get(item_id)["reason"] if reason is None else reason
-        self.db.execute("UPDATE items SET text = ?, reason = ?, updated = ? WHERE id = ?",
+        # max(): a change here beats the version it replaced, even one stamped by a PC whose clock runs ahead
+        self.db.execute("UPDATE items SET text = ?, reason = ?, updated = max(?, updated + 1e-3) WHERE id = ?",
                         (text, reason, time.time(), item_id))
         self.db.execute("UPDATE items_fts SET text = ?, reason = ? WHERE rowid = ?", (text, reason, item_id))
         self._bump()
@@ -123,7 +126,8 @@ class Memory:
     def _tombstone(self, item_id: int, when: float) -> None:
         """The item's text goes; its row stays (deleted), so sync tells the other PC."""
         # ponytail: tombstones are kept forever; prune ones older than every PC's last sync if the store grows large
-        self.db.execute("UPDATE items SET text = '', reason = '', deleted = 1, updated = ? WHERE id = ?", (when, item_id))
+        self.db.execute("UPDATE items SET text = '', reason = '', deleted = 1, updated = max(?, updated + 1e-3) "
+                        "WHERE id = ?", (when, item_id))
         self.db.execute("DELETE FROM items_fts WHERE rowid = ?", (item_id,))
 
     def export(self) -> list[dict]:
@@ -135,6 +139,8 @@ class Memory:
         """Merges another PC's export; how many items changed here. Per uid the newer updated wins (a tombstone too).
         A record new here that copies a live item here (two PCs remembering the same thing before their first sync)
         keeps the smaller uid of the two, on both PCs alike: the other becomes a tombstone."""
+        # ponytail: the write lock is held from the first change to the commit, through each _copy_of scan; a first sync
+        # of many thousands of items could outlast another process's 5 s busy timeout. Scan before writing if that bites.
         changed = 0
         for r in records:
             if not (isinstance(r, dict) and isinstance(r.get("uid"), str) and 0 < len(r["uid"]) <= 64
