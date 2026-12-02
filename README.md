@@ -1,19 +1,223 @@
 <p align="center"><img src="docs/assets/ylai-banner.png" alt="Y-LAI Lab: Your AI. Your hardware. Nobody else's business." width="100%"></p>
 
-# Agent Orchestrator
+# Y-LAI Lab
 
-**A desktop app that turns the AI models on your own PC into a team: they chat with you, write code, make pictures and talk, all without your data leaving your computer.**
+**Zero-Cloud, Local AI Lab. Your AI. Your hardware. Nobody else's business.**
 
-![Agent Orchestrator in the Graphite theme: a conversation with headings, a list, a table and a code block](docs/images/chat-Graphite.png)
+A Windows desktop app that turns the AI models on your own PC into a team: they chat with you, write code, make pictures, talk and learn, with your chats and files stored on your machine.
 
-Big cloud AI is impressive, but it costs money, sends your work somewhere else, and changes without asking. Agent Orchestrator runs the models already on your PC and gives them what they need to be useful: tools, a sandbox, a web browser, memory and a workflow. A **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished step before the next one starts. You describe what you want in plain words and watch it happen, or just chat.
+<p align="center">
+<a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
+<a href="#screenshots"><b>Screenshots</b></a> &nbsp;·&nbsp;
+<a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
+<a href="#privacy"><b>Privacy</b></a> &nbsp;·&nbsp;
+<a href="#docs"><b>Docs</b></a>
+</p>
 
-## Have your AI agent set it up
+> Y-LAI Lab was formerly called Agent Orchestrator; some file and folder names (the repository, `Agent Orchestrator.exe`, the `%APPDATA%\Agent Orchestrator` data folder) still use that name.
 
-Already using Claude Code, Codex, Gemini CLI or another AI coding agent on your PC? Let it do the whole setup. Press the copy button at the top right of the box below, paste it into your agent, and answer its questions as it goes. Prefer to do it yourself? See [Installation](#installation).
+![Y-LAI Lab in the Graphite theme: a conversation with headings, a list, a table and a code block](docs/images/chat-Graphite.png)
+
+A **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished step before the next one starts. Describe what you want in plain words and watch it happen, or just chat.
+
+## Features
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>Chat</b> — local models in a clean, Claude-like window, with search across every conversation.</td>
+<td width="33%" valign="top"><b>Code &amp; Start project</b> — small local models build a whole project from <code>PROJECT.md</code>, one reviewed step at a time.</td>
+<td width="33%" valign="top"><b>Workers</b> — a model per role (Lead, Implementer, Reviewer, your own), local or hosted, saved as presets.</td>
+</tr>
+<tr>
+<td valign="top"><b>Model Hub</b> — find and download models that fit your graphics card, inside the app.</td>
+<td valign="top"><b>Remote API</b> — optional hosted models (OpenRouter, OpenAI, Groq, Gemini and more, or a custom URL).</td>
+<td valign="top"><b>Images</b> — local image models (Qwen-Image, FLUX, Z-Image and others) on their own page or in a chat.</td>
+</tr>
+<tr>
+<td valign="top"><b>Text to Speech</b> — Studio, voices (Kokoro, optional Chatterbox), read-aloud, dictation and voice calls, all on your PC.</td>
+<td valign="top"><b>Memory &amp; Knowledge</b> — remembers what you tell it; follows feeds and pages and answers with source and date.</td>
+<td valign="top"><b>Learning</b> — a local model works on tasks, then trains on what it got right; a new build goes live only if it passes an exam.</td>
+</tr>
+<tr>
+<td valign="top"><b>Browser &amp; search</b> — a built-in browser the models can read, click and type in while you watch; web search.</td>
+<td valign="top"><b>Skills &amp; computer use</b> — reusable instructions per chat; optional control of approved programs.</td>
+<td valign="top"><b>Phone &amp; tablet app</b> — your chats, code, images, Strata and system stats from your phone or iPad over Tailscale.</td>
+</tr>
+<tr>
+<td valign="top"><b>Your other PCs</b> — share models between your PCs and watch every PC's load on System Monitoring.</td>
+<td valign="top"><b>Strata</b> — start, watch and stop an installed Strata server from a title bar pill.</td>
+<td valign="top"><b>Local API &amp; themes</b> — let your own apps use your workers; seven themes with accent colours.</td>
+</tr>
+</table>
+
+<details>
+<summary><b>Chat and Code</b></summary>
+
+- Conversations sit in a sidebar; replies come back with headings, tables and code blocks. Switch tools on per conversation: web search, vision, tools and image generation.
+- **Code chats keep running** when you switch to another chat; come back to see where they got to.
+- **To-do card:** when a model works through a list, it shows above the message box with the item it is on. Fold it to the current item with its grab bar.
+- **Empty replies:** if a model stops with an empty reply after using tools, it is asked once to continue.
+- **Start project** is built for small models that lose their way in long tasks:
+  - The Lead works through `PROJECT.md` one small, checkable item at a time.
+  - The Reviewer checks the actual file changes and answers PASS or FAIL; only a PASS counts.
+  - Finished items are written to `STATE.md`, so a stopped run picks up where it left off.
+  - Old steps are summarized automatically, so a run can go for hours.
+  - Commands run in a sandbox that asks before touching the network or other folders (unless you choose **Allow All**).
+
+</details>
+
+<details>
+<summary><b>Workers and models</b></summary>
+
+- Each worker gets its own model with its settings beside it. Save a setup as a preset and switch in one click.
+- Workflows under **Settings > Models & Agents**: **Lead + Reviewer** (the default) or **Lead + Implementer + Reviewer**.
+- **Model Hub:** browse Hugging Face models, see which fit your graphics card and memory, and download them.
+- **Remote API (optional):** any worker can use a hosted model through OpenRouter or another provider with your own key. Sort by price, pick which providers may serve it, and set a price limit. Local and hosted workers can be mixed.
+- **Unload all models** in the title bar frees everything that is loaded: chat models, the image model, speech models and Strata.
+
+</details>
+
+<details>
+<summary><b>Images and Text to Speech</b></summary>
+
+- **Images:** make pictures with local image models or with hosted image models, on the Images page (gallery and full control) or by asking in any chat.
+- **Text to Speech** page, in four sub-tabs:
+  - **Studio:** type or paste text, pick a voice, press Speak, and export an MP3 to `%APPDATA%\Agent Orchestrator\TTS_Output`.
+  - **Voices:** Kokoro voice builds, your custom voices, the voice library, and the optional Chatterbox install and voice maker.
+  - **Reading & playback:** voice, speed, volume and how replies and calls are read aloud.
+  - **Dictation:** the speech model and microphone.
+- **Dictation** puts your words in the message box, ready to edit; nothing is sent until you press Send. **Push to talk** uses F8 by default (**Settings > Controls**). **Voice calls** are a spoken back-and-forth you can interrupt at any time.
+- All speech runs on your PC. No voice or text goes to an online speech service.
+
+</details>
+
+<details>
+<summary><b>Memory, Knowledge and Learning</b></summary>
+
+- **Memory:** tell the app something once and it remembers in later chats. The Memory & Knowledge page lists every item to add, edit or delete. Memory is used only with models on your PC; once a chat has used it, a hosted model can't continue that chat.
+- **Knowledge:** add news feeds or any web page. Feeds are fetched when the app starts (unless fetched in the last 30 minutes) and every 24 hours while it is open, or press **Fetch now**. Answers can say where a fact came from and when. It starts with BBC World and Hacker News; remove them and add your own.
+- **Learning:** a local student model works on tasks and is graded, then trains on what it got right during the hours you set. Each new build must pass an exam before it goes live, and you can roll back to an earlier build. Training needs an optional runtime (about 3.5 GB, installed from the page) and uses the GPU while it runs. Runs start by hand for now.
+
+</details>
+
+<details>
+<summary><b>Browser, search and skills</b></summary>
+
+- **Built-in browser:** models open pages, read them (including with JavaScript), take screenshots, and click, type and scroll with a mouse and keyboard of their own. Reading a page with JavaScript asks once per site, unless the chat is on **Allow All**.
+- **Web search:** DuckDuckGo, falling back to Bing.
+- **Computer use** (off by default): approve the programs a model may use, and it can work in one window with your real mouse and keyboard. Press Esc to stop it.
+- **Skills:** reusable instructions you switch on per conversation, from the Skills page.
+
+</details>
+
+<details>
+<summary><b>Phone and tablet app, and your other PCs</b></summary>
+
+- **Phone app:** opens in the phone's browser and can sit on the home screen. The work keeps running on your PC. It has chats, Code, Images, Skills, Knowledge, System Monitoring, Settings, Start/Stop Strata and Unload all models. On an iPad it uses the full width with a pinned sidebar. Turn it sideways for tabs down the side. If you have more than one PC, switch between them from the menu.
+- **Set it up:** install [Tailscale](https://tailscale.com) on your PC and phone with the same account, switch on **Settings > Connections > Phone app over Tailscale**, scan the QR code, then use **Add to Home screen**. Only your own Tailscale account can open it, and it is never exposed to the public internet. See [Phone app](docs/phone-app.md).
+- **Share models:** **Settings > Connections > Share models with my other PCs** runs one PC's models (chat and image) for the app on your other PCs over Tailscale. The other PC lists them on the Remote API page under Primary PC.
+- **System Monitoring:** a live CPU, RAM and GPU card for this PC and your other PCs on Tailscale.
+- **Strata:** if Strata (a separate local inference server) is installed, the **Strata** pill in the title bar starts it with your Vision, Projection and Context (128k to 256k) choices, shows its status, and stops it. A connected PC or the phone can start it on the primary PC.
+- **Local API:** **Settings > Connections > Local API for my apps** lets apps on this PC use your workers and image models like an online AI service.
+
+</details>
+
+## Screenshots
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/code.png"><img src="docs/images/code.png" width="260" alt="The Code view, working inside a project folder"></a><br><sub>Code</sub></td>
+<td align="center"><a href="docs/images/images.png"><img src="docs/images/images.png" width="260" alt="The Images page"></a><br><sub>Images</sub></td>
+<td align="center"><a href="docs/images/phone-hero.png"><img src="docs/images/phone-hero.png" width="260" alt="The phone app, upright and sideways"></a><br><sub>Phone app</sub></td>
+</tr>
+</table>
+
+<details>
+<summary><b>More screenshots</b></summary>
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/project.png"><img src="docs/images/project.png" width="260" alt="A project run: the Lead works an item, the Reviewer checks it"></a><br><sub>Project run</sub></td>
+<td align="center"><a href="docs/images/search.png"><img src="docs/images/search.png" width="260" alt="Search across every conversation"></a><br><sub>Search</sub></td>
+<td align="center"><a href="docs/images/workers.png"><img src="docs/images/workers.png" width="260" alt="Model Settings: each worker with its own model"></a><br><sub>Workers</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/images/model-hub.png"><img src="docs/images/model-hub.png" width="260" alt="The Model Hub"></a><br><sub>Model Hub</sub></td>
+<td align="center"><a href="docs/images/remote-api.png"><img src="docs/images/remote-api.png" width="260" alt="The Remote API page"></a><br><sub>Remote API</sub></td>
+<td align="center"><a href="docs/images/voice.png"><img src="docs/images/voice.png" width="260" alt="A voice call in progress"></a><br><sub>Voice call</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/images/memory.png"><img src="docs/images/memory.png" width="260" alt="The Memory page"></a><br><sub>Memory</sub></td>
+<td align="center"><a href="docs/images/knowledge.png"><img src="docs/images/knowledge.png" width="260" alt="The Knowledge page"></a><br><sub>Knowledge</sub></td>
+<td align="center"><a href="docs/images/browser.png"><img src="docs/images/browser.png" width="260" alt="The built-in browser beside a Code conversation"></a><br><sub>Browser</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/images/skills.png"><img src="docs/images/skills.png" width="260" alt="The Skills page"></a><br><sub>Skills</sub></td>
+<td align="center"><a href="docs/images/settings-appearance.png"><img src="docs/images/settings-appearance.png" width="260" alt="Settings: themes and accent colours"></a><br><sub>Themes and accents</sub></td>
+<td></td>
+</tr>
+</table>
+
+**Themes:** Graphite (the default), Dark Parchment, Parchment, OLED, Liquid Glass, Track Gold and Flat.
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/chat-ParchmentDark.png"><img src="docs/images/chat-ParchmentDark.png" width="260" alt="Dark Parchment theme"></a><br><sub>Dark Parchment</sub></td>
+<td align="center"><a href="docs/images/chat-Parchment.png"><img src="docs/images/chat-Parchment.png" width="260" alt="Parchment theme"></a><br><sub>Parchment</sub></td>
+<td align="center"><a href="docs/images/chat-Oled.png"><img src="docs/images/chat-Oled.png" width="260" alt="OLED theme"></a><br><sub>OLED</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/images/chat-Glass.png"><img src="docs/images/chat-Glass.png" width="260" alt="Liquid Glass theme"></a><br><sub>Liquid Glass</sub></td>
+<td align="center"><a href="docs/images/chat-Gold.png"><img src="docs/images/chat-Gold.png" width="260" alt="Track Gold theme"></a><br><sub>Track Gold</sub></td>
+<td></td>
+</tr>
+</table>
+
+**Phone app:**
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/phone-chats.png"><img src="docs/images/phone-chats.png" width="180" alt="Phone: chats list"></a><br><sub>Chats</sub></td>
+<td align="center"><a href="docs/images/phone-chat.png"><img src="docs/images/phone-chat.png" width="180" alt="Phone: a chat"></a><br><sub>A chat</sub></td>
+<td align="center"><a href="docs/images/phone-code.png"><img src="docs/images/phone-code.png" width="180" alt="Phone: Code"></a><br><sub>Code</sub></td>
+<td align="center"><a href="docs/images/phone-settings.png"><img src="docs/images/phone-settings.png" width="180" alt="Phone: Settings"></a><br><sub>Settings</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/phone-landscape-chat.png"><img src="docs/images/phone-landscape-chat.png" width="390" alt="Phone: a chat in landscape"></a><br><sub>Chat, sideways</sub></td>
+<td align="center"><a href="docs/images/phone-landscape-code.png"><img src="docs/images/phone-landscape-code.png" width="390" alt="Phone: Code in landscape"></a><br><sub>Code, sideways</sub></td>
+</tr>
+</table>
+
+</details>
+
+## Install
+
+**You need:** Windows 10 or 11, [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (the `.exe` is stored with LFS), and [Python 3.11 or newer](https://www.python.org/downloads/) on your `PATH`. A graphics card helps a lot; the default setup uses small models that fit in a few GB of video memory.
+
+1. Download the code:
+
+   ```powershell
+   git lfs install
+   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
+   ```
+
+2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. There's no installer.
+3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
+4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
+5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
+
+**Updating:** close the app and run `git pull` in the `agent-orchestrator` folder. There is no auto-updater; stay on your version as long as you like.
+
+<details>
+<summary><b>Have your AI agent set it up</b></summary>
+
+Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy the box below into it and answer its questions as it goes.
 
 ```text
-Please set up Agent Orchestrator (https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC for me.
+Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC for me.
 Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
 
 1. Prerequisites. Check for each one, and install only what is missing with winget:
@@ -47,210 +251,27 @@ Work one step at a time, tell me what you are doing, and ask me before anything 
    (close the app, then run `git pull` in the agent-orchestrator folder).
 ```
 
-## Contents
-
-- [Have your AI agent set it up](#have-your-ai-agent-set-it-up)
-- [Features at a glance](#features-at-a-glance)
-- [Chat](#chat)
-- [Code and Start project](#code-and-start-project)
-- [Your workers and models](#your-workers-and-models)
-- [Images](#images)
-- [Voice](#voice)
-- [Memory and Knowledge](#memory-and-knowledge)
-- [Browser, search and skills](#browser-search-and-skills)
-- [Themes](#themes)
-- [Phone app](#phone-app)
-- [Privacy](#privacy)
-- [Installation](#installation)
-- [Updating](#updating)
-- [Suggestions and bug reports](#suggestions-and-bug-reports)
-- [Learn more](#learn-more)
-
-## Features at a glance
-
-| Feature | What it does |
-|---|---|
-| **Chat** | Talk to your local models in a clean, Claude-like window. |
-| **Code and Start project** | Point it at a folder and have a team of small models build a whole project, one reviewed step at a time. |
-| **Workers** | Pick a model for each role (Lead, Implementer, Reviewer and your own), local or online. |
-| **Model Hub** | Find and download models that fit your graphics card, inside the app. |
-| **Images** | Make pictures with local image models or online ones, on their own page or right in a chat. |
-| **Voice** | Speak your messages, hear replies read aloud, or hold a spoken conversation. |
-| **Memory** | The app remembers what you tell it, and you can see, edit or delete every item. |
-| **Knowledge** | Follow news feeds and web pages, and get answers that name their source and date. |
-| **Browser** | A built-in browser the models can read, click and type in while you watch. |
-| **Phone app** | Use your chats and projects from your phone, over your own private network. |
-| **Local API** | Let your other apps use Agent Orchestrator the way they would use an online AI service. |
-
-## Chat
-
-Conversations sit in a sidebar, replies come back with headings, tables and code blocks, and a search box finds any old conversation in a moment. Switch tools on per conversation: web search, vision, tools and image generation.
-
-![Search across every conversation](docs/images/search.png)
-
-## Code and Start project
-
-> **This is what Agent Orchestrator is built for.** Start project lets small local models, the kind that fit on one ordinary graphics card, finish big tasks on their own.
-
-Small models write good code, but they lose their way in a long task: they forget what they already did, and an early mistake spoils everything after it. Start project is built around those limits:
-
-- **One step at a time.** You describe the goal in a file called `PROJECT.md`. The Lead works through it one small, checkable item at a time.
-- **Every step is reviewed.** When the Lead says an item is done, the Reviewer checks the actual file changes and answers PASS or FAIL. Only a PASS counts. A FAIL goes back with the problems to fix.
-- **Progress is saved to disk.** Finished items are written to `STATE.md`, so nothing is lost or redone, and a stopped run picks up where it left off.
-- **Long runs don't overflow.** Old steps are summarized automatically, so a run can go for hours.
-- **Changes stay safe.** Commands run in a sandbox that asks before touching the network or other folders.
-
-![The Code view, working inside a project folder](docs/images/code.png)
-
-![A project run: the Lead works an item, the Reviewer checks it](docs/images/project.png)
-
-## Your workers and models
-
-Each worker (Lead, Implementer, Reviewer, and any you add) gets its own model, with its settings right beside it. Save a setup as a preset and switch in one click. Choose the workflow that suits your PC under **Settings > Models & Agents**:
-
-- **Lead + Reviewer** (the default): the Lead does the work and the Reviewer approves each finished item.
-- **Lead + Implementer + Reviewer**: the Lead plans, the Implementer writes the code, and the Reviewer checks it.
-
-![Model Settings: each worker with its own model](docs/images/workers.png)
-
-**Model Hub.** Browse models from Hugging Face, see at a glance which ones fit your graphics card and memory, and download them without leaving the app.
-
-![The Model Hub](docs/images/model-hub.png)
-
-**Online models when you want them.** Any worker can use an online model through OpenRouter instead. Sort by price, pick which providers may serve it, and set a price limit. Local and online workers can be mixed.
-
-![The Remote API page](docs/images/remote-api.png)
-
-## Images
-
-Make pictures with local image models (Qwen-Image, FLUX, Z-Image and others) or with OpenRouter's image models. Use the Images page for a gallery and full control, or ask for a picture in any chat.
-
-![The Images page](docs/images/images.png)
-
-## Voice
-
-- **Dictation:** press the microphone and speak. Your words appear in the message box, ready to edit and send. Nothing is sent until you press Send.
-- **Push to talk:** hold a key to speak (F8 by default; change it under **Settings > Controls**).
-- **Read aloud:** have any reply spoken, or every reply.
-- **Voice calls:** a spoken back-and-forth with your models. Talk over a reply at any time to interrupt it.
-
-Everything about speech lives on the **Text to Speech** page in the sidebar, in four sub-tabs:
-
-- **Studio:** type or paste text, pick a voice and press Speak. Export it as an MP3 into `%APPDATA%\Agent Orchestrator\TTS_Output`, named `YYYY-MM-DD_HH-MM_<first words>` by default.
-- **Voices:** the Kokoro voice builds, your custom voices and the voice library, plus the optional Chatterbox install and voice maker.
-- **Reading & playback:** the voice, speed, volume and rules for how replies and calls are read aloud.
-- **Dictation:** the speech model and the microphone.
-
-All speech is handled on your PC. No voice or text goes to an online speech service.
-
-![A voice call in progress](docs/images/voice.png)
-
-## Memory and Knowledge
-
-**Memory.** Tell the app something once ("I prefer Python for scripts") and it remembers in later chats. The Memory & Knowledge page lists every item, and you can add, edit or delete any of them. A deleted item is gone from the next chat. Memory is used only with models running on your PC and is never sent to an online model.
-
-![The Memory page](docs/images/memory.png)
-
-**Knowledge.** Add news feeds or any web page, and press **Fetch now**. The app stores what it reads with its source and date, so answers can say where a fact came from and when. It starts with BBC World and Hacker News, and you can remove those and add your own.
-
-![The Knowledge page](docs/images/knowledge.png)
-
-## Browser, search and skills
-
-- **Built-in browser:** the models can open pages, read them, take screenshots, and click, type and scroll with a mouse and keyboard of their own. Yours stay free, and you see the same tabs they do.
-- **Computer use** (off by default): approve the programs a model may use, and it can work in one window with your real mouse and keyboard. Press Esc to stop it at any time.
-- **Skills:** reusable instructions you switch on per conversation, from the Skills page.
-
-![The built-in browser beside a Code conversation](docs/images/browser.png)
-
-![The Skills page](docs/images/skills.png)
-
-## Themes
-
-Seven themes, each with its own accent colour: Graphite (the default), Dark Parchment, Parchment, OLED, Liquid Glass, Track Gold and Flat.
-
-| | |
-|---|---|
-| ![Dark Parchment](docs/images/chat-ParchmentDark.png) | ![Parchment](docs/images/chat-Parchment.png) |
-| ![OLED](docs/images/chat-Oled.png) | ![Liquid Glass](docs/images/chat-Glass.png) |
-
-![Settings: themes and accent colours](docs/images/settings-appearance.png)
-
-## Phone app
-
-Use Agent Orchestrator from your phone. It opens in the phone's browser and can sit on your home screen like a normal app. The work keeps running on your PC, and the phone shows it. If you have more than one PC, switch between them from the menu.
-
-![The phone app, upright and sideways](docs/images/phone-hero.png)
-
-| Chats | A chat | Code | Settings |
-|:---:|:---:|:---:|:---:|
-| ![Chats list](docs/images/phone-chats.png) | ![A chat](docs/images/phone-chat.png) | ![Code](docs/images/phone-code.png) | ![Settings](docs/images/phone-settings.png) |
-
-Turn the phone sideways for a wider layout with the tabs down the side:
-
-![A chat in landscape](docs/images/phone-landscape-chat.png)
-
-![Code in landscape](docs/images/phone-landscape-code.png)
-
-**Set it up in three steps:**
-
-1. Install [Tailscale](https://tailscale.com) on your PC and your phone, and sign in to the same account on both.
-2. In the desktop app, open **Settings > General** and switch on **Phone app over Tailscale**.
-3. Scan the QR code it shows with your phone, then use your browser's **Add to Home screen**.
-
-Only your own Tailscale account can open it, and it is never exposed to the public internet. See [Phone app](docs/phone-app.md) for details.
+</details>
 
 ## Privacy
 
-- **Everything runs on your PC.** Your models, code, chats, memory and voice stay on your machine.
-- **No account, no telemetry, no auto-updater.** A new version arrives only when you choose to update.
-- **Online services are optional.** Web search, online models and fetching feeds are off unless you turn them on.
-- **Your memory never goes online.** Once a chat has used your memory, an online model can't continue that chat.
+- **Local by default.** Models run on your PC, and your chats, code, memory, voice and images are stored on your PC.
+- **No account, no telemetry, no auto-updater.**
+- **Your own devices, encrypted.** The phone app, model sharing and System Monitoring travel between your devices over Tailscale, which encrypts the traffic, and only your own Tailscale account is let in.
+- **Online features are opt-in, and named.** These do use the internet when you use them: hosted models on the Remote API page (OpenRouter and other providers), web search, the built-in browser, fetching knowledge feeds and pages, and downloads (models from Hugging Face, llama-server and runtimes).
+- **Your memory stays local.** It is never sent to a hosted model, and once a chat has used it, a hosted model can't continue that chat.
 
-## Installation
-
-### What you need
-
-- Windows 10 or 11
-- [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (the app's `.exe` is stored with LFS)
-- [Python 3.11 or newer](https://www.python.org/downloads/), added to your `PATH`
-- A graphics card helps a lot. The default setup uses small models that fit in a few GB of video memory.
-
-### Steps
-
-1. Download the code:
-
-   ```powershell
-   git lfs install
-   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
-   ```
-
-2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. There's no installer and nothing else to set up.
-3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. This is the engine that runs the models, and the app picks the right version for your hardware.
-4. Get a model from the **Model Hub**, or use one you already have. Models in your Hugging Face cache, or in a models folder you choose, are found automatically.
-5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
-
-## Updating
-
-Close the app and run this in the `agent-orchestrator` folder:
-
-```powershell
-git pull
-```
-
-That's the whole update. If you're happy with your version, you can stay on it as long as you like.
-
-## Suggestions and bug reports
-
-- **Have an idea?** Post it in [Discussions > Ideas](https://github.com/An0sTheGreat/agent-orchestrator/discussions/categories/ideas).
-- **Found a bug?** Open an [issue](https://github.com/An0sTheGreat/agent-orchestrator/issues/new/choose). The form asks for the few details that help most.
-- **Questions or show-and-tell?** Head to [Discussions](https://github.com/An0sTheGreat/agent-orchestrator/discussions).
-
-## Learn more
+## Docs
 
 - [Reference](docs/reference.md): every feature, setting and command-line option in detail
 - [Phone app](docs/phone-app.md): what it needs, how it's secured, and what stays on the PC
+- **Ideas:** [Discussions > Ideas](https://github.com/An0sTheGreat/agent-orchestrator/discussions/categories/ideas) · **Bugs:** [open an issue](https://github.com/An0sTheGreat/agent-orchestrator/issues/new/choose) · **Questions:** [Discussions](https://github.com/An0sTheGreat/agent-orchestrator/discussions)
+
+<details>
+<summary><b>Credits and screenshots</b></summary>
 
 The app ships with three open fonts, [Inter](https://rsms.me/inter/), [Newsreader](https://github.com/productiontype/Newsreader) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), under the SIL Open Font License (`launcher/AgentOrchestrator/Fonts`). The model makers' logos on the Remote API page come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT); the logos belong to their owners and only identify a model's maker (`launcher/AgentOrchestrator/Assets/Vendors/NOTICE.md`).
 
 The desktop screenshots come from the app itself: `"Agent Orchestrator.exe" --screenshots <folder>` renders them off-screen at 1920x1080 from a folder of sample data (`AGENT_ORCHESTRATOR_DATA`).
+
+</details>
