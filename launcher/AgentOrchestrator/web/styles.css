@@ -877,3 +877,13 @@ html { background-color: #1E1E1E; }
 .kclaim b { display: block; font-size: 13px; font-weight: 600; margin-top: 3px; }
 .kmeta { font-size: 10.5px; color: var(--muted); }
 .klink { display: block; margin-top: 3px; font-size: 11.5px; color: var(--accent-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Chats: New project / New code chat, bottom right above the tab bar ---------- */
+#view-chats .vbody { padding-bottom: 116px; } /* the last rows scroll clear of the buttons */
+.fabs { position: absolute; right: 14px; bottom: 14px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.fab {
+  pointer-events: auto; display: flex; align-items: center; gap: 7px; padding: 9px 15px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: 13px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+.fab:hover { border-color: var(--accent); }
