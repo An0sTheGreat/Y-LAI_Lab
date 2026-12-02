@@ -14,7 +14,7 @@ export const pollEvery = state => state === 'starting' ? 2 : 10;
 
 if (typeof document !== 'undefined') {
   const { api } = await import('./api.js');
-  const { fail, toast, openSheet, closeOverlays } = await import('./main.js');
+  const { fail, toast, openSheet, closeOverlays, pinned } = await import('./main.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
   const context = document.getElementById('stratacontext');
@@ -43,7 +43,7 @@ if (typeof document !== 'undefined') {
     context.dataset.value = String(s.context ?? '');
   };
   const look = async () => { try { take(await api.get('/api/strata')); } catch { /* the next look tries again */ } };
-  const open = () => document.getElementById('drawer').classList.contains('open');
+  const open = () => pinned.matches || document.getElementById('drawer').classList.contains('open'); // pinned: always shows
 
   // Each second while the drawer shows: the clock, and a look at the PC when it is due.
   const tick = () => {
@@ -54,8 +54,11 @@ if (typeof document !== 'undefined') {
   };
   document.addEventListener('click', e => {
     if (!e.target.closest('[data-drawer]')) return;
-    setTimeout(() => { if (open() && !timer) { look(); timer = setInterval(tick, 1000); } });
+    setTimeout(watch);
   });
+  const watch = () => { if (open() && !timer) { look(); timer = setInterval(tick, 1000); } };
+  pinned.addEventListener('change', watch);
+  watch();
 
   const send = async body => {
     if (busy) return;
