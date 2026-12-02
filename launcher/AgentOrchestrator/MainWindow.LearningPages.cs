@@ -487,15 +487,15 @@ public partial class MainWindow
 
         const string root = @"Y:\Engine", folder = @"Y:\Data\learning";
         string Args(string script, params string[] args) => string.Join("|", LauncherLogic.BuildLearningCliStartInfo(@"Y:\py\python.exe", root, script, args).ArgumentList);
-        Check(Args("memory.py", folder, "list") == @"Y:\Engine\memory.py|Y:\Data\learning|list", "memory list");
-        Check(Args("memory.py", folder, "add", "preference", "short answers please") == @"Y:\Engine\memory.py|Y:\Data\learning|add|preference|short answers please", "memory add");
-        Check(Args("memory.py", folder, "edit", "3", "new text") == @"Y:\Engine\memory.py|Y:\Data\learning|edit|3|new text", "memory edit");
-        Check(Args("memory.py", folder, "delete", "3") == @"Y:\Engine\memory.py|Y:\Data\learning|delete|3", "memory delete");
-        Check(Args("knowledge.py", folder, "feeds") == @"Y:\Engine\knowledge.py|Y:\Data\learning|feeds", "knowledge feeds");
-        Check(Args("knowledge.py", folder, "add-feed", "https://example.com/rss") == @"Y:\Engine\knowledge.py|Y:\Data\learning|add-feed|https://example.com/rss", "knowledge add-feed");
-        Check(Args("knowledge.py", folder, "claims", "0", "llama", "cpp") == @"Y:\Engine\knowledge.py|Y:\Data\learning|claims|0|llama|cpp", "knowledge claims search");
-        Check(Args("knowledge.py", folder, "delete-claim", "7") == @"Y:\Engine\knowledge.py|Y:\Data\learning|delete-claim|7", "knowledge delete-claim");
-        Check(Args("orchestrator.py", "--digest", folder) == @"Y:\Engine\orchestrator.py|--digest|Y:\Data\learning", "orchestrator --digest");
+        Check(Args("memory.py", folder, "list") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|list", "memory list");
+        Check(Args("memory.py", folder, "add", "preference", "short answers please") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|add|preference|short answers please", "memory add");
+        Check(Args("memory.py", folder, "edit", "3", "new text") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|edit|3|new text", "memory edit");
+        Check(Args("memory.py", folder, "delete", "3") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|delete|3", "memory delete");
+        Check(Args("knowledge.py", folder, "feeds") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|feeds", "knowledge feeds");
+        Check(Args("knowledge.py", folder, "add-feed", "https://example.com/rss") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|add-feed|https://example.com/rss", "knowledge add-feed");
+        Check(Args("knowledge.py", folder, "claims", "0", "llama", "cpp") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|claims|0|llama|cpp", "knowledge claims search");
+        Check(Args("knowledge.py", folder, "delete-claim", "7") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|delete-claim|7", "knowledge delete-claim");
+        Check(Args("orchestrator.py", "--digest", folder) == @"Y:\Engine\engine\orchestrator.py|--digest|Y:\Data\learning", "orchestrator --digest");
         var info = LauncherLogic.BuildLearningCliStartInfo(@"Y:\py\python.exe", root, "memory.py", folder, "list");
         Check(info.FileName == @"Y:\py\python.exe" && info.WorkingDirectory == root && info.RedirectStandardOutput && info.CreateNoWindow, "runs python in the engine folder, hidden");
 

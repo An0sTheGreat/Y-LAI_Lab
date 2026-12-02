@@ -449,7 +449,7 @@ public partial class MainWindow
         {
             if (!File.Exists(target))
             {
-                File.Copy(Path.Combine(_workflowRoot, "PROJECT.md"), target);
+                File.Copy(LauncherLogic.TemplateFile(_workflowRoot, "PROJECT.md"), target);
                 Log($"PROJECT.md template copied into {folder}");
                 Toast("PROJECT.md added from the template; fill it in, then press Start project");
             }

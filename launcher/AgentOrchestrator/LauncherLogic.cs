@@ -14,6 +14,8 @@ internal static class LauncherLogic
         "PROJECT.md", "STATE.md", "TASK.md", "RESULT.md", "REVIEW.md", "ISSUES.md", "config.json"
     ];
 
+    // The Agent Orchestrator folder (prompts\, skills\, templates\, engine\): the first folder up from the exe or the
+    // working directory whose engine\ holds orchestrator.py and config.json.
     public static string? FindWorkflowRoot()
     {
         foreach (var start in new[] { AppContext.BaseDirectory, Environment.CurrentDirectory })
@@ -21,14 +23,23 @@ internal static class LauncherLogic
             var directory = new DirectoryInfo(start);
             for (var depth = 0; directory is not null && depth < 8; depth++, directory = directory.Parent)
             {
-                if (File.Exists(Path.Combine(directory.FullName, "orchestrator.py")) &&
-                    File.Exists(Path.Combine(directory.FullName, "config.json")))
+                if (File.Exists(EngineFile(directory.FullName, "orchestrator.py")) && File.Exists(TemplateConfig(directory.FullName)))
                     return directory.FullName;
             }
         }
 
         return null;
     }
+
+    // An engine script or the engine's config.json (the worker config template): <root>\engine\<name>.
+    public static string EngineFile(string workflowRoot, string name) => Path.Combine(workflowRoot, "engine", name);
+
+    // The template config.json every worker config and project config is copied from ("" root: a path that does not exist).
+    public static string TemplateConfig(string? workflowRoot) => EngineFile(workflowRoot ?? "", "config.json");
+
+    // A project file's template: <root>\templates\<name> (PROJECT.md, STATE.md...), config.json from the engine.
+    public static string TemplateFile(string workflowRoot, string name) =>
+        name == "config.json" ? TemplateConfig(workflowRoot) : Path.Combine(workflowRoot, "templates", name);
 
     // requestFile: a Code request (BuildCodeRequest) giving the run a Code turn's tools; the project stays folders[0].
     public static ProcessStartInfo BuildStartInfo(string python, string workflowRoot, string projectRoot, bool once, string requestFile = "")
@@ -432,7 +443,8 @@ internal static class LauncherLogic
     public static ProcessStartInfo BuildLearningCliStartInfo(string python, string workflowRoot, string script, params string[] args)
     {
         var info = NewStartInfo(python, workflowRoot);
-        info.ArgumentList[0] = Path.Combine(workflowRoot, script);
+        // a bare name is an engine script (memory.py); one with a folder (trainer\install_runtime.py) is under the root
+        info.ArgumentList[0] = script.Contains('\\') ? Path.Combine(workflowRoot, script) : EngineFile(workflowRoot, script);
         foreach (var arg in args)
             info.ArgumentList.Add(arg);
         return info;
@@ -547,7 +559,7 @@ internal static class LauncherLogic
 
     // True when configPath is the workflow root's config.json: the template new projects are initialized from.
     public static bool IsTemplateConfig(string configPath, string? workflowRoot) =>
-        workflowRoot is not null && configPath.Length > 0 && string.Equals(Path.GetFullPath(configPath), Path.GetFullPath(Path.Combine(workflowRoot, "config.json")), StringComparison.OrdinalIgnoreCase);
+        workflowRoot is not null && configPath.Length > 0 && string.Equals(Path.GetFullPath(configPath), Path.GetFullPath(TemplateConfig(workflowRoot)), StringComparison.OrdinalIgnoreCase);
 
     // The launcher's own worker setup: <data>\worker-config.json, made from the template when missing. Presets, workers
     // and role settings work in it with no project; new projects and project-less chats start from it.
@@ -558,7 +570,7 @@ internal static class LauncherLogic
         if (!File.Exists(path) || new FileInfo(path).Length == 0) // an emptied file (a write cut off) would leave every worker tab unreadable
         {
             Directory.CreateDirectory(dataRoot);
-            File.Copy(Path.Combine(workflowRoot, "config.json"), path, overwrite: true);
+            File.Copy(TemplateConfig(workflowRoot), path, overwrite: true);
         }
         return path;
     }
@@ -606,7 +618,7 @@ internal static class LauncherLogic
             Directory.CreateDirectory(folder);
             var copy = Path.Combine(folder, "config.json");
             File.Copy(EnsureWorkerConfig(workflowRoot, dataRoot), copy, overwrite: keep is not null);
-            skipped = WriteCustomWorkers(copy, workers, Path.Combine(workflowRoot, "config.json"));
+            skipped = WriteCustomWorkers(copy, workers, TemplateConfig(workflowRoot));
             return new ChatFolder(folder, true);
         }
         catch
@@ -631,7 +643,7 @@ internal static class LauncherLogic
             StandardErrorEncoding = System.Text.Encoding.UTF8,
             CreateNoWindow = true,
         };
-        info.ArgumentList.Add(Path.Combine(workflowRoot, "orchestrator.py"));
+        info.ArgumentList.Add(EngineFile(workflowRoot, "orchestrator.py"));
         info.Environment["PYTHONUNBUFFERED"] = "1";
         return info;
     }
@@ -1205,7 +1217,7 @@ internal static class LauncherLogic
             {
                 "PROJECT.md" when customProjectFile is not null => customProjectFile,
                 "config.json" when customConfigFile is not null => customConfigFile,
-                _ => Path.Combine(workflowRoot, name),
+                _ => TemplateFile(workflowRoot, name),
             };
             File.Copy(source, Path.Combine(projectRoot, name));
             copied.Add(name);
@@ -2289,6 +2301,8 @@ internal static class LauncherLogic
             throw new InvalidOperationException("Elapsed time formatting failed.");
         var root = FindWorkflowRoot() ?? throw new InvalidOperationException("Workflow root discovery failed.");
         var info = BuildStartInfo("python.exe", root, @"Y:\Example Project", true);
+        if (info.ArgumentList[0] != Path.Combine(root, "engine", "orchestrator.py") || !File.Exists(info.ArgumentList[0]) || info.WorkingDirectory != root)
+            throw new InvalidOperationException("The engine must run from engine\\orchestrator.py under the workflow root.");
         if (!info.ArgumentList.Contains("--once") || !info.ArgumentList.Contains("--non-interactive") || info.ArgumentList.Contains("--request"))
             throw new InvalidOperationException("Argument construction failed.");
         var runArgs = BuildStartInfo("python.exe", root, @"Y:\Example Project", false, @"Y:\run.json").ArgumentList;
@@ -2668,8 +2682,8 @@ internal static class LauncherLogic
             File.WriteAllText(customProject, "custom-project");
             File.WriteAllText(customConfig, "{\"roles\":{\"planner\":{},\"implementer\":{},\"reviewer\":{}}}");
             var rootDir = Path.Combine(testArea, "root");
-            var rootConfig = Path.Combine(rootDir, "config.json");
-            Directory.CreateDirectory(rootDir);
+            var rootConfig = TemplateConfig(rootDir);
+            Directory.CreateDirectory(Path.GetDirectoryName(rootConfig)!);
             File.WriteAllText(rootConfig, "{\"keep\":1,\"roles\":{\"implementer\":{\"base_url\":\"http://h/v1\"}}}");
             var rootBytes = File.ReadAllBytes(rootConfig);
             var chatWorkers = new List<WorkerSetting> { Ok("c1", "Chat Docs") };
@@ -3118,7 +3132,7 @@ internal static class LauncherLogic
             InitializeProject(root, mdProject);
             if (backupTwo == backupOne || File.ReadAllText(Path.Combine(mdProject, backupOne)) != "user-one" ||
                 File.ReadAllText(Path.Combine(mdProject, backupTwo)) != "user-two" ||
-                File.ReadAllText(Path.Combine(mdProject, "PROJECT.md")) != File.ReadAllText(Path.Combine(root, "PROJECT.md")))
+                File.ReadAllText(Path.Combine(mdProject, "PROJECT.md")) != File.ReadAllText(TemplateFile(root, "PROJECT.md")))
                 throw new InvalidOperationException("A second PROJECT.md replacement overwrote the first backup.");
             if (PrimaryLabel(testProject) != "Start Task")
                 throw new InvalidOperationException("Fresh project should offer Start Task.");

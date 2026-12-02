@@ -253,7 +253,7 @@ public partial class MainWindow
         JsonObject? LoadOf(ModelChoice? c) => c is not null ? new JsonObject { ["model_path"] = c.LoadPath, ["gguf_variant"] = c.Variant, ["gguf_file"] = c.File }
             : role is not null ? role["auto_load"] as JsonObject
             : w0.ModelPath is { } p ? new JsonObject { ["model_path"] = p, ["gguf_variant"] = w0.ModelVariant, ["gguf_file"] = w0.GgufFile } : null;
-        var inherited = card.IsCustom ? LauncherLogic.InheritedOptions(ActiveConfigPath(), Path.Combine(_workflowRoot ?? "", "config.json")) : null;
+        var inherited = card.IsCustom ? LauncherLogic.InheritedOptions(ActiveConfigPath(), LauncherLogic.TemplateConfig(_workflowRoot)) : null;
         var startLoad = LoadOf(null);
         var hasModel = startLoad?["model_path"] is not null;
         Dictionary<string, string>? meta = null;
@@ -1706,7 +1706,7 @@ public partial class MainWindow
             if (LauncherLogic.FollowsLead(card.Role, root["roles"] as JsonObject))
                 LauncherLogic.GiveOwn(root, card.Role); // first, so Switch to Local restores its copy of MAIN's
             if (remote is null && remoteNow is not null &&
-                LauncherLogic.WriteRemoteRole(root, card.Role, null, Path.Combine(_workflowRoot ?? "", "config.json")) is { } failed)
+                LauncherLogic.WriteRemoteRole(root, card.Role, null, LauncherLogic.TemplateConfig(_workflowRoot)) is { } failed)
                 return failed; // nothing written: the one WriteJson below writes every change
             var settings = root["roles"]![card.Role]!.AsObject();
             if (choice is not null && remote is null)
@@ -1861,7 +1861,7 @@ public partial class MainWindow
                 return Fail("local source");
             var targets = WorkerConfigTargets().ToDictionary(t => t, File.ReadAllBytes);
             var localReviewer = JsonNode.Parse(File.ReadAllText(config))!["roles"]!["reviewer"]!;
-            var template = Path.Combine(_workflowRoot ?? "", "config.json");
+            var template = LauncherLogic.TemplateConfig(_workflowRoot);
             if (LauncherLogic.WriteRemoteRole(config, "reviewer", new("http://127.0.0.1:9/v1", "vendor/model-x", "SMOKE_REMOTE_KEY", "", "b/y, a/x"), template) is { } wrote)
                 return Fail(wrote);
             var remoteRead = LauncherLogic.ReadRemoteRole(config, "reviewer");
@@ -2359,7 +2359,7 @@ public partial class MainWindow
             var mode = _settings.WorkflowMode;
             NewPreset("smoke-fresh");
             await Idle();
-            var template = JsonNode.Parse(File.ReadAllText(Path.Combine(_workflowRoot!, "config.json")))!["roles"]!;
+            var template = JsonNode.Parse(File.ReadAllText(LauncherLogic.TemplateConfig(_workflowRoot)))!["roles"]!;
             var now = JsonNode.Parse(File.ReadAllText(config))!["roles"]!;
             if (_settings.Presets.FirstOrDefault(x => x.Name == "smoke-fresh") is not { } fresh || fresh.Workers.Any(w => w.Custom) || _settings.WorkflowMode != mode ||
                 _cards.Any(c => c.IsCustom) || !JsonNode.DeepEquals(now["planner"]?["auto_load"], template["planner"]?["auto_load"]) ||
