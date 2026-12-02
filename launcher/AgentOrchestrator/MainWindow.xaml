@@ -1582,6 +1582,11 @@
                         <Button x:Name="CodeJumpPill" Style="{StaticResource PrimaryButton}" Content="Jump to latest  ↓" FontSize="12" Padding="16,7"
                                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Visibility="Collapsed" Opacity="0"
                                 ToolTip="Scroll to the newest reply and keep following it" Click="ChatJump_Click" />
+                        <!-- "Strata loaded": a moment over the message box when Strata is ready (MainWindow.Strata.cs ShowStrataLoaded) -->
+                        <Border x:Name="CodeStrataReady" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="14,6" CornerRadius="15"
+                                Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Hover}" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
+                            <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="#4CC38A" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="Strata loaded" FontSize="12" Foreground="{DynamicResource TextPrimary}" /></StackPanel>
+                        </Border>
                     </Grid>
                     <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
                     <Border x:Name="CodeTodo" Grid.Row="1" Style="{StaticResource ChatBox}" CornerRadius="10" Padding="14,0" Margin="20,4,20,0" Visibility="Collapsed">
@@ -1615,6 +1620,10 @@
                                 <!-- while dictating: the level meter over the text (hidden under it, not lost; MainWindow.Dictation.cs) -->
                                 <local:DictationMeter x:Name="CodeMeter" Grid.Column="1" Margin="4,0,8,0" Visibility="Collapsed" IsHitTestVisible="False"
                                                       BarBrush="{DynamicResource Accent}" TextBrush="{DynamicResource Muted}" />
+                                <!-- while Strata starts: a spinner before the status (RefreshChatInput) -->
+                                <Path x:Name="CodeStrataSpin" Grid.Column="2" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Center" Stretch="None"
+                                      Stroke="{DynamicResource Muted}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M6,1 A5,5 0 1 1 1,6"
+                                      RenderTransformOrigin="0.5,0.5" Visibility="Collapsed" IsHitTestVisible="False"><Path.RenderTransform><RotateTransform /></Path.RenderTransform></Path>
                                 <TextBlock x:Name="CodeBusyText" Grid.Column="2" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"
                                            MaxWidth="280" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                                 <!-- Dictate: always visible, just left of Stop / Send; Ctrl+Space held in the box talks while held -->
@@ -1865,6 +1874,11 @@
                     <Button x:Name="ChatJumpPill" Style="{StaticResource PrimaryButton}" Content="Jump to latest  ↓" FontSize="12" Padding="16,7"
                             HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Visibility="Collapsed" Opacity="0"
                             ToolTip="Scroll to the newest reply and keep following it" Click="ChatJump_Click" />
+                    <!-- "Strata loaded": a moment over the message box when Strata is ready (MainWindow.Strata.cs ShowStrataLoaded) -->
+                    <Border x:Name="ChatStrataReady" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="14,6" CornerRadius="15"
+                            Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Hover}" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="#4CC38A" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="Strata loaded" FontSize="12" Foreground="{DynamicResource TextPrimary}" /></StackPanel>
+                    </Border>
                 </Grid>
                 <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
                 <Border x:Name="ChatTodo" Grid.Row="2" Style="{StaticResource ChatBox}" CornerRadius="10" Padding="14,0" Margin="20,4,20,0" Visibility="Collapsed">
@@ -1898,6 +1912,10 @@
                             <!-- while dictating: the level meter over the text (hidden under it, not lost; MainWindow.Dictation.cs) -->
                             <local:DictationMeter x:Name="ChatMeter" Grid.Column="1" Margin="4,0,8,0" Visibility="Collapsed" IsHitTestVisible="False"
                                                   BarBrush="{DynamicResource Accent}" TextBrush="{DynamicResource Muted}" />
+                            <!-- while Strata starts: a spinner before the status (RefreshChatInput) -->
+                            <Path x:Name="ChatStrataSpin" Grid.Column="2" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Center" Stretch="None"
+                                  Stroke="{DynamicResource Muted}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M6,1 A5,5 0 1 1 1,6"
+                                  RenderTransformOrigin="0.5,0.5" Visibility="Collapsed" IsHitTestVisible="False"><Path.RenderTransform><RotateTransform /></Path.RenderTransform></Path>
                             <TextBlock x:Name="ChatBusyText" Grid.Column="2" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"
                                        MaxWidth="280" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                             <!-- Dictate: always visible, just left of Stop / Send; Ctrl+Space held in the box talks while held -->

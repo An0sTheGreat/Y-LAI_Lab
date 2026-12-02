@@ -55,6 +55,7 @@ public partial class MainWindow
     private ConversationStore.Conversation? _parkedConv;
     private ContextSnapshot? _parkedContext;
     private string _turnWorker = ""; // the Chat target when the turn started (opening another chat changes ChatWorker)
+    private string _turnRole = ""; // the role the running turn went to (Chat or Code)
 
     // The saved conversation a reply or project run is using (null: none): it cannot be deleted meanwhile.
     private string? RunningId => _process is not null ? CodeConvOf(RunConv)?.Id : !_chatBusy ? null : _turn.IsCode ? CodeConvOf(_turn)?.Id : _parked is not null ? _parkedConv?.Id : _chatConv?.Id;
@@ -250,6 +251,22 @@ public partial class MainWindow
             var status = runActive ? $"A project run is using the models; {(c.IsCode ? "Code" : "chat")} is available when it finishes."
                 : mine ? "Replying…" + queued : _chatBusy ? $"{(_turn.IsCode == c.IsCode ? (c.IsCode ? "Another conversation's" : "Another chat's") : c.IsCode ? "A chat" : "A Code")} reply is using the models;" + queued
                 : "";
+            // Strata starting (a turn waiting for it, a start after a picture, the pill's): a spinner and its clock in the box
+            var strataStarting = _strataState == "starting";
+            if (strataStarting)
+            {
+                var since = DateTime.Now - _strataSince;
+                status = (mine && _strataWaitCts is not null ? "Starting Strata, the message goes when it is ready… " : "Strata is starting… ")
+                    + $"{(int)since.TotalMinutes}:{since.Seconds:00}" + (status.Length > 0 && !mine ? " · " + status : "");
+            }
+            var spin = c.IsCode ? CodeStrataSpin : ChatStrataSpin;
+            if ((spin.Visibility == Visibility.Visible) != strataStarting)
+            {
+                spin.Visibility = strataStarting ? Visibility.Visible : Visibility.Collapsed;
+                spin.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, strataStarting
+                    ? new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(1)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever } : null);
+            }
+            c.Busy.Margin = new Thickness(strataStarting ? 18 : 0, 0, 8, 0);
             c.Busy.Text = status;
             c.Busy.ToolTip = status;
             c.Busy.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -725,6 +742,11 @@ public partial class MainWindow
             }
             catch (InvalidOperationException) { } // already gone
         }
+        else if (_chatBusy && _strataWaitCts is { } wait) // waiting for Strata to start: the message is not sent (Strata keeps starting)
+        {
+            _chatStopRequested = true;
+            wait.Cancel();
+        }
         else if (_chatBusy) // /image paints with no process
             CancelImageGen();
     }
@@ -945,6 +967,8 @@ public partial class MainWindow
             c.Input.Clear();
         try
         {
+            if (StrataWorker(role) && await StrataReadyForTurnAsync() is { } notReady)
+                throw new InvalidOperationException(notReady);
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
             c.Scratch ??= Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{(c.IsCode ? _codeConv?.Id : _chatConv?.Id) ?? Guid.NewGuid().ToString("N")}");
@@ -986,6 +1010,7 @@ public partial class MainWindow
                 Forget(EndSuggestion(process));
             }
         }
+        catch (OperationCanceledException) when (_chatStopRequested) { } // Stop while it waited for Strata
         catch (Exception exception)
         {
             failure = exception.Message;
@@ -1125,6 +1150,7 @@ public partial class MainWindow
         _turnSteers = text is not null && !IsCommand(text);
         _turn = c;
         _turnWorker = _settings.ChatWorker;
+        _turnRole = role;
         _pendingUser = text;
         _codeStartRequested = false;
         _turnTitle = null; // a title from an earlier, unsaved turn never lands on this one

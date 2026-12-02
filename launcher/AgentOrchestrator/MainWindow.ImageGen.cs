@@ -1267,15 +1267,16 @@ public partial class MainWindow
     private (bool Vision, bool Projection, int Context)? _restoreStrata;
     private string? _restoreShared;
 
-    // After the last image job: unless Keep both is on, or something else is using or holding the GPU by now (a turn, a chat model,
-    // Strata started meanwhile), the image model stops and the text model it displaced starts again.
+    // After the last image job: unless Keep both is on, or something else holds the GPU by now (a local chat model, Strata started
+    // meanwhile), the image model stops and the text model it displaced starts again. A running turn does not hold it back: the
+    // chat's own picture (generate_image, /image) on a Strata worker needs Strata back; a shared model waits for no turn.
     private async Task RestoreAfterImageAsync()
     {
         var (strata, shared) = (_restoreStrata, _restoreShared);
         if (strata is null && shared is null)
             return;
         (_restoreStrata, _restoreShared) = (null, null);
-        if (_settings.ImageKeepBoth || ChatModelsInUse || ModelsLoaded || _strataState != "off")
+        if (_settings.ImageKeepBoth || ModelsLoaded || _strataState != "off" || strata is null && ChatModelsInUse)
             return;
         StopImageServer();
         if (strata is var (vision, projection, context))
@@ -1838,6 +1839,14 @@ public partial class MainWindow
         {
             Log($"Image Gen failed: {x.Message}");
             result = "ERROR: " + x.Message;
+        }
+        // A Strata worker's turn: the picture pushed Strata off and it is starting again (RestoreAfterImageAsync); the reply carries
+        // on once it is back, or the turn's next call would find no Strata. The turn's Stop (its process ends) ends the wait.
+        while (asker is not null && asker == _chatProcess && !asker.HasExited && StrataWorker(_turnRole) && _strataState == "starting")
+        {
+            var since = DateTime.Now - _strataSince;
+            SetChatStatus($"Picture done. Waiting for Strata to start again… {(int)since.TotalMinutes}:{since.Seconds:00}");
+            await Task.Delay(1000);
         }
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, image }));
     }

@@ -100,6 +100,8 @@ public partial class MainWindow
         var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
         var speed = _strataTps > 0 ? $"{_strataTps:0} tok/s" : "";
         StrataText.Text = _strataState switch { "starting" => "Strata " + clock, "running" when speed.Length > 0 => "Strata " + speed, _ => "Strata" };
+        if (_strataState == "starting" || ChatStrataSpin.Visibility == Visibility.Visible)
+            RefreshChatInput(); // the message box's spinner and clock
         StrataDot.Fill = _strataState switch { "starting" => StrataAmber, "running" => StrataGreen, _ => StrataGrey };
         var pulse = _strataState == "starting" && SystemParameters.ClientAreaAnimation;
         if (pulse != _strataPulse)
@@ -213,7 +215,64 @@ public partial class MainWindow
         (_strataState, _strataError) = ("running", "");
         RefreshStrata();
         if (was == "starting")
-            Toast("Strata is ready");
+            ShowStrataLoaded();
+    }
+
+    // "Strata loaded": a pill over the message box for a few seconds (a toast when neither Chat nor Code shows).
+    private void ShowStrataLoaded()
+    {
+        RefreshChatInput(); // the spinner off
+        if (!ChatScroll.IsVisible && !CodeScroll.IsVisible)
+        {
+            Toast("Strata loaded");
+            return;
+        }
+        foreach (var pill in new[] { ChatStrataReady, CodeStrataReady })
+        {
+            pill.Visibility = Visibility.Visible;
+            var show = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(4) };
+            show.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            show.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.25))));
+            show.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(3.4))));
+            show.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4))));
+            show.Completed += (_, _) => pill.Visibility = Visibility.Collapsed;
+            pill.BeginAnimation(OpacityProperty, show);
+        }
+    }
+
+    // A turn to a Strata worker (Chat.cs RunTurn) while Strata is off or starting: it starts with the last choices (here or through
+    // the primary) and the turn waits until it is ready, its reply and the message box saying so; Stop ends the wait (Strata keeps
+    // starting). Null when Strata is ready, else why the message was not sent.
+    private CancellationTokenSource? _strataWaitCts;
+    private async Task<string?> StrataReadyForTurnAsync()
+    {
+        if (_strataState == "running")
+            return null;
+        using var wait = _strataWaitCts = new CancellationTokenSource();
+        try
+        {
+            if (_strataState == "off")
+            {
+                SetChatStatus("Strata is off: starting it. This takes a few minutes; the message goes when it is ready.");
+                Toast("Starting Strata for this message");
+                await StrataStartAsync(_settings.StrataVision, _settings.StrataProjection);
+                if (_strataState == "off")
+                    return "Strata did not start" + (_strataError.Length > 0 ? ": " + _strataError : "");
+            }
+            while (_strataState == "starting")
+            {
+                var since = DateTime.Now - _strataSince;
+                SetChatStatus($"Waiting for Strata to start… {(int)since.TotalMinutes}:{since.Seconds:00}");
+                RefreshChatInput();
+                await Task.Delay(1000, wait.Token);
+            }
+            return _strataState == "running" ? null : "Strata stopped while starting" + (_strataError.Length > 0 ? ": " + _strataError : "");
+        }
+        finally
+        {
+            _strataWaitCts = null;
+            RefreshChatInput();
+        }
     }
 
     private void StrataFailed(string message)
@@ -1038,8 +1097,30 @@ public partial class MainWindow
                 if (want && (await StrataStopHereAsync()) is { } stopError)
                     return Fail("restore after a picture: stop " + stopError);
             }
+            // a chat's own picture on a Strata worker: the running turn does not hold Strata back
+            Clear();
+            (_settings.ImageKeepBoth, loaded, _chatBusy) = (false, false, true);
+            _restoreStrata = (false, true, 196608);
+            try { await RestoreAfterImageAsync(); }
+            finally { _chatBusy = false; }
+            if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
+                return Fail($"restore after a chat's picture: calls [{Calls()}]");
+            await StrataStopHereAsync();
         }
         finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
+
+        // A message to a Strata worker while Strata is off: it starts with the last choices, the turn waits until it is ready
+        // (null), and the message box shows the spinner meanwhile.
+        Clear();
+        (_settings.StrataVision, _settings.StrataProjection) = (true, false);
+        var ready = StrataReadyForTurnAsync();
+        if (!await Until(() => Saw("launch --preset Best Speed --vision cpu" + off)) || ready.IsCompleted || ChatStrataSpin.Visibility != Visibility.Visible)
+            return Fail($"a message to a Strata worker while off: calls [{Calls()}], waiting {!ready.IsCompleted}, spinner {ChatStrataSpin.Visibility}");
+        fakeState = "ready";
+        if (await Task.WhenAny(ready, Task.Delay(15000)) != ready || await ready is { } notReady || _strataState != "running" || ChatStrataSpin.Visibility == Visibility.Visible
+            || ChatStrataReady.Visibility != Visibility.Visible && CodeStrataReady.Visibility != Visibility.Visible && ChatScroll.IsVisible)
+            return Fail($"the turn's wait for Strata: done {ready.IsCompleted}, state {_strataState}, spinner {ChatStrataSpin.Visibility}");
+        await StrataStopHereAsync();
         return true;
     }
 }
