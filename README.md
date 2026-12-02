@@ -224,15 +224,15 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 
    ```powershell
    git lfs install
-   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
+   git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
    ```
 
-2. Open `agent-orchestrator\dist\Agent Orchestrator.exe`. There's no installer.
+2. Open `Y-LAI_Lab\dist\Agent Orchestrator.exe`. There's no installer.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
-**Updating:** close the app and run `git pull` in the `agent-orchestrator` folder. There is no auto-updater; stay on your version as long as you like.
+**Updating:** close the app and run `git pull` in the `Y-LAI_Lab` folder. There is no auto-updater; stay on your version as long as you like.
 
 <details>
 <summary><b>Have your AI agent set it up</b></summary>
@@ -242,7 +242,7 @@ Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy on
 **Local only:** the app and local models. No Tailscale, no Strata, nothing to sign in to.
 
 ```text
-Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC, local only: no Tailscale, no Strata.
+Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC, local only: no Tailscale, no Strata.
 Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
 
 1. Prerequisites. Install only what is missing, with winget, then open a fresh shell and confirm each version:
@@ -252,15 +252,15 @@ Work one step at a time, tell me what you are doing, and ask me before anything 
    The app carries its own .NET runtime; nothing else is needed.
 2. Get the app. Ask me which folder to use (suggest my user folder), then run there:
    git lfs install
-   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
-   If agent-orchestrator\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+   git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
+   If Y-LAI_Lab\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
 3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. With no NVIDIA card, models run more slowly on another GPU or the CPU.
 4. Starter models, about 6 GB (ask first). They go to the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
    hf download unsloth/Qwen3.5-4B-GGUF --include "*Q4_K_M*"
    hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
    (No `hf` command? Use `huggingface-cli download` with the same arguments.) If I would rather choose my own, skip this.
-5. Start agent-orchestrator\dist\Agent Orchestrator.exe.
+5. Start Y-LAI_Lab\dist\Agent Orchestrator.exe.
 
 After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
 - Settings (the gear at the bottom left) > System > Download llama-server. It installs the engine that runs the models (CUDA, Vulkan or CPU, for my hardware).
@@ -268,13 +268,13 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Press New to start a chat, or + beside CODE to work in a folder.
 - Tell me plainly what stays on this PC (models, chats, code, memory, voice, images) and what uses the internet, only when I use it: hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads.
 - Only point me to these for later, do not set them up: hosted models on the Remote API page (pick a service such as OpenRouter and paste its key in the API key box; Key help says where to get one); the phone app (Settings > Connections > Phone app over Tailscale) and Settings > Connections > Share models with my other PCs, which both need Tailscale (the README's full feature set setup covers them).
-Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the agent-orchestrator folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
 ```
 
 **Full feature set:** everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
 
 ```text
-Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/agent-orchestrator) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
+Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
 Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
 Never type passwords, sign-in or verification codes, or API keys for me: hand those steps to me.
 
@@ -286,8 +286,8 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
    The app carries its own .NET runtime; nothing else is needed.
 2. Get the app. Ask me which folder to use (suggest my user folder), then run there:
    git lfs install
-   git clone https://github.com/An0sTheGreat/agent-orchestrator.git
-   If agent-orchestrator\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+   git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
+   If Y-LAI_Lab\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
 3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory.
 4. Starter models, about 6 GB (ask first), into the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
@@ -295,7 +295,7 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
    hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
    (No `hf` command? Use `huggingface-cli download` with the same arguments.)
 5. Strata (skip if I don't use it). It is a separate local inference server, not part of this repo. Ask me whether I have it and where I got it; never guess a download address, and install it only with Strata's own installer or instructions. Then check that `strata.cmd` is on PATH (the app looks for it there), that `strata profile list` shows a profile, and that `strata launch --list-presets` shows a preset (`strata launch` makes one).
-6. Start agent-orchestrator\dist\Agent Orchestrator.exe.
+6. Start Y-LAI_Lab\dist\Agent Orchestrator.exe.
 
 After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
 - Settings (the gear at the bottom left) > System > Download llama-server.
@@ -306,7 +306,7 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Strata: the Strata pill in the title bar starts it with Vision, Projection and Context (a first load can take many minutes) and stops it. To chat with it on this PC, add a custom worker (the + by the worker tabs) named Flash Next Fast; then on the Remote API page pick Custom URL, enter Strata's address with /v1 (its api_url, often http://127.0.0.1:8080/v1), press Load models, name the key variable STRATA_API_KEY, paste Strata's key, and Apply to that worker. A connected PC gets its own Flash Next Fast worker the first time it starts Strata.
 - Hosted models, if I want them: on the Remote API page pick a service (OpenRouter, OpenAI, Groq and others), a model, and Apply to an agent; I paste the key in the API key box (Key help says where to get one). Keys stay encrypted on this PC.
 - Tell me plainly what stays local and what leaves the PC: models, chats, code, memory, voice and images stay here; the phone app and model sharing go only between my own devices, encrypted by Tailscale; hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads use the internet when I use them.
-Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the agent-orchestrator folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
 ```
 
 </details>
@@ -323,7 +323,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
 
 - [Reference](docs/reference.md): every feature, setting and command-line option in detail
 - [Phone app](docs/phone-app.md): what it needs, how it's secured, and what stays on the PC
-- **Ideas:** [Discussions > Ideas](https://github.com/An0sTheGreat/agent-orchestrator/discussions/categories/ideas) · **Bugs:** [open an issue](https://github.com/An0sTheGreat/agent-orchestrator/issues/new/choose) · **Questions:** [Discussions](https://github.com/An0sTheGreat/agent-orchestrator/discussions)
+- **Ideas:** [Discussions > Ideas](https://github.com/An0sTheGreat/Y-LAI_Lab/discussions/categories/ideas) · **Bugs:** [open an issue](https://github.com/An0sTheGreat/Y-LAI_Lab/issues/new/choose) · **Questions:** [Discussions](https://github.com/An0sTheGreat/Y-LAI_Lab/discussions)
 
 <details>
 <summary><b>Credits and screenshots</b></summary>
