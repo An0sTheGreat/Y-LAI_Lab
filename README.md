@@ -9,7 +9,8 @@ A Windows desktop app that turns the AI models on your own PC into a team: they 
 <p align="center">
 <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
 <a href="#screenshots"><b>Screenshots</b></a> &nbsp;·&nbsp;
-<a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
+<a href="#agent-setup"><b>Agent Setup</b></a> &nbsp;·&nbsp;
+<a href="#manual-install"><b>Manual Install</b></a> &nbsp;·&nbsp;
 <a href="#privacy"><b>Privacy</b></a> &nbsp;·&nbsp;
 <a href="#docs"><b>Docs</b></a>
 </p>
@@ -216,30 +217,15 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 
 </details>
 
-## Install
+## Agent setup
 
-**You need:** Windows 10 or 11, [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (the `.exe` is stored with LFS), and [Python 3.11 or newer](https://www.python.org/downloads/) on your `PATH`. A graphics card helps a lot; the default setup uses small models that fit in a few GB of video memory.
-
-1. Download the code:
-
-   ```powershell
-   git lfs install
-   git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
-   ```
-
-2. Open `Y-LAI_Lab\dist\Agent Orchestrator.exe`. There's no installer.
-3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
-4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
-5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
-
-**Updating:** close the app and run `git pull` in the `Y-LAI_Lab` folder. There is no auto-updater; stay on your version as long as you like.
-
-<details>
-<summary><b>Have your AI agent set it up</b></summary>
+The quickest way in: let your AI coding agent install and configure everything, then walk you through the few steps only you can do.
 
 Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy one of the boxes below into it and answer its questions as it goes. Both end with the agent walking you through the steps only you can do, one at a time.
 
-**Local only:** the app and local models. No Tailscale, no Strata, nothing to sign in to.
+### Option 1: Local only
+
+the app and local models. No Tailscale, no Strata, nothing to sign in to.
 
 ```text
 Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC, local only: no Tailscale, no Strata.
@@ -271,7 +257,9 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
 ```
 
-**Full feature set:** everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
+### Option 2: Full feature set
+
+everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
 
 ```text
 Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
@@ -309,7 +297,23 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
 ```
 
-</details>
+## Manual install
+
+**You need:** Windows 10 or 11, [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (the `.exe` is stored with LFS), and [Python 3.11 or newer](https://www.python.org/downloads/) on your `PATH`. A graphics card helps a lot; the default setup uses small models that fit in a few GB of video memory.
+
+1. Download the code:
+
+   ```powershell
+   git lfs install
+   git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
+   ```
+
+2. Open `Y-LAI_Lab\dist\Agent Orchestrator.exe`. There's no installer.
+3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
+4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
+5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
+
+**Updating:** close the app and run `git pull` in the `Y-LAI_Lab` folder. There is no auto-updater; stay on your version as long as you like.
 
 ## Privacy
 
