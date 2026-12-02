@@ -69,23 +69,43 @@ public partial class MainWindow
         var entries = view.Ungrouped.Concat(view.Groups.SelectMany(g => g.Items)).ToList();
         var chat = entries.FirstOrDefault(e => e.Kind == "chat");
         var code = entries.FirstOrDefault(e => e.Kind != "chat");
+        // The status bar's folder: the seeded project's, never the folder the app runs from.
+        if (code is not null && _store.Get(code.Id)?.Folder is { Length: > 0 } seeded)
+            ProjectPath = seeded;
         void Look(string theme, string accent)
         {
             _settings.Theme = theme;
             _settings.ThemeAccents[theme] = accent;
             ApplyTheme();
         }
-        void Snap(string name) => SavePicture(Picture(this, this, at96: true), Path.Combine(folder, name + ".png"));
-        // A dialog as it shows on screen: centred over the window's picture.
-        void SnapDialog(string name, Window dialog)
+        // The window's picture, with a popup window or popover's content (its own window, which a WPF picture leaves out) drawn at its place.
+        BitmapSource Shot(FrameworkElement? over = null, Point at = default)
         {
+            if (over is null)
+                return Picture(this, this, at96: true);
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
             {
                 dc.DrawImage(Picture(this, this, at96: true), new Rect(0, 0, ActualWidth, ActualHeight));
-                dc.DrawImage(Picture(dialog, dialog, at96: true), new Rect((ActualWidth - dialog.ActualWidth) / 2, (ActualHeight - dialog.ActualHeight) / 2, dialog.ActualWidth, dialog.ActualHeight));
+                dc.DrawImage(Picture(over, over, at96: true), new Rect(at, new Size(over.ActualWidth, over.ActualHeight)));
             }
-            SavePicture(Picture(visual, this, at96: true), Path.Combine(folder, name + ".png"));
+            return Picture(visual, this, at96: true);
+        }
+        void Save(string name, BitmapSource picture) => SavePicture(picture, Path.Combine(folder, name + ".png"));
+        void Snap(string name) => Save(name, Shot());
+        // A dialog as it shows on screen: centred over the window's picture.
+        void SnapDialog(string name, Window dialog) => Save(name, Shot(dialog, new Point((ActualWidth - dialog.ActualWidth) / 2, (ActualHeight - dialog.ActualHeight) / 2)));
+        // A part of a picture: area, kept inside the window.
+        BitmapSource Crop(BitmapSource picture, Rect area)
+        {
+            area.Intersect(new Rect(0, 0, ActualWidth, ActualHeight));
+            return new CroppedBitmap(picture, new Int32Rect((int)area.X, (int)area.Y, (int)area.Width, (int)area.Height));
+        }
+        Rect Bounds(FrameworkElement e, double padX, double padY)
+        {
+            var r = new Rect(e.TranslatePoint(new Point(), this), new Size(e.ActualWidth, e.ActualHeight));
+            r.Inflate(padX, padY);
+            return r;
         }
         // The browser's page is a WebView2 window, which a WPF picture leaves blank: its own capture is drawn over that spot.
         async Task SnapBrowser(string name)
@@ -122,12 +142,59 @@ public partial class MainWindow
             }
         }
         Look("Graphite", "Silver");
+        if (chat is not null)
+        {
+            // The title bar's Strata pill: its start popover (Vision, Projection, Context), then running with its details. Nothing
+            // runs Strata: --screenshots' Strata.Runner answers nothing (App.xaml.cs) and the states are set here.
+            OpenChatConversation(chat.Id);
+            ShowView(chat: true);
+            await Settle();
+            foreach (var (state, name) in new[] { ("off", "strata-pill"), ("running", "strata-running") })
+            {
+                (_strataState, _strataSince, _strataContextSize) = (state, DateTime.Now.AddMinutes(-12), state == "running" ? 262144 : 0);
+                RefreshStrata();
+                _strataTps = state == "running" ? 46 : 0;
+                RefreshStrata();
+                OpenStrataPopover();
+                await Settle();
+                var card = (FrameworkElement)_strataPopover!.Child;
+                var at = StrataPill.TranslatePoint(new Point(0, StrataPill.ActualHeight + _strataPopover.VerticalOffset), this);
+                at.X = Math.Min(at.X, ActualWidth - card.ActualWidth - 8); // kept on screen, as the popup keeps itself
+                Save(name, Crop(Shot(card, at), new Rect(Math.Max(0, at.X - 300), 0, 960, at.Y + Math.Max(card.ActualHeight, 200) + 60)));
+                _strataPopover.IsOpen = false;
+            }
+            (_strataState, _strataTps) = ("off", 0);
+            RefreshStrata();
+            // A popup over the window: the app behind it blurred and dimmed (MainWindow.Dim.cs).
+            var confirm = BuildAskDialog("Delete chat", "Delete \"Regex for ISO dates\"? This can't be undone.", "Delete", null).Dialog;
+            confirm.ShowActivated = false;
+            confirm.Show();
+            await Settle();
+            SnapDialog("dialog-dim", confirm);
+            confirm.Close();
+            await Settle();
+        }
+        // The model's to-do list over the message box, whole and folded to the current item.
+        if (entries.FirstOrDefault(e => e.Kind == "chat" && _store.Get(e.Id)?.Todo is { Count: > 0 }) is { } todo)
+        {
+            OpenChatConversation(todo.Id);
+            ShowView(chat: true);
+            await Settle();
+            Snap("todo-card");
+            _settings.TodoCollapsed = true; // memory only
+            RefreshTodoCards();
+            await Settle();
+            Snap("todo-card-collapsed");
+            _settings.TodoCollapsed = false;
+            RefreshTodoCards();
+        }
         if (code is not null)
         {
             ShowView();
             OpenCodeConversation(code.Id);
             await Settle();
             Snap("code");
+            Save("code-header", Crop(Shot(), Bounds((FrameworkElement)CodeStartButton.Parent, 16, 14)));
             await RunPictureAsync(Settle);
             Snap("project");
             OpenWorkerTab(CardFor("planner"));
@@ -187,12 +254,11 @@ public partial class MainWindow
         await Settle();
         Snap("model-hub");
         CloseModelHub();
-        // Memory & Knowledge on the seeded learning folder (<data>\learning), read by memory.py and knowledge.py: Memory on top, then scrolled to Knowledge.
+        // Memory & Knowledge on the seeded learning folder (<data>\learning), read by memory.py and knowledge.py: scrolled to Knowledge's feeds.
         OpenMemoryKnowledge();
         for (var i = 0; i < 150 && !MemoryKnowledgeDrawn; i++)
             await Task.Delay(100);
         await Settle();
-        Snap("memory");
         _knowledgePart!.BringIntoView();
         await Settle();
         Snap("knowledge");
@@ -221,6 +287,39 @@ public partial class MainWindow
             await Settle();
             SnapDialog("settings-appearance", settings);
             settings.Close();
+            await Settle();
+        }
+        // Text to Speech's Studio.
+        OpenTts();
+        await Settle();
+        await Settle();
+        Snap("tts");
+        CloseTts();
+        // System Monitoring on a made-up round (no stats are read for it): this PC and a second PC on the tailnet, with a minute's history.
+        OpenSystemMonitor();
+        SystemMonitor.Updated -= ShowPcStats;
+        const long Gb = 1L << 30;
+        List<(double, double?)> History(int seed, bool gpu)
+        {
+            var random = new Random(seed);
+            return Enumerable.Range(0, SystemMonitor.History).Select(i => (25 + 30 * Math.Sin(i / 4.0 + seed) + 10 * random.NextDouble(), gpu ? 55 + 30 * Math.Sin(i / 5.0) + 8 * random.NextDouble() : (double?)null)).ToList();
+        }
+        ShowPcStats([
+            new(new("Studio-PC", null, true), SystemStats.PeerStatus.Ok,
+                new("Studio-PC", 38, 21 * Gb, 64 * Gb, 72, 11 * Gb, 16 * Gb, 64, "Qwen3.5-4B Q4_K_M", true, DateTime.Now), History(1, true)),
+            new(new("Laptop", System.Net.IPAddress.Parse("100.64.0.2"), false), SystemStats.PeerStatus.Ok,
+                new("Laptop", 12, 7 * Gb, 16 * Gb, null, null, null, null, null, false, DateTime.Now), History(2, false)),
+        ]);
+        await Settle();
+        Snap("system-monitor");
+        CloseSystemMonitor();
+        // The PROJECT.md start screen: a new Code conversation in the seeded folder without one (beside the project's).
+        if (code is not null && _store.Get(code.Id)?.Folder is { Length: > 0 } project
+            && Path.Combine(Path.GetDirectoryName(project.TrimEnd('\\', '/'))!, "landing-page") is var landing && Directory.Exists(landing))
+        {
+            NewCodeConversation(landing, preset: false);
+            await Settle();
+            Snap("project-start");
         }
     }
 }
