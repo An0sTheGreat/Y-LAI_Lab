@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-SIDECAR = Path(__file__).parent / "trainer" / "unsloth_sidecar.py"
+SIDECAR = Path(__file__).resolve().parent.parent / "trainer" / "unsloth_sidecar.py"
 GPU_BUSY_EXIT = 3  # the sidecar's exit code when more video memory is in use than trainer_max_idle_gb
 OUTPUTS = ("adapter.gguf", "train.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
