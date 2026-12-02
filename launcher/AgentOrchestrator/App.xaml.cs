@@ -103,7 +103,7 @@ public partial class App : Application
         // --webapp-smoke: the same window, the phone app's checks only (MainWindow.WebApp.cs WebAppSmoke).
         var webAppSmoke = e.Args.Contains("--webapp-smoke", StringComparer.OrdinalIgnoreCase);
         var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
-        var runSmoke = e.Args.Contains("--run-smoke", StringComparer.OrdinalIgnoreCase); // starting a project run from Code (MainWindow.RunSmoke.cs)
+        var runSmoke = e.Args.Contains("--run-smoke", StringComparer.OrdinalIgnoreCase); // starting a project run from Code (MainWindow.RunSmoke.cs), then the dim behind popups (MainWindow.Dim.cs)
         var strataSmoke = e.Args.Contains("--strata-smoke", StringComparer.OrdinalIgnoreCase); // Start Strata with a fake CLI (MainWindow.Strata.cs)
         var scriptSmoke = e.Args.Contains("--browser-script-smoke", StringComparer.OrdinalIgnoreCase); // the browser tool's 'script' (MainWindow.BrowserScriptSmoke.cs)
         // --mem-report <file>: the memory after each page opens, written to <file> (MainWindow.MemReport.cs)
@@ -141,7 +141,7 @@ public partial class App : Application
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.CodeParkSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);
