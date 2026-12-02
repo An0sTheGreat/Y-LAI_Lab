@@ -24,6 +24,13 @@ public partial class MainWindow
         var tags = string.Join(",", SidebarList.Children.Cast<UIElement>().Select(r => (r is System.Windows.Controls.Grid { Children: [FrameworkElement first, ..] } ? first : (FrameworkElement)r).Tag as string ?? "?"));
         if (tags != expected && !tags.StartsWith(expected + ",")) // what follows SECTION:CODE (its lists) is not this check's
             return Fail($"sidebar tags [{tags}], expected [{expected}]");
+        // Learning is still being built: a WIP pill after its label, read out with its name; no other row has one.
+        static string? Badge(Button row) => row.Content is System.Windows.Controls.DockPanel panel
+            ? panel.Children.OfType<System.Windows.Controls.Border>().FirstOrDefault(b => b.Tag as string == "Badge")?.Child is System.Windows.Controls.TextBlock t ? t.Text : null : null;
+        var actions = SidebarList.Children.OfType<Button>().Where(r => r.Tag is string t && t.StartsWith('+')).ToList();
+        if (actions.Single(r => (string)r.Tag == "+Learning") is var learning && (Badge(learning) != "WIP" || System.Windows.Automation.AutomationProperties.GetName(learning) != "Learning (WIP)")
+            || actions.Count(r => Badge(r) is not null) != 1)
+            return Fail("sidebar: Learning has a WIP pill, read as \"Learning (WIP)\", and no other row has one");
 
         // Collapsing CREATOR SUITE hides its rows and is saved; a rebuild keeps it; expanding shows them again.
         Button Header(string tag) => SidebarList.Children.OfType<Button>().First(r => r.Tag as string == tag);
