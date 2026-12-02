@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { label, pollEvery, contextText } from '../js/strata.js';
+import { label, pollEvery, contextText, startingText, justLoaded } from '../js/strata.js';
 
 test("strata: the button's words follow the PC's sidebar button", () => {
   assert.equal(label('off'), 'Start Strata');
@@ -18,4 +18,16 @@ test('strata: the PC is asked every 2 s while starting, else every 10 s', () => 
 
 test("strata: the Context sizes read as the PC's window shows them", () => {
   assert.deepEqual([131072, 163840, 196608, 262144].map(contextText), ['128k', '160k', '192k', '256k']);
+});
+
+test("strata: the message box's line while starting, as the PC's", () => {
+  assert.equal(startingText(0), 'Strata is starting… 0:00');
+  assert.equal(startingText(125), 'Strata is starting… 2:05');
+});
+
+test('strata: "Strata loaded" shows only when starting turns to running', () => {
+  assert.equal(justLoaded('starting', 'running'), true);
+  assert.equal(justLoaded('off', 'running'), false);
+  assert.equal(justLoaded('running', 'running'), false);
+  assert.equal(justLoaded('starting', 'off'), false);
 });

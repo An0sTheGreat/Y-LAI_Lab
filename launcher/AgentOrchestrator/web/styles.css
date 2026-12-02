@@ -925,3 +925,14 @@ body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
 .actbtn:hover { background: var(--card); }
 .actbtn:active, .actbtn.on, .actbtn.done { color: var(--accent-light); }
 .actbtn:active { background: var(--card); }
+
+/* ---------- Strata in the message box (strata.js): a spinner line while it starts, a "Strata loaded" pill once ready ---------- */
+.stratanote { display: flex; align-items: center; font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
+.strataloaded {
+  position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translate(-50%, 6px); z-index: 6;
+  display: flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; white-space: nowrap;
+  background: var(--card); border: 1px solid var(--border); color: var(--text); font-size: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  opacity: 0; pointer-events: none; transition: opacity .35s ease, transform .35s ease;
+}
+.strataloaded.on { opacity: 1; transform: translate(-50%, 0); }
+.strataloaded .dot { width: 8px; height: 8px; border-radius: 50%; background: #3DDC84; }
