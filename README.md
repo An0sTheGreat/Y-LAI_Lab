@@ -147,7 +147,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <td align="center"><a href="docs/images/voice.png"><img src="docs/images/voice.png" width="260" alt="A voice call in progress"></a><br><sub>Voice call</sub></td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/memory.png"><img src="docs/images/memory.png" width="260" alt="The Memory page"></a><br><sub>Memory</sub></td>
+<td align="center"><a href="docs/images/system-monitor.png"><img src="docs/images/system-monitor.png" width="260" alt="System Monitoring: this PC and another PC on Tailscale"></a><br><sub>System Monitoring</sub></td>
 <td align="center"><a href="docs/images/knowledge.png"><img src="docs/images/knowledge.png" width="260" alt="The Knowledge page"></a><br><sub>Knowledge</sub></td>
 <td align="center"><a href="docs/images/browser.png"><img src="docs/images/browser.png" width="260" alt="The built-in browser beside a Code conversation"></a><br><sub>Browser</sub></td>
 </tr>
@@ -155,6 +155,11 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <td align="center"><a href="docs/images/skills.png"><img src="docs/images/skills.png" width="260" alt="The Skills page"></a><br><sub>Skills</sub></td>
 <td align="center"><a href="docs/images/settings-appearance.png"><img src="docs/images/settings-appearance.png" width="260" alt="Settings: themes and accent colours"></a><br><sub>Themes and accents</sub></td>
 <td></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/images/strata-pill.png"><img src="docs/images/strata-pill.png" width="260" alt="The Strata status pill and its start panel"></a><br><sub>Strata pill</sub></td>
+<td align="center"><a href="docs/images/todo-card.png"><img src="docs/images/todo-card.png" width="260" alt="The model's to-do list above the message box"></a><br><sub>To-do card</sub></td>
+<td align="center"><a href="docs/images/dialog-dim.png"><img src="docs/images/dialog-dim.png" width="260" alt="A dialog with the app dimmed and blurred behind it"></a><br><sub>Dialogs</sub></td>
 </tr>
 </table>
 
@@ -188,6 +193,24 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <tr>
 <td align="center"><a href="docs/images/phone-landscape-chat.png"><img src="docs/images/phone-landscape-chat.png" width="390" alt="Phone: a chat in landscape"></a><br><sub>Chat, sideways</sub></td>
 <td align="center"><a href="docs/images/phone-landscape-code.png"><img src="docs/images/phone-landscape-code.png" width="390" alt="Phone: Code in landscape"></a><br><sub>Code, sideways</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/phone-drawer.png"><img src="docs/images/phone-drawer.png" width="180" alt="Phone: the menu with your PCs, System monitoring and Knowledge"></a><br><sub>Menu</sub></td>
+<td align="center"><a href="docs/images/phone-strata.png"><img src="docs/images/phone-strata.png" width="180" alt="Phone: Start Strata with Vision, Projection and Context"></a><br><sub>Start Strata</sub></td>
+<td align="center"><a href="docs/images/phone-system.png"><img src="docs/images/phone-system.png" width="180" alt="Phone: System Monitoring"></a><br><sub>System Monitoring</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center"><a href="docs/images/ipad-hero.png"><img src="docs/images/ipad-hero.png" width="390" alt="iPad, landscape: chat with the sidebar pinned"></a><br><sub>iPad</sub></td>
+<td align="center"><a href="docs/images/ipad-portrait-chat.png"><img src="docs/images/ipad-portrait-chat.png" width="300" alt="iPad, portrait: a chat"></a><br><sub>iPad portrait</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/images/ipad-landscape-code.png"><img src="docs/images/ipad-landscape-code.png" width="390" alt="iPad, landscape: a Code conversation with its files"></a><br><sub>iPad Code</sub></td>
 </tr>
 </table>
 
