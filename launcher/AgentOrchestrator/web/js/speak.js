@@ -102,8 +102,7 @@ if (typeof document !== 'undefined') {
     for (const b of document.querySelectorAll('[data-speak]')) {
       const on = b.dataset.speak === state.key && state.phase !== 'idle';
       b.classList.toggle('on', on);
-      if (b.dataset.play) b.replaceChildren(icon(on ? 'stop' : 'play', 'ic sm'));
-      else b.textContent = on ? 'stop' : 'read';
+      b.replaceChildren(icon(on ? 'stop' : b.dataset.play ? 'play' : 'speaker', 'ic sm'));
       b.setAttribute('aria-label', on ? 'Stop reading' : 'Read aloud');
     }
   }
@@ -201,7 +200,7 @@ if (typeof document !== 'undefined') {
   speakButton = m => {
     const said = speechOf(m);
     if (!said) return null;
-    const key = keyOf(m), btn = h('button', { class: 'ghosttiny', 'data-speak': key, onclick: () => toggle(btn, key, said) }, 'read');
+    const key = keyOf(m), btn = h('button', { class: 'actbtn', 'data-speak': key, 'aria-label': 'Read aloud', onclick: () => toggle(btn, key, said) }, icon('speaker', 'ic sm'));
     queueMicrotask(sync); // once it is on the page
     return btn;
   };

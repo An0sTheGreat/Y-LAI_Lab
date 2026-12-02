@@ -917,3 +917,11 @@ body.pinned .drawer-top { padding-top: calc(env(safe-area-inset-top) + 14px); } 
 @media (display-mode: standalone) { body.pinned .drawer-top { padding-top: calc(env(safe-area-inset-top) + 26px); } }
 body.pinned [data-drawer] { display: none; }
 body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
+
+/* ---------- a message's Copy and Read aloud: small icon buttons under its time line ---------- */
+.msgacts { display: flex; gap: 2px; margin: 1px 0 0 -5px; }
+.msg.right .msgacts { justify-content: flex-end; margin: 1px -5px 0 0; }
+.actbtn { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--muted); }
+.actbtn:hover { background: var(--card); }
+.actbtn:active, .actbtn.on, .actbtn.done { color: var(--accent-light); }
+.actbtn:active { background: var(--card); }
