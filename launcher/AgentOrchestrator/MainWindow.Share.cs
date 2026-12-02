@@ -285,19 +285,42 @@ public partial class MainWindow
     }
 
     // The shared llama-server's loaded chat models, unloaded (its router's POST /models/unload); best effort: a failure leaves
-    // them and the generation's own Low VRAM retry and memory message follow.
-    private static async Task UnloadSharedChatModelsAsync(CancellationToken ct)
+    // them and the generation's own Low VRAM retry and memory message follow. The ids it unloaded.
+    private static async Task<List<string>> UnloadSharedChatModelsAsync(CancellationToken ct)
+    {
+        var unloaded = new List<string>();
+        try
+        {
+            using var http = SharedChatClient();
+            using var list = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("/models", ct));
+            foreach (var model in list.RootElement.GetProperty("data").EnumerateArray())
+                if (model.TryGetProperty("status", out var status) && status.TryGetProperty("value", out var value) && value.GetString() is "loaded" or "loading"
+                    && model.GetProperty("id").GetString() is { } id)
+                {
+                    (await http.PostAsync("/models/unload", System.Net.Http.Json.JsonContent.Create(new { model = id }), ct)).Dispose();
+                    unloaded.Add(id);
+                }
+        }
+        catch (Exception x) when (x is System.Net.Http.HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or TaskCanceledException) { }
+        return unloaded;
+    }
+
+    // The shared llama-server loads id again (its router's POST /models/load); best effort: the next chat request loads it anyway.
+    private static async Task LoadSharedChatModelAsync(string id)
     {
         try
         {
-            using var http = new System.Net.Http.HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ModelShare.ChatPort}"), Timeout = TimeSpan.FromSeconds(30) };
-            http.DefaultRequestHeaders.Authorization = new("Bearer", Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv) ?? "");
-            using var list = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync("/models", ct));
-            foreach (var model in list.RootElement.GetProperty("data").EnumerateArray())
-                if (model.TryGetProperty("status", out var status) && status.TryGetProperty("value", out var value) && value.GetString() is "loaded" or "loading")
-                    (await http.PostAsync("/models/unload", System.Net.Http.Json.JsonContent.Create(new { model = model.GetProperty("id").GetString() }), ct)).Dispose();
+            using var http = SharedChatClient();
+            (await http.PostAsync("/models/load", System.Net.Http.Json.JsonContent.Create(new { model = id }))).Dispose();
         }
-        catch (Exception x) when (x is System.Net.Http.HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or TaskCanceledException) { }
+        catch (Exception x) when (x is System.Net.Http.HttpRequestException or InvalidOperationException or TaskCanceledException) { }
+    }
+
+    private static System.Net.Http.HttpClient SharedChatClient()
+    {
+        var http = new System.Net.Http.HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{ModelShare.ChatPort}"), Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.Authorization = new("Bearer", Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv) ?? "");
+        return http;
     }
 
     // The generation for another PC: its latest {"progress","status"} line (ImageShare.Server.Progress reads it off the UI thread).
@@ -321,7 +344,7 @@ public partial class MainWindow
         _imgStatusTap = (text, progress) => _shareProgress = ImageShare.ProgressJson(fraction = progress ?? fraction, text);
         List<ImageShare.Picture>? pictures;
         // the GPU for the picture: the shared chat models leave (the next chat request loads its model again)
-        try { pictures = await GenerateInTempAsync(run, "another PC", UnloadSharedChatModelsAsync, ct); }
+        try { pictures = await GenerateInTempAsync(run, "another PC", async c => _restoreShared ??= (await UnloadSharedChatModelsAsync(c)).FirstOrDefault(), ct); }
         finally { _imgStatusTap = null; }
         return pictures is null ? ImageShare.Error(500, _imgStatus.Text) : new(200, ImageShare.PicturesJson(pictures));
     }
