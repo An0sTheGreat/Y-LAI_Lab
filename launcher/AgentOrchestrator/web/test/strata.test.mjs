@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { label, pollEvery, contextText, startingText, justLoaded } from '../js/strata.js';
+import { label, pollEvery, contextText, startingText, justLoaded, boxLine } from '../js/strata.js';
 
 test("strata: the button's words follow the PC's sidebar button", () => {
   assert.equal(label('off'), 'Start Strata');
@@ -30,4 +30,10 @@ test('strata: "Strata loaded" shows only when starting turns to running', () => 
   assert.equal(justLoaded('off', 'running'), false);
   assert.equal(justLoaded('running', 'running'), false);
   assert.equal(justLoaded('starting', 'off'), false);
+});
+
+test("strata: the message box spins for Strata starting first, else a model loading, as the PC's", () => {
+  assert.equal(boxLine('starting', 5, 'Loading Qwen…'), 'Strata is starting… 0:05');
+  assert.equal(boxLine('running', 0, 'Loading the Lead model…'), 'Loading the Lead model…');
+  assert.equal(boxLine('off', 0, ''), '');
 });
