@@ -37,6 +37,26 @@ Without `JUDGE_BASE_URL` the judge is the model under test, and nothing leaves t
 |---|---|---|---|
 | 2026-12-01 | qwen3.8-flash-next-iq3_xxs (Strata) | GSM8K, first 20 test problems, 3-shot, CoT | 0.95 (19/20) |
 | 2026-12-01 | qwen3.8-flash-next-iq3_xxs (Strata) | `test_example.py`, judge DeepSeek V4.1 Flash 1017 | 2/2 passed, GEval 1.0 on both |
+| 2026-12-02 | qwen3.8-flash-next-iq3_xxs (Strata) | `bench.py 32`: MMLU-Pro, seeded sample, 0-shot, thinking on | 0.85 (11/13, 95% CI 58-96%) |
+| 2026-12-02 | qwen3.8-flash-next-iq3_xxs (Strata) | `bench.py 32`: GPQA Diamond, same settings | 0.77 (10/13, 95% CI 50-92%) |
+| 2026-12-02 | qwen3.8-flash-next-iq3_xxs (Strata) | `bench.py 32`: MATH-500, same settings | 1.00 (12/12, 95% CI 76-100%; one answer regraded by hand) |
+
+The 2026-12-02 run against published scores is charted in `results/comparison.png`, with sources in
+`results/comparison_table.md`. Published numbers come from other harnesses, prompts and shot counts, so
+the comparison is indicative. With 12-13 questions per benchmark the margin of error is about ±20 points.
+
+## Comparison run
+
+```powershell
+.venv\Scripts\python bench.py 32   # ~32 minutes, round-robin over MMLU-Pro, GPQA Diamond, MATH-500
+py -3 chart.py                      # results/comparison.png and comparison_table.md (system Python has matplotlib)
+```
+
+`bench.py` asks zero-shot with thinking on (temperature 0.6, top_p 0.95, max 12k tokens), from samples fixed
+by seed 42. It appends each answer to `results/raw.jsonl` and skips ones already there, so a rerun continues
+where the last stopped; delete the file to start over. Its first run downloads the datasets (unset
+`HF_HUB_OFFLINE`). GPQA Diamond comes from the ungated mirror `fingertap/GPQA-Diamond`. MATH-500 answers are
+matched as normalised strings, so check the misses in `raw.jsonl` by hand.
 
 ## Files
 
