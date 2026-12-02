@@ -15,6 +15,8 @@ export const pollEvery = state => state === 'starting' ? 2 : 10;
 // The message box's line while Strata starts (as the PC's box), and when the "Strata loaded" pill shows: starting -> running.
 export const startingText = seconds => `Strata is starting… ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 export const justLoaded = (before, after) => before === 'starting' && after === 'running';
+// The message box's spinner line: Strata starting, else a chat model loading on the PC ("Loading Qwen…"), else none.
+export const boxLine = (state, seconds, loading) => state === 'starting' ? startingText(seconds) : loading || '';
 
 if (typeof document !== 'undefined') {
   const { api } = await import('./api.js');
@@ -46,14 +48,15 @@ if (typeof document !== 'undefined') {
     btn.setAttribute('aria-label', now.state === 'off' ? 'Start Strata on the primary PC' : 'Stop Strata');
     btn.querySelector('use').setAttribute('href', now.state === 'off' ? '#i-play' : '#i-stop');
     btn.classList.toggle('danger', now.state === 'running'); // running: the tap stops it, in red
+    const line = boxLine(now.state, now.seconds, now.loading);
     for (const { note } of notes) {
-      note.classList.toggle('hidden', now.state !== 'starting');
-      note.lastChild.textContent = startingText(now.seconds);
+      note.classList.toggle('hidden', !line);
+      note.lastChild.textContent = line;
     }
   };
   const take = s => {
     if (justLoaded(now.state, s.state)) showLoaded();
-    now = { state: s.state, seconds: s.seconds || 0 };
+    now = { state: s.state, seconds: s.seconds || 0, loading: s.loading || '' };
     ticks = 0;
     draw();
     vision.classList.toggle('on', s.vision !== false);
@@ -79,7 +82,9 @@ if (typeof document !== 'undefined') {
     if (!watched) { watched = true; look(); return; }
     ticks++;
     if (now.state === 'starting') { now.seconds++; draw(); }
-    if (!busy && ticks % pollEvery(now.state) === 0) look();
+    // a Chat or Code screen asks every 2 s (a model load is short), the drawer alone as pollEvery says
+    const box = ['view-chat', 'view-code'].some(id => document.getElementById(id)?.classList.contains('on'));
+    if (!busy && ticks % (box ? 2 : pollEvery(now.state)) === 0) look();
   }, 1000);
 
   const send = async body => {

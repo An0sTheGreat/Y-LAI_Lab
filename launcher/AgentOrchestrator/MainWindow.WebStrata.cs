@@ -24,7 +24,12 @@ public partial class MainWindow
         projection = _settings.StrataProjection,
         context = _settings.StrataContext,
         contexts = Strata.Contexts,
+        loading = WebModelLoading(), // a chat model loading here, as the PC's message box spins for it (Strata starting is `state`)
     };
+
+    // Load models, or a turn's own model load ("loading" until "model"): the PC's message box line (RefreshChatInput).
+    private string? WebModelLoading() => _loadingRole is not null ? $"Loading {_loadingTitle}…"
+        : _chatBusy && _turnLoading is not null ? $"Loading the {_turnLoading} model…" : null;
 
     private async Task<(int, object)> WebStrataSet(JsonElement body)
     {
@@ -122,6 +127,12 @@ public partial class MainWindow
         Strata.Runner = runner;
         if ((await api("POST", new { action = "toggle" })).Item1 != 400)
             return Fail("an unknown action was not refused");
+        // a model loading (Load models): the phone's message box spins with the PC's words
+        (_loadingRole, _loadingTitle) = ("smoke", "Smoke Model");
+        var loading = Json(await api("GET", null));
+        _loadingRole = null;
+        if (!loading.Contains("\"loading\":\"Loading Smoke Model") || !Json(await api("GET", null)).Contains("\"loading\":null"))
+            return Fail("GET while a model loads: " + loading);
         return true;
     }
 }
