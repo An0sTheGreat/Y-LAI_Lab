@@ -209,8 +209,14 @@ if (typeof document !== 'undefined') {
     downKey = null;
   });
   document.addEventListener('click', e => { if (e.detail && row(e)) e.preventDefault(); }); // the release did it; a keyboard click (detail 0) toggles as usual
-  const copyBtn = (el, text) => el.querySelector('[data-copy]').addEventListener('click', () =>
-    navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Could not copy')));
+  // Copy: the icon turns to a check ("Copied") for a moment.
+  const copyBtn = (el, text) => {
+    const b = el.querySelector('[data-copy]');
+    b.addEventListener('click', () => navigator.clipboard.writeText(text).then(() => {
+      b.classList.add('done'); b.setAttribute('aria-label', 'Copied'); b.replaceChildren(icon('check', 'ic sm'));
+      setTimeout(() => { b.classList.remove('done'); b.setAttribute('aria-label', 'Copy'); b.replaceChildren(icon('copy', 'ic sm')); }, 1400);
+    }, () => toast('Could not copy')));
+  };
 
   function message(m) {
     const user = m.role === 'user', el = clone(user ? 'tpl-msg-user' : 'tpl-msg-reply');
@@ -220,7 +226,7 @@ if (typeof document !== 'undefined') {
     if (!user) { const who = el.querySelector('.who'); who.textContent = (m.worker || '').toUpperCase(); who.hidden = !m.worker; }
     el.querySelector('.when').textContent = [m.time && ago(m.time), m.stats].filter(Boolean).join(' · ');
     copyBtn(el, m.text || '');
-    if (!user) { const read = speakButton(m); if (read) el.querySelector('.stamp').append(' ', read); } // speak.js
+    if (!user) { const read = speakButton(m); if (read) el.querySelector('.msgacts').append(read); } // speak.js
     return el;
   }
 
@@ -315,6 +321,7 @@ if (typeof document !== 'undefined') {
       }
       el.querySelector('.md').replaceWith(...nodes);
       el.querySelector('.stamp').remove();
+      el.querySelector('.msgacts').remove();
       out.push(el);
     }
     if (live.busy && live.status) out.push(h('p', { class: 'livestatus' }, live.status)); // the desktop's status line under its reply
