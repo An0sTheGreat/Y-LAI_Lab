@@ -12,21 +12,47 @@ export const contextText = size => `${size / 1024}k`;
 
 export const pollEvery = state => state === 'starting' ? 2 : 10;
 
+// The message box's line while Strata starts (as the PC's box), and when the "Strata loaded" pill shows: starting -> running.
+export const startingText = seconds => `Strata is starting… ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+export const justLoaded = (before, after) => before === 'starting' && after === 'running';
+
 if (typeof document !== 'undefined') {
   const { api } = await import('./api.js');
   const { fail, toast, openSheet, closeOverlays, pinned } = await import('./main.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
   const context = document.getElementById('stratacontext');
-  let now = { state: 'off', seconds: 0 }, ticks = 0, timer = null, busy = false;
+  let now = { state: 'off', seconds: 0 }, ticks = 0, watched = false, busy = false;
+  // Each composer (Chat, Code): a spinner line while Strata starts, and the "Strata loaded" pill over its centre.
+  const notes = [...document.querySelectorAll('.composer')].map(c => {
+    const note = document.createElement('div'), pill = document.createElement('div');
+    note.className = 'stratanote hidden';
+    note.innerHTML = '<span class="spin"></span><span></span>';
+    pill.className = 'strataloaded';
+    pill.innerHTML = '<span class="dot"></span>Strata loaded';
+    c.prepend(note);
+    c.append(pill);
+    return { note, pill };
+  });
+  let pillTimer = null;
+  const showLoaded = () => {
+    for (const { pill } of notes) pill.classList.add('on');
+    clearTimeout(pillTimer);
+    pillTimer = setTimeout(() => { for (const { pill } of notes) pill.classList.remove('on'); }, 4000);
+  };
 
   const draw = () => {
     text.textContent = label(now.state, now.seconds);
     btn.setAttribute('aria-label', now.state === 'off' ? 'Start Strata on the primary PC' : 'Stop Strata');
     btn.querySelector('use').setAttribute('href', now.state === 'off' ? '#i-play' : '#i-stop');
     btn.classList.toggle('danger', now.state === 'running'); // running: the tap stops it, in red
+    for (const { note } of notes) {
+      note.classList.toggle('hidden', now.state !== 'starting');
+      note.lastChild.textContent = startingText(now.seconds);
+    }
   };
   const take = s => {
+    if (justLoaded(now.state, s.state)) showLoaded();
     now = { state: s.state, seconds: s.seconds || 0 };
     ticks = 0;
     draw();
@@ -43,22 +69,18 @@ if (typeof document !== 'undefined') {
     context.dataset.value = String(s.context ?? '');
   };
   const look = async () => { try { take(await api.get('/api/strata')); } catch { /* the next look tries again */ } };
-  const open = () => pinned.matches || document.getElementById('drawer').classList.contains('open'); // pinned: always shows
+  // Asked while the drawer shows (always when pinned) or a Chat or Code screen with its message box is open.
+  const watching = () => !document.hidden && (pinned.matches || document.getElementById('drawer').classList.contains('open')
+    || ['view-chat', 'view-code'].some(id => document.getElementById(id)?.classList.contains('on')));
 
-  // Each second while the drawer shows: the clock, and a look at the PC when it is due.
-  const tick = () => {
-    if (!open()) { clearInterval(timer); timer = null; return; }
+  // Each second: the clock while starting, and a look at the PC when it is due (at once when watching begins).
+  setInterval(() => {
+    if (!watching()) { watched = false; return; }
+    if (!watched) { watched = true; look(); return; }
     ticks++;
     if (now.state === 'starting') { now.seconds++; draw(); }
     if (!busy && ticks % pollEvery(now.state) === 0) look();
-  };
-  document.addEventListener('click', e => {
-    if (!e.target.closest('[data-drawer]')) return;
-    setTimeout(watch);
-  });
-  const watch = () => { if (open() && !timer) { look(); timer = setInterval(tick, 1000); } };
-  pinned.addEventListener('change', watch);
-  watch();
+  }, 1000);
 
   const send = async body => {
     if (busy) return;
