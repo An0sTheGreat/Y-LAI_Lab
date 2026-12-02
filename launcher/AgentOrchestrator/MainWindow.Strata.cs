@@ -1106,6 +1106,15 @@ public partial class MainWindow
             if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
                 return Fail($"restore after a chat's picture: calls [{Calls()}]");
             await StrataStopHereAsync();
+            // and Keep both does not hold for a chat's picture
+            Clear();
+            (_settings.ImageKeepBoth, _chatPicture) = (true, true);
+            _restoreStrata = (false, true, 196608);
+            try { await RestoreAfterImageAsync(); }
+            finally { _chatPicture = false; }
+            if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
+                return Fail($"restore after a chat's picture with Keep both on: calls [{Calls()}]");
+            await StrataStopHereAsync();
         }
         finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
 

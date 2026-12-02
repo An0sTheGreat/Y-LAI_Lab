@@ -1266,6 +1266,7 @@ public partial class MainWindow
     // image model leaves and it loads again (RestoreAfterImageAsync). A local chat model needs none: the next message loads it.
     private (bool Vision, bool Projection, int Context)? _restoreStrata;
     private string? _restoreShared;
+    private bool _chatPicture; // a chat's own picture is being made (PaintForChatAsync): Keep both does not keep its model
 
     // After the last image job: unless Keep both is on, or something else holds the GPU by now (a local chat model, Strata started
     // meanwhile), the image model stops and the text model it displaced starts again. A running turn does not hold it back: the
@@ -1276,7 +1277,7 @@ public partial class MainWindow
         if (strata is null && shared is null)
             return;
         (_restoreStrata, _restoreShared) = (null, null);
-        if (_settings.ImageKeepBoth || ModelsLoaded || _strataState != "off" || strata is null && ChatModelsInUse)
+        if (_settings.ImageKeepBoth && !_chatPicture || ModelsLoaded || _strataState != "off" || strata is null && ChatModelsInUse)
             return;
         StopImageServer();
         if (strata is var (vision, projection, context))
@@ -1902,6 +1903,7 @@ public partial class MainWindow
         string? file = null;
         var cancelled = false; // Stop or Cancel ended the job
         ShowPendingPicture(run.Width, run.Height); // until the picture (or the failure) replaces it
+        _chatPicture = true; // Keep both does not hold for it (RestoreAfterImageAsync reads it as the job ends)
         try
         {
         await RunImageJob(async ct =>
@@ -1939,11 +1941,12 @@ public partial class MainWindow
                 _imgStatusTap = null;
             }
         });
-        if (local && !_settings.ImageKeepBoth && !ImageBusy)
+        _chatPicture = false;
+        if (local && !ImageBusy) // a chat's picture: not kept, even with Keep both on
             StopImageServer(); // the GPU back for the chat model, which the engine loads again
         if (file is null) // RunImageJob showed a failure as "Failed: …"; no failure and no cancel: the run made no file
             return (cancelled ? "ERROR: the picture was cancelled" : "ERROR: " + (_imgStatus.Text.StartsWith("Failed: ") ? "the picture failed: " + _imgStatus.Text[8..] : "the image generator returned no picture"), null, cancelled);
-        if (run.SharedModel.Length > 0 && !_settings.ImageKeepBoth)
+        if (run.SharedModel.Length > 0)
             try // before the reply: the engine's next call may load a chat model there again; Stop (CancelImageGen) ends the wait
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
