@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>iPad frame</title>
+<style>
+html,body{margin:0}
+body{background:radial-gradient(120% 90% at 50% 0%,#191919 0%,#111 55%,#0b0b0b 100%);min-height:100vh;box-sizing:border-box;
+  padding:60px;display:flex;align-items:center;justify-content:center;width:max-content;min-width:100%;font-family:system-ui,sans-serif}
+.ipad{position:relative;flex:none;border-radius:18px;box-shadow:0 0 0 16px #141414,0 0 0 17px #2e2e2e,0 30px 80px rgba(0,0,0,.75)}
+.landscape{width:1376px;height:1032px}
+.portrait{width:1032px;height:1376px}
+.glass{width:100%;height:100%;border-radius:inherit;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.cam{position:absolute;width:6px;height:6px;border-radius:50%;background:#262a30;box-shadow:inset 0 0 0 1px #3a3f46}
+.landscape .cam{top:-11px;left:50%;margin-left:-3px}
+.portrait .cam{left:-11px;top:50%;margin-top:-3px}
+.status{flex:none;height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;color:#fff;font-size:13px;font-weight:600}
+.status .r{display:flex;gap:7px;align-items:center}
+.screen{display:block;flex:1;min-height:0;width:100%;object-fit:cover}
+</style></head><body>
+<script>
+// An iPad Pro 13"-like tablet (screen 1376x1032 CSS px, thin bezel, camera on the long edge) around a screenshot, on the
+// phone frame's dark background. Params: img (the screenshot), orient=landscape|portrait (default landscape),
+// status=0 hides the 24px status bar (else the page area is 1376x1008 / 1032x1352), bg=#hex the status-bar colour (default 1e1e1e).
+const q = new URLSearchParams(location.search);
+document.documentElement.style.setProperty('--bg', '#' + (q.get('bg') || '1e1e1e').replace('#', ''));
+const d = document.createElement('div');
+d.className = 'ipad ' + (q.get('orient') || 'landscape');
+d.innerHTML = '<span class="cam"></span><div class="glass">' + (q.get('status') === '0' ? '' : '<div class="status"><span>9:41&nbsp;&nbsp;Tue 2 Dec</span><span class="r">' +
+  '<svg width="16" height="12" viewBox="0 0 16 12" fill="#fff"><path d="M8 11.5 5.6 9a3.4 3.4 0 0 1 4.8 0zM3.5 6.9a6.4 6.4 0 0 1 9 0l-1.4 1.4a4.4 4.4 0 0 0-6.2 0zM1.4 4.8a9.4 9.4 0 0 1 13.2 0l-1.4 1.4a7.4 7.4 0 0 0-10.4 0z"/></svg>' +
+  '<span>100%</span><svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="22" height="12" rx="3.5" fill="none" stroke="#fff" opacity=".5"/><rect x="2" y="2" width="19" height="9" rx="2" fill="#fff"/><rect x="24" y="4.5" width="2" height="4" rx="1" fill="#fff" opacity=".5"/></svg></span></div>') +
+  '<img class="screen"></div>';
+d.querySelector('img').src = q.get('img') || '';
+document.body.appendChild(d);
+</script></body></html>
