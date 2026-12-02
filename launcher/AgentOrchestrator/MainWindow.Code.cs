@@ -177,7 +177,7 @@ public partial class MainWindow
     private void CodeTurnFinished(Conversation? of = null)
     {
         SaveCodeConversation(of);
-        var requested = _codeStartRequested && (of is null || ParkedOf(of) is null) && SameFolder(SelectedProjectPath(), _codeConv?.Folder);
+        var requested = _codeStartRequested && IsProjectShown && (of is null || ParkedOf(of) is null) && SameFolder(SelectedProjectPath(), _codeConv?.Folder);
         _codeStartRequested = false;
         if (requested && Choose("Start the project run?", $"The model asked to start the project run in {Path.GetFileName(SelectedProjectPath().TrimEnd('\\', '/'))}.",
                 ("Start", "start"), ("Not now", "later")) == "start")
@@ -397,10 +397,11 @@ public partial class MainWindow
         var hasMd = HasProjectMd();
         (CodeEmptyTitle.Text, CodeEmptyText.Text) = !usable
             ? ("New code conversation", "Chat as you would in Chat. Add a folder when the lead should read, search and edit its files.")
+            : !IsProjectShown ? ("Start a conversation", "Message the lead below: it can read, search and edit the files in this folder.")
             : hasMd ? ("Start a conversation", "Message the lead below: it can work through PROJECT.md with you. Or press Start project for an autonomous run.")
             : ("Add a PROJECT.md to start a project", "Discuss the project with the lead, then say init-projMD: it writes PROJECT.md and you can " +
                 "ask it to begin work. Start project runs it autonomously instead.");
-        var noMd = usable && !hasMd; // the description moves into the (i) beside the title
+        var noMd = usable && !hasMd && IsProjectShown; // the PROJECT.md screen (projects only); the description moves into the (i) beside the title
         CodeEmptyInfo.ToolTip = noMd ? CodeEmptyText.Text : null;
         CodeEmptyInfo.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyText.Visibility = noMd ? Visibility.Collapsed : Visibility.Visible;
@@ -408,6 +409,13 @@ public partial class MainWindow
         CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         RefreshChatInput(); // the Project menu needs a folder; Start project needs PROJECT.md
     }
+
+    // The open conversation is a project (+ New Project) and Settings has Projects on: only then the project UI (Start
+    // project, the PROJECT.md screen, the Project menu's PROJECT.md and run items, the model's start_project prompt).
+    private bool IsProjectShown => ProjectOn(_codeConv);
+    private bool ProjectOn(ConversationStore.Conversation? c) => _settings.Projects && c is { Project: true };
+    // Projects off: a project conversation is hidden everywhere (sidebar, Search, the phone) and not opened by id.
+    private bool ProjectHidden(ConversationStore.Conversation? c) => !_settings.Projects && c is { Project: true };
 
     // A cheap check, repeated on every refresh: the user may add or delete the file outside the app.
     private bool HasProjectMd() => SelectedProjectPath() is { Length: > 0 } folder && File.Exists(Path.Combine(folder, "PROJECT.md"));
@@ -627,6 +635,8 @@ public partial class MainWindow
     // or a Code reply) is parked meanwhile (CloseCodeConversation); its row brings it back.
     private void OpenCodeConversation(string id)
     {
+        if (_codeConv?.Id != id && ProjectHidden(_store.Get(id))) // Projects off: a project stays closed (LastConversation at startup, the phone)
+            return;
         _newReplies.Remove(id); // its new reply is seen
         if (_codeConv?.Id != id && _codeParked is { } parked && parked.Conv?.Id == id)
         {
@@ -659,6 +669,7 @@ public partial class MainWindow
             _settings.LastConversation = id;
             _settings.Save();
         }
+        RefreshCodeFolder(); // the project UI follows the conversation now open (ProjectPath's refresh ran before _codeConv was set)
         ShowView();
         RefreshSidebarList();
     }
@@ -816,8 +827,12 @@ public partial class MainWindow
 
     private void CodeProject_Click(object sender, RoutedEventArgs e)
     {
-        if (CodeProjectButton.IsEnabled)
+        if (!CodeProjectButton.IsEnabled)
+            return;
+        if (IsProjectShown)
             BuildProjectMenu().IsOpen = true;
+        else // a regular code chat: only its extra folders
+            ShowCodeFolders();
     }
 
     private ContextMenu BuildProjectMenu()
@@ -928,6 +943,8 @@ public partial class MainWindow
     // without one nothing starts and no model is asked to write it; the user adds it (with a model, Add PROJECT.md… or the template).
     private void StartCodeProject()
     {
+        if (!IsProjectShown) // a regular chat, or Projects off: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
+            return;
         if (_startProjectHook is { } hook)
         {
             hook();

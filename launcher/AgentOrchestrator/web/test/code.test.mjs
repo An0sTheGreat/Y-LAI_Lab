@@ -11,6 +11,8 @@ test('codeView: the header and run strip from the snapshot', () => {
   assert.deepEqual([v.canStart, v.busy, v.once, v.hasProjectMd, v.running], [true, true, true, true, false]);
   assert.equal(codeView({ title: 'Fix it', folder: '', taskId: '3' }).task, '3');
   assert.equal(codeView({ folder: '' }).folderName, 'No folder');
+  assert.equal(v.project, false); // a regular code chat: no Start, Run or PROJECT.md controls
+  assert.equal(codeView({ folder: 'C:\p', project: true }).project, true);
 });
 
 test('clocks tick locally only while running, formatted HH:MM:SS', () => {

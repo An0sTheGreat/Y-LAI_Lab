@@ -29,6 +29,7 @@ internal sealed class ConversationStore
         public int SummaryCovers { get; set; }
         public bool MemoryUsed { get; set; } // memory touched a turn (the engine's memory_used): hosted models can't continue it; absent in older files
         public List<TodoItem>? Todo { get; set; } // the model's last todo list (KeepWebTodo), for the to-do cards and the next turn; absent in older files
+        public bool Project { get; set; } // a Code conversation made by + New Project: shown under PROJECTS with the project UI; absent (false) in older files
     }
 
     public sealed record TodoItem(string Text, string State); // State: "done", "doing" or "" (open)
@@ -50,7 +51,7 @@ internal sealed class ConversationStore
         public bool ChatArchivedCollapsed { get; set; } = true; // the unified sidebar's Chat section (ArchivedCollapsed: Code's)
     }
 
-    public sealed record Entry(string Id, string Title, string Folder, DateTime Updated, string Kind);
+    public sealed record Entry(string Id, string Title, string Folder, DateTime Updated, string Kind, bool Project = false);
     public sealed record GroupView(string Id, string Name, bool Collapsed, IReadOnlyList<Entry> Items, string Kind = "");
     public sealed record SidebarView(IReadOnlyList<GroupView> Groups, IReadOnlyList<Entry> Ungrouped, IReadOnlyList<Entry> Archived, bool ArchivedCollapsed,
         bool ChatArchivedCollapsed = true);
@@ -147,8 +148,8 @@ internal sealed class ConversationStore
 
     public Conversation? Get(string id) => _conversations.GetValueOrDefault(id);
 
-    // In a group or archived: the user organized it, so it is kept even when empty.
-    public bool IsOrganized(string id) => Get(id) is { Archived: true } || _index.Groups.Any(g => g.Items.Contains(id));
+    // In a group, archived or a project: the user organized it, so it is kept even when empty.
+    public bool IsOrganized(string id) => Get(id) is { Archived: true } or { Project: true } || _index.Groups.Any(g => g.Items.Contains(id));
 
     // A blank title goes back to the derived one.
     public bool Rename(string id, string? title) => Change(id, c => c.Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim());
@@ -179,7 +180,8 @@ internal sealed class ConversationStore
     public bool MoveTo(string id, string? groupId, string? at)
     {
         var target = groupId is null ? _index.Items : FindGroup(groupId)?.Items;
-        if (ReadOnly || target is null || id == at || (at is not null && !target.Contains(at)) || ListOf(id) is not { } from)
+        if (ReadOnly || target is null || id == at || (at is not null && !target.Contains(at)) || ListOf(id) is not { } from ||
+            groupId is not null && Get(id) is { Project: true }) // a project is never in a group (PROJECTS lists it on its own)
             return false;
         var after = from == target && at is not null && from.IndexOf(id) < from.IndexOf(at);
         from.Remove(id);
@@ -262,7 +264,7 @@ internal sealed class ConversationStore
     // (groups' first, in list order).
     public SidebarView View()
     {
-        Entry ToEntry(string id) => new(id, TitleOf(_conversations[id]), _conversations[id].Folder, _conversations[id].Updated, _conversations[id].Kind);
+        Entry ToEntry(string id) => new(id, TitleOf(_conversations[id]), _conversations[id].Folder, _conversations[id].Updated, _conversations[id].Kind, _conversations[id].Project);
         List<Entry> Pick(IEnumerable<string> ids, bool archived) => ids.Where(id => _conversations[id].Archived == archived).Select(ToEntry).ToList();
         return new(
             _index.Groups.Select(g => new GroupView(g.Id, g.Name, g.Collapsed, Pick(g.Items, false), g.Kind)).ToList(),
@@ -504,9 +506,16 @@ internal sealed class ConversationStore
             File.WriteAllText(Path.Combine(conversations, new string('d', 32) + ".json"), """{"kind":"bogus","mode":"multi","folder":"C:\\K"}""");
             s = Reload();
             Check(s.Get(chat.Id) is { Kind: "chat", Folder: "" } && s.View().Ungrouped[0] is { Kind: "chat", Title: "plain question" } &&
-                  s.Get(new string('d', 32)) is { Kind: "code" } && !File.ReadAllText(Path.Combine(conversations, chat.Id + ".json")).Contains("\"mode\""), "chat kind");
+                  s.Get(new string('d', 32)) is { Kind: "code", Project: false } && !File.ReadAllText(Path.Combine(conversations, chat.Id + ".json")).Contains("\"mode\""), "chat kind");
             s.Delete(chat.Id);
             s.Delete(new string('d', 32));
+            // A project (+ New Project): the flag round-trips, shows on its entry and keeps it when empty.
+            var proj = s.Create(@"C:\Work\Proj")!;
+            proj.Project = true;
+            s.Save(proj);
+            s = Reload();
+            Check(s.Get(proj.Id) is { Project: true } && s.View().Ungrouped.Single(e => e.Id == proj.Id).Project && s.IsOrganized(proj.Id), "project flag");
+            s.Delete(proj.Id);
 
             // Corrupt index: every conversation survives, ungrouped.
             File.WriteAllText(Path.Combine(root, "sidebar.json"), "{ not json");

@@ -62,7 +62,7 @@ public partial class MainWindow
     // A streaming reply's text is what the desktop shows so far: the sections before its tool calls, then the current one.
     private (ConversationStore.Conversation Saved, bool Busy, IReadOnlyList<LauncherLogic.ChatMessage> Messages, int Queued, object? Prompt, object? Reply)? ConversationNow(string id)
     {
-        if (_store.Get(id) is not { } saved)
+        if (_store.Get(id) is not { } saved || ProjectHidden(saved)) // Projects off: a project conversation is not shown
             return null;
         var busy = id == RunningId;
         var live = busy && _chatBusy; // a reply streams in it: the turn's own view (the store holds a placeholder reply)

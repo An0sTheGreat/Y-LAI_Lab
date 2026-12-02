@@ -1819,7 +1819,7 @@ public partial class MainWindow : Window
             if (Directory.Exists(presetProject))
                 Directory.Delete(presetProject, recursive: true);
         }
-        // The chat and Code checks work in a project with a PROJECT.md, so Start project is offered after a turn. The Agent
+        // The chat and Code checks work in a folder with a PROJECT.md, so Start project is offered after a turn in a project. The Agent
         // Orchestrator folder (the startup project here) has none since the templates moved to templates\. The smoke data
         // folder is deleted when the smoke ends.
         var smokeProject = Path.Combine(AppSettings.DataRoot, "smoke-project");
@@ -1867,7 +1867,7 @@ public partial class MainWindow : Window
                 var current = _reply!;
                 await Settle();
                 FinishChatTurn(0, false, null);
-                return current.Answer?.Text == reply && current.Final == reply && !_chatBusy && CodeStartButton.IsEnabled == (_workflowRoot is not null);
+                return current.Answer?.Text == reply && current.Final == reply && !_chatBusy && CodeStartButton.IsEnabled == (_workflowRoot is not null && IsProjectShown); // Start: a project's only
             }
 
             var reviewer = CardFor("reviewer")!;
@@ -2435,6 +2435,7 @@ public partial class MainWindow : Window
                 // Saved extra folders that are gone, the project, or repeated are dropped when it opens.
                 third.Messages = [new("user", "Hi"), new("assistant", "Hello")];
                 third.Folders = [new(codeExtra, "write"), new(Path.Combine(codeProject, "gone"), "read"), new(codeProject, "write"), new(codeExtra + "\\", "read")];
+                third.Project = true; // the PROJECT.md checks below are a project's (a regular chat has none: ProjectSmoke)
                 _store.Save(third);
                 OpenCodeConversation(third.Id);
                 if (_codeConv != third || _store.Get(first.Id) is null || _code.History.Count != 2 || CodePanel.Children.Count != 2 || CodeExtraFolders.Count != 1 ||
@@ -2629,11 +2630,13 @@ public partial class MainWindow : Window
                 // a section header's + and folder buttons ("+new:code", "+project:code")
                 void ClickHeader(string tag) => SidebarList.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Single(b => (string?)b.Tag == tag)
                     .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                // New, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge, System Monitoring), then the CHAT section (no chats yet: its empty line) over the CODE section
-                const string top = "+New,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
+                // New, New Project, Search, the Model Control group (Model Hub, Model Settings, Remote API), Creator Suite (Images, Text to Speech) and Intelligence Lab (Skills, Learning, Memory & Knowledge, System Monitoring), then the CHAT section (no chats yet: its empty line) over the CODE section,
+                // its ungrouped chats directly under the header (no RECENTS); PROJECTS (none yet: its empty line) last
+                const string projects = ",SECTION:PROJECTS,?";
+                const string top = "+New,+New Project,+Search,GROUP:MODEL CONTROL,+Model Hub,+Model Settings,+Remote API,GROUP:CREATOR SUITE,+Images,+Text to Speech,GROUP:INTELLIGENCE LAB,+Skills,+Learning,+Memory & Knowledge,+System Monitoring,SECTION:CHAT,?,SECTION:CODE";
                 await Settle();
                 Snap("21-sidebar");
-                if (Rows() != top + ",RECENTS:code,B,A" || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
+                if (Rows() != top + ",B,A" + projects || Rows().Contains("Work in a folder") || SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { IsChecked: true }))
                     return Fail();
                 // a reply done in a conversation not open: the dot on its row, until it is opened; the working one's title sweeps, with no
                 // dot, and a reply done in the open one leaves none
@@ -2661,18 +2664,18 @@ public partial class MainWindow : Window
                 if (_store.Get(chatB.Id)?.Title != "Renamed B" || !SidebarList.Children.OfType<Grid>().Any(g => g.Children[0] is ToggleButton { Content: DockPanel { Children: [TextBlock { Text: "" }, TextBlock { Text: "Renamed B" }] } })) // the Code braces, then the title
                     return Fail();
                 ClickItem(chatB.Id, "Move down");
-                if (Rows() != top + ",RECENTS:code,A,B" || SidebarItem(chatB.Id, "Move down").IsEnabled)
+                if (Rows() != top + ",A,B" + projects || SidebarItem(chatB.Id, "Move down").IsEnabled)
                     return Fail();
                 ClickItem(chatB.Id, "Move up");
-                if (Rows() != top + ",RECENTS:code,B,A")
+                if (Rows() != top + ",B,A" + projects)
                     return Fail();
                 answer = "Smoke project";
                 ClickHeader("+project:code");
                 ClickItem(chatA.Id, "Move to Smoke project");
-                if (Rows() != top + ",▾Smoke project,A,RECENTS:code,B")
+                if (Rows() != top + ",▾Smoke project,A,B" + projects)
                     return Fail();
                 ClickRow("▾Smoke project");
-                if (Rows() != top + ",▸Smoke project,RECENTS:code,B" || _store.View().Groups is not [{ Collapsed: true }])
+                if (Rows() != top + ",▸Smoke project,B" + projects || _store.View().Groups is not [{ Collapsed: true }])
                     return Fail();
                 // An empty chat moved into a project, or archived, is kept on leaving it.
                 var emptyGrouped = _store.Create(codeProject)!;
@@ -2689,24 +2692,24 @@ public partial class MainWindow : Window
                 }
                 RefreshSidebarList();
                 ClickItem(chatB.Id, "Archive");
-                if (Rows() != top + ",▸Smoke project,RECENTS:code,▸ARCHIVED")
+                if (Rows() != top + ",▸Smoke project,▸ARCHIVED" + projects)
                     return Fail();
                 ClickRow("▸ARCHIVED");
-                if (Rows() != top + ",▸Smoke project,RECENTS:code,▾ARCHIVED,B")
+                if (Rows() != top + ",▸Smoke project,▾ARCHIVED,B" + projects)
                     return Fail();
                 _process = new Process(); // a run in another conversation leaves Delete on
                 var deleteOff = SidebarItem(chatB.Id, "Delete…").IsEnabled;
                 _process = null;
                 answer = "yes";
                 ClickItem(chatB.Id, "Delete…");
-                if (!deleteOff || Rows() != top + ",▸Smoke project,RECENTS:code" || _store.Get(chatB.Id) is not null ||
+                if (!deleteOff || Rows() != top + ",▸Smoke project" + projects || _store.Get(chatB.Id) is not null ||
                     File.Exists(Path.Combine(AppSettings.DataRoot, "conversations", chatB.Id + ".json")))
                     return Fail();
                 ClickRow("▸Smoke project");
                 ClickRow(chatA.Id);
                 await Settle();
                 Snap("22-sidebar-open");
-                if (_codeConv != chatA || _code.History.Count != 2 || CodePanel.Children.Count != 2 || Rows() != top + ",▾Smoke project,A,RECENTS:code" ||
+                if (_codeConv != chatA || _code.History.Count != 2 || CodePanel.Children.Count != 2 || Rows() != top + ",▾Smoke project,A" + projects ||
                     SidebarList.Children.Cast<UIElement>().Select(Main).Single(m => m is ToggleButton { IsChecked: true }).Tag as string != chatA.Id)
                     return Fail();
                 // A project's "+" opens a new Code chat in that project, in its chats' folder, without asking for one.
@@ -2741,7 +2744,7 @@ public partial class MainWindow : Window
                 }
 
                 // Drag and drop, through the drop handlers the rows register: a chat dropped on a project header goes to its
-                // top, on a chat takes its place (from either direction), on RECENTS leaves its project; a project dropped on
+                // top, on a chat takes its place (from either direction), on its section header (key RECENTS:code) leaves its project; a project dropped on
                 // another takes its place. A drop that does nothing there is refused.
                 var chatC = _store.Create(codeProject)!;
                 chatC.Messages = [new("user", "Gamma question")];
