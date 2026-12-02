@@ -28,7 +28,7 @@ if (typeof document !== 'undefined') {
     let r;
     try { r = await api.get('/api/skills'); } catch (err) { fail(err); return; }
     const groups = groupSkills(r.skills);
-    $('#skillgroups').replaceChildren(...(groups.length ? groups.flatMap(([title, list]) => [h('p', { class: 'secthead' }, title), h('div', { class: 'list' }, list.map(row))])
+    $('#skillgroups').replaceChildren(...(r.error ? [h('p', { class: 'hintline danger tight' }, r.error)] : []), ...(groups.length ? groups.flatMap(([title, list]) => [h('p', { class: 'secthead' }, title), h('div', { class: 'list' }, list.map(row))])
       : [h('div', { class: 'card empty' }, h('p', { class: 'muted' }, 'No skills on this PC yet. + makes one.'))]));
   }
 
