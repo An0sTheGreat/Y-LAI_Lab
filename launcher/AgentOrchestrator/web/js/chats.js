@@ -31,7 +31,7 @@ function projectRows(p) {
   return [el, ...p.items.map(c => chatRow('tpl-project-chat', c))];
 }
 
-// A project's menu (long press on its heading): Rename, Delete project (its chats move to Recents). The list reloads after each.
+// A group's menu (long press on its heading): Rename, Delete group (its chats move out of it). The list reloads after each.
 let project = null;
 function projectMenu(p) {
   project = p;
@@ -48,7 +48,7 @@ function renameProject() {
 }
 function deleteProject() {
   closeOverlays();
-  confirmSheet('Delete project', `Delete "${project.name}"? Its chats move to Recents.`, async () => {
+  confirmSheet('Delete group', `Delete "${project.name}"? Its chats are kept and move out of the group.`, async () => {
     try { await projectPost('delete'); } catch (err) { fail(err); return; }
     load();
   });

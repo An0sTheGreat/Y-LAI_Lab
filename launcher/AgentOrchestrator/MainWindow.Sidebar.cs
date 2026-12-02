@@ -599,7 +599,7 @@ public partial class MainWindow
             menu.Items.Add(PresetItem("Move up", () => StoreChange(() => _store.MoveUp(entry.Id)), index > 0));
             menu.Items.Add(PresetItem("Move down", () => StoreChange(() => _store.MoveDown(entry.Id)), index < count - 1));
             var moves = groups.Where(g => g.Id != groupId).Select(g => PresetItem($"Move to {ProjectName(g)}", () => StoreChange(() => _store.MoveToGroup(entry.Id, g.Id))))
-                .Append(groupId is null ? null : PresetItem("Remove from project", () => StoreChange(() => _store.MoveToGroup(entry.Id, null)))).OfType<MenuItem>().ToList();
+                .Append(groupId is null ? null : PresetItem("Remove from group", () => StoreChange(() => _store.MoveToGroup(entry.Id, null)))).OfType<MenuItem>().ToList();
             if (moves.Count > 0)
                 menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
             moves.ForEach(item => menu.Items.Add(item));
@@ -616,15 +616,15 @@ public partial class MainWindow
         var menu = NewPresetMenu(SidebarList);
         menu.Items.Add(PresetItem("Rename…", () =>
         {
-            if (SidebarAsk("Rename project", "Project name", "Rename", group.Name) is { } name)
+            if (SidebarAsk("Rename group", "Group name", "Rename", group.Name) is { } name)
                 StoreChange(() => _store.RenameGroup(group.Id, name));
         }));
         menu.Items.Add(PresetItem("Move up", () => StoreChange(() => _store.MoveGroupUp(group.Id)), index > 0));
         menu.Items.Add(PresetItem("Move down", () => StoreChange(() => _store.MoveGroupDown(group.Id)), index < groups.Count - 1));
         menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
-        menu.Items.Add(PresetItem("Delete project…", () =>
+        menu.Items.Add(PresetItem("Delete group…", () =>
         {
-            if (SidebarAsk("Delete project", $"Delete the project \"{ProjectName(group)}\"? Its chats are kept and move out of it, to the top of their section.", "Delete") is not null)
+            if (SidebarAsk("Delete group", $"Delete the group \"{ProjectName(group)}\"? Its chats are kept and move out of it, to the top of their section.", "Delete") is not null)
                 StoreChange(() => _store.DeleteGroup(group.Id));
         }));
         return menu;
