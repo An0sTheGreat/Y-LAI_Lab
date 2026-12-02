@@ -11,7 +11,7 @@ from pathlib import Path
 import learning
 import memory
 
-HERE = Path(__file__).resolve().parent
+from tests import ENGINE as HERE
 
 
 class MemoryTests(unittest.TestCase):

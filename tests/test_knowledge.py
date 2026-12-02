@@ -8,6 +8,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tests import ENGINE
+
 import knowledge
 import learning
 
@@ -259,7 +261,7 @@ class AnyUrlTests(TempFolder):
 
 class CliTests(TempFolder):
     def cli(self, *args: str) -> tuple[int, str]:
-        run = subprocess.run([sys.executable, str(Path(__file__).with_name("knowledge.py")), str(self.folder), *args],
+        run = subprocess.run([sys.executable, str(ENGINE / "knowledge.py"), str(self.folder), *args],
                              capture_output=True, text=True, timeout=60)
         self.assertEqual(len(run.stdout.splitlines()), 1, run.stdout + run.stderr)
         return run.returncode, run.stdout.strip()

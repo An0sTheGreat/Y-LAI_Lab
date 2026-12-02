@@ -3601,7 +3601,7 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(orchestrator.code_path(str(self.cfg / "a.txt"), folders, True), self.cfg / "a.txt")  # anywhere on this PC
         self.assertEqual(orchestrator.code_path(str(orchestrator.SYSTEM32.parent / "win.ini"), folders), orchestrator.SYSTEM32.parent / "win.ini")
         refused = [(str(orchestrator.SYSTEM32), False, "protected"), (str(orchestrator.SYSTEM32 / "drivers" / "etc" / "hosts"), True, "protected"),
-                   (str(orchestrator.SYSTEM32).upper() + "\\x.dll", False, "protected"), (str(orchestrator.ROOT / "orchestrator.py"), True, "read-only"),
+                   (str(orchestrator.SYSTEM32).upper() + "\\x.dll", False, "protected"), (str(orchestrator.ENGINE / "orchestrator.py"), True, "read-only"),
                    (str(self.shared / "x.py"), True, "read-only"), (str(self.cfg / "api_key.txt"), False, "protected")]
         for raw, write, message in refused:
             with self.subTest(raw), self.assertRaisesRegex(orchestrator.WorkflowError, message):
@@ -8008,7 +8008,7 @@ class LearnRunTests(unittest.TestCase):
         self.assertIn("FAIL rollback", out)
 
     def test_pick_families_filter(self):
-        from test_learning import answer_task
+        from tests.test_learning import answer_task
         ledger = self.learning.Ledger(self.tmp / "ledger.db")
         self.addCleanup(ledger.close)
         for fp, family in (("g1", "gsm8k"), ("b1", "bbh"), ("k1", "backlog")):

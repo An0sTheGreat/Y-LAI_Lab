@@ -952,7 +952,7 @@ public partial class MainWindow
             try
             {
                 // VOICE following MAIN gets its own copy in the same single write: a refusal or throw writes nothing
-                failed = WriteConfigs(targets, t => LauncherLogic.WriteRemoteRole(t, card.Role, remote, Path.Combine(_workflowRoot ?? "", "config.json")));
+                failed = WriteConfigs(targets, t => LauncherLogic.WriteRemoteRole(t, card.Role, remote, LauncherLogic.TemplateConfig(_workflowRoot)));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
             {

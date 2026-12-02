@@ -41,7 +41,8 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 
-ROOT = Path(__file__).resolve().parent
+ENGINE = Path(__file__).resolve().parent  # engine/: these modules and config.json, the worker config template
+ROOT = ENGINE.parent  # the Agent Orchestrator folder: prompts/, skills/, templates/, pi/, api_key.txt
 WORKFLOW_FILES = {"PROJECT.md", "STATE.md", "TASK.md", "RESULT.md", "REVIEW.md", "ISSUES.md", "config.json"}  # required to run
 CHECKPOINT_FILE = ".ao_checkpoint.json"
 HANDOFF_FILE = "HANDOFF.md"
@@ -6106,7 +6107,7 @@ def write_project(config: dict[str, Any], role: str, folders: list[dict[str, str
     target = Path(folders[0]["path"]) / "PROJECT.md"
     current = load_text(target).strip()
     convo = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in messages)
-    user = (f"TEMPLATE\n{load_text(ROOT / 'PROJECT.md').strip()}\n\n" + (f"CONVERSATION\n{convo}\n\n" if convo else "")
+    user = (f"TEMPLATE\n{load_text(ROOT / 'templates' / 'PROJECT.md').strip()}\n\n" + (f"CONVERSATION\n{convo}\n\n" if convo else "")
             + f"NOTES\n{str(notes or '').strip() or '(none)'}" + (f"\n\nCURRENT PROJECT.md\n{current}" if current else ""))
     system = f"{prompt_text('project_writer.txt').strip()}\n\n{folders_context(folders)}"
     text = code_loop(config, role, system, [{"role": "user", "content": user}], CODE_TOOLS[:3], code_handlers(folders))
@@ -6735,7 +6736,7 @@ def _run() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", type=Path, default=ROOT, help="Project code root (default: this folder)")
+    parser.add_argument("--project", type=Path, default=ENGINE, help="Project code root (default: the engine folder, whose config.json is the template)")
     parser.add_argument("--non-interactive", action="store_true", help="Fail instead of waiting for model swaps")
     parser.add_argument("--once", action="store_true", help="Stop after one task passes (lead run: after the first recorded item)")
     parser.add_argument("--pipeline", action="store_true", help="Legacy: run the Planner -> Implementer -> Reviewer task pipeline "

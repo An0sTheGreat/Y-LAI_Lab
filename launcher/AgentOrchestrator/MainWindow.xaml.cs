@@ -1570,7 +1570,7 @@ public partial class MainWindow : Window
             await Settle();
             // The worker config follows a project's preset too, and takes the roles itself with no project; the template never changes.
             var workerConfig = LauncherLogic.EnsureWorkerConfig(_workflowRoot!);
-            var templateBytes = File.ReadAllBytes(Path.Combine(_workflowRoot!, "config.json"));
+            var templateBytes = File.ReadAllBytes(LauncherLogic.TemplateConfig(_workflowRoot));
             double Temperature(string path) => (double)JsonNode.Parse(File.ReadAllText(path))!["roles"]!["planner"]!["sampling"]!["temperature"]!;
             if (Cards() != saved || Temperature(presetConfig) != 0.3 || Temperature(workerConfig) != 0.3 ||
                 _settings.WorkflowMode != "dual" || !CardFor("implementer")!.Hidden || CardFor("reviewer")!.Hidden)
@@ -1585,7 +1585,7 @@ public partial class MainWindow : Window
             ProjectPath = "";
             ApplyPreset(_settings.Presets.Single(p => p.Name == "Smoke"));
             ProjectPath = presetProject;
-            if (Temperature(workerConfig) != 0.3 || !File.ReadAllBytes(Path.Combine(_workflowRoot!, "config.json")).SequenceEqual(templateBytes))
+            if (Temperature(workerConfig) != 0.3 || !File.ReadAllBytes(LauncherLogic.TemplateConfig(_workflowRoot)).SequenceEqual(templateBytes))
                 return Fail();
             DeletePreset(_settings.Presets.Single(p => p.Name == "Smoke"));
             if (_settings.Presets.Any(p => p.Name == "Smoke"))
@@ -1596,7 +1596,7 @@ public partial class MainWindow : Window
             RefreshWorkerTab(force: true);
 
             // The workflow root's config.json is the project template: syncing with it selected must leave it untouched.
-            var templatePath = Path.Combine(_workflowRoot ?? "", "config.json");
+            var templatePath = LauncherLogic.TemplateConfig(_workflowRoot);
             var templateBefore = File.ReadAllBytes(templatePath);
             ProjectPath = _workflowRoot ?? "";
             SyncCustomWorkers();
@@ -1690,7 +1690,7 @@ public partial class MainWindow : Window
                 _restartConfirm = _ => true;
                 _restartRecycle = path => { if (Path.GetFileName(path) == "app.js") throw new IOException("locked"); Delete(path); };
                 if (RestartProject(restartProject) || Directory.Exists(Path.Combine(restartProject, ".ao_old.txt")) || File.Exists(Path.Combine(restartProject, ".ao_old.txt")) ||
-                    !File.Exists(Path.Combine(restartProject, "app.js")) || File.ReadAllText(Path.Combine(restartProject, "STATE.md")) == File.ReadAllText(Path.Combine(_workflowRoot!, "STATE.md")) ||
+                    !File.Exists(Path.Combine(restartProject, "app.js")) || File.ReadAllText(Path.Combine(restartProject, "STATE.md")) == File.ReadAllText(LauncherLogic.TemplateFile(_workflowRoot!, "STATE.md")) ||
                     !_log.ToString().Contains("app.js could not be moved to the Recycle Bin"))
                     return Fail();
                 // Confirmed: only PROJECT.md and .git survive, then init adds the template files; PROJECT.md is unchanged.
@@ -1701,7 +1701,7 @@ public partial class MainWindow : Window
                     File.ReadAllText(Path.Combine(restartProject, ".git", "HEAD")) != "ref: refs/heads/main" ||
                     Directory.GetFileSystemEntries(restartProject).Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(
                         LauncherLogic.ProjectFiles.Append(".git").Order(StringComparer.OrdinalIgnoreCase)) is false ||
-                    File.ReadAllText(Path.Combine(restartProject, "STATE.md")) != File.ReadAllText(Path.Combine(_workflowRoot!, "STATE.md")) ||
+                    File.ReadAllText(Path.Combine(restartProject, "STATE.md")) != File.ReadAllText(LauncherLogic.TemplateFile(_workflowRoot!, "STATE.md")) ||
                     CodeStartButton.Content as string != "Start Task")
                     return Fail();
                 // The template folder is refused before anything is asked or recycled.
@@ -1819,6 +1819,13 @@ public partial class MainWindow : Window
             if (Directory.Exists(presetProject))
                 Directory.Delete(presetProject, recursive: true);
         }
+        // The chat and Code checks work in a project with a PROJECT.md, so Start project is offered after a turn. The Agent
+        // Orchestrator folder (the startup project here) has none since the templates moved to templates\. The smoke data
+        // folder is deleted when the smoke ends.
+        var smokeProject = Path.Combine(AppSettings.DataRoot, "smoke-project");
+        Directory.CreateDirectory(smokeProject);
+        File.Copy(LauncherLogic.TemplateFile(_workflowRoot!, "PROJECT.md"), Path.Combine(smokeProject, "PROJECT.md"), overwrite: true);
+        ProjectPath = smokeProject;
         // Chat view, driven without Python: worker menu, target chip, Single and Multi turns fed by fake events.
         {
             var outputCount = OutputPanel.Children.Count;
@@ -2496,7 +2503,7 @@ public partial class MainWindow : Window
                 string? opened = null;
                 _openProjectMd = file => opened = file;
                 StartProjectMdFromTemplate(); // no button any more; the copy itself still works
-                if (File.ReadAllText(mdTarget) != File.ReadAllText(Path.Combine(_workflowRoot!, "PROJECT.md")) || opened != mdTarget || EmptyState() != withMd)
+                if (File.ReadAllText(mdTarget) != File.ReadAllText(LauncherLogic.TemplateFile(_workflowRoot!, "PROJECT.md")) || opened != mdTarget || EmptyState() != withMd)
                     return Fail();
                 // The Agent Orchestrator folder: added without asking, but only Read only, and never a Code project (no process starts).
                 (pick, answer) = (_workflowRoot!, "write");
@@ -5199,7 +5206,7 @@ public partial class MainWindow : Window
         string active;
         try { active = LauncherLogic.ActiveConfigPath(project, _workflowRoot); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { active = ""; }
-        foreach (var path in new[] { active, _workflowRoot is null ? "" : Path.Combine(_workflowRoot, "config.json") })
+        foreach (var path in new[] { active, _workflowRoot is null ? "" : LauncherLogic.TemplateConfig(_workflowRoot) })
         {
             try
             {
@@ -5662,7 +5669,7 @@ public partial class MainWindow : Window
                         Log(notice);
                         Toast(notice, "#F7C873");
                     }
-                skipped = LauncherLogic.WriteCustomWorkers(path, CurrentWorkers(), Path.Combine(_workflowRoot ?? "", "config.json"));
+                skipped = LauncherLogic.WriteCustomWorkers(path, CurrentWorkers(), LauncherLogic.TemplateConfig(_workflowRoot));
             }
             if (collectSkipped is not null)
                 collectSkipped.AddRange(skipped);
@@ -5898,7 +5905,7 @@ public partial class MainWindow : Window
         WorkerPreset preset;
         try
         {
-            preset = LauncherLogic.CapturePreset(name, Path.Combine(_workflowRoot ?? "", "config.json"), Roles.Select(r => new WorkerSetting { Id = r }));
+            preset = LauncherLogic.CapturePreset(name, LauncherLogic.TemplateConfig(_workflowRoot), Roles.Select(r => new WorkerSetting { Id = r }));
             if (ChatShown)
                 preset.ChatCards = []; // a new Chat setup: LEAD alone
         }
