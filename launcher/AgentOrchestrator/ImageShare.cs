@@ -27,6 +27,10 @@ internal static class ImageShare
     public const string UsagePath = "/share/usage"; // the profile's token usage, every PC's (UsageStats.Receive)
     // GET: this PC's followed knowledge feeds; POST {"action":"add"|"remove","url"}: changes them; both answer the list (MainWindow.FeedSync.cs).
     public const string FeedsPath = "/share/feeds";
+    // GET: this PC's own skills' manifest; GET ?name=: one skill's folder; POST {"action":"put"|"delete",...}: changes one and answers
+    // the manifest (MainWindow.SkillSync.cs). Its body may be up to MaxSkillBody, for a caller with the key.
+    public const string SkillsPath = "/share/skills";
+    public const int MaxSkillBody = 8 << 20; // a 5 MB skill (MainWindow.SkillSyncCap) as base64 in JSON
     // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
     public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -92,13 +96,13 @@ internal static class ImageShare
         return (new(first[0], target[0], headers, [], target.Length > 1 ? target[1] : ""), lines, buffer[(end + 4)..filled]);
     }
 
-    public static async Task<Request> ReadBodyAsync(Stream stream, Request request, byte[] rest, CancellationToken ct)
+    public static async Task<Request> ReadBodyAsync(Stream stream, Request request, byte[] rest, CancellationToken ct, int max = MaxBody)
     {
         long length = 0;
         if (request.Headers.TryGetValue("Content-Length", out var text) && !long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out length))
             throw new HttpError(400, "Bad Content-Length");
-        if (length > MaxBody)
-            throw new HttpError(413, $"The body is over {MaxBody} bytes");
+        if (length > max)
+            throw new HttpError(413, $"The body is over {max} bytes");
         var body = new byte[length];
         var have = (int)Math.Min(rest.Length, length);
         rest.AsSpan(0, have).CopyTo(body);
@@ -112,7 +116,7 @@ internal static class ImageShare
     {
         if (Unauthorized(request, key) is { } refused)
             return refused;
-        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", LoadPath or ProfilePath or FeedsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
+        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
         return method is null ? Error(404, $"No such path: {request.Path}") : request.Method == method ? null : Error(405, $"{request.Path} takes {method}");
     }
 
@@ -279,6 +283,13 @@ internal static class ImageShare
 
     public static Task<string> ChangeFeedAsync(HttpClient http, string baseUrl, string key, string action, string url, CancellationToken ct) =>
         SendAsync(http, new(HttpMethod.Post, baseUrl + FeedsPath) { Content = new StringContent(JsonSerializer.Serialize(new { action, url }), Encoding.UTF8, "application/json") }, key, ct);
+
+    // The primary PC's skills manifest, or one skill's folder (name); a change (put or delete) answers the manifest after it.
+    public static Task<string> FetchSkillsAsync(HttpClient http, string baseUrl, string key, string? name, CancellationToken ct) =>
+        SendAsync(http, new(HttpMethod.Get, baseUrl + SkillsPath + (name is null ? "" : "?name=" + Uri.EscapeDataString(name))), key, ct);
+
+    public static Task<string> ChangeSkillAsync(HttpClient http, string baseUrl, string key, string body, CancellationToken ct) =>
+        SendAsync(http, new(HttpMethod.Post, baseUrl + SkillsPath) { Content = new StringContent(body, Encoding.UTF8, "application/json") }, key, ct);
 
     public static async Task<Profile?> FetchProfileAsync(HttpClient http, string baseUrl, string key, CancellationToken ct) =>
         ParseProfile(await SendAsync(http, new(HttpMethod.Get, baseUrl + ProfilePath), key, ct));
@@ -462,7 +473,8 @@ internal static class ImageShare
                         read.CancelAfter(ReadTimeout); // a stalled client is dropped
                         (request, lines, rest) = await ReadHeadAsync(stream, read.Token);
                         if (!Proxied(request.Path))
-                            request = await ReadBodyAsync(stream, request, rest, read.Token);
+                            request = await ReadBodyAsync(stream, request, rest, read.Token,
+                                request.Path == SkillsPath && Unauthorized(request, key()) is null ? MaxSkillBody : MaxBody); // only the key's holder sends a big one
                     }
                     var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
                     request = request with { Remote = remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote };
@@ -614,6 +626,9 @@ internal static class ImageShare
         Assert(Check(R("GET", FeedsPath, null), "key")?.Status == 401 && Check(R("GET", FeedsPath, "Bearer key"), "key") is null &&
             Check(R("POST", FeedsPath, "Bearer key"), "key") is null && Check(R("PUT", FeedsPath, "Bearer key"), "key")?.Status == 405,
             "/share/feeds: GET and POST with the key, 401 without");
+        Assert(Check(R("GET", SkillsPath, null), "key")?.Status == 401 && Check(R("GET", SkillsPath, "Bearer key"), "key") is null &&
+            Check(R("POST", SkillsPath, "Bearer key"), "key") is null && Check(R("PUT", SkillsPath, "Bearer key"), "key")?.Status == 405,
+            "/share/skills: GET and POST with the key, 401 without");
         Assert(Parse("GET /share/load?model=Qwen%20%C2%B7%20Q4 HTTP/1.1\r\n\r\n") is { Path: LoadPath, Query: "model=Qwen%20%C2%B7%20Q4" } && Parse("GET /x HTTP/1.1\r\n\r\n").Query == "",
             "the query"); 
 

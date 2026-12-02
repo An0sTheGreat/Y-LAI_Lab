@@ -316,7 +316,7 @@ public partial class MainWindow
             ("POST", project + "rename" or project + "delete") => WebNotFound, // no id
             ("POST", _) when path.StartsWith(project) && path.EndsWith("/rename") => await Dispatcher.InvokeAsync(() => WebRenameProject(path[project.Length..^"/rename".Length], WebBody(body))),
             ("POST", _) when path.StartsWith(project) && path.EndsWith("/delete") => await Dispatcher.InvokeAsync(() => WebDeleteProject(path[project.Length..^"/delete".Length])),
-            ("GET", "/api/skills") => await Dispatcher.InvokeAsync(WebSkills),
+            ("GET", "/api/skills") => await await Dispatcher.InvokeAsync(WebSkillsAsync),
             ("GET", "/api/skill") => await Dispatcher.InvokeAsync(() => WebSkill(query.GetValueOrDefault("key"))),
             ("POST", "/api/skills/set") => await Dispatcher.InvokeAsync(() => WebSetSkill(WebBody(body))),
             ("POST", "/api/skills/new") => await Dispatcher.InvokeAsync(() => WebNewSkill(WebBody(body))),
@@ -737,6 +737,8 @@ public partial class MainWindow
                 return Fail("knowledge: " + knowledge);
             if (await FeedSyncSmoke() is { } feedSync)
                 return Fail("feed sync: " + feedSync);
+            if (await SkillSyncSmoke() is { } skillSync)
+                return Fail("skill sync: " + skillSync);
 
             // the server stops with a stream open: its subscription goes
             if (_store.Create("", "chat") is not { } idle)

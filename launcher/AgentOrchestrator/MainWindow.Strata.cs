@@ -824,6 +824,7 @@ public partial class MainWindow
             return Fail($"after a hung call the next start: state {_strataState}, calls [{Calls()}]");
 
         // Strata stops by itself while starting: its error is toasted within two polls, not after 20 minutes.
+        await Until(() => !_strataPolling); // a status call already in flight would answer "loading" and count as a third
         fakeState = "failed";
         Clear();
         if (!await Until(() => _strataState == "off") || !ToastsOf("Strata: smoke load failed").Any() || Count("runtime status") > 2)

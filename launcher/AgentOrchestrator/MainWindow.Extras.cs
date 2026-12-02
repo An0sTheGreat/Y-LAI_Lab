@@ -235,6 +235,11 @@ public partial class MainWindow
     // Creates <skills>\<name>\SKILL.md from a template, turns it on and opens it for editing.
     private void NewSkill()
     {
+        if (SkillsReadOnly)
+        {
+            Toast(SkillsOfflineWhy, "#F7C873");
+            return;
+        }
         if (SidebarAsk("New skill", "Name the skill. Its SKILL.md opens so you can write when to use it and its instructions.", "Create", "") is not { } raw)
             return;
         var name = raw.Trim();
@@ -264,6 +269,7 @@ public partial class MainWindow
         SetSkill(name, true);
         if (SkillsView.Visibility == Visibility.Visible)
             RenderSkillsPage();
+        _ = SyncSkillsAsync(); // to the primary PC (MainWindow.SkillSync.cs); later edits in the editor go on the next sync
         if (_codeChoice is null) // not under --ui-smoke
             Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
     }
