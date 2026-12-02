@@ -744,6 +744,8 @@ public partial class MainWindow
                 return Fail("feed sync: " + feedSync);
             if (await SkillSyncSmoke() is { } skillSync)
                 return Fail("skill sync: " + skillSync);
+            if (await MemorySyncSmoke() is { } memorySync)
+                return Fail("memory sync: " + memorySync);
 
             // the server stops with a stream open: its subscription goes
             if (_store.Create("", "chat") is not { } idle)

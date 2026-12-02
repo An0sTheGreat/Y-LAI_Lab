@@ -246,6 +246,8 @@ public partial class MainWindow
             return await ServeStrataAsync(request);
         if (request.Path == ImageShare.FeedsPath)
             return await await Dispatcher.InvokeAsync(() => ServeFeedsAsync(request)); // MainWindow.FeedSync.cs
+        if (request.Path == ImageShare.MemoryPath)
+            return await await Dispatcher.InvokeAsync(() => ServeMemoryAsync(request)); // MainWindow.MemorySync.cs
         if (request.Path == ImageShare.SkillsPath)
             return await Dispatcher.InvokeAsync(() => ServeSkills(request)); // MainWindow.SkillSync.cs
         if (request.Path == ImageShare.LoadPath)

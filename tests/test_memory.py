@@ -121,6 +121,139 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(memory.save_extracted(mem, items), 1)
         self.assertEqual(len(mem.items()), 2)
 
+    def pc(self, name: str) -> "memory.Memory":
+        folder = self.folder / name
+        folder.mkdir()
+        mem = memory.Memory(folder)
+        self.addCleanup(mem.close)
+        return mem
+
+    @staticmethod
+    def sync(here: "memory.Memory", primary: "memory.Memory") -> None:
+        """One sync as the app does it: here's export into the primary, the primary's merged export back here."""
+        primary.import_records(here.export())
+        here.import_records(primary.export())
+
+    @staticmethod
+    def texts(mem: "memory.Memory") -> list[str]:
+        return sorted(i["text"] for i in mem.items())
+
+    def test_sync_merges_dedups_edits_and_deletes(self):
+        here, primary = self.pc("here"), self.pc("primary")
+        here.add("fact", "Only this PC knows Sam keeps bees")
+        primary.add("fact", "Only the primary knows Sam rows on Sundays")
+        here.add("preference", "Sam likes strong green tea")
+        primary.add("preference", "sam likes strong green tea.")
+        self.sync(here, primary)
+        self.sync(here, primary)  # the tombstone of the losing copy reaches both
+        both = ["Only the primary knows Sam rows on Sundays", "Only this PC knows Sam keeps bees", "Sam likes strong green tea"]
+        self.assertEqual([t.lower().rstrip(".") for t in self.texts(here)], [t.lower() for t in both])
+        self.assertEqual(self.texts(here), self.texts(primary))  # the same copy (the smaller uid) kept on both
+        self.assertEqual({i["uid"] for i in here.items()}, {i["uid"] for i in primary.items()})
+        # an edit on the primary and a delete here both reach the other PC; the newer change wins
+        bees = next(i for i in here.items() if "bees" in i["text"])
+        rows = next(i for i in primary.items() if "rows" in i["text"])
+        time.sleep(0.01)
+        primary.edit(rows["id"], "Sam rows on Saturdays now")
+        here.delete(bees["id"])
+        version = here.version()
+        self.sync(here, primary)
+        self.assertIn("Sam rows on Saturdays now", self.texts(here))
+        self.assertNotIn("bees", " ".join(self.texts(primary)))
+        self.assertEqual(primary.search("bees", 5), [])
+        self.assertEqual(here.search("Saturdays", 5)[0]["text"], "Sam rows on Saturdays now")
+        self.assertGreater(here.version(), version)
+        # a deleted item stays deleted: an older copy of it does not bring it back, and nothing changes on a second sync
+        self.assertEqual(here.import_records([{**r, "deleted": False, "text": "Sam keeps bees", "updated": r["updated"] - 60}
+                                              for r in primary.export() if r["uid"] == bees["uid"]]), 0)
+        self.assertEqual((primary.import_records(here.export()), here.import_records(primary.export())), (0, 0))
+        # a delete leaves no text behind, and a new item may say what a deleted one said
+        self.assertTrue(all(r["text"] == "" for r in here.export() if r["deleted"]))
+        self.assertIsNotNone(here.add("fact", "Only this PC knows Sam keeps bees"))
+
+    def test_change_beats_a_version_from_a_clock_ahead(self):
+        from unittest import mock
+        for change in ("edit", "delete"):
+            with self.subTest(change):
+                a, b = self.pc("a-" + change), self.pc("b-" + change)
+                with mock.patch.object(memory.time, "time", return_value=time.time() + 3600):  # A's clock is an hour ahead
+                    a.add("fact", "Sam keeps bees")
+                self.sync(b, a)
+                item = b.items()[0]
+                b.edit(item["id"], "Sam keeps wasps now") if change == "edit" else b.delete(item["id"])
+                self.sync(b, a)
+                want = ["Sam keeps wasps now"] if change == "edit" else []
+                self.assertEqual((self.texts(a), self.texts(b)), (want, want))
+
+    def test_two_processes_open_an_old_store_at_once(self):
+        import sqlite3
+        import threading
+        db = sqlite3.connect(str(self.folder / "memory.db"))
+        db.executescript("""CREATE TABLE items (id INTEGER PRIMARY KEY, kind TEXT, text TEXT, reason TEXT, created REAL,
+            updated REAL); INSERT INTO items VALUES (1, 'fact', 'Sam lives in Leeds', '', 1.0, 1.0);""")
+        db.close()
+        # both read the old columns before either adds any, as two processes starting together can
+        real, gate = sqlite3.connect, threading.Barrier(2, timeout=1)
+
+        class Racing(sqlite3.Connection):
+            def execute(self, sql, *args):
+                result = super().execute(sql, *args)
+                if sql.startswith("PRAGMA table_info"):
+                    rows = result.fetchall()
+                    try:
+                        gate.wait()
+                    except threading.BrokenBarrierError:
+                        pass  # the other one waits on the write lock: what the fix does
+                    return iter(rows)
+                return result
+
+        errors, opened = [], []
+
+        def open_store():
+            try:
+                opened.append(memory.Memory(self.folder))
+            except Exception as e:  # noqa: BLE001 - the test reports any failure
+                errors.append(e)
+
+        from unittest import mock
+        with mock.patch.object(memory.sqlite3, "connect", lambda *a, **k: real(*a, factory=Racing, check_same_thread=False, **k)):
+            threads = [threading.Thread(target=open_store) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+        for mem in opened:
+            self.addCleanup(mem.close)
+        self.assertEqual(errors, [])
+        self.assertEqual([i["text"] for i in opened[0].items()], ["Sam lives in Leeds"])
+
+    def test_import_skips_what_is_not_a_record(self):
+        mem = self.memory()
+        good = {"uid": "a1", "kind": "fact", "text": "Sam has a red bike", "reason": "", "created": 1.0, "updated": 1.0,
+                "deleted": False}
+        bad = [None, "x", {**good, "uid": ""}, {**good, "uid": 5}, {**good, "kind": "mood"}, {**good, "text": 3},
+               {**good, "updated": "soon"}, {**good, "created": True}, {**good, "text": "   "}, {**good, "uid": "u" * 65}]
+        self.assertEqual(mem.import_records(bad), 0)
+        self.assertEqual(mem.import_records([good]), 1)
+        self.assertEqual([(i["uid"], i["text"]) for i in mem.items()], [("a1", "Sam has a red bike")])
+
+    def test_store_from_before_sync_gets_uids(self):
+        import sqlite3
+        db = sqlite3.connect(str(self.folder / "memory.db"))
+        db.executescript("""CREATE TABLE items (id INTEGER PRIMARY KEY, kind TEXT, text TEXT, reason TEXT, created REAL,
+            updated REAL); CREATE VIRTUAL TABLE items_fts USING fts5(text, reason);
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO items VALUES (1, 'fact', 'Sam lives in Leeds', '', 1.0, 1.0), (2, 'fact', 'Sam has a dog', '', 2.0, 2.0);
+            INSERT INTO items_fts (rowid, text, reason) VALUES (1, 'Sam lives in Leeds', ''), (2, 'Sam has a dog', '');""")
+        db.commit()
+        db.close()
+        mem = self.memory()
+        uids = [i["uid"] for i in mem.items()]
+        self.assertEqual(([i["id"] for i in mem.items()], len(set(uids)), all(len(u) == 32 for u in uids)), ([1, 2], 2, True))
+        self.assertEqual(mem.search("Leeds", 5)[0]["id"], 1)
+        mem.close()
+        self.assertEqual([i["uid"] for i in self.memory().items()], uids)  # kept on reopening
+
     def test_cli_round_trip(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
@@ -137,7 +270,16 @@ class MemoryTests(unittest.TestCase):
         listed = json.loads(run("list")[1][0])
         self.assertEqual(([i["text"] for i in listed["items"]], listed["version"]), (["Likes green tea"], 2))
         self.assertEqual(json.loads(run("delete", str(new_id))[1][0]), {"ok": True, "version": 3})
-        for bad in (("delete", "999"), ("add", "mood", "x"), ("frobnicate",), ("edit", "x", "y")):
+        exported = json.loads(run("export")[1][0])["records"]
+        self.assertEqual([(r["text"], r["deleted"]) for r in exported], [("", True)])
+        sent = self.folder / "sent.json"
+        sent.write_text(json.dumps({"records": [{"uid": "b2", "kind": "fact", "text": "Owns a kayak", "reason": "",
+                                                 "created": 1.0, "updated": 1.0, "deleted": False}]}), encoding="utf-8")
+        merged = json.loads(run("import", str(sent))[1][0])
+        self.assertEqual((merged["changed"], [r["text"] for r in merged["records"]]), (1, ["", "Owns a kayak"]))
+        (self.folder / "bad.json").write_text("[]", encoding="utf-8")
+        for bad in (("delete", "999"), ("add", "mood", "x"), ("frobnicate",), ("edit", "x", "y"), ("delete", str(new_id)),
+                    ("import", str(self.folder / "bad.json")), ("import", str(self.folder / "none.json"))):
             code, out = run(*bad)
             self.assertEqual(code, 1, bad)
             self.assertEqual(len(out), 1, bad)
