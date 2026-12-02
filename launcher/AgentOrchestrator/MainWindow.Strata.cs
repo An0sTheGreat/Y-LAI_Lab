@@ -1121,6 +1121,19 @@ public partial class MainWindow
             || ChatStrataReady.Visibility != Visibility.Visible && CodeStrataReady.Visibility != Visibility.Visible && ChatScroll.IsVisible)
             return Fail($"the turn's wait for Strata: done {ready.IsCompleted}, state {_strataState}, spinner {ChatStrataSpin.Visibility}");
         await StrataStopHereAsync();
+
+        // Any chat model loading (Load models; a turn's own load) spins there too, saying what loads.
+        (_loadingRole, _loadingTitle) = ("smoke", "Coder");
+        RefreshChatInput();
+        var loadShown = (ChatStrataSpin.Visibility, ChatBusyText.Text);
+        (_loadingRole, _chatBusy, _turnLoading) = (null, true, "Lead");
+        RefreshChatInput();
+        var turnShown = (CodeStrataSpin.Visibility, CodeBusyText.Text);
+        (_chatBusy, _turnLoading) = (false, null);
+        RefreshChatInput();
+        if (loadShown is not (Visibility.Visible, "Loading Coder…") || turnShown.Visibility != Visibility.Visible || !turnShown.Text.StartsWith("Loading the Lead model…")
+            || ChatStrataSpin.Visibility == Visibility.Visible)
+            return Fail($"a model loading: Load models {loadShown}, a turn's load {turnShown}, after {ChatStrataSpin.Visibility}");
         return true;
     }
 }

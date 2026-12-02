@@ -251,22 +251,30 @@ public partial class MainWindow
             var status = runActive ? $"A project run is using the models; {(c.IsCode ? "Code" : "chat")} is available when it finishes."
                 : mine ? "Replying…" + queued : _chatBusy ? $"{(_turn.IsCode == c.IsCode ? (c.IsCode ? "Another conversation's" : "Another chat's") : c.IsCode ? "A chat" : "A Code")} reply is using the models;" + queued
                 : "";
-            // Strata starting (a turn waiting for it, a start after a picture, the pill's): a spinner and its clock in the box
-            var strataStarting = _strataState == "starting";
-            if (strataStarting)
+            // A model loading (Strata starting: a turn waiting for it, a start after a picture, the pill's; Load models; a turn's own
+            // model load): a spinner and what loads in the box
+            string? loading = null;
+            if (_strataState == "starting")
             {
                 var since = DateTime.Now - _strataSince;
-                status = (mine && _strataWaitCts is not null ? "Starting Strata, the message goes when it is ready… " : "Strata is starting… ")
-                    + $"{(int)since.TotalMinutes}:{since.Seconds:00}" + (status.Length > 0 && !mine ? " · " + status : "");
+                loading = (mine && _strataWaitCts is not null ? "Starting Strata, the message goes when it is ready… " : "Strata is starting… ")
+                    + $"{(int)since.TotalMinutes}:{since.Seconds:00}";
             }
+            else if (_loadingRole is not null)
+                loading = $"Loading {_loadingTitle}…";
+            else if (_chatBusy && _turnLoading is not null)
+                loading = $"Loading the {_turnLoading} model…";
+            if (loading is not null)
+                status = loading + (status.Length > 0 && !mine ? " · " + status : "");
+            var spinning = loading is not null;
             var spin = c.IsCode ? CodeStrataSpin : ChatStrataSpin;
-            if ((spin.Visibility == Visibility.Visible) != strataStarting)
+            if ((spin.Visibility == Visibility.Visible) != spinning)
             {
-                spin.Visibility = strataStarting ? Visibility.Visible : Visibility.Collapsed;
-                spin.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, strataStarting
+                spin.Visibility = spinning ? Visibility.Visible : Visibility.Collapsed;
+                spin.RenderTransform.BeginAnimation(RotateTransform.AngleProperty, spinning
                     ? new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(1)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever } : null);
             }
-            c.Busy.Margin = new Thickness(strataStarting ? 18 : 0, 0, 8, 0);
+            c.Busy.Margin = new Thickness(spinning ? 18 : 0, 0, 8, 0);
             c.Busy.Text = status;
             c.Busy.ToolTip = status;
             c.Busy.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -519,6 +527,8 @@ public partial class MainWindow
     }
 
     private string? _loadingRole; // the role Load models is loading; null: none
+    private string _loadingTitle = ""; // its name, for the message box's spinner
+    private string? _turnLoading; // the model a turn's engine is loading ("loading" until "model"); null: none
 
     // One engine process loads the role's model with the chat's config.json (as a message would) and leaves it loaded.
     private async Task LoadRoleAsync(string role, string title)
@@ -531,7 +541,7 @@ public partial class MainWindow
             Toast("Not loaded: config.json could not be updated", "#FF667A");
             return;
         }
-        _loadingRole = role;
+        (_loadingRole, _loadingTitle) = (role, title);
         LoadModelsText.Text = $"Loading {title}…";
         // llama-server reports no load progress: the bar fills at the pace of this role's last load (20 s the first time),
         // holds at 95% if this one takes longer, and fills on success
@@ -1151,6 +1161,7 @@ public partial class MainWindow
         _turn = c;
         _turnWorker = _settings.ChatWorker;
         _turnRole = role;
+        _turnLoading = null;
         _pendingUser = text;
         _codeStartRequested = false;
         _turnTitle = null; // a title from an earlier, unsaved turn never lands on this one
@@ -1495,6 +1506,8 @@ public partial class MainWindow
                 SetChatStatus($"Loading the {name} model…");
                 Log($"[{name}] loading {Str(ev, "path")} ...");
                 RecordLlamaPort(card, ev);
+                _turnLoading = name;
+                RefreshChatInput(); // the message box's spinner
                 break;
             case "unloading":
                 Toast($"Unloading {Str(ev, "model")} to make room", "#F7C873");
@@ -1507,6 +1520,11 @@ public partial class MainWindow
                 Activate(role, "Working");
                 RecordLlamaPort(card, ev);
                 card?.SetModel(ModelInfoFor(role, Str(ev, "id")));
+                if (_turnLoading is not null)
+                {
+                    _turnLoading = null;
+                    RefreshChatInput();
+                }
                 SetChatStatus($"{name} is working…");
                 Log($"[{name}] {Str(ev, "id")}");
                 break;
