@@ -227,6 +227,14 @@ Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy on
 
 The app and local models. No Tailscale, no Strata, nothing to sign in to.
 
+> Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC, local only: no Tailscale, no Strata.
+> Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
+> 1. Prerequisites. Install only what is missing, with winget, then open a fresh shell and confirm each version:
+> …
+
+<details>
+<summary><b>Show the full prompt</b> (copy button inside)</summary>
+
 ```text
 Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC, local only: no Tailscale, no Strata.
 Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
@@ -257,9 +265,19 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
 ```
 
+</details>
+
 ### Option 2: Full feature set
 
 Everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
+
+> Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
+> Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
+> Never type passwords, sign-in or verification codes, or API keys for me: hand those steps to me.
+> …
+
+<details>
+<summary><b>Show the full prompt</b> (copy button inside)</summary>
 
 ```text
 Please set up Y-LAI Lab (formerly Agent Orchestrator, https://github.com/An0sTheGreat/Y-LAI_Lab) on this Windows PC with the full feature set: local models, Tailscale for my phone and other PCs, Strata, and hosted models.
@@ -296,6 +314,8 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Tell me plainly what stays local and what leaves the PC: models, chats, code, memory, voice and images stay here; the phone app and model sharing go only between my own devices, encrypted by Tailscale; hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads use the internet when I use them.
 Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
 ```
+
+</details>
 
 ## Manual install
 
