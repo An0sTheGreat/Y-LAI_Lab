@@ -210,6 +210,7 @@ public partial class MainWindow
 
     private async Task RefreshMemory(string? error = null, string? note = null)
     {
+        await SyncMemoryAsync(); // a connected PC's memory and the primary's (MainWindow.MemorySync.cs): on opening and after each change
         var (list, listError) = await RunLearningAsync("memory.py", LauncherLogic.LearningFolder, "list");
         RenderMemoryPage(list, error ?? listError, note);
     }
@@ -229,6 +230,16 @@ public partial class MainWindow
         if (_learningPage != "mk" || _memorySection is not { } page)
             return;
         page.Children.Clear();
+        var readOnly = MemoryReadOnly; // a connected PC that can't reach the primary's memory (MainWindow.MemorySync.cs)
+        T Changes<T>(T control) where T : Control
+        {
+            if (readOnly)
+            {
+                (control.IsEnabled, control.ToolTip) = (false, MemoryOfflineWhy);
+                ToolTipService.SetShowOnDisabled(control, true);
+            }
+            return control;
+        }
         var kind = new ComboBox { Tag = "MemoryKind", Width = 130, ItemsSource = new[] { "fact", "preference", "decision", "wording" }, SelectedIndex = 0,
             Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         TextBox? text = null;
@@ -237,12 +248,13 @@ public partial class MainWindow
             if (text!.Text.Trim() is { Length: > 0 } t)
                 _ = ChangeMemory("add", (string)kind.SelectedItem, t);
         }
-        text = LearningBox("MemoryText", "Something to remember", Add);
-        var add = LearningButton("Add", "MemoryAdd", Add);
+        text = Changes(LearningBox("MemoryText", "Something to remember", Add));
+        var add = Changes(LearningButton("Add", "MemoryAdd", Add));
+        Changes(kind);
         DockPanel.SetDock(kind, Dock.Left);
         DockPanel.SetDock(add, Dock.Right);
         page.Children.Add(new DockPanel { Margin = new Thickness(0, 14, 0, 0), Children = { kind, add, text } });
-        LearningStatus(page, error, note);
+        LearningStatus(page, error ?? _memoryNote, note ?? (readOnly ? MemoryOfflineLine : null));
 
         var items = list is { ValueKind: JsonValueKind.Object } l && l.TryGetProperty("items", out var i) && i.ValueKind == JsonValueKind.Array
             ? i.EnumerateArray().Reverse().ToList() : []; // newest first
@@ -262,7 +274,7 @@ public partial class MainWindow
             if (Str(item, "reason") is { Length: > 0 } reason)
                 body.Children.Add(LearningText("Reason: " + reason, 11.5));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-            buttons.Children.Add(LearningButton("Edit", "MemoryEdit:" + id, () =>
+            buttons.Children.Add(Changes(LearningButton("Edit", "MemoryEdit:" + id, () =>
             {
                 if (body.Children.IndexOf(said) is not (var at and >= 0))
                     return; // already editing
@@ -279,8 +291,8 @@ public partial class MainWindow
                 body.Children.Insert(at, new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { save, box } });
                 box.Focus();
                 box.SelectAll();
-            }));
-            buttons.Children.Add(LearningButton("Delete", "MemoryDelete:" + id, () => _ = ChangeMemory("delete", id)));
+            })));
+            buttons.Children.Add(Changes(LearningButton("Delete", "MemoryDelete:" + id, () => _ = ChangeMemory("delete", id))));
             DockPanel.SetDock(buttons, Dock.Right);
             rows.Add(new DockPanel { Margin = new Thickness(14, 10, 14, 10), Children = { buttons, body } });
         }

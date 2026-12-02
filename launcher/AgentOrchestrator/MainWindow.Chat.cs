@@ -1518,6 +1518,9 @@ public partial class MainWindow
             case "memory_used": // the turn's conversation (saved at the turn's end, as its summary): hosted models can't continue it
                 _turn.MemoryUsed = true;
                 break;
+            case "memory_saved" when Num(ev, "count") > 0: // the turn remembered something: to the primary PC (MainWindow.MemorySync.cs)
+                _ = SyncMemoryOnTickAsync(now: true);
+                break;
             case "suggesting": // the reply is complete: RunTurn ends the turn, the suggestion arrives on its own (SuggestionLine)
                 _suggestWebId = RunningId; // the phone's stream it goes to, whatever the desktop shows by then
                 _suggesting?.TrySetResult();
