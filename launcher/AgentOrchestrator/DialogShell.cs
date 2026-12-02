@@ -85,6 +85,19 @@ internal sealed class DialogShell : Window
             part.SetResourceReference(Border.CornerRadiusProperty, "PanelRadius");
         }
         Content = new Grid { Margin = new Thickness(ShadowRoom), Children = { shadow, Frame } };
+
+        // The main window dims and blurs while this is shown (MainWindow.Dim.cs); a hide or close lifts it.
+        if (owner is MainWindow main)
+        {
+            var dimmed = false;
+            void Dim(bool on)
+            {
+                if (on != dimmed)
+                    main.DimBehind(dimmed = on);
+            }
+            IsVisibleChanged += (_, _) => Dim(IsVisible);
+            Closed += (_, _) => Dim(false);
+        }
     }
 
     // The rounded panel and its × (for --ui-smoke: the panel's brushes follow the theme).
