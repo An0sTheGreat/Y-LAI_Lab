@@ -180,7 +180,8 @@ internal sealed class ConversationStore
     public bool MoveTo(string id, string? groupId, string? at)
     {
         var target = groupId is null ? _index.Items : FindGroup(groupId)?.Items;
-        if (ReadOnly || target is null || id == at || (at is not null && !target.Contains(at)) || ListOf(id) is not { } from)
+        if (ReadOnly || target is null || id == at || (at is not null && !target.Contains(at)) || ListOf(id) is not { } from ||
+            groupId is not null && Get(id) is { Project: true }) // a project is never in a group (PROJECTS lists it on its own)
             return false;
         var after = from == target && at is not null && from.IndexOf(id) < from.IndexOf(at);
         from.Remove(id);

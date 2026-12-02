@@ -412,7 +412,10 @@ public partial class MainWindow
 
     // The open conversation is a project (+ New Project) and Settings has Projects on: only then the project UI (Start
     // project, the PROJECT.md screen, the Project menu's PROJECT.md and run items, the model's start_project prompt).
-    private bool IsProjectShown => _settings.Projects && _codeConv is { Project: true };
+    private bool IsProjectShown => ProjectOn(_codeConv);
+    private bool ProjectOn(ConversationStore.Conversation? c) => _settings.Projects && c is { Project: true };
+    // Projects off: a project conversation is hidden everywhere (sidebar, Search, the phone) and not opened by id.
+    private bool ProjectHidden(ConversationStore.Conversation? c) => !_settings.Projects && c is { Project: true };
 
     // A cheap check, repeated on every refresh: the user may add or delete the file outside the app.
     private bool HasProjectMd() => SelectedProjectPath() is { Length: > 0 } folder && File.Exists(Path.Combine(folder, "PROJECT.md"));
@@ -632,6 +635,8 @@ public partial class MainWindow
     // or a Code reply) is parked meanwhile (CloseCodeConversation); its row brings it back.
     private void OpenCodeConversation(string id)
     {
+        if (_codeConv?.Id != id && ProjectHidden(_store.Get(id))) // Projects off: a project stays closed (LastConversation at startup, the phone)
+            return;
         _newReplies.Remove(id); // its new reply is seen
         if (_codeConv?.Id != id && _codeParked is { } parked && parked.Conv?.Id == id)
         {
@@ -938,13 +943,15 @@ public partial class MainWindow
     // without one nothing starts and no model is asked to write it; the user adds it (with a model, Add PROJECT.md… or the template).
     private void StartCodeProject()
     {
+        if (!IsProjectShown) // a regular chat, or Projects off: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
+            return;
         if (_startProjectHook is { } hook)
         {
             hook();
             return;
         }
         var folder = SelectedProjectPath();
-        if (_chatBusy || _process is not null || _workflowRoot is null || !IsProjectShown)
+        if (_chatBusy || _process is not null || _workflowRoot is null)
             return;
         if (folder.Length == 0 || !Directory.Exists(folder))
         {

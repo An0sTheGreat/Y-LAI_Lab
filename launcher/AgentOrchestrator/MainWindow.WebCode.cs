@@ -58,10 +58,12 @@ public partial class MainWindow
             return method == "POST" ? WebCodeNew(body) : WebNotFound;
         var slash = rest.IndexOf('/');
         var (id, action) = slash < 0 ? (rest, "") : (rest[..slash], rest[(slash + 1)..]);
-        if (_store.Get(id) is not { } conv || Kind(conv.Kind) != "code")
+        if (_store.Get(id) is not { } conv || Kind(conv.Kind) != "code" || ProjectHidden(conv))
             return (404, new { error = "No such conversation" });
         return (method, action) switch
         {
+            ("POST", "start" or "projectmd/template" or "projectmd") when !ProjectOn(conv) =>
+                WebCodeError(_settings.Projects ? "Not a project: start a project with + New Project on the PC" : "Projects are off in Settings"),
             ("GET", "") => (200, WebCodeSnapshot(conv)),
             ("GET", "files") => WebCodeFiles(conv, query.GetValueOrDefault("dir") ?? ""),
             ("GET", "file") => WebCodeFile(conv, query.GetValueOrDefault("path") ?? ""),
@@ -128,8 +130,8 @@ public partial class MainWindow
         {
             id = conv.Id, title = ConversationStore.TitleOf(conv), folder,
             folders = WebCodeFoldersOf(conv).Select(f => new { path = f.Path, access = f.Access }).ToList(),
-            hasProjectMd = hasMd, startLabel = usable ? LauncherLogic.PrimaryLabel(folder) : "Start project",
-            canStart = !_chatBusy && _process is null && _workflowRoot is not null && hasMd && !LauncherLogic.OverlapsWorkflowRoot(folder, _workflowRoot) &&
+            project = ProjectOn(conv), hasProjectMd = hasMd && ProjectOn(conv), startLabel = usable ? LauncherLogic.PrimaryLabel(folder) : "Start project",
+            canStart = ProjectOn(conv) && !_chatBusy && _process is null && _workflowRoot is not null && hasMd && !LauncherLogic.OverlapsWorkflowRoot(folder, _workflowRoot) &&
                        !WorkerEditsPending && RuntimeRefusal is null,
             running, busy, taskId = usable ? LauncherLogic.CurrentTaskId(folder) : null,
             status = busy || _codeConv?.Id == conv.Id ? StatusText.Text : "Ready",
@@ -466,6 +468,11 @@ public partial class MainWindow
             _store.Delete(otherId);
             if (meter != 4096 || _codeConv?.Id != id)
                 return Fail($"a parked reply's context meter on the phone: {meter}; shown {_codeConv?.Id}");
+            // a regular Code chat: no project in its snapshot, start and PROJECT.md refused; marked a project (+ New Project), it has them
+            if (await Send(code + "/start", new { }) is not { Status: 409 } notProject || notProject.Body?["error"]?.ToString()?.StartsWith("Not a project") != true ||
+                (await Send(code + "/projectmd/template", new { })).Status != 409 || snap["project"]?.GetValue<bool>() != false || File.Exists(Path.Combine(proj, "PROJECT.md")))
+                return Fail($"a regular chat's start or template: {(await Send(code + "/start", new { })).Body}");
+            _store.Get(id)!.Project = true;
             if (await Send(code + "/start", new { }) is not { Status: 409 } start ||
                 start.Body?["error"]?.ToString() != "Project not started: add a PROJECT.md to this folder (create it with a model, Add PROJECT.md… or Start from template)" || _process is not null)
                 return Fail($"start without PROJECT.md: {(await Send(code + "/start", new { })).Body}");

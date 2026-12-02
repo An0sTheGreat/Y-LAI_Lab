@@ -12,7 +12,8 @@ const leaf = p => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() ||
 export function codeView(s) {
   return { title: s.title || leaf(s.folder) || 'Code', folder: s.folder || '', folderName: leaf(s.folder) || 'No folder',
     startLabel: s.startLabel || 'Start project', canStart: !!s.canStart, running: !!s.running, busy: !!s.busy,
-    task: s.taskId || 'No task yet', status: s.status || '', once: !!s.once, hasProjectMd: !!s.hasProjectMd };
+    task: s.taskId || 'No task yet', status: s.status || '', once: !!s.once, hasProjectMd: !!s.hasProjectMd,
+    project: !!s.project }; // a project (+ New Project, Projects on in Settings): only then Start, Run and PROJECT.md
 }
 
 // A clock {seconds, running} read at `at` (ms), `now` ms later than that: a running one has gone on ticking.
@@ -118,7 +119,8 @@ if (typeof document !== 'undefined') {
     $('#runstop').disabled = !v.busy;
     $('#onceswitch').classList.toggle('on', v.once);
     $('#sheet-project .secthead').textContent = v.folderName.toUpperCase();
-    $('#pmdtemplate').hidden = v.hasProjectMd;
+    $('#pmdtemplate').hidden = !v.project || v.hasProjectMd;
+    for (const el of [$('#starthead'), $('#runbtn'), $('#pmdedit'), $('#onceswitch').closest('.rowline')]) el.hidden = !v.project;
     drawClocks();
   }
 

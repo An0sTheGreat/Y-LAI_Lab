@@ -169,7 +169,7 @@ public partial class MainWindow
         List<Entry> Mine(IEnumerable<Entry> entries) => entries.Where(e => (e.Kind == "chat") == chat && !e.Project).ToList(); // projects: PROJECTS only
         var kindName = chat ? "chat" : "code";
         // a dragged chat stays in its own section (its kind decides where it shows)
-        bool Fits(string id) => title is null || (_store.Get(id)?.Kind == "chat") == chat;
+        bool Fits(string id) => _store.Get(id) is { Project: false } c && (title is null || (c.Kind == "chat") == chat); // a project never joins CHAT/CODE
         var suffix = title is null ? "" : ":" + kindName;
         if (title is not null)
         {
@@ -188,14 +188,14 @@ public partial class MainWindow
                 return button;
             }
             var plus = HeaderButton("", "+new" + suffix, chat ? "New chat" : "New code conversation", 4, chat ? NewSidebarChat : NewCodeChat);
-            var project = HeaderButton("", "+project" + suffix, $"New project in {title.ToLowerInvariant()}", 30, () => NewSidebarProject(kindName));
+            var project = HeaderButton("", "+project" + suffix, $"New group in {title.ToLowerInvariant()}", 30, () => NewSidebarProject(kindName));
             // the header is where a chat is dragged out of a group to (the ungrouped rows sit directly under it)
             SidebarList.Children.Add(DropTarget(new Grid { Children = { label, project, plus } }, "RECENTS" + suffix,
                 (kind, id) => kind == "chat" && Fits(id) ? () => _store.MoveToGroup(id, null) : null));
         }
         // A project shows in the view of its chats: one with chats of the other kind only stays out, an empty one shows where
         // it was made (an older one, with no kind, in both). Moves and drops offer only these.
-        var shown = view.Groups.Where(g => Mine(g.Items).Count > 0 || g.Items.Count == 0 && (g.Kind.Length == 0 || g.Kind == kindName)).ToList();
+        var shown = view.Groups.Where(g => Mine(g.Items).Count > 0 || g.Items.All(e => e.Project) && (g.Kind.Length == 0 || g.Kind == kindName)).ToList(); // a project never hides a group
         foreach (var group in shown)
         {
             var items = Mine(group.Items);
@@ -398,7 +398,9 @@ public partial class MainWindow
         if (archived)
             return withMenu;
         Draggable(row, "chat:" + entry.Id);
-        return DropTarget(withMenu, entry.Id, (kind, id) => kind == "chat" && id != entry.Id ? () => _store.MoveTo(id, groupId, entry.Id) : null);
+        // a drop reorders within its own kind of list: a project only among PROJECTS, a chat never onto a project's row
+        return DropTarget(withMenu, entry.Id, (kind, id) => kind == "chat" && id != entry.Id && _store.Get(id) is { } dragged && dragged.Project == entry.Project
+            ? () => _store.MoveTo(id, groupId, entry.Id) : null);
     }
 
     // Conversations whose reply (or run) finished while they were not the one open: their row's dot, until they are opened.
@@ -622,7 +624,7 @@ public partial class MainWindow
         menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
         menu.Items.Add(PresetItem("Delete project…", () =>
         {
-            if (SidebarAsk("Delete project", $"Delete the project \"{ProjectName(group)}\"? Its chats are kept and move to Recents.", "Delete") is not null)
+            if (SidebarAsk("Delete project", $"Delete the project \"{ProjectName(group)}\"? Its chats are kept and move out of it, to the top of their section.", "Delete") is not null)
                 StoreChange(() => _store.DeleteGroup(group.Id));
         }));
         return menu;
