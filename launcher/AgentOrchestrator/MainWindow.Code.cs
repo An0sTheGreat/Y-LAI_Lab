@@ -664,6 +664,7 @@ public partial class MainWindow
             _settings.LastConversation = id;
             _settings.Save();
         }
+        RefreshCodeFolder(); // the project UI follows the conversation now open (ProjectPath's refresh ran before _codeConv was set)
         ShowView();
         RefreshSidebarList();
     }
