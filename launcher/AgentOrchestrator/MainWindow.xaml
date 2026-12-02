@@ -2038,6 +2038,16 @@
                         <TextBlock Text="A desktop notification when a reply or project run finishes, only while Agent Orchestrator is not the window in front. Click it to come back."
                                    TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
+                        <!-- Projects (MainWindow.Sidebar.cs Projects_Click): off hides + New Project, PROJECTS and the project controls -->
+                        <TextBlock Text="Projects" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <DockPanel Margin="0,14,0,0">
+                            <ToggleButton x:Name="ProjectsToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="Projects_Click" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Projects" />
+                            <TextBlock Text="Projects" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="New Project, the Projects section and the project controls (PROJECT.md, Start project). Off: just Chat and Code; your projects are kept and come back when it is on."
+                                   TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Links (MainWindow.Browser.cs OpenLink): where a link in a reply opens; asked on the first click -->
                         <TextBlock Text="Links" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
                         <DockPanel Margin="0,14,0,0">
