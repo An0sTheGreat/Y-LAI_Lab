@@ -1490,6 +1490,7 @@ public partial class MainWindow
                 card?.AddUsage((long)Num(ev, "prompt"), (long)Num(ev, "completion"), Num(ev, "tps"));
                 RecordUsage((long)(Num(ev, "prompt") + Num(ev, "completion")));
                 ChatUsage(role, LauncherLogic.StatsLine(name, Num(ev, "tps"), (long)Num(ev, "completion"), (long)Num(ev, "prompt")), Num(ev, "tps"), (long)(Num(ev, "prompt") + Num(ev, "completion")));
+                StrataReply(role, Num(ev, "tps"));
                 break;
             case "chat_stage":
                 EndChatBlock();

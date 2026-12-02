@@ -3,11 +3,11 @@ using System.Windows;
 
 namespace AgentOrchestrator;
 
-// The phone app's Start Strata button (web/js/strata.js): GET /api/strata = the sidebar button's state, POST {"action":"start"|"stop"}
-// presses the sidebar button (MainWindow.Strata.cs) when the state calls for it, so the phone runs the desktop's own start and stop.
+// The phone app's Start Strata button (web/js/strata.js): GET /api/strata = the title bar pill's state, POST {"action":"start"|"stop"}
+// runs the pill's start or stop (MainWindow.Strata.cs) when the state calls for it, so the phone runs the desktop's own start and stop.
 public partial class MainWindow
 {
-    // UI thread. A connected PC first asks the primary, since its mirror only refreshes while its sidebar shows.
+    // UI thread. A connected PC first asks the primary, since its mirror only refreshes every 10 s while the window shows.
     private async Task<(int, object)> WebStrata()
     {
         if (_settings.ShareHost.Length > 0 && !_strataPolling)
@@ -20,7 +20,7 @@ public partial class MainWindow
         state = _strataState,
         error = _strataError,
         seconds = _strataState == "starting" ? (int)(DateTime.Now - _strataSince).TotalSeconds : 0,
-        vision = _settings.StrataVision, // the last choices, as the PC's Start Strata window shows them
+        vision = _settings.StrataVision, // the last choices, as the PC's Strata popover shows them
         projection = _settings.StrataProjection,
         context = _settings.StrataContext,
         contexts = Strata.Contexts,
@@ -35,7 +35,7 @@ public partial class MainWindow
         {
             if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Strata.Contexts.Contains(size))
                 _settings.StrataContext = size; // saved with the toggles by StrataStartAsync, as the PC's window does; anything else: the saved one
-            await StrataStartAsync(WebBool(body, "vision") ?? _settings.StrataVision, WebBool(body, "projection") ?? _settings.StrataProjection); // no window on the PC
+            await StrataStartAsync(WebBool(body, "vision") ?? _settings.StrataVision, WebBool(body, "projection") ?? _settings.StrataProjection); // no popover on the PC
         }
         else if (action == "stop" && _strataState != "off")
             await StrataPressAsync(); // not off: the press stops it
@@ -44,7 +44,7 @@ public partial class MainWindow
             : (200, WebStrataState());
     }
 
-    // --strata-smoke, after StrataSmoke: the phone's GET and POST start and stop Strata through the sidebar button (a fake CLI).
+    // --strata-smoke, after StrataSmoke: the phone's GET and POST start and stop Strata through the pill's code (a fake CLI).
     internal async Task<bool> WebStrataSmoke()
     {
         bool Fail(string why) { Console.Error.WriteLine("strata-smoke (web): " + why); return false; }
@@ -63,7 +63,7 @@ public partial class MainWindow
             if (line.StartsWith("launch --preset"))
             {
                 fake = "loading";
-                windows += Dispatcher.Invoke(() => OwnedWindows.OfType<DialogShell>().Count(w => w.IsVisible)); // the phone's start opens nothing on the PC
+                windows += Dispatcher.Invoke(() => OwnedWindows.OfType<DialogShell>().Count(w => w.IsVisible) + (_strataPopover is { IsOpen: true } ? 1 : 0)); // the phone's start opens nothing on the PC
             }
             if (line.StartsWith("launch --stop") || line.StartsWith("runtime stop"))
                 fake = "stopped";
@@ -78,8 +78,8 @@ public partial class MainWindow
 
         if (Json(await api("GET", null)) is var off && !off.StartsWith("200 {\"state\":\"off\""))
             return Fail("GET before a start: " + off);
-        if (Json(await api("POST", new { action = "start" })) is var started && !started.StartsWith("200 {\"state\":\"starting\"") || !StrataText.Text.StartsWith("Starting Strata"))
-            return Fail($"POST start: {started}, the sidebar shows \"{StrataText.Text}\"");
+        if (Json(await api("POST", new { action = "start" })) is var started && !started.StartsWith("200 {\"state\":\"starting\"") || !StrataText.Text.StartsWith("Strata 0:"))
+            return Fail($"POST start: {started}, the pill shows \"{StrataText.Text}\"");
         await api("POST", new { action = "start" }); // already starting: no second press (it would stop Strata)
         if (_strataState != "starting")
             return Fail("a second start stopped Strata: " + _strataState);
@@ -88,10 +88,10 @@ public partial class MainWindow
             await Task.Delay(100);
         if (Json(await api("GET", null)) is var running && !running.StartsWith("200 {\"state\":\"running\""))
             return Fail("GET once ready: " + running);
-        if (Json(await api("POST", new { action = "stop" })) is var stopped && !stopped.StartsWith("200 {\"state\":\"off\"") || StrataText.Text != "Start Strata")
-            return Fail($"POST stop: {stopped}, the sidebar shows \"{StrataText.Text}\"");
+        if (Json(await api("POST", new { action = "stop" })) is var stopped && !stopped.StartsWith("200 {\"state\":\"off\"") || System.Windows.Automation.AutomationProperties.GetName(StrataPill) != "Strata: off")
+            return Fail($"POST stop: {stopped}, the pill shows \"{StrataText.Text}\"");
         if (windows != 0)
-            return Fail("the phone's start opened a window on the PC");
+            return Fail("the phone's start opened a window or the popover on the PC");
 
         // The phone's toggles: a start with them launches with them and saves them; GET shows the saved ones.
         (_settings.StrataVision, _settings.StrataProjection) = (true, true);

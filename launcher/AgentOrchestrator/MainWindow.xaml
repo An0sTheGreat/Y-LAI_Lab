@@ -1173,6 +1173,15 @@
                         <ProgressBar x:Name="LoadModelsProgress" Maximum="1" Height="2" VerticalAlignment="Bottom" Margin="0,0,0,-3"
                                      Background="Transparent" BorderThickness="0" Foreground="{DynamicResource Accent}" Visibility="Collapsed" /></Grid>
                 </Button>
+                <!-- Strata (MainWindow.Strata.cs): a pill with its state (grey off, pulsing amber starting, green running); the popover starts or stops it on the primary PC -->
+                <Button x:Name="StrataPill" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="0,0,8,0" Padding="9,3,10,3" FontSize="11"
+                        Background="{DynamicResource Card}" Click="StrataPill_Click" AutomationProperties.Name="Strata: off" ToolTip="Start Strata on the primary PC">
+                    <Button.Resources><CornerRadius x:Key="ControlRadius">10</CornerRadius></Button.Resources>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="StrataDot" Width="7" Height="7" Fill="#667085" VerticalAlignment="Center" Margin="0,1,6,0" />
+                        <TextBlock x:Name="StrataText" Text="Strata" />
+                    </StackPanel>
+                </Button>
                 <Button x:Name="TitleChatButton" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="0,0,8,0"
                         Padding="8,3" Visibility="Collapsed" Click="TitleChat_Click" ToolTip="Chat options">
                     <StackPanel Orientation="Horizontal">
@@ -1257,11 +1266,6 @@
                     </ScrollViewer>
                     <!-- Profile (MainWindow.Profile.cs): below an accent rule, the picture and name open the profile card; the gear opens Settings. -->
                     <StackPanel Grid.Row="2">
-                        <!-- Start Strata (MainWindow.Strata.cs): starts Strata on the primary PC; above CallPanel, so a call's visualizer grows between them. -->
-                        <Button x:Name="StrataButton" Style="{StaticResource GhostButton}" Height="30" Margin="0,0,0,6" HorizontalAlignment="Stretch"
-                                Click="StrataButton_Click" ToolTip="Start Strata on the primary PC" AutomationProperties.Name="Start Strata">
-                            <TextBlock x:Name="StrataText" Text="Start Strata" FontSize="12.5" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" />
-                        </Button>
                         <!-- Call mode (MainWindow.CallUi.cs): the visualizer and its state grow in above the call button during a call. -->
                         <Grid x:Name="CallPanel" Height="0" Opacity="0" Visibility="Collapsed" ClipToBounds="False" RenderTransformOrigin="0.5,1">
                             <Grid.RenderTransform><ScaleTransform x:Name="CallPanelScale" ScaleX="0.85" ScaleY="0.85" /></Grid.RenderTransform>

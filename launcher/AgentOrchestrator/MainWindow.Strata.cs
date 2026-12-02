@@ -7,6 +7,9 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace AgentOrchestrator;
@@ -85,27 +88,64 @@ public partial class MainWindow
         return Strata.FirstProfile(output);
     }
 
+    // The title bar's pill: a dot (grey off, pulsing amber starting, green running) and "Strata", the start's clock or the last
+    // reply's tok/s on a Strata worker; the open popover follows.
     private void RefreshStrata()
     {
-        StrataText.Text = _strataState switch
+        if (_strataState != "running")
+            _strataTps = 0;
+        if (_strataState == "off")
+            _strataContextSize = 0;
+        var since = DateTime.Now - _strataSince;
+        var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
+        var speed = _strataTps > 0 ? $"{_strataTps:0} tok/s" : "";
+        StrataText.Text = _strataState switch { "starting" => "Strata " + clock, "running" when speed.Length > 0 => "Strata " + speed, _ => "Strata" };
+        StrataDot.Fill = _strataState switch { "starting" => StrataAmber, "running" => StrataGreen, _ => StrataGrey };
+        var pulse = _strataState == "starting" && SystemParameters.ClientAreaAnimation;
+        if (pulse != _strataPulse)
         {
-            "starting" => $"Starting Strata… {(int)(DateTime.Now - _strataSince).TotalMinutes}:{(DateTime.Now - _strataSince).Seconds:00}",
-            "running" => "Stop Strata",
-            _ => "Start Strata",
-        };
-        if (_strataState == "running") // running: the press stops it, in red
-            StrataText.Foreground = StrataStopBrush;
-        else
-            StrataText.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
-        StrataButton.ToolTip = _strataState == "off" ? "Start Strata on the primary PC" : "Stop Strata";
+            _strataPulse = pulse;
+            StrataDot.BeginAnimation(OpacityProperty, pulse ? new DoubleAnimation(1, 0.3, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
+        }
+        AutomationProperties.SetName(StrataPill, _strataState switch { "starting" => "Strata: starting " + clock, "running" => "Strata: running" + (speed.Length > 0 ? ", " + speed : ""), _ => "Strata: off" });
+        StrataPill.ToolTip = _strataState == "off" ? "Start Strata on the primary PC" : "Strata on the primary PC: details and Stop";
+        if (_strataPopover is { IsOpen: true })
+            FillStrataPopover();
     }
 
-    private static readonly System.Windows.Media.SolidColorBrush StrataStopBrush = new(System.Windows.Media.Color.FromRgb(0xFF, 0x66, 0x7A));
+    private static readonly SolidColorBrush StrataStopBrush = Frozen(0xFF, 0x66, 0x7A), StrataGrey = Frozen(0x66, 0x70, 0x85), StrataAmber = Frozen(0xF7, 0xC8, 0x73),
+        StrataGreen = Frozen(0x4C, 0xC3, 0x8A);
+    private static SolidColorBrush Frozen(byte r, byte g, byte b) { var brush = new SolidColorBrush(Color.FromRgb(r, g, b)); brush.Freeze(); return brush; }
+    private bool _strataPulse;
+    private double _strataTps; // the last reply's tok/s on a Strata worker since it ran; 0 = none
+    private int _strataContextSize; // the running Strata's context; 0 = unknown (started elsewhere)
+
+    // A reply's usage (MainWindow.Chat.cs): on a Strata worker (Flash Next Fast, or a remote worker whose base_url is Strata's) the pill shows its speed.
+    private void StrataReply(string role, double tps)
+    {
+        if (tps <= 0 || _strataState != "running" || !StrataWorker(role))
+            return;
+        _strataTps = tps;
+        RefreshStrata();
+    }
+
+    private bool StrataWorker(string role)
+    {
+        var card = CardFor(role);
+        if (card?.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase) == true)
+            return true;
+        string? url = card?.Config.Remote?.BaseUrl;
+        if (card is not { IsCustom: true })
+            try { url = File.Exists(ActiveConfigPath()) ? LauncherLogic.ReadRemoteRole(ActiveConfigPath(), ConfigRole(role))?.BaseUrl : null; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or NullReferenceException) { }
+        return url is not null && (url.Contains(Strata.Prefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+            || Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsLoopback && uri.Port == _strataPort);
+    }
     internal static bool NoStrataWatch; // smokes: no background looks for a Strata started elsewhere (App sets it)
 
     // Each second: the label's clock; every 2 s while starting, the state (here: Strata's status; a connected PC: the primary's);
-    // a connected PC also looks every 10 s while the sidebar shows; the primary, while off, every 15 s (a Strata started from
-    // dist/Strata.bat, Strata's app or the command line shows as running, so the button can stop it).
+    // a connected PC also looks every 10 s while the window shows; the primary, while off, every 15 s (a Strata started from
+    // dist/Strata.bat, Strata's app or the command line shows as running, so the pill can stop it).
     private void StrataTick()
     {
         _strataTicks++;
@@ -117,7 +157,7 @@ public partial class MainWindow
             Forget(StrataWatchAsync());
             return;
         }
-        if (_strataPolling || !(_strataState == "starting" && _strataTicks % (int)Strata.Poll.TotalSeconds == 0 || connected && !_settings.SidebarCollapsed && IsVisible && _strataTicks % 10 == 0))
+        if (_strataPolling || !(_strataState == "starting" && _strataTicks % (int)Strata.Poll.TotalSeconds == 0 || connected && IsVisible && _strataTicks % 10 == 0))
             return;
         Forget(StrataPollAsync());
     }
@@ -184,17 +224,27 @@ public partial class MainWindow
         Toast("Strata: " + message, "#FF667A");
     }
 
-    private async void StrataButton_Click(object sender, RoutedEventArgs e) => await StrataPressAsync();
+    // The pill: while off the popover offers the start (StrataPressAsync); otherwise it shows the details and Stop.
+    private async void StrataPill_Click(object sender, RoutedEventArgs e)
+    {
+        if (DateTime.UtcNow - _strataPopoverClosedAt < TimeSpan.FromMilliseconds(400)) // the press that closed it: its release must not reopen it
+            return;
+        if (_strataState == "off")
+            await StrataPressAsync();
+        else
+            OpenStrataPopover();
+    }
 
+    // Off: the popover's choices, then the start with them (nothing when it is dismissed); otherwise the stop (the phone's Stop too).
     internal async Task StrataPressAsync()
     {
         if (_strataState != "off")
             await StrataActAsync(null);
-        else if (ChooseStrata() is { } chosen)
+        else if (await ChooseStrataAsync() is { } chosen)
             await StrataStartAsync(chosen.Vision, chosen.Projection);
     }
 
-    // The whole start without the window (its Start, and the phone's web app): here, or on a connected PC through the primary.
+    // The whole start without the popover (its Start, and the phone's web app): here, or on a connected PC through the primary.
     // A start (Strata off) saves the choices (AppSettings.StrataVision/StrataProjection) as the next ones shown.
     internal Task StrataStartAsync(bool vision, bool projection)
     {
@@ -211,7 +261,7 @@ public partial class MainWindow
     {
         var stop = start is null;
         var choice = start ?? default;
-        StrataButton.IsEnabled = false;
+        StrataPill.IsEnabled = false;
         try
         {
             if (_settings.ShareHost.Length > 0)
@@ -222,7 +272,10 @@ public partial class MainWindow
                     _strataGen++;
                     StrataFromPrimary(reply);
                     if (!stop)
+                    {
+                        _strataContextSize = _settings.StrataContext;
                         EnsureStrataWorker();
+                    }
                 }
                 catch (InvalidOperationException x) { Toast("Strata: " + x.Message, "#FF667A"); }
                 return;
@@ -230,15 +283,153 @@ public partial class MainWindow
             if ((stop ? await StrataStopHereAsync() : await StrataStartHereAsync(choice.Vision, choice.Projection)) is { } error)
                 StrataFailed(error);
         }
-        finally { StrataButton.IsEnabled = true; }
+        finally { StrataPill.IsEnabled = true; }
     }
 
-    // The Start Strata window: Vision and Projection, from the last choices (StrataStartAsync saves them); null when cancelled.
-    private (bool Vision, bool Projection)? ChooseStrata()
+    // ---- the popover under the pill (styled as the image chip's): built for the state it opens in, rebuilt when that changes
+
+    private Popup? _strataPopover;
+    private string? _strataPopoverState; // the state the content shows
+    private TextBlock? _strataPopoverLive; // its clock, or the running details
+    private string _strataVram = "";
+    private DateTime _strataPopoverClosedAt;
+    private TaskCompletionSource<(bool Vision, bool Projection)?>? _strataChoice; // the open start's answer: the choices, or null when dismissed
+
+    // The popover's start: Vision and Projection from the last choices (StrataStartAsync saves them), Context (saved here); null when dismissed.
+    private Task<(bool Vision, bool Projection)?> ChooseStrataAsync()
     {
-        (bool, bool)? result = null;
-        DialogShell? dialog = null;
-        var rows = new StackPanel { MinWidth = 340 };
+        _strataChoice?.TrySetResult(null);
+        var choice = (_strataChoice = new()).Task;
+        OpenStrataPopover();
+        return choice;
+    }
+
+    private void OpenStrataPopover()
+    {
+        if (_strataPopover is null)
+        {
+            var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(14, 12, 14, 14), Width = 340 };
+            card.SetResourceReference(Border.BackgroundProperty, "Card");
+            card.SetResourceReference(Border.BorderBrushProperty, "Border");
+            card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
+            AutomationProperties.SetName(card, "Strata");
+            var popup = _strataPopover = new Popup { Child = card, PlacementTarget = StrataPill, Placement = PlacementMode.Bottom, VerticalOffset = 6, AllowsTransparency = true,
+                StaysOpen = false, PopupAnimation = PopupAnimation.Fade };
+            // the Context dropdown takes the mouse, and StaysOpen=false closes only while the popup holds it: a press in the window closes it (as the image chip)
+            PreviewMouseDown += (_, _) =>
+            {
+                if (popup.IsOpen)
+                    (_strataPopoverClosedAt, popup.IsOpen) = (DateTime.UtcNow, false);
+            };
+            KeyEventHandler esc = (_, e) =>
+            {
+                if (e.Key == Key.Escape && popup.IsOpen)
+                    (popup.IsOpen, e.Handled) = (false, true);
+            };
+            PreviewKeyDown += esc;
+            card.PreviewKeyDown += esc;
+            popup.Closed += (_, _) =>
+            {
+                if (Mouse.LeftButton == MouseButtonState.Pressed)
+                    _strataPopoverClosedAt = DateTime.UtcNow;
+                var answer = _strataChoice;
+                _strataChoice = null;
+                answer?.TrySetResult(null);
+            };
+        }
+        _strataPopoverState = null; // fresh controls, from the saved choices
+        FillStrataPopover();
+        _strataPopover.IsOpen = true;
+    }
+
+    private void FillStrataPopover()
+    {
+        var connected = _settings.ShareHost.Length > 0;
+        if (_strataState == "running" && !connected)
+            Forget(StrataVramAsync()); // the System Monitor's sample, read only while the popover is open
+        var since = DateTime.Now - _strataSince;
+        if (_strataPopoverState == _strataState)
+        {
+            if (_strataPopoverLive is { } live)
+                live.Text = StrataLive(since);
+            return;
+        }
+        _strataPopoverState = _strataState;
+        var body = new StackPanel();
+        TextBlock Line(string text, bool head = false, double top = 0)
+        {
+            var t = new TextBlock { Text = text, FontSize = head ? 13 : 11.5, FontWeight = head ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 0) };
+            t.SetResourceReference(TextBlock.ForegroundProperty, head ? "TextPrimary" : "Muted");
+            return t;
+        }
+        Button Action(string label, string name, bool primary)
+        {
+            var b = new Button { Content = label, Style = (Style)FindResource(primary ? "PrimaryButton" : "GhostButton"), Padding = new Thickness(14, 5, 14, 5), HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 14, 0, 0) };
+            if (!primary)
+                b.Foreground = StrataStopBrush;
+            AutomationProperties.SetName(b, name);
+            body.Children.Add(b);
+            return b;
+        }
+        _strataPopoverLive = null;
+        if (_strataState == "off")
+        {
+            body.Children.Add(Line(connected ? "Start Strata on the primary PC" : "Start Strata", head: true));
+            body.Children.Add(new Border { Height = 10 });
+            var (vision, projection, context) = StrataChoices(body);
+            var start = Action("Start", "Start Strata", primary: true);
+            start.IsDefault = true;
+            start.Click += (_, _) =>
+            {
+                _settings.StrataContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the toggles by StrataStartAsync
+                var answer = _strataChoice;
+                _strataChoice = null;
+                answer?.TrySetResult((vision.IsChecked == true, projection.IsChecked == true));
+                _strataPopover!.IsOpen = false;
+            };
+        }
+        else
+        {
+            body.Children.Add(Line(_strataState == "starting" ? "Strata is starting" : _strataModel, head: true));
+            body.Children.Add(_strataPopoverLive = Line(StrataLive(since), top: 4));
+            AutomationProperties.SetName(_strataPopoverLive, "Strata details");
+            Action("Stop", "Stop Strata", primary: false).Click += async (_, _) =>
+            {
+                _strataPopover!.IsOpen = false;
+                await StrataActAsync(null);
+            };
+        }
+        ((Border)_strataPopover!.Child).Child = body;
+    }
+
+    // Starting: the clock; running: context, VRAM (the primary only: a connected PC's GPU is not Strata's) and the last reply's speed.
+    private string StrataLive(TimeSpan since)
+    {
+        if (_strataState == "starting")
+            return $"Loading the model… {(int)since.TotalMinutes}:{since.Seconds:00}" + (_settings.ShareHost.Length > 0 ? " on the primary PC" : "");
+        var lines = new List<string>();
+        if (_strataContextSize > 0)
+            lines.Add($"Context {_strataContextSize / 1024}k");
+        if (_settings.ShareHost.Length == 0 && _strataVram.Length > 0)
+            lines.Add("VRAM " + _strataVram);
+        lines.Add(_strataTps > 0 ? $"Last reply {_strataTps:0} tok/s" : "No reply yet");
+        return string.Join("\n", lines);
+    }
+
+    private async Task StrataVramAsync()
+    {
+        var s = await SystemStats.CollectAsync(null, false);
+        const double Gb = 1024.0 * 1024 * 1024;
+        _strataVram = s is { VramUsed: { } used, VramTotal: { } total and > 0 } ? $"{used / Gb:0.0} / {total / Gb:0.0} GB" : "";
+        if (_strataPopoverLive is { } live && _strataPopoverState == "running")
+            live.Text = StrataLive(TimeSpan.Zero);
+    }
+
+    // Vision, Projection and Context, from the saved choices, added to rows.
+    private (ToggleButton Vision, ToggleButton Projection, ComboBox Context) StrataChoices(StackPanel rows)
+    {
+        var first = rows.Children.Count;
         ToggleButton Row(string name, string on, string off, bool value)
         {
             var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
@@ -252,7 +443,7 @@ public partial class MainWindow
             DockPanel.SetDock(toggle, Dock.Right);
             rows.Children.Add(new DockPanel
             {
-                Margin = new Thickness(0, rows.Children.Count == 0 ? 0 : 12, 0, 0),
+                Margin = new Thickness(0, rows.Children.Count == first ? 0 : 12, 0, 0),
                 Children = { toggle, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold }, hint } } },
             });
             return toggle;
@@ -273,19 +464,7 @@ public partial class MainWindow
             Margin = new Thickness(0, 12, 0, 0),
             Children = { context, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = "Context", FontWeight = FontWeights.SemiBold }, contextHint } } },
         });
-        var start = new Button { Content = "Start", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(14, 5, 14, 5), IsDefault = true };
-        start.Click += (_, _) =>
-        {
-            result = (vision.IsChecked == true, projection.IsChecked == true);
-            _settings.StrataContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the toggles by StrataStartAsync
-            dialog!.Close();
-        };
-        var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
-        cancel.Click += (_, _) => dialog!.Close();
-        rows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0), Children = { cancel, start } });
-        dialog = new DialogShell(this, "Start Strata", rows) { ShowActivated = !_dialogsQuiet };
-        dialog.ShowDialog();
-        return result;
+        return (vision, projection, context);
     }
 
     // The primary PC: the other models leave the GPU (as Unload all), then Strata starts as dist/Strata.bat starts it (headless);
@@ -306,7 +485,7 @@ public partial class MainWindow
             return null; // stopped meanwhile
         var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.StrataContext; // a connected PC's choice, else this PC's
         var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size));
-        _strataLaunch = Strata.Launch; // before the StartTimeout wait: the polls meanwhile know a launch is at work
+        (_strataLaunch, _strataContextSize) = (Strata.Launch, size); // before the StartTimeout wait: the polls meanwhile know a launch is at work
         (code, output) = await launch;
         if (gen != _strataGen)
             return null;
@@ -535,13 +714,13 @@ public partial class MainWindow
                 await Task.Delay(100);
             return done();
         }
-        // Answers the Start Strata window the next press opens: the toggles (null = as shown), then Start or Cancel. What it showed,
-        // or null when no window opened.
+        // Answers the pill's popover the next press opens: the toggles (null = as shown), then Start or a dismissal. What it showed,
+        // or null when no popover opened.
         Task<(bool Vision, bool Projection)?> Answer(bool start, bool? vision = null, bool? projection = null, int? context = null) => Dispatcher.InvokeAsync(async () =>
         {
             for (var i = 0; i < 100; i++)
             {
-                if (OwnedWindows.OfType<DialogShell>().FirstOrDefault(d => d.Title == "Start Strata" && d.IsVisible) is { } dialog
+                if (_strataPopover is { IsOpen: true, Child: var dialog }
                     && SmokeFind<ToggleButton>(dialog, t => "Vision".Equals(t.Tag)) is { } v && SmokeFind<ToggleButton>(dialog, t => "Projection".Equals(t.Tag)) is { } p)
                 {
                     (bool, bool) shown = (v.IsChecked == true, p.IsChecked == true);
@@ -549,7 +728,10 @@ public partial class MainWindow
                     p.IsChecked = projection ?? shown.Item2;
                     if (context is { } size && SmokeFind<ComboBox>(dialog, c => "Context".Equals(c.Tag)) is { } box)
                         box.SelectedItem = box.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == size);
-                    SmokeClick(SmokeFind<Button>(dialog, b => b.Content as string == (start ? "Start" : "Cancel"))!);
+                    if (start)
+                        SmokeClick(SmokeFind<Button>(dialog, b => b.Content as string == "Start")!);
+                    else
+                        _strataPopover.IsOpen = false; // clicked away
                     return ((bool, bool)?)shown;
                 }
                 await Task.Delay(50);
@@ -573,31 +755,43 @@ public partial class MainWindow
             return null;
         }
 
-        // The primary PC: Cancel starts nothing; Start launches with the window's choices (shown from the saved ones) and saves them;
-        // starting (clock) -> running -> stop.
-        if (StrataText.Text != "Start Strata")
-            return Fail($"the button starts as \"{StrataText.Text}\"");
+        string Pill() => AutomationProperties.GetName(StrataPill);
+        // The primary PC: the pill starts grey "Strata"; a press opens the popover with Vision, Projection and Context; a dismissal
+        // starts nothing; Start launches with the popover's choices (shown from the saved ones) and saves them; starting (amber,
+        // clock) -> running (green) -> the popover's Stop.
+        if (StrataText.Text != "Strata" || StrataDot.Fill != StrataGrey || Pill() != "Strata: off")
+            return Fail($"the pill starts as \"{StrataText.Text}\" ({Pill()})");
+        SmokeClick(StrataPill);
+        if (_strataPopover is not { IsOpen: true, Child: var offCard } || SmokeFind<ToggleButton>(offCard, t => "Vision".Equals(t.Tag)) is null
+            || SmokeFind<ToggleButton>(offCard, t => "Projection".Equals(t.Tag)) is null || SmokeFind<ComboBox>(offCard, c => "Context".Equals(c.Tag)) is null
+            || SmokeFind<Button>(offCard, b => b.Content as string == "Start") is null)
+            return Fail("the pill's press while off did not open the popover with Vision, Projection, Context and Start");
+        _strataPopover.IsOpen = false;
         (_settings.StrataVision, _settings.StrataProjection, _settings.StrataContext) = (true, true, Strata.Contexts[0]);
         if (await PressStart(false, false, false) is not (true, true) || Calls().Length > 0 || _strataState != "off" || _settings is not { StrataVision: true, StrataProjection: true })
             return Fail($"Cancel: state {_strataState}, calls [{Calls()}]");
         if (await PressStart(true, projection: false, context: 262144) is not (true, true) || !Saw("launch --preset Best Speed --vision cpu" + off + " --context 262144") || launchEnv != cmd + @"|X:\Smoke"
-            || !StrataText.Text.StartsWith("Starting Strata… 0:0"))
+            || !StrataText.Text.StartsWith("Strata 0:0") || StrataDot.Fill != StrataAmber)
             return Fail($"after Start: \"{StrataText.Text}\", env {launchEnv}, calls [{Calls()}]");
         if (_settings is not { StrataVision: true, StrataProjection: false, StrataContext: 262144 } || AppSettings.Load() is not { StrataVision: true, StrataProjection: false, StrataContext: 262144 })
             return Fail("Start did not save the choices");
         fakeState = "ready";
-        if (!await Until(() => StrataText.Text == "Stop Strata"))
-            return Fail($"never running: \"{StrataText.Text}\"");
+        if (!await Until(() => Pill() == "Strata: running") || StrataText.Text != "Strata" || StrataDot.Fill != StrataGreen)
+            return Fail($"never running: \"{StrataText.Text}\" ({Pill()})");
         Clear();
-        await StrataPressAsync();
-        if (!Saw("launch --stop") || Saw("runtime stop") || StrataText.Text != "Start Strata")
-            return Fail($"after Stop: \"{StrataText.Text}\", calls [{Calls()}]");
+        SmokeClick(StrataPill);
+        if (_strataPopover is not { IsOpen: true, Child: var runCard } || SmokeFind<TextBlock>(runCard, t => t.Text == _strataModel) is null
+            || SmokeFind<TextBlock>(runCard, t => t.Text.Contains("Context 256k")) is null || SmokeFind<Button>(runCard, b => b.Content as string == "Stop") is not { } stopButton)
+            return Fail("the pill's press while running did not open the popover with the model, context and Stop");
+        SmokeClick(stopButton);
+        if (!await Until(() => Saw("launch --stop")) || Saw("runtime stop") || StrataText.Text != "Strata" || Pill() != "Strata: off" || _strataPopover.IsOpen)
+            return Fail($"after the popover's Stop: \"{StrataText.Text}\" ({Pill()}), calls [{Calls()}]");
         if (await PressStart(false) is not (true, false))
-            return Fail("the window did not show the saved choices");
+            return Fail("the popover did not show the saved choices");
 
         // StrataStartAsync (the phone's Start): no window; it launches with its choices and saves them.
         Clear();
-        var popped = Answer(false); // cancels a window, should one open
+        var popped = Answer(false); // dismisses a popover, should one open
         await StrataStartAsync(false, true);
         if (await popped is not null || !Saw("launch --preset Best Speed --vision off" + on) || _strataState != "starting"
             || AppSettings.Load() is not { StrataVision: false, StrataProjection: true })
@@ -661,9 +855,10 @@ public partial class MainWindow
         Clear();
         answered = Answer(true);
         press = StrataPressAsync();
+        var shownUnlisted = await answered; // the popover answers after the press returns (the window answered inside it)
         for (var i = 0; i < 50 && _strataState == "starting"; i++)
             await Task.Delay(100);
-        if (await answered is null || _strataState != "starting" || Count("launch --status") < 2)
+        if (shownUnlisted is null || _strataState != "starting" || Count("launch --status") < 2)
             return Fail($"an unlisted launch failed the start: state {_strataState}, error \"{_strataError}\", calls [{Calls()}]");
         (launched, fakeState) = (true, "ready");
         if (!await Until(() => _strataState == "running"))
@@ -708,6 +903,11 @@ public partial class MainWindow
             await Task.Delay(300);
             if (Saw("launch --stop") || _strataState != "running")
                 return Fail("a Flash Next Fast turn stopped Strata");
+            // the pill shows the speed of the last reply on a Strata worker; a local worker's reply leaves it
+            StrataReply(flash.Role, 41.2);
+            StrataReply(local.Role, 99);
+            if (StrataText.Text != "Strata 41 tok/s" || Pill() != "Strata: running, 41 tok/s")
+                return Fail($"the pill after a Flash Next Fast reply: \"{StrataText.Text}\" ({Pill()})");
             FreeGpuForChat(local.Role);
             if (!await Until(() => Saw("launch --stop")) || _strataState != "off")
                 return Fail("a local worker's turn did not stop Strata");
@@ -774,13 +974,13 @@ public partial class MainWindow
                 return Fail($"the connected PC asked [{string.Join("|", asked)}], ran [{Calls()}]");
             if (ownFlash.Config.Remote is not { Model: "smoke-model", KeyEnv: ModelShare.KeyEnv } r || r.BaseUrl != $"http://127.0.0.1:{ModelShare.ImagePort}/strata/v1")
                 return Fail($"the Flash Next Fast worker: {ownFlash.Config.Remote}");
-            if (!StrataText.Text.StartsWith("Starting Strata"))
-                return Fail($"the connected PC's button: \"{StrataText.Text}\"");
+            if (!StrataText.Text.StartsWith("Strata 0:"))
+                return Fail($"the connected PC's pill: \"{StrataText.Text}\"");
             primaryState = "running";
-            if (!await Until(() => StrataText.Text == "Stop Strata"))
+            if (!await Until(() => Pill() == "Strata: running"))
                 return Fail($"the connected PC never showed the primary's running Strata: \"{StrataText.Text}\"");
             await StrataPressAsync();
-            if (!asked.Any(a => a.StartsWith("POST /share/strata {\"action\":\"stop\"}")) || StrataText.Text != "Start Strata")
+            if (!asked.Any(a => a.StartsWith("POST /share/strata {\"action\":\"stop\"}")) || Pill() != "Strata: off")
                 return Fail($"the connected PC's Stop: asked [{string.Join("|", asked)}], \"{StrataText.Text}\"");
         }
         finally
