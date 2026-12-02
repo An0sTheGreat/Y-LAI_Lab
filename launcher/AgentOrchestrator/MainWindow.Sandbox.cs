@@ -157,7 +157,7 @@ public partial class MainWindow
         var info = new ProcessStartInfo(LauncherLogic.FindPython()) { UseShellExecute = elevated, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
         if (elevated)
             info.Verb = "runas";
-        foreach (var arg in new[] { Path.Combine(_workflowRoot!, "sandbox.py"), action, "--log", log, "--state", LauncherLogic.SandboxHome })
+        foreach (var arg in new[] { LauncherLogic.EngineFile(_workflowRoot!, "sandbox.py"), action, "--log", log, "--state", LauncherLogic.SandboxHome })
             info.ArgumentList.Add(arg);
         try
         {
