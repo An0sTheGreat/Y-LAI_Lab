@@ -356,6 +356,8 @@ public partial class MainWindow
             ("POST", "/api/dictate") => await WebDictate(body),
             ("GET", "/api/system") => await WebSystem(),
             ("POST", "/api/unload") => await await Dispatcher.InvokeAsync(WebUnload),
+            ("GET", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledge(query)),
+            ("POST", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledgeSet(WebBody(body))),
             ("GET", "/api/strata") => await await Dispatcher.InvokeAsync(WebStrata),
             ("POST", "/api/strata") => await await Dispatcher.InvokeAsync(() => WebStrataSet(WebBody(body))),
             ("GET", "/api/voice") => await Dispatcher.InvokeAsync(WebVoiceState),
@@ -731,6 +733,8 @@ public partial class MainWindow
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);
+            if (await WebKnowledgeSmoke() is { } knowledge)
+                return Fail("knowledge: " + knowledge);
 
             // the server stops with a stream open: its subscription goes
             if (_store.Create("", "chat") is not { } idle)

@@ -24,6 +24,7 @@
 <script type="module" src="js/agents.js"></script>
 <script type="module" src="js/strata.js"></script>
 <script type="module" src="js/system.js"></script>
+<script type="module" src="js/knowledge.js"></script>
 <script type="module" src="js/dictate.js"></script>
 <script type="module" src="js/speak.js"></script>
 </head>
@@ -453,6 +454,26 @@
             </div>
           </section>
 
+          <section class="view spage" id="view-knowledge">
+            <header class="vhead">
+              <button class="iconbtn" data-back aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+              <div class="vhead-main"><h2 class="vtitle">Knowledge</h2><small class="vsub">What the feeds you follow said, fetched every 24 hours or when you press Fetch now. Local models can quote it in chat, with its source and date.</small></div>
+            </header>
+            <div class="vbody">
+              <p class="hintline danger tight" id="kerror" hidden></p>
+              <p class="secthead">FEEDS</p>
+              <div class="list" id="kfeeds"></div>
+              <label class="field"><span>Add a feed</span><input id="kurl" type="url" inputmode="url" enterkeyhint="done" placeholder="A feed (RSS or Atom) or web page address (http or https)" spellcheck="false" autocapitalize="off" autocorrect="off"></label>
+              <div class="pad two"><button class="btn ghost" id="kadd">Add URL</button><button class="btn" id="kfetch" disabled>Fetch now</button></div>
+              <p class="hintline" id="kdigest" hidden></p>
+              <div id="kdigesterrors"></div>
+              <p class="secthead" id="kclaimshead">CLAIMS, NEWEST FIRST</p>
+              <label class="field"><span>Search</span><input id="ksearch" type="search" enterkeyhint="search" placeholder="Words to look for; empty shows the newest" spellcheck="false" autocapitalize="off"></label>
+              <div class="list" id="kclaims"></div>
+              <div class="pad"><button class="btn ghost" id="kmore" hidden>More</button></div>
+            </div>
+          </section>
+
           <section class="view spage" id="view-usage">
             <header class="vhead">
               <button class="iconbtn" data-back aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
@@ -520,6 +541,7 @@
           <p class="secthead">PCS</p>
           <div id="pcList"></div>
           <button class="drawer-item" data-open="view-system"><svg class="ic sm"><use href="#i-gauge"/></svg> System monitoring</button>
+          <button class="drawer-item" data-open="view-knowledge"><svg class="ic sm"><use href="#i-globe"/></svg> Knowledge</button>
         </div>
         <div class="drawer-foot">
           <button class="drawer-item" id="strata" aria-label="Start Strata on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="stratatext">Start Strata</span></button>
