@@ -928,9 +928,9 @@ public partial class MainWindow
         }
         var (root, project, choice, notify, quiet, keepAlive) = (_workflowRoot, _projectPath, _codeChoice, _notifyHook, _dialogsQuiet, _webApp!.KeepAlive);
         var engine = Path.Combine(AppSettings.DataRoot, "webapp-engine");
-        Directory.CreateDirectory(engine);
+        Directory.CreateDirectory(Path.Combine(engine, "engine"));
         // it gives up on a gate after 60 s, so a run that died early never leaves it waiting
-        File.WriteAllText(Path.Combine(engine, "orchestrator.py"), "import json, os, sys, time\n" +
+        File.WriteAllText(LauncherLogic.EngineFile(engine, "orchestrator.py"), "import json, os, sys, time\n" +
             "def ev(**e): print('@@AO ' + json.dumps(e), flush=True)\n" +
             "def wait(name):\n    end = time.time() + 60\n" +
             "    while not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)):\n" +
@@ -938,8 +938,8 @@ public partial class MainWindow
             "wait('go0')\nev(e='delta', role='planner', kind='text', text='One ')\nwait('go1')\nev(e='delta', role='planner', kind='text', text='two ')\n" +
             "ev(e='tool', role='planner', name='read_file', args='{}', result='OK')\nev(e='delta', role='planner', kind='text', text='three')\n" +
             "wait('go2')\nev(e='delta', role='planner', kind='text', text=' four')\nev(e='chat_reply', role='planner', text='three four')\n");
-        File.WriteAllText(Path.Combine(engine, "config.json"), """{"roles": {}}""");
-        void Go(string gate) => File.WriteAllText(Path.Combine(engine, gate), "");
+        File.WriteAllText(LauncherLogic.EngineFile(engine, "config.json"), """{"roles": {}}""");
+        void Go(string gate) => File.WriteAllText(LauncherLogic.EngineFile(engine, gate), "");
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
         var streams = new List<SseClient>();
@@ -1163,14 +1163,14 @@ public partial class MainWindow
         var (root, project, choice, notify, quiet, search, visible, activated) = (_workflowRoot, _projectPath, _codeChoice, _notifyHook, _dialogsQuiet, _settings.UseSearch, IsVisible, ShowActivated);
         var (shareHost, sharedFetch, chatImage) = (_settings.ShareHost, _imageSharedFetch, JsonSerializer.Serialize(_settings.ChatImage));
         var engine = Path.Combine(AppSettings.DataRoot, "webapp-send-engine");
-        Directory.CreateDirectory(engine);
-        File.WriteAllText(Path.Combine(engine, "orchestrator.py"), "import json, os, sys, time\n" +
+        Directory.CreateDirectory(Path.Combine(engine, "engine"));
+        File.WriteAllText(LauncherLogic.EngineFile(engine, "orchestrator.py"), "import json, os, sys, time\n" +
             "def ev(**e): print('@@AO ' + json.dumps(e), flush=True)\n" +
             "end = time.time() + 60\n" +
             "while not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'go')):\n" +
             "    if time.time() > end: sys.exit(1)\n    time.sleep(0.05)\n" +
             "ev(e='delta', role='planner', kind='text', text='A red dot')\nev(e='chat_reply', role='planner', text='A red dot')\n");
-        File.WriteAllText(Path.Combine(engine, "config.json"), """{"roles": {}}""");
+        File.WriteAllText(LauncherLogic.EngineFile(engine, "config.json"), """{"roles": {}}""");
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
         async Task<(int Status, JsonNode? Body)> Post(string path, HttpContent content, string? name = null)
@@ -1207,7 +1207,7 @@ public partial class MainWindow
             created = id;
             using (var stream = await SseClient.Open(port, $"/api/conversation/{id}/events"))
             {
-                File.WriteAllText(Path.Combine(engine, "go"), "");
+                File.WriteAllText(LauncherLogic.EngineFile(engine, "go"), "");
                 var events = new List<JsonNode>();
                 using var deadline = new CancellationTokenSource(SseClient.Within);
                 while (events.LastOrDefault()?["e"]?.ToString() != "saved")
@@ -1355,7 +1355,7 @@ public partial class MainWindow
         {
             foreach (var popup in OwnedWindows.OfType<DialogShell>().ToList())
                 popup.Close();
-            File.WriteAllText(Path.Combine(engine, "go"), "");
+            File.WriteAllText(LauncherLogic.EngineFile(engine, "go"), "");
             await Until(() => !_chatBusy);
             if (placeholder)
                 File.Delete(LauncherLogic.LlamaServerPath);

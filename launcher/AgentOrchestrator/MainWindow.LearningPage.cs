@@ -433,10 +433,10 @@ public partial class MainWindow
 
         const string root = @"Y:\Engine", folder = @"Y:\Data\learning";
         string Args(string script, params string[] args) => string.Join("|", LauncherLogic.BuildLearningCliStartInfo(@"Y:\py\python.exe", root, script, args).ArgumentList);
-        Check(Args("builds.py", folder, "list") == @"Y:\Engine\builds.py|Y:\Data\learning|list", "builds list");
-        Check(Args("builds.py", folder, "rollback", "20261129-020000-n1") == @"Y:\Engine\builds.py|Y:\Data\learning|rollback|20261129-020000-n1", "builds rollback to a build");
-        Check(Args("builds.py", folder, "rollback", "base") == @"Y:\Engine\builds.py|Y:\Data\learning|rollback|base", "builds rollback to the base");
-        Check(Args("orchestrator.py", "--learn", folder) == @"Y:\Engine\orchestrator.py|--learn|Y:\Data\learning", "orchestrator --learn");
+        Check(Args("builds.py", folder, "list") == @"Y:\Engine\engine\builds.py|Y:\Data\learning|list", "builds list");
+        Check(Args("builds.py", folder, "rollback", "20261129-020000-n1") == @"Y:\Engine\engine\builds.py|Y:\Data\learning|rollback|20261129-020000-n1", "builds rollback to a build");
+        Check(Args("builds.py", folder, "rollback", "base") == @"Y:\Engine\engine\builds.py|Y:\Data\learning|rollback|base", "builds rollback to the base");
+        Check(Args("orchestrator.py", "--learn", folder) == @"Y:\Engine\engine\orchestrator.py|--learn|Y:\Data\learning", "orchestrator --learn");
         Check(Args(@"trainer\install_runtime.py", folder + @"\trainer-env") == @"Y:\Engine\trainer\install_runtime.py|Y:\Data\learning\trainer-env", "install_runtime");
     }
 }

@@ -30,7 +30,7 @@ public partial class MainWindow
         if (card.IsCustom)
             return new(card, "", null, false, w.Remote, ModelOptions.Effective(w),
                 w.ModelPath is { } p ? new JsonObject { ["model_path"] = p, ["gguf_variant"] = w.ModelVariant, ["gguf_file"] = w.GgufFile } : null,
-                LauncherLogic.InheritedOptions(ActiveConfigPath(), Path.Combine(_workflowRoot ?? "", "config.json")), folder, hub, _localModelsVersion);
+                LauncherLogic.InheritedOptions(ActiveConfigPath(), LauncherLogic.TemplateConfig(_workflowRoot)), folder, hub, _localModelsVersion);
         var path = ActiveConfigPath();
         var roles = JsonNode.Parse(File.ReadAllText(path))!["roles"]!.AsObject();
         var follows = LauncherLogic.FollowsLead(card.Role, roles);
