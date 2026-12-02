@@ -151,7 +151,7 @@ class BuildsTests(unittest.TestCase):
         a, b = self.make(1), self.make(2)
 
         def cli(*args):
-            run = subprocess.run([sys.executable, str(Path(__file__).with_name("builds.py")), str(self.folder), *args],
+            run = subprocess.run([sys.executable, builds.__file__, str(self.folder), *args],
                                  capture_output=True, text=True, timeout=60)
             self.assertEqual(len(run.stdout.splitlines()), 1, run.stdout + run.stderr)
             out = run.stdout.strip()
