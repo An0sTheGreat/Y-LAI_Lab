@@ -1259,7 +1259,36 @@ public partial class MainWindow
             return;
         StopLocalServer();
         if (_settings.ShareModels)
-            await UnloadSharedChatModelsAsync(ct);
+            _restoreShared ??= (await UnloadSharedChatModelsAsync(ct)).FirstOrDefault();
+    }
+
+    // The text model a picture pushed off the GPU (Strata, the shared chat model; null: none): when the image jobs are done the
+    // image model leaves and it loads again (RestoreAfterImageAsync). A local chat model needs none: the next message loads it.
+    private (bool Vision, bool Projection, int Context)? _restoreStrata;
+    private string? _restoreShared;
+
+    // After the last image job: unless Keep both is on, or something else is using or holding the GPU by now (a turn, a chat model,
+    // Strata started meanwhile), the image model stops and the text model it displaced starts again.
+    private async Task RestoreAfterImageAsync()
+    {
+        var (strata, shared) = (_restoreStrata, _restoreShared);
+        if (strata is null && shared is null)
+            return;
+        (_restoreStrata, _restoreShared) = (null, null);
+        if (_settings.ImageKeepBoth || ChatModelsInUse || ModelsLoaded || _strataState != "off")
+            return;
+        StopImageServer();
+        if (strata is var (vision, projection, context))
+        {
+            Log("Image done: Strata starts again");
+            if (await StrataStartHereAsync(vision, projection, context > 0 ? context : null) is { } error)
+                StrataFailed(error);
+        }
+        else if (shared is not null)
+        {
+            Log($"Image done: {shared} loads again");
+            await LoadSharedChatModelAsync(shared);
+        }
     }
 
     // The reverse, before the engine loads a chat model (a reply, Load models, a project run): an image model the Images page left
@@ -1612,6 +1641,8 @@ public partial class MainWindow
             RefreshImageRecipes();
             if (_imgQueue.Count > 0) // queued behind this job: their turn now
                 _ = Dispatcher.BeginInvoke(async () => await RunImageJob(RunQueueAsync));
+            else
+                Forget(RestoreAfterImageAsync());
         }
     }
 
@@ -2077,6 +2108,8 @@ public partial class MainWindow
     {
         if (_sdServer is { HasExited: false } && _sdContext.SequenceEqual(context))
             return false;
+        if (_strataState != "off" && _settings.ShareHost.Length == 0)
+            _restoreStrata ??= (_settings.StrataVision, _settings.StrataProjection, _strataContextSize);
         await StrataMakeWayAsync("an image model");
         StopImageServer();
         ImageStatus("Loading…", indeterminate: true);

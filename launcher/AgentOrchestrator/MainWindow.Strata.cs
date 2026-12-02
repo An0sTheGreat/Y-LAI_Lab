@@ -544,6 +544,7 @@ public partial class MainWindow
         {
             if (left.Count > 0)
                 Log($"{why}: ended {left.Count} Strata process(es) still running ({string.Join(", ", left.Select(l => $"{l.Name} {l.Pid}"))})");
+            (_restoreStrata, _restoreShared) = (null, null); // Unload all: nothing comes back after a picture
             if (_strataState != "off")
             {
                 _strataGen++;
@@ -1010,13 +1011,35 @@ public partial class MainWindow
         var killed = new List<int>();
         var (leftovers, kill) = (Strata.Leftovers, Strata.Kill);
         (Strata.Leftovers, Strata.Kill) = (() => [(4242, "strata-vision")], killed.Add);
+        _restoreStrata = (true, true, 131072); // a picture pushed it off: Unload all means it stays off
         try
         {
             await UnloadAllAsync();
-            if (!Saw("launch --stop") || killed is not [4242] || _strataState != "off")
-                return Fail($"Unload all with a Strata started elsewhere: calls [{Calls()}], killed [{string.Join(",", killed)}], state {_strataState}");
+            if (!Saw("launch --stop") || killed is not [4242] || _strataState != "off" || _restoreStrata is not null)
+                return Fail($"Unload all with a Strata started elsewhere: calls [{Calls()}], killed [{string.Join(",", killed)}], state {_strataState}, restore {_restoreStrata}");
         }
         finally { (Strata.Leftovers, Strata.Kill) = (leftovers, kill); }
+
+        // After the last image job: Strata, which the picture pushed off the GPU, starts again with its own choices; with Keep
+        // both on, or a chat model loaded meanwhile, it does not.
+        var (keepBoth, loadedStub) = (_settings.ImageKeepBoth, _modelsLoadedStub);
+        try
+        {
+            var loaded = false;
+            (_settings.ImageKeepBoth, _modelsLoadedStub) = (false, () => loaded);
+            foreach (var (keep, chatLoaded, want) in new[] { (false, false, true), (true, false, false), (false, true, false) })
+            {
+                Clear();
+                (_settings.ImageKeepBoth, loaded) = (keep, chatLoaded);
+                _restoreStrata = (false, true, 196608);
+                await RestoreAfterImageAsync();
+                if (Saw("launch --preset Best Speed --vision off" + on + " --context 196608") != want || _restoreStrata is not null)
+                    return Fail($"restore after a picture (Keep both {keep}, chat model loaded {chatLoaded}): calls [{Calls()}]");
+                if (want && (await StrataStopHereAsync()) is { } stopError)
+                    return Fail("restore after a picture: stop " + stopError);
+            }
+        }
+        finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
         return true;
     }
 }
