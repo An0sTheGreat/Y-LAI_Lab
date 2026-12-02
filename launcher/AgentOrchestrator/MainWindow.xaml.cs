@@ -2436,7 +2436,7 @@ public partial class MainWindow : Window
                 // A folder without PROJECT.md: the empty state offers Create with a model / Add / template, Start project is off
                 // (and says why), and neither Start nor the worker's start_project starts anything or asks a model to write the file.
                 // A conversation that starts with the Create message carries the bundled init-projMD skill on every turn.
-                string EmptyState() => $"{CodeEmptyTitle.Text}|{CodeEmptyChoose.Visibility}|{CodeEmptyInit.Visibility}|{CodeEmptyAddMd.Visibility}|{CodeEmptyTemplate.Visibility}|{CodeStartButton.IsEnabled}";
+                string EmptyState() => $"{CodeEmptyTitle.Text}|{CodeEmptyChoose.Visibility}|{CodeEmptyInit.Visibility}|{CodeEmptyAddMd.Visibility}|{CodeEmptyInfo.Visibility}|{CodeStartButton.IsEnabled}";
                 bool SendsInit(string? text) => JsonNode.Parse(CodeRequest("chat", "planner", text, codeProject))!["skills"]!.AsArray().Any(s => (string?)s == Path.Combine(_workflowRoot!, "skills", InitProjectSkill));
                 _settings.SkillsOff = [InitProjectSkill]; // switched off on the Skills page: the Create message still brings it
                 var latestOnly = SendsInit(InitProjectMessage); // this conversation starts with "Hi": the first message decides
@@ -2446,10 +2446,10 @@ public partial class MainWindow : Window
                 _settings.SkillsOff = [];
                 _code.History.Clear();
                 _code.History.AddRange(keptHistory);
-                if (EmptyState() != "Add a PROJECT.md to start the project|Collapsed|Visible|Visible|Visible|False" || !ToolTipService.GetShowOnDisabled(CodeStartButton) ||
+                if (EmptyState() != "Add a PROJECT.md to start a project|Collapsed|Visible|Visible|Visible|False" || !ToolTipService.GetShowOnDisabled(CodeStartButton) ||
                     CodeStartButton.ToolTip as string is not { } whyOff || !whyOff.Contains("no PROJECT.md") ||
-                    latestOnly || !initLater)
-                    return Fail();
+                    latestOnly || !initLater || CodeEmptyText.Visibility != Visibility.Collapsed || CodeEmptyInfo.ToolTip as string is not { } info || !info.Contains("init-projMD"))
+                    return Fail(); // the description is in the (i), not under the title
                 await Settle();
                 Snap("20a-code-no-projectmd");
                 SetStatus("Ready", "#667085");
@@ -2487,15 +2487,15 @@ public partial class MainWindow : Window
                 UseProjectMd();
                 if (File.ReadAllText(mdTarget) != "# Mine v2\n" || File.ReadAllText(Path.Combine(codeProject, "PROJECT.md.bak")) != "# Mine\n")
                     return Fail();
-                // Removed outside the app: the next refresh (window activation) notices; Start from template copies the
+                // Removed outside the app: the next refresh (window activation) notices; the template copy (StartProjectMdFromTemplate) copies the
                 // template in and opens it.
                 File.Delete(mdTarget);
                 RefreshCodeFolder();
-                if (EmptyState() != "Add a PROJECT.md to start the project|Collapsed|Visible|Visible|Visible|False")
+                if (EmptyState() != "Add a PROJECT.md to start a project|Collapsed|Visible|Visible|Visible|False")
                     return Fail();
                 string? opened = null;
                 _openProjectMd = file => opened = file;
-                CodeEmptyTemplate.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                StartProjectMdFromTemplate(); // no button any more; the copy itself still works
                 if (File.ReadAllText(mdTarget) != File.ReadAllText(Path.Combine(_workflowRoot!, "PROJECT.md")) || opened != mdTarget || EmptyState() != withMd)
                     return Fail();
                 // The Agent Orchestrator folder: added without asking, but only Read only, and never a Code project (no process starts).
