@@ -153,6 +153,10 @@ public partial class App : Application
         // --screenshots <folder>: the README's pictures (MainWindow.Screenshots.cs), off-screen and behind the user's windows.
         if (Array.FindIndex(e.Args, a => a.Equals("--screenshots", StringComparison.OrdinalIgnoreCase)) is var at and >= 0 && at + 1 < e.Args.Length)
         {
+            Strata.Runner = (_, _, _, _) => Task.FromResult((1, "")); // never the real Strata: the pictures set the pill's states themselves
+            (Strata.Leftovers, Strata.Kill) = (() => [], _ => { });
+            AgentOrchestrator.MainWindow.NoStrataWatch = true;
+            AgentOrchestrator.MainWindow.NoFeedSchedule = true;
             var window = new MainWindow
             {
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, Width = 1920, Height = 1080, // a 1080p screen: the pictures render at 96 DPI, 1920x1080 px
