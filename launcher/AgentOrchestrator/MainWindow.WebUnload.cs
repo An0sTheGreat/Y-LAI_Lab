@@ -19,6 +19,10 @@ public partial class MainWindow
         bool Fail(string why) { Console.Error.WriteLine("strata-smoke (unload): " + why); return false; }
         var api = () => WebApi("POST", "/api/unload", new Dictionary<string, string>(), [], "application/json", null);
         _strataState = "running";
+        var stub = _modelsLoadedStub;
+        _modelsLoadedStub = () => false; // no chat model: Unload all is still offered for what else is loaded
+        if (!AnythingLoaded)
+            return Fail("Unload all greyed out with Strata running and no chat model");
         _chatBusy = true;
         RefreshChatInput();
         var busy = await api();
@@ -29,6 +33,10 @@ public partial class MainWindow
         var done = await api();
         if (done.Item1 != 200 || !System.Text.Json.JsonSerializer.Serialize(done.Item2).Contains("Models unloaded") || _strataState != "off")
             return Fail($"Unload all: {done.Item1} {System.Text.Json.JsonSerializer.Serialize(done.Item2)}, Strata {_strataState}");
+        var left = AnythingLoaded;
+        _modelsLoadedStub = stub;
+        if (left && _settings.ShareHost.Length == 0 && !Chatterbox.Loaded && !Tts.Loaded && !Speech.Loaded)
+            return Fail("Unload all still offered with nothing loaded");
         return true;
     }
 }

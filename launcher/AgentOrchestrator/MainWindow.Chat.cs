@@ -493,8 +493,7 @@ public partial class MainWindow
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
-        var unload = new MenuItem { Header = "Unload all models", IsEnabled = ModelsLoaded || _settings.ShareHost.Length > 0
-            || Chatterbox.Loaded || Tts.Loaded || Speech.Loaded }; // the primary PC's state is not known here
+        var unload = new MenuItem { Header = "Unload all models", IsEnabled = AnythingLoaded };
         unload.Click += UnloadModels_Click;
         menu.Items.Add(unload);
         menu.IsOpen = true;
@@ -631,6 +630,11 @@ public partial class MainWindow
     }
 
     private bool ModelsLoaded => _modelsLoadedStub?.Invoke() ?? File.Exists(_llamaStateFile);
+
+    // Unload all models has something to do: a chat model, the image model (sd-server, kept after a picture), Strata, a speech
+    // model, or a connected PC (the primary PC's state is not known here).
+    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _settings.ShareHost.Length > 0
+        || Chatterbox.Loaded || Tts.Loaded || Speech.Loaded;
     private Func<bool>? _modelsLoadedStub; // --ui-smoke (CallSmoke): whether a chat model is loaded
 
     // Off: stop the local server right now (the toggle is locked while a reply streams).
