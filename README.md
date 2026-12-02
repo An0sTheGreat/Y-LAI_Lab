@@ -219,13 +219,31 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 
 ## Agent setup
 
-The quickest way in: let your AI coding agent install and configure everything, then walk you through the few steps only you can do.
+> [!TIP]
+> **The quickest way in.** Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Pick an option below, open **Show the prompt**, copy it into your agent and answer its questions as it goes. It installs and configures everything, then walks you through the few steps only you can do, one at a time.
 
-Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Copy one of the boxes below into it and answer its questions as it goes. Both end with the agent walking you through the steps only you can do, one at a time.
+---
 
-### Option 1: Local only
+| | **Local only** | **Full setup** |
+|---|:-:|:-:|
+| Chat, Code, Images, Text to Speech | ✓ | ✓ |
+| Phone & iPad app | — | ✓ |
+| Share models with your other PCs | — | ✓ |
+| Strata | — | ✓ |
+| Hosted models (Remote API) | later | ✓ |
+| Accounts to sign in to | none | Tailscale |
 
-The app and local models. No Tailscale, no Strata, nothing to sign in to.
+---
+
+### Option 1 · Local only (simplest)
+
+*Best for: one PC, everything on your machine, nothing to sign in to.*
+
+**What the agent does**
+- Installs Git, Git LFS and Python if they are missing
+- Downloads the app and checks your graphics card
+- Optionally fetches two small starter models (asks first)
+- Starts the app, then walks you through the llama-server download and your first chat
 
 <details>
 <summary><b>Show the prompt</b></summary>
@@ -262,9 +280,17 @@ Finish with a short summary: what was installed, where the app is, and how to up
 
 </details>
 
-### Option 2: Full feature set
+---
 
-Everything above, plus Tailscale for the phone app and your other PCs, Strata if you have it, and hosted models.
+### Option 2 · Full setup (phone, other PCs, Strata)
+
+*Best for: using the app from your phone or iPad, sharing models between PCs, and running Strata.*
+
+**What the agent does**
+- Everything in Option 1
+- Installs Tailscale and hands you the sign-in
+- Checks for Strata and helps you set it up
+- Walks you through the phone app, Share models, the Strata pill and Remote API keys
 
 <details>
 <summary><b>Show the prompt</b></summary>
