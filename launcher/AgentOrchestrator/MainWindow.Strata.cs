@@ -995,7 +995,7 @@ public partial class MainWindow
         // The primary serves a connected PC's start: with its choices when the body carries them (not saved here), else its own.
         (_settings.StrataVision, _settings.StrataProjection) = (true, false);
         ImageShare.Request Post(string body) => new("POST", Strata.SharePath, new(), Encoding.UTF8.GetBytes(body));
-        foreach (var (body, want) in new[] { ("""{"action":"start","vision":false,"projection":true,"context":196608}""", "launch --preset Best Speed --vision off" + on + " --context 196608"), ("""{"action":"start"}""", "launch --preset Best Speed --vision cpu" + off) })
+        foreach (var (body, want) in new[] { ("""{"action":"start","vision":false,"projection":true,"context":98304}""", "launch --preset Best Speed --vision off" + on + " --context 98304"), ("""{"action":"start"}""", "launch --preset Best Speed --vision cpu" + off) })
         {
             Clear();
             if ((await ServeStrataAsync(Post(body))).Status != 200 || !Saw(want) || _settings is not { StrataVision: true, StrataProjection: false })

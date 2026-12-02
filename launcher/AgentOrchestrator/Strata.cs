@@ -186,8 +186,9 @@ internal static class Strata
     // The start, as dist/Strata.bat's: the preset, vision on the CPU or off, the experimental speed projection (layers 4-44) set
     // or its four settings turned off (an "off" --set removes the flag, also the one the preset itself carries), headless. The
     // projection's file is in the install (Install); a command of another shape sets nothing for it, as the preset has it.
-    // The context sizes the Start Strata window offers (no lower than Strata's own 128k default); 0 = the preset's own.
-    public static readonly int[] Contexts = [131072, 163840, 196608, 262144];
+    // The context sizes the Start Strata window (and the phone) offers; 0 = the preset's own. 128k, Strata's own, is the default.
+    public static readonly int[] Contexts = [32768, 65536, 98304, 131072, 163840, 196608, 262144];
+    public const int DefaultContext = 131072;
 
     public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0)
     {
