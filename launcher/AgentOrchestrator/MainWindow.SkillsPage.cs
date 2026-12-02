@@ -22,6 +22,7 @@ public partial class MainWindow
         CloseSystemMonitor();
         CloseLearning();
         RenderSkillsPage();
+        _ = SyncSkillsAsync(); // a connected PC's skills and the primary's (MainWindow.SkillSync.cs): redrawn after
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(SkillsView, true);
@@ -43,6 +44,11 @@ public partial class MainWindow
         intro.Margin = new Thickness(0, 4, 0, 0);
         var newSkill = new Button { Content = "New skill…", Tag = "SkillsNew", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
         newSkill.Click += (_, _) => NewSkill();
+        if (SkillsReadOnly) // a connected PC that can't reach the primary's skills (MainWindow.SkillSync.cs)
+        {
+            (newSkill.IsEnabled, newSkill.ToolTip) = (false, SkillsOfflineWhy);
+            ToolTipService.SetShowOnDisabled(newSkill, true);
+        }
         var openFolder = new Button { Content = "Open skills folder", Tag = "SkillsFolder", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4) };
         openFolder.Click += (_, _) =>
         {
@@ -54,6 +60,12 @@ public partial class MainWindow
             MaxWidth = 860, Margin = new Thickness(36, 28, 36, 36),
             Children = { title, intro, new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0), Children = { newSkill, openFolder } } },
         };
+        foreach (var line in new[] { SkillsReadOnly ? SkillsOfflineLine : null, _skillsNote }.OfType<string>())
+        {
+            var note = Muted(line);
+            note.Margin = new Thickness(0, 12, 0, 0);
+            page.Children.Add(note);
+        }
         var skills = AllSkills();
         foreach (var (heading, builtIn, empty) in new[] { ("YOUR SKILLS", false, $"None yet. New skill… makes one, or put a folder with a SKILL.md in {AppSettings.SkillsRoot}."), ("BUILT IN", true, "") })
         {
