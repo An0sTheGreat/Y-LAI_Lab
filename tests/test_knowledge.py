@@ -165,6 +165,19 @@ class DigestTests(TempFolder):
         knowledge.remove_feed(self.folder, "https://rust.example/rss")
         self.assertEqual(knowledge.feeds(self.folder), [{"url": "http://py.example/atom"}])
 
+    def test_set_feeds_replaces_the_list(self):
+        # this folder's list, with a title its own digest wrote; the new list drops old.example and keeps that title
+        knowledge._save_feeds(self.folder, [{"url": "https://old.example/rss"}, {"url": "https://kept.example/rss", "title": "Kept"}])
+        saved = knowledge.main([str(self.folder), "set-feeds", json.dumps([
+            {"url": "https://new.example/rss", "title": "New"}, {"url": "https://kept.example/rss"}, {"url": "https://new.example/rss"},
+            {"url": "ftp://bad.example"}, "junk", {"url": " http://plain.example/x "}])])
+        self.assertEqual(saved, [{"url": "https://new.example/rss", "title": "New"}, {"url": "https://kept.example/rss", "title": "Kept"},
+                                 {"url": "http://plain.example/x"}])
+        self.assertEqual(knowledge.feeds(self.folder), saved)
+        self.assertEqual(knowledge.set_feeds(self.folder, []), [])
+        with self.assertRaises(ValueError):
+            knowledge.set_feeds(self.folder, {"url": "https://x.example"})
+
     def test_fts_syntax_in_query_is_literal(self):
         self.follow("https://rust.example/rss")
         knowledge.digest(self.folder, fetcher({"https://rust.example/rss": RSS}), NOW)

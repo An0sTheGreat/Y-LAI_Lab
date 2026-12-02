@@ -304,7 +304,7 @@ public partial class MainWindow
     private async Task RefreshKnowledge(string? error = null)
     {
         var folder = LauncherLogic.LearningFolder;
-        var feeds = RunLearningAsync("knowledge.py", folder, "feeds");
+        var feeds = KnowledgeAsync("feeds"); // a connected PC's syncs with the primary PC (MainWindow.FeedSync.cs)
         var claims = RunLearningAsync("knowledge.py", [folder, "claims", "0", .. ClaimWords()]);
         var ((f, feedsError), (c, claimsError)) = (await feeds, await claims);
         if (f is { ValueKind: JsonValueKind.Array })
@@ -318,7 +318,7 @@ public partial class MainWindow
     private async Task ChangeKnowledge(Action<JsonElement> apply, params string[] args)
     {
         LearningView.IsEnabled = false;
-        var (result, error) = await RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. args]);
+        var (result, error) = await KnowledgeAsync(args);
         if (result is { } r)
             apply(r);
         LearningView.IsEnabled = true;
@@ -388,12 +388,24 @@ public partial class MainWindow
         LearningStatus(page, error);
 
         page.Children.Add(LearningHeading("FEEDS"));
+        var readOnly = _feedsOffline && FeedsConnected; // a connected PC that can't reach the primary's list (MainWindow.FeedSync.cs)
+        T Changes<T>(T control) where T : Control
+        {
+            if (readOnly)
+            {
+                (control.IsEnabled, control.ToolTip) = (false, FeedsOfflineWhy);
+                ToolTipService.SetShowOnDisabled(control, true);
+            }
+            return control;
+        }
+        if (readOnly)
+            page.Children.Add(LearningText(FeedsOfflineLine));
         var feeds = _feeds is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().ToList() : [];
         if (feeds.Count > 0)
             page.Children.Add(LearningCard(feeds.Select(feed =>
             {
                 var url = Str(feed, "url");
-                var remove = LearningButton("Remove", "FeedRemove:" + url, () => _ = ChangeKnowledge(r => _feeds = r, "remove-feed", url));
+                var remove = Changes(LearningButton("Remove", "FeedRemove:" + url, () => _ = ChangeKnowledge(r => _feeds = r, "remove-feed", url)));
                 DockPanel.SetDock(remove, Dock.Right);
                 var name = Str(feed, "title") is { Length: > 0 } title
                     ? new StackPanel { Children = { new TextBlock { Text = title, FontSize = 13, TextWrapping = TextWrapping.Wrap }, LearningText(url, 11) } }
@@ -408,8 +420,8 @@ public partial class MainWindow
             if (feedBox!.Text.Trim() is { Length: > 0 } url)
                 _ = ChangeKnowledge(r => _feeds = r, "add-feed", url);
         }
-        feedBox = LearningBox("FeedUrl", "A feed (RSS or Atom) or web page address (http or https)", AddFeed);
-        var addFeed = LearningButton("Add URL", "FeedAdd", AddFeed);
+        feedBox = Changes(LearningBox("FeedUrl", "A feed (RSS or Atom) or web page address (http or https)", AddFeed));
+        var addFeed = Changes(LearningButton("Add URL", "FeedAdd", AddFeed));
         var fetch = LearningButton(_digestRunning ? "Fetching…" : "Fetch now", "FeedFetch", () => _ = FetchFeeds());
         fetch.IsEnabled = !_digestRunning && feeds.Count > 0;
         DockPanel.SetDock(fetch, Dock.Right);

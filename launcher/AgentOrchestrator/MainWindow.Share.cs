@@ -244,6 +244,8 @@ public partial class MainWindow
             });
         if (request.Path == Strata.SharePath)
             return await ServeStrataAsync(request);
+        if (request.Path == ImageShare.FeedsPath)
+            return await await Dispatcher.InvokeAsync(() => ServeFeedsAsync(request)); // MainWindow.FeedSync.cs
         if (request.Path == ImageShare.LoadPath)
             return await Dispatcher.InvokeAsync(() => ServeShareLoad(request));
         if (request.Path == ImageShare.EstimatePath)

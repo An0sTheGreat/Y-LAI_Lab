@@ -278,6 +278,7 @@ internal sealed class AppSettings
     // true: chat models stay loaded until the app closes; false: each turn unloads the models it loaded.
     public bool ChatKeepLoaded { get; set; } = true;
     public DateTime? FeedsFetchedUtc { get; set; } // the knowledge feeds' last fetch (MainWindow.LearningPages.cs: again after 24 hours)
+    public string FeedsSyncedHost { get; set; } = ""; // a connected PC: the primary PC its own feeds were first merged into (MainWindow.FeedSync.cs)
     // After a Chat reply the model suggests the user's next message (gray in the empty box, Tab fills it).
     public bool SuggestNext { get; set; } = true;
     // Several models at once (the engine's AGENT_ORCHESTRATOR_MULTI_MODEL): "never" (loading one unloads the other), "fit"

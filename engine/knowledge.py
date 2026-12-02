@@ -56,6 +56,24 @@ def remove_feed(folder: Path, url: str) -> list:
     return _save_feeds(folder, [f for f in feeds(folder) if f["url"] != str(url).strip()])
 
 
+def set_feeds(folder: Path, items: list) -> list:
+    """Replace the list with another PC's (a connected PC keeps the primary PC's): its http(s) URLs in order, once each, with
+    their titles; a URL that comes without one keeps this folder's title for it."""
+    if not isinstance(items, list):
+        raise ValueError("the feeds must be a JSON list")
+    titles = {f["url"]: f["title"] for f in feeds(folder) if f.get("title")}
+    kept, seen = [], set()
+    for item in items:
+        url = str(item.get("url") or "").strip() if isinstance(item, dict) else ""
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or url in seen:
+            continue
+        seen.add(url)
+        title = item.get("title") if isinstance(item.get("title"), str) and item["title"] else titles.get(url)
+        kept.append({"url": url, "title": title} if title else {"url": url})
+    return _save_feeds(folder, kept)
+
+
 # ---- parsing
 
 def _text(markup: str | None) -> str:
@@ -250,13 +268,15 @@ def knowledge_block(kb: Knowledge, query: str, settings: dict) -> str:
 
 def main(argv: list[str]) -> object:
     if len(argv) < 2:
-        raise ValueError("usage: python knowledge.py <folder> feeds | add-feed <url> | remove-feed <url> | "
+        raise ValueError("usage: python knowledge.py <folder> feeds | add-feed <url> | remove-feed <url> | set-feeds <json list> | "
                          "claims [offset] [query words...] | delete-claim <id>")
     folder, command, rest = Path(argv[0]), argv[1], argv[2:]
     if command == "feeds" and not rest:
         return feeds(folder)
     if command in ("add-feed", "remove-feed") and len(rest) == 1:
         return add_feed(folder, rest[0]) if command == "add-feed" else remove_feed(folder, rest[0])
+    if command == "set-feeds" and len(rest) == 1:
+        return set_feeds(folder, json.loads(rest[0]))
     if command == "claims":
         offset = int(rest.pop(0)) if rest and rest[0].isdigit() else 0
         page = learning.load_settings(folder)["claims_page"]

@@ -38,6 +38,7 @@ public partial class MainWindow
             if (_tailnet is { SignedIn: true } state && !_settings.ShareModels && !await SharedHostAnswersAsync())
                 await PairAsync(state);
             await SyncProfileAsync();
+            await SyncFeedsAtStartAsync(); // MainWindow.FeedSync.cs
         }
         finally { _tailnetBusy = false; }
     }
