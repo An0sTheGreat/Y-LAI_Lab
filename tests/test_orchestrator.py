@@ -3220,6 +3220,21 @@ class CodeTests(unittest.TestCase):
         self.assertNotIn("always", tools[0]["function"]["description"] + note)
         self.assertIn("always", orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[0][0]["function"]["description"])
 
+    def test_image_gen_auto_aspect_lets_the_model_pick_the_shape(self):
+        auto = {"image_gen": {**self.IMAGE_GEN, "auto_resolution": "1080p", "auto_short": 1080}}
+        tools, handlers, note = orchestrator.image_gen_extras(auto)
+        params = tools[0]["function"]["parameters"]
+        self.assertEqual((params["properties"]["aspect"]["enum"], params["required"]), (list(orchestrator.IMAGE_AUTO_ASPECTS), ["prompt", "aspect"]))
+        self.assertIn("1080p (1080 px on the short side", tools[0]["function"]["description"])
+        self.assertIn("aspect to suit", note)
+        asked = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: asked.append(d) or {"result": "ok", "image": ""}):
+            handlers["generate_image"]("a lighthouse", aspect="9:16")
+            handlers["generate_image"]("a lighthouse", aspect="5:4")  # not one of the shapes: the launcher's own
+        self.assertEqual([d.get("aspect") for d in asked], ["9:16", None])
+        off = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[0][0]["function"]["parameters"]  # Auto Aspect off: no choice
+        self.assertNotIn("aspect", off["properties"])
+
     def test_image_gen_handler_sends_the_prompt_and_gives_the_model_the_picture(self):
         asked, image = [], "data:image/png;base64,iVBOR"
         answer = lambda event, **d: asked.append((event, d)) or {"id": "x", "result": "Painted 1536x1152, seed 7", "image": image}

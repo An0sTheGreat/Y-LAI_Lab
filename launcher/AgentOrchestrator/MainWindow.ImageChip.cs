@@ -195,6 +195,51 @@ public partial class MainWindow
             field.SetResourceReference(Control.BorderBrushProperty, "Border");
         }
 
+        // Auto Aspect: the chat model picks each picture's shape; only the resolution (the short side) is the user's, and the
+        // aspect and size rows give way to it
+        var aspectBlock = new DockPanel { Children = { aspectLabel, size.AspectRow } };
+        var autoSwitch = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = "ChatImageAutoAspect", IsChecked = _settings.ChatImage.AutoAspect,
+            Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(autoSwitch, "Auto Aspect");
+        DockPanel.SetDock(autoSwitch, Dock.Right);
+        var autoRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8), Children = { autoSwitch, new TextBlock { Text = "Auto Aspect", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } };
+        var resolution = new ComboBox { Tag = "ChatImageResolution", MinWidth = 130, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(resolution, "Resolution");
+        resolution.SetResourceReference(Control.BackgroundProperty, "Field");
+        resolution.SetResourceReference(Control.BorderBrushProperty, "Border");
+        foreach (var (label, shortSide) in ImageGen.AutoResolutions)
+            resolution.Items.Add(new ComboBoxItem { Content = label, Tag = shortSide, IsSelected = shortSide == _settings.ChatImage.AutoShortSide });
+        if (resolution.SelectedIndex < 0)
+            resolution.SelectedIndex = 3; // 1080p
+        resolution.SelectionChanged += (_, _) =>
+        {
+            if (resolution.SelectedItem is ComboBoxItem { Tag: int picked })
+            {
+                _settings.ChatImage.AutoShortSide = picked;
+                _settings.Save();
+                RefreshExtras();
+            }
+        };
+        var resolutionLabel = new TextBlock { Text = "Resolution", FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        DockPanel.SetDock(resolutionLabel, Dock.Left);
+        var resolutionHint = Text("The chat model picks each picture's shape (wide, tall or square) to suit it; this sets its short side.", size: 11);
+        resolutionHint.Margin = new Thickness(0, 4, 0, 0);
+        var resolutionBlock = new StackPanel { Children = { new DockPanel { Children = { resolutionLabel, resolution } }, resolutionHint } };
+        void ShowAuto()
+        {
+            var on = _settings.ChatImage.AutoAspect;
+            aspectBlock.Visibility = size.SizeRow.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            resolutionBlock.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        autoSwitch.Click += (_, _) =>
+        {
+            _settings.ChatImage.AutoAspect = autoSwitch.IsChecked == true;
+            _settings.Save();
+            ShowAuto();
+            RefreshExtras();
+        };
+        ShowAuto();
+
         // the keep-both switch
         var keep = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = "ChatImageKeepBoth", IsChecked = _settings.ImageKeepBoth, Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center };
@@ -219,7 +264,7 @@ public partial class MainWindow
                 Children =
                 {
                     Head("Model", 0), models, hide,
-                    Head("Size", 12), new DockPanel { Children = { aspectLabel, size.AspectRow } }, size.SizeRow, stepsRow,
+                    Head("Size", 12), autoRow, aspectBlock, size.SizeRow, resolutionBlock, stepsRow,
                     line,
                     new DockPanel { Children = { keep, new TextBlock { Text = "Keep both models loaded", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } },
                     keepHint,

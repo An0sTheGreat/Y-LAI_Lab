@@ -5193,6 +5193,7 @@ IMAGE_GENERIC_TIP = "Describe the subject, setting, lighting, camera and style i
 # The end of a failed picture's tool result (a made one ends the turn: code_loop).
 IMAGE_FAILED = "No picture was made. Briefly explain the failure to the user."
 IMAGE_MAX_COUNT = 20  # generate_image's count: pictures of one prompt in one call (the launcher's ImageGen.MaxBatch)
+IMAGE_AUTO_ASPECTS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "9:21")  # Auto Aspect's shapes (the launcher's ImageGen.AutoAspects)
 
 
 def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
@@ -5205,11 +5206,17 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
         return [], {}, ""
     size, takes_negative = f"{gen.get('width')}x{gen.get('height')}", gen.get("negative") is True
     exact = bool(gen.get("style"))  # OpenRouter models (no style) honour only the aspect: the provider picks the exact size
+    auto = int(gen.get("auto_short") or 0)  # Auto Aspect: the model picks each picture's shape at this short side
+    if auto:
+        size = f"{gen.get('auto_resolution') or str(auto) + 'p'} ({auto} px on the short side, in the aspect you pick)"
     properties = {"prompt": {"type": "string", "description": "The full picture description, written for this image model."},
                   **({"negative": {"type": "string", "description": "What to keep out of the picture."}} if takes_negative else {}),
                   "seed": {"type": "integer", "description": "To adjust an earlier picture, its seed; leave out for a new one."},
                   "count": {"type": "integer", "description": f"How many pictures of this prompt to make, 1 to {IMAGE_MAX_COUNT}, each "
                             "with a new seed, one after another (default 1)."},
+                  **({"aspect": {"type": "string", "enum": list(IMAGE_AUTO_ASPECTS), "description": "The picture's shape, picked to suit it: "
+                                 "16:9 or 21:9 for landscapes, scenes and banners; 9:16 or 9:21 for portraits of a standing person, phone "
+                                 "wallpapers and posters; 1:1 for icons, avatars and single objects; 4:3, 3:4, 3:2 or 2:3 for photos."}} if auto else {}),
                   **({"image": {"type": "string", "description": "To start from an existing picture (such as an attachment's path), its "
                                 "full path; the new picture then has that picture's own size. Leave out for a new picture."},
                       "strength": {"type": "number", "description": "With image: how far to move from it, 0 (keep it) to 1 (ignore it); "
@@ -5218,9 +5225,10 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
                          f"The picture is {'always' if exact else 'about'} {size} pixels{' (with image: the start picture' + chr(39) + 's own size)' if exact else ' (the provider picks the exact size)'}. To adjust an earlier picture, call it again with the revised full "
                          "prompt and the same seed. For several pictures of one idea set count; for several different pictures, call it "
                          "once per picture in the same reply. Only when the user wants a new picture: to use an image file that already "
-                         "exists (in the project, or one made earlier), use that file instead.", properties, ["prompt"])
+                         "exists (in the project, or one made earlier), use that file instead.", properties, ["prompt", "aspect"] if auto else ["prompt"])
 
-    def generate_image(prompt: str, negative: str = "", seed: Any = None, count: Any = 1, image: str = "", strength: Any = None) -> str:
+    def generate_image(prompt: str, negative: str = "", seed: Any = None, count: Any = 1, image: str = "", strength: Any = None, aspect: str = "") -> str:
+        shape = {"aspect": str(aspect)} if auto and str(aspect) in IMAGE_AUTO_ASPECTS else {}  # anything else: the launcher's own
         if not str(prompt or "").strip():
             raise WorkflowError("prompt is empty: describe the picture")
         start = {}  # image to image: the launcher paints from this picture, at its size
@@ -5240,7 +5248,7 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
         for n in range(count):  # one after another: the launcher paints one picture at a time
             if gen.get("unload_chat") is True:
                 unload_models()  # the image model paints on this PC's GPU: the chat model leaves it until code_loop loads it again
-            answer = launcher_call("image", prompt=str(prompt), negative=str(negative or "") if takes_negative else "", seed=seed if n == 0 else None, **start)
+            answer = launcher_call("image", prompt=str(prompt), negative=str(negative or "") if takes_negative else "", seed=seed if n == 0 else None, **start, **shape)
             if answer is None:
                 return f"ERROR: image generation is only there when the app runs this turn\n{IMAGE_FAILED}"
             result, image = str(answer.get("result") or ""), str(answer.get("image") or "")
@@ -5254,7 +5262,9 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
         return ToolResult("\n".join(lines), images) if images else "\n".join(lines)
 
     note = (f"\n\nIMAGE GENERATION\nYou can make pictures with generate_image, painted by {gen.get('model') or 'a local image model'} "
-            f"at {size} pixels ({'always that size' if exact else 'about that size, the provider picks the exact one'}). Use it when the user asks you to generate, create, draw or make a picture, or "
+            f"at {size} pixels ({'always that size' if exact else 'about that size, the provider picks the exact one'}). "
+            + ("Pick each picture's aspect to suit what it shows (wide for scenes, tall for a standing person or a poster, square for an icon). " if auto else "")
+            + "Use it when the user asks you to generate, create, draw or make a picture, or "
             "to change one you made. Write the prompt yourself, refined for this image model, rather than passing the user's "
             f"words through. {IMAGE_STYLE_TIPS.get(str(gen.get('style') or ''), IMAGE_GENERIC_TIP)}"
             + (" Put what to keep out of the picture (such as blur, extra fingers, watermarks or text) in negative." if takes_negative else "")

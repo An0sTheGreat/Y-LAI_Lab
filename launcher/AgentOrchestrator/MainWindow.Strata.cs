@@ -263,6 +263,7 @@ public partial class MainWindow
             {
                 var since = DateTime.Now - _strataSince;
                 SetChatStatus($"Waiting for Strata to start… {(int)since.TotalMinutes}:{since.Seconds:00}");
+                _llamaProgressMs = _clockMs(); // a live status: the silence timer leaves it alone (ShowQuiet)
                 RefreshChatInput();
                 await Task.Delay(1000, wait.Token);
             }
