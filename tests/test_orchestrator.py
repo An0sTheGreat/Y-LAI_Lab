@@ -8420,16 +8420,23 @@ class ResearchTests(unittest.TestCase):
                "q2": [("B2", "https://b.com#top", ""), ("C", "https://c.com", "")],
                "q3": [("D", "https://d.com", ""), ("A", "https://a.com/x", "")]}
 
-    def research(self, replies, request=None):
-        fetched = []
+    def research(self, replies, request=None, results=None, fail=None, page=None):
+        """A research turn with canned searches (`results`: query -> results) and page reads (`fail`: url -> an exception
+        to raise or None; `page`: url -> its text). The queries searched land in self.searched."""
+        fetched, self.searched = [], []
+        results = results or (lambda query: self.RESULTS.get(query, []))
+        fail = fail or (lambda url: orchestrator.WorkflowError("HTTP 404") if "c.com" in url else None)
 
         def fetch(url, render=False, refuse_thin=False):
             fetched.append((url, refuse_thin))
-            if "c.com" in url:
-                raise orchestrator.WorkflowError("HTTP 404")
-            return f"TEXT\npage {url}"
-        with patch.object(orchestrator, "web_results", lambda query: (self.RESULTS.get(query, []), "")), \
-                patch.object(orchestrator, "fetch_page", fetch):
+            if exc := fail(url):
+                raise exc
+            return page(url) if page else f"TEXT\npage {url}"
+
+        def search(query):
+            self.searched.append(query)
+            return results(query), ""
+        with patch.object(orchestrator, "web_results", search), patch.object(orchestrator, "fetch_page", fetch):
             code, log, events, *_ = ChatTests().chat(request or {"worker": "planner", "messages": ChatTests.MSGS, "search": True, "research": True},
                                                      {"planner": replies})
         return code, log, events, fetched
@@ -8466,6 +8473,68 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual((code, fetched, [e for e, _ in events if e == "status"]), (0, [], []))
         self.assertEqual((len(log), events[-1]), (1, ("chat_reply", {"role": "planner", "text": "plain answer"})))
         self.assertIn("web_search", [t["function"]["name"] for t in log[0]["tools"]])  # the usual tool loop
+
+    SOURCES = [("A", "https://a.com"), ("B", "https://b.com"), ("C", "https://c.com/Foo_(bar)")]
+
+    def test_research_citations_are_renumbered_to_match_the_sources_list(self):
+        text = orchestrator.research_cited("One [1]. Three [3]. Both [3, 1].", self.SOURCES)
+        self.assertEqual(text, "One [1]. Three [2]. Both [2][1].\n\n## Sources\n1. [A](https://a.com)\n2. [C](https://c.com/Foo_%28bar%29)")
+        self.assertEqual(orchestrator.research_cited("See [3], then [1].", self.SOURCES),
+                         "See [1], then [2].\n\n## Sources\n1. [C](https://c.com/Foo_%28bar%29)\n2. [A](https://a.com)")  # first cited, first listed
+
+    def test_research_citation_ranges_keep_only_read_sources(self):
+        text = orchestrator.research_cited("Range [5-9]. Dash [2–7]. Mixed [1, 3-4]. Huge [1-99999999999].", self.SOURCES)
+        self.assertEqual(text, "Range . Dash [1][2]. Mixed [3][2]. Huge [3][1][2].\n\n## Sources\n"
+                               "1. [B](https://b.com)\n2. [C](https://c.com/Foo_%28bar%29)\n3. [A](https://a.com)")
+
+    def test_research_plan_never_falls_back_to_the_users_words(self):
+        self.assertEqual(orchestrator.research_queries("```\n```json\n---\n1. 12\n- x\n", 8), [])  # junk prose is no query
+        _, log, events, fetched = self.research(["", "q1", "- fact A", "- fact B", "[]", "Fact [1]."])
+        self.assertEqual((self.searched, log[1]["system"]), (["q1"], orchestrator.RESEARCH_RETRY))  # the model's short query
+        self.assertEqual([url for url, _ in fetched], ["https://a.com/x", "https://b.com/"])
+        code, log, events, fetched = self.research(["```\n```", "```"])
+        self.assertEqual((code, self.searched, fetched, len(log)), (0, [], [], 2))
+        self.assertIn("couldn't plan searches", events[-1][1]["text"])
+
+    def test_research_skips_a_page_cut_off_mid_read(self):
+        cut = lambda url: orchestrator.http.client.IncompleteRead(b"") if "a.com" in url else None
+        code, log, events, fetched = self.research(['["q1"]', "- fact B", "[]", "Fact [1]."], fail=cut)
+        self.assertEqual(code, 0)
+        self.assertTrue(events[-1][1]["text"].endswith("## Sources\n1. [B](https://b.com/)"), events[-1][1]["text"])
+        def cut_off(url, data=None):
+            raise orchestrator.http.client.IncompleteRead(b"")
+        with patch.object(orchestrator, "web_request", cut_off), patch.dict(orchestrator.os.environ, {"TAVILY_API_KEY": ""}):
+            self.assertEqual(orchestrator.web_results("peony"), ([], ""))  # DuckDuckGo and Bing cut off: no results, no crash
+
+    def test_research_page_cap_counts_pages_tried_in_both_rounds(self):
+        many = lambda query: [(f"{query}{i}", f"https://{query}.com/{i}", "") for i in range(5)]
+        failing = lambda url: orchestrator.WorkflowError("HTTP 500") if "p.com" in url else None
+        with patch.object(orchestrator, "RESEARCH_FIRST_PAGES", 2), patch.object(orchestrator, "RESEARCH_PAGES", 3):
+            code, log, events, fetched = self.research(['["p"]', '["g"]', "- fact g0", "Fact [1]."], results=many, fail=failing)
+        self.assertEqual(code, 0)
+        self.assertEqual([url for url, _ in fetched], ["https://p.com/0", "https://p.com/1", "https://g.com/0"])
+
+    def test_research_fits_a_small_context_window(self):
+        question = "explain X " * 400
+        many = lambda query: [(f"{query}{i}", f"https://{query}.com/{i}", "") for i in range(10)]
+        replies = ['["p", "q"]', *["- " + "n" * 2000] * 15, '["g"]', *["- " + "n" * 2000] * 5, "Fact [1]."]
+        with patch.object(orchestrator, "DEFAULT_WINDOW", 8192):
+            code, log, events, fetched = self.research(replies, {"worker": "planner", "messages": [{"role": "user", "content": question}],
+                                                                 "research": True}, results=many, page=lambda url: "TEXT " * 5000 + "TAILMARK")
+        self.assertEqual((code, len(fetched), len(log)), (0, 20, 23))
+        for entry in log:
+            self.assertNotIn("TAILMARK", entry["input"])  # each page is cut to its share of the window
+            reply = entry["sampling"].get("max_tokens") or orchestrator.REPLY_FLOOR
+            self.assertLessEqual((len(entry["system"]) + len(entry["input"])) / 2.5 + reply, 8192, entry["system"][:40])
+        self.assertIn("[20] g4\n- nnn", log[-1]["input"])  # the notes are cut, not dropped
+
+    def test_research_prompts_never_carry_memory_or_knowledge(self):
+        note = "\n\n[CONTEXT FOR THIS MESSAGE]\nRELEVANT MEMORY\n- ZEBRA-SECRET\n[END CONTEXT]"
+        with patch.object(orchestrator, "learning_extras", lambda request, query, on, used: ([], {}, "\n\nABOUT THE USER\n- OKAPI-SECRET", note)):
+            code, log, *_ = self.research(['["q1"]', "- fact A", "- fact B", "[]", "Fact [1]."])
+        self.assertEqual((code, len(log)), (0, 5))
+        for entry in log:
+            self.assertNotIn("SECRET", json.dumps(entry))
 
 
 if __name__ == "__main__":
