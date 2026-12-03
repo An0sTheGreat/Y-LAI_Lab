@@ -12,6 +12,9 @@ public partial class MainWindow
     private Dictionary<string, (int Slot, long Processed, long Decoded, long Ms)> _llamaLast = new();
     // The port of each card's own llama-server, from the engine's loading / model events; cleared when the servers stop.
     private Dictionary<string, int> _llamaPorts = new();
+    // When the poll last wrote the reply's status (its reading / writing progress); the silence timer's "Waiting for the model…"
+    // would otherwise alternate with it every poll.
+    private double _llamaProgressMs = double.MinValue;
 
     private void RecordLlamaPort(RoleCard? card, JsonElement ev)
     {
@@ -52,7 +55,10 @@ public partial class MainWindow
                 card.Status = $"Reading prompt {processed:N0} / {prompt:N0}";
             // a streaming tool call's own line ("Writing index.html… 7,743 characters") is kept: the two would alternate
             if (prompt > 0 && _chatBusy && _toolArgs.Length == 0 && _reply?.Status.Visibility == System.Windows.Visibility.Visible)
+            {
                 SetChatStatus(LauncherLogic.LlamaProgressLine(ChatName(card, card.Role), prompt, processed, decoded));
+                _llamaProgressMs = _clockMs(); // the silence timer leaves this line alone while it is fresh (ShowQuiet)
+            }
             return;
         }
 
@@ -106,6 +112,13 @@ public partial class MainWindow
             if (card.Status != "Reading prompt 1,000 / 2,000" || !card.TokensPerSec.StartsWith("Prompt:") ||
                 !_reply.Status.Text.EndsWith("is reading the conversation: 1,000 / 2,000 tokens…"))
                 return Fail($"{card.Status} | {card.TokensPerSec} | {_reply.Status.Text}");
+            // a long quiet while it reads: the silence timer leaves the reading line (no "Waiting for the model…" between polls)
+            var quietSince = _quietSince;
+            _quietSince = _clockMs() - 60_000;
+            ShowQuiet();
+            _quietSince = quietSince;
+            if (!_reply.Status.Text.EndsWith("is reading the conversation: 1,000 / 2,000 tokens…"))
+                return Fail("the silence timer replaced the reading line: " + _reply.Status.Text);
             await PollLlamaAsync(card);
             await PollLlamaAsync(card);
             if (!_reply.Status.Text.EndsWith("is writing: 300 tokens so far…"))
