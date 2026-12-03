@@ -158,6 +158,8 @@ if (typeof document !== 'undefined') {
     try { toast((await api.post('/api/unload')).text); } catch (err) { fail(err); }
     finally { btn.disabled = false; }
   }
+  // the drawer's Unload all models (above Start Strata): the same as Settings > Models'
+  document.getElementById('unloadall').addEventListener('click', e => act('unload', e.currentTarget));
 
   const label = r => h('div', {}, r.label && h('b', {}, r.label), r.text != null && h('small', {}, r.text), r.hint && h('small', {}, r.hint));
   function row(r) {
