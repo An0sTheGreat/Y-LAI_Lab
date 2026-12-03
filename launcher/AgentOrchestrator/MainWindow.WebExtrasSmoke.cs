@@ -36,6 +36,13 @@ public partial class MainWindow
                 return "Auto Aspect: " + status + " " + json;
             if ((await Call("POST", "/api/composer", new { imageGen = new { autoShortSide = 999 } })).Status != 400 || _settings.ChatImage.AutoShortSide != 720)
                 return "a resolution not in the list was taken";
+            // the running turn's events are kept for a hello mid-turn, and dropped once the turn is saved
+            KeepWebEvent("smoke-turn", """{"e":"delta","kind":"thinking","text":"hm"}""");
+            if (!_webTurn.TryGetValue("smoke-turn", out var kept) || kept.Count != 1)
+                return "the turn's events were not kept";
+            PublishWebEvent("smoke-turn", """{"e":"saved"}""");
+            if (_webTurn.ContainsKey("smoke-turn"))
+                return "the turn's events outlived its save";
             return null;
         }
         finally

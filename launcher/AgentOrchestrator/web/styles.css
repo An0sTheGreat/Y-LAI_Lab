@@ -462,8 +462,9 @@ body.landscape .drawer { padding-top: 0; }
 .skillpop button { display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: 8px; }
 .skillpop button:hover { background: var(--field); }
 #workerpop { right: auto; min-width: 200px; }
-#workerpop button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#workerpop b { font-family: inherit; font-size: 13.5px; }
+#effortpop { right: auto; min-width: 180px; }
+#workerpop button, #effortpop button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#workerpop b, #effortpop b { font-family: inherit; font-size: 13.5px; }
 #workerpop .ic { color: var(--accent-light); }
 .skillpop b { font-family: var(--mono); font-size: 12px; font-weight: 500; display: block; }
 .skillpop small { color: var(--muted); font-size: 11px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -948,3 +949,8 @@ body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
 .skillstar { color: var(--muted); }
 .skillstar.on, .skillfav.on .ic { color: var(--accent); }
 .skillstar.on .ic, .skillfav.on .ic { fill: currentColor; }
+
+/* iPad/iPhone: at the end of a list the page itself no longer rubber-bands (a tap on the message box there was taken as a page
+   scroll and lost); the box's taps act at once (no double-tap zoom wait) */
+html, body { overscroll-behavior: none; }
+button, .composer { touch-action: manipulation; } /* no double-tap wait: a quick tap acts at once (the View thinking toggle missed taps) */

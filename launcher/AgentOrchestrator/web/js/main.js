@@ -171,6 +171,15 @@ $$('.composer').forEach(footer => {
   wrap.addEventListener('click', () => { if (footer.classList.contains('collapsed')) { footer.classList.remove('collapsed'); box.focus(); } });
   box.addEventListener('focus', () => footer.classList.remove('collapsed'));
   box.addEventListener('blur', () => setTimeout(collapse, 120));
+  // A tap on the box's own controls (the agent and effort menus, Vision, their menu rows) while typing leaves the keyboard up and the
+  // box open: the tap does not take the focus, and the box gets it back once the control has acted. Send, the mic and + still may.
+  let keep = false;
+  footer.addEventListener('pointerdown', e => {
+    const b = e.target.closest('button');
+    keep = !!b && document.activeElement === box && !b.matches('.send, .mic, .stop, [data-sheet]');
+    if (keep) e.preventDefault();
+  });
+  footer.addEventListener('click', () => { if (keep) { keep = false; box.focus({ preventScroll: true }); } });
   box.addEventListener('input', () => {
     box.style.height = 'auto';
     box.style.height = Math.min(96, box.scrollHeight) + 'px';

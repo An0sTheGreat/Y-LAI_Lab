@@ -236,3 +236,9 @@ test('a new turn clears the suggestion; another chat starts without one; no sugg
   assert.equal(suggestionShown(emptyLive(), ''), null);
   assert.equal(suggestionShown(run({ e: 'saved' }, { e: 'state', busy: false }), ''), null); // the setting off: the PC sends none
 });
+
+test('hello mid-turn replays the turn so far: its thinking and tools, not only the text', () => {
+  const s = run({ e: 'hello', busy: true, reply: { text: 'Hi' }, events: [
+    { e: 'delta', kind: 'thinking', text: 'Let me ' }, { e: 'delta', kind: 'thinking', text: 'think.' }, { e: 'delta', kind: 'text', text: 'Hi' }] });
+  assert.deepEqual(bare(s.parts), [{ t: 'thinking', text: 'Let me think.' }, { t: 'text', text: 'Hi' }]);
+});

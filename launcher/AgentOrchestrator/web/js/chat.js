@@ -35,7 +35,9 @@ export function applyEvent(s, ev) {
     : { ...s, parts: [...s.parts, tag({ t, text })] };
   switch (ev.e) {
     case 'hello': { // refetch too: a turn saved between the first GET and the subscription is in neither, and no `saved` follows
-      const parts = ev.reply?.text ? [{ t: 'text', text: ev.reply.text, turn: 0 }] : [];
+      // the running turn's events so far (thinking, tools, text) when the PC kept them, else the reply's text alone
+      const parts = ev.events?.length ? ev.events.reduce((r, e) => applyEvent(r, e), { ...emptyLive(), parts: [], turn: 0 }).parts
+        : ev.reply?.text ? [{ t: 'text', text: ev.reply.text, turn: 0 }] : [];
       if (ev.picture) parts.push({ ...card(ev.picture), turn: 0 }); // a picture in progress: its card at once
       return { ...s, refetch: true, busy: !!ev.busy, queued: ev.queued || 0, prompt: ev.prompt || null, status: ev.reply?.status || '', parts, turn: 0, epoch: s.epoch + 1,
         suggestion: ev.busy ? '' : s.suggestion };
