@@ -957,3 +957,6 @@ button, .composer { touch-action: manipulation; } /* no double-tap wait: a quick
 
 /* a picture reply's caption under its picture (the desktop's ImageGen.ResultCaption): "model · size · seed n" */
 .piccap { font-size: 11px; color: var(--muted); margin: 4px 0 0; }
+
+/* links in replies (a research report's Sources): readable on the dark background, not the browser's dark blue */
+.md a { color: var(--accent-light); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(255, 255, 255, .3); }

@@ -66,6 +66,7 @@ if (typeof document !== 'undefined') {
     opts = o;
     document.querySelectorAll('[data-opt]').forEach(sw => sw.classList.toggle('on', !!o[sw.dataset.opt]));
     $('#visionchip').classList.toggle('on', o.vision);
+    $('#researchchip').classList.toggle('on', !!o.research);
     $('#workerchip span').textContent = o.workers.find(w => w.role === o.worker)?.name || o.worker || 'Lead';
     if (!workerPop.classList.contains('hidden')) drawWorkers();
     $('#effortchip span').textContent = 'Effort: ' + (EFFORT[o.effort] || 'Default');
@@ -197,6 +198,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', e => { if (e.target.closest('[data-sheet="sheet-tools"]')) refresh(); });
   document.querySelectorAll('[data-opt]').forEach(sw => sw.addEventListener('click', () => opts && set({ [sw.dataset.opt]: !opts[sw.dataset.opt] })));
   $('#visionchip').addEventListener('click', () => opts && set({ vision: !opts.vision }));
+  $('#researchchip').addEventListener('click', () => opts && set({ research: !opts.research })); // on turns Search on too (the PC)
   $('#effortseg').addEventListener('change', e => set({ effort: e.currentTarget.dataset.value }));
   $('#imgmodel').addEventListener('change', e => set({ imageGen: { model: e.target.value } }));
   $('#imgaspect').addEventListener('change', e => set({ imageGen: { aspect: e.target.value } }));

@@ -36,6 +36,14 @@ public partial class MainWindow
                 return "Auto Aspect: " + status + " " + json;
             if ((await Call("POST", "/api/composer", new { imageGen = new { autoShortSide = 999 } })).Status != 400 || _settings.ChatImage.AutoShortSide != 720)
                 return "a resolution not in the list was taken";
+            // Research: on turns Search on too, as the PC's chip
+            var (research, search) = (_settings.UseResearch, _settings.UseSearch);
+            await Call("POST", "/api/composer", new { search = false, research = false });
+            (status, json) = await Call("POST", "/api/composer", new { research = true });
+            var researchOk = status == 200 && _settings.UseResearch && _settings.UseSearch && json.Contains("\"research\":true");
+            await Call("POST", "/api/composer", new { search, research });
+            if (!researchOk)
+                return "Research: " + status + " " + json;
             // the running turn's events are kept for a hello mid-turn, and dropped once the turn is saved
             KeepWebEvent("smoke-turn", """{"e":"delta","kind":"thinking","text":"hm"}""");
             if (!_webTurn.TryGetValue("smoke-turn", out var kept) || kept.Count != 1)

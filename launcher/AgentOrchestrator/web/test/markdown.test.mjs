@@ -51,3 +51,9 @@ test("a reply's ![alt](path) of a picture on the PC is an image run; web address
   assert.equal(localPicture('C:\\notes.txt'), null);
   assert.deepEqual(parseInline('![w](https://example.com/x.png)'), [{ t: 'text', text: '![w](https://example.com/x.png)' }]);
 });
+
+test("a research report's Sources keep their numbers and links (2 and 5 stay 2 and 5, matching the report's [2] [5])", () => {
+  const [, list] = parseMarkdown('## Sources\n2. [Marsh study](https://example.org/a)\n5. [NOAA](https://noaa.gov/b)');
+  assert.deepEqual(list.numbers, [2, 5]);
+  assert.deepEqual(list.items.map(runs => runs.find(r => r.t === 'link')?.href), ['https://example.org/a', 'https://noaa.gov/b']);
+});

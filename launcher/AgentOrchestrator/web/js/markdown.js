@@ -66,9 +66,10 @@ export function parseMarkdown(src) {
       for (; i < lines.length && /^\s*>/.test(lines[i]); i++) body.push(lines[i].replace(/^\s*>\s?/, ''));
       blocks.push({ type: 'quote', runs: parseInline(body.join(' ')) });
     } else if (BULLET.test(line) || NUMBER.test(line)) {
-      const re = BULLET.test(line) ? BULLET : NUMBER, items = [];
-      for (; i < lines.length && (m = re.exec(lines[i])); i++) items.push(parseInline(m[1]));
-      blocks.push({ type: 'list', ordered: re === NUMBER, items });
+      const re = BULLET.test(line) ? BULLET : NUMBER, items = [], numbers = [];
+      for (; i < lines.length && (m = re.exec(lines[i])); i++) { items.push(parseInline(m[1])); numbers.push(parseInt(lines[i], 10)); }
+      // an ordered list keeps its own numbers (a research report's Sources may skip some: 2, 5, 7 match its [2] [5] [7])
+      blocks.push({ type: 'list', ordered: re === NUMBER, items, ...(re === NUMBER ? { numbers } : {}) });
     } else {
       const body = [];
       for (; i < lines.length && lines[i].trim() && !STARTS_BLOCK.test(lines[i]) && !BULLET.test(lines[i]) && !NUMBER.test(lines[i]); i++)
@@ -95,7 +96,7 @@ export function renderMarkdown(src, options = {}) {
     if (b.type === 'heading') frag.append(h('h' + b.level, null, runsTo(b.runs)));
     else if (b.type === 'paragraph') frag.append(h('p', null, runsTo(b.runs)));
     else if (b.type === 'quote') frag.append(h('blockquote', null, h('p', null, runsTo(b.runs))));
-    else if (b.type === 'list') frag.append(h(b.ordered ? 'ol' : 'ul', null, b.items.map(it => h('li', null, runsTo(it)))));
+    else if (b.type === 'list') frag.append(h(b.ordered ? 'ol' : 'ul', null, b.items.map((it, k) => h('li', { value: b.numbers?.[k] || null }, runsTo(it)))));
     else if (b.type === 'code') frag.append(h('pre', { 'data-lang': b.lang || null }, h('code', null, b.text)));
     else if (b.type === 'table') frag.append(h('div', { class: 'tablewrap' }, h('table', null,
       h('thead', null, h('tr', null, b.head.map(c => h('th', null, runsTo(c))))),
