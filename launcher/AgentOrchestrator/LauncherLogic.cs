@@ -144,10 +144,11 @@ internal static class LauncherLogic
 
     // Image Gen (a chat image model chosen, AppSettings.ChatImage): the generate_image tool's model (its display name), recipe id ("" = OpenRouter), size,
     // whether it reads a negative prompt, and UnloadChat: it paints on this PC's GPU, so the engine unloads its chat model around the call.
-    public sealed record ImageGenRequest(string Model, string Style, int Width, int Height, bool Negative, bool UnloadChat);
+    // AutoResolution/AutoShort: Auto Aspect on ("1080p", 1080): the chat model picks each picture's shape (generate_image's aspect).
+    public sealed record ImageGenRequest(string Model, string Style, int Width, int Height, bool Negative, bool UnloadChat, string AutoResolution = "", int AutoShort = 0);
 
     private static object? ImageGenJson(Extras? extras) => extras?.ImageGen is { } g
-        ? new { model = g.Model, style = g.Style, width = g.Width, height = g.Height, negative = g.Negative, unload_chat = g.UnloadChat } : null;
+        ? new { model = g.Model, style = g.Style, width = g.Width, height = g.Height, negative = g.Negative, unload_chat = g.UnloadChat, auto_resolution = g.AutoResolution, auto_short = g.AutoShort } : null;
 
     public sealed record Skill(string Name, string Description, string Folder, bool BuiltIn = false);
 

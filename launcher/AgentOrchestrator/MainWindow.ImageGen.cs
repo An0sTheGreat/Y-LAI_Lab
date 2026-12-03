@@ -1835,7 +1835,7 @@ public partial class MainWindow
         var negative = ev.TryGetProperty("negative", out var neg) && neg.ValueKind == JsonValueKind.String ? neg.GetString() : null;
         var init = Str(ev, "init_image"); // generate_image's image: the picture to start from ("" = a new picture)
         var strength = ev.TryGetProperty("strength", out var st) && st.ValueKind == JsonValueKind.Number ? st.GetDouble() : 0.75;
-        try { (result, image, _) = await PaintForChatAsync(Str(ev, "prompt"), negative, seed, asker, init.Length > 0 ? (init, strength) : null); }
+        try { (result, image, _) = await PaintForChatAsync(Str(ev, "prompt"), negative, seed, asker, init.Length > 0 ? (init, strength) : null, Str(ev, "aspect")); }
         catch (Exception x) // whatever broke, the engine must hear back
         {
             Log($"Image Gen failed: {x.Message}");
@@ -1846,7 +1846,8 @@ public partial class MainWindow
         while (asker is not null && asker == _chatProcess && !asker.HasExited && StrataWorker(_turnRole) && _strataState == "starting")
         {
             var since = DateTime.Now - _strataSince;
-            SetChatStatus($"Picture done. Waiting for Strata to start again… {(int)since.TotalMinutes}:{since.Seconds:00}");
+            SetChatStatus($"Waiting for Strata to start again… {(int)since.TotalMinutes}:{since.Seconds:00}");
+            _llamaProgressMs = _clockMs(); // a live status: the silence timer leaves it alone (ShowQuiet)
             await Task.Delay(1000);
         }
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, image }));
@@ -1870,8 +1871,9 @@ public partial class MainWindow
     // ChatResult line ("ERROR: …" when nothing was painted) and the picture's copy for the model. The picture joins the turn's.
     // start (generate_image's image): the picture to start from and the strength; painted at its size (ImageGen.ChatRun), then scaled
     // back to exactly that size. The user's chat image settings are not changed.
+    // aspect: generate_image's shape under Auto Aspect (ImageGen.ChatRun).
     private async Task<(string Result, string? Image, bool Cancelled)> PaintForChatAsync(string prompt, string? negative, long? seed, Process? asker,
-        (string Image, double Strength)? start = null)
+        (string Image, double Strength)? start = null, string? aspect = null)
     {
         ScanImageFolder();
         if (ImagesView.Children.Count == 0)
@@ -1892,7 +1894,7 @@ public partial class MainWindow
             from = (init, strength, frame.PixelWidth, frame.PixelHeight);
         }
         var turbo = recipe is null || TurboOn(recipe); // the Images page's switch for the recipe
-        var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps, from);
+        var run = ImageGen.ChatRun(_settings.ChatImage, recipe?.Turbo(turbo), prompt, negative, seed, _settings.ImageGen.LowVram, _settings.ChatImageSteps, from, aspect);
         run.TurboLora = turbo && recipe?.Plain is not null;
         run.LoraStrength = LoraStrengthOf(run.RecipeId); // and its LoRA strength
         if (run.SharedModel.Length == 0 && run.RemoteModel.Length == 0) // and its Extra LoRA, on this PC only

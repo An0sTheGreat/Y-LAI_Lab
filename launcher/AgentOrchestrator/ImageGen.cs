@@ -60,6 +60,8 @@ internal sealed class ImageSettings
     public bool TurboLora { get; set; } = true; // the recipe's turbo LoRA used (ImageRecipe.Turbo); false for a recipe without one
     public double LoraStrength { get; set; } = 1; // the turbo LoRA's weight, sent as <lora:name:LoraStrength> (the page's 0.1-1.5)
     public List<LoraPick> Loras { get; set; } = []; // LoRAs on top of the turbo one, in order (at most ImageGen.MaxLoras): file names in the recipe's LoRA folder (ImageGen.LoraFolder)
+    public bool AutoAspect { get; set; } // the chat's Auto Aspect: the chat model picks each picture's shape (ImageGen.AutoAspects) at AutoShortSide
+    public int AutoShortSide { get; set; } = 1080; // ImageGen.AutoResolutions: the short side in pixels (1080 = 1080p)
 }
 
 // One LoRA slot on the Images page: a file name in the recipe's LoRA folder and its strength (the page's 0.1-1.5).
@@ -213,13 +215,33 @@ internal static class ImageGen
         return Recipes.FirstOrDefault(r => r.Id == c.RecipeId) is { } own ? (own, c.LocalModel.Length > 0 ? System.IO.Path.GetFileName(c.LocalModel) : own.Name) : null;
     }
 
+    // Auto Aspect's sizes (the short side) and the shapes the chat model may pick.
+    public static readonly (string Label, int Short)[] AutoResolutions = [("360p", 360), ("480p", 480), ("720p", 720), ("1080p", 1080), ("1440p", 1440), ("4K", 2160)];
+    public static readonly string[] AutoAspects = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "9:21"];
+
+    public static string AutoLabel(int shortSide) => AutoResolutions.FirstOrDefault(r => r.Short == shortSide).Label ?? $"{shortSide}p";
+
+    // The size of an Auto Aspect picture: shortSide on its short side, the aspect's shape, each side rounded to the model's
+    // multiple; scaled down (shape kept) so neither side passes 4096. A bad aspect is square.
+    public static (int Width, int Height) AutoSize(int shortSide, string aspect, int multiple)
+    {
+        var parts = aspect.Split(':');
+        if (parts.Length != 2 || !double.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out var a) || !double.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var b) || a <= 0 || b <= 0)
+            (a, b) = (1, 1);
+        double w = a >= b ? shortSide * a / b : shortSide, h = a >= b ? shortSide : shortSide * b / a;
+        var fit = Math.Min(1, 4096 / Math.Max(w, h));
+        int Round(double v) => Math.Clamp((int)Math.Round(v * fit / multiple) * multiple, multiple, 4096 / multiple * multiple);
+        return (Round(w), Round(h));
+    }
+
     // The request's "image_gen" for the chat's pick; null when it resolves to no model. keepBoth: AppSettings.ImageKeepBoth.
     public static LauncherLogic.ImageGenRequest? ChatRequest(ImageSettings c, bool keepBoth)
     {
         if (ChatModel(c) is not var (recipe, name))
             return null;
         var run = ChatRun(c, recipe, "", null, 0, false);
-        return new(name, recipe?.Id ?? "", run.Width, run.Height, recipe?.Negative == true, c.SharedModel.Length == 0 && c.RemoteModel.Length == 0 && !keepBoth);
+        return new(name, recipe?.Id ?? "", run.Width, run.Height, recipe?.Negative == true, c.SharedModel.Length == 0 && c.RemoteModel.Length == 0 && !keepBoth,
+            c.AutoAspect ? AutoLabel(c.AutoShortSide) : "", c.AutoAspect ? c.AutoShortSide : 0);
     }
 
     // One generate_image call as the page would run it: the chat's model and size (the Width/Height boxes over the aspect's recommended
@@ -227,8 +249,9 @@ internal static class ImageGen
     // seed null: a random one, chosen here so the reply reports it. OpenRouter keeps what it reads only (as the page records it).
     // start (generate_image's image, this PC's models only): that picture and strength, at its pixel size rounded to the model's multiple
     // (unlocked or not: the model needs it; the caller scales the picture back). c is never changed: the user's settings stay as they are.
+    // aspect (Auto Aspect on): the shape the chat model picked; null or not one of AutoAspects: the saved aspect, else square.
     public static ImageSettings ChatRun(ImageSettings c, ImageRecipe? recipe, string prompt, string? negative, long? seed, bool lowVram, int steps = 0,
-        (string Image, double Strength, int Width, int Height)? start = null)
+        (string Image, double Strength, int Width, int Height)? start = null, string? aspect = null)
     {
         var multiple = recipe?.Multiple ?? 16;
         var ratio = c.Aspect.Length > 0 && Presets.Any(p => p.Ratio.Length > 0 && (p.Ratio == c.Aspect || Flip(p.Ratio) == c.Aspect));
@@ -245,6 +268,8 @@ internal static class ImageGen
             Steps = remote ? 0 : steps > 0 ? Math.Min(steps, 100) : recipe?.Steps ?? 8, Cfg = remote ? 0 : recipe?.Cfg ?? 1, Sampler = remote ? "" : recipe?.Sampler ?? "", Scheduler = "",
             Seed = seed is >= 0 ? seed.Value : Random.Shared.Next(), Batch = 1, LowVram = lowVram, Strength = remote ? 0 : 0.75, InitImage = "",
         };
+        if (c.AutoAspect && start is null)
+            (run.Width, run.Height) = AutoSize(c.AutoShortSide, AutoAspects.Contains(aspect) ? aspect! : AutoAspects.Contains(c.Aspect) ? c.Aspect : "1:1", multiple);
         if (start is var (image, strength, width, height))
         {
             // A big start picture (a phone photo) paints at about the chat's own size (at least 1 MP), keeping its shape and
@@ -761,6 +786,15 @@ internal static class ImageGen
             ChatRequest(remote, false) is { Style: "", Negative: false, UnloadChat: false }, "Image Gen: an OpenRouter model");
         Check(ChatRequest(new() { RecipeId = "sdxl" }, false) is { Model: "SDXL 1.0", Style: "sdxl", Width: 1024, Height: 1024, Negative: true, UnloadChat: true } &&
             ChatRequest(new(), true) is { UnloadChat: false }, "Image Gen: the request for this PC's model unloads the chat model unless both stay loaded");
+        // Auto Aspect: the model's shape at the chosen short side, rounded to the model's multiple, within 4096; the request says so
+        Check(AutoSize(1080, "16:9", 16) == (1920, 1088) && AutoSize(1080, "9:16", 16) == (1088, 1920) && AutoSize(720, "1:1", 64) == (704, 704)
+            && AutoSize(2160, "21:9", 16) is var (w21, h21) && w21 <= 4096 && Math.Abs((double)w21 / h21 - 21.0 / 9) < 0.02 && AutoSize(480, "nope", 16) == (480, 480),
+            $"Auto Aspect sizes: {AutoSize(1080, "16:9", 16)} {AutoSize(2160, "21:9", 16)}");
+        var autoChat = new ImageSettings { RecipeId = "sdxl", AutoAspect = true, AutoShortSide = 1080, Aspect = "4:3" };
+        Check(ChatRun(autoChat, Recipes.First(r => r.Id == "sdxl"), "p", null, 1, false, aspect: "9:16") is { Width: < 1100, Height: > 1900 }
+            && ChatRun(autoChat, Recipes.First(r => r.Id == "sdxl"), "p", null, 1, false) is var savedShape && savedShape.Width > savedShape.Height
+            && ChatRequest(autoChat, false) is { AutoResolution: "1080p", AutoShort: 1080 } && ChatRequest(new() { RecipeId = "sdxl" }, false) is { AutoShort: 0 },
+            "Auto Aspect: the model's shape, else the saved one; the request carries the resolution");
         Check(ChatResult("SDXL 1.0", wide, 1024, 576) is var line && line.StartsWith("Image generated and shown to the user. Model: SDXL 1.0. Size: 1024x576. Seed: ") &&
             line.EndsWith(" Prompt: p Negative: blurry") && ChatResult("m", chatRun, 1, 1) == "Image generated and shown to the user. Model: m. Size: 1x1. Seed: 42. Prompt: a cat" &&
             !ChatResult("m", new() { Seed = -1, Prompt = "two\nlines" }, 1, 1).Contains("Seed") && ChatResult("m", new() { Seed = -1, Prompt = "two\nlines" }, 1, 1).EndsWith("Prompt: two lines") &&
