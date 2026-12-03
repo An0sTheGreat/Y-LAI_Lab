@@ -131,6 +131,15 @@ internal static class ImageGen
             new("--llm", "Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf", 5027784800, Local: @"^qwen3-?vl-8b.*\.gguf$"),
             new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264),
         ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 32, Family: @"qwen[-_ ]?image.*turbo"),
+        // Krea 2 Turbo (June 2026, 12B, distilled to 8 steps, no CFG): stable-diffusion.cpp's docs/models/krea2.md runs it with
+        // --diffusion-model, a Qwen3-VL 4B --llm and the Wan 2.1 --vae. Q6_K fits a 16 GB card beside the encoder (LowVram offloads).
+        new("krea-2-turbo", "Krea 2 Turbo", "Photoreal · 8 steps · 12 GB+ VRAM",
+        [
+            new("--diffusion-model", "Abiray/Krea-2-Turbo-GGUF", "Krea-2-Turbo-Q6_K.gguf", 10583638350),
+            new("--vae", "gguf-org/krea-2-gguf", "pig_wan_vae_fp32-f16.gguf", 253875904),
+            new("--llm", "gguf-org/krea-2-gguf", "qwen3vl_4b-iq4_xs.gguf", 3096850208, Local: @"^qwen3-?vl[-_]?4b.*\.gguf$"),
+            new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264), // previews only: Qwen-Image's VAE is Wan 2.1's latent space
+        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"krea[-_ ]?2"),
         new("moss-image-sft", "MOSS-Image SFT", "Turbo LoRA · 8 steps",
         [
             new("--diffusion-model", "leejet/MOSS-Image-SFT-GGUF", "MOSS-Image-SFT-Q4_K.gguf", 3327400800),
