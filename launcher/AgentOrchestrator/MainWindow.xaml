@@ -1945,6 +1945,11 @@
                                               ToolTip="Let the worker search the web (DuckDuckGo) and read the pages it finds">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" Style="{StaticResource RailGlyph}" FontSize="11" Margin="0,0,5,0" /><TextBlock Text="Search" /></StackPanel>
                                 </ToggleButton>
+                                <!-- Research mode (orchestrator.research_reply): stays on for the next messages; on, it also turns Search on -->
+                                <ToggleButton x:Name="ChatResearchToggle" Style="{StaticResource ChipToggle}" Tag="research" Click="ExtraToggle_Click" AutomationProperties.Name="Research"
+                                              ToolTip="Research mode: the worker plans several searches, reads 10 to 20 pages, then writes a report with numbered sources">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE82D;" Style="{StaticResource RailGlyph}" FontSize="11" Margin="0,0,5,0" /><TextBlock Text="Research" /></StackPanel>
+                                </ToggleButton>
                                 <ToggleButton x:Name="ChatToolsToggle" Style="{StaticResource ChipToggle}" Tag="tools" Click="ExtraToggle_Click" AutomationProperties.Name="Tools"
                                               ToolTip="Give the worker utilities: calculator, current date and time, and reading a web page by URL">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE943;" Style="{StaticResource RailGlyph}" FontSize="11" Margin="0,0,5,0" /><TextBlock Text="Tools" /></StackPanel>

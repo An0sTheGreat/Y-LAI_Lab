@@ -140,7 +140,7 @@ internal static class LauncherLogic
     // Emoji: Settings > Appearance's emoji in replies (none, less, standard, more), an instruction the engine adds.
     // Computer: the names of the applications the lead may use with the computer tool (empty: Computer use is off).
     public sealed record Extras(bool Search, bool Tools, IReadOnlyList<string> Skills, IReadOnlyList<string>? Images = null, bool Vision = true,
-        string Emoji = "standard", IReadOnlyList<string>? Computer = null, ImageGenRequest? ImageGen = null);
+        string Emoji = "standard", IReadOnlyList<string>? Computer = null, ImageGenRequest? ImageGen = null, bool Research = false);
 
     // Image Gen (a chat image model chosen, AppSettings.ChatImage): the generate_image tool's model (its display name), recipe id ("" = OpenRouter), size,
     // whether it reads a negative prompt, and UnloadChat: it paints on this PC's GPU, so the engine unloads its chat model around the call.
@@ -392,7 +392,8 @@ internal static class LauncherLogic
             memory_used = memoryUsed, // memory touched the conversation: the engine refuses a hosted model for it
             voice, // a spoken call: plain spoken sentences, no search, tools, skills or delegation
             messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content }),
-            search = extras?.Search ?? false,
+            search = extras is { Search: true } or { Research: true },
+            research = extras?.Research ?? false, // Research mode (orchestrator.research_reply): plan, search, read, cited report
             tools = extras?.Tools ?? false,
             skills = extras?.Skills ?? [],
             images = extras?.Images ?? [],
@@ -2418,6 +2419,9 @@ internal static class LauncherLogic
             (string?)chatImage?["model"] != "SDXL 1.0" || (string?)chatImage?["style"] != "sdxl" || (int?)chatImage?["width"] != 1024 || (int?)chatImage?["height"] != 576 ||
             (bool?)chatImage?["negative"] != true || (bool?)chatImage?["unload_chat"] != true || codeImage?.ToJsonString() != chatImage?.ToJsonString())
             throw new InvalidOperationException("The image_gen request field failed.");
+        var researching = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], Research: true)))!;
+        if ((bool)single["research"]! || (bool)withExtras["research"]! || !(bool)researching["research"]! || !(bool)researching["search"]!)
+            throw new InvalidOperationException("The research request field failed.");
         if ((bool)single["title"]! || (bool)code["title"]! || !(bool)JsonNode.Parse(BuildChatRequest("implementer", chat, title: true))!["title"]! ||
             !(bool)JsonNode.Parse(BuildCodeRequest("chat", "implementer", chat, @"Y:\app", [], title: true))!["title"]!)
             throw new InvalidOperationException("The first-turn title flag failed.");
