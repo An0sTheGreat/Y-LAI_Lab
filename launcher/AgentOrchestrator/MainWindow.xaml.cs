@@ -129,6 +129,7 @@ public partial class MainWindow : Window
         ShowView(chat: true); // the app opens in Chat; the last Code conversation waits in the Code view
         RefreshProfile();
         Markdown.OpenLink = OpenLink;
+        Markdown.OpenPicture = path => ShowImage(path); // a reply's inline picture, full size
         if (_settings.BrowserOpen)
             OpenBrowser(null);
     }
