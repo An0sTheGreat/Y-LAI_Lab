@@ -1,0 +1,42 @@
+using System.Windows;
+
+namespace AgentOrchestrator;
+
+// Settings > Connections > Web search: the Tavily key, kept by ApiKeys (DPAPI) as TAVILY_API_KEY, which the engine's
+// web_search reads from the environment. The key is never shown after it is saved.
+public partial class MainWindow
+{
+    private const string TavilyKeyName = "TAVILY_API_KEY";
+
+    private void ShowWebSearchState() =>
+        WebSearchStateText.Text = ApiKeys.Has(TavilyKeyName) ? "Tavily: key saved" : "No key: searches use DuckDuckGo and Bing";
+
+    private void WebSearchState_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (WebSearchStateText.IsVisible)
+            ShowWebSearchState(); // the Remote API page may have saved or removed it meanwhile
+    }
+
+    private void WebSearchSave_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ApiKeys.Save(TavilyKeyName, "Tavily", WebSearchKeyBox.Password);
+            Toast("Tavily key saved");
+        }
+        catch (ArgumentException x)
+        {
+            Toast(x.Message, "#FF667A");
+        }
+        WebSearchKeyBox.Clear();
+        ShowWebSearchState();
+    }
+
+    private void WebSearchRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (ApiKeys.Active(TavilyKeyName) is { } label)
+            ApiKeys.Remove(TavilyKeyName, label);
+        WebSearchKeyBox.Clear();
+        ShowWebSearchState();
+    }
+}
