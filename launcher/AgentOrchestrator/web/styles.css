@@ -954,3 +954,6 @@ body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
    scroll and lost); the box's taps act at once (no double-tap zoom wait) */
 html, body { overscroll-behavior: none; }
 button, .composer { touch-action: manipulation; } /* no double-tap wait: a quick tap acts at once (the View thinking toggle missed taps) */
+
+/* a picture reply's caption under its picture (the desktop's ImageGen.ResultCaption): "model · size · seed n" */
+.piccap { font-size: 11px; color: var(--muted); margin: 4px 0 0; }

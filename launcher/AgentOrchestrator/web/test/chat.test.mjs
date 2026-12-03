@@ -242,3 +242,12 @@ test('hello mid-turn replays the turn so far: its thinking and tools, not only t
     { e: 'delta', kind: 'thinking', text: 'Let me ' }, { e: 'delta', kind: 'thinking', text: 'think.' }, { e: 'delta', kind: 'text', text: 'Hi' }] });
   assert.deepEqual(bare(s.parts), [{ t: 'thinking', text: 'Let me think.' }, { t: 'text', text: 'Hi' }]);
 });
+
+test("a picture reply's ChatResult lines become the picture and a short caption, as the desktop's; other text stays", async () => {
+  const { pictureLines } = await import('../js/chat.js');
+  const line = 'Image generated and shown to the user. Model: Qwen-Image. Size: 1920x1088. Seed: 7. Saved: C:\\u\\images\\a.png. Prompt: a long prompt';
+  assert.deepEqual(pictureLines(line), { text: '', pictures: [{ path: 'C:\\u\\images\\a.png', caption: 'Qwen-Image · 1920x1088 · seed 7' }] });
+  assert.deepEqual(pictureLines('Here it is:\n' + line), { text: 'Here it is:', pictures: [{ path: 'C:\\u\\images\\a.png', caption: 'Qwen-Image · 1920x1088 · seed 7' }] });
+  assert.deepEqual(pictureLines('Image generated and shown to the user. Model: m. Size: 1x1. Prompt: p').pictures, [{ path: null, caption: 'm · 1x1' }]);
+  assert.deepEqual(pictureLines('Hello'), { text: 'Hello', pictures: [] });
+});
