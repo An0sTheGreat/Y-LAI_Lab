@@ -36,6 +36,7 @@ public partial class MainWindow
             (search == ChatSearchToggle ? ChatVisionToggle : CodeVisionToggle).IsChecked = _settings.UseVision;
             tools.IsChecked = _settings.UseTools;
         }
+        ChatResearchToggle.IsChecked = _settings.UseResearch;
         RefreshImageChip();
         RefreshVision();
     }
@@ -47,6 +48,10 @@ public partial class MainWindow
         {
             case "search":
                 _settings.UseSearch = on;
+                break;
+            case "research": // Research searches the web: turning it on turns Search on too
+                _settings.UseResearch = on;
+                _settings.UseSearch |= on;
                 break;
             case "vision":
                 _settings.UseVision = on;
