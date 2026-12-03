@@ -6501,6 +6501,12 @@ class ExtrasTests(unittest.TestCase):
         self.assertIn("1. Peony guide\n   https://peony.org/bing", out)
         self.assertNotIn(self.TAVILY_KEY, out)
 
+    def test_tavily_connection_cut_off_mid_answer_falls_back(self):
+        out, sent = self.tavily_search(orchestrator.http.client.IncompleteRead(b"par", 10))
+        self.assertEqual([u for u, _, _ in sent], [orchestrator.TAVILY_URL, "https://lite.duckduckgo.com/lite/?q=peony+care"])
+        self.assertTrue(out.startswith("Note: Tavily failed (IncompleteRead)"), out)
+        self.assertNotIn(self.TAVILY_KEY, out)
+
     def test_tavily_key_header_is_not_resent_on_a_redirect(self):
         # web_request's extra headers are unredirected: a redirect from the API never carries the key to another host
         captured = {}
@@ -6570,7 +6576,7 @@ class ExtrasTests(unittest.TestCase):
         with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: (addresses or {}).get(host, public)), \
                 patch.object(orchestrator, "web_request", lambda url, data=None: (page, "text/html")), \
                 patch.object(orchestrator, "launcher_call", call):
-            return orchestrator.fetch_page("https://news.example/peony"), calls
+            return orchestrator.fetch_page("https://news.example/peony", render=True), calls  # as the answering model's handler calls it
 
     def test_fetch_page_keeps_the_article_and_drops_nav_and_footer(self):
         page = ('<html><head><title>Peony care</title><style>p{}</style></head><body>'
@@ -6607,6 +6613,36 @@ class ExtrasTests(unittest.TestCase):
         bounced = {"result": answer["result"].replace("https://news.example/peony", "http://intranet.example/")}
         self.assertEqual(self.fetched(thin, bounced, private)[0], "TITLE: App\n\nLoading…")
         self.assertEqual(self.fetched(thin, {"result": "ERROR: the browser failed: x"})[0], "TITLE: App\n\nLoading…")
+
+    def test_fetch_page_keeps_a_content_wrapper_named_like_furniture(self):
+        body = self.ARTICLE
+        furniture = '<nav class="menu">Menu entry</nav><div class="cookie-banner">We use cookies</div>'
+        for wrapper in ('<div class="layout has-sidebar">', '<div id="content" class="post share-enabled">'):
+            with self.subTest(wrapper):
+                text = self.fetched(f"<body>{wrapper}{furniture}<p>{body}</p></div></body>")[0].split("TEXT\n")[-1]
+                self.assertEqual(text, body)  # kept; the nav and the banner are still dropped
+        # a short element with such a name is still furniture, and so is a bare `nav`/`aside` tag
+        text = self.fetched(f'<body><div class="sidebar"><p>{body[:50]}</p></div><aside>Related</aside><p>{body}</p></body>')[0].split("TEXT\n")[-1]
+        self.assertEqual(text, body)
+
+    def test_a_workers_fetch_page_never_asks_the_signed_in_browser(self):
+        thin = '<html><title>App</title><body><div id="root">Loading…</div></body></html>'
+        answer = {"result": f"URL: https://news.example/peony\nVISIBLE TEXT:\n{self.ARTICLE}"}
+        _, plain, _ = orchestrator.request_extras({"search": True})  # what a delegated worker gets
+        lead, _ = orchestrator.with_research(plain)  # what the answering model gets
+        public = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        calls = []
+        with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: public), \
+                patch.object(orchestrator, "web_request", lambda url, data=None: (thin, "text/html")), \
+                patch.object(orchestrator, "launcher_call", lambda event, **data: calls.append(event) or answer):
+            worker_text = plain["fetch_page"](url="https://news.example/peony")
+            self.assertEqual((calls, "Loading" in worker_text), ([], True))
+            self.assertIn(self.ARTICLE, lead["fetch_page"](url="https://news.example/peony"))
+            self.assertEqual(calls, ["browser"])
+
+    def test_rendered_text_needs_the_address_the_browser_ended_on(self):
+        with patch.object(orchestrator, "launcher_call", lambda event, **data: {"result": "TAB: 1\nVISIBLE TEXT:\nsome text"}):
+            self.assertEqual(orchestrator.rendered_text("https://news.example/"), "")
 
     def test_digest_fetch_rejects_private_host(self):
         # --digest fetches each feed as fetch_page does: a local address is refused before any request, recorded as that
