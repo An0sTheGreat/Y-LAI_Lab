@@ -6444,13 +6444,84 @@ class ExtrasTests(unittest.TestCase):
         with self.assertRaises(orchestrator.WorkflowError):
             orchestrator.web_search("  ")
 
+    TAVILY_KEY = "tvly-test-SECRET-1234"
+
+    def tavily_search(self, answer, key=TAVILY_KEY):
+        """web_search with TAVILY_API_KEY = `key` ("" for none); Tavily answers `answer` (text, or an exception it raises),
+        DuckDuckGo Lite answers DDG. Returns (output, [(url, data, headers)])."""
+        sent = []
+
+        def request(url, data=None, headers=None):
+            sent.append((url, data, headers))
+            if url == orchestrator.TAVILY_URL:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer, "application/json"
+            return (self.DDG if "duckduckgo" in url else "<html>blocked</html>"), "text/html"
+        with patch.dict(os.environ, {"TAVILY_API_KEY": key}), patch.object(orchestrator, "web_request", request):
+            return orchestrator.web_search("peony care"), sent
+
+    def test_tavily_search_is_used_when_its_key_is_set(self):
+        long = "Peonies need full sun. " * 40
+        answer = json.dumps({"results": [{"title": "Peony  care", "url": "https://peony.org/care", "content": long},
+                                         {"title": "Second", "url": "https://example.org/b", "content": "Short."}, {"title": "no url"}]})
+        out, sent = self.tavily_search(answer)
+        self.assertEqual(len(sent), 1)  # Tavily answered: no scraping
+        url, data, headers = sent[0]
+        self.assertEqual(url, "https://api.tavily.com/search")
+        self.assertEqual(headers["Authorization"], "Bearer " + self.TAVILY_KEY)
+        self.assertEqual(json.loads(data), {"query": "peony care", "max_results": orchestrator.WEB_MAX_RESULTS, "search_depth": "basic"})
+        first, second = out.split("\n2. ")
+        self.assertTrue(first.startswith("1. Peony care\n   https://peony.org/care\n   Peonies need full sun."), first)
+        self.assertEqual(len(first.split("\n   ")[2]), orchestrator.TAVILY_SNIPPET)  # a longer excerpt than a scraped snippet
+        self.assertEqual(second, "Second\n   https://example.org/b\n   Short.")
+        self.assertNotIn(self.TAVILY_KEY, out)
+
+    def test_tavily_failure_or_no_key_falls_back_to_duckduckgo_then_bing(self):
+        from_ddg = "1. Peony care\n   https://peony.org/care\n   Full sun & well-drained soil.\n2. Second\n   https://example.org/b"
+        out, sent = self.tavily_search("", key="")  # no key: Tavily is never asked
+        self.assertEqual((out, [u for u, _, _ in sent]), (from_ddg, ["https://lite.duckduckgo.com/lite/?q=peony+care"]))
+        failures = {orchestrator.HTTPError(orchestrator.TAVILY_URL, 401, "Unauthorized " + self.TAVILY_KEY, {}, None): "HTTP 401",
+                    TimeoutError("timed out"): "TimeoutError", orchestrator.URLError("down"): "URLError",
+                    "not json": "JSONDecodeError", '{"answer": 1}': "KeyError", '{"results": []}': "found nothing"}
+        for failure, reason in failures.items():
+            with self.subTest(reason):
+                out, sent = self.tavily_search(failure)
+                self.assertEqual([u for u, _, _ in sent], [orchestrator.TAVILY_URL, "https://lite.duckduckgo.com/lite/?q=peony+care"])
+                self.assertTrue(out.startswith("Note: Tavily") and reason in out.split("\n")[0], out)
+                self.assertTrue(out.endswith(from_ddg))
+                self.assertNotIn(self.TAVILY_KEY, out)  # the key is never in a result or error
+        # Tavily and DuckDuckGo fail: Bing answers
+        def request(url, data=None, headers=None):
+            if "bing" in url:
+                return self.BING, "text/html"
+            raise OSError("down " + str(headers))
+        with patch.dict(os.environ, {"TAVILY_API_KEY": self.TAVILY_KEY}), patch.object(orchestrator, "web_request", request):
+            out = orchestrator.web_search("peony care")
+        self.assertIn("1. Peony guide\n   https://peony.org/bing", out)
+        self.assertNotIn(self.TAVILY_KEY, out)
+
+    def test_tavily_key_header_is_not_resent_on_a_redirect(self):
+        # web_request's extra headers are unredirected: a redirect from the API never carries the key to another host
+        captured = {}
+
+        class Opener:
+            def open(self, request, timeout):
+                captured["request"] = request
+                raise OSError("no network in tests")
+        with patch.object(orchestrator, "build_opener", lambda *handlers: Opener()), self.assertRaises(OSError):
+            orchestrator.web_request(orchestrator.TAVILY_URL, b"{}", {"Authorization": "Bearer " + self.TAVILY_KEY})
+        request = captured["request"]
+        self.assertEqual(request.unredirected_hdrs.get("Authorization"), "Bearer " + self.TAVILY_KEY)
+        self.assertNotIn("Authorization", request.headers)
+
     def test_fetch_page_reads_public_text_only(self):
         public = [(2, 1, 6, "", ("93.184.216.34", 0))]
         private = [(2, 1, 6, "", ("10.0.0.5", 0))]
         page = "<html><title>T &amp; C</title><script>x()</script><body><p>Hello</p>world</body></html>"
         with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: public), \
                 patch.object(orchestrator, "web_request", lambda url, data=None: (page, "text/html")):
-            self.assertEqual(orchestrator.fetch_page("https://example.com/a"), "TITLE: T & C\n\nT & C Hello\nworld")
+            self.assertEqual(orchestrator.fetch_page("https://example.com/a"), "TITLE: T & C\n\nHello\nworld")  # the title once
         # a results page: each item's own link listed before the text (absolute, once, titles before menu links; no
         # javascript:, anchors or the page itself)
         shop = ('<html><title>Results</title><a href="/cart">Cart</a><a href="javascript:x()">Open menu here</a>'
@@ -6485,6 +6556,57 @@ class ExtrasTests(unittest.TestCase):
                 with self.subTest(url), self.assertRaises(orchestrator.WorkflowError):
                     orchestrator.fetch_page(url)
         self.assertEqual(fetched, [])
+
+    ARTICLE = ("Peonies want six hours of sun, soil that drains, and a planting depth of no more than two inches above the eyes. " * 5).strip()
+
+    def fetched(self, page, launcher=None, addresses=None):
+        """fetch_page of `page` (served as HTML) with launcher_call patched to `launcher` (None: no launcher)."""
+        public = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        calls = []
+
+        def call(event, **data):
+            calls.append((event, data))
+            return launcher
+        with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: (addresses or {}).get(host, public)), \
+                patch.object(orchestrator, "web_request", lambda url, data=None: (page, "text/html")), \
+                patch.object(orchestrator, "launcher_call", call):
+            return orchestrator.fetch_page("https://news.example/peony"), calls
+
+    def test_fetch_page_keeps_the_article_and_drops_nav_and_footer(self):
+        page = ('<html><head><title>Peony care</title><style>p{}</style></head><body>'
+                '<header><a href="/">Home</a> Site header</header><nav><ul><li>Menu one</li><li>Menu two</li></ul></nav>'
+                '<div class="cookie-banner">We use cookies. Accept?</div><form>Search <input></form>'
+                f'<article><header><h1>Growing peonies</h1></header><p>{self.ARTICLE}</p><h2>Steps</h2><ul><li>Dig a hole<li>Plant it</ul>'
+                '<table><tr><th>Month</th><th>Task</th></tr><tr><td>May</td><td>Water</td></tr></table></article>'
+                '<aside>Related stories</aside><footer>Copyright 2026 Footer text</footer><script>track()</script></body></html>')
+        got, calls = self.fetched(page)
+        text = got.split("\n\nTEXT\n")[1]
+        self.assertEqual(text, f"# Growing peonies\n{self.ARTICLE}\n## Steps\n- Dig a hole\n- Plant it\nMonth | Task\nMay | Water")
+        for chrome in ("Site header", "Menu one", "cookies", "Search", "Related stories", "Footer text", "track()"):
+            self.assertNotIn(chrome, text)
+        self.assertTrue(got.startswith("TITLE: Peony care\n\nLINKS ON THE PAGE"))
+        self.assertEqual(calls, [])  # enough text: the browser is not asked
+        # no article or main: the block with the most paragraph text, the menus around it left out
+        dense = (f'<body><div class="top">Top links <a href="/a">A</a></div><div id="content"><div><p>{self.ARTICLE}</p><p>{self.ARTICLE}</p></div></div>'
+                 '<div class="sidebar"><p>Sidebar paragraph that is long enough to count here.</p></div></body>')
+        text = self.fetched(dense)[0].split("\n\nTEXT\n")[1]
+        self.assertEqual(text, f"{self.ARTICLE}\n{self.ARTICLE}")
+
+    def test_fetch_page_renders_a_thin_page_in_the_app_browser_when_a_launcher_answers(self):
+        thin = '<html><title>App</title><body><div id="root">Loading…</div><script src="/app.js"></script></body></html>'
+        rendered = "Peony catalogue\n" + self.ARTICLE
+        answer = {"result": f"TAB: 2 of 2\nURL: https://news.example/peony\nTITLE: App\nSCRIPT ERRORS: none\n\nVISIBLE TEXT:\n{rendered}"}
+        got, calls = self.fetched(thin, answer)
+        self.assertEqual(calls, [("browser", {"action": "open", "url": "https://news.example/peony", "new_tab": True})])
+        self.assertEqual(got, f"TITLE: App\n\nTEXT (as the app's browser shows it: the page builds its text with scripts)\n{rendered}")
+        # no launcher (launcher_call None): the thin text as it is
+        got, calls = self.fetched(thin, None)
+        self.assertEqual((got, len(calls)), ("TITLE: App\n\nLoading…", 1))
+        # the browser ended on a private address (a redirect), or answered an error: the thin text
+        private = {"intranet.example": [(2, 1, 6, "", ("10.0.0.5", 0))]}
+        bounced = {"result": answer["result"].replace("https://news.example/peony", "http://intranet.example/")}
+        self.assertEqual(self.fetched(thin, bounced, private)[0], "TITLE: App\n\nLoading…")
+        self.assertEqual(self.fetched(thin, {"result": "ERROR: the browser failed: x"})[0], "TITLE: App\n\nLoading…")
 
     def test_digest_fetch_rejects_private_host(self):
         # --digest fetches each feed as fetch_page does: a local address is refused before any request, recorded as that
