@@ -8351,5 +8351,86 @@ class PiSamplingParamsTests(unittest.TestCase):
         self.assertEqual(self.params(client, {"enable_thinking": True})["chat_template_kwargs"], {"enable_thinking": False})
 
 
+class ResearchTests(unittest.TestCase):
+    """Research mode (a Chat request's "research"): plan, search, read with notes, one gap round, the cited report."""
+
+    def test_research_plan_is_parsed_from_a_json_list_with_a_prose_fallback(self):
+        q = orchestrator.research_queries
+        self.assertEqual(q('Here:\n```json\n["peony soil", "peony sun", "peony soil"]\n```', 8), ["peony soil", "peony sun"])
+        self.assertEqual(q('[{"query": "a"}, {"query": "b"}]', 8), ["a", "b"])
+        self.assertEqual(q("Queries:\n1. first query\n2) second\n- third", 2), ["first query", "second"])
+        self.assertEqual((q("Nothing is missing.", 3, prose=False), q("[]", 3, prose=False)), ([], []))
+
+    def test_research_urls_are_deduplicated_and_capped(self):
+        found = [[(f"T{i}", f"https://s{i}.com/p", "") for i in range(12)], [(f"U{i}", f"https://s{i}.com/p/#x", "") for i in range(12)],
+                 [(f"V{i}", f"https://v{i}.com", "") for i in range(12)]]
+        seen = {"https://v0.com"}
+        picked = orchestrator.research_urls(found, seen, 20)
+        self.assertEqual(len(picked), 20)
+        self.assertEqual(len({url.split("#")[0].rstrip("/") for _, url in picked}), 20)
+        self.assertNotIn(("V0", "https://v0.com"), picked)
+        self.assertEqual(orchestrator.research_urls(found, set(), 5)[:3], [("T0", "https://s0.com/p"), ("V0", "https://v0.com"), ("T1", "https://s1.com/p")])
+
+    def test_research_skips_thin_pages_without_the_browser(self):
+        opened = []
+        with patch.object(orchestrator, "web_request", lambda url, data=None: ("<html><title>t</title><p>tiny</p></html>", "text/html")), \
+                patch.object(orchestrator, "rendered_text", lambda url: opened.append(url) or "rendered " * 100):
+            with self.assertRaises(orchestrator.WorkflowError):
+                orchestrator.fetch_page("https://example.com", render=False)
+            self.assertEqual(opened, [])
+            self.assertIn("rendered", orchestrator.fetch_page("https://example.com"))  # the chat tool keeps the render
+
+    RESULTS = {"q1": [("A", "https://a.com/x", ""), ("B", "https://b.com/", "")],
+               "q2": [("B2", "https://b.com#top", ""), ("C", "https://c.com", "")],
+               "q3": [("D", "https://d.com", ""), ("A", "https://a.com/x", "")]}
+
+    def research(self, replies, request=None):
+        fetched = []
+
+        def fetch(url, render=True):
+            fetched.append((url, render))
+            if "c.com" in url:
+                raise orchestrator.WorkflowError("HTTP 404")
+            return f"TEXT\npage {url}"
+        with patch.object(orchestrator, "web_results", lambda query: (self.RESULTS.get(query, []), "")), \
+                patch.object(orchestrator, "fetch_page", fetch):
+            code, log, events, *_ = ChatTests().chat(request or {"worker": "planner", "messages": ChatTests.MSGS, "search": True, "research": True},
+                                                     {"planner": replies})
+        return code, log, events, fetched
+
+    def test_research_runs_one_gap_round_skips_failed_pages_and_cites_only_read_sources(self):
+        replies = ['["q1", "q2"]', "- fact A", "- fact B", '["q3"]', "- fact D",
+                   "Fact [1]. More [2, 9]. Bad [7]. Also [3].\n\n## Sources\n1. made up"]
+        code, log, events, fetched = self.research(replies)
+        self.assertEqual(code, 0)
+        self.assertEqual(fetched, [("https://a.com/x", False), ("https://b.com#top", False), ("https://c.com", False), ("https://d.com", False)])
+        self.assertEqual(sum(entry["system"] == orchestrator.RESEARCH_GAPS for entry in log), 1)  # the gap round runs once
+        self.assertEqual(len(log), 6)  # plan, 2 notes, gaps, 1 note, report: the failed page costs no call
+        self.assertIn("[3] D\n- fact D", log[-1]["input"])
+        text = events[-1][1]["text"]
+        self.assertEqual(events[-1][0], "chat_reply")
+        self.assertTrue(text.startswith("Fact [1]. More [2]. Bad . Also [3]."), text)
+        self.assertNotIn("made up", text)
+        self.assertTrue(text.endswith("## Sources\n1. [A](https://a.com/x)\n2. [B2](https://b.com#top)\n3. [D](https://d.com)"), text)
+        self.assertEqual(re.findall(r"\[(\d+)\]", text.split("## Sources")[0]), ["1", "2", "3"])
+
+    def test_research_emits_progress(self):
+        _, _, events, _ = self.research(['["q1", "q2"]', "- fact A", "- fact B", "[]", "Fact [1]."])
+        status = [d["text"] for e, d in events if e == "status"]
+        self.assertEqual(status, ["Planning…", "Searching 1 of 2: q1", "Searching 2 of 2: q2", "Reading 1 of 3: A", "Reading 2 of 3: B2",
+                                  "Reading 3 of 3: C", "Checking for gaps…", "Writing the report…"])
+        tools = [(d["name"], d["result"].startswith("ERROR")) for e, d in events if e == "tool"]
+        self.assertEqual(tools, [("web_search", False)] * 2 + [("fetch_page", False)] * 2 + [("fetch_page", True)])
+        self.assertTrue(events[-1][1]["text"].endswith("## Sources\n1. [A](https://a.com/x)"))
+
+    def test_research_prose_plan_falls_back_and_no_pipeline_runs_without_the_flag(self):
+        _, log, _, fetched = self.research(["I would search:\n- q1", "- fact A", "- fact B", "[]", "Fact [1] [2]."])
+        self.assertEqual([url for url, _ in fetched], ["https://a.com/x", "https://b.com/"])
+        code, log, events, fetched = self.research(["plain answer"], {"worker": "planner", "messages": ChatTests.MSGS, "search": True})
+        self.assertEqual((code, fetched, [e for e, _ in events if e == "status"]), (0, [], []))
+        self.assertEqual((len(log), events[-1]), (1, ("chat_reply", {"role": "planner", "text": "plain answer"})))
+        self.assertIn("web_search", [t["function"]["name"] for t in log[0]["tools"]])  # the usual tool loop
+
+
 if __name__ == "__main__":
     unittest.main()
