@@ -2325,6 +2325,17 @@
                         </DockPanel>
                         <TextBlock Text="Base URL above, this key as the API key, and a worker name (planner, or a custom worker) as the model. New key signs your apps out."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <Border Style="{StaticResource SettingsDivider}" />
+                        <!-- Web search (MainWindow.WebSearch.cs): the Tavily key, saved with ApiKeys as TAVILY_API_KEY for the engine's web_search -->
+                        <TextBlock Text="Web search" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <TextBlock x:Name="WebSearchStateText" TextWrapping="Wrap" Margin="0,14,0,0" IsVisibleChanged="WebSearchState_IsVisibleChanged" />
+                        <DockPanel Margin="0,12,0,0">
+                        <Button DockPanel.Dock="Right" Content="Remove" Padding="11,6" Margin="10,0,0,0" VerticalAlignment="Center" Click="WebSearchRemove_Click" />
+                        <Button DockPanel.Dock="Right" Content="Save" Padding="11,6" Margin="10,0,0,0" VerticalAlignment="Center" Click="WebSearchSave_Click" />
+                        <PasswordBox x:Name="WebSearchKeyBox" AutomationProperties.Name="Tavily API key" />
+                        </DockPanel>
+                        <TextBlock Text="With a Tavily key, the models' web searches use Tavily. Only search words and page addresses go to Tavily, never your chats, memory or files."
+                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                     </StackPanel>
                     <!-- Controls (MainWindow.PushToTalk.cs InitControlsPage): settings.PushToTalkKey -->
                     <StackPanel Tag="Controls" Visibility="Collapsed">

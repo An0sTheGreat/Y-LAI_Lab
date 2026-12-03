@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import uuid
+from html.parser import HTMLParser
 
 import sandbox
 from typing import Any
@@ -3792,9 +3793,12 @@ def web_charset(name: str | None) -> str:
         return "utf-8"  # an unknown charset in the header
 
 
-def web_request(url: str, data: bytes | None = None) -> tuple[str, str]:
-    """(text, content type) of an http(s) response, at most WEB_MAX_BYTES. Tests patch this: no network in tests."""
+def web_request(url: str, data: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[str, str]:
+    """(text, content type) of an http(s) response, at most WEB_MAX_BYTES. Tests patch this: no network in tests.
+    `headers` (an API's Authorization, Content-Type) go to this host only: urllib drops unredirected headers on a redirect."""
     request = Request(url, data=data, headers={"User-Agent": WEB_AGENT, "Accept-Language": "en"})
+    for name, value in (headers or {}).items():
+        request.add_unredirected_header(name, value)
     with build_opener(PublicRedirects).open(request, timeout=WEB_TIMEOUT) as response:
         body = response.read(WEB_MAX_BYTES)
         return body.decode(web_charset(response.headers.get_content_charset()), errors="replace"), response.headers.get_content_type()
@@ -3850,18 +3854,51 @@ def bing_results(page: str) -> list[tuple[str, str, str]]:
 WEB_SEARCHES = (("https://lite.duckduckgo.com/lite/?", ddg_lite_results), ("https://www.bing.com/search?", bing_results))
 
 
-def web_search(query: str) -> str:
+# Tavily's search API, used first when TAVILY_API_KEY is set (Settings > Connections > Web search). Only the query goes there.
+TAVILY_URL, TAVILY_SNIPPET = "https://api.tavily.com/search", 500
+
+
+def tavily_results(query: str, key: str) -> list[tuple[str, str, str]]:
+    """(title, url, excerpt) from Tavily: its query-relevant excerpt, up to TAVILY_SNIPPET characters. Raises on any failure."""
+    body = json.dumps({"query": query, "max_results": WEB_MAX_RESULTS, "search_depth": "basic"}).encode()
+    page, _ = web_request(TAVILY_URL, body, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    return [(" ".join(str(item.get("title") or "").split()), str(item["url"]), " ".join(str(item.get("content") or "").split())[:TAVILY_SNIPPET])
+            for item in json.loads(page)["results"] if isinstance(item, dict) and item.get("url")]
+
+
+def web_results(query: str) -> tuple[list[tuple[str, str, str]], str]:
+    """(title, url, snippet) results for `query`, at most WEB_MAX_RESULTS, and a note: "" or why Tavily was not used.
+    Tavily when TAVILY_API_KEY is set, else (or when it fails) DuckDuckGo Lite, then Bing. The note never holds the key."""
     query = str(query or "").strip()
     if not query:
         raise WorkflowError("query is empty")
+    note = ""
+    if key := os.environ.get("TAVILY_API_KEY", "").strip():
+        try:
+            if found := tavily_results(query, key)[:WEB_MAX_RESULTS]:
+                return found, ""
+            note = "Tavily found nothing"
+        except HTTPError as exc:
+            note = f"Tavily refused the search (HTTP {exc.code})"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:  # unreachable, timed out, or not its JSON
+            note = f"Tavily failed ({type(exc).__name__})"
+        note += "; these results are from DuckDuckGo or Bing"
     for base, parse in WEB_SEARCHES:
         try:
             page, _ = web_request(base + urlencode({"q": query}))
         except (OSError, ValueError):  # refused (an HTTP error), unreachable or timed out: the next search
             continue
         if found := parse(page)[:WEB_MAX_RESULTS]:
-            return "\n".join(f"{n}. {title}\n   {url}\n   {snippet}".rstrip() for n, (title, url, snippet) in enumerate(found, 1))
-    return "no results (DuckDuckGo Lite and Bing both refused or found nothing; try other words)"
+            return found, note
+    return [], note
+
+
+def web_search(query: str) -> str:
+    found, note = web_results(query)
+    head = f"Note: {note}\n" if note else ""
+    if not found:
+        return head + "no results (DuckDuckGo Lite and Bing both refused or found nothing; try other words)"
+    return head + "\n".join(f"{n}. {title}\n   {url}\n   {snippet}".rstrip() for n, (title, url, snippet) in enumerate(found, 1))
 
 
 def public_url(url: str) -> str:
@@ -3927,6 +3964,161 @@ def page_links(markup: str, base: str) -> str:
     return "\n".join(lines)
 
 
+class HtmlNode:
+    def __init__(self, tag: str, attrs: dict[str, str], up: "HtmlNode | None"):
+        self.tag, self.attrs, self.up, self.kids = tag, attrs, up, []
+        self.depth = up.depth + 1 if up else 0
+
+
+HTML_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+HTML_SIBLINGS = {"p", "li", "tr", "td", "th", "dt", "dd", "option"}  # an unclosed one ends where the next of its kind starts
+HTML_BLOCKS = {"p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "main", "header", "footer", "blockquote",
+               "ul", "ol", "dl", "dt", "dd", "table", "thead", "tbody", "figure", "figcaption", "hr", "address", "details", "summary"}
+HTML_DROP = {"head", "title", "script", "style", "noscript", "svg", "template", "nav", "aside", "form", "button", "select", "option",
+             "textarea", "input", "iframe", "dialog", "menu", "canvas", "object"}
+HTML_CHROME_ROLES = {"navigation", "banner", "contentinfo", "complementary", "search", "menu", "menubar", "dialog", "alertdialog", "toolbar"}
+HTML_CHROME_NAMES = re.compile(r"(?i)\b(cookies?|consent|gdpr|banner|navbar|navigation|nav|menu|breadcrumbs?|sidebar|popup|modal|"
+                               r"newsletter|social|share|skip-link|advert|advertisement)\b")
+
+
+class HtmlTree(HTMLParser):
+    """An HTML page as a tree of HtmlNode (strings for text), forgiving of unclosed tags; at most 400 levels deep."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = self.at = HtmlNode("#root", {}, None)
+
+    def handle_starttag(self, tag, attrs):
+        if tag in HTML_SIBLINGS and self.at.tag == tag or self.at.tag == "p" and tag in HTML_BLOCKS:
+            self.at = self.at.up
+        node = HtmlNode(tag, {name: value or "" for name, value in attrs}, self.at)
+        self.at.kids.append(node)
+        if tag not in HTML_VOID and node.depth < 400:
+            self.at = node
+
+    def handle_startendtag(self, tag, attrs):
+        self.at.kids.append(HtmlNode(tag, {name: value or "" for name, value in attrs}, self.at))
+
+    def handle_endtag(self, tag):
+        node = self.at
+        while node.up is not None and node.tag != tag:
+            node = node.up
+        if node.up is not None:  # a stray end tag (no such element open) is ignored
+            self.at = node.up
+
+    def handle_data(self, data):
+        self.at.kids.append(data)
+
+
+def html_chrome(node: HtmlNode, inside: bool) -> bool:
+    """A page's furniture, not its content: scripts, menus, forms, banners and asides; a header or footer outside an
+    article or main (an article's own header keeps its heading)."""
+    if node.tag in HTML_DROP or node.tag in ("header", "footer") and not inside:
+        return True
+    if "hidden" in node.attrs or node.attrs.get("aria-hidden") == "true":
+        return True
+    if node.tag in ("html", "body", "main", "article"):  # a body class "has-sidebar" is not the sidebar
+        return False
+    return node.attrs.get("role") in HTML_CHROME_ROLES or bool(HTML_CHROME_NAMES.search(f"{node.attrs.get('id', '')} {node.attrs.get('class', '')}"))
+
+
+def html_walk(node: HtmlNode, inside: bool = False):
+    """Every element under `node` that is not furniture (html_chrome), with whether it is inside an article or main."""
+    for kid in node.kids:
+        if isinstance(kid, HtmlNode) and not html_chrome(kid, inside):
+            yield kid, inside
+            yield from html_walk(kid, inside or kid.tag in ("article", "main"))
+
+
+def html_lines(node: HtmlNode, inside: bool = False) -> str:
+    """The readable text under `node`: each heading (# marks), list item (- ), table row (cells | apart) and paragraph a line."""
+    lines, words, mark = [], [], [""]
+
+    def flush():
+        if line := " ".join("".join(words).split()):
+            lines.append(mark[0] + line)
+            mark[0] = ""
+        words.clear()
+
+    def walk(at: HtmlNode, inside: bool):
+        for kid in at.kids:
+            if isinstance(kid, str):
+                words.append(kid)
+            elif html_chrome(kid, inside):
+                continue
+            elif kid.tag in ("br", "pre"):
+                flush()
+                if kid.tag == "pre":
+                    lines.extend(line.rstrip() for line in "".join(html_strings(kid)).strip("\n").split("\n"))
+            else:
+                if kid.tag in ("td", "th") and "".join(words).strip():
+                    words.append(" | ")
+                block = kid.tag in HTML_BLOCKS
+                if block:
+                    flush()
+                    mark[0] = "- " if kid.tag == "li" else "#" * int(kid.tag[1]) + " " if re.fullmatch(r"h[1-6]", kid.tag) else mark[0]
+                walk(kid, inside or kid.tag in ("article", "main"))
+                if block:
+                    flush()
+                    mark[0] = ""
+    walk(node, inside)
+    flush()
+    return "\n".join(lines)
+
+
+def html_strings(node: HtmlNode):
+    for kid in node.kids:
+        if isinstance(kid, str):
+            yield kid
+        else:
+            yield from html_strings(kid)
+
+
+PAGE_THIN = 400  # characters: less text than this is a page that builds itself with scripts, or a wrong guess at its content
+
+
+def main_text(markup: str) -> str:
+    """A page's main content as readable lines (html_lines): its <main> or [role=main], else its articles, else the block
+    with the most paragraph text; the whole page without its furniture when that comes out thin (under PAGE_THIN)."""
+    tree = HtmlTree()
+    tree.feed(markup)
+    tree.close()
+    whole = lambda: html_lines(tree.root)
+    found = [(n, inside) for n, inside in html_walk(tree.root) if n.tag == "main" or n.attrs.get("role") == "main"]
+    found = found[:1] or [(n, inside) for n, inside in html_walk(tree.root) if n.tag == "article" and not inside]
+    if not found:  # the densest block: the element whose paragraphs hold the most text (half for a grandparent)
+        # ponytail: a paragraph-length score, not Readability's full heuristics; a page it misreads falls back to `whole`
+        score: dict[int, tuple[float, HtmlNode]] = {}
+        for n, _ in html_walk(tree.root):
+            if n.tag in ("p", "pre") and n.up and (size := len(" ".join("".join(html_strings(n)).split()))) >= 25:
+                for at, share in ((n.up, 1.0), (n.up.up, 0.5)):
+                    if at is not None:
+                        score[id(at)] = (score.get(id(at), (0.0, at))[0] + size * share, at)
+        if score:
+            best = up = max(score.values(), key=lambda s: s[0])[1]
+            while up.up is not None and up.tag not in ("article", "main"):
+                up = up.up
+            found = [(best, up.tag in ("article", "main"))]
+    text = "\n\n".join(html_lines(n, inside or n.tag in ("article", "main")) for n, inside in found) if found else ""
+    return text if len(text) >= PAGE_THIN else max(text, whole(), key=len)
+
+
+def rendered_text(url: str) -> str:
+    """The page's visible text as the app's built-in browser shows it (its scripts run), in a new tab, through the browser
+    tool's own launcher request. "" without a launcher (launcher_call is None), on an error, or when the browser ended up
+    on a local or private address (public_url)."""
+    answer = launcher_call("browser", action="open", url=url, new_tab=True)
+    head, marker, text = str((answer or {}).get("result") or "").partition("VISIBLE TEXT:\n")
+    if not marker:
+        return ""
+    if shown := re.search(r"(?m)^URL: (.+)$", head):
+        try:
+            public_url(shown.group(1).strip())
+        except WorkflowError:
+            return ""
+    return text.strip()
+
+
 def fetch_page(url: str) -> str:
     text, kind = web_request(public_url(url))
     if kind not in ("text/html", "application/xhtml+xml") and not kind.startswith("text/") and kind not in ("application/json", "application/xml"):
@@ -3934,8 +4126,11 @@ def fetch_page(url: str) -> str:
     if "html" in kind:
         title = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
         links = page_links(text, url)  # before the text: a long page's end is what a small context cuts
+        body, how = main_text(text), ""
+        if len(body) < PAGE_THIN and len(shown := rendered_text(url)) > len(body):
+            body, how = shown, " (as the app's browser shows it: the page builds its text with scripts)"
         text = ((f"TITLE: {html_text(title.group(1))}\n\n" if title else "") +
-                (f"LINKS ON THE PAGE (text -> address)\n{links}\n\nTEXT\n" if links else "") + html_text(text))
+                (f"LINKS ON THE PAGE (text -> address)\n{links}\n\n" if links else "") + (f"TEXT{how}\n" if links or how else "") + body)
     return text[:WEB_MAX_TEXT] + (f"\n... truncated at {WEB_MAX_TEXT} characters" if len(text) > WEB_MAX_TEXT else "")
 
 
