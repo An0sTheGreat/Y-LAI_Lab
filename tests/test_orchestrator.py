@@ -6521,7 +6521,7 @@ class ExtrasTests(unittest.TestCase):
         page = "<html><title>T &amp; C</title><script>x()</script><body><p>Hello</p>world</body></html>"
         with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: public), \
                 patch.object(orchestrator, "web_request", lambda url, data=None: (page, "text/html")):
-            self.assertEqual(orchestrator.fetch_page("https://example.com/a"), "TITLE: T & C\n\nT & C Hello\nworld")
+            self.assertEqual(orchestrator.fetch_page("https://example.com/a"), "TITLE: T & C\n\nHello\nworld")  # the title once
         # a results page: each item's own link listed before the text (absolute, once, titles before menu links; no
         # javascript:, anchors or the page itself)
         shop = ('<html><title>Results</title><a href="/cart">Cart</a><a href="javascript:x()">Open menu here</a>'
@@ -6556,6 +6556,57 @@ class ExtrasTests(unittest.TestCase):
                 with self.subTest(url), self.assertRaises(orchestrator.WorkflowError):
                     orchestrator.fetch_page(url)
         self.assertEqual(fetched, [])
+
+    ARTICLE = ("Peonies want six hours of sun, soil that drains, and a planting depth of no more than two inches above the eyes. " * 5).strip()
+
+    def fetched(self, page, launcher=None, addresses=None):
+        """fetch_page of `page` (served as HTML) with launcher_call patched to `launcher` (None: no launcher)."""
+        public = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        calls = []
+
+        def call(event, **data):
+            calls.append((event, data))
+            return launcher
+        with patch.object(orchestrator.socket, "getaddrinfo", lambda host, port: (addresses or {}).get(host, public)), \
+                patch.object(orchestrator, "web_request", lambda url, data=None: (page, "text/html")), \
+                patch.object(orchestrator, "launcher_call", call):
+            return orchestrator.fetch_page("https://news.example/peony"), calls
+
+    def test_fetch_page_keeps_the_article_and_drops_nav_and_footer(self):
+        page = ('<html><head><title>Peony care</title><style>p{}</style></head><body>'
+                '<header><a href="/">Home</a> Site header</header><nav><ul><li>Menu one</li><li>Menu two</li></ul></nav>'
+                '<div class="cookie-banner">We use cookies. Accept?</div><form>Search <input></form>'
+                f'<article><header><h1>Growing peonies</h1></header><p>{self.ARTICLE}</p><h2>Steps</h2><ul><li>Dig a hole<li>Plant it</ul>'
+                '<table><tr><th>Month</th><th>Task</th></tr><tr><td>May</td><td>Water</td></tr></table></article>'
+                '<aside>Related stories</aside><footer>Copyright 2026 Footer text</footer><script>track()</script></body></html>')
+        got, calls = self.fetched(page)
+        text = got.split("\n\nTEXT\n")[1]
+        self.assertEqual(text, f"# Growing peonies\n{self.ARTICLE}\n## Steps\n- Dig a hole\n- Plant it\nMonth | Task\nMay | Water")
+        for chrome in ("Site header", "Menu one", "cookies", "Search", "Related stories", "Footer text", "track()"):
+            self.assertNotIn(chrome, text)
+        self.assertTrue(got.startswith("TITLE: Peony care\n\nLINKS ON THE PAGE"))
+        self.assertEqual(calls, [])  # enough text: the browser is not asked
+        # no article or main: the block with the most paragraph text, the menus around it left out
+        dense = (f'<body><div class="top">Top links <a href="/a">A</a></div><div id="content"><div><p>{self.ARTICLE}</p><p>{self.ARTICLE}</p></div></div>'
+                 '<div class="sidebar"><p>Sidebar paragraph that is long enough to count here.</p></div></body>')
+        text = self.fetched(dense)[0].split("\n\nTEXT\n")[1]
+        self.assertEqual(text, f"{self.ARTICLE}\n{self.ARTICLE}")
+
+    def test_fetch_page_renders_a_thin_page_in_the_app_browser_when_a_launcher_answers(self):
+        thin = '<html><title>App</title><body><div id="root">Loading…</div><script src="/app.js"></script></body></html>'
+        rendered = "Peony catalogue\n" + self.ARTICLE
+        answer = {"result": f"TAB: 2 of 2\nURL: https://news.example/peony\nTITLE: App\nSCRIPT ERRORS: none\n\nVISIBLE TEXT:\n{rendered}"}
+        got, calls = self.fetched(thin, answer)
+        self.assertEqual(calls, [("browser", {"action": "open", "url": "https://news.example/peony", "new_tab": True})])
+        self.assertEqual(got, f"TITLE: App\n\nTEXT (as the app's browser shows it: the page builds its text with scripts)\n{rendered}")
+        # no launcher (launcher_call None): the thin text as it is
+        got, calls = self.fetched(thin, None)
+        self.assertEqual((got, len(calls)), ("TITLE: App\n\nLoading…", 1))
+        # the browser ended on a private address (a redirect), or answered an error: the thin text
+        private = {"intranet.example": [(2, 1, 6, "", ("10.0.0.5", 0))]}
+        bounced = {"result": answer["result"].replace("https://news.example/peony", "http://intranet.example/")}
+        self.assertEqual(self.fetched(thin, bounced, private)[0], "TITLE: App\n\nLoading…")
+        self.assertEqual(self.fetched(thin, {"result": "ERROR: the browser failed: x"})[0], "TITLE: App\n\nLoading…")
 
     def test_digest_fetch_rejects_private_host(self):
         # --digest fetches each feed as fetch_page does: a local address is refused before any request, recorded as that
