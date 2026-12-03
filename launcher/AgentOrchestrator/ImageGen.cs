@@ -138,8 +138,7 @@ internal static class ImageGen
             new("--diffusion-model", "Abiray/Krea-2-Turbo-GGUF", "Krea-2-Turbo-Q6_K.gguf", 10583638350),
             new("--vae", "gguf-org/krea-2-gguf", "pig_wan_vae_fp32-f16.gguf", 253875904),
             new("--llm", "gguf-org/krea-2-gguf", "qwen3vl_4b-iq4_xs.gguf", 3096850208, Local: @"^qwen3-?vl[-_]?4b.*\.gguf$"),
-            new(TaesdFlag, "madebyollin/taeqi2_1", "taeqi2_1.safetensors", 30591264), // previews only: Qwen-Image's VAE is Wan 2.1's latent space
-        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"krea[-_ ]?2"),
+        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"krea[-_ ]?2"), // no tiny autoencoder fits it yet: its previews are the latent projection
         new("moss-image-sft", "MOSS-Image SFT", "Turbo LoRA · 8 steps",
         [
             new("--diffusion-model", "leejet/MOSS-Image-SFT-GGUF", "MOSS-Image-SFT-Q4_K.gguf", 3327400800),
@@ -954,7 +953,7 @@ internal static class ImageGen
             "sd-server job progress: steps and speed, loading only on a fresh server");
         // step previews: the tiny autoencoder's when the recipe has one, else the latent projection; a job's frame with its pass and step
         Check((string?)ServerArgs(z with { Files = z.Files[..3] }, new() { Prompt = "p" }, Paths(z with { Files = z.Files[..3] }, "", [], root)).Request["preview"] == "proj" &&
-            Recipes.All(r => r.Files.Count(f => f.Flag == TaesdFlag) == 1), "every recipe previews with its tiny autoencoder; without one, the projection");
+            Recipes.All(r => r.Files.Count(f => f.Flag == TaesdFlag) == (r.Id == "krea-2-turbo" ? 0 : 1)), "every recipe previews with its tiny autoencoder (Krea 2: none fits yet); without one, the projection");
         Check(JobPreview(Job("""{"status":"generating","preview":{"pass":1,"step":3,"total_steps":8,"b64_json":"iVBORw=="}}""")) is (1, 3, [0x89, 0x50, 0x4E, 0x47]) &&
             JobPreview(Job("""{"status":"generating","preview":null}""")) is null && JobPreview(Job("""{"status":"queued"}""")) is null &&
             JobPreview(Job("""{"preview":{"pass":1,"step":1,"b64_json":"not base64!"}}""")) is null, "sd-server job preview: the frame, none, or unreadable");
