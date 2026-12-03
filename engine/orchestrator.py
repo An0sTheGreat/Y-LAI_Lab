@@ -3792,9 +3792,12 @@ def web_charset(name: str | None) -> str:
         return "utf-8"  # an unknown charset in the header
 
 
-def web_request(url: str, data: bytes | None = None) -> tuple[str, str]:
-    """(text, content type) of an http(s) response, at most WEB_MAX_BYTES. Tests patch this: no network in tests."""
+def web_request(url: str, data: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[str, str]:
+    """(text, content type) of an http(s) response, at most WEB_MAX_BYTES. Tests patch this: no network in tests.
+    `headers` (an API's Authorization, Content-Type) go to this host only: urllib drops unredirected headers on a redirect."""
     request = Request(url, data=data, headers={"User-Agent": WEB_AGENT, "Accept-Language": "en"})
+    for name, value in (headers or {}).items():
+        request.add_unredirected_header(name, value)
     with build_opener(PublicRedirects).open(request, timeout=WEB_TIMEOUT) as response:
         body = response.read(WEB_MAX_BYTES)
         return body.decode(web_charset(response.headers.get_content_charset()), errors="replace"), response.headers.get_content_type()
@@ -3850,18 +3853,51 @@ def bing_results(page: str) -> list[tuple[str, str, str]]:
 WEB_SEARCHES = (("https://lite.duckduckgo.com/lite/?", ddg_lite_results), ("https://www.bing.com/search?", bing_results))
 
 
-def web_search(query: str) -> str:
+# Tavily's search API, used first when TAVILY_API_KEY is set (Settings > Connections > Web search). Only the query goes there.
+TAVILY_URL, TAVILY_SNIPPET = "https://api.tavily.com/search", 500
+
+
+def tavily_results(query: str, key: str) -> list[tuple[str, str, str]]:
+    """(title, url, excerpt) from Tavily: its query-relevant excerpt, up to TAVILY_SNIPPET characters. Raises on any failure."""
+    body = json.dumps({"query": query, "max_results": WEB_MAX_RESULTS, "search_depth": "basic"}).encode()
+    page, _ = web_request(TAVILY_URL, body, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    return [(" ".join(str(item.get("title") or "").split()), str(item["url"]), " ".join(str(item.get("content") or "").split())[:TAVILY_SNIPPET])
+            for item in json.loads(page)["results"] if isinstance(item, dict) and item.get("url")]
+
+
+def web_results(query: str) -> tuple[list[tuple[str, str, str]], str]:
+    """(title, url, snippet) results for `query`, at most WEB_MAX_RESULTS, and a note: "" or why Tavily was not used.
+    Tavily when TAVILY_API_KEY is set, else (or when it fails) DuckDuckGo Lite, then Bing. The note never holds the key."""
     query = str(query or "").strip()
     if not query:
         raise WorkflowError("query is empty")
+    note = ""
+    if key := os.environ.get("TAVILY_API_KEY", "").strip():
+        try:
+            if found := tavily_results(query, key)[:WEB_MAX_RESULTS]:
+                return found, ""
+            note = "Tavily found nothing"
+        except HTTPError as exc:
+            note = f"Tavily refused the search (HTTP {exc.code})"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:  # unreachable, timed out, or not its JSON
+            note = f"Tavily failed ({type(exc).__name__})"
+        note += "; these results are from DuckDuckGo or Bing"
     for base, parse in WEB_SEARCHES:
         try:
             page, _ = web_request(base + urlencode({"q": query}))
         except (OSError, ValueError):  # refused (an HTTP error), unreachable or timed out: the next search
             continue
         if found := parse(page)[:WEB_MAX_RESULTS]:
-            return "\n".join(f"{n}. {title}\n   {url}\n   {snippet}".rstrip() for n, (title, url, snippet) in enumerate(found, 1))
-    return "no results (DuckDuckGo Lite and Bing both refused or found nothing; try other words)"
+            return found, note
+    return [], note
+
+
+def web_search(query: str) -> str:
+    found, note = web_results(query)
+    head = f"Note: {note}\n" if note else ""
+    if not found:
+        return head + "no results (DuckDuckGo Lite and Bing both refused or found nothing; try other words)"
+    return head + "\n".join(f"{n}. {title}\n   {url}\n   {snippet}".rstrip() for n, (title, url, snippet) in enumerate(found, 1))
 
 
 def public_url(url: str) -> str:
