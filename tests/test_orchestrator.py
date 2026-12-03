@@ -6444,6 +6444,77 @@ class ExtrasTests(unittest.TestCase):
         with self.assertRaises(orchestrator.WorkflowError):
             orchestrator.web_search("  ")
 
+    TAVILY_KEY = "tvly-test-SECRET-1234"
+
+    def tavily_search(self, answer, key=TAVILY_KEY):
+        """web_search with TAVILY_API_KEY = `key` ("" for none); Tavily answers `answer` (text, or an exception it raises),
+        DuckDuckGo Lite answers DDG. Returns (output, [(url, data, headers)])."""
+        sent = []
+
+        def request(url, data=None, headers=None):
+            sent.append((url, data, headers))
+            if url == orchestrator.TAVILY_URL:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer, "application/json"
+            return (self.DDG if "duckduckgo" in url else "<html>blocked</html>"), "text/html"
+        with patch.dict(os.environ, {"TAVILY_API_KEY": key}), patch.object(orchestrator, "web_request", request):
+            return orchestrator.web_search("peony care"), sent
+
+    def test_tavily_search_is_used_when_its_key_is_set(self):
+        long = "Peonies need full sun. " * 40
+        answer = json.dumps({"results": [{"title": "Peony  care", "url": "https://peony.org/care", "content": long},
+                                         {"title": "Second", "url": "https://example.org/b", "content": "Short."}, {"title": "no url"}]})
+        out, sent = self.tavily_search(answer)
+        self.assertEqual(len(sent), 1)  # Tavily answered: no scraping
+        url, data, headers = sent[0]
+        self.assertEqual(url, "https://api.tavily.com/search")
+        self.assertEqual(headers["Authorization"], "Bearer " + self.TAVILY_KEY)
+        self.assertEqual(json.loads(data), {"query": "peony care", "max_results": orchestrator.WEB_MAX_RESULTS, "search_depth": "basic"})
+        first, second = out.split("\n2. ")
+        self.assertTrue(first.startswith("1. Peony care\n   https://peony.org/care\n   Peonies need full sun."), first)
+        self.assertEqual(len(first.split("\n   ")[2]), orchestrator.TAVILY_SNIPPET)  # a longer excerpt than a scraped snippet
+        self.assertEqual(second, "Second\n   https://example.org/b\n   Short.")
+        self.assertNotIn(self.TAVILY_KEY, out)
+
+    def test_tavily_failure_or_no_key_falls_back_to_duckduckgo_then_bing(self):
+        from_ddg = "1. Peony care\n   https://peony.org/care\n   Full sun & well-drained soil.\n2. Second\n   https://example.org/b"
+        out, sent = self.tavily_search("", key="")  # no key: Tavily is never asked
+        self.assertEqual((out, [u for u, _, _ in sent]), (from_ddg, ["https://lite.duckduckgo.com/lite/?q=peony+care"]))
+        failures = {orchestrator.HTTPError(orchestrator.TAVILY_URL, 401, "Unauthorized " + self.TAVILY_KEY, {}, None): "HTTP 401",
+                    TimeoutError("timed out"): "TimeoutError", orchestrator.URLError("down"): "URLError",
+                    "not json": "JSONDecodeError", '{"answer": 1}': "KeyError", '{"results": []}': "found nothing"}
+        for failure, reason in failures.items():
+            with self.subTest(reason):
+                out, sent = self.tavily_search(failure)
+                self.assertEqual([u for u, _, _ in sent], [orchestrator.TAVILY_URL, "https://lite.duckduckgo.com/lite/?q=peony+care"])
+                self.assertTrue(out.startswith("Note: Tavily") and reason in out.split("\n")[0], out)
+                self.assertTrue(out.endswith(from_ddg))
+                self.assertNotIn(self.TAVILY_KEY, out)  # the key is never in a result or error
+        # Tavily and DuckDuckGo fail: Bing answers
+        def request(url, data=None, headers=None):
+            if "bing" in url:
+                return self.BING, "text/html"
+            raise OSError("down " + str(headers))
+        with patch.dict(os.environ, {"TAVILY_API_KEY": self.TAVILY_KEY}), patch.object(orchestrator, "web_request", request):
+            out = orchestrator.web_search("peony care")
+        self.assertIn("1. Peony guide\n   https://peony.org/bing", out)
+        self.assertNotIn(self.TAVILY_KEY, out)
+
+    def test_tavily_key_header_is_not_resent_on_a_redirect(self):
+        # web_request's extra headers are unredirected: a redirect from the API never carries the key to another host
+        captured = {}
+
+        class Opener:
+            def open(self, request, timeout):
+                captured["request"] = request
+                raise OSError("no network in tests")
+        with patch.object(orchestrator, "build_opener", lambda *handlers: Opener()), self.assertRaises(OSError):
+            orchestrator.web_request(orchestrator.TAVILY_URL, b"{}", {"Authorization": "Bearer " + self.TAVILY_KEY})
+        request = captured["request"]
+        self.assertEqual(request.unredirected_hdrs.get("Authorization"), "Bearer " + self.TAVILY_KEY)
+        self.assertNotIn("Authorization", request.headers)
+
     def test_fetch_page_reads_public_text_only(self):
         public = [(2, 1, 6, "", ("93.184.216.34", 0))]
         private = [(2, 1, 6, "", ("10.0.0.5", 0))]
