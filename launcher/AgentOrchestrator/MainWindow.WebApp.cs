@@ -363,7 +363,7 @@ public partial class MainWindow
             ("POST", "/api/images/cancel") => await Dispatcher.InvokeAsync(WebImagesCancel),
             ("POST", "/api/images/unqueue") => await Dispatcher.InvokeAsync(() => WebImagesUnqueue(WebBody(body))),
             ("GET", _) when path.StartsWith(one) => await Dispatcher.InvokeAsync(() => WebConversation(path[one.Length..])),
-            ("GET", "/api/file") => WebFile(query.GetValueOrDefault("path")),
+            ("GET", "/api/file") => WebFile(query.GetValueOrDefault("path"), int.TryParse(query.GetValueOrDefault("w"), out var fileWidth) ? fileWidth : 0),
             ("GET", "/api/settings") => (200, await Dispatcher.InvokeAsync(WebSettings)),
             ("POST", "/api/settings") => await Dispatcher.InvokeAsync(() => WebSettingsSet(WebBody(body))),
             ("POST", "/api/settings/reset-stats") => await Dispatcher.InvokeAsync(WebResetStats),
@@ -671,13 +671,57 @@ public partial class MainWindow
         return inside && PictureType(full) is not null ? full : null;
     }
 
-    // A picture of the app's own (generated, pasted or a screenshot) by its full path; anything else is 404.
-    private static (int, object) WebFile(string? path)
+    // A picture of the app's own (generated, pasted or a screenshot) by its full path; anything else is 404. width (the phone's chat,
+    // 320-2048): a JPEG that wide when the picture is wider, so a reply's picture is a fraction of the PNG's size over Tailscale (the
+    // viewer still asks for the file itself).
+    private static (int, object) WebFile(string? path, int width = 0)
     {
         if (WebPicturePath(path, ["images", "pasted", "screenshots"]) is not { } full)
             return WebNotFound;
-        try { return (200, new WebServer.Response(200, PictureType(full)!, File.ReadAllBytes(full))); }
+        try
+        {
+            if (width is >= 320 and <= 2048 && WebSmaller(full, width) is { } small)
+                return (200, new WebServer.Response(200, "image/jpeg", small));
+            return (200, new WebServer.Response(200, PictureType(full)!, File.ReadAllBytes(full)));
+        }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return WebNotFound; }
+    }
+
+    // ponytail: the last 64 smaller copies in memory, flushed whole; a disk cache if galleries make the PC re-encode often.
+    private static readonly Dictionary<(string, DateTime, int), byte[]> WebSmall = [];
+    private static byte[]? WebSmaller(string full, int width)
+    {
+        var key = (full, File.GetLastWriteTimeUtc(full), width);
+        lock (WebSmall)
+            if (WebSmall.TryGetValue(key, out var kept))
+                return kept;
+        try
+        {
+            var bytes = File.ReadAllBytes(full);
+            if (BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0].PixelWidth <= width)
+                return null; // not wider: the file itself
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.StreamSource = new MemoryStream(bytes);
+            bitmap.DecodePixelWidth = width;
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            var jpeg = new JpegBitmapEncoder { QualityLevel = 85 };
+            jpeg.Frames.Add(BitmapFrame.Create(bitmap));
+            using var output = new MemoryStream();
+            jpeg.Save(output);
+            var small = output.ToArray();
+            lock (WebSmall)
+            {
+                if (WebSmall.Count >= 64)
+                    WebSmall.Clear();
+                WebSmall[key] = small;
+            }
+            return small;
+        }
+        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException
+                                      or System.Runtime.InteropServices.COMException) { return null; } // not decodable: the file itself
     }
 
     private async void WebAppToggle_Click(object sender, RoutedEventArgs e)
