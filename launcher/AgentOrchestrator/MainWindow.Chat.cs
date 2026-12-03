@@ -921,7 +921,7 @@ public partial class MainWindow
     private string ChatRequest(string role, string text)
     {
         var (said, images) = ForModel(_chat, text);
-        return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
+        return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
             effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed,
             permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess);
@@ -1555,6 +1555,9 @@ public partial class MainWindow
                 break;
             case "chat_reply" or "code_reply":
                 SetChatFinal(Str(ev, "text"));
+                break;
+            case "status": // Research mode's steps (orchestrator.research_reply): "Searching 3 of 6: …", "Writing the report…"
+                SetChatStatus(Str(ev, "text"));
                 break;
             case "chat_title":
                 _turnTitle = Str(ev, "text");
