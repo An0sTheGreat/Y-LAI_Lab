@@ -45,8 +45,14 @@ test('a picture card follows its steps and becomes the saved picture', () => {
   const p = [pic('progress', { text: 'Step 5/8', progress: 0.62 }), pic('preview', { frame: 3 })].reduce(applyEvent, s);
   assert.deepEqual(bare(p.parts)[1], { t: 'picture', width: 512, height: 768, text: 'Step 5/8', progress: 0.62, frame: 3, open: true });
   const d = [pic('done', { path: PATH }), pic('end')].reduce(applyEvent, p);
-  assert.deepEqual(bare(d.parts), [{ t: 'text', text: 'Sure' }, { t: 'image', src: SRC }]);
+  // the picture keeps the card's shape and last preview frame, which hold its place until it has loaded
+  assert.deepEqual(bare(d.parts), [{ t: 'text', text: 'Sure' }, { t: 'image', src: SRC, ar: 768 / 512, frame: 3 }]);
   assert.equal(d.parts[1].turn, s.parts[1].turn); // still its turn's part: a landed `saved` drops it
+});
+
+test("a preview event without a frame never takes the card's preview away (the flicker back to the dots)", () => {
+  const p = run(pic('start', { width: 1, height: 1 }), pic('preview', { frame: 4 }), pic('preview', {}), pic('progress', { text: 'Done', progress: 1 }));
+  assert.equal(p.parts[0].frame, 4);
 });
 
 test('a picture that ends without done leaves no card', () => {

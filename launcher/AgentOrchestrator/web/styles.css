@@ -960,3 +960,6 @@ button, .composer { touch-action: manipulation; } /* no double-tap wait: a quick
 
 /* links in replies (a research report's Sources): readable on the dark background, not the browser's dark blue */
 .md a { color: var(--accent-light); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: rgba(255, 255, 255, .3); }
+
+/* a reply's picture while it loads: the card's shape with its last preview behind (chat.js part 'image') */
+img.pic { background-size: cover; background-position: center; }

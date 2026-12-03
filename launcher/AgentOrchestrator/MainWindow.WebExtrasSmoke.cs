@@ -36,6 +36,19 @@ public partial class MainWindow
                 return "Auto Aspect: " + status + " " + json;
             if ((await Call("POST", "/api/composer", new { imageGen = new { autoShortSide = 999 } })).Status != 400 || _settings.ChatImage.AutoShortSide != 720)
                 return "a resolution not in the list was taken";
+            // the chat's smaller copy of a picture (/api/file?w=): a JPEG that wide when the picture is wider, else the file itself
+            var big = Path.Combine(AppSettings.DataRoot, "images", "smoke-wide.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(big)!);
+            var pixels = System.Windows.Media.Imaging.BitmapSource.Create(1600, 900, 96, 96, System.Windows.Media.PixelFormats.Bgr32, null, new byte[1600 * 900 * 4], 1600 * 4);
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(pixels));
+            using (var file = File.Create(big))
+                png.Save(file);
+            static (string Type, int Width) Served((int, object) r) => r.Item2 is WebServer.Response { } res
+                ? (res.Type, System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(res.Body), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames[0].PixelWidth) : ("", 0);
+            if (Served(WebFile(big, 640)) is not ("image/jpeg", 640) || Served(WebFile(big)) is not ("image/png", 1600) || Served(WebFile(big, 2048)) is not ("image/png", 1600))
+                return $"the chat's smaller picture: {Served(WebFile(big, 640))}, {Served(WebFile(big))}, {Served(WebFile(big, 2048))}";
+            File.Delete(big);
             // Research: on turns Search on too, as the PC's chip
             var (research, search) = (_settings.UseResearch, _settings.UseSearch);
             await Call("POST", "/api/composer", new { search = false, research = false });

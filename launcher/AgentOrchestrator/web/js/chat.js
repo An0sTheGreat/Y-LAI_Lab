@@ -68,8 +68,8 @@ export function applyEvent(s, ev) {
       if (!p) return s; // no open card (a saved load dropped it): the tool result or the saved message shows the picture
       const put = q => ({ ...s, parts: s.parts.map((x, j) => j === i ? q : x) });
       if (ev.state === 'progress') return put({ ...p, text: ev.text || '', progress: pct(ev.progress) });
-      if (ev.state === 'preview') return put({ ...p, frame: ev.frame || 0 });
-      if (ev.state === 'done') return put({ t: 'image', src: picture(ev.path), turn: p.turn });
+      if (ev.state === 'preview') return put({ ...p, frame: Math.max(p.frame || 0, ev.frame || 0) }); // never back to none
+      if (ev.state === 'done') return put({ t: 'image', src: picture(ev.path), turn: p.turn, ar: p.height / p.width, frame: p.frame });
       if (ev.state === 'end') return { ...s, parts: s.parts.filter((_, j) => j !== i) }; // failed or cancelled: a done card is a picture already
       return s;
     }
@@ -201,7 +201,7 @@ if (typeof document !== 'undefined') {
     });
   const viewPictures = el => {
     const all = [...msgs.querySelectorAll('img.pic')];
-    openViewer(all.map(x => ({ src: x.src, raw: x.dataset.src, path: deletablePicture(x.dataset.src) })), all.indexOf(el), { actions: [
+    openViewer(all.map(x => ({ src: api.base + x.dataset.src, raw: x.dataset.src, path: deletablePicture(x.dataset.src) })), all.indexOf(el), { actions: [
       { label: 'Delete', icon: 'trash', run: x => x.path ? askDelete(x.raw, x.path, () => viewerRemove(x.src)) : toast("Only the PC's generated pictures can be deleted") },
     ] });
   };
@@ -229,7 +229,8 @@ if (typeof document !== 'undefined') {
   const img = (src, alt = '') => {
     if (deleted.has(src)) return missing('Picture deleted');
     const path = deletablePicture(src);
-    const el = h('img', { class: path ? 'pic del' : 'pic', src: api.base + src, alt, loading: 'lazy', dataset: { src }, // a path on the PC the app talks to
+    const small = src.startsWith('/api/file?') ? src + '&w=1280' : src; // the chat's copy; the viewer opens the file itself
+    const el = h('img', { class: path ? 'pic del' : 'pic', src: api.base + small, alt, dataset: { src }, // a path on the PC the app talks to
       onerror: e => e.currentTarget.replaceWith(missing('Picture not available')), onclick: e => viewPictures(e.currentTarget) });
     if (path) longPress(el, () => askDelete(src, path));
     return el;
@@ -282,6 +283,7 @@ if (typeof document !== 'undefined') {
   // A picture being made: dots with drifting glows, "Making a picture…", the step and the percentage, then the latest step preview
   // over the dots. Its node is kept across live redraws (a new node would refetch the no-store preview); only what changed is set.
   const cards = new Map(); // part key → card
+  const frameUrl = n => api.base + '/api/conversation/' + encodeURIComponent(id) + '/picture?frame=' + n;
   function pictureCard(p, key) {
     let el = cards.get(key);
     if (!el) {
@@ -297,16 +299,27 @@ if (typeof document !== 'undefined') {
     if (pill.textContent !== pc) { pill.textContent = pc; pill.hidden = !pc; }
     if (el.dataset.frame !== String(p.frame)) { // a new preview: the only time src is set; the old frame shows until the new one loads
       el.dataset.frame = p.frame;
-      if (p.frame) shot.src = api.base + '/api/conversation/' + encodeURIComponent(id) + '/picture?frame=' + p.frame;
-      else el.classList.remove('shot');
-      shot.hidden = !p.frame;
+      if (p.frame) {
+        const next = new Image(), url = frameUrl(p.frame);
+        next.onload = () => { if (el.dataset.frame === String(p.frame)) { shot.src = url; shot.hidden = false; } };
+        next.src = url;
+      }
     }
     return el;
   }
 
   function part(p, key, shown = new Set()) {
     if (p.t === 'text') return h('div', { class: 'md' }, withPictures(p.text, shown));
-    if (p.t === 'image') return steady(p.src);
+    if (p.t === 'image') {
+      const el = steady(p.src);
+      if (el.tagName === 'IMG' && p.ar && !el.complete && !el.dataset.held) { // until it loads: the card's shape, its last preview behind
+        el.dataset.held = '1';
+        el.style.aspectRatio = String(1 / p.ar);
+        if (p.frame) el.style.backgroundImage = `url("${frameUrl(p.frame)}")`;
+        el.addEventListener('load', () => { el.style.aspectRatio = ''; el.style.backgroundImage = ''; }, { once: true });
+      }
+      return el;
+    }
     if (p.t === 'picture') return pictureCard(p, key);
     if (p.t === 'thinking') {
       const el = clone('tpl-thinking');
