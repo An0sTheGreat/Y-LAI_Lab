@@ -829,7 +829,9 @@ public partial class MainWindow : Window
         var line = _chatBusy ? _reply?.Block?.Live ?? (_reply?.Status is { Visibility: Visibility.Visible } status ? status : null) : _stream?.Live;
         var args = _quietTool.Length == 0 ? "" : _chatBusy ? _toolArgs.ToString() : _stream is { Kind: "tool" } call ? call.Text.ToString() : "";
         var file = ToolPath.Match(args) is { Success: true } m ? System.IO.Path.GetFileName(m.Groups[1].Value.Replace("\\\\", "\\")) : "";
-        var text = line is null ? null : LauncherLogic.SilenceLine(_quietSince, _clockMs(), _quietTool, file);
+        // the reply's status while llama-server reports its reading / writing (MainWindow.LlamaPoll.cs): that progress, not a wait
+        var progress = _chatBusy && line is not null && line == _reply?.Status && _clockMs() - _llamaProgressMs < 3000;
+        var text = line is null || progress ? null : LauncherLogic.SilenceLine(_quietSince, _clockMs(), _quietTool, file);
         if (_quietShown is { } shown && (shown.Line != line || shown.Line.Text != shown.Shown || text is null))
             EndQuiet(); // another line now, or one something else has written since: that text stays
         if (line is null || text is null)
