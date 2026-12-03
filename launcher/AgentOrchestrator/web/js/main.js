@@ -174,12 +174,18 @@ $$('.composer').forEach(footer => {
   // A tap on the box's own controls (the agent and effort menus, Vision, their menu rows) while typing leaves the keyboard up and the
   // box open: the tap does not take the focus, and the box gets it back once the control has acted. Send, the mic and + still may.
   let keep = false;
-  footer.addEventListener('pointerdown', e => {
-    const b = e.target.closest('button');
-    keep = !!b && document.activeElement === box && !b.matches('.send, .mic, .stop, [data-sheet]');
-    if (keep) e.preventDefault();
-  });
+  const ours = e => { const b = e.target.closest('button'); return b && document.activeElement === box && !b.matches('.send, .mic, .stop, [data-sheet]') ? b : null; };
+  footer.addEventListener('pointerdown', e => { keep = !!ours(e); if (keep) e.preventDefault(); }); // a mouse: no focus change
   footer.addEventListener('click', () => { if (keep) { keep = false; box.focus({ preventScroll: true }); } });
+  // iPad/iPhone: the focus leaves the box (and the keyboard drops) at the tap's end, whatever pointerdown did; so the tap's end is
+  // cancelled on our controls and the control is clicked from here: the box keeps the focus, the keyboard and its full size.
+  footer.addEventListener('touchend', e => {
+    const b = ours(e);
+    if (!b) return;
+    e.preventDefault();
+    keep = false;
+    b.click();
+  }, { passive: false });
   box.addEventListener('input', () => {
     box.style.height = 'auto';
     box.style.height = Math.min(96, box.scrollHeight) + 'px';
