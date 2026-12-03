@@ -2,7 +2,7 @@
 // a tap opens the skill's SKILL.md (editable and saved for the user's own, read-only for a built-in), and the New skill sheet.
 // groupSkills is pure (Node tests it); the DOM part loads only in a page.
 import { api } from './api.js';
-import { h } from './h.js';
+import { h, icon } from './h.js';
 
 // The headed groups with skills in them, in order: the user's own, then the built-ins; each keeps the server's order.
 export function groupSkills(skills = []) {
@@ -20,8 +20,15 @@ if (typeof document !== 'undefined') {
       el.classList.toggle('on', on);
       try { await api.post('/api/skills/set', { key: s.key, on }); } catch (err) { el.classList.toggle('on', !on); fail(err); }
     } });
+    // the star (as the PC's Skills page): filled in the accent colour for a favourite, which the / list's Show Favorites keeps
+    const star = h('button', { class: 'iconbtn sm skillstar' + (s.favorite ? ' on' : ''), 'aria-pressed': String(!!s.favorite),
+      'aria-label': (s.favorite ? 'Remove from favourites: ' : 'Add to favourites: ') + s.name, onclick: async e => {
+        const el = e.currentTarget, on = !el.classList.contains('on');
+        el.classList.toggle('on', on);
+        try { await api.post('/api/skills/favorite', { key: s.key, on }); s.favorite = on; } catch (err) { el.classList.toggle('on', !on); fail(err); }
+      } }, icon('star', 'ic sm'));
     return h('div', { class: 'rowline skillrow' },
-      h('button', { class: 'item-text', onclick: () => view(s.key) }, h('b', {}, s.name), h('small', {}, s.description || (s.builtIn ? 'Built in' : ''))), sw);
+      h('button', { class: 'item-text', onclick: () => view(s.key) }, h('b', {}, s.name), h('small', {}, s.description || (s.builtIn ? 'Built in' : ''))), star, sw);
   }
 
   async function load() {

@@ -328,6 +328,7 @@ public partial class MainWindow
             ("GET", "/api/skills") => await await Dispatcher.InvokeAsync(WebSkillsAsync),
             ("GET", "/api/skill") => await Dispatcher.InvokeAsync(() => WebSkill(query.GetValueOrDefault("key"))),
             ("POST", "/api/skills/set") => await Dispatcher.InvokeAsync(() => WebSetSkill(WebBody(body))),
+            ("POST", "/api/skills/favorite") => await Dispatcher.InvokeAsync(() => WebFavoriteSkill(WebBody(body))),
             ("POST", "/api/skills/new") => await Dispatcher.InvokeAsync(() => WebNewSkill(WebBody(body))),
             ("POST", "/api/skills/save") => await Dispatcher.InvokeAsync(() => WebSaveSkill(WebBody(body))),
             ("GET", "/api/usage") => await Dispatcher.InvokeAsync(WebUsage),
@@ -438,13 +439,16 @@ public partial class MainWindow
             search = _settings.UseSearch, tools = _settings.UseTools, vision = _settings.UseVision,
             effort = EffortFor(target), efforts = EffortLevels(target), worker = target?.Role ?? "",
             workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role) }).ToList(),
-            skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description }).ToList(),
+            skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
+            favoritesOnly = _settings.SlashFavoritesOnly, // the / list's Show Favorites
             imageGen = new
             {
                 model = ChatImageKey(), name = ImageGen.ChatModel(c) is var (_, model) ? model : "",
                 models = ChatImageChoices(shared).Select(m => new { id = m.Key, name = m.Name, note = m.Note, downloaded = m.Downloaded, primary = m.Primary }).ToList(),
                 aspect = c.Aspect, aspects = ImageGen.Presets.Select(p => new { name = p.Name, ratio = p.Ratio.Length > 0 ? p.Ratio : "Custom" }).ToList(),
                 width = c.CustomWidth, height = c.CustomHeight, unlocked = c.SizeUnlocked, size, steps = _settings.ChatImageSteps,
+                autoAspect = c.AutoAspect, autoShortSide = c.AutoShortSide, // Auto Aspect: the chat model picks the shape at this short side
+                resolutions = ImageGen.AutoResolutions.Select(r => new { label = r.Label, shortSide = r.Short }).ToList(),
             },
         });
     }
@@ -525,6 +529,16 @@ public partial class MainWindow
             list.RemoveAll(k => k.Equals(key, StringComparison.OrdinalIgnoreCase));
             if (on != skill.BuiltIn) // as SetSkill: a user skill on, or a bundled one off
                 list.Add(key);
+        }
+        if (WebBool(body, "favoritesOnly") is { } favoritesOnly)
+            _settings.SlashFavoritesOnly = favoritesOnly;
+        if (image.ValueKind == JsonValueKind.Object && WebBool(image, "autoAspect") is { } autoAspect)
+            _settings.ChatImage.AutoAspect = autoAspect;
+        if (Number("autoShortSide") is { } shortSide)
+        {
+            if (ImageGen.AutoResolutions.All(r => r.Short != shortSide))
+                return (400, new { error = "No such resolution" });
+            _settings.ChatImage.AutoShortSide = shortSide;
         }
         if (Number("steps") is { } steps)
             _settings.ChatImageSteps = steps > 0 ? Math.Clamp(steps, 1, 100) : 0; // as the chip's box: 0 is the model's own
@@ -749,6 +763,8 @@ public partial class MainWindow
                 return Fail("system: " + system);
             if (await WebKnowledgeSmoke() is { } knowledge)
                 return Fail("knowledge: " + knowledge);
+            if (await WebExtrasSmoke() is { } extras)
+                return Fail("extras: " + extras);
             if (await FeedSyncSmoke() is { } feedSync)
                 return Fail("feed sync: " + feedSync);
             if (await SkillSyncSmoke() is { } skillSync)

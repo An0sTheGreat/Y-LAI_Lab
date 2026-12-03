@@ -80,7 +80,7 @@ public partial class MainWindow
     // ---- Skills
 
     private object WebSkillJson(LauncherLogic.Skill s) =>
-        new { key = Path.GetFileName(s.Folder), name = s.Name, description = s.Description, builtIn = s.BuiltIn, on = HasSkill(s) };
+        new { key = Path.GetFileName(s.Folder), name = s.Name, description = s.Description, builtIn = s.BuiltIn, on = HasSkill(s), favorite = IsFavoriteSkill(s.Name) };
 
     // Keys are folder names, matched ignoring case as AllSkills' override does.
     private LauncherLogic.Skill? WebFindSkill(string? key) =>
@@ -127,6 +127,21 @@ public partial class MainWindow
         if (WebBool(body, "on") is not { } on)
             return (400, new { error = "on must be true or false" });
         SetSkill(Path.GetFileName(skill.Folder), on, skill.BuiltIn);
+        RefreshSkillsPageIfShown();
+        return (200, new { ok = true });
+    }
+
+    // The Skills page's star (FavoriteStar): on adds the skill's name to the favourites (the / list's Show Favorites), off removes it.
+    private (int, object) WebFavoriteSkill(JsonElement body)
+    {
+        if (WebFindSkill(WebField(body, "key")) is not { } skill)
+            return (404, new { error = "No such skill" });
+        if (WebBool(body, "on") is not { } on)
+            return (400, new { error = "on must be true or false" });
+        _settings.FavoriteSkills.RemoveAll(n => n.Equals(skill.Name, StringComparison.OrdinalIgnoreCase));
+        if (on)
+            _settings.FavoriteSkills.Add(skill.Name);
+        _settings.Save();
         RefreshSkillsPageIfShown();
         return (200, new { ok = true });
     }
