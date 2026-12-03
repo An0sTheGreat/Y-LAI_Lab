@@ -20,6 +20,8 @@ public partial class MainWindow
 
     private Popup? _skillPopup;
     private StackPanel? _skillRows;
+    private ScrollViewer? _skillScroll;
+    private ToggleButton? _skillFavorites;
     private TextBox? _skillInput;
     private int _skillIndex;
     private readonly HashSet<TextBox> _skillWatched = new();
@@ -186,19 +188,29 @@ public partial class MainWindow
         Toast(level.Length == 0 ? "Ponytail off" : $"Ponytail {level}: on from the next message");
     }
 
-    // The matching commands and skills for the word at the caret, with what each does; empty when it is not a "/name" or
-    // "$name" in progress.
-    private List<(string Name, string Help)> SkillMatches(string text, int caret)
+    // The matching commands and skills for the word at the caret, with what each does and which section it is in ("command",
+    // "skill", or "" for a command's argument); empty when it is not a "/name" or "$name" in progress. Show Favorites
+    // (AppSettings.SlashFavoritesOnly) keeps only starred skills; hidden: how many matching skills it left out.
+    private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret) => SkillMatches(text, caret, out _);
+
+    private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret, out int hidden)
     {
+        hidden = 0;
         if (CompletionToken(text, caret) is not var (start, _, head, typed))
             return [];
         bool Fits(string n) => n.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && !n.Equals(typed, StringComparison.OrdinalIgnoreCase);
         if (head.Length > 1) // a command's argument; the level on now is marked
             return Commands.First(c => head == $"/{c.Name} ").Args.Where(a => Fits(a.Name))
-                .Select(a => (a.Name, a.Help + (a.Name == (_settings.Ponytail is "" ? "off" : _settings.Ponytail) && head == "/ponytail " ? " (on now)" : ""))).ToList();
-        var commands = head == "/" && start == 0 ? Commands.Where(c => Fits(c.Name)).Select(c => (c.Name, c.Help)).ToList() : [];
+                .Select(a => (a.Name, a.Help + (a.Name == (_settings.Ponytail is "" ? "off" : _settings.Ponytail) && head == "/ponytail " ? " (on now)" : ""), "")).ToList();
+        var commands = head == "/" && start == 0 ? Commands.Where(c => Fits(c.Name)).Select(c => (c.Name, c.Help, "command")).ToList() : [];
         var skills = AllSkills().DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Where(s => Fits(s.Name))
-            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(s => (s.Name, s.Description));
+            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(s => (s.Name, s.Description, "skill")).ToList();
+        if (_settings.SlashFavoritesOnly)
+        {
+            var all = skills.Count;
+            skills = skills.Where(s => IsFavoriteSkill(s.Name)).ToList();
+            hidden = all - skills.Count;
+        }
         return [.. commands, .. skills];
     }
 
@@ -269,8 +281,9 @@ public partial class MainWindow
             // Moving the caret refilters or closes an open list; only typing opens one (so arrowing through lines does not).
             input.SelectionChanged += (_, _) => { if (_skillInput == input) RefreshSkillCompletion(input); };
         }
-        var names = SkillMatches(input.Text, input.CaretIndex);
-        if (names.Count == 0 || !input.IsKeyboardFocusWithin && _skillCompletionTest is null)
+        var names = SkillMatches(input.Text, input.CaretIndex, out var hidden);
+        // Show Favorites hiding every match still opens the list: its switch is there to turn off
+        if (names.Count == 0 && hidden == 0 || !input.IsKeyboardFocusWithin && _skillCompletionTest is null)
         {
             CloseSkillCompletion();
             return;
@@ -278,17 +291,48 @@ public partial class MainWindow
         if (_skillPopup is null)
         {
             _skillRows = new StackPanel { Margin = new Thickness(4) };
-            // under the rows, as the site's command list: a muted line saying the box filters them
-            var footer = new TextBlock { Text = "Type to search commands", FontSize = 12, Margin = new Thickness(14, 2, 14, 8) };
-            footer.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            var card = new Border { Child = new StackPanel { Children = { _skillRows, footer } }, BorderThickness = new Thickness(1), MinWidth = 260, CornerRadius = new CornerRadius(14) };
+            // a long list (many skills) scrolls, the highlighted row kept in view (HighlightSkill)
+            _skillScroll = new ScrollViewer { Content = _skillRows, MaxHeight = 440, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+            // under the rows: Show Favorites at the left (only starred skills), and a muted line saying the box filters them
+            var hint = new TextBlock { Text = "Type to search commands", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            DockPanel.SetDock(hint, Dock.Right);
+            _skillFavorites = new ToggleButton { Style = (Style)FindResource("ChipToggle"), Focusable = false, IsChecked = _settings.SlashFavoritesOnly,
+                ToolTip = "Only the skills starred on the Skills page (commands always show)", HorizontalAlignment = HorizontalAlignment.Left,
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = {
+                    new TextBlock { Text = "\uE735", Style = (Style)FindResource("RailGlyph"), FontSize = 11, Margin = new Thickness(0, 0, 5, 0) }, new TextBlock { Text = "Show Favorites" } } } };
+            System.Windows.Automation.AutomationProperties.SetName(_skillFavorites, "Show Favorites");
+            _skillFavorites.Click += (_, _) =>
+            {
+                _settings.SlashFavoritesOnly = _skillFavorites.IsChecked == true;
+                _settings.Save();
+                if (_skillInput is { } box)
+                    RefreshSkillCompletion(box);
+            };
+            var footer = new DockPanel { Margin = new Thickness(10, 2, 14, 8), Children = { hint, _skillFavorites } };
+            var card = new Border { Child = new DockPanel { Children = { WithDock(footer, Dock.Bottom), _skillScroll } }, BorderThickness = new Thickness(1), MinWidth = 260, CornerRadius = new CornerRadius(14) };
             card.SetResourceReference(Border.BackgroundProperty, "Card");
             card.SetResourceReference(Border.BorderBrushProperty, "Border");
             _skillPopup = new Popup { Child = card, Placement = PlacementMode.Top, VerticalOffset = -6, AllowsTransparency = true, StaysOpen = true };
         }
         _skillRows!.Children.Clear();
-        foreach (var (name, help) in names)
+        _skillFavorites!.IsChecked = _settings.SlashFavoritesOnly;
+        // with both kinds listed, a heading over each: the app's commands, then the skills
+        var sections = names.Select(n => n.Section).Where(s => s.Length > 0).Distinct().Count() > 1 || hidden > 0 && names.Any(n => n.Section == "command");
+        string? section = null;
+        void Heading(string text)
         {
+            var head = new TextBlock { Text = text, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, _skillRows.Children.Count == 0 ? 4 : 10, 12, 3) };
+            head.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            _skillRows.Children.Add(head);
+        }
+        foreach (var (name, help, kind) in names)
+        {
+            if (sections && kind != section)
+            {
+                section = kind;
+                Heading(kind == "command" ? "COMMANDS" : _settings.SlashFavoritesOnly ? "FAVORITE SKILLS" : "SKILLS");
+            }
             var text = new TextBlock { FontSize = 13, MaxWidth = 520, TextTrimming = TextTrimming.CharacterEllipsis };
             text.Inlines.Add(new Run(name) { FontWeight = FontWeights.SemiBold }); // the whole command in bold, its hint dim
             if (help.Length > 0)
@@ -300,8 +344,17 @@ public partial class MainWindow
             text.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
             var row = new Border { Child = text, Padding = new Thickness(12, 6, 12, 6), Tag = name, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(9) };
             row.MouseLeftButtonUp += (_, e) => { e.Handled = true; CompleteSkill(input, name); };
-            row.MouseEnter += (_, _) => HighlightSkill(_skillRows.Children.IndexOf(row));
+            row.MouseEnter += (_, _) => HighlightSkill(SkillRowList().IndexOf(row));
             _skillRows.Children.Add(row);
+        }
+        if (hidden > 0 && !names.Any(n => n.Section == "skill")) // Show Favorites left out every matching skill
+        {
+            if (sections)
+                Heading("FAVORITE SKILLS");
+            var none = new TextBlock { Text = _settings.FavoriteSkills.Count == 0 ? "No favourites yet: star skills on the Skills page" : $"No favourite matches ({hidden} other skill{(hidden == 1 ? "" : "s")})",
+                FontSize = 12, Margin = new Thickness(12, 4, 12, 6) };
+            none.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            _skillRows.Children.Add(none);
         }
         _skillInput = input;
         _skillPopup.PlacementTarget = input;
@@ -309,18 +362,30 @@ public partial class MainWindow
         HighlightSkill(0);
     }
 
+    // The rows one can pick (the headings and Show Favorites' empty line are not).
+    private List<Border> SkillRowList() => _skillRows?.Children.OfType<Border>().ToList() ?? [];
+
+    private static FrameworkElement WithDock(FrameworkElement e, Dock dock)
+    {
+        DockPanel.SetDock(e, dock);
+        return e;
+    }
+
     private void HighlightSkill(int index)
     {
-        if (_skillRows is null || _skillRows.Children.Count == 0)
+        var rows = SkillRowList();
+        if (rows.Count == 0)
             return;
-        _skillIndex = (index % _skillRows.Children.Count + _skillRows.Children.Count) % _skillRows.Children.Count; // wraps
-        for (var i = 0; i < _skillRows.Children.Count; i++)
+        _skillIndex = (index % rows.Count + rows.Count) % rows.Count; // wraps
+        for (var i = 0; i < rows.Count; i++)
         {
-            var row = (Border)_skillRows.Children[i];
             if (i == _skillIndex)
-                row.SetResourceReference(Border.BackgroundProperty, "Hover");
+            {
+                rows[i].SetResourceReference(Border.BackgroundProperty, "Hover");
+                rows[i].BringIntoView();
+            }
             else
-                row.Background = null;
+                rows[i].Background = null;
         }
     }
 
@@ -356,7 +421,9 @@ public partial class MainWindow
                 HighlightSkill(_skillIndex - 1);
                 return true;
             case Key.Tab or Key.Enter when (Keyboard.Modifiers & ModifierKeys.Shift) == 0:
-                CompleteSkill(input, (string)((Border)_skillRows.Children[_skillIndex]).Tag);
+                if (SkillRowList() is not { Count: > 0 } rows)
+                    return false; // nothing to pick (Show Favorites hid every match): the key does its usual thing
+                CompleteSkill(input, (string)rows[Math.Min(_skillIndex, rows.Count - 1)].Tag);
                 return true;
             case Key.Escape:
                 CloseSkillCompletion();
@@ -392,10 +459,30 @@ public partial class MainWindow
         bool Lists(string name) => _skillPopup is { IsOpen: true } && _skillRows!.Children.OfType<Border>().Any(b => (string)b.Tag == name);
         try
         {
+            // "/" alone: COMMANDS over the app's commands, then SKILLS; Show Favorites keeps only starred skills, and with none
+            // matching it still opens (its switch is there) with a line saying so
+            var (favorites, favoritesOnly) = (_settings.FavoriteSkills.ToList(), _settings.SlashFavoritesOnly);
+            try
+            {
+                _settings.SlashFavoritesOnly = false;
+                Type("/");
+                var heads = _skillRows!.Children.OfType<TextBlock>().Select(h => h.Text).ToList();
+                if (heads is not ["COMMANDS", "SKILLS"] || _skillRows.Children[0] is not TextBlock || SkillRowList() is not [{ Tag: "clear" }, ..] || !Lists("start-project"))
+                    return Fail($"'/' sections: [{string.Join(",", heads)}], first row {SkillRowList().FirstOrDefault()?.Tag}");
+                (_settings.FavoriteSkills, _settings.SlashFavoritesOnly) = (["Start-Project"], true);
+                Type("/");
+                var skills = SkillRowList().Select(r => (string)r.Tag).Where(n => Commands.All(c => c.Name != n)).ToList();
+                if (skills is not ["start-project"] || !Lists("compact") || _skillFavorites!.IsChecked != true)
+                    return Fail($"Show Favorites listed [{string.Join(",", skills)}]");
+                Type("$init");
+                if (_skillPopup is not { IsOpen: true } || SkillRowList().Count != 0 || SkillCompletionKey(CodeInput, Key.Tab))
+                    return Fail("Show Favorites hiding every match: the list did not stay open, or Tab was taken");
+            }
+            finally { (_settings.FavoriteSkills, _settings.SlashFavoritesOnly) = (favorites, favoritesOnly); }
             Type("/st");
             if (!Lists("start-project"))
                 return Fail("'/st' does not list start-project");
-            var count = _skillRows!.Children.Count;
+            var count = SkillRowList().Count;
             SkillCompletionKey(CodeInput, Key.Up);
             if (_skillIndex != count - 1)
                 return Fail("Up does not wrap to the last");
@@ -414,7 +501,7 @@ public partial class MainWindow
             if (!_skillPopup.IsOpen || !SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/compact ")
                 return Fail($"'/comp' completed to '{CodeInput.Text}'");
             Type("/pony");
-            if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/ponytail " || !_skillPopup.IsOpen || _skillRows.Children.Count != 4)
+            if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/ponytail " || !_skillPopup.IsOpen || SkillRowList().Count != 4)
                 return Fail($"'/pony' completed to '{CodeInput.Text}' without listing its 4 levels");
             Type("/ponytail u");
             if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/ponytail ultra " || _skillPopup.IsOpen)
@@ -539,7 +626,7 @@ public partial class MainWindow
                 ChatInput.Text = "/IMAGE a cat";
                 if (!RunLocalCommand(_chat) || _chatBusy || ImageBusy || _chat.History.Count != 0 || _chat.Panel.Children.Count != shown || ChatInput.Text != "/IMAGE a cat")
                     return Fail("/image with no image model started something");
-                if (!IsCommand("/image a cat") || SkillMatches("/ima", 4) is not [("image", _), ..])
+                if (!IsCommand("/image a cat") || SkillMatches("/ima", 4) is not [("image", _, _), ..])
                     return Fail("/image is not in the command list");
             }
             finally

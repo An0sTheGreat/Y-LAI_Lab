@@ -412,6 +412,8 @@ internal sealed class AppSettings
     public bool StrataVision { get; set; } = true;
     public bool StrataProjection { get; set; } = true;
     public int StrataContext { get; set; } = Strata.DefaultContext; // tokens; Strata's own default, 128k
+    public List<string> FavoriteSkills { get; set; } = []; // skill names starred on the Skills page (any case)
+    public bool SlashFavoritesOnly { get; set; } // the "/" list's Show Favorites: only starred skills (commands always show)
     public string StrataProjectionFile { get; set; } = ""; // Projection on: this vector (.gguf) in place of the install's, while it exists; "" = the install's
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
