@@ -163,6 +163,7 @@ export let outgoing = () => {}, sent = () => {};
 
 if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, replace, confirmSheet, askDeleteChat, closeOverlays, askName, openSheet } = await import('./main.js');
+  const { openViewer, viewerRemove } = await import('./viewer.js');
   replaceScreen = replace;
   const $ = s => document.querySelector(s);
   const clone = id => document.getElementById(id).content.firstElementChild.cloneNode(true);
@@ -174,19 +175,29 @@ if (typeof document !== 'undefined') {
   const fmt = n => n.toLocaleString('en-US');
   const deleted = new Set(); // pictures deleted from here: redraws show them deleted
   const missing = text => h('span', { class: 'pic-missing' }, text);
-  const img = src => {
+  // A tap opens the chat's pictures in the viewer (viewer.js), Delete for a generated one; a long press deletes too.
+  const askDelete = (src, path, done) => confirmSheet('Delete picture',
+    `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
+      try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
+      deleted.add(src);
+      for (const el of msgs.querySelectorAll('img.pic')) if (el.dataset.src === src) el.replaceWith(missing('Picture deleted'));
+      done?.();
+    });
+  const viewPictures = el => {
+    const all = [...msgs.querySelectorAll('img.pic')];
+    openViewer(all.map(x => ({ src: x.src, raw: x.dataset.src, path: deletablePicture(x.dataset.src) })), all.indexOf(el), { actions: [
+      { label: 'Delete', icon: 'trash', run: x => x.path ? askDelete(x.raw, x.path, () => viewerRemove(x.src)) : toast("Only the PC's generated pictures can be deleted") },
+    ] });
+  };
+  const img = (src, alt = '') => {
     if (deleted.has(src)) return missing('Picture deleted');
     const path = deletablePicture(src);
-    const el = h('img', { class: path ? 'pic del' : 'pic', src: api.base + src, alt: '', loading: 'lazy', // a path on the PC the app talks to
-      onerror: e => e.currentTarget.replaceWith(missing('Picture not available')) });
-    if (path) longPress(el, () => confirmSheet('Delete picture',
-      `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
-        try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
-        deleted.add(src);
-        el.replaceWith(missing('Picture deleted'));
-      }));
+    const el = h('img', { class: path ? 'pic del' : 'pic', src: api.base + src, alt, loading: 'lazy', dataset: { src }, // a path on the PC the app talks to
+      onerror: e => e.currentTarget.replaceWith(missing('Picture not available')), onclick: e => viewPictures(e.currentTarget) });
+    if (path) longPress(el, () => askDelete(src, path));
     return el;
   };
+  const md = text => renderMarkdown(text, { picture: (path, alt) => img(picture(path), alt) }); // a reply's ![alt](C:\…) in place
   let viewThinking = true;
   try { viewThinking = localStorage.getItem('viewThinking') !== '0'; } catch {}
   const thinkBtns = document.querySelectorAll('[data-thinking]');
@@ -221,7 +232,7 @@ if (typeof document !== 'undefined') {
   function message(m) {
     const user = m.role === 'user', el = clone(user ? 'tpl-msg-user' : 'tpl-msg-reply');
     const body = el.querySelector(user ? '.bubble' : '.md');
-    if (user) body.textContent = m.text; else body.append(renderMarkdown(m.text || ''));
+    if (user) body.textContent = m.text; else body.append(md(m.text || ''));
     body.after(...(m.images || []).map(img));
     if (!user) { const who = el.querySelector('.who'); who.textContent = (m.worker || '').toUpperCase(); who.hidden = !m.worker; }
     el.querySelector('.when').textContent = [m.time && ago(m.time), m.stats].filter(Boolean).join(' · ');
@@ -256,14 +267,14 @@ if (typeof document !== 'undefined') {
   }
 
   function part(p, key) {
-    if (p.t === 'text') return h('div', { class: 'md' }, renderMarkdown(p.text));
+    if (p.t === 'text') return h('div', { class: 'md' }, md(p.text));
     if (p.t === 'image') return img(p.src);
     if (p.t === 'picture') return pictureCard(p, key);
     if (p.t === 'thinking') {
       const el = clone('tpl-thinking');
       el.dataset.key = key; // which part this fold is, so an opened fold stays open across live redraws
       el.querySelector('.fold-text').textContent = p.text.trim().split('\n')[0];
-      el.querySelector('.fold-body').append(renderMarkdown(p.text));
+      el.querySelector('.fold-body').append(md(p.text));
       return el;
     }
     if (p.t === 'tool') {

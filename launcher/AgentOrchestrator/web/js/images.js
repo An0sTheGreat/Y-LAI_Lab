@@ -63,10 +63,11 @@ export const pollDelay = busy => busy ? 1000 : 5000;
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
+  const { openViewer, viewerRemove, closeViewer } = await import('./viewer.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-images'), form = $('#imgform'), card = $('#imgstage'), shot = card.querySelector('.pcard-img');
   const [, , status, step, pill] = card.children;
-  let aspects = [], models = [], maxBatch = 20, pictures = [], gen = 0, timer = 0, sawBusy = false, viewing = -1;
+  let aspects = [], models = [], maxBatch = 20, pictures = [], gen = 0, timer = 0, sawBusy = false;
   const field = name => form.elements[name];
   const model = () => models.find(m => m.id === field('model').value);
   const lock = $('#imglock'), lowVram = $('#imglowvram'), turbo = $('#imgturbo'), strengthVal = $('#imgstrengthval');
@@ -112,7 +113,7 @@ if (typeof document !== 'undefined') {
 
   function drawGallery() {
     $('#imggallery').replaceChildren(...pictures.map((p, i) => {
-      const el = h('img', { class: 'imgthumb', src: api.base + p.url, alt: '', loading: 'lazy', onclick: () => openViewer(i) });
+      const el = h('img', { class: 'imgthumb', src: api.base + p.url, alt: '', loading: 'lazy', onclick: () => showPicture(i) });
       longPress(el, () => askDelete(p.path));
       return el;
     }));
@@ -187,36 +188,29 @@ if (typeof document !== 'undefined') {
     timer = setTimeout(() => poll(mine), pollDelay(st.busy));
   }
 
-  /* the viewer: swipe or arrow keys between the gallery's pictures */
-  const viewer = $('#imgviewer'), big = viewer.querySelector('img');
-  function openViewer(i) {
-    if (!pictures.length) { closeViewer(); return; }
-    viewing = Math.max(0, Math.min(pictures.length - 1, i));
-    big.src = api.base + pictures[viewing].url;
-    viewer.hidden = false;
+  /* the viewer (viewer.js): the gallery's pictures, with Use these settings and Delete */
+  const srcOf = p => api.base + p.url;
+  function showPicture(i) {
+    openViewer(pictures.map(p => ({ src: srcOf(p), path: p.path })), i, { actions: [
+      { label: 'Use these settings', run: x => useSettings(x.path) },
+      { label: 'Delete', icon: 'trash', run: x => askDelete(x.path) },
+    ] });
   }
-  const closeViewer = () => { viewer.hidden = true; viewing = -1; };
-  let downX = null;
-  viewer.addEventListener('pointerdown', e => { downX = e.clientX; });
-  viewer.addEventListener('pointerup', e => {
-    const dx = downX == null ? 0 : e.clientX - downX;
-    downX = null;
-    if (Math.abs(dx) > 50) openViewer(viewing + (dx < 0 ? 1 : -1));
-  });
-  document.addEventListener('keydown', e => {
-    if (viewer.hidden) return;
-    if (e.key === 'ArrowRight') openViewer(viewing + 1);
-    else if (e.key === 'ArrowLeft') openViewer(viewing - 1);
-    else if (e.key === 'Escape') closeViewer();
-  });
+  async function useSettings(path) {
+    let s;
+    try { s = await api.get('/api/images/picture?path=' + encodeURIComponent(path)); }
+    catch (err) { if (err.status === 404) toast('No settings were saved with this picture'); else fail(err); return; }
+    fill(s, true);
+    closeViewer();
+    view.querySelector('.vbody').scrollTop = 0;
+  }
 
   function askDelete(path) {
     confirmSheet('Delete picture', `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
       try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
       const i = pictures.findIndex(p => p.path === path);
-      if (i >= 0) pictures.splice(i, 1);
+      if (i >= 0) { viewerRemove(srcOf(pictures[i])); pictures.splice(i, 1); }
       drawGallery();
-      if (viewing >= 0) openViewer(Math.min(viewing, pictures.length - 1));
       toast('Picture deleted');
     });
   }
@@ -277,16 +271,6 @@ if (typeof document !== 'undefined') {
       $('#imgqueued').addEventListener('click', () => { $('#imgqueue').hidden = !$('#imgqueue').hidden; });
       $('#imgcancel').addEventListener('click', () => api.post('/api/images/cancel').then(() => poll(gen), fail));
       shot.addEventListener('load', () => card.classList.add('shot'));
-      viewer.querySelector('[data-viewer-close]').addEventListener('click', closeViewer);
-      viewer.querySelector('[data-viewer-delete]').addEventListener('click', () => askDelete(pictures[viewing].path));
-      viewer.querySelector('[data-viewer-use]').addEventListener('click', async () => {
-        let s;
-        try { s = await api.get('/api/images/picture?path=' + encodeURIComponent(pictures[viewing].path)); }
-        catch (err) { if (err.status === 404) toast('No settings were saved with this picture'); else fail(err); return; }
-        fill(s, true);
-        closeViewer();
-        view.querySelector('.vbody').scrollTop = 0;
-      });
     },
     show,
   });

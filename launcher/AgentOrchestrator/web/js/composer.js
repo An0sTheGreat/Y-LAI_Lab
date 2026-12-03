@@ -10,13 +10,15 @@ import { aspectOptions, flipRatio } from './util.js';
 export const COMMANDS = [{ name: 'compact', help: 'Summarise this conversation now', insert: '/compact ' }];
 
 // The / pop-up's rows for the box's text: a "/" word alone at the start (a space closes it), prefix-matched; null = closed.
+// As the PC's list: COMMANDS first, then SKILLS by name (kind says which); favoritesOnly (Show Favorites) keeps only starred skills.
 // A skill is listed as /name but inserts $name (the desktop's other skill syntax): the PC refuses /name from the phone.
-export function slashMatches(text, skills) {
+export function slashMatches(text, skills, favoritesOnly = false) {
   const m = /^\/([\w.-]*)$/.exec(text);
   if (!m) return null;
-  const q = m[1].toLowerCase();
-  return [...skills.map(s => ({ name: s.name, help: s.description || (s.on ? 'Skill, on for this turn' : 'Skill'), insert: '$' + s.name + ' ' })), ...COMMANDS]
-    .filter(r => r.name.toLowerCase().startsWith(q));
+  const q = m[1].toLowerCase(), fits = r => r.name.toLowerCase().startsWith(q);
+  const listed = skills.filter(s => !favoritesOnly || s.favorite).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return [...COMMANDS.filter(fits).map(c => ({ ...c, kind: 'command' })),
+    ...listed.map(s => ({ name: s.name, help: s.description || (s.on ? 'Skill, on for this turn' : 'Skill'), insert: '$' + s.name + ' ', kind: 'skill' })).filter(fits)];
 }
 
 // The ↑↓ swap: the ratio flipped (portrait ⇄ landscape) and the typed boxes swapped.
@@ -83,6 +85,11 @@ if (typeof document !== 'undefined') {
     }
     if (document.activeElement !== $('#imgsteps')) $('#imgsteps').value = g.steps > 0 ? g.steps : '';
     $('#cimglock').classList.toggle('on', !g.unlocked);
+    // Auto Aspect: the aspect and size controls give way to the Resolution menu (the chat model picks the shape)
+    $('#cimgauto').classList.toggle('on', !!g.autoAspect);
+    $('#imgresrow').hidden = !g.autoAspect;
+    document.querySelectorAll('#sheet-tools [data-manual]').forEach(el => { el.hidden = !!g.autoAspect; });
+    options($('#imgres'), (g.resolutions || []).map(r => [String(r.shortSide), r.label]), String(g.autoShortSide ?? ''), '1080p');
     $('#imgsize').textContent = g.size ? 'Makes ' + g.size : 'No image model ready';
   }
 
@@ -119,11 +126,23 @@ if (typeof document !== 'undefined') {
     drawStrip();
   }
 
+  // The / list: COMMANDS, then SKILLS (FAVORITE SKILLS with Show Favorites on), and the Show Favorites chip at the bottom left.
   function drawPop() {
-    const rows = opts && slashMatches(box.value, opts.skills);
-    pop.classList.toggle('hidden', !rows?.length);
-    pop.replaceChildren(h('p', { class: 'skillpop-head' }, 'Skills'), ...(rows || []).map(r =>
-      h('button', { onclick: () => { box.value = r.insert; box.focus(); box.dispatchEvent(new Event('input')); } }, h('b', null, '/' + r.name), h('small', null, r.help))));
+    const rows = opts && slashMatches(box.value, opts.skills, opts.favoritesOnly);
+    const on = !!opts?.favoritesOnly;
+    pop.classList.toggle('hidden', !rows || !rows.length && !on);
+    if (!rows) return;
+    const pick = r => h('button', { onclick: () => { box.value = r.insert; box.focus(); box.dispatchEvent(new Event('input')); } }, h('b', null, '/' + r.name), h('small', null, r.help));
+    const commands = rows.filter(r => r.kind === 'command'), skills = rows.filter(r => r.kind === 'skill');
+    const hidden = on ? slashMatches(box.value, opts.skills).filter(r => r.kind === 'skill').length - skills.length : 0;
+    const favs = h('button', { class: 'chip skillfav' + (on ? ' on' : ''), 'aria-pressed': String(on),
+      onpointerdown: e => e.preventDefault(), // the box keeps its focus (and the list stays)
+      onclick: () => set({ favoritesOnly: !on }).then(drawPop) }, icon('star', 'ic sm'), ' Show Favorites');
+    pop.replaceChildren(
+      ...(commands.length ? [h('p', { class: 'skillpop-head' }, 'Commands'), ...commands.map(pick)] : []),
+      ...(skills.length ? [h('p', { class: 'skillpop-head' }, on ? 'Favorite skills' : 'Skills'), ...skills.map(pick)]
+        : on ? [h('p', { class: 'skillpop-none' }, opts.skills.some(s => s.favorite) ? `No favourite matches (${hidden} other skill${hidden === 1 ? '' : 's'})` : 'No favourites yet: star skills on the Skills page')] : []),
+      h('div', { class: 'skillpop-foot' }, favs));
   }
 
   // The Chat screen's box (with its photos), or the Code screen's (code.js: chat.chatId is its conversation then).
@@ -168,6 +187,8 @@ if (typeof document !== 'undefined') {
   $('#imgheight').addEventListener('change', e => set(sizeBody('height', e.target.value)));
   $('#imgsteps').addEventListener('change', e => set({ imageGen: { steps: parseInt(e.target.value, 10) || 0 } }));
   $('#cimglock').addEventListener('click', () => opts && set({ imageGen: { unlocked: !opts.imageGen.unlocked } }));
+  $('#cimgauto').addEventListener('click', () => opts && set({ imageGen: { autoAspect: !opts.imageGen.autoAspect } }));
+  $('#imgres').addEventListener('change', e => set({ imageGen: { autoShortSide: parseInt(e.target.value, 10) } }));
   $('#cimgswap').addEventListener('click', () => opts && set(swapBody(opts.imageGen)));
   $('#photobtn').addEventListener('click', () => { closeOverlays(); picker.click(); });
   picker.addEventListener('change', () => { upload([...picker.files]); picker.value = ''; });

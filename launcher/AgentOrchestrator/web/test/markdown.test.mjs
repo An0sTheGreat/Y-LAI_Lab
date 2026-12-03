@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMarkdown } from '../js/markdown.js';
+import { parseMarkdown, parseInline } from '../js/markdown.js';
 
 const text = runs => runs.map(r => r.text).join('');
 
@@ -41,4 +41,13 @@ test('underscores inside a word are not emphasis; _word_ alone is', () => {
   assert.deepEqual(parseMarkdown('AGENT_ORCHESTRATOR_DATA and a__b__c')[0].runs, [{ t: 'text', text: 'AGENT_ORCHESTRATOR_DATA and a__b__c' }]);
   assert.deepEqual(parseMarkdown('_word_, __bold__ and a*b*c')[0].runs, [{ t: 'italic', text: 'word' }, { t: 'text', text: ', ' },
     { t: 'bold', text: 'bold' }, { t: 'text', text: ' and a' }, { t: 'italic', text: 'b' }, { t: 'text', text: 'c' }]);
+});
+
+test("a reply's ![alt](path) of a picture on the PC is an image run; web addresses and other files stay text", async () => {
+  const { localPicture } = await import('../js/markdown.js');
+  assert.deepEqual(parseInline('a ![shot](C:\\pics\\x.png) b')[1], { t: 'image', alt: 'shot', path: 'C:\\pics\\x.png' });
+  assert.equal(localPicture('file:///C:/a%20b/x.jpg'), 'C:/a b/x.jpg');
+  assert.equal(localPicture('https://example.com/x.png'), null);
+  assert.equal(localPicture('C:\\notes.txt'), null);
+  assert.deepEqual(parseInline('![w](https://example.com/x.png)'), [{ t: 'text', text: '![w](https://example.com/x.png)' }]);
 });

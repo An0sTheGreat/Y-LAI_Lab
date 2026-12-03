@@ -19,17 +19,24 @@ test('the size boxes show the box values (0 = empty), the effective size only as
 
 const skills = [{ name: 'review', on: true }, { name: 'debug', on: false }, { name: 'Ponytail', on: false }];
 
-test('a lone / lists the skills and /compact', () => {
-  assert.deepEqual(slashMatches('/', skills).map(r => r.name), ['review', 'debug', 'Ponytail', 'compact']);
+test("a lone / lists /compact first, then the skills by name, as the PC's list", () => {
+  assert.deepEqual(slashMatches('/', skills).map(r => r.name), ['compact', 'debug', 'Ponytail', 'review']);
+  assert.deepEqual(slashMatches('/', skills).map(r => r.kind), ['command', 'skill', 'skill', 'skill']);
 });
 
 test('a skill picked from the / list inserts $name; /compact inserts itself', () => {
-  assert.deepEqual(slashMatches('/', skills).map(r => r.insert), ['$review ', '$debug ', '$Ponytail ', '/compact ']);
+  assert.deepEqual(slashMatches('/', skills).map(r => r.insert), ['/compact ', '$debug ', '$Ponytail ', '$review ']);
+});
+
+test('Show Favorites keeps only starred skills; commands always show', () => {
+  const starred = [{ name: 'review', favorite: true }, { name: 'debug' }];
+  assert.deepEqual(slashMatches('/', starred, true).map(r => r.name), ['compact', 'review']);
+  assert.deepEqual(slashMatches('/d', starred, true), []);
 });
 
 test('a skill row shows its description when it has one', () => {
   assert.deepEqual(slashMatches('/b', [{ name: 'blender', on: true, description: 'Drive Blender' }, { name: 'bare', on: false, description: '' }]).map(r => r.help),
-    ['Drive Blender', 'Skill']);
+    ['Skill', 'Drive Blender']);
 });
 
 test('the / list filters by prefix, ignoring case', () => {
