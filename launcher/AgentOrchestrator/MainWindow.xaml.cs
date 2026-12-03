@@ -405,6 +405,7 @@ public partial class MainWindow : Window
             if (ev is { } live)
             {
                 PublishWebEvent(RunningId, line[LauncherLogic.EventPrefix.Length..]); // the phone's live view: each event as it came, before coalescing
+                KeepWebEvent(RunningId, line[LauncherLogic.EventPrefix.Length..]); // and kept for a phone that opens mid-turn
                 KeepWebTodo(RunningId, live); // the phone's Code TODO card
             }
             if (ev is { } e && Str(e, "e") == "delta")

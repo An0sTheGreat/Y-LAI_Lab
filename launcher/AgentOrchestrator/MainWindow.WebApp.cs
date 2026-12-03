@@ -46,8 +46,26 @@ public partial class MainWindow
 
     private void PublishWebEvent(string? conversationId, string json)
     {
+        if (conversationId is not null && json == """{"e":"saved"}""")
+            _webTurn.Remove(conversationId); // the turn is in the saved messages now
         if (_webApp is not null && conversationId is not null)
             _webEvents.Publish(conversationId, json);
+    }
+
+    // The running turn's engine events per conversation (thinking, tools, text as they came), replayed in the hello so a phone that
+    // opens or comes back mid-turn shows everything said so far, not only from then on. Dropped at `saved`.
+    // ponytail: capped at 20000 events (the hello then carries the reply's text alone); a coalesced replay if long turns hit it.
+    private readonly Dictionary<string, List<string>> _webTurn = [];
+    private void KeepWebEvent(string? conversationId, string json)
+    {
+        if (_webApp is null || conversationId is null)
+            return;
+        if (!_webTurn.TryGetValue(conversationId, out var list))
+            _webTurn[conversationId] = list = [];
+        if (list.Count < 20000)
+            list.Add(json);
+        else
+            list.Clear(); // over the cap: none (the hello falls back to the reply's text)
     }
 
     // status: the reply's status line as the desktop shows it ("Lead is working…", "Writing run_command… 598 characters"); "" when hidden.
@@ -74,7 +92,8 @@ public partial class MainWindow
         _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(busy)));
         var life = new CancellationTokenSource();
         var picture = _webPicture is { } p && p.Id == id ? new { width = p.Width, height = p.Height, text = p.Text, progress = p.Progress, frame = p.Frame } : null;
-        return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, prompt, reply, picture }), _webEvents.Subscribe(id, life.Token), life));
+        var events = busy && _webTurn.TryGetValue(id, out var kept) && kept.Count > 0 ? kept.Select(j => JsonDocument.Parse(j).RootElement).ToList() : null;
+        return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, prompt, reply, picture, events }), _webEvents.Subscribe(id, life.Token), life));
     }
 
     private static JsonElement WebBody(byte[] body)

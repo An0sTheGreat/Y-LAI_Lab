@@ -102,13 +102,30 @@ if (typeof document !== 'undefined') {
   }
   $('#workerchip').addEventListener('click', async e => {
     e.stopPropagation();
+    $('#effortpop').classList.add('hidden');
     if (!workerPop.classList.contains('hidden')) { workerPop.classList.add('hidden'); return; }
     await refresh(); // the desktop may have changed the target meanwhile
     if (!opts) return;
     drawWorkers();
     workerPop.classList.remove('hidden');
   });
-  document.addEventListener('click', e => { if (!workerPop.contains(e.target)) workerPop.classList.add('hidden'); });
+  // The effort chip's menu, as the agent chip's: Default and the levels the target takes, the current one ticked.
+  const effortPop = $('#effortpop');
+  $('#effortchip').addEventListener('click', async e => {
+    e.stopPropagation();
+    workerPop.classList.add('hidden');
+    if (!effortPop.classList.contains('hidden')) { effortPop.classList.add('hidden'); return; }
+    await refresh();
+    if (!opts) return;
+    effortPop.replaceChildren(h('p', { class: 'skillpop-head' }, 'Effort'), ...['', ...opts.efforts].map(v =>
+      h('button', { class: v === opts.effort ? 'on' : null, role: 'menuitem', onclick: () => { effortPop.classList.add('hidden'); if (v !== opts.effort) set({ effort: v }); } },
+        h('b', null, EFFORT[v] || 'Default'), ...(v === opts.effort ? [icon('check', 'ic sm')] : []))));
+    effortPop.classList.remove('hidden');
+  });
+  document.addEventListener('click', e => {
+    if (!workerPop.contains(e.target)) workerPop.classList.add('hidden');
+    if (!effortPop.contains(e.target)) effortPop.classList.add('hidden');
+  });
 
   function drawStrip() {
     strip.classList.toggle('hidden', !photos.length);
