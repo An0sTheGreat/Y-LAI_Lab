@@ -86,10 +86,12 @@ public partial class MainWindow
                     ToolTip = "Offer this skill in every conversation" };
                 toggle.Click += (_, _) => SetSkill(key, toggle.IsChecked == true, skill.BuiltIn);
                 DockPanel.SetDock(toggle, Dock.Right);
+                var star = FavoriteStar(skill.Name);
+                DockPanel.SetDock(star, Dock.Right);
                 var name = new TextBlock { Text = "/" + skill.Name, FontWeight = FontWeights.SemiBold, FontSize = 13 };
                 var about = Muted(skill.Description.Length > 0 ? skill.Description : "No description.", 11.5);
                 about.Margin = new Thickness(0, 2, 16, 0);
-                var row = new DockPanel { Margin = new Thickness(14, 10, 14, 10), Children = { toggle, new StackPanel { Children = { name, about } } } };
+                var row = new DockPanel { Margin = new Thickness(14, 10, 14, 10), Children = { toggle, star, new StackPanel { Children = { name, about } } } };
                 if (card.Children.Count > 0)
                 {
                     var rule = new Border { Height = 1, Opacity = 0.7 };
@@ -109,5 +111,32 @@ public partial class MainWindow
         }
         SkillsView.Children.Clear();
         SkillsView.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Tag = "SkillsPage" });
+    }
+
+    private bool IsFavoriteSkill(string name) => _settings.FavoriteSkills.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    // A skill's star: filled in the accent colour when it is a favourite (the "/" list's Show Favorites), an outline otherwise.
+    private Button FavoriteStar(string name)
+    {
+        var glyph = new TextBlock { Style = (Style)FindResource("RailGlyph"), FontSize = 15 };
+        var star = new Button { Style = (Style)FindResource("GhostButton"), Content = glyph, Width = 32, Height = 32, Padding = new Thickness(0), Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center, Cursor = System.Windows.Input.Cursors.Hand, Tag = "star:" + name };
+        void Show()
+        {
+            var on = IsFavoriteSkill(name);
+            glyph.Text = on ? "" : ""; // FavoriteStarFill / FavoriteStar
+            glyph.SetResourceReference(TextBlock.ForegroundProperty, on ? "Accent" : "Muted");
+            star.ToolTip = on ? "A favourite: shown by the / list's Show Favorites. Click to remove" : "Add to favourites (the / list's Show Favorites)";
+            System.Windows.Automation.AutomationProperties.SetName(star, (on ? "Remove from favourites: " : "Add to favourites: ") + name);
+        }
+        star.Click += (_, _) =>
+        {
+            if (_settings.FavoriteSkills.RemoveAll(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)) == 0)
+                _settings.FavoriteSkills.Add(name);
+            _settings.Save();
+            Show();
+        };
+        Show();
+        return star;
     }
 }
