@@ -3765,7 +3765,7 @@ def final_reply(client: Any, message: dict[str, Any]) -> str:
 WEB_TIMEOUT, WEB_MAX_BYTES, WEB_MAX_TEXT, WEB_MAX_RESULTS = 20, 2_000_000, 100_000, 8  # WEB_MAX_TEXT: a ceiling; see TOOL_SHARE
 WEB_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AgentOrchestrator/1.0"
 EXTRA_TOOLS = {
-    "web_search": function_tool("web_search", "Search the web (DuckDuckGo); returns titles, URLs and snippets.",
+    "web_search": function_tool("web_search", "Search the web; returns titles, URLs and an excerpt of each page.",
                                 {"query": {"type": "string"}}, ["query"]),
     "fetch_page": function_tool("fetch_page", "Fetch a public web page by http(s) URL and return its readable text.",
                                 {"url": {"type": "string"}}, ["url"]),
