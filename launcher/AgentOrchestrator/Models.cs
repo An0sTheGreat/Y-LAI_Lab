@@ -366,6 +366,7 @@ internal sealed class AppSettings
 
     // The composer's extras (Chat and Code): web search, utilities, and the skills turned on (folder names under SkillsRoot).
     public bool UseSearch { get; set; }
+    public bool UseResearch { get; set; } // Chat only: Research mode (the request's "research"); on, it also sends search
     public bool UseVision { get; set; } = true; // off: no image or screenshot reaches a model (the request's "vision")
     public bool UseTools { get; set; }
     public List<string> Skills { get; set; } = new();
