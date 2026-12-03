@@ -36,13 +36,15 @@ public partial class MainWindow
     }
 
     // A rounded square thumbnail that opens the picture full size; null when the file is gone or not a picture.
-    private FrameworkElement? Thumb(string path, double size)
+    // shaped (a generated picture): the picture's own shape at the "Making a picture" card's size (PictureShape), not a square.
+    private FrameworkElement? Thumb(string path, double size, bool shaped = false)
     {
-        if (!File.Exists(path) || LoadPicture(path, (int)(size * 2)) is not { } bitmap)
+        if (!File.Exists(path) || LoadPicture(path, shaped ? 640 : (int)(size * 2)) is not { } bitmap)
             return null;
+        var (width, height) = shaped ? PictureShape(bitmap.PixelWidth, bitmap.PixelHeight) : (size, size);
         var thumb = new Border
         {
-            Width = size, Height = size, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Tag = "Thumb",
+            Width = width, Height = height, CornerRadius = new CornerRadius(shaped ? 14 : 10), BorderThickness = new Thickness(1), Tag = "Thumb",
             Background = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill }, Cursor = Cursors.Hand, ToolTip = Path.GetFileName(path),
             DataContext = path, // read back by the click for the row's set
         };
@@ -82,17 +84,24 @@ public partial class MainWindow
     private WrapPanel? ThumbRow(IEnumerable<string>? paths, double size, HorizontalAlignment align)
     {
         var row = new WrapPanel { HorizontalAlignment = align };
+        // generated pictures (the gallery's files) are the reply's result, not a working step: View thinking off never folds them,
+        // and each keeps its own shape, as its "Making a picture" card showed it
+        var generated = paths?.Any() == true && paths.All(p => Path.GetFullPath(p).StartsWith(Path.GetFullPath(ImageGen.ImagesFolder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
         foreach (var path in paths ?? [])
-            if (Thumb(path, size) is { } thumb)
+            if (Thumb(path, size, generated) is { } thumb)
             {
                 thumb.Margin = new Thickness(0, 0, 6, 6);
                 row.Children.Add(thumb);
             }
-        // generated pictures (the gallery's files) are the reply's result, not a working step: View thinking off never folds them
-        if (paths?.All(p => Path.GetFullPath(p).StartsWith(Path.GetFullPath(ImageGen.ImagesFolder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) == true)
+        if (generated)
             row.Tag = PictureRow;
         return row.Children.Count > 0 ? row : null;
     }
+
+    // A generated picture's size in a reply, the same as its "Making a picture" card (ShowPendingPicture): 256 wide, its own shape,
+    // 144 to 320 tall (a very wide or tall picture is cropped to that, as the card was).
+    internal static (double Width, double Height) PictureShape(int width, int height) =>
+        (256, Math.Clamp(256.0 * height / Math.Max(1, width), 144, 320));
 
     private List<string> _viewSet = [];
     private int _viewIndex;
