@@ -17,6 +17,7 @@ import contextlib
 import html
 import ipaddress
 import math
+import http.client
 import http.server
 import json
 import os
@@ -3880,7 +3881,7 @@ def web_results(query: str) -> tuple[list[tuple[str, str, str]], str]:
             note = "Tavily found nothing"
         except HTTPError as exc:
             note = f"Tavily refused the search (HTTP {exc.code})"
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:  # unreachable, timed out, or not its JSON
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError) as exc:  # unreachable, cut off, timed out, or not its JSON
             note = f"Tavily failed ({type(exc).__name__})"
         note += "; these results are from DuckDuckGo or Bing"
     for base, parse in WEB_SEARCHES:
@@ -4010,7 +4011,16 @@ class HtmlTree(HTMLParser):
         self.at.kids.append(data)
 
 
-def html_chrome(node: HtmlNode, inside: bool) -> bool:
+HTML_CHROME_PARAGRAPHS = 200  # characters: an element named like furniture (class "has-sidebar") with more paragraph text is a content wrapper
+
+
+def html_paragraphs(node: HtmlNode) -> int:
+    """The characters of <p> text under `node`."""
+    return sum(len(" ".join("".join(html_strings(kid)).split())) if kid.tag == "p" else html_paragraphs(kid)
+               for kid in node.kids if isinstance(kid, HtmlNode))
+
+
+def html_chrome(node: HtmlNode, inside: bool, names: bool = True) -> bool:
     """A page's furniture, not its content: scripts, menus, forms, banners and asides; a header or footer outside an
     article or main (an article's own header keeps its heading)."""
     if node.tag in HTML_DROP or node.tag in ("header", "footer") and not inside:
@@ -4019,7 +4029,10 @@ def html_chrome(node: HtmlNode, inside: bool) -> bool:
         return True
     if node.tag in ("html", "body", "main", "article"):  # a body class "has-sidebar" is not the sidebar
         return False
-    return node.attrs.get("role") in HTML_CHROME_ROLES or bool(HTML_CHROME_NAMES.search(f"{node.attrs.get('id', '')} {node.attrs.get('class', '')}"))
+    if node.attrs.get("role") in HTML_CHROME_ROLES:
+        return True
+    # a furniture word in the id or class (not in the whole-page fallback) counts only for an element with little paragraph text
+    return names and bool(HTML_CHROME_NAMES.search(f"{node.attrs.get('id', '')} {node.attrs.get('class', '')}")) and html_paragraphs(node) < HTML_CHROME_PARAGRAPHS
 
 
 def html_walk(node: HtmlNode, inside: bool = False):
@@ -4030,7 +4043,7 @@ def html_walk(node: HtmlNode, inside: bool = False):
             yield from html_walk(kid, inside or kid.tag in ("article", "main"))
 
 
-def html_lines(node: HtmlNode, inside: bool = False) -> str:
+def html_lines(node: HtmlNode, inside: bool = False, names: bool = True) -> str:
     """The readable text under `node`: each heading (# marks), list item (- ), table row (cells | apart) and paragraph a line."""
     lines, words, mark = [], [], [""]
 
@@ -4044,7 +4057,7 @@ def html_lines(node: HtmlNode, inside: bool = False) -> str:
         for kid in at.kids:
             if isinstance(kid, str):
                 words.append(kid)
-            elif html_chrome(kid, inside):
+            elif html_chrome(kid, inside, names):
                 continue
             elif kid.tag in ("br", "pre"):
                 flush()
@@ -4083,7 +4096,7 @@ def main_text(markup: str) -> str:
     tree = HtmlTree()
     tree.feed(markup)
     tree.close()
-    whole = lambda: html_lines(tree.root)
+    whole = lambda: html_lines(tree.root, names=False)
     found = [(n, inside) for n, inside in html_walk(tree.root) if n.tag == "main" or n.attrs.get("role") == "main"]
     found = found[:1] or [(n, inside) for n, inside in html_walk(tree.root) if n.tag == "article" and not inside]
     if not found:  # the densest block: the element whose paragraphs hold the most text (half for a grandparent)
@@ -4111,15 +4124,18 @@ def rendered_text(url: str) -> str:
     head, marker, text = str((answer or {}).get("result") or "").partition("VISIBLE TEXT:\n")
     if not marker:
         return ""
-    if shown := re.search(r"(?m)^URL: (.+)$", head):
-        try:
-            public_url(shown.group(1).strip())
-        except WorkflowError:
-            return ""
+    if not (shown := re.search(r"(?m)^URL: (.+)$", head)):  # without the address the browser ended on, it cannot be checked
+        return ""
+    try:
+        public_url(shown.group(1).strip())
+    except WorkflowError:
+        return ""
     return text.strip()
 
 
-def fetch_page(url: str) -> str:
+def fetch_page(url: str, render: bool = False) -> str:
+    """The page's readable text. A thin page is rebuilt in the app's signed-in browser only with `render` (the answering
+    model's own handler, see with_research): a delegated worker's handler leaves it off, so it never reaches the signed-in browser."""
     text, kind = web_request(public_url(url))
     if kind not in ("text/html", "application/xhtml+xml") and not kind.startswith("text/") and kind not in ("application/json", "application/xml"):
         raise WorkflowError(f"not a text page ({kind})")
@@ -4127,7 +4143,7 @@ def fetch_page(url: str) -> str:
         title = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
         links = page_links(text, url)  # before the text: a long page's end is what a small context cuts
         body, how = main_text(text), ""
-        if len(body) < PAGE_THIN and len(shown := rendered_text(url)) > len(body):
+        if render and len(body) < PAGE_THIN and len(shown := rendered_text(url)) > len(body):  # ponytail: each render leaves a tab open (the browser tool has no close action yet)
             body, how = shown, " (as the app's browser shows it: the page builds its text with scripts)"
         text = ((f"TITLE: {html_text(title.group(1))}\n\n" if title else "") +
                 (f"LINKS ON THE PAGE (text -> address)\n{links}\n\n" if links else "") + (f"TEXT{how}\n" if links or how else "") + body)
@@ -5929,7 +5945,9 @@ def with_research(handlers: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             return result
         return call
 
-    return {name: noted(name, run) if name in ("web_search", "fetch_page") else run for name, run in handlers.items()}, research
+    # the answering model's fetch_page may render a thin page in the signed-in browser; the plain `handlers` (a worker's) may not
+    return {name: noted(name, (lambda url: fetch_page(url, render=True)) if run is fetch_page else run) if name in ("web_search", "fetch_page") else run
+            for name, run in handlers.items()}, research
 
 
 def handoff(brief: str, context: Any = "", files: Any = None, acceptance: Any = None, research: list[str] | None = None) -> str:

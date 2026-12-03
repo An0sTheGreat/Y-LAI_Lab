@@ -17,6 +17,10 @@ public partial class MainWindow
             ShowWebSearchState(); // the Remote API page may have saved or removed it meanwhile
     }
 
+    // the failures of a saved-keys change (as the Remote API page's KeyChange): shown by message, which never holds the key
+    private static bool KeyError(Exception x) =>
+        x is ArgumentException or System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException;
+
     private void WebSearchSave_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -24,7 +28,7 @@ public partial class MainWindow
             ApiKeys.Save(TavilyKeyName, "Tavily", WebSearchKeyBox.Password);
             Toast("Tavily key saved");
         }
-        catch (ArgumentException x)
+        catch (Exception x) when (KeyError(x))
         {
             Toast(x.Message, "#FF667A");
         }
@@ -34,8 +38,15 @@ public partial class MainWindow
 
     private void WebSearchRemove_Click(object sender, RoutedEventArgs e)
     {
-        if (ApiKeys.Active(TavilyKeyName) is { } label)
-            ApiKeys.Remove(TavilyKeyName, label);
+        try
+        {
+            if (ApiKeys.Active(TavilyKeyName) is { } label)
+                ApiKeys.Remove(TavilyKeyName, label);
+        }
+        catch (Exception x) when (KeyError(x))
+        {
+            Toast(x.Message, "#FF667A");
+        }
         WebSearchKeyBox.Clear();
         ShowWebSearchState();
     }
