@@ -23,6 +23,20 @@ export const deletablePicture = src => {
   return /[\\/]images[\\/]/i.test(path) && !/[\\/](pasted|screenshots)[\\/]/i.test(path) ? path : null;
 };
 const SAVED = /\bSaved: ([^\r\n]+?)\. Prompt: /g; // generate_image's line (ImageGen.ChatResult) names the saved picture
+
+// A reply's picture lines (ImageGen.ChatResult: "Image generated and shown to the user. Model: m. Size: WxH. Seed: n. Saved: path.
+// Prompt: ..."), as the desktop shows them (ImageGen.ResultCaption): each becomes its picture and a short caption ("m · WxH · seed n");
+// the rest of the text stays. text: what is left; pictures: [{path|null, caption}] in order.
+const RESULT = /^Image generated and shown to the user\. Model: (.+?)\. Size: (\d+x\d+)\.(?: Seed: (\d+)\.)?(?: Saved: ([^\r\n]+?)\.)? Prompt: .*$/;
+export function pictureLines(text) {
+  const pictures = [], rest = [];
+  for (const line of String(text ?? '').split('\n')) {
+    const m = RESULT.exec(line.trim());
+    if (m) pictures.push({ path: m[4] || null, caption: `${m[1]} · ${m[2]}` + (m[3] ? ` · seed ${m[3]}` : '') });
+    else rest.push(line);
+  }
+  return { text: pictures.length ? rest.join('\n').trim() : String(text ?? ''), pictures };
+}
 const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (Loading model…)
 // A picture being made (the `picture` events, or hello's `picture`): its card until `done` makes it the picture, or `end` drops it.
 const card = c => ({ t: 'picture', width: c.width || 1, height: c.height || 1, text: c.text || '', progress: pct(c.progress), frame: c.frame || 0, open: true });
@@ -191,6 +205,27 @@ if (typeof document !== 'undefined') {
       { label: 'Delete', icon: 'trash', run: x => x.path ? askDelete(x.raw, x.path, () => viewerRemove(x.src)) : toast("Only the PC's generated pictures can be deleted") },
     ] });
   };
+  // One element per picture, reused by every redraw (live events, state polls, the saved load at the end): a new <img> would
+  // load and decode again and the picture would flash. A picture shown twice in one draw gets a second element.
+  const pics = new Map();
+  let drawGen = 0;
+  const steady = (src, alt = '') => {
+    let el = pics.get(src);
+    if (!el || el.dataset.gen === String(drawGen) || deleted.has(src)) { el = img(src, alt); if (el.tagName === 'IMG') pics.set(src, el); }
+    el.dataset.gen = drawGen;
+    return el;
+  };
+  // A text's picture lines: the pictures (unless this reply shows them already) with their captions; the rest as Markdown.
+  const withPictures = (text, shown = new Set()) => {
+    const { text: rest, pictures } = pictureLines(text);
+    const out = rest ? [md(rest)] : [];
+    for (const p of pictures) {
+      const src = p.path && picture(p.path);
+      if (src && !shown.has(src)) { out.push(steady(src)); shown.add(src); }
+      out.push(h('p', { class: 'piccap' }, p.caption));
+    }
+    return out;
+  };
   const img = (src, alt = '') => {
     if (deleted.has(src)) return missing('Picture deleted');
     const path = deletablePicture(src);
@@ -199,7 +234,7 @@ if (typeof document !== 'undefined') {
     if (path) longPress(el, () => askDelete(src, path));
     return el;
   };
-  const md = text => renderMarkdown(text, { picture: (path, alt) => img(picture(path), alt) }); // a reply's ![alt](C:\…) in place
+  const md = text => renderMarkdown(text, { picture: (path, alt) => steady(picture(path), alt) }); // a reply's ![alt](C:\…) in place
   let viewThinking = true;
   try { viewThinking = localStorage.getItem('viewThinking') !== '0'; } catch {}
   const thinkBtns = document.querySelectorAll('[data-thinking]');
@@ -234,8 +269,9 @@ if (typeof document !== 'undefined') {
   function message(m) {
     const user = m.role === 'user', el = clone(user ? 'tpl-msg-user' : 'tpl-msg-reply');
     const body = el.querySelector(user ? '.bubble' : '.md');
-    if (user) body.textContent = m.text; else body.append(md(m.text || ''));
-    body.after(...(m.images || []).map(img));
+    const shown = new Set((m.images || []).map(String));
+    if (user) body.textContent = m.text; else body.append(...withPictures(m.text || '', shown));
+    body.after(...(m.images || []).map(src => steady(src)));
     if (!user) { const who = el.querySelector('.who'); who.textContent = (m.worker || '').toUpperCase(); who.hidden = !m.worker; }
     el.querySelector('.when').textContent = [m.time && ago(m.time), m.stats].filter(Boolean).join(' · ');
     copyBtn(el, m.text || '');
@@ -268,9 +304,9 @@ if (typeof document !== 'undefined') {
     return el;
   }
 
-  function part(p, key) {
-    if (p.t === 'text') return h('div', { class: 'md' }, md(p.text));
-    if (p.t === 'image') return img(p.src);
+  function part(p, key, shown = new Set()) {
+    if (p.t === 'text') return h('div', { class: 'md' }, withPictures(p.text, shown));
+    if (p.t === 'image') return steady(p.src);
     if (p.t === 'picture') return pictureCard(p, key);
     if (p.t === 'thinking') {
       const el = clone('tpl-thinking');
@@ -325,8 +361,9 @@ if (typeof document !== 'undefined') {
       const el = clone('tpl-msg-reply');
       const n = {}; // a part's key: epoch, turn and place in its turn (landSaved drops whole turns from the front)
       const items = live.parts.map(p => [p, `${live.epoch}.${p.turn}.${n[p.turn] = (n[p.turn] ?? -1) + 1}`]), nodes = [];
+      const shown = new Set(live.parts.filter(p => p.t === 'image').map(p => p.src)); // a text's picture line adds no second copy
       for (let i = 0; i < items.length; i++) {
-        if (viewThinking || !isWork(items[i][0])) { nodes.push(part(...items[i])); continue; }
+        if (viewThinking || !isWork(items[i][0])) { nodes.push(part(...items[i], shown)); continue; }
         let j = i;
         while (j < items.length && isWork(items[j][0])) j++;
         nodes.push(worked(items.slice(i, j)));
@@ -399,6 +436,7 @@ if (typeof document !== 'undefined') {
 
   function draw(toEnd, all = false) {
     cancelAnimationFrame(frame);
+    drawGen++;
     const stick = toEnd || msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
     if (all) { msgs.replaceChildren(...saved.map(message)); liveEls = []; }
     drawLive();
