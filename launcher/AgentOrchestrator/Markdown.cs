@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -33,7 +34,7 @@ internal static class Markdown
     private static readonly Regex Fence = new(@"^\s*(```|~~~)\s*([\w#+.-]*)");
     private static readonly Regex TableRule = new(@"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$");
     private static readonly Regex Inline = new(
-        @"(?<code>`+)(?<codetext>.+?)\k<code>|\*\*(?<bold>.+?)\*\*|(?<!\w)__(?<bold2>.+?)__(?!\w)|~~(?<strike>.+?)~~|" +
+        @"(?<code>`+)(?<codetext>.+?)\k<code>|!\[(?<ialt>[^\]]*)\]\((?<iurl><[^>]+>|[^)]+?)(?:\s+""[^""]*"")?\)|\*\*(?<bold>.+?)\*\*|(?<!\w)__(?<bold2>.+?)__(?!\w)|~~(?<strike>.+?)~~|" +
         @"\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)(?:\s+""[^""]*"")?\)|(?<!\*)\*(?![\s*])(?<em>.+?)(?<!\s)\*|(?<!\w)_(?![\s_])(?<em2>.+?)(?<!\s)_(?!\w)|" +
         @"(?<bare>https?://[^\s<>()]+[^\s<>().,;:!?'""])");
 
@@ -714,6 +715,63 @@ internal static class Markdown
         return table;
     }
 
+    // Where a picture's click opens it full size (the window's viewer); null: the default app.
+    public static Action<string>? OpenPicture;
+    private static readonly string[] PictureTypes = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
+    private static readonly Dictionary<(string Path, DateTime Changed), System.Windows.Media.Imaging.BitmapImage> Pictures = new();
+
+    // ![alt](url) of a picture file on this PC: file:///C:/a b/x.png, C:\a b\x.png or <...> of either; null otherwise (web
+    // addresses never load: a reply shows nothing the PC did not make or keep).
+    internal static string? LocalPicture(string url)
+    {
+        url = url.Trim().TrimStart('<').TrimEnd('>').Trim();
+        string path;
+        if (url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile)
+            path = uri.LocalPath;
+        else if (Path.IsPathFullyQualified(url))
+            path = url;
+        else
+            return null;
+        return PictureTypes.Contains(Path.GetExtension(path).ToLowerInvariant()) && File.Exists(path) ? path : null;
+    }
+
+    // The picture at most 560 px wide (its own size if smaller); a click opens it full size. Decoded once per file version.
+    private static FrameworkElement? PictureElement(string path, string alt)
+    {
+        System.Windows.Media.Imaging.BitmapImage bitmap;
+        try
+        {
+            var key = (path, File.GetLastWriteTimeUtc(path));
+            if (!Pictures.TryGetValue(key, out bitmap!))
+            {
+                bitmap = new System.Windows.Media.Imaging.BitmapImage();
+                bitmap.BeginInit();
+                bitmap.StreamSource = new MemoryStream(File.ReadAllBytes(path)); // never the file itself: it stays free to move or delete
+                bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bitmap.DecodePixelWidth = 1120; // twice the shown width: sharp on a high-DPI screen, not the full file in memory
+                bitmap.EndInit();
+                bitmap.Freeze();
+                if (Pictures.Count > 64)
+                    Pictures.Clear(); // ponytail: a whole flush past 64 pictures; an LRU if long galleries re-decode noticeably
+                Pictures[key] = bitmap;
+            }
+        }
+        catch (Exception e) when (e is IOException or NotSupportedException or ArgumentException or UnauthorizedAccessException
+                                      or System.Runtime.InteropServices.COMException or InvalidOperationException or FormatException) { return null; }
+        var image = new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxWidth = 560, MaxHeight = 560, Margin = new Thickness(0, 6, 0, 6),
+            Cursor = System.Windows.Input.Cursors.Hand, ToolTip = alt.Length > 0 ? alt : Path.GetFileName(path), HorizontalAlignment = HorizontalAlignment.Left };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        image.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (OpenPicture is { } open)
+                open(path);
+            else
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        };
+        return image;
+    }
+
     // links: false inside a link's own text, which would otherwise match itself again (a bare URL is its own label) and
     // recurse until the stack overflows.
     public static void AddInlines(InlineCollection target, string text, bool links = true)
@@ -727,6 +785,14 @@ internal static class Markdown
             if (!links && (m.Groups["url"].Success || m.Groups["bare"].Success))
             {
                 target.Add(new Run(m.Groups["label"].Success ? m.Groups["label"].Value : m.Value));
+                continue;
+            }
+            if (m.Groups["iurl"].Success) // a picture on this PC (a generated one, say) shows in place; anything else stays its text
+            {
+                if (LocalPicture(m.Groups["iurl"].Value) is { } picture && PictureElement(picture, m.Groups["ialt"].Value) is { } shown)
+                    target.Add(new InlineUIContainer(shown) { BaselineAlignment = BaselineAlignment.Bottom });
+                else
+                    target.Add(new Run(m.Groups["ialt"].Value.Length > 0 ? m.Groups["ialt"].Value : m.Value));
                 continue;
             }
             if (m.Groups["codetext"].Success)
@@ -795,6 +861,21 @@ internal static class Markdown
         var links = doc.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<Hyperlink>().Count();
         if (links != 3 || PlainText(doc).Trim() != "see https://example.com/a and https://x.org https://b.io")
             throw new InvalidOperationException($"Markdown links: {links} links, text '{PlainText(doc).Trim()}'");
+        // a picture on this PC shows in place (a file URL with a space, a plain path); a web picture and a missing file stay text
+        var folder = Directory.CreateTempSubdirectory("md pictures ").FullName;
+        try
+        {
+            var png = Path.Combine(folder, "key art.png");
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgr32, null, new byte[16], 8)));
+            using (var file = File.Create(png))
+                encoder.Save(file);
+            var shown = ToDocument($"![Key art]({new Uri(png).AbsoluteUri.Replace("%20", " ")})\n\nand ![plain]({png}) ![web](https://example.com/a.png) ![gone](C:\\nope\\x.png)", 14);
+            var pictures = shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().Count(c => c.Child is Image);
+            if (pictures != 2 || !PlainText(shown).Contains("web") || !PlainText(shown).Contains("gone"))
+                throw new InvalidOperationException($"Markdown pictures: {pictures} shown, text '{PlainText(shown).Trim()}'");
+        }
+        finally { Directory.Delete(folder, true); }
         // emoji become colour images in a heading, a list item, a table cell, bold text and a quote; code keeps them as text
         var emoji = ToDocument("## ✅ Done\n\n- 📁 files\n\n| a |\n|---|\n| 🚀 |\n\n**🎮 bold**\n\n> 💡 tip\n\n```\n🚫\n```", 14);
         static IEnumerable<object> Everything(IEnumerable<Block> blocks) => blocks.SelectMany(b => b switch
