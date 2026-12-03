@@ -455,7 +455,7 @@ public partial class MainWindow
         ScanImageFolder();
         return (200, new
         {
-            search = _settings.UseSearch, tools = _settings.UseTools, vision = _settings.UseVision,
+            search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision,
             effort = EffortFor(target), efforts = EffortLevels(target), worker = target?.Role ?? "",
             workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role) }).ToList(),
             skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
@@ -541,6 +541,8 @@ public partial class MainWindow
         if (aspect.Length > 0 && aspect != "Custom" && !IsChatImageRatio(aspect))
             return (400, new { error = "No such aspect ratio" });
         (_settings.UseSearch, _settings.UseTools, _settings.UseVision) = (Flag("search") ?? _settings.UseSearch, Flag("tools") ?? _settings.UseTools, Flag("vision") ?? _settings.UseVision);
+        if (Flag("research") is { } research) // as the PC's Research chip: on turns Search on too
+            (_settings.UseResearch, _settings.UseSearch) = (research, _settings.UseSearch || research);
         (_settings.ChatWorker, _settings.ChatEffort) = (worker ?? _settings.ChatWorker, effort ?? _settings.ChatEffort);
         foreach (var (skill, on) in toggles)
         {
