@@ -44,6 +44,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();
             SyncStore.SelfTest();
+            Profiles.SelfTest();
             Strata.SelfTest();
             SystemStats.SelfTest();
             WebServer.SelfTest();
