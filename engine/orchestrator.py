@@ -5264,6 +5264,11 @@ def shell_param(posix: bool = os.name != "nt", default: str = "PowerShell when t
     return {"type": "string", "enum": ["powershell", "cmd"], "description": f"Default: {default}."}
 
 
+def shell_error(posix: bool = os.name != "nt") -> str:
+    """run_command's refusal of a shell it does not know: names the shells shell_param offers."""
+    return "shell must be " + " or ".join(f"'{s}'" for s in shell_param(posix)["enum"])
+
+
 SHELLS = "bash" if os.name != "nt" else "cmd or PowerShell"
 RUN_COMMAND_TOOL = function_tool(
     "run_command", f"Run one {SHELLS} command in a sandbox, starting in the project root: build, test, "
@@ -5867,7 +5872,8 @@ def overlaps_root(path: str) -> bool:
     return overlaps(Path(path).resolve(), ROOT)
 
 
-POSIX_SYSTEM = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/boot", "/proc", "/sys", "/dev", "/run"]
+POSIX_SYSTEM = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/boot", "/proc", "/sys", "/dev", "/run",
+                "/tmp", "/var/tmp"]  # /tmp: other programs' sockets (X11's /tmp/.X11-unix) and files
 
 
 def never_writable(request: dict[str, Any], posix: bool = os.name != "nt") -> list[Path]:
@@ -6122,7 +6128,7 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
             return ("ERROR: background commands run outside the sandbox (a server inside it cannot be reached on localhost): "
                     "call again with outside_sandbox: true and a reason")
         if shell not in ("", "powershell", "cmd", *(("bash",) if os.name != "nt" else ())):
-            raise WorkflowError("shell must be 'powershell' or 'cmd'")
+            raise WorkflowError(shell_error())
         if background is not True and starts_server(command):
             return SERVER_REFUSED
         timeout = min(max(int(timeout_seconds or 120), 1), COMMAND_MAX_TIMEOUT)

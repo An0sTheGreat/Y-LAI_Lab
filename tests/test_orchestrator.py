@@ -8653,6 +8653,15 @@ class PosixGrantTests(unittest.TestCase):
     def test_grantable_posix_refuses_link(self):
         self.assertRaises(orchestrator.WorkflowError, self.grant, "/home/u/proj/link", {"/home/u/proj/link": "/home/u/.ssh"})
 
+    def test_grantable_posix_refuses_temp_folders(self):
+        for raw in ("/tmp/x", "/tmp", "/var/tmp/x"):  # /tmp/.X11-unix: the X server's socket; other users' files
+            with self.subTest(raw=raw):
+                self.assertRaises(orchestrator.WorkflowError, self.grant, raw)
+
+    def test_shell_error_names_the_shells(self):
+        self.assertEqual(orchestrator.shell_error(posix=True), "shell must be 'bash'")
+        self.assertEqual(orchestrator.shell_error(posix=False), "shell must be 'powershell' or 'cmd'")
+
     def test_shell_param_posix_is_bash(self):
         shell = orchestrator.shell_param(posix=True)
         self.assertEqual(shell["enum"], ["bash"])
