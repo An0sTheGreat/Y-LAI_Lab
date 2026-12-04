@@ -23,9 +23,16 @@ public partial class MainWindow
     // A local edit to one record (null payload = delete): kept at once, sent to the primary 2 s after the last of a burst.
     internal void RecordChange(string kind, string id, JsonElement? payload)
     {
+        Dispatcher.VerifyAccess(); // the store is not thread-safe
         _sync.Put(kind, id, payload, Environment.MachineName, DateTime.UtcNow);
-        _sync.Save();
+        SaveSync();
         _ = SyncAfterDebounceAsync(++_syncDebounce);
+    }
+
+    private void SaveSync()
+    {
+        try { _sync.Save(); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Log("Sync: could not save the sync store: " + x.Message); }
     }
 
     private async Task SyncAfterDebounceAsync(int call)
@@ -39,14 +46,14 @@ public partial class MainWindow
     private ImageShare.Response ServeSync(ImageShare.Request request)
     {
         if (!_settings.ShareModels)
-            return ImageShare.Error(409, "This PC is not the primary");
+            return ImageShare.Error(403, "This PC is not the primary");
         SyncRequest? asked;
         try { asked = JsonSerializer.Deserialize<SyncRequest>(request.Body, SyncStore.Web); }
         catch (JsonException) { asked = null; }
         if (SyncStore.Invalid(asked, DateTime.UtcNow) is { } refused)
             return ImageShare.Error(400, refused);
         var reply = _sync.Exchange(asked!, Environment.MachineName); // a newer protocol: HttpError 426, answered by the server
-        _sync.Save();
+        SaveSync();
         return new(200, JsonSerializer.Serialize(reply, SyncStore.Web));
     }
 
@@ -80,10 +87,10 @@ public partial class MainWindow
             }
             catch (Exception x) when (x is InvalidOperationException or JsonException)
             {
-                _syncOffline = false;
+                (_syncOffline, _syncNeedsUpdate) = (false, false); // any other answer proves the primary has the endpoint
                 Log("Sync: " + x.Message);
             }
-            _sync.Save(); // what the rounds before a failure applied
+            SaveSync(); // what the rounds before a failure applied
         }
         finally
         {
