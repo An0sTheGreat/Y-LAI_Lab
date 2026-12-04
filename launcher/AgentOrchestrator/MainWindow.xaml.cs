@@ -53,6 +53,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         ApiKeys.ApplyAll(); // keys typed into the app, before anything reads a key variable
+        if (_settings.SyncMode == "") // settings from before modes: the one-time pick (Profiles.Decide)
+        {
+            _settings.SyncMode = Profiles.Decide(_settings);
+            _settings.Save();
+        }
         foreach (var (id, main) in _settings.ImageQuants)
             ImageGen.SetQuant(id, main); // the image models' picked quants
         InitializeComponent();

@@ -1,0 +1,162 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentOrchestrator;
+
+// Local and Synced profiles (SYNCED-BUILD.md): each mode's own setup, kept in <data>\profiles\<mode>.json as
+// {"schema":1,"settings":{...},"workers":{...}}. Settings are AppSettings as Save writes them, less the DeviceOnly members,
+// which stay with this PC whatever the mode.
+internal static class Profiles
+{
+    // AppSettings members a profile never holds. A new member holding a path, window or UI layout, hardware, or connection
+    // detail goes here; anything else belongs to the profile.
+    public static readonly HashSet<string> DeviceOnly =
+    [
+        "WindowLeft", "WindowTop", "WindowWidth", "WindowHeight", "WindowMaximized", "DetailsWidth", "SidebarCollapsed",
+        "LastProject", "LastConversation", "SelectedWorker",
+        "ModelsFolder", "ImageModelsFolder", "HubDownloadFolder",
+        "ShareModels", "ShareHost", "LocalApi", "LocalApiPort", "WebAppOn", "WebAppPort",
+        "Microphone", "CallMicMode", "PushToTalkKey",
+        "ComputerApps",
+        "StrataCommand", "StrataDataDir", "StrataProjectionFile",
+        "BrowserUrl", "BrowserOpen",
+        "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced",
+        "LoadSeconds", "RemoteHelpShown", "Once",
+        "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",
+        "SyncMode",
+    ];
+
+    public static string Folder => Path.Combine(AppSettings.DataRoot, "profiles");
+    public static string PathOf(string profile) => Path.Combine(Folder, profile + ".json");
+
+    public static JsonObject Strip(JsonObject settings)
+    {
+        var copy = settings.DeepClone().AsObject();
+        foreach (var name in DeviceOnly)
+            copy.Remove(name);
+        return copy;
+    }
+
+    // The profile's settings with this PC's device-only members (from current) in place of any it carries.
+    public static JsonObject Overlay(JsonObject current, JsonObject profile)
+    {
+        var merged = Strip(profile);
+        foreach (var name in DeviceOnly)
+            if (current.TryGetPropertyValue(name, out var value))
+                merged[name] = value?.DeepClone();
+        return merged;
+    }
+
+    // Atomic: a temp file, then moved over the profile. Device-only members are left out whatever the caller passes.
+    public static void Write(string path, JsonObject settings, WorkerPreset workers)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var file = new JsonObject { ["schema"] = 1, ["settings"] = Strip(settings), ["workers"] = JsonSerializer.SerializeToNode(workers) };
+        File.WriteAllText(path + ".tmp", file.ToJsonString());
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
+    // Missing: null, problem null. Damaged: null, problem set, the file renamed aside (kept). Unreadable (locked, no access):
+    // null, problem set, the file left where it is.
+    public static (JsonObject Settings, WorkerPreset Workers)? Read(string path, out string? problem)
+    {
+        problem = null;
+        if (!File.Exists(path))
+            return null;
+        try
+        {
+            JsonObject? settings = null;
+            WorkerPreset? workers = null;
+            try
+            {
+                var file = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+                settings = file?["settings"] as JsonObject;
+                workers = file?["workers"] is JsonObject w ? w.Deserialize<WorkerPreset>() : null;
+            }
+            catch (JsonException) { }
+            if (settings is not null && workers is not null)
+                return (settings.DeepClone().AsObject(), workers);
+            var aside = $"{path}.damaged-{DateTime.Now:yyyyMMddHHmmss}";
+            for (var n = 1; File.Exists(aside); n++)
+                aside = $"{path}.damaged-{DateTime.Now:yyyyMMddHHmmss}-{n}";
+            File.Move(path, aside);
+            problem = $"The {Path.GetFileNameWithoutExtension(path)} profile was damaged; it was kept as {Path.GetFileName(aside)}";
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            problem = $"The {Path.GetFileNameWithoutExtension(path)} profile could not be read: {x.Message}";
+        }
+        return null;
+    }
+
+    // The starting SyncMode for settings from before modes (SyncMode ""): synced when connected to a primary, else local.
+    public static string Decide(AppSettings s) => s.ShareHost != "" ? "synced" : "local";
+
+    // Why a switch from one mode to another is refused; null = allowed (or no switch at all).
+    public static string? SwitchRefusal(string from, string to, bool primary, bool connected, bool working) =>
+        from == to ? null
+        : working ? "Wait for the reply or run to finish, then switch"
+        : primary ? "This PC is the primary: its setup is the synced one"
+        : to == "remote" ? "Remote mode comes in a later update"
+        : to == "synced" && !connected ? "Connect to the primary first (Settings > Connections)"
+        : null;
+
+    public static void SelfTest()
+    {
+        static void Assert(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("Profiles: " + what);
+        }
+        static string? Str(JsonObject o, string name) => o[name]?.GetValue<string>();
+
+        foreach (var name in DeviceOnly)
+            Assert(typeof(AppSettings).GetProperty(name) is not null, $"DeviceOnly names an AppSettings member ({name})");
+
+        var real = JsonSerializer.SerializeToNode(new AppSettings { ShareHost = "100.1.1.1", Theme = "Gold" })!.AsObject();
+        var stripped = Strip(real);
+        Assert(!stripped.ContainsKey("ShareHost") && Str(stripped, "Theme") == "Gold", "Strip drops ShareHost and keeps Theme");
+        Assert(Str(real, "ShareHost") == "100.1.1.1", "Strip leaves its input as it was");
+
+        var over = Overlay(new JsonObject { ["ShareHost"] = "100.1.1.1", ["Theme"] = "Gold" }, new JsonObject { ["Theme"] = "Oled", ["ShareHost"] = "x" });
+        Assert(Str(over, "ShareHost") == "100.1.1.1" && Str(over, "Theme") == "Oled", "Overlay keeps current's device-only members and the profile's others");
+
+        var root = Path.Combine(Path.GetTempPath(), "ao-profiles-selftest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var synced = Path.Combine(root, "synced.json");
+            Write(synced, new JsonObject { ["Theme"] = "Oled", ["ShareHost"] = "100.1.1.1" }, new WorkerPreset { Workers = [new() { Id = "a" }, new() { Id = "b" }] });
+            var back = Read(synced, out var problem);
+            Assert(back is { } b && Str(b.Settings, "Theme") == "Oled" && b.Workers.Workers.Count == 2 && problem is null, "a Write then Read round trip keeps settings and workers");
+            Assert(!back!.Value.Settings.ContainsKey("ShareHost"), "Write leaves device-only members out of the profile");
+
+            // ProfileDamaged: a damaged profile is set aside (kept) and Read says so
+            var local = Path.Combine(root, "local.json");
+            File.WriteAllText(local, "{bad");
+            Assert(Read(local, out problem) is null && problem is not null, "a damaged profile reads as null with a problem");
+            var aside = Directory.GetFiles(root, "local.json.damaged-*");
+            Assert(aside.Length == 1 && File.ReadAllText(aside[0]) == "{bad" && !File.Exists(local), "a damaged profile is set aside and kept");
+
+            Assert(Read(Path.Combine(root, "missing.json"), out problem) is null && problem is null, "a missing profile reads as null with no problem");
+
+            // unreadable (locked): null with a problem, and the file stays where it is
+            using (new FileStream(synced, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert(Read(synced, out problem) is null && problem is not null, "an unreadable profile reads as null with a problem");
+            Assert(File.Exists(synced) && Directory.GetFiles(root, "synced.json.damaged-*").Length == 0, "an unreadable profile is left in place");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+
+        Assert(Decide(new AppSettings { ShareHost = "100.1.1.1" }) == "synced" && Decide(new AppSettings()) == "local", "Decide: synced with a ShareHost, else local");
+
+        Assert(SwitchRefusal("local", "synced", false, true, true) == "Wait for the reply or run to finish, then switch", "refused while working");
+        Assert(SwitchRefusal("synced", "local", true, false, false) == "This PC is the primary: its setup is the synced one", "refused on the primary");
+        Assert(SwitchRefusal("local", "synced", false, false, false) == "Connect to the primary first (Settings > Connections)", "refused to synced while not connected");
+        Assert(SwitchRefusal("local", "remote", false, true, false) == "Remote mode comes in a later update", "refused to remote");
+        Assert(SwitchRefusal("synced", "synced", false, false, false) is null, "no switch: allowed");
+        Assert(SwitchRefusal("local", "synced", false, true, false) is null, "local to synced while connected: allowed");
+    }
+}

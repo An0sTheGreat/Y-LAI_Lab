@@ -403,6 +403,8 @@ internal sealed class AppSettings
     public bool LocalApi { get; set; }
     public int LocalApiPort { get; set; } = 8830;
     public string ShareHost { get; set; } = "";
+    // The mode this PC runs in (Profiles.cs): "local", "synced" or "remote"; "" = not decided yet (MainWindow sets it once with Profiles.Decide).
+    public string SyncMode { get; set; } = "";
     // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
     public string StrataCommand { get; set; } = "";
     public string StrataProfile { get; set; } = "";
