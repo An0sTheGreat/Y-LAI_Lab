@@ -465,14 +465,19 @@ internal sealed class AppSettings
     [JsonIgnore]
     public bool LoadFailed { get; private init; }
 
+    // A mode switch (MainWindow.Modes.cs) wrote the next settings.json itself: these, still held by the closing window, never save over it.
+    [JsonIgnore]
+    internal bool Frozen { get; set; }
+
     public void Save()
     {
-        if (LoadFailed)
+        if (LoadFailed || Frozen)
             return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this));
+            File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(this));
+            File.Move(FilePath + ".tmp", FilePath, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }

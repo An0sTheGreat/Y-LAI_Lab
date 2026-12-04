@@ -1253,6 +1253,18 @@
                                 </ToggleButton>
                             </StackPanel>
                         </Border>
+                        <!-- The mode this PC runs in (MainWindow.Modes.cs): a switch restarts the app with the other profile. The primary has no modes: its badge instead. -->
+                        <Border x:Name="ModeSwitch" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Padding="2" Background="{DynamicResource Card}"
+                                BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}">
+                            <StackPanel Orientation="Horizontal">
+                                <ToggleButton x:Name="ModeLocal" Style="{StaticResource SegToggle}" Padding="9,4" Content="Local" Tag="local" Click="Mode_Click" AutomationProperties.Name="Local" />
+                                <ToggleButton x:Name="ModeSynced" Style="{StaticResource SegToggle}" Padding="9,4" Content="Synced" Tag="synced" Click="Mode_Click" AutomationProperties.Name="Synced" />
+                                <ToggleButton x:Name="ModeRemote" Style="{StaticResource SegToggle}" Padding="9,4" Content="Remote" Tag="remote" Click="Mode_Click" IsEnabled="False"
+                                              ToolTipService.ShowOnDisabled="True" ToolTip="Remote mode comes in a later update" AutomationProperties.Name="Remote" />
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="PrimaryBadge" Text="★ Primary" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
+                                   FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" ToolTip="This PC is the primary: its setup is the synced one" />
                     </Grid>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,12,12">
@@ -2287,10 +2299,10 @@
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Share models (MainWindow.Share.cs, ModelShare.cs): llama-server on 127.0.0.1 behind the image server on the Tailscale IP; Connect on the other PC -->
-                        <TextBlock Text="Share models with my other PCs" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <TextBlock Text="This PC is the primary" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
                         <DockPanel Margin="0,14,0,0">
                             <ToggleButton x:Name="ShareToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="ShareToggle_Click" VerticalAlignment="Center"
-                                          AutomationProperties.Name="Share models with my other PCs" />
+                                          AutomationProperties.Name="This PC is the primary" />
                             <TextBlock Text="Run this PC's models for the app on your other PCs, over Tailscale" VerticalAlignment="Center" TextWrapping="Wrap" />
                         </DockPanel>
                         <Border Style="{StaticResource SettingsDivider}" />
