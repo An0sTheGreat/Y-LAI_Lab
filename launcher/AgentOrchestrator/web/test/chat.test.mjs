@@ -257,3 +257,11 @@ test("a picture reply's ChatResult lines become the picture and a short caption,
   assert.deepEqual(pictureLines('Image generated and shown to the user. Model: m. Size: 1x1. Prompt: p').pictures, [{ path: null, caption: 'm · 1x1' }]);
   assert.deepEqual(pictureLines('Hello'), { text: 'Hello', pictures: [] });
 });
+
+test("the queue's messages come with hello and state (Send now draws from them); none is []", async () => {
+  const { applyEvent, emptyLive } = await import('../js/chat.js');
+  const queue = [{ text: 'also this', files: 0, steering: false, canSteer: true }];
+  assert.deepEqual(applyEvent(emptyLive(), { e: 'hello', busy: true, queued: 1, queue }).queue, queue);
+  assert.deepEqual(applyEvent(emptyLive(), { e: 'state', busy: true, queued: 1, queue }).queue, queue);
+  assert.deepEqual(applyEvent(emptyLive(), { e: 'state', busy: false, queued: 0 }).queue, []);
+});
