@@ -25,6 +25,11 @@ internal static class Profiles
         "LoadSeconds", "RemoteHelpShown", "Once",
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",
         "SyncMode",
+        "SidebarSectionsCollapsed", "TodoCollapsed",
+        // the profile picture is a path; name and picture sync on their own channel (ProfileChanged, MainWindow.Profile.cs)
+        "ProfilePicture", "ProfileName", "ProfileChanged",
+        // this device's command sandbox and computer use: tools run here in Synced mode, so another PC never loosens them
+        "FullAccess", "SuperAccess", "SandboxNetwork", "CommandPermissions", "ComputerUse",
     ];
 
     public static string Folder => Path.Combine(AppSettings.DataRoot, "profiles");
@@ -73,8 +78,9 @@ internal static class Profiles
                 var file = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
                 settings = file?["settings"] as JsonObject;
                 workers = file?["workers"] is JsonObject w ? w.Deserialize<WorkerPreset>() : null;
+                _ = settings?.Deserialize<AppSettings>(); // a member of the wrong type is damage here, not a throw in the swap
             }
-            catch (JsonException) { }
+            catch (JsonException) { settings = null; }
             if (settings is not null && workers is not null)
                 return (settings.DeepClone().AsObject(), workers);
             var aside = $"{path}.damaged-{DateTime.Now:yyyyMMddHHmmss}";
@@ -139,6 +145,16 @@ internal static class Profiles
             Assert(aside.Length == 1 && File.ReadAllText(aside[0]) == "{bad" && !File.Exists(local), "a damaged profile is set aside and kept");
 
             Assert(Read(Path.Combine(root, "missing.json"), out problem) is null && problem is null, "a missing profile reads as null with no problem");
+
+            foreach (var (name, text) in new[] { ("typed", "{\"settings\":{\"Theme\":5},\"workers\":{}}") })
+            {
+                var odd = Path.Combine(root, name + ".json");
+                File.WriteAllText(odd, text);
+                Assert(Read(odd, out problem) is null && problem is not null && Directory.GetFiles(root, name + ".json.damaged-*").Length == 1,
+                    "a profile with a member of the wrong type is damage: set aside");
+            }
+            Assert(Strip(JsonSerializer.SerializeToNode(new AppSettings { ProfilePicture = @"C:\x\avatar.png", FullAccess = true })!.AsObject()) is var s
+                && !s.ContainsKey("ProfilePicture") && !s.ContainsKey("FullAccess"), "the profile picture (a path) and the command sandbox stay on the device");
 
             // unreadable (locked): null with a problem, and the file stays where it is
             using (new FileStream(synced, FileMode.Open, FileAccess.Read, FileShare.None))
