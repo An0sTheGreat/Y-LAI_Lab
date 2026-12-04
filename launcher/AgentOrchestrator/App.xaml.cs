@@ -43,7 +43,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.SkillCompleteSelfTest();
             AgentOrchestrator.MainWindow.RunLogSelfTest();
             AgentOrchestrator.MainWindow.InterruptSelfTest();
-            AgentOrchestrator.HubLogic.HubLogicSelfTest();
+            CoreSelfTest.Run();
             AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
@@ -60,9 +60,6 @@ public partial class App : Application
             Strata.SelfTest();
             Basalt.SelfTest();
             SystemStats.SelfTest();
-            WebServer.SelfTest();
-            LocalApi.SelfTest();
-            WebEvents.SelfTest();
             AgentOrchestrator.MainWindow.WebSpeakSelfTest();
             Speech.SelfTest();
             Tts.TtsSelfTest();
