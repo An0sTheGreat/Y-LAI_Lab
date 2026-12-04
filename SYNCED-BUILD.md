@@ -41,7 +41,8 @@ Every non-primary device has it; the primary shows its role instead (section 4).
 3. The mode switch applies all of section 2 in one click.
 4. Always visible: which device is the primary, which mode this device is in, and the sync state.
 5. Remote mode: work inside the primary from another device, with its chats, files and tools.
-6. The phone/tablet web app keeps working (it is served by the primary, so it always behaves as Remote).
+6. The phone/tablet web app lets the user pick (1) the device to work on, as today's PC list does, and (2) that device's
+   mode, **Local** or **Synced** (section 9a).
 
 ## 4. The primary
 
@@ -145,6 +146,20 @@ primary.
 - **Mode switch** asks once before the first switch to Local ("Your synced setup is kept; Local uses this device's own").
 - **Remote mode** shows the remote chats header strip: "Running on HOME-PC: files and tools are that PC's".
 
+## 9a. The phone and tablet
+
+- **Device:** chosen from the PC list, as today. The work (files, commands, chats) happens on that device; the phone is
+  a screen for it.
+- **Mode for that device:** a **Local | Synced** choice beside the device's name.
+  - Local: that device's own models, presets and settings.
+  - Synced: the primary's models, presets and settings; the model runs on the primary, the work on the connected device.
+  - No Remote choice: picking the primary as the device already means everything runs there.
+- The choice is **that device's mode** - the same switch as on its own screen, so changing it from the phone changes it at
+  the PC too and both always show where things run - *my call*.
+- The phone also shows the ★ primary label in its PC list and header, and the sync state.
+- Settings, workers and presets edited from the phone follow the device's mode: in Synced they are synced records (they
+  reach every device); in Local they stay on that device.
+
 ## 10. Non-goals
 
 - More than one primary per account, or syncing between two different accounts.
@@ -182,7 +197,8 @@ re-planned in detail when its turn comes.
    endpoints once nothing uses them.
 4. **Synced inference routing**: workers, images and Strata on the primary; tools stay local; device-only list enforced.
 5. **Remote mode**: the remote chats design narrowed to the primary, the primary's chat list, the header strip.
-6. **Phone/tablet**: primary label, sync state, any web endpoints the new records replace.
+6. **Phone/tablet**: the device picker plus that device's Local/Synced choice (9a), primary label, sync state, any web
+   endpoints the new records replace.
 
 ## 14. Left to the builder
 
@@ -196,6 +212,7 @@ section 9 states, the order inside each build step, and the migration mechanics,
 - Jordan: Local/Synced list only this device's chats; Remote lists only the primary's.
 - Jordan: primary offline -> banner with Switch to Local, nothing automatic (option A).
 - Jordan: changing the primary -> old Synced profile copied over first, new primary's own setup kept as Local (option A).
-- My calls (Jordan may overrule): record per setting key; old endpoints kept one release with a protocol version; each
+- Jordan: the phone picks the device to work on, and that device's mode (Local or Synced).
+- My calls (Jordan may overrule): the phone's mode choice is the device's own mode (shared with its screen); record per setting key; old endpoints kept one release with a protocol version; each
   build step shippable; TTS/dictation stay on the device; primary has no Local profile while primary; device-bound parts
   of records as in 5.1.
