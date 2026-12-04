@@ -51,6 +51,15 @@ public static class SecretStore
         }
     }
 
+    // Deletes the keyring entry or file a stored value names; a DPAPI blob has nothing outside keys.json.
+    public static void Forget(string stored, bool? windows = null)
+    {
+        if (stored.StartsWith(Tool, StringComparison.Ordinal))
+            RunTool(["clear", "service", "y-lai-lab", "key", stored[Tool.Length..]], null);
+        else if (stored.StartsWith(OwnFile, StringComparison.Ordinal))
+            File.Delete(SecretFile(stored[OwnFile.Length..]));
+    }
+
     // A stored value that names its secret ("secret-tool:…", "file:…"); a DPAPI blob is base64, which has no ':'.
     internal static bool Named(string stored) => stored.Contains(':');
 
@@ -119,6 +128,17 @@ public static class SecretStore
                       File.GetUnixFileMode(Path.GetDirectoryName(file)!) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "the file is 0600 in a 0700 folder");
             Check(Unprotect("gone", "file:gone", windows: false) is null && Unprotect("x", "AAAA", windows: false) is null, "a missing file, a DPAPI blob off Windows");
             Check(Protect("A/../b", "x", windows: false) == "file:A/../b" && File.Exists(Path.Combine(area, "secrets", "A%2F..%2Fb")), "a label is one file name");
+            // SecretStore_Forget: a keyring entry is cleared, a file deleted, a DPAPI blob left alone
+            calls.Clear();
+            RunTool = (args, stdin) => { calls.Add((args, stdin)); return (0, ""); };
+            Forget("secret-tool:ao KEY/x", windows: false);
+            Check(calls is [{ Stdin: null } clear] && clear.Args.SequenceEqual(["clear", "service", "y-lai-lab", "key", "ao KEY/x"]), "forget clears the keyring entry");
+            Forget("file:openrouter", windows: false);
+            Check(!File.Exists(file), "forget deletes the file");
+            Forget("file:openrouter", windows: false);
+            Forget("AAAA", windows: false);
+            Check(calls.Count == 1, "forget of a blob or a missing file runs nothing");
+            RunTool = (_, _) => (1, "");
             try { Protect("..", "x", windows: false); throw new InvalidOperationException("SecretStore self-test failed: \"..\" was a file name"); } catch (ArgumentException) { }
         }
         finally

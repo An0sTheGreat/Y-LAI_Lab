@@ -91,7 +91,7 @@ public static class ApiKeys
     }
 
     // Adds the key under that name (or replaces the key of that name) and makes it the active one.
-    public static void Save(string name, string label, string key)
+    public static void Save(string name, string label, string key, bool? windows = null)
     {
         if (!ValidName(name))
             throw new ArgumentException("The variable name must contain KEY, TOKEN, SECRET or PASSWORD, e.g. OPENROUTER_API_KEY.");
@@ -101,9 +101,12 @@ public static class ApiKeys
             throw new ArgumentException("The key is empty.");
         var vars = Load();
         var v = vars.TryGetValue(name, out var had) ? had : vars[name] = new Var();
-        v.Keys[label] = SecretStore.Protect(Id(name, label), key);
+        var old = v.Keys.GetValueOrDefault(label);
+        v.Keys[label] = SecretStore.Protect(Id(name, label), key, windows);
         v.Active = label;
         Write(vars);
+        if (old is not null && old != v.Keys[label])
+            SecretStore.Forget(old, windows); // replaced by an entry elsewhere (keyring <-> file)
         Environment.SetEnvironmentVariable(name, key);
     }
 
@@ -120,7 +123,7 @@ public static class ApiKeys
         Apply(name, v);
     }
 
-    public static void Rename(string name, string label, string newLabel)
+    public static void Rename(string name, string label, string newLabel, bool? windows = null)
     {
         var vars = Load();
         var v = Saved(vars, name, label);
@@ -132,25 +135,28 @@ public static class ApiKeys
         // a DPAPI blob moves as it is; a keyring entry or file is stored again under the new name, so a key saved later under the old
         // name does not replace this one's
         var stored = v.Keys[label];
-        v.Keys[newLabel] = SecretStore.Named(stored) && SecretStore.Unprotect(Id(name, label), stored) is { } key ? SecretStore.Protect(Id(name, newLabel), key) : stored;
+        v.Keys[newLabel] = SecretStore.Named(stored) && SecretStore.Unprotect(Id(name, label), stored) is { } key ? SecretStore.Protect(Id(name, newLabel), key, windows) : stored;
         v.Keys.Remove(label);
         if (v.Active == label)
             v.Active = newLabel;
         Write(vars);
+        if (v.Keys[newLabel] != stored)
+            SecretStore.Forget(stored, windows);
     }
 
     // Forgets that key. If it was the active one another saved key takes over; with none left the variable falls back to
     // the user's own environment, if it has one.
-    public static void Remove(string name, string label)
+    public static void Remove(string name, string label, bool? windows = null)
     {
         var vars = Load();
-        if (vars.TryGetValue(name, out var v) && v.Keys.Remove(label))
+        if (vars.TryGetValue(name, out var v) && v.Keys.Remove(label, out var gone))
         {
             if (v.Keys.Count == 0)
                 vars.Remove(name);
             else if (!v.Keys.ContainsKey(v.Active))
                 v.Active = v.Keys.Keys.Order(StringComparer.OrdinalIgnoreCase).First();
             Write(vars);
+            SecretStore.Forget(gone!, windows);
         }
         Apply(name, vars.GetValueOrDefault(name));
     }
@@ -218,6 +224,17 @@ public static class ApiKeys
             Check(Active(Name) == "Work" && Env() == "sk-work-456", "Removing the active key did not switch to the other.");
             Remove(Name, "Work");
             Check(!Has(Name) && Labels(Name).Count == 0 && Env() is null, "Removing the last key failed.");
+
+            // Forgetting: a file-stored key's file goes with a rename and a removal (windows: false = the Linux store, a fake keyring that is absent)
+            {
+                string Secret(string label) => Path.Combine(area, "secrets", Uri.EscapeDataString(Id(Name, label)));
+                Save(Name, "Old", "sk-old", windows: false);
+                Check(File.Exists(Secret("Old")), "A key was not stored in a file.");
+                Rename(Name, "Old", "New", windows: false);
+                Check(!File.Exists(Secret("Old")) && File.ReadAllText(Secret("New")) == "sk-old", "A renamed key left its old file.");
+                Remove(Name, "New", windows: false);
+                Check(!File.Exists(Secret("New")), "A removed key left its file.");
+            }
 
             Save(LocalApi.KeyName, "Default", "sk-local-api");
             Environment.SetEnvironmentVariable(LocalApi.KeyName, null);
