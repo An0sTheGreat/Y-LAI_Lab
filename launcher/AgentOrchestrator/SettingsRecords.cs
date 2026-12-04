@@ -21,13 +21,16 @@ internal static class SettingsRecords
         ["ModelPresets"] = ("model-preset", p => JsonSerializer.Serialize(new[] { Text(p["Name"]), Text(p["Model"]), Text(p["Quant"]) })),
     };
 
+    // Members that travel in a record of their own kind, never as a "setting": the profile's name and time ("profile", MainWindow.SyncApply.cs).
+    public static readonly HashSet<string> OwnRecord = ["ProfileName", "ProfileChanged"];
+
     // Changes from before to after, payloads path-stripped. A null payload: a list item removed.
     public static List<(string Kind, string Id, JsonNode? Payload)> Diff(JsonObject before, JsonObject after)
     {
         var changes = new List<(string, string, JsonNode?)>();
         foreach (var (name, value) in after)
         {
-            if (Profiles.DeviceOnly.Contains(name))
+            if (Profiles.DeviceOnly.Contains(name) || OwnRecord.Contains(name))
                 continue;
             if (Lists.TryGetValue(name, out var list))
             {
@@ -58,7 +61,7 @@ internal static class SettingsRecords
         {
             if (r.Kind == "setting")
             {
-                if (r.Deleted || r.Payload is not { } p || Profiles.DeviceOnly.Contains(r.Id) || Lists.ContainsKey(r.Id))
+                if (r.Deleted || r.Payload is not { } p || Profiles.DeviceOnly.Contains(r.Id) || OwnRecord.Contains(r.Id) || Lists.ContainsKey(r.Id))
                     continue;
                 var value = JsonNode.Parse(p.GetRawText());
                 if (value is not null)

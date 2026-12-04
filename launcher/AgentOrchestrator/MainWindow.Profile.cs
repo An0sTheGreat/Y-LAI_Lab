@@ -189,6 +189,7 @@ public partial class MainWindow
             _settings.ProfileChanged = DateTime.UtcNow;
             _settings.Save();
             RefreshProfile();
+            RecordProfile(); // MainWindow.SyncApply.cs
         };
         name.KeyDown += (_, k) => { if (k.Key is Key.Enter or Key.Escape) popup.IsOpen = false; };
         return popup;
@@ -313,6 +314,7 @@ public partial class MainWindow
                 return;
             }
             RefreshProfile();
+            RecordProfile();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -339,19 +341,24 @@ public partial class MainWindow
     private DateTime ProfileStamp => _settings.ProfileChanged > DateTime.MinValue ? _settings.ProfileChanged
         : _settings.ProfileName.Trim().Length > 0 || _settings.ProfilePicture.Length > 0 ? DateTime.MinValue.AddTicks(1) : DateTime.MinValue;
 
-    // Another PC's newer profile in place of this one's, keeping its time so the two agree from then on.
-    private void TakeProfile(ImageShare.Profile profile)
+    // Another PC's newer profile in place of this one's, keeping its time so the two agree from then on. picture false: the name
+    // only (the other PC's picture was too big to travel), this PC's picture kept.
+    private void TakeProfile(ImageShare.Profile profile, bool picture = true)
     {
         try
         {
-            foreach (var old in Directory.Exists(AppSettings.DataRoot) ? Directory.GetFiles(AppSettings.DataRoot, "avatar.*") : Array.Empty<string>())
-                File.Delete(old);
-            var path = "";
-            if (profile.Png.Length > 0)
+            var path = _settings.ProfilePicture;
+            if (picture)
             {
-                path = System.IO.Path.Combine(AppSettings.DataRoot, "avatar.png");
-                Directory.CreateDirectory(AppSettings.DataRoot);
-                File.WriteAllBytes(path, Convert.FromBase64String(profile.Png));
+                foreach (var old in Directory.Exists(AppSettings.DataRoot) ? Directory.GetFiles(AppSettings.DataRoot, "avatar.*") : Array.Empty<string>())
+                    File.Delete(old);
+                path = "";
+                if (profile.Png.Length > 0)
+                {
+                    path = System.IO.Path.Combine(AppSettings.DataRoot, "avatar.png");
+                    Directory.CreateDirectory(AppSettings.DataRoot);
+                    File.WriteAllBytes(path, Convert.FromBase64String(profile.Png));
+                }
             }
             (_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged) = (profile.Name.Trim(), path, profile.Changed);
             _settings.Save();

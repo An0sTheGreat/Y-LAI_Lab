@@ -60,6 +60,44 @@ internal static class StoreRecords
         return changes;
     }
 
+    // The "profile" record's payload (id "me"). A picture over AvatarCap stays on this PC: no "png", so the others keep theirs.
+    public const int AvatarCap = 1024 * 1024;
+    public static JsonElement ProfilePayload(string name, string png, DateTime changed) =>
+        JsonSerializer.SerializeToElement(png.Length * 3L / 4 > AvatarCap ? (object)new { name, changed } : new { name, png, changed });
+
+    // null: not a profile payload. Png null: the picture was too big to travel, keep this PC's.
+    public static (string Name, string? Png, DateTime Changed)? ProfileFrom(JsonElement p) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+            && p.TryGetProperty("changed", out var c) && c.TryGetDateTime(out var changed)
+            ? (n.GetString()!, p.TryGetProperty("png", out var png) && png.ValueKind == JsonValueKind.String ? png.GetString() : null, changed)
+            : null;
+
+    // This PC's own usage when it differs from its stored "usage" record; null when the record already holds it.
+    public static JsonElement? UsageChange(UsageStats own, SyncRecord? stored)
+    {
+        var now = JsonSerializer.SerializeToNode(own);
+        return stored is { Deleted: false, Payload: { } p } && JsonNode.DeepEquals(JsonNode.Parse(p.GetRawText()), now) ? null : JsonSerializer.SerializeToElement(now);
+    }
+
+    // Other PCs' "usage" records into stats.Others; a record under this PC's own id never touches it. True when any was taken.
+    public static bool TakeUsage(UsageStats stats, IEnumerable<SyncRecord> records, string self)
+    {
+        var took = false;
+        foreach (var r in records.Where(r => r.Kind == "usage" && !r.Deleted && r.Payload is { ValueKind: JsonValueKind.Object } && !r.Id.Equals(self, StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                if (r.Payload!.Value.Deserialize<UsageStats>() is not { } usage)
+                    continue;
+                usage.Others = new(); // only a PC's own figures travel
+                stats.Others[r.Id] = usage;
+                took = true;
+            }
+            catch (JsonException) { }
+        }
+        return took;
+    }
+
     public static void SelfTest()
     {
         static void Assert(bool ok, string what)
@@ -98,5 +136,18 @@ internal static class StoreRecords
         var skillChanges = StoreRecords.SkillChanges([S("new", "N"), S("edited", "H2"), S("Same", "H3"), S("big", "", MainWindow.SkillSyncCap + 1)], skills);
         Assert(string.Join(",", skillChanges.Select(c => c.Id + (c.Deleted ? "-" : "+"))) == "new+,edited+,gone-",
             "a new and an edited skill are changes, a removed one a tombstone; an unchanged, a big and an old tombstone nothing: " + string.Join(",", skillChanges.Select(c => c.Id + (c.Deleted ? "-" : "+"))));
+
+        Assert(ProfileFrom(ProfilePayload("Sam", "iVBO", t0)) is ("Sam", "iVBO", var when) && when == t0 && ProfileFrom(ProfilePayload("Sam", "", t0)) is (_, "", _),
+            "a profile payload round trips; no picture is an empty png");
+        Assert(ProfileFrom(ProfilePayload("Sam", new string('A', AvatarCap / 3 * 4 + 8), t0)) is ("Sam", null, _), "a picture over the cap is left out: the name only");
+        Assert(ProfileFrom(JsonSerializer.SerializeToElement(new { name = 5 })) is null, "a payload without a name string is not a profile");
+
+        var own = new UsageStats { Lifetime = 7 };
+        Assert(UsageChange(own, null) is { } first && UsageChange(own, R("usage", "PC", first.GetRawText())) is null && UsageChange(new UsageStats { Lifetime = 8 }, R("usage", "PC", first.GetRawText())) is not null,
+            "usage is a change when new or different, not when the record holds it");
+        var stats = new UsageStats { Lifetime = 5 };
+        Assert(TakeUsage(stats, [R("usage", "OTHER", """{"Lifetime":100,"Others":{"X":{"Lifetime":1}}}"""), R("usage", "me", """{"Lifetime":999}"""), R("usage", "BAD", "[1]")], "ME")
+            && stats.Others.Keys.Single() == "OTHER" && stats.Others["OTHER"].Others.Count == 0 && stats.Lifetime == 5 && stats.Combined().Lifetime == 105,
+            "other PCs' usage goes into Others; a record under this PC's own id (any case) changes nothing");
     }
 }

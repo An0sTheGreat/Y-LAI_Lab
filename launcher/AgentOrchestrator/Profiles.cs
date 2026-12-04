@@ -28,8 +28,8 @@ internal static class Profiles
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",
         "SyncMode",
         "SidebarSectionsCollapsed", "TodoCollapsed",
-        // the profile picture is a path; name and picture sync on their own channel (ProfileChanged, MainWindow.Profile.cs)
-        "ProfilePicture", "ProfileName", "ProfileChanged",
+        // the profile picture is a path; name and picture sync as the "profile" record (SettingsRecords.OwnRecord, MainWindow.SyncApply.cs)
+        "ProfilePicture",
         // this device's command sandbox and computer use: tools run here in Synced mode, so another PC never loosens them
         "FullAccess", "SuperAccess", "SandboxNetwork", "CommandPermissions", "ComputerUse",
     ];
