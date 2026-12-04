@@ -21,6 +21,7 @@ import http.client
 import http.server
 import json
 import os
+import posixpath
 import queue
 import re
 import shutil
@@ -1274,15 +1275,19 @@ def autostart_dir(env: Mapping[str, str], posix: bool = os.name != "nt") -> Path
 
 
 def pid_is(pid: int, name: str, posix: bool = os.name != "nt") -> bool:
-    """True if `pid` is a running process whose name or command line has `name` (not a reused pid of another program)."""
+    """True if `pid` is a running process named `name` (not a reused pid of another program). On Linux: not a zombie, and
+    its name or its program's file name is exactly `name` (not `tail name.log`)."""
     if not posix:
         listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
                                 **HIDDEN)
         return name in listed.stdout.lower()
     try:
-        return any(name in Path(f"/proc/{pid}/{part}").read_text(encoding="utf-8", errors="replace") for part in ("comm", "cmdline"))
-    except OSError:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")  # pid (comm) state ...
+        comm, state = stat[stat.index("(") + 1:stat.rindex(")")], stat[stat.rindex(")") + 2:][:1]
+        program = Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8", errors="replace").split("\0")[0]
+    except (OSError, ValueError):
         return False
+    return state not in ("Z", "X", "") and name in (comm, program.rsplit("/", 1)[-1])
 
 
 def llama_alive(pid: Any) -> bool:
@@ -5252,8 +5257,16 @@ CHAT_DELEGATIONS, SUB_REPORT_LIMIT, CHECKS_LIMIT, RESEARCH_LIMIT = 3, 4000, 3000
 # ---- run_command: a model's shell commands, always inside the host-side sandbox (sandbox.py: a Windows AppContainer)
 
 BACKGROUND_PARAM = {"type": "boolean", "description": "Leave it running after this call (a dev server, a file watcher) instead of stopping it at the timeout: the reply comes after a few seconds (timeout_seconds up to 30) with its first output, such as the server's address, and it keeps running until this reply ends."}
+def shell_param(posix: bool = os.name != "nt", default: str = "PowerShell when the sandbox is set up for it, else cmd") -> dict:
+    """run_command's shell parameter: bash on Linux (every command runs in bash there), else PowerShell or cmd."""
+    if posix:
+        return {"type": "string", "enum": ["bash"], "description": "Default: bash (commands run in bash on this system)."}
+    return {"type": "string", "enum": ["powershell", "cmd"], "description": f"Default: {default}."}
+
+
+SHELLS = "bash" if os.name != "nt" else "cmd or PowerShell"
 RUN_COMMAND_TOOL = function_tool(
-    "run_command", "Run one cmd or PowerShell command in a sandbox, starting in the project root: build, test, "
+    "run_command", f"Run one {SHELLS} command in a sandbox, starting in the project root: build, test, "
     "run scripts, use git. It can write the granted write folders and read the read-only ones; the rest of the disk is "
     "read-only or hidden, API keys are absent and the network is off unless the user allowed it. Returns the exit code and "
     "the output. Commands have no keyboard: a question (a confirm, a menu) gets no answer and the command gives up, so use "
@@ -5261,8 +5274,7 @@ RUN_COMMAND_TOOL = function_tool(
     "listing the folders, and a reason: the user is asked, and an approval holds for that one command. If a command "
     "hangs or fails only because of the sandbox (a build tool, a native binary), call again with outside_sandbox: the user "
     "is asked every time, and it then runs as the user, in the project folder, without the sandbox.",
-    {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["powershell", "cmd"],
-                                             "description": "Default: PowerShell when the sandbox is set up for it, else cmd."},
+    {"command": {"type": "string"}, "shell": shell_param(),
      "timeout_seconds": {"type": "integer", "description": "Default 120, at most 1800."},
      "request_network": {"type": "boolean"}, "request_write": {"type": "array", "items": {"type": "string"}},
      "outside_sandbox": {"type": "boolean", "description": "Run this one command outside the sandbox, with the user's rights "
@@ -5270,10 +5282,10 @@ RUN_COMMAND_TOOL = function_tool(
      "background": BACKGROUND_PARAM | {"description": BACKGROUND_PARAM["description"] + " Needs outside_sandbox."},
      "reason": {"type": "string", "description": "Why the request is needed (shown to the user)."}}, ["command"])
 PC_COMMAND_TOOL = function_tool(
-    "run_command", "Run one cmd or PowerShell command on this PC as the user (the user turned on Full access): no sandbox, "
+    "run_command", f"Run one {SHELLS} command on this PC as the user (the user turned on Full access): no sandbox, "
     "the user's rights, the network, any folder. Starts in the user's home folder; use absolute paths or cd. Returns the "
     "exit code and the output. API keys are left out of its environment.",
-    {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["powershell", "cmd"], "description": "Default: PowerShell."},
+    {"command": {"type": "string"}, "shell": shell_param(default="PowerShell"),
      "timeout_seconds": {"type": "integer", "description": "Default 120, at most 1800."},
      "background": BACKGROUND_PARAM,
      "reason": {"type": "string", "description": "Why it is needed (shown to the user when they asked to approve commands)."}}, ["command"])
@@ -5855,13 +5867,24 @@ def overlaps_root(path: str) -> bool:
     return overlaps(Path(path).resolve(), ROOT)
 
 
-def never_writable(request: dict[str, Any]) -> list[Path]:
+POSIX_SYSTEM = ["/usr", "/etc", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/boot", "/proc", "/sys", "/dev", "/run"]
+
+
+def never_writable(request: dict[str, Any], posix: bool = os.name != "nt") -> list[Path]:
     """Folders a command may never be granted write access to, approved or not: whatever there runs or is read later
     with the user's own rights. The Agent Orchestrator folder, the launcher's data (the sandbox's grant records, Pi),
-    Python's installs and site-packages, Windows and the program folders, the Startup and PowerShell profile folders,
-    and every folder on PATH."""
+    Python's installs and site-packages, Windows and the program folders (on Linux the system folders and the data
+    root), the Startup and PowerShell profile folders, and every folder on PATH."""
     import site
     env = os.environ
+    if posix:
+        from sandbox_linux import data_root
+        found = [ROOT, Path(sys.prefix), Path(sys.base_prefix), Path(sys.exec_prefix), *map(Path, site.getsitepackages()),
+                 Path(site.getusersitepackages()), autostart_dir(env, posix=True), Path(data_root()), *map(Path, POSIX_SYSTEM),
+                 *(Path(p) for p in env.get("PATH", "").split(os.pathsep) if p.strip())]
+        settings = request.get("sandbox") if isinstance(request.get("sandbox"), dict) else {}
+        found += [Path(str(raw)).parent for raw in (settings.get("home"), request.get("pi_home")) if raw]
+        return [Path(sandbox.final_path(str(p))) for p in found if str(p).strip()]  # realpath on Linux
     found = [ROOT, Path(sys.prefix), Path(sys.base_prefix), Path(sys.exec_prefix), *map(Path, site.getsitepackages()),
              Path(site.getusersitepackages()), Path(env.get("SystemRoot", r"C:\Windows")), Path(env.get("ProgramFiles", r"C:\Program Files")),
              Path(env.get("ProgramFiles(x86)", r"C:\Program Files (x86)")), Path(env.get("ProgramData", r"C:\ProgramData")),
@@ -5888,18 +5911,21 @@ def skills_root(request: dict[str, Any]) -> Path | None:
     return root
 
 
-def grantable(raw: Any, request: dict[str, Any]) -> str:
-    """A folder a command may be given write access to (after the user approves): a plain drive-letter path to an
-    existing local folder, named by its real path (no link, junction, UNC or \\\\?\\ spelling can stand in for another),
-    not a drive root or the user profile (or above it), and clear of never_writable (neither inside one nor holding one)."""
+def grantable(raw: Any, request: dict[str, Any], posix: bool = os.name != "nt") -> str:
+    """A folder a command may be given write access to (after the user approves): a plain drive-letter path (on Linux an
+    absolute /path) to an existing local folder, named by its real path (no link, junction, UNC or \\\\?\\ spelling can
+    stand in for another), not a drive root or the user profile (or above it), and clear of never_writable (neither
+    inside one nor holding one)."""
     text = str(raw or "").strip()
-    if not re.fullmatch(r"[A-Za-z]:\\[^\\].*", text.replace("/", "\\")) or not Path(text).is_dir():
-        raise WorkflowError(f"request_write takes existing folders as plain absolute paths (C:\\...): {raw}")
+    plain = text.startswith("/") if posix else re.fullmatch(r"[A-Za-z]:\\[^\\].*", text.replace("/", "\\"))
+    if not plain or not Path(text).is_dir():
+        raise WorkflowError(f"request_write takes existing folders as plain absolute paths ({'/...' if posix else 'C:' + chr(92) + '...'}): {raw}")
     try:
         real = Path(sandbox.final_path(text))
     except sandbox.SandboxError as exc:
         raise WorkflowError(f"request_write: {exc}") from exc
-    profile, normal = Path(os.path.normcase(str(Path.home().resolve()))), Path(os.path.normcase(str(real)))
+    home = sandbox.final_path(str(Path.home())) if posix else str(Path.home().resolve())
+    profile, normal = Path(os.path.normcase(home)), Path(os.path.normcase(str(real)))
     if normal in (profile, *profile.parents):
         raise WorkflowError(f"{raw} is your user profile or holds it; name a folder inside it")
     if profile in normal.parents:
@@ -5907,9 +5933,10 @@ def grantable(raw: Any, request: dict[str, Any]) -> str:
         if first in ("appdata", "desktop") or first.startswith("."):  # app installs, settings, extensions, shortcuts
             raise WorkflowError(f"{raw} is in AppData, Desktop or a dot-folder of your profile, where programs and settings "
                                 "live that run as you; commands can never be given write access there")
-    if real.parent == real or os.path.normcase(str(real)) != os.path.normcase(str(Path(text).resolve())):
+    named = posixpath.normpath(text) if posix else str(Path(text).resolve())  # on Linux any link on the way differs from the realpath
+    if real.parent == real or os.path.normcase(str(real)) != os.path.normcase(named):
         raise WorkflowError(f"{raw} is a drive root, or a link to another folder: name the real folder")
-    blocked = next((p for p in never_writable(request) if overlaps(real, p)), None)
+    blocked = next((p for p in never_writable(request, posix) if overlaps(real, p)), None)
     if blocked is not None:
         raise WorkflowError(f"{raw} can never be granted to commands: it is, holds or lies in {blocked}")
     return str(real)
@@ -6032,6 +6059,15 @@ def stop_background() -> None:
     BACKGROUND.clear()
 
 
+def default_sandbox_home(posix: bool = os.name != "nt") -> Path:
+    """The sandbox's folder when the launcher names none: %TEMP% on Windows; on Linux in the data root (made private by
+    private_dir), never a shared /tmp folder another user could make first."""
+    if posix:
+        from sandbox_linux import data_root
+        return Path(data_root()) / "sandbox"
+    return Path(tempfile.gettempdir()) / "agent-orchestrator-sandbox"
+
+
 def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_only: bool = False):
     """The run_command handler for one turn. Every command runs in the conversation's AppContainer (the request's
     "session"; read_only roles get their own, granted every folder read-only, and cannot ask for more) whose grants are
@@ -6045,7 +6081,7 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
     start_mode = request.get("permissions") if request.get("permissions") in ("ask", "safe", "all") else "safe"
     if EVENTS:
         stdin_lines()  # read the launcher's lines from the start, so a mode change reaches this turn before its first question
-    home = Path(str(settings.get("home") or Path(tempfile.gettempdir()) / "agent-orchestrator-sandbox"))
+    home = Path(str(settings.get("home") or default_sandbox_home()))
     name = sandbox.container_name(f"{request.get('session') or 'default'}{'.ro' if read_only else ''}")
     temp, state = home / "tmp" / name, home / "grants"
     # never a drive root (Super access lists them for the file tools): a grant ACLs a whole tree
@@ -6061,6 +6097,8 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
 
     def setup() -> str:
         if not synced:
+            if os.name != "nt":
+                sandbox.private_dir(home)  # its temp folder is bound writable: never one another user could swap
             temp.mkdir(parents=True, exist_ok=True)
             sid = sandbox.container_sid(name)[1]
             sandbox.sync_grants(name, sid, grants, state)
@@ -6079,7 +6117,7 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
         if background is True and not (outside_sandbox is True or full_access):
             return ("ERROR: background commands run outside the sandbox (a server inside it cannot be reached on localhost): "
                     "call again with outside_sandbox: true and a reason")
-        if shell not in ("", "powershell", "cmd"):
+        if shell not in ("", "powershell", "cmd", *(("bash",) if os.name != "nt" else ())):
             raise WorkflowError("shell must be 'powershell' or 'cmd'")
         if background is not True and starts_server(command):
             return SERVER_REFUSED
@@ -7412,7 +7450,7 @@ def _learn_setup(config: dict[str, Any], folder: Path) -> Any:
     store = builds.Builds(folder, profile)
     roles = config.setdefault("roles", {})
     home = folder.parent / "sandbox"
-    home = home if home.is_dir() else Path(tempfile.gettempdir()) / "agent-orchestrator-sandbox"  # command_runner's default
+    home = home if home.is_dir() else default_sandbox_home()  # command_runner's default
 
     def refresh() -> dict | None:
         """The "student" role re-registered for the live build (a night may have promoted one); returns live()."""

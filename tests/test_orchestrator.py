@@ -8549,12 +8549,12 @@ class PosixShellTests(unittest.TestCase):
                          ["powershell", "-NoProfile", "-NonInteractive", "-Command", "echo hi"])
 
     def test_run_unsandboxed_and_background_use_command_argv(self):
-        seen = []
-        real = orchestrator.command_argv
-        with patch.object(orchestrator, "command_argv", side_effect=lambda *a, **k: seen.append(a) or real(*a, **k)):
+        started = []
+        real = subprocess.Popen
+        with patch.object(orchestrator.subprocess, "Popen", side_effect=lambda argv, **k: started.append(argv) or real(argv, **k)):
             orchestrator.run_unsandboxed("echo hi", "powershell", os.getcwd(), 20)
             orchestrator.run_background("echo hi", "powershell", os.getcwd(), 5)
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(started, [orchestrator.command_argv("echo hi", "powershell")] * 2)
 
 
 class ProcessHelperTests(unittest.TestCase):
@@ -8581,12 +8581,24 @@ class ProcessHelperTests(unittest.TestCase):
             orchestrator.kill_tree(1234, posix=True)
         killpg.assert_not_called()
 
+    def proc_is(self, stat, cmdline, name="llama-server"):
+        files = {"stat": stat, "cmdline": cmdline}
+        with patch("pathlib.Path.read_text", autospec=True, side_effect=lambda path, *a, **k: files[path.name]):
+            return orchestrator.pid_is(1234, name, posix=True)
+
     def test_pid_is_posix_reads_proc(self):
-        with patch("pathlib.Path.read_text", return_value="llama-server"):
-            self.assertTrue(orchestrator.pid_is(1234, "llama-server", posix=True))
-            self.assertFalse(orchestrator.pid_is(1234, "chrome", posix=True))
+        self.assertTrue(self.proc_is("1234 (llama-server) S 1 2", "llama-server\0-m\0x.gguf\0"))
+        self.assertTrue(self.proc_is("1234 (llama-serv) S 1 2", "/opt/llama/llama-server\0"))  # argv[0]'s file name
+        self.assertFalse(self.proc_is("1234 (llama-server) S 1 2", "llama-server\0", name="chrome"))
         with patch("pathlib.Path.read_text", side_effect=FileNotFoundError):
             self.assertFalse(orchestrator.pid_is(1234, "llama-server", posix=True))
+
+    def test_pid_is_posix_not_a_zombie(self):
+        self.assertFalse(self.proc_is("1234 (llama-server) Z 1 2", ""))
+
+    def test_pid_is_posix_exact_name_not_in_arguments(self):
+        self.assertFalse(self.proc_is("1234 (tail) S 1 2", "tail\0-f\0llama-server-8080.log\0"))
+        self.assertFalse(self.proc_is("1234 (llama-server-x) S 1 2", "/opt/llama-server-x\0"))
 
     def test_kill_tree_posix_never_kills_own_group(self):
         sigkill = getattr(signal, "SIGKILL", 9)
@@ -8606,9 +8618,45 @@ class PlatformNameTests(unittest.TestCase):
         self.assertEqual(orchestrator.autostart_dir({}, posix=True), Path.home() / ".config/autostart")
 
     def test_find_browser_posix_order(self):
-        which = lambda n: "/usr/bin/chromium" if n == "chromium" else None
+        which = lambda n: f"/usr/bin/{n}" if n in ("chromium", "google-chrome") else None  # two found: the earlier wins
         with patch("shutil.which", side_effect=which):
-            self.assertEqual(orchestrator.find_browser(posix=True), "/usr/bin/chromium")
+            self.assertEqual(orchestrator.find_browser(posix=True), "/usr/bin/google-chrome")
+
+
+class PosixGrantTests(unittest.TestCase):
+    """grantable and the run_command schema on Linux (posix=True; paths and links mocked so this runs anywhere)."""
+
+    def grant(self, raw, links=None):
+        links = links or {}
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_DATA": "/data/y"}), patch.object(orchestrator, "ROOT", Path("/opt/ao")), \
+                patch.object(orchestrator.Path, "is_dir", return_value=True), \
+                patch.object(orchestrator.Path, "home", return_value=Path("/home/u")), \
+                patch.object(orchestrator.sandbox, "final_path", create=True, side_effect=lambda t: links.get(t, t)):
+            return orchestrator.grantable(raw, {}, posix=True)
+
+    def test_grantable_posix_accepts_plain_folder(self):
+        self.assertEqual(self.grant("/home/u/proj"), str(Path("/home/u/proj")))
+        self.assertEqual(self.grant("/srv/build/"), str(Path("/srv/build")))
+
+    def test_grantable_posix_refuses(self):
+        for raw in ("relative/x", "C:/x", "/", "/usr/lib/x", "/etc", "/bin", "/sbin/x", "/lib64/x", "/boot", "/proc/1",
+                    "/sys", "/dev/x", "/run/x", "/home/u", "/home", "/home/u/.ssh", "/data/y/sandbox", "/opt/ao/engine", "/opt"):
+            with self.subTest(raw=raw):
+                self.assertRaises(orchestrator.WorkflowError, self.grant, raw)
+
+    def test_grantable_posix_refuses_link(self):
+        self.assertRaises(orchestrator.WorkflowError, self.grant, "/home/u/proj/link", {"/home/u/proj/link": "/home/u/.ssh"})
+
+    def test_shell_param_posix_is_bash(self):
+        shell = orchestrator.shell_param(posix=True)
+        self.assertEqual(shell["enum"], ["bash"])
+        self.assertIn("Default: bash", shell["description"])
+        self.assertEqual(orchestrator.shell_param(posix=False)["enum"], ["powershell", "cmd"])
+
+    def test_default_sandbox_home_posix_in_data_root(self):
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_DATA": "/data/y"}):
+            self.assertEqual(orchestrator.default_sandbox_home(posix=True), Path("/data/y") / "sandbox")
+        self.assertEqual(orchestrator.default_sandbox_home(posix=False), Path(tempfile.gettempdir()) / "agent-orchestrator-sandbox")
 
 
 if __name__ == "__main__":
