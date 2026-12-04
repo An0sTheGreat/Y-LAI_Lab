@@ -63,7 +63,7 @@ internal static class Basalt
     // The setting, else basalt.exe on PATH, else the default build.
     public static string Exe(string setting) =>
         setting.Trim().Length > 0 ? setting.Trim()
-        : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).Select(d => Path.Combine(d.Trim(), "basalt.exe")).FirstOrDefault(File.Exists)
+        : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).Select(d => Path.Combine(d.Trim(), PlatformPaths.Exe("basalt"))).FirstOrDefault(File.Exists)
           ?? DefaultExe;
 
     // Every pack (*.basalt) under the models folder, at any depth; none when the folder is missing.

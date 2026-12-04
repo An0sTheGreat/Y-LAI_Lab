@@ -22,5 +22,6 @@ public static class CoreSelfTest
         Profiles.SelfTest();
         Strata.SelfTest();
         Basalt.SelfTest();
+        PlatformPaths.SelfTest();
     }
 }

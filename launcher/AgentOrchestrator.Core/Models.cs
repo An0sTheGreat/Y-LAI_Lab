@@ -430,8 +430,7 @@ internal sealed class AppSettings
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).
-    public static string DataRoot => Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Agent Orchestrator");
+    public static string DataRoot => PlatformPaths.DataRoot();
     // The execution log (a file per day) and the Strata and Basalt launch logs.
     internal static string LogsRoot => Path.Combine(DataRoot, "logs");
 
