@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
 
 namespace AgentOrchestrator;
 
@@ -8,12 +10,17 @@ namespace AgentOrchestrator;
 // --dev-login (testing only, as the desktop's --webapp-dev): no Tailscale; a local request without the header counts as LOGIN.
 internal static class Program
 {
+    [SupportedOSPlatform("windows")]
+    private static byte[] Protect(byte[] b) => ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser);
+    [SupportedOSPlatform("windows")]
+    private static byte[] Unprotect(byte[] b) => ProtectedData.Unprotect(b, null, DataProtectionScope.CurrentUser);
+
     private static async Task<int> Main(string[] args)
     {
         if (OperatingSystem.IsWindows()) // API keys in keys.json are DPAPI blobs for this Windows user, as the desktop app's (App.xaml.cs)
         {
-            SecretStore.WindowsProtect = b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
-            SecretStore.WindowsUnprotect = b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+            SecretStore.WindowsProtect = Protect;
+            SecretStore.WindowsUnprotect = Unprotect;
         }
         string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         if (args.Contains("--self-test"))
