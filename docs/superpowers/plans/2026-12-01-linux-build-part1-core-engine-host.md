@@ -245,6 +245,18 @@ API on top of the core. Avalonia UI work is **Part 2+**, planned separately once
 
 ---
 
+## Part 1b — Linux as the primary (next plan, written after Part 1 lands)
+
+User goal (2026-12-04): the Linux install is the primary; Windows PCs connect in Synced/Remote mode. Builds on the
+interim host, headless first (the desktop UI comes in Part 2):
+- The host runs the share listener (`ImageShare`, already in Core) with `/share/sync` + `SyncStore` as master,
+  `/share/load` model sharing (llama-server on Linux), image sharing (sd.cpp on Linux), `/share/strata` and the Basalt
+  proxy (Linux builds of both), and the Remote-mode routes (chats, files, commands run on the Linux primary).
+- Cross-OS audit of synced records: anything keyed by a full file path becomes OS-neutral; Windows-only settings are
+  carried, not applied. Test pair: the Linux primary + one Windows PC in Synced mode, then Remote mode.
+- Send/stop stops being a second copy: the desktop chat flow (RunTurn/StartTurn/FinishChatTurn) moves into Core, since
+  Remote mode needs the full flow (queue, attachments, effort) on the primary.
+
 ## Part 2+ (separate plans, not in scope here)
 
 - **Planned for Part 2 (2026-12-04):** Basalt and Strata on Linux. Both publish Linux x64 builds (Basalt's docs: "Linux x64 is where the engine is tested and benchmarked"; its Linux archives need glibc 2.38+, or its CUDA 13 container); Strata's CLI documents Linux paths (`~/.local/share/strata`). The app drives their Linux builds the same way it drives the Windows ones; Synced build: the Linux install as a sync device (`/share/sync`); in-app updater for the AppImage.

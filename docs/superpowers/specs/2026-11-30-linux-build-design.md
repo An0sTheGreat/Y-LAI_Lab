@@ -19,6 +19,16 @@ another SSD.
 - One shared core used by both the Windows (WPF) and Linux (Avalonia) front ends, so features are written once.
 - The same data layout and engine (`orchestrator.py`, stdlib-only) on both platforms.
 
+- **Linux as the primary PC (added 2026-12-04, user request).** The user wants to run the Linux install as the
+  Synced build's primary (SYNCED-BUILD.md) with other PCs — Windows ones included — in Synced or Remote mode against it.
+  So the Linux build must serve the primary's whole role, not only the phone app: the share listener (`/share/sync`,
+  `/share/load`, image sharing, `/share/strata`, the Basalt proxy), the record store's master copy, Remote mode (another
+  PC drives the Linux primary's chats, files and commands — those run in the Linux sandbox), and inference for every
+  device (llama-server, sd.cpp, Strata, Basalt on Linux). Cross-OS rules: paths, API keys and hardware stay device-only
+  (already so in SYNCED-BUILD.md section 6); anything a synced record keys by a file path (e.g. Model Settings saved for
+  a shared model) must key by something OS-neutral (model file name/hash) so a Windows device and a Linux primary agree;
+  settings that only mean something on one OS (DirectML, Windows paths) are carried but ignored where they don't apply.
+
 ## Non-goals
 
 - Moving Windows off WPF. Windows keeps the WPF app during this work; switching Windows to Avalonia is a separate decision
