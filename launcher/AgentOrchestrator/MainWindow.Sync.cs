@@ -59,7 +59,7 @@ public partial class MainWindow
         if (SyncStore.Invalid(asked, DateTime.UtcNow) is { } refused)
             return ImageShare.Error(400, refused);
         if (asked!.Changes.Any(c => c.Kind == "skill"))
-            await ScanSkillsAsync();
+            await ScanSkillsAsync(TimeSpan.FromSeconds(10)); // inside the client's 30 s timeout
         var taken = new List<SyncRecord>();
         var reply = _sync.Exchange(asked!, Environment.MachineName, taken); // a newer protocol: HttpError 426, answered by the server
         SaveSync();
