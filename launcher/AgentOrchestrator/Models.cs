@@ -471,6 +471,9 @@ internal sealed class AppSettings
 
     public void Save() => TrySave();
 
+    // After each successful write of settings.json (MainWindow.SyncApply.cs records the change for Synced mode).
+    public event Action? Saved;
+
     // True when settings.json was written: false when it could not be (locked, no permission) or must not be (LoadFailed, Frozen).
     internal bool TrySave()
     {
@@ -481,6 +484,7 @@ internal sealed class AppSettings
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(this));
             File.Move(FilePath + ".tmp", FilePath, overwrite: true);
+            Saved?.Invoke();
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
