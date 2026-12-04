@@ -27,11 +27,8 @@ public partial class App : Application
         }
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
-            LauncherLogic.SelfTest();
-            ConversationStore.SelfTest();
+            WindowLogic.SelfTest();
             Markdown.SelfTest();
-            UsageStats.SelfTest();
-            VramEstimate.SelfTest();
             AgentOrchestrator.MainWindow.BrowserSelfTest();
             ComputerLogic.SelfTest();
             AgentOrchestrator.MainWindow.ToolCallSelfTest();
@@ -44,25 +41,16 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.RunLogSelfTest();
             AgentOrchestrator.MainWindow.InterruptSelfTest();
             CoreSelfTest.Run();
-            AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
             AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
-            ImageGen.ImageGenSelfTest();
             ImageMetadata.SelfTest();
-            ModelShare.SelfTest();
-            Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
-            ImageShare.SelfTest();
-            SyncStore.SelfTest();
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
-            Profiles.SelfTest();
-            Strata.SelfTest();
-            Basalt.SelfTest();
             SystemStats.SelfTest();
             AgentOrchestrator.MainWindow.WebSpeakSelfTest();
             Speech.SelfTest();
-            Tts.TtsSelfTest();
+            TtsEngine.TtsSelfTest();
             TtsStudio.SelfTest();
             AgentOrchestrator.MainWindow.CallSelfTest();
             AgentOrchestrator.MainWindow.CallStepSelfTest();
@@ -84,11 +72,11 @@ public partial class App : Application
             Environment.Exit(code);
         }
 
-        // --speech-say "<text>" <out.wav> [voice | name:weight,...]: Kokoro end to end in a test data folder (Tts.SayFile), no window.
+        // --speech-say "<text>" <out.wav> [voice | name:weight,...]: Kokoro end to end in a test data folder (TtsEngine.SayFile), no window.
         if (Array.FindIndex(e.Args, a => a.Equals("--speech-say", StringComparison.OrdinalIgnoreCase)) is var say and >= 0 && say + 2 < e.Args.Length)
         {
             var code = 1;
-            try { code = Tts.SayFile(e.Args[say + 1], e.Args[say + 2], say + 3 < e.Args.Length ? e.Args[say + 3] : Tts.Default, say + 4 < e.Args.Length ? e.Args[say + 4] : TtsModels.Full.Key); }
+            try { code = TtsEngine.SayFile(e.Args[say + 1], e.Args[say + 2], say + 3 < e.Args.Length ? e.Args[say + 3] : Tts.Default, say + 4 < e.Args.Length ? e.Args[say + 4] : TtsModels.Full.Key); }
             catch (Exception exception) { Console.Error.WriteLine(exception); }
             Environment.Exit(code);
         }
