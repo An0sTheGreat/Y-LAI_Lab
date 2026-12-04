@@ -480,6 +480,8 @@ public partial class MainWindow
     // The primary PC's presets for its shared models into this PC's (ModelShare.MergePresets): "N presets copied", or why not.
     private async Task<string> CopySharedPresetsAsync(HttpClient http, string host, string key)
     {
+        if (SyncsRecords && !_syncNeedsUpdate) // the presets arrive as records (MainWindow.SyncApply.cs)
+            return "presets sync with the primary";
         try
         {
             var count = ModelShare.MergePresets(_settings.ModelPresets,

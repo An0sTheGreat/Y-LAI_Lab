@@ -82,14 +82,7 @@ public partial class MainWindow : Window
         SetSidebar(_settings.SidebarCollapsed, animate: false);
         SidePane.SizeChanged += (_, _) => FitDetailsColumn();
         _settings.Theme = _settings.Theme is "Glass" or "Gold" or "Oled" or "Graphite" or "Flat" or "Parchment" or "ParchmentDark" or "Beautiful" ? _settings.Theme : "Graphite";
-        ThemeFlatRadio.IsChecked = _settings.Theme == "Flat";
-        ThemeGoldRadio.IsChecked = _settings.Theme == "Gold";
-        ThemeGlassRadio.IsChecked = _settings.Theme == "Glass";
-        ThemeOledRadio.IsChecked = _settings.Theme == "Oled";
-        ThemeGraphiteRadio.IsChecked = _settings.Theme == "Graphite";
-        ThemeParchmentRadio.IsChecked = _settings.Theme == "Parchment";
-        ThemeParchmentDarkRadio.IsChecked = _settings.Theme == "ParchmentDark";
-        ThemeBeautifulRadio.IsChecked = _settings.Theme == "Beautiful";
+        RefreshSettingsControls(); // MainWindow.SyncApply.cs
         ApplyTheme();
         InitRuntime();
         InitFeedSchedule();
@@ -137,6 +130,7 @@ public partial class MainWindow : Window
         Markdown.OpenPicture = path => ShowImage(path); // a reply's inline picture, full size
         if (_settings.BrowserOpen)
             OpenBrowser(null);
+        InitSyncApply(); // MainWindow.SyncApply.cs: after the start's own saves (migrations), which are not edits to sync
     }
 
     // ---------------------------------------------------------------- run control
@@ -1308,6 +1302,8 @@ public partial class MainWindow : Window
 
         await Settle();
         if (!ModeSmoke()) // MainWindow.Modes.cs
+            return Fail();
+        if (!SettingsSyncSmoke()) // MainWindow.SyncApply.cs
             return Fail();
         if (!WorkerRail.IsVisible || ModelSettingsView.IsVisible) // the right column is the rail
             return Fail();
@@ -5691,6 +5687,7 @@ public partial class MainWindow : Window
                 foreach (var reason in skipped)
                     Log($"Not written to config.json, so it will not take part: {reason}");
             RefreshEffort(); // a custom worker's model or reasoning budget may have changed
+            RecordRoles(); // the role fallbacks may have changed (MainWindow.SyncApply.cs)
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
@@ -5741,6 +5738,7 @@ public partial class MainWindow : Window
             Log($"Saved to the project; the launcher's worker config could not be updated: {failed}");
             Toast($"Saved to the project; the launcher's worker config could not be updated: {failed}", "#F7C873");
         }
+        RecordRoles(); // MainWindow.SyncApply.cs
         return null;
     }
 

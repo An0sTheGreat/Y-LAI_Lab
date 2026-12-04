@@ -169,6 +169,9 @@ internal static class SettingsRecords
         }
     }
 
+    // A built-in role's config.json object (a "role" record): text with local's device fields; local "" strips them.
+    public static string Role(string text, string local = "") => RoleWithoutPaths(text, local) ?? text;
+
     // The role's JSON with auto_load's device fields (also under local_settings, where a Remote switch keeps them) taken from local;
     // null when nothing changed or the text is not a JSON object. A local that is not JSON keeps nothing.
     static string? RoleWithoutPaths(string text, string local)

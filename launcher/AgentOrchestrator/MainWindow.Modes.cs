@@ -131,8 +131,10 @@ public partial class MainWindow
                 return false;
             }
             string? missing;
+            _applying = true; // the incoming profile's roles are not an edit to record (MainWindow.SyncApply.cs)
             try { missing = targets.Length > 0 ? WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, workers) ? null : $"{path} is missing") : null; }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { missing = x.Message; }
+            finally { _applying = false; }
             if (missing is not null)
             {
                 if (before is null)

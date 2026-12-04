@@ -104,7 +104,8 @@ internal sealed class SyncStore
     }
 
     // The primary's side: takes the device's changes (each taken one gets the next Version), answers a page of what it lacks.
-    public SyncReply Exchange(SyncRequest request, string primary)
+    // taken: gets the records taken (to apply on the primary).
+    public SyncReply Exchange(SyncRequest request, string primary, List<SyncRecord>? taken = null)
     {
         if (request.Protocol > Protocol)
             throw new ImageShare.HttpError(426, $"This PC's app is older than {request.Device}'s: update it to sync");
@@ -118,7 +119,10 @@ internal sealed class SyncStore
         }
         foreach (var change in request.Changes)
             if (Merge(change))
-                _records[(change.Kind, change.Id)] = change with { Version = ++_next };
+            {
+                var record = _records[(change.Kind, change.Id)] = change with { Version = ++_next };
+                taken?.Add(record);
+            }
         // ponytail: scans and sorts every record per page; keep a Version-ordered index if stores grow past tens of thousands.
         var (page, more) = Cut(_records.Values.Where(r => r.Version > request.Since).OrderBy(r => r.Version));
         return new(Protocol, primary, page.Count > 0 ? page[^1].Version : request.Since, more, page, Epoch);
@@ -194,9 +198,10 @@ internal sealed class SyncStore
     // holds records this sync has not sent (a round that sends nothing new ends it, so it cannot spin), or the primary's epoch
     // changed (everything goes again). Answers the records
     // taken and the exchanges made. Throws what exchange throws; the rounds before it stay applied.
-    public async Task<(List<SyncRecord> Taken, int Exchanges)> SyncAsync(string device, Func<SyncRequest, Task<SyncReply>> exchange)
+    // into: collects the records taken, also those of the rounds before a throw.
+    public async Task<(List<SyncRecord> Taken, int Exchanges)> SyncAsync(string device, Func<SyncRequest, Task<SyncReply>> exchange, List<SyncRecord>? into = null)
     {
-        var taken = new List<SyncRecord>();
+        var taken = into ?? new List<SyncRecord>();
         var sentBefore = new HashSet<(string, string, DateTime)>();
         for (var exchanges = 1; ; exchanges++)
         {

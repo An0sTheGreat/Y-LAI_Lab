@@ -57,8 +57,10 @@ public partial class MainWindow
         catch (JsonException) { asked = null; }
         if (SyncStore.Invalid(asked, DateTime.UtcNow) is { } refused)
             return ImageShare.Error(400, refused);
-        var reply = _sync.Exchange(asked!, Environment.MachineName); // a newer protocol: HttpError 426, answered by the server
+        var taken = new List<SyncRecord>();
+        var reply = _sync.Exchange(asked!, Environment.MachineName, taken); // a newer protocol: HttpError 426, answered by the server
         SaveSync();
+        ApplyRecords(taken); // MainWindow.SyncApply.cs
         return new(200, JsonSerializer.Serialize(reply, SyncStore.Web));
     }
 
@@ -75,11 +77,12 @@ public partial class MainWindow
             SyncStateChanged?.Invoke();
             var (primary, key) = (ModelShare.ImagesUrl(_settings.ShareHost), WebKey(ModelShare.KeyEnv) ?? "");
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var taken = new List<SyncRecord>(); // also the rounds' before a failure
             try
             {
-                var (taken, _) = await _sync.SyncAsync(Environment.MachineName, async sent =>
+                await _sync.SyncAsync(Environment.MachineName, async sent =>
                     JsonSerializer.Deserialize<SyncReply>(await ImageShare.SyncAsync(http, primary, key, JsonSerializer.Serialize(sent, SyncStore.Web), CancellationToken.None), SyncStore.Web)
-                        is { Primary: not null, Changes: not null } reply ? reply : throw new JsonException("The primary PC's sync reply is not a SyncReply"));
+                        is { Primary: not null, Changes: not null } reply ? reply : throw new JsonException("The primary PC's sync reply is not a SyncReply"), taken);
                 (_syncOffline, _syncNeedsUpdate, _syncedAt, _syncLastChanges) = (false, false, DateTime.UtcNow, taken);
             }
             catch (Exception x) when (x is HttpRequestException or TaskCanceledException || x is InvalidOperationException { Message: ImageShare.CannotReach })
@@ -97,6 +100,7 @@ public partial class MainWindow
             }
             if (_sync.Unsaved) // records taken, outbox entries cleared or the primary's Version moved, even in rounds before a failure
                 SaveSync();
+            ApplyRecords(taken); // MainWindow.SyncApply.cs
         }
         finally
         {
