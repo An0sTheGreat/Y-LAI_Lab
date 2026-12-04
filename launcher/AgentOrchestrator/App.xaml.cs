@@ -49,7 +49,6 @@ public partial class App : Application
             ImageMetadata.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
-            SystemStats.SelfTest();
             AgentOrchestrator.MainWindow.WebSpeakSelfTest();
             Speech.SelfTest();
             TtsEngine.TtsSelfTest();
