@@ -8538,6 +8538,25 @@ class ResearchTests(unittest.TestCase):
             self.assertNotIn("SECRET", json.dumps(entry))
 
 
+class PosixShellTests(unittest.TestCase):
+    def test_command_argv_posix_is_bash(self):
+        self.assertEqual(orchestrator.command_argv("echo hi", "powershell", posix=True), ["bash", "-lc", "echo hi"])
+        self.assertEqual(orchestrator.command_argv("echo hi", "cmd", posix=True), ["bash", "-lc", "echo hi"])
+
+    def test_command_argv_windows_unchanged(self):
+        self.assertEqual(orchestrator.command_argv("echo hi", "cmd", posix=False), ["cmd", "/d", "/c", "echo hi"])
+        self.assertEqual(orchestrator.command_argv("echo hi", "powershell", posix=False),
+                         ["powershell", "-NoProfile", "-NonInteractive", "-Command", "echo hi"])
+
+    def test_run_unsandboxed_and_background_use_command_argv(self):
+        seen = []
+        real = orchestrator.command_argv
+        with patch.object(orchestrator, "command_argv", side_effect=lambda *a, **k: seen.append(a) or real(*a, **k)):
+            orchestrator.run_unsandboxed("echo hi", "powershell", os.getcwd(), 20)
+            orchestrator.run_background("echo hi", "powershell", os.getcwd(), 5)
+        self.assertEqual(len(seen), 2)
+
+
 class ProcessHelperTests(unittest.TestCase):
     def test_detached_kwargs_windows(self):
         names = ("CREATE_NEW_PROCESS_GROUP", "DETACHED_PROCESS", "CREATE_NO_WINDOW")

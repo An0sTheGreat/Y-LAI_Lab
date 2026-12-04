@@ -5962,11 +5962,18 @@ def prompted_note(output: str) -> str:
 SHELL_KEYS = {"powershell", "pwsh", "cmd", "python", "py", "node", "bash", "sh", "wsl", "wscript", "cscript", "mshta", "rundll32"}
 
 
+def command_argv(command: str, shell: str, posix: bool = os.name != "nt") -> list[str]:
+    """The argv that runs a model's `command` as the user: bash on Linux/macOS, else cmd or PowerShell."""
+    if posix:
+        return ["bash", "-lc", command]
+    return ["cmd", "/d", "/c", command] if shell == "cmd" else ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+
+
 def run_unsandboxed(command: str, shell: str, cwd: str, timeout: float) -> tuple[int | None, str]:
     """Runs `command` as the user, outside the sandbox (the user approved this one command), in `cwd`; returns (exit
     code, or None on timeout, combined output clipped like sandbox.run). Secret-named environment variables are left out
     and stdin is empty; on timeout the command's whole process tree is killed."""
-    argv = ["cmd", "/d", "/c", command] if shell == "cmd" else ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+    argv = command_argv(command, shell)
     env = {**{k: v for k, v in os.environ.items() if not sandbox.SECRET_ENV.search(k)}, **NO_PROMPTS}
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             start_new_session=os.name != "nt", **HIDDEN)
@@ -5998,7 +6005,7 @@ BACKGROUND_WAIT = 8  # seconds a background command gets to print its first outp
 def run_background(command: str, shell: str, cwd: str, wait: float) -> str:
     """Starts `command` as the user (outside the sandbox) and leaves it running: a dev server, a watcher. Returns its first
     output after `wait` seconds, or its exit code and output if it ended by then. It is stopped when the engine exits."""
-    argv = ["cmd", "/d", "/c", command] if shell == "cmd" else ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+    argv = command_argv(command, shell)
     env = {**{k: v for k, v in os.environ.items() if not sandbox.SECRET_ENV.search(k)}, **NO_PROMPTS}
     log = tempfile.NamedTemporaryFile(prefix="ao-background-", suffix=".log", delete=False)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
