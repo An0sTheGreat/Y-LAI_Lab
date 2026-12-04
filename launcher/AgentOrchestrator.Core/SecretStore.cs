@@ -1,0 +1,131 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace AgentOrchestrator;
+
+// A secret (an API key) as the value kept in keys.json. Windows: a base64 DPAPI blob for this Windows user (WindowsProtect and
+// WindowsUnprotect, set by the Windows app at startup: DPAPI stays out of this library). Elsewhere: the desktop keyring through
+// secret-tool (stored "secret-tool:<label>"), or without one a file only this user can read, <data>/secrets/<label> (stored "file:<label>").
+public static class SecretStore
+{
+    internal static Func<byte[], byte[]>? WindowsProtect, WindowsUnprotect;
+
+    // (args, stdin) -> (exit code, stdout) of secret-tool; -1 when it cannot be run. A seam for the self-test.
+    internal static Func<string[], string?, (int Exit, string Out)> RunTool = Run;
+
+    private const string Tool = "secret-tool:", OwnFile = "file:";
+
+    public static string Protect(string label, string plain, bool? windows = null)
+    {
+        if (windows ?? OperatingSystem.IsWindows())
+            return Convert.ToBase64String((WindowsProtect ?? throw new InvalidOperationException("DPAPI is not set up."))(Encoding.UTF8.GetBytes(plain)));
+        if (RunTool(["store", $"--label=Y-LAI Lab {label}", "service", "y-lai-lab", "key", label], plain).Exit == 0)
+            return Tool + label;
+        var path = SecretFile(label);
+        var dir = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(dir);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(path, plain);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        return OwnFile + label;
+    }
+
+    // The secret; null when it is missing, another Windows user's, or damaged.
+    public static string? Unprotect(string label, string stored, bool? windows = null)
+    {
+        if (stored.StartsWith(Tool, StringComparison.Ordinal))
+            return RunTool(["lookup", "service", "y-lai-lab", "key", label], null) is (0, var found) ? found.TrimEnd('\r', '\n') : null;
+        if (stored.StartsWith(OwnFile, StringComparison.Ordinal))
+            return File.Exists(SecretFile(label)) ? File.ReadAllText(SecretFile(label)) : null;
+        if (!(windows ?? OperatingSystem.IsWindows()))
+            return null; // a DPAPI blob off Windows
+        try
+        {
+            return Encoding.UTF8.GetString((WindowsUnprotect ?? throw new InvalidOperationException("DPAPI is not set up."))(Convert.FromBase64String(stored)));
+        }
+        catch (Exception x) when (x is System.Security.Cryptography.CryptographicException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    // A stored value that names its secret ("secret-tool:…", "file:…"); a DPAPI blob is base64, which has no ':'.
+    internal static bool Named(string stored) => stored.Contains(':');
+
+    // The label escaped to one file name: no '/', and never "." or "..".
+    private static string SecretFile(string label)
+    {
+        var name = Uri.EscapeDataString(label);
+        if (name is "" or "." or "..")
+            throw new ArgumentException("A secret's label cannot be empty, \".\" or \"..\".");
+        return Path.Combine(AppSettings.DataRoot, "secrets", name);
+    }
+
+    private static (int, string) Run(string[] args, string? stdin)
+    {
+        try
+        {
+            var info = new ProcessStartInfo("secret-tool") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in args)
+                info.ArgumentList.Add(a);
+            using var process = Process.Start(info);
+            if (process is null)
+                return (-1, "");
+            if (stdin is not null)
+                process.StandardInput.Write(stdin);
+            process.StandardInput.Close();
+            var output = process.StandardOutput.ReadToEndAsync();
+            if (process.WaitForExit(60_000)) // a keyring unlock prompt waits for the user
+                return (process.ExitCode, output.GetAwaiter().GetResult());
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { } // it exited meanwhile
+            return (-1, "");
+        }
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return (-1, ""); } // no secret-tool
+    }
+
+    internal static void SelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException($"SecretStore self-test failed: {what}");
+        }
+        var (runBefore, dataBefore) = (RunTool, Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"));
+        var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-secrets-{Guid.NewGuid():N}");
+        try
+        {
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", area);
+
+            // SecretStore_UsesSecretTool: a keyring that takes the key; lookup returns what it holds
+            var calls = new List<(string[] Args, string? Stdin)>();
+            RunTool = (args, stdin) => { calls.Add((args, stdin)); return (0, args[0] == "lookup" ? "sk-from-keyring\n" : ""); };
+            var stored = Protect("openrouter", "sk-or-1", windows: false);
+            Check(stored == "secret-tool:openrouter" && calls is [{ Stdin: "sk-or-1" } store] &&
+                  store.Args.SequenceEqual(["store", "--label=Y-LAI Lab openrouter", "service", "y-lai-lab", "key", "openrouter"]), "store through secret-tool");
+            Check(Unprotect("openrouter", stored, windows: false) == "sk-from-keyring" &&
+                  calls[^1].Args.SequenceEqual(["lookup", "service", "y-lai-lab", "key", "openrouter"]), "lookup through secret-tool");
+            RunTool = (_, _) => (1, "");
+            Check(Unprotect("openrouter", stored, windows: false) is null, "a key missing from the keyring");
+
+            // SecretStore_FallsBackToFile: no keyring, a file only this user reads
+            stored = Protect("openrouter", "sk-or-2", windows: false);
+            var file = Path.Combine(area, "secrets", "openrouter");
+            Check(stored == "file:openrouter" && File.ReadAllText(file) == "sk-or-2" && Unprotect("openrouter", stored, windows: false) == "sk-or-2", "the file fallback");
+            if (!OperatingSystem.IsWindows())
+                Check(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite) &&
+                      File.GetUnixFileMode(Path.GetDirectoryName(file)!) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "the file is 0600 in a 0700 folder");
+            Check(Unprotect("gone", "file:gone", windows: false) is null && Unprotect("x", "AAAA", windows: false) is null, "a missing file, a DPAPI blob off Windows");
+            Check(Protect("A/../b", "x", windows: false) == "file:A/../b" && File.Exists(Path.Combine(area, "secrets", "A%2F..%2Fb")), "a label is one file name");
+            try { Protect("..", "x", windows: false); throw new InvalidOperationException("SecretStore self-test failed: \"..\" was a file name"); } catch (ArgumentException) { }
+        }
+        finally
+        {
+            RunTool = runBefore;
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
+            try { Directory.Delete(area, true); } catch (IOException) { }
+        }
+    }
+}
