@@ -247,7 +247,7 @@ API on top of the core. Avalonia UI work is **Part 2+**, planned separately once
 
 ## Part 2+ (separate plans, not in scope here)
 
-- **Open for Part 2:** Basalt (`basalt.exe`, Blackwell-only Strata fork) and Strata on Linux — both need a Linux build of those servers; Synced build: the Linux install as a sync device (`/share/sync`); in-app updater for the AppImage.
+- **Planned for Part 2 (2026-12-04):** Basalt and Strata on Linux. Both publish Linux x64 builds (Basalt's docs: "Linux x64 is where the engine is tested and benchmarked"; its Linux archives need glibc 2.38+, or its CUDA 13 container); Strata's CLI documents Linux paths (`~/.local/share/strata`). The app drives their Linux builds the same way it drives the Windows ones; Synced build: the Linux install as a sync device (`/share/sync`); in-app updater for the AppImage.
 
 - **Part 2 — Avalonia UI, core pages** (spec milestone 4): chat, code/project runs, workers/models, settings, Model Hub, tray; each page moves its `MainWindow.*` logic into Core behind `IAppHost`-style seams first (feature by feature), then gets an Avalonia view. Written after the Part 1 Linux checklist has run, using what it showed (Vulkan vs CUDA, KDE tray behaviour).
 - **Part 3 — Avalonia UI, the rest + AppImage** (milestone 5–6): images, voice/TTS/Chatterbox (CUDA EP), audio over PipeWire, browser pane/terminal (WebKitGTK, lazy), editor (AvaloniaEdit), computer use and push-to-talk via portals, AppImage, README Linux section.
