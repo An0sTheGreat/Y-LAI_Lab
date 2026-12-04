@@ -12,15 +12,21 @@ from __future__ import annotations
 
 import base64
 import ctypes
-import ctypes.wintypes as w
 import json
 import os
 import re
 import subprocess
 import threading
 import time
+import types
 from pathlib import Path
 from typing import Any
+
+if os.name == "nt":
+    import ctypes.wintypes as w
+else:  # ctypes.wintypes does not import everywhere off Windows; the Structures below only need these sizes to define
+    w = types.SimpleNamespace(BOOL=ctypes.c_int, DWORD=ctypes.c_uint32, HANDLE=ctypes.c_void_p, LPCWSTR=ctypes.c_wchar_p,
+                              LPWSTR=ctypes.c_wchar_p, UINT=ctypes.c_uint, WORD=ctypes.c_uint16)
 
 HIDDEN: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}  # as orchestrator.HIDDEN
 
