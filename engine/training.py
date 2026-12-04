@@ -9,6 +9,7 @@ trainer/README.md has the contract and the environment.
 """
 import json
 import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 SIDECAR = Path(__file__).resolve().parent.parent / "trainer" / "unsloth_sidecar.py"
 GPU_BUSY_EXIT = 3  # the sidecar's exit code when more video memory is in use than trainer_max_idle_gb
 OUTPUTS = ("adapter.gguf", "train.json")
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+HIDDEN = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}  # as orchestrator.HIDDEN
 
 
 def _result(t0: float, error: str | None = None, adapter: Path | None = None, metrics: dict | None = None) -> dict:
@@ -31,9 +32,16 @@ def _last_line(log: Path) -> str:
 
 def _kill_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, **HIDDEN)
     else:
-        proc.kill()  # ponytail: no process group on POSIX; the app runs on Windows
+        try:  # the trainer runs in its own session (start_new_session), so its group is its whole tree
+            pgid = os.getpgid(proc.pid)
+            if pgid == os.getpgrp():  # not in its own session: its group is ours, so kill only the child
+                os.kill(proc.pid, signal.SIGKILL)
+            else:
+                os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     proc.wait()
 
 
@@ -56,7 +64,8 @@ def train(profile: dict, dataset: Path, out: Path, log: Path, settings: dict, si
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "ab") as sink:
         # cwd=out: Unsloth writes its compiled cache to the working folder
-        proc = subprocess.Popen(args, stdout=sink, stderr=subprocess.STDOUT, cwd=out, env=env, creationflags=NO_WINDOW)
+        proc = subprocess.Popen(args, stdout=sink, stderr=subprocess.STDOUT, cwd=out, env=env,
+                                start_new_session=os.name != "nt", **HIDDEN)
         try:
             code = proc.wait(timeout=minutes * 60)
         except subprocess.TimeoutExpired:
