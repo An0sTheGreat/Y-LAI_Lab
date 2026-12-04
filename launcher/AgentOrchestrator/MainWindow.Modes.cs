@@ -34,7 +34,9 @@ public partial class MainWindow
 
     private void SwitchMode(string to)
     {
-        if (Profiles.SwitchRefusal(_settings.SyncMode, to, _settings.ShareModels, ConnectedToPrimary, ModelsWorking) is { } refused)
+        // working: whenever OnClosing would ask "Task running", which can keep this window open, Frozen, after the swap
+        var working = ModelsWorking || _chatProcess is { HasExited: false } || _process is { HasExited: false };
+        if (Profiles.SwitchRefusal(_settings.SyncMode, to, _settings.ShareModels, ConnectedToPrimary, working) is { } refused)
         {
             Toast(refused, "#F7C873");
             return;
@@ -82,6 +84,11 @@ public partial class MainWindow
             Toast("Settings could not be read at start, so the mode can't be switched: restart the app first", "#FF667A");
             return false;
         }
+        if (_workflowRoot is null)
+        {
+            Toast("The worker config could not be found, so the mode can't be switched", "#FF667A");
+            return false;
+        }
         var from = _settings.SyncMode;
         var incoming = Profiles.Read(Profiles.PathOf(to), out var problem);
         if (problem is not null)
@@ -92,12 +99,20 @@ public partial class MainWindow
         var current = JsonSerializer.SerializeToNode(_settings)!.AsObject();
         try
         {
-            var outgoing = LauncherLogic.CapturePreset(from, LauncherLogic.EnsureWorkerConfig(_workflowRoot!), CurrentWorkers());
+            var targets = WorkerConfigTargets(); // the outgoing roles from the file the incoming ones overwrite
+            var outgoing = LauncherLogic.CapturePreset(from, targets.Length > 0 ? targets[0] : LauncherLogic.EnsureWorkerConfig(_workflowRoot), CurrentWorkers());
             Profiles.Write(Profiles.PathOf(from), current, outgoing);
             var (settings, workers) = incoming ?? (current, outgoing); // the first use of a profile starts as a copy of this one
             var next = AppSettings.Parse(Profiles.Overlay(current, settings).ToJsonString());
             next.Workers = workers.Workers;
             next.SyncMode = to;
+            // Back to Synced: the first feeds and skills syncs are a first join again (a union), so what Local added stays and what it
+            // deleted is not deleted on the primary (SkillsSynced only counts while SkillsSyncedHost is the primary's).
+            if (to == "synced")
+            {
+                next.FeedsSyncedHost = "";
+                next.SkillsSyncedHost = "";
+            }
             // settings.json first, as it can fail without changing anything; the roles after it, which put it back if they fail
             var before = File.Exists(AppSettings.FilePath) ? File.ReadAllBytes(AppSettings.FilePath) : null;
             if (!next.TrySave())
@@ -105,7 +120,6 @@ public partial class MainWindow
                 Toast("Could not switch: settings.json could not be written", "#FF667A");
                 return false;
             }
-            var targets = WorkerConfigTargets();
             string? missing;
             try { missing = targets.Length > 0 ? WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, workers) ? null : $"{path} is missing") : null; }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { missing = x.Message; }
@@ -143,7 +157,7 @@ public partial class MainWindow
         if (SyncIndicatorText.Text != "Local mode · not syncing" || SyncIndicator.Visibility != Visibility.Visible)
             return Fail($"the sync indicator shows Local mode · not syncing (it shows \"{SyncIndicatorText.Text}\")");
 
-        var saved = (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels);
+        var saved = (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SkillsSyncedHost);
         var key = Environment.GetEnvironmentVariable(ModelShare.KeyEnv);
         var file = Path.Combine(AppSettings.DataRoot, "settings.json");
         string? Saved(string name) => JsonNode.Parse(File.ReadAllText(file))?[name]?.GetValue<string>();
@@ -157,6 +171,7 @@ public partial class MainWindow
             _settings.ShareModels = false;
 
             (_settings.Theme, _settings.ShareHost, _settings.SyncMode) = ("Gold", "100.64.0.1", "synced");
+            (_settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = ("100.64.0.1", "100.64.0.1"); // as after Synced's first syncs
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key"); // this process only
             _settings.Save();
             RefreshModeSwitch();
@@ -174,6 +189,8 @@ public partial class MainWindow
                 return Fail("Local mode stops the memory, feeds and skills syncs");
             if (!SwapProfiles("synced") || Saved("Theme") != "Gold" || Saved("ShareHost") != "100.64.0.1" || Saved("SyncMode") != "synced")
                 return Fail($"back to Synced: its own Gold and the ShareHost (theme {Saved("Theme")}, host {Saved("ShareHost")})");
+            if (Saved("FeedsSyncedHost") != "" || Saved("SkillsSyncedHost") != "")
+                return Fail($"back to Synced: the feeds and skills syncs start as a first join (feeds {Saved("FeedsSyncedHost")}, skills {Saved("SkillsSyncedHost")})");
             if (JsonNode.Parse(File.ReadAllText(Profiles.PathOf("local")))?["settings"]?["Theme"]?.GetValue<string>() != "Oled")
                 return Fail("local.json keeps Local's Oled");
 
@@ -196,7 +213,7 @@ public partial class MainWindow
             loadFailed.SetValue(_settings, false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
             _settings.Frozen = false;
-            (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels) = saved;
+            (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = saved;
             _settings.Save();
             try { Directory.Delete(Profiles.Folder, true); } catch (IOException) { }
             RefreshModeSwitch();
