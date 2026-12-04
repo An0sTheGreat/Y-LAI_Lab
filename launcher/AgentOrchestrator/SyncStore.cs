@@ -6,18 +6,20 @@ namespace AgentOrchestrator;
 // Synced mode's records (SYNCED-BUILD.md): one per (Kind, Id), newest Changed wins (a tie: the larger Device, ordinal).
 // Version is the primary's counter; a null Payload with Deleted = true is a tombstone.
 internal sealed record SyncRecord(string Kind, string Id, long Version, DateTime Changed, string Device, bool Deleted, JsonElement? Payload);
-// The device's POST /share/sync body: its outbox (up to PageSize) and the newest primary Version it has.
+// The device's POST /share/sync body: its outbox (a page: up to PageSize records or PageBytes) and the newest primary Version it has.
 internal sealed record SyncRequest(int Protocol, string Device, long Since, List<SyncRecord> Changes);
 // The primary's answer: its records with Version > Since in Version order, a page at a time; Version = the last one returned.
-internal sealed record SyncReply(int Protocol, string Primary, long Version, bool More, List<SyncRecord> Changes);
+// Epoch names the primary's store: a new one means its Versions restarted (null from a primary on an older app).
+internal sealed record SyncReply(int Protocol, string Primary, long Version, bool More, List<SyncRecord> Changes, string? Epoch = null);
 
 // The record store, both sides: the primary answers Exchange; a device sends Request and takes the reply with Apply.
 // Kept in <folder>\records.json. Not thread-safe: callers use it from one thread (the UI dispatcher).
 internal sealed class SyncStore
 {
     public const int Protocol = 1, PageSize = 500;
+    public const int PageBytes = 4 << 20; // a page stops before the record that would take its serialized records past this
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records);
+    private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records, string? Epoch);
 
     private readonly string _path;
     private readonly Dictionary<(string Kind, string Id), SyncRecord> _records = [];
@@ -31,6 +33,9 @@ internal sealed class SyncStore
     public bool Damaged { get; private set; }
     public string PrimaryName { get; private set; } = "";
     public long Pulled { get; private set; }
+    // The primary's store's name: minted by the primary's first Exchange on a store without one (new, damaged, or saved by an
+    // older app); on a device, the epoch of the primary it last pulled from.
+    public string Epoch { get; private set; } = "";
     public IReadOnlyCollection<SyncRecord> Records => _records.Values;
     public int Waiting => _outbox.Count;
     public bool Unsaved { get; private set; } // changed since the last Save
@@ -62,6 +67,7 @@ internal sealed class SyncStore
         }
         store.PrimaryName = file.Primary ?? "";
         store.Pulled = file.Pulled;
+        store.Epoch = file.Epoch ?? "";
         store._next = file.Next;
         foreach (var record in file.Records ?? [])
             store._records[(record.Kind, record.Id)] = record;
@@ -102,15 +108,42 @@ internal sealed class SyncStore
     {
         if (request.Protocol > Protocol)
             throw new ImageShare.HttpError(426, $"This PC's app is older than {request.Device}'s: update it to sync");
+        if (Epoch.Length == 0)
+        {
+            Epoch = Guid.NewGuid().ToString("N");
+            Unsaved = true;
+        }
         foreach (var change in request.Changes)
             if (Merge(change))
                 _records[(change.Kind, change.Id)] = change with { Version = ++_next };
         // ponytail: scans and sorts every record per page; keep a Version-ordered index if stores grow past tens of thousands.
-        var page = _records.Values.Where(r => r.Version > request.Since).OrderBy(r => r.Version).Take(PageSize + 1).ToList();
-        var more = page.Count > PageSize;
-        if (more)
-            page.RemoveAt(PageSize);
-        return new(Protocol, primary, page.Count > 0 ? page[^1].Version : request.Since, more, page);
+        var (page, more) = Cut(_records.Values.Where(r => r.Version > request.Since).OrderBy(r => r.Version));
+        return new(Protocol, primary, page.Count > 0 ? page[^1].Version : request.Since, more, page, Epoch);
+    }
+
+    // A page of records, in order: up to PageSize, stopping before one that would take the serialized total past PageBytes
+    // (a page always holds at least one). More = records were left.
+    private static (List<SyncRecord> Page, bool More) Cut(IEnumerable<SyncRecord> records)
+    {
+        var page = new List<SyncRecord>();
+        long bytes = 0;
+        foreach (var record in records)
+        {
+            var size = JsonSerializer.SerializeToUtf8Bytes(record, Web).Length;
+            if (page.Count == PageSize || page.Count > 0 && bytes + size > PageBytes)
+                return (page, true);
+            page.Add(record);
+            bytes += size;
+        }
+        return (page, false);
+    }
+
+    // Every record but tombstones back into the outbox: for a primary that lost them (a new epoch).
+    public void RequeueAll()
+    {
+        foreach (var (key, record) in _records)
+            if (!record.Deleted)
+                _outbox.Add(key);
     }
 
     // POST /share/sync's body checked before Exchange: why it is refused (400), or null. A newer protocol passes, for Exchange's 426.
@@ -130,12 +163,13 @@ internal sealed class SyncStore
         return null;
     }
 
-    // The device's side: up to PageSize outbox records and the newest primary Version it has.
+    // The device's side: a page of outbox records and the newest primary Version it has.
     public SyncRequest Request(string device) =>
-        new(Protocol, device, Pulled, _outbox.Where(_records.ContainsKey).Take(PageSize).Select(key => _records[key]).ToList());
+        new(Protocol, device, Pulled, Cut(_outbox.Where(_records.ContainsKey).Select(key => _records[key])).Page);
 
     // Takes the primary's reply; a sent record leaves the outbox unless it was edited again while in flight. Answers the records taken.
     // The outbox goes first: a sent record that then loses to the reply's newer one must not stay in it.
+    // A new epoch after another means the primary's store was rebuilt: pull from Version 0 and send every record again.
     public IReadOnlyList<SyncRecord> Apply(SyncReply reply, SyncRequest sent)
     {
         foreach (var record in sent.Changes)
@@ -145,11 +179,22 @@ internal sealed class SyncStore
         Unsaved |= Pulled != reply.Version || PrimaryName != reply.Primary;
         Pulled = reply.Version;
         PrimaryName = reply.Primary;
+        if (reply.Epoch is { } epoch && epoch != Epoch)
+        {
+            if (Epoch.Length > 0)
+            {
+                Pulled = 0;
+                RequeueAll();
+            }
+            Epoch = epoch;
+            Unsaved = true;
+        }
         return taken;
     }
 
-    // One sync, the device's side: Request, exchange (the wire), Apply, again while the primary has more or the outbox still
-    // holds records this sync has not sent (a round that sends nothing new ends it, so it cannot spin). Answers the records
+    // One sync, the device's side: Request, exchange (the wire), Apply, again while the primary has more, the outbox still
+    // holds records this sync has not sent (a round that sends nothing new ends it, so it cannot spin), or the primary's epoch
+    // changed (everything goes again). Answers the records
     // taken and the exchanges made. Throws what exchange throws; the rounds before it stay applied.
     public async Task<(List<SyncRecord> Taken, int Exchanges)> SyncAsync(string device, Func<SyncRequest, Task<SyncReply>> exchange)
     {
@@ -160,7 +205,13 @@ internal sealed class SyncStore
             var sent = Request(device);
             var fresh = sent.Changes.Count(r => sentBefore.Add((r.Kind, r.Id, r.Changed)));
             var reply = await exchange(sent);
+            var epoch = Epoch;
             taken.AddRange(Apply(reply, sent));
+            if (epoch.Length > 0 && epoch != Epoch)
+            {
+                sentBefore.Clear(); // the rebuilt primary needs them all again
+                continue;
+            }
             if (!reply.More && (fresh == 0 || Waiting == 0))
                 return (taken, exchanges);
         }
@@ -172,7 +223,7 @@ internal sealed class SyncStore
         if (_unreadable) // never write an empty store over a file that could not be read (it may be whole)
             return;
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList());
+        var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList(), Epoch);
         File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(file, Web));
         File.Move(_path + ".tmp", _path, overwrite: true);
         Unsaved = false;
@@ -344,6 +395,48 @@ internal sealed class SyncStore
                 Invalid(Ask(Rec(device: "")), later) is not null && Invalid(Ask(Rec(changed: later.AddDays(1).AddMinutes(1))), later) is not null,
                 "(n) a malformed request or record, or one dated over a day ahead, is refused");
             Assert(Invalid(new(Protocol + 1, "A", 0, null!), later) is null, "(n) a newer protocol is left to Exchange's 426");
+
+            Sync(P, A, "A");
+            Assert(P.Epoch.Length == 32 && A.Epoch == P.Epoch, "(o) the primary mints an epoch and the device takes it");
+            P.Save();
+            Assert(Open(Path.Combine(root, "P")).Epoch == P.Epoch, "(o) the epoch survives a restart");
+            var old = Open(ghost); // saved by an older app: no "epoch"
+            Assert(old.Epoch == "" && old.Exchange(new(Protocol, "G", 0, []), "P") is { Epoch.Length: 32 } && old.Unsaved && old.Epoch.Length == 32,
+                "(o) a store saved without an epoch opens with none, and its first Exchange mints one to save");
+            var live = A.Records.Where(r => !r.Deleted).Select(r => r.Id).ToHashSet();
+            P = Open(Path.Combine(root, "P-rebuilt"));
+            var (up, down) = (new HashSet<string>(), new HashSet<string>());
+            A.SyncAsync("A", sent =>
+            {
+                up.UnionWith(sent.Changes.Select(r => r.Id));
+                var reply = Wire(P.Exchange(Wire(sent), "P"));
+                down.UnionWith(reply.Changes.Select(r => r.Id));
+                return Task.FromResult(reply);
+            }).GetAwaiter().GetResult();
+            Assert(up.SetEquals(live) && down.SetEquals(live) && P.Records.Select(r => r.Id).ToHashSet().SetEquals(live) &&
+                A.Pulled == P.Records.Max(r => r.Version) && A.Epoch == P.Epoch && A.Waiting == 0,
+                "(o) after the primary is rebuilt, the device's next sync sends and receives every record");
+
+            var big = J("\"" + new string('x', 3 << 20) + "\"");
+            var (P7, Q, R) = (Open(Path.Combine(root, "P7")), Open(Path.Combine(root, "Q")), Open(Path.Combine(root, "R")));
+            for (var i = 0; i < 3; i++)
+                Q.Put("skill", $"s{i}", big, "Q", t0);
+            var oneRecord = JsonSerializer.SerializeToUtf8Bytes(Q.Get("skill", "s0"), Web).Length;
+            var bodies = new List<int>();
+            var upload = Q.SyncAsync("Q", sent =>
+            {
+                bodies.Add(JsonSerializer.SerializeToUtf8Bytes(sent, Web).Length);
+                return Task.FromResult(Wire(P7.Exchange(Wire(sent), "P")));
+            }).GetAwaiter().GetResult().Exchanges;
+            Assert(upload == 3 && Q.Waiting == 0 && P7.Records.Count == 3 && bodies.All(b => b <= PageBytes + oneRecord),
+                "(p) three 3 MB records go up in three exchanges, each body at most a page and one record");
+            Assert(Sync(P7, R, "R") == 3 && R.Records.Count == 3 && R.Pulled == 3, "(p) three 3 MB records come down in three exchanges");
+
+            A.Save();
+            var (epochBefore, pulledBefore, waitingBefore) = (A.Epoch, A.Pulled, A.Waiting);
+            var none = A.Request("A");
+            A.Apply(JsonSerializer.Deserialize<SyncReply>($"{{\"protocol\":1,\"primary\":\"P\",\"version\":{A.Pulled},\"more\":false,\"changes\":[]}}", Web)!, none);
+            Assert(A.Epoch == epochBefore && A.Pulled == pulledBefore && A.Waiting == waitingBefore && !A.Unsaved, "(q) a reply with no epoch changes nothing");
         }
         finally
         {
