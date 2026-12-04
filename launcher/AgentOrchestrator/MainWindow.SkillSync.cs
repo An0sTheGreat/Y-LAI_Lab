@@ -15,6 +15,8 @@ namespace AgentOrchestrator;
 // (AppSettings.SkillsSyncedHost) is a union. Changed on both: the newer edit wins and the other is kept beside it as
 // "<name>.conflict-<pc>-<time>"; deleted on one and edited on the other: the edit wins. A skill over SkillSyncCap stays on its own
 // PC. The on/off switches stay per-PC; a skill new to a PC arrives on. While the primary does not answer, the page is read-only.
+// Once the primary answers /share/sync, skills are "skill" records instead (MainWindow.SyncApply.cs) and this sync gives way; the
+// primary still serves /share/skills to a PC with an older app.
 public partial class MainWindow
 {
     internal const string SkillsOfflineLine = "Can't reach the main PC; showing this PC's last synced skills";
@@ -30,8 +32,9 @@ public partial class MainWindow
     internal sealed record SkillManifest(string Pc, List<SkillState> Skills);
     internal sealed record SkillFile(string Path, string Data, DateTime Modified);
     internal sealed record SkillFolder(string Name, List<SkillFile> Files);
+    internal sealed record SkillPayload(string Hash, DateTime Modified, List<SkillFile> Files); // a "skill" record's (MainWindow.SyncApply.cs)
 
-    private bool SkillsReadOnly => _skillsOffline && FeedsConnected; // FeedsConnected: a connected PC with the share key
+    private bool SkillsReadOnly => _skillsOffline && FeedsConnected && !StoresAsRecords; // FeedsConnected: a connected PC with the share key
 
     // Every folder under root with a SKILL.md: a hash of its files (relative paths and bytes), its newest file's time and its size.
     // Over SkillSyncCap: no hash (it is not read).
@@ -161,7 +164,7 @@ public partial class MainWindow
     // Each Tailscale tick (MainWindow.Tailnet.cs) until one sync reaches the primary after start.
     private async Task SyncSkillsAtStartAsync()
     {
-        if (_skillsStartSynced || !FeedsConnected)
+        if (_skillsStartSynced || !FeedsConnected || StoresAsRecords)
             return;
         await SyncSkillsAsync();
         _skillsStartSynced = !_skillsOffline;
@@ -170,6 +173,11 @@ public partial class MainWindow
     // A connected PC: its skills and the primary's made the same (one sync at a time); then its Skills page redrawn.
     private async Task SyncSkillsAsync()
     {
+        if (StoresAsRecords) // skills are records (MainWindow.SyncApply.cs): the primary too records its own changes at once
+        {
+            await ScanSkillsAsync();
+            return;
+        }
         if (!FeedsConnected)
             return;
         await _skillsSyncing.WaitAsync();
@@ -311,7 +319,7 @@ public partial class MainWindow
         }
         try
         {
-            (_settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SyncMode) = ("127.0.0.1", false, "", "synced"); // Local mode never syncs
+            (_settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SyncMode, _syncNeedsUpdate) = ("127.0.0.1", false, "", "synced", true); // Local mode never syncs
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Directory.CreateDirectory(theirs);
             Write(mine, "smoke-here", "made here");
@@ -357,7 +365,7 @@ public partial class MainWindow
             primary.Dispose();
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SkillsSynced, _settings.Skills, _settings.SyncMode) = (root, host, sharing, syncedHost, synced, on, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
-            (_skillsOffline, _skillsNote) = (false, null);
+            (_skillsOffline, _skillsNote, _syncNeedsUpdate) = (false, null, false);
             foreach (var folder in new[] { theirs }.Concat(Directory.Exists(mine) ? Directory.GetDirectories(mine, "smoke-*") : []))
                 if (Directory.Exists(folder))
                     Directory.Delete(folder, true);
