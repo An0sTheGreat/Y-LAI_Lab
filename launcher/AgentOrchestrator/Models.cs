@@ -427,6 +427,11 @@ internal sealed class AppSettings
     public int BasaltContext { get; set; } = Strata.DefaultContext;
     public bool BasaltOneAtATime { get; set; } = true;
     public int BasaltPort { get; set; } = Basalt.DefaultPort;
+    // The last start's --kv and --spec (0 = left out), the saved presets and the last chosen one's name ("" = Custom).
+    public string BasaltKv { get; set; } = "int8";
+    public int BasaltSpec { get; set; } = 4;
+    public List<BasaltPreset> BasaltPresets { get; set; } = [];
+    public string BasaltPreset { get; set; } = "";
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).
@@ -543,6 +548,18 @@ internal sealed class ModelPreset
     public string Model { get; set; } = "";
     // The quantization of that model it was saved with ("IQ3_S"); "" = any (saved before presets kept it, or none known).
     public string Quant { get; set; } = "";
+}
+
+// A named Basalt start (the popover's Preset): the pack (full path) and the serve choices.
+internal sealed class BasaltPreset
+{
+    public string Name { get; set; } = "";
+    public string Pack { get; set; } = "";
+    public int Context { get; set; } = Strata.DefaultContext;
+    public string Kv { get; set; } = "int8";
+    public int Spec { get; set; } = 4;
+    public bool Vision { get; set; } = true;
+    public bool OneAtATime { get; set; } = true;
 }
 
 // A named snapshot of the worker cards plus each built-in role's roles.<role> object from the project's config.json.
