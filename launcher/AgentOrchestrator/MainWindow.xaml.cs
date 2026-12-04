@@ -6690,6 +6690,7 @@ public partial class MainWindow : Window
         StopImageServer();
         StopLocalServer();
         _settings.Save();
+        Relaunch(); // a mode switch's restart (MainWindow.Modes.cs)
     }
 
     private Point? _maximizedPress; // a title-bar press on the maximized window that may still become a drag (title-bar coordinates)

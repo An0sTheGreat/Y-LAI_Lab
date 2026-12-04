@@ -48,27 +48,27 @@ public partial class MainWindow
         if (!SwapProfiles(to))
             return;
         _relaunchTo = to;
-        try
-        {
-            Process.Start(Environment.ProcessPath!, $"--after {Environment.ProcessId}"); // App.OnStartup waits for this process to end
-        }
-        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            RelaunchStopped();
-            return;
-        }
-        Quit();
+        Quit(); // OnClosing starts the new instance once the close is certain (Relaunch)
     }
 
     private string? _relaunchTo; // the mode a switch restarts the app in, until this window closes
 
-    // The restart did not happen (it could not start, or OnClosing kept the window open): this window's settings save again.
+    // The end of OnClosing, the close now certain: the app starts again, in the mode just switched to.
+    private void Relaunch()
+    {
+        if (_relaunchTo is null)
+            return;
+        try { Process.Start(Environment.ProcessPath!, $"--after {Environment.ProcessId}"); } // App.OnStartup waits for this process to end
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { } // settings.json holds the switch: the next start runs in it
+    }
+
+    // OnClosing kept the window open: settings.json already holds the switched mode, so this window's settings stay Frozen (they
+    // would write the old mode back over it) until the user restarts.
     private void RelaunchStopped()
     {
         if (_relaunchTo is not { } to)
             return;
         _relaunchTo = null;
-        _settings.Frozen = false;
         Toast($"Restart the app to finish switching to {char.ToUpperInvariant(to[0])}{to[1..]}", "#F7C873");
     }
 
