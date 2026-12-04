@@ -6686,6 +6686,7 @@ public partial class MainWindow : Window
         CancelImageGen();
         StopImageServer();
         StopLocalServer();
+        FlushPendingRecords(); // synced worker records held while the cards were busy (MainWindow.SyncApply.cs)
         _settings.Save();
         Relaunch(); // a mode switch's restart (MainWindow.Modes.cs)
     }
