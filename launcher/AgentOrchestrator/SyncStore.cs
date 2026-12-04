@@ -39,16 +39,23 @@ internal sealed class SyncStore
         if (!File.Exists(store._path))
             return store;
         FileShape? file = null;
-        try { file = JsonSerializer.Deserialize<FileShape>(File.ReadAllText(store._path), Web); }
-        catch (JsonException) { }
-        if (file is null || file.Records?.Contains(null!) == true)
+        try
         {
-            var aside = $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}";
-            for (var n = 1; File.Exists(aside); n++)
-                aside = $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}-{n}";
-            File.Move(store._path, aside);
-            store.Damaged = true;
-            return store;
+            try { file = JsonSerializer.Deserialize<FileShape>(File.ReadAllText(store._path), Web); }
+            catch (JsonException) { }
+            if (file is null || file.Records?.Contains(null!) == true || file.Outbox?.Contains(null!) == true)
+            {
+                var aside = $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}";
+                for (var n = 1; File.Exists(aside); n++)
+                    aside = $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}-{n}";
+                File.Move(store._path, aside);
+                store.Damaged = true;
+                return store;
+            }
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            return new SyncStore(store._path) { Damaged = true }; // unreadable: empty in memory, the file stays as it is
         }
         store.PrimaryName = file.Primary ?? "";
         store.Pulled = file.Pulled;
@@ -289,6 +296,13 @@ internal sealed class SyncStore
             var N = Open(nulls);
             Assert(N.Damaged && N.Records.Count == 0 && Directory.GetFiles(nulls, "records.json.damaged-*").Length == 3,
                 "(h) a null record is damage, and the set-aside name never overwrites an older one");
+
+            var nullBox = Path.Combine(root, "NB");
+            Directory.CreateDirectory(nullBox);
+            File.WriteAllText(Path.Combine(nullBox, "records.json"), "{\"schema\":1,\"outbox\":[null],\"records\":[]}");
+            var NB = Open(nullBox);
+            Assert(NB.Damaged && NB.Records.Count == 0 && Directory.GetFiles(nullBox, "records.json.damaged-*").Length == 1 && !File.Exists(Path.Combine(nullBox, "records.json")),
+                "(h) a null outbox entry is damage: set aside");
 
             var later = DateTime.UtcNow;
             SyncRecord Rec(string? kind = "setting", string? id = "Theme", string? device = "A", DateTime? changed = null) =>
