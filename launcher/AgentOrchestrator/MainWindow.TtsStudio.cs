@@ -148,7 +148,7 @@ public partial class MainWindow
         if (sentences.Count == 0)
             throw new InvalidOperationException("Nothing to read");
         var (choice, speed) = StudioChoice(voice);
-        var kokoro = _studioKokoro ?? (TtsModels.Ready || choice.Chatterbox is not null ? Tts.Synthesize : throw new InvalidOperationException(WebSpeakNotReady));
+        var kokoro = _studioKokoro ?? (TtsModels.Ready || choice.Chatterbox is not null ? TtsEngine.Synthesize : throw new InvalidOperationException(WebSpeakNotReady));
         var chatterbox = _studioChatterbox ?? ChatterboxSeam.Real;
         if (choice.Chatterbox is not null)
             chatterbox.WarmUp();

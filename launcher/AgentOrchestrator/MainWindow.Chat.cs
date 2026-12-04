@@ -662,7 +662,7 @@ public partial class MainWindow
         EndCall();
         StopSpeaking();
         StopDictation();
-        _ = Task.Run(() => { Chatterbox.Unload(); Tts.Release(); Speech.Release(); });
+        _ = Task.Run(() => { Chatterbox.Unload(); TtsEngine.Release(); Speech.Release(); });
     }
 
     private bool ModelsLoaded => _modelsLoadedStub?.Invoke() ?? File.Exists(_llamaStateFile);
@@ -670,7 +670,7 @@ public partial class MainWindow
     // Unload all models has something to do: a chat model, the image model (sd-server, kept after a picture), Strata, a speech
     // Basalt, a speech model, or a connected PC (the primary PC's state is not known here).
     internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _basaltState != "off" || _settings.ShareHost.Length > 0
-        || Chatterbox.Loaded || Tts.Loaded || Speech.Loaded;
+        || Chatterbox.Loaded || TtsEngine.Loaded || Speech.Loaded;
     private Func<bool>? _modelsLoadedStub; // --ui-smoke (CallSmoke): whether a chat model is loaded
 
     // Off: stop the local server right now (the toggle is locked while a reply streams).

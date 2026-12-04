@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using NAudio.Wave;
 using SherpaOnnx;
+using static AgentOrchestrator.Tts;
 
 namespace AgentOrchestrator;
 
@@ -59,9 +60,6 @@ internal static class TtsModels
     public static string ModelFile(string name) => Active.File(name);
 }
 
-// A built-in Kokoro voice: its name (the key saved in settings, e.g. "af_heart"), sherpa-onnx speaker id, and how it sounds.
-internal sealed record VoiceInfo(string Name, int Id, string Language, string Accent, string Gender);
-
 // What to read with: a built-in voice by name (Mix null), a custom blend (built-in name -> weight; Name is the blend's), or a
 // Chatterbox voice (Name "cb:" + its name; Mix then holds its Kokoro stand-in's blend weights, when the stand-in is a blend).
 internal sealed record VoiceChoice(string Name, IReadOnlyDictionary<string, double>? Mix = null, ChatterboxVoice? Chatterbox = null)
@@ -75,7 +73,7 @@ internal sealed record VoiceChoice(string Name, IReadOnlyDictionary<string, doub
     public VoiceChoice Kokoro => Chatterbox is null ? this : new(Chatterbox.Fallback, Mix);
 
     // A saved voice name (TtsSettings.Voice, WorkerVoices) to a choice: a Chatterbox voice ("cb:" + its name, case-insensitive,
-    // "cb:Default" built in), a built-in, then a saved blend; an unknown name stays as it is, and Tts.Weights turns it into
+    // "cb:Default" built in), a built-in, then a saved blend; an unknown name stays as it is, and TtsEngine.Weights turns it into
     // the default voice with a note.
     public static VoiceChoice Find(string name, IEnumerable<CustomVoice> customs, IEnumerable<ChatterboxVoice>? chatterboxes = null)
     {
@@ -120,35 +118,9 @@ internal sealed class VoiceReader(VoiceChoice voice, Func<string, VoiceChoice, f
     internal static string FallbackNote(string reason, string standIn) => $"Chatterbox unavailable: {reason.TrimEnd('.')} — reading with {standIn}";
 }
 
-internal static class Tts
+internal static class TtsEngine
 {
-    public const int Rate = 24000;
-    public const string Default = "af_heart";
     private const int StyleFloats = 510 * 256; // one voice in voices.bin: 510 token lengths x 256 floats (float32, little-endian)
-
-    // sherpa-onnx's speaker ids (scripts/kokoro/v1.0/generate_voices_bin.py id2speaker): the index is the id.
-    private static readonly string[] Names =
-    [
-        "af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah",
-        "af_sky", "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa",
-        "bf_alice", "bf_emma", "bf_isabella", "bf_lily", "bm_daniel", "bm_fable", "bm_george", "bm_lewis", "ef_dora", "em_alex",
-        "ff_siwis", "hf_alpha", "hf_beta", "hm_omega", "hm_psi", "if_sara", "im_nicola", "jf_alpha", "jf_gongitsune", "jf_nezumi",
-        "jf_tebukuro", "jm_kumo", "pf_dora", "pm_alex", "pm_santa", "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
-        "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang", "em_santa",
-    ];
-
-    // The voice's language and accent from its first letter, its gender from the second. sherpa-onnx 2.x reads only the
-    // English and Chinese lexicons, so the other languages' voices read English text with their accent.
-    public static readonly IReadOnlyList<VoiceInfo> Voices = Names.Select((name, id) =>
-    {
-        var (language, accent) = name[0] switch
-        {
-            'a' => ("English", "American"), 'b' => ("English", "British"), 'e' => ("Spanish", ""), 'f' => ("French", ""),
-            'h' => ("Hindi", ""), 'i' => ("Italian", ""), 'j' => ("Japanese", ""), 'p' => ("Portuguese", "Brazilian"),
-            _ => ("Chinese", "Mandarin"),
-        };
-        return new VoiceInfo(name, id, language, accent, name[1] == 'f' ? "Female" : "Male");
-    }).ToList();
 
     private static readonly object Gate = new();
     private static OfflineTts? _builtIn, _blend;
@@ -433,7 +405,7 @@ internal static class Tts
         var library = new List<ChatterboxVoice> { new() { Name = "Narrator", Clip = "n.wav", Fallback = "Calm" } };
         var narrator = VoiceChoice.Find("cb:narrator", customs, library);
         Check(narrator.Chatterbox?.Clip == "n.wav" && narrator.Kokoro is { Name: "Calm", Mix.Count: 2 } && Weights(narrator).weights.Count == 2, "a library voice with a blend stand-in");
-        Check(VoiceChoice.Find("cb:Default", customs, []) is { Chatterbox.Clip: ChatterboxRuntime.DefaultClipName, Kokoro.Name: Default }
+        Check(VoiceChoice.Find("cb:Default", customs, []) is { Chatterbox.Clip: ChatterboxVoice.DefaultClipName, Kokoro.Name: Default }
             && VoiceChoice.Find("cb:Gone", customs, library) is { Chatterbox: null } gone && Weights(gone).note is not null
             && VoiceChoice.Find("af_sky", customs, library).Chatterbox is null, "cb:Default, a deleted voice, a Kokoro voice");
         var kokoroHeard = new List<string>();
@@ -538,7 +510,7 @@ internal sealed class SpeechPlayer : IDisposable
     public static event Action<string>? FellBack;
     public bool Speaking => _speaking;
 
-    public SpeechPlayer() : this(Tts.Synthesize, s => new WaveOutEvent { DeviceNumber = OutputDevice(s.Device), DesiredLatency = 200 }) { }
+    public SpeechPlayer() : this(TtsEngine.Synthesize, s => new WaveOutEvent { DeviceNumber = OutputDevice(s.Device), DesiredLatency = 200 }) { }
 
     // The seam for tests: a stub engine and an output that is not an audio device.
     internal SpeechPlayer(Func<string, VoiceChoice, float, CancellationToken, float[]> synthesize, Func<IWavePlayer> output, ChatterboxSeam? chatterbox = null)

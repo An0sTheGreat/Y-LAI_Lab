@@ -180,7 +180,7 @@ public partial class MainWindow
         voices = _settings.CustomVoices.Select(c => new
         {
             name = c.Name, mix = c.Mix.Select(kv => new { voice = kv.Key, weight = kv.Value }).ToArray(),
-            mixText = string.Join(" + ", Tts.Weights(new VoiceChoice(c.Name, c.Mix)).weights.Select(kv => $"{kv.Key} {kv.Value * 100:0}%")),
+            mixText = string.Join(" + ", TtsEngine.Weights(new VoiceChoice(c.Name, c.Mix)).weights.Select(kv => $"{kv.Key} {kv.Value * 100:0}%")),
         }).ToArray(),
         defaults = new { name = "", parts = new[] { new { voice = "af_heart", weight = 0.5 }, new { voice = "bm_george", weight = 0.5 } } },
         limits = new { minVoices = 2, maxVoices = 4, weight = new { min = 0.0, max = 1.0, step = 0.05 }, add = new { voice = Tts.Voices[0].Name, weight = 0.5 } },

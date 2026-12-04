@@ -144,7 +144,7 @@ internal static class ClipTools
 public partial class MainWindow
 {
     private Func<string, ChatterboxVoice, CancellationToken, float[]> _cbSynth = Chatterbox.Synthesize; // --ui-smoke: stubs
-    private Func<string, VoiceChoice, float, CancellationToken, float[]> _cbKokoro = Tts.Synthesize;
+    private Func<string, VoiceChoice, float, CancellationToken, float[]> _cbKokoro = TtsEngine.Synthesize;
     private Func<Action<float[]>, IDisposable>? _cbMic;  // null: the dictation microphone (16 kHz)
     private Func<IWavePlayer>? _cbOutput;                // null: the chosen speaker
     private bool _cbTest;                                // --ui-smoke: shown without the install
@@ -294,7 +294,7 @@ public partial class MainWindow
 
     private static void DeleteClip(ChatterboxVoice voice)
     {
-        if (System.IO.Path.IsPathRooted(voice.Clip) || voice.Clip == ChatterboxRuntime.DefaultClipName)
+        if (System.IO.Path.IsPathRooted(voice.Clip) || voice.Clip == ChatterboxVoice.DefaultClipName)
             return; // only clips this library wrote
         try { File.Delete(ChatterboxRuntime.ClipPath(voice)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // in use: left behind, unused

@@ -131,17 +131,17 @@ public partial class MainWindow
     }
 
     // Replies read aloud on the phone (routes /api/voice, /api/speak/plan, /api/speak): the phone asks for the reply's sentences
-    // (SpeechText on the PC), then for each sentence's 24 kHz 16-bit WAV (Kokoro, Tts.Synthesize), playing sentence n while it
+    // (SpeechText on the PC), then for each sentence's 24 kHz 16-bit WAV (Kokoro, TtsEngine.Synthesize), playing sentence n while it
     // fetches n+1. Voice settings are the PC's own (AppSettings.Tts); Read replies aloud is the phone's own (its localStorage),
     // and downloads and blends stay on the PC.
     private const string WebSpeakNotReady = "Download the voice model on the PC (Text to Speech)";
     internal const int WebSentenceMax = 600;
 
-    // The smoke's stand-in for Tts.Synthesize, so audio comes back without the models (null: the real engine).
+    // The smoke's stand-in for TtsEngine.Synthesize, so audio comes back without the models (null: the real engine).
     private Func<string, VoiceChoice, float, CancellationToken, float[]>? _webSynthesize;
     private ChatterboxSeam? _webChatterbox; // the smoke's stand-in for the Chatterbox engine (null: the real one)
 
-    // Cancelled when the app closes (OnClosing, before the web server stops and Tts.Shutdown). A sentence being made also stops
+    // Cancelled when the app closes (OnClosing, before the web server stops and TtsEngine.Shutdown). A sentence being made also stops
     // when a newer one is asked for: HttpListener does not say when the phone aborts, and the phone asks one sentence at a time
     // and asks nothing more after a stop, so the newest request is the one wanted.
     // ponytail: one reading across all the owner's phones; a second phone reading at once cuts the first's sentences
@@ -231,7 +231,7 @@ public partial class MainWindow
         var stand = _webSynthesize;
         if (stand is null && !TtsModels.Ready && choice.Chatterbox is null)
             return (409, new { error = WebSpeakNotReady });
-        var reader = new VoiceReader(choice, stand ?? Tts.Synthesize, _webChatterbox ?? ChatterboxSeam.Real);
+        var reader = new VoiceReader(choice, stand ?? TtsEngine.Synthesize, _webChatterbox ?? ChatterboxSeam.Real);
         var cancel = CancellationTokenSource.CreateLinkedTokenSource(_speechClosing.Token);
         try { Interlocked.Exchange(ref _webSpeaking, cancel)?.Cancel(); } // the older sentence, if still being made
         catch (ObjectDisposedException) { } // it ended meanwhile
@@ -392,7 +392,7 @@ public partial class MainWindow
             {
                 heard.Clear();
                 if (await Send("/api/speak", new { text = "Ha [laugh] yes.", voice = "cb:default" }) is not { Status: 200, Type: "audio/wav", Fallback: null } ||
-                    made is not [$"{ChatterboxRuntime.DefaultClipName}|Ha [laugh] yes."] || heard.Count != 0)
+                    made is not [$"{ChatterboxVoice.DefaultClipName}|Ha [laugh] yes."] || heard.Count != 0)
                     return Fail($"a Chatterbox voice through Chatterbox: [{string.Join("; ", made)}], Kokoro [{string.Join("; ", heard)}]");
                 cannot = "Chatterbox is not installed";
                 if (await Send("/api/speak", new { text = "Ha [laugh] yes.", voice = VoiceChoice.ChatterboxDefault }) is not { Status: 200, Fallback: Tts.Default } ||

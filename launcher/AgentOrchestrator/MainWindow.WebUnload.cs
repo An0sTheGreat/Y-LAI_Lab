@@ -35,7 +35,7 @@ public partial class MainWindow
             return Fail($"Unload all: {done.Item1} {System.Text.Json.JsonSerializer.Serialize(done.Item2)}, Strata {_strataState}");
         var left = AnythingLoaded;
         _modelsLoadedStub = stub;
-        if (left && _settings.ShareHost.Length == 0 && !Chatterbox.Loaded && !Tts.Loaded && !Speech.Loaded)
+        if (left && _settings.ShareHost.Length == 0 && !Chatterbox.Loaded && !TtsEngine.Loaded && !Speech.Loaded)
             return Fail("Unload all still offered with nothing loaded");
         return true;
     }

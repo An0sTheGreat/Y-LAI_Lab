@@ -344,11 +344,11 @@ public partial class MainWindow
         if (!File.Exists(exe))
             return "Basalt not found at " + exe;
         var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.BasaltContext;
-        var log = Path.Combine(LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
+        var log = Path.Combine(AppSettings.LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
-            Directory.CreateDirectory(LogsRoot); // cmd's redirect needs the folder
-            foreach (var old in Directory.GetFiles(LogsRoot, "basalt-*.log"))
+            Directory.CreateDirectory(AppSettings.LogsRoot); // cmd's redirect needs the folder
+            foreach (var old in Directory.GetFiles(AppSettings.LogsRoot, "basalt-*.log"))
                 try { File.Delete(old); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // still held: kept
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return "The log folder cannot be written: " + x.Message; }
