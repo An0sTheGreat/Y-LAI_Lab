@@ -1235,7 +1235,7 @@
         <Border x:Name="SidePane" Grid.Column="0" Grid.RowSpan="4" Width="260" ClipToBounds="True" Background="{DynamicResource NavBackground}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
             <Grid>
                 <Grid x:Name="SidebarFull" Width="259" HorizontalAlignment="Left">
-                    <Grid.RowDefinitions><RowDefinition Height="46" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="46" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <!-- Top strip, level with the title bar (it drags the window too): collapse on the left, the Chat / Code switch on the right. -->
                     <Grid Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" MouseMove="TitleBar_MouseMove" MouseLeftButtonUp="TitleBar_MouseLeftButtonUp">
                         <Button x:Name="SidebarCollapseButton" Style="{StaticResource GhostButton}" Width="28" Height="26" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0"
@@ -1266,7 +1266,26 @@
                         <TextBlock x:Name="PrimaryBadge" Text="★ Primary" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
                                    FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" ToolTip="This PC is the primary: its setup is the synced one" />
                     </Grid>
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <!-- The sync status (MainWindow.Sync.cs): the primary, the indicator (its panel on a click), and a banner while the primary is offline in Synced mode. -->
+                    <StackPanel Grid.Row="1" Margin="12,0,12,4">
+                        <TextBlock x:Name="PrimaryLineText" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="6,0,6,0" TextTrimming="CharacterEllipsis" />
+                        <Button x:Name="SyncIndicator" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="6,3" Margin="0,2,0,0" Click="SyncIndicator_Click"
+                                ToolTip="Sync status: click for details" AutomationProperties.Name="Sync status">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="SyncIndicatorDot" Width="7" Height="7" Fill="#667085" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                <TextBlock x:Name="SyncIndicatorText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Button>
+                        <Border x:Name="PrimaryOfflineBanner" Visibility="Collapsed" Margin="0,6,0,0" Padding="10,8" Background="{DynamicResource Card}" BorderBrush="#FF667A"
+                                BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}">
+                            <StackPanel>
+                                <TextBlock x:Name="PrimaryOfflineText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
+                                <Button Style="{StaticResource GhostButton}" Content="Switch to Local" FontWeight="SemiBold" HorizontalAlignment="Right" Padding="10,4" Margin="0,6,0,0"
+                                        Click="SwitchToLocal_Click" AutomationProperties.Name="Switch to Local" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,12,12">
                             <!-- The saved Code conversations, built by RefreshSidebarList (MainWindow.Sidebar.cs). -->
                             <Grid x:Name="SidebarHost">
@@ -1277,7 +1296,7 @@
                         </StackPanel>
                     </ScrollViewer>
                     <!-- Profile (MainWindow.Profile.cs): below an accent rule, the picture and name open the profile card; the gear opens Settings. -->
-                    <StackPanel Grid.Row="2">
+                    <StackPanel Grid.Row="3">
                         <!-- Call mode (MainWindow.CallUi.cs): the visualizer and its state grow in above the call button during a call. -->
                         <Grid x:Name="CallPanel" Height="0" Opacity="0" Visibility="Collapsed" ClipToBounds="False" RenderTransformOrigin="0.5,1">
                             <Grid.RenderTransform><ScaleTransform x:Name="CallPanelScale" ScaleX="0.85" ScaleY="0.85" /></Grid.RenderTransform>

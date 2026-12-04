@@ -23,6 +23,7 @@ public partial class MainWindow
         ModeSynced.IsChecked = mode == "synced";
         ModeRemote.IsChecked = mode == "remote";
         ModeSynced.IsEnabled = ConnectedToPrimary || mode == "synced";
+        RefreshSyncStatus(); // MainWindow.Sync.cs
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
@@ -139,6 +140,8 @@ public partial class MainWindow
             return Fail("Remote is not enabled");
         if (ModeLocal.IsChecked != true || ModeSynced.IsEnabled)
             return Fail($"a fresh folder is Local with Synced unavailable (local {ModeLocal.IsChecked}, synced enabled {ModeSynced.IsEnabled})");
+        if (SyncIndicatorText.Text != "Local mode · not syncing" || SyncIndicator.Visibility != Visibility.Visible)
+            return Fail($"the sync indicator shows Local mode · not syncing (it shows \"{SyncIndicatorText.Text}\")");
 
         var saved = (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels);
         var key = Environment.GetEnvironmentVariable(ModelShare.KeyEnv);
