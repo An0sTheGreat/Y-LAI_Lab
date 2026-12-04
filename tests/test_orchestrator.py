@@ -8551,7 +8551,7 @@ class ProcessHelperTests(unittest.TestCase):
 
     def test_kill_tree_posix_kills_group(self):
         sigkill = getattr(signal, "SIGKILL", 9)
-        with patch("os.getpgid", create=True, return_value=4242), patch("os.killpg", create=True) as killpg, \
+        with patch("os.getpgid", create=True, return_value=4242), patch("os.getpgrp", create=True, return_value=1), patch("os.killpg", create=True) as killpg, \
                 patch("signal.SIGKILL", sigkill, create=True):
             orchestrator.kill_tree(1234, posix=True)
         killpg.assert_called_once_with(4242, sigkill)
@@ -8568,6 +8568,28 @@ class ProcessHelperTests(unittest.TestCase):
             self.assertFalse(orchestrator.pid_is(1234, "chrome", posix=True))
         with patch("pathlib.Path.read_text", side_effect=FileNotFoundError):
             self.assertFalse(orchestrator.pid_is(1234, "llama-server", posix=True))
+
+    def test_kill_tree_posix_never_kills_own_group(self):
+        sigkill = getattr(signal, "SIGKILL", 9)
+        with patch("os.getpgid", create=True, return_value=77), patch("os.getpgrp", create=True, return_value=77),                 patch("os.killpg", create=True) as killpg, patch("os.kill") as kill, patch("signal.SIGKILL", sigkill, create=True):
+            orchestrator.kill_tree(1234, posix=True)
+        kill.assert_called_once_with(1234, sigkill)
+        killpg.assert_not_called()
+
+
+class PlatformNameTests(unittest.TestCase):
+    def test_exe_suffix(self):
+        self.assertEqual(orchestrator.exe("sd-server", posix=True), "sd-server")
+        self.assertEqual(orchestrator.exe("sd-server", posix=False), "sd-server.exe")
+
+    def test_autostart_dir_posix(self):
+        self.assertEqual(orchestrator.autostart_dir({"XDG_CONFIG_HOME": "/x"}, posix=True), Path("/x/autostart"))
+        self.assertEqual(orchestrator.autostart_dir({}, posix=True), Path.home() / ".config/autostart")
+
+    def test_find_browser_posix_order(self):
+        which = lambda n: "/usr/bin/chromium" if n == "chromium" else None
+        with patch("shutil.which", side_effect=which):
+            self.assertEqual(orchestrator.find_browser(posix=True), "/usr/bin/chromium")
 
 
 if __name__ == "__main__":
