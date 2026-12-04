@@ -37,7 +37,7 @@ import uuid
 from html.parser import HTMLParser
 
 import sandbox
-from typing import Any
+from typing import Any, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -1234,13 +1234,60 @@ def multi_model() -> str:
     return mode if mode in ("fit", "always") else "never"
 
 
+HIDDEN: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}  # no console window for a child
+
+
+def detached_kwargs(posix: bool = os.name != "nt") -> dict:
+    """Popen kwargs for a child that outlives the engine and can be killed as a whole tree (its own group/session)."""
+    if posix:
+        return {"start_new_session": True}
+    return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+
+
+def kill_tree(pid: int, posix: bool = os.name != "nt") -> None:
+    """Kills `pid` with its children. On POSIX that is its process group, so the child must have been started in its own
+    session (start_new_session=True), or this would take the engine's group with it."""
+    if not posix:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, **HIDDEN)
+        return
+    try:
+        pgid = os.getpgid(pid)
+        if pgid == os.getpgrp():  # not in its own session: its group is ours, so kill only the child
+            os.kill(pid, signal.SIGKILL)
+        else:
+            os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def exe(base: str, posix: bool = os.name != "nt") -> str:
+    """Executable file name for `base`: ".exe" on Windows only."""
+    return base if posix else base + ".exe"
+
+
+def autostart_dir(env: Mapping[str, str], posix: bool = os.name != "nt") -> Path:
+    """The folder whose entries start at login."""
+    if posix:
+        return Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart"
+    return Path(env.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def pid_is(pid: int, name: str, posix: bool = os.name != "nt") -> bool:
+    """True if `pid` is a running process whose name or command line has `name` (not a reused pid of another program)."""
+    if not posix:
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                                **HIDDEN)
+        return name in listed.stdout.lower()
+    try:
+        return any(name in Path(f"/proc/{pid}/{part}").read_text(encoding="utf-8", errors="replace") for part in ("comm", "cmdline"))
+    except OSError:
+        return False
+
+
 def llama_alive(pid: Any) -> bool:
     """True if `pid` is a running llama-server (not a reused pid of another program)."""
-    if not isinstance(pid, int):
-        return False
-    listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
-    return "llama-server" in listed.stdout.lower()
+    return isinstance(pid, int) and pid_is(pid, "llama-server")
 
 
 def llama_healthy(port: int) -> bool:
@@ -1290,7 +1337,7 @@ def gpu_free_mib() -> int | None:
     """Free memory of the first GPU in MiB from nvidia-smi; None without nvidia-smi or a figure."""
     try:
         listed = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True,
-                                text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+                                text=True, timeout=15, **HIDDEN)
         return int(listed.stdout.splitlines()[0].strip())
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
@@ -1654,9 +1701,9 @@ def llama_ensure(client: ApiClient, role: str) -> str:
     else start one: after stopping the others (multi_model never), beside them (always), or beside the ones that leave
     it room on the GPU (fit: the least recently used others are stopped)."""
     name = client.title or role
-    exe = os.environ.get("AGENT_ORCHESTRATOR_LLAMA_SERVER", "")
-    if not exe or not Path(exe).is_file():
-        raise WorkflowError(f"{name}: llama-server.exe was not found ({exe or 'AGENT_ORCHESTRATOR_LLAMA_SERVER is not set'}). "
+    server = os.environ.get("AGENT_ORCHESTRATOR_LLAMA_SERVER", "")
+    if not server or not Path(server).is_file():
+        raise WorkflowError(f"{name}: {exe('llama-server')} was not found ({server or 'AGENT_ORCHESTRATOR_LLAMA_SERVER is not set'}). "
                             "Download llama-server in Options.")
     path, base = str(client.auto_load["model_path"]), client.llama_base or client.llama_port
     model_file = gguf_file(client.auto_load)
@@ -1696,9 +1743,7 @@ def llama_ensure(client: ApiClient, role: str) -> str:
         log = llama_path(f"-{port}.log")
         with open(log, "wb") as out:  # the child keeps its own handle
             process = subprocess.Popen(
-                [exe, *args], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW,
-            )
+                [server, *args], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **detached_kwargs())
         llama_save(servers + [{"pid": process.pid, "port": port, "signature": " ".join(args), "args": args,
                                "model_file": str(model_file), "log": str(log), "last_used": time.time()}])
         emit("loading", role=role, path=path, port=port)
@@ -2754,16 +2799,23 @@ def behaviour_probe(steps: list[dict[str, Any]] | None) -> tuple[str, int]:
     return BEHAVIOUR_PROBE.replace("__AO_BUDGET__", str(budget - 2000)).replace("__AO_STEPS__", encoded), budget
 
 
-def find_browser(configured: str | None = None) -> str | None:
-    """Configured path, else Edge, else Chrome at their standard install paths, else msedge/chrome/chromium on PATH."""
+def _browser_candidates(posix: bool) -> list[str]:
+    return ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"] if posix else [
+        "msedge", "chrome", "chromium", "chromium-browser", "google-chrome"]
+
+
+def find_browser(configured: str | None = None, posix: bool = os.name != "nt") -> str | None:
+    """Configured path, else (Windows) Edge, else Chrome at their standard install paths, else a browser on PATH."""
     if configured:
         return configured if Path(configured).is_file() else None
+    if posix:
+        return next(filter(None, map(shutil.which, _browser_candidates(True))), None)
     roots = [os.environ.get(v) for v in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
     for sub in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
         for root in filter(None, roots):
             if (Path(root) / sub).is_file():
                 return str(Path(root) / sub)
-    return next(filter(None, map(shutil.which, ("msedge", "chrome", "chromium", "chromium-browser", "google-chrome"))), None)
+    return next(filter(None, map(shutil.which, _browser_candidates(False))), None)
 
 
 def load_page(
@@ -2819,14 +2871,13 @@ def load_page(
         args = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
                 f"--user-data-dir={profile}", f"--virtual-time-budget={budget}", "--dump-dom", url]
         try:
-            proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False)
+            proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False, start_new_session=os.name != "nt")
         except OSError as exc:
             raise WorkflowError(f"could not start the browser: {exc}") from exc
         try:
             dom = proc.communicate(timeout=timeout)[0].decode("utf-8", errors="replace")
         except subprocess.TimeoutExpired:
-            if os.name == "nt":  # the browser's own child processes too, by this pid only
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+            kill_tree(proc.pid)  # the browser's own child processes too, by this pid only
             proc.kill()
             proc.communicate()
             raise WorkflowError(f"the page did not finish loading within {timeout} s (endless loop or hung browser?)")
@@ -5814,7 +5865,7 @@ def never_writable(request: dict[str, Any]) -> list[Path]:
     found = [ROOT, Path(sys.prefix), Path(sys.base_prefix), Path(sys.exec_prefix), *map(Path, site.getsitepackages()),
              Path(site.getusersitepackages()), Path(env.get("SystemRoot", r"C:\Windows")), Path(env.get("ProgramFiles", r"C:\Program Files")),
              Path(env.get("ProgramFiles(x86)", r"C:\Program Files (x86)")), Path(env.get("ProgramData", r"C:\ProgramData")),
-             Path(env.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup",
+             autostart_dir(env),
              Path.home() / "Documents" / "WindowsPowerShell", Path.home() / "Documents" / "PowerShell",
              *(Path(p) for p in env.get("PATH", "").split(os.pathsep) if p.strip())]
     settings = request.get("sandbox") if isinstance(request.get("sandbox"), dict) else {}
@@ -5918,7 +5969,7 @@ def run_unsandboxed(command: str, shell: str, cwd: str, timeout: float) -> tuple
     argv = ["cmd", "/d", "/c", command] if shell == "cmd" else ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
     env = {**{k: v for k, v in os.environ.items() if not sandbox.SECRET_ENV.search(k)}, **NO_PROMPTS}
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                            start_new_session=os.name != "nt", **HIDDEN)
     chunks: list[bytes] = []
     reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), daemon=True)
     reader.start()
@@ -5929,7 +5980,7 @@ def run_unsandboxed(command: str, shell: str, cwd: str, timeout: float) -> tuple
             break
         except subprocess.TimeoutExpired:
             if COMMAND_STOP.is_set() or time.monotonic() > deadline:
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                kill_tree(proc.pid)
                 proc.wait()
                 break
     reader.join(5)
@@ -5951,7 +6002,7 @@ def run_background(command: str, shell: str, cwd: str, wait: float) -> str:
     env = {**{k: v for k, v in os.environ.items() if not sandbox.SECRET_ENV.search(k)}, **NO_PROMPTS}
     log = tempfile.NamedTemporaryFile(prefix="ao-background-", suffix=".log", delete=False)
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                            start_new_session=os.name != "nt", **HIDDEN)
     log.close()
     BACKGROUND.append(proc)
     try:
@@ -5970,7 +6021,7 @@ def stop_background() -> None:
     """Stops what run_command left running in the background, with its child processes."""
     for proc in BACKGROUND:
         if proc.poll() is None:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            kill_tree(proc.pid)
     BACKGROUND.clear()
 
 
@@ -6762,7 +6813,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     title = display_name(config, role)
     emit("chat_stage", role=role, stage="lead", title=title)
     process = subprocess.Popen(command, cwd=folders[0]["path"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                               stderr=subprocess.PIPE, **HIDDEN)
 
     def relay_stderr() -> None:
         for raw in process.stderr:

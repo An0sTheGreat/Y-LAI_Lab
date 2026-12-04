@@ -5,6 +5,7 @@ import json
 import re
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -8535,6 +8536,60 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual((code, len(log)), (0, 5))
         for entry in log:
             self.assertNotIn("SECRET", json.dumps(entry))
+
+
+class ProcessHelperTests(unittest.TestCase):
+    def test_detached_kwargs_windows(self):
+        names = ("CREATE_NEW_PROCESS_GROUP", "DETACHED_PROCESS", "CREATE_NO_WINDOW")
+        if not all(hasattr(subprocess, n) for n in names):
+            self.skipTest("Windows creation flags are not on this OS")
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
+        self.assertEqual(orchestrator.detached_kwargs(posix=False), {"creationflags": flags})
+
+    def test_detached_kwargs_posix(self):
+        self.assertEqual(orchestrator.detached_kwargs(posix=True), {"start_new_session": True})
+
+    def test_kill_tree_posix_kills_group(self):
+        sigkill = getattr(signal, "SIGKILL", 9)
+        with patch("os.getpgid", create=True, return_value=4242), patch("os.getpgrp", create=True, return_value=1), patch("os.killpg", create=True) as killpg, \
+                patch("signal.SIGKILL", sigkill, create=True):
+            orchestrator.kill_tree(1234, posix=True)
+        killpg.assert_called_once_with(4242, sigkill)
+
+    def test_kill_tree_posix_ignores_gone(self):
+        with patch("os.getpgid", create=True, side_effect=ProcessLookupError), patch("os.killpg", create=True) as killpg, \
+                patch("signal.SIGKILL", 9, create=True):
+            orchestrator.kill_tree(1234, posix=True)
+        killpg.assert_not_called()
+
+    def test_pid_is_posix_reads_proc(self):
+        with patch("pathlib.Path.read_text", return_value="llama-server"):
+            self.assertTrue(orchestrator.pid_is(1234, "llama-server", posix=True))
+            self.assertFalse(orchestrator.pid_is(1234, "chrome", posix=True))
+        with patch("pathlib.Path.read_text", side_effect=FileNotFoundError):
+            self.assertFalse(orchestrator.pid_is(1234, "llama-server", posix=True))
+
+    def test_kill_tree_posix_never_kills_own_group(self):
+        sigkill = getattr(signal, "SIGKILL", 9)
+        with patch("os.getpgid", create=True, return_value=77), patch("os.getpgrp", create=True, return_value=77),                 patch("os.killpg", create=True) as killpg, patch("os.kill") as kill, patch("signal.SIGKILL", sigkill, create=True):
+            orchestrator.kill_tree(1234, posix=True)
+        kill.assert_called_once_with(1234, sigkill)
+        killpg.assert_not_called()
+
+
+class PlatformNameTests(unittest.TestCase):
+    def test_exe_suffix(self):
+        self.assertEqual(orchestrator.exe("sd-server", posix=True), "sd-server")
+        self.assertEqual(orchestrator.exe("sd-server", posix=False), "sd-server.exe")
+
+    def test_autostart_dir_posix(self):
+        self.assertEqual(orchestrator.autostart_dir({"XDG_CONFIG_HOME": "/x"}, posix=True), Path("/x/autostart"))
+        self.assertEqual(orchestrator.autostart_dir({}, posix=True), Path.home() / ".config/autostart")
+
+    def test_find_browser_posix_order(self):
+        which = lambda n: "/usr/bin/chromium" if n == "chromium" else None
+        with patch("shutil.which", side_effect=which):
+            self.assertEqual(orchestrator.find_browser(posix=True), "/usr/bin/chromium")
 
 
 if __name__ == "__main__":
