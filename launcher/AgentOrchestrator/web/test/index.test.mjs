@@ -41,3 +41,10 @@ test("the drawer's Memory comes right above Knowledge, and opens #view-memory", 
   assert.ok(m > 0 && m < k && !drawer.slice(m + 1, k).includes('data-open='));
   assert.match(html, /<section class="view spage" id="view-memory">/);
 });
+
+test("a regular chat's header has the Browser button just left of the thinking toggle, and the Browser screen hosts the pane", () => {
+  const head = section('view-chat'), b = head.indexOf('data-go="browser"'), t = head.indexOf('data-thinking');
+  assert.ok(b > 0 && b < t && (head.slice(b, t).match(/<button/g) || []).length === 1);
+  assert.match(html, /<section class="view immersive" id="view-browser">[\s\S]*id="browserhost"/);
+  assert.match(section('view-code'), /id="pane-browser">\s*<div class="vbody nopad" id="browserbody">/);
+});
