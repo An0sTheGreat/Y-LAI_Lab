@@ -86,7 +86,7 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet, openSheet, closeOverlays, replace } = await import('./main.js');
   const chat = await import('./chat.js');
   const { renderMarkdown } = await import('./markdown.js');
-  await import('./tools.js'); // the terminal card and the Browser pane: each polls while it is on screen
+  const { mountBrowser } = await import('./tools.js'); // the terminal card and the Browser pane: each polls while it is on screen
   const $ = s => document.querySelector(s);
   const view = $('#view-code');
   let id = null, snap = null, at = 0, gen = 0, poll = 0, timer = 0, dir = '', browse = null;
@@ -276,9 +276,11 @@ if (typeof document !== 'undefined') {
   function showPane(name) {
     view.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === name));
     if (name === 'pane-files') showFiles();
+    if (name === 'pane-browser') mountBrowser($('#pane-browser')); // back from a chat's Browser screen
   }
 
   async function show(params) {
+    mountBrowser($('#pane-browser')); // back from a chat's Browser screen (landscape shows the pane beside the chat)
     const mine = ++gen;
     clearInterval(poll); clearInterval(timer);
     id = params?.id ?? null;

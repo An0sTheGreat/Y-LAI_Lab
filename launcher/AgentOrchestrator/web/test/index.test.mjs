@@ -27,3 +27,24 @@ test('#sheet-basalt has the Model picker and the Start button basalt.js wires', 
   const s = html.slice(html.indexOf('id="sheet-basalt"'), html.indexOf('id="sheet-confirm"'));
   for (const id of ['sheet-basalt', 'basaltmodel', 'basaltgo']) assert.match(s, new RegExp(`id="${id}"`));
 });
+
+test("Chats' bottom-right has one New chat button (no New project / New code chat)", () => {
+  const v = section('view-chats'), fabs = v.slice(v.indexOf('class="fabs"'), v.indexOf('</div>', v.indexOf('class="fabs"')));
+  assert.equal((fabs.match(/class="fab"/g) || []).length, 1);
+  assert.match(fabs, /<button class="fab" data-newchat>[\s\S]*New chat<\/button>/);
+  assert.doesNotMatch(v, /id="newproject"|data-open="view-code"/);
+});
+
+test("the drawer's Memory comes right above Knowledge, and opens #view-memory", () => {
+  const drawer = html.slice(html.indexOf('id="drawer"'), html.indexOf('class="drawer-foot"'));
+  const m = drawer.indexOf('data-open="view-memory"'), k = drawer.indexOf('data-open="view-knowledge"');
+  assert.ok(m > 0 && m < k && !drawer.slice(m + 1, k).includes('data-open='));
+  assert.match(html, /<section class="view spage" id="view-memory">/);
+});
+
+test("a regular chat's header has the Browser button just left of the thinking toggle, and the Browser screen hosts the pane", () => {
+  const head = section('view-chat'), b = head.indexOf('data-go="browser"'), t = head.indexOf('data-thinking');
+  assert.ok(b > 0 && b < t && (head.slice(b, t).match(/<button/g) || []).length === 1);
+  assert.match(html, /<section class="view immersive" id="view-browser">[\s\S]*id="browserhost"/);
+  assert.match(section('view-code'), /id="pane-browser">\s*<div class="vbody nopad" id="browserbody">/);
+});

@@ -28,11 +28,13 @@ public partial class MainWindow
         packs = packs.Select(p => new { path = p, name = Basalt.PackName(p) }),
         vision = _settings.BasaltVision,
         context = _settings.BasaltContext,
-        contexts = Strata.Contexts,
+        contexts = Basalt.Contexts,
+        presets = BasaltPresetsJson(packs),
+        preset = _basaltState != "off" ? _basaltPresetName : _settings.BasaltPreset, // off: the last chosen
         since = _basaltState == "starting" ? (int)(DateTime.Now - _basaltSince).TotalSeconds : 0, // seconds since the start
     };
 
-    // The phone names a pack by path: only one of the list (this PC's, or the primary's) is started.
+    // The phone names a pack by path, or a preset by name: only one of the list (this PC's, or the primary's) is started.
     private async Task<(int, object)> WebBasaltSet(JsonElement body)
     {
         var action = WebField(body, "action");
@@ -46,11 +48,20 @@ public partial class MainWindow
             var pack = WebField(body, "pack");
             if (pack.Length > 0 && !packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
                 return (400, new { error = "That model is not one of the primary PC's Basalt models" });
-            if (_basaltState == "off") // still off after the look at the primary: the start goes ahead
+            var presetName = WebField(body, "preset");
+            var preset = BasaltPresetNamed(BasaltPresetsFor(BasaltPresetList(), packs).ToList(), presetName);
+            if (presetName.Length > 0 && preset is null)
+                return (400, new { error = "That preset is not one of the primary PC's Basalt presets" });
+            if (_basaltState == "off" && preset is not null)
             {
-                if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Strata.Contexts.Contains(size))
+                _settings.BasaltContext = preset.Context; // saved with the others by BasaltStartAsync
+                await BasaltStartAsync(preset.Pack, preset.Vision, preset.Name);
+            }
+            else if (_basaltState == "off") // still off after the look at the primary: the start goes ahead
+            {
+                if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Basalt.Contexts.Contains(size))
                     _settings.BasaltContext = size; // saved with the others by BasaltStartAsync
-                await BasaltStartAsync(pack.Length > 0 ? pack : BasaltDefaultPack(packs), WebBool(body, "vision") ?? _settings.BasaltVision);
+                await BasaltStartAsync(pack.Length > 0 ? pack : BasaltDefaultPack(packs), WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
             }
         }
         else if (action == "stop" && _basaltState != "off")
@@ -94,6 +105,16 @@ public partial class MainWindow
                 return Fail("POST stop: " + stopped);
             if ((await api("POST", new { action = "toggle" })).Item1 != 400)
                 return Fail("an unknown action was not refused");
+            // A preset by name: its values, saved; an unknown name is refused.
+            _settings.BasaltPresets = [new() { Name = "Web", Pack = pack, Context = 65536, Kv = "fp16", Spec = 0, Vision = false, OneAtATime = false }];
+            lock (spawns) spawns.Clear();
+            if ((await api("POST", new { action = "start", preset = "Nope" })).Item1 != 400 || spawns.Count > 0)
+                return Fail($"an unknown preset: spawns [{Spawns()}]");
+            if (Json(await api("POST", new { action = "start", preset = "Web" })) is var preset && !preset.Contains("\"preset\":\"Web\"")
+                || Spawns() != $"serve --model {pack} --port {_settings.BasaltPort} --max-context 65536 --kv fp16 --vision off --ram-reserve-mib 4096"
+                || AppSettings.Load() is not { BasaltPreset: "Web", BasaltKv: "fp16", BasaltSpec: 0 })
+                return Fail($"POST start with a preset: {preset}, spawns [{Spawns()}]");
+            await api("POST", new { action = "stop" });
             var host = _settings.ShareHost;
             try
             {

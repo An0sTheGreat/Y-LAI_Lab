@@ -69,7 +69,7 @@ public partial class MainWindow
     }
 
     // status: the reply's status line as the desktop shows it ("Lead is working…", "Writing run_command… 598 characters"); "" when hidden.
-    private static string WebState(bool busy, int queued, object? prompt, string status) => JsonSerializer.Serialize(new { e = "state", busy, queued, prompt, status });
+    private static string WebState(bool busy, int queued, object? prompt, string status, object queue) => JsonSerializer.Serialize(new { e = "state", busy, queued, prompt, status, queue });
 
     private string WebStatus(bool busy) => busy && _chatBusy && _reply is { } r && r.Status.Visibility == Visibility.Visible ? r.Status.Text : "";
 
@@ -80,7 +80,7 @@ public partial class MainWindow
         foreach (var gone in _webStates.Keys.Except(watched).ToList())
             _webStates.Remove(gone);
         foreach (var id in watched)
-            if (ConversationNow(id) is (_, var busy, _, var queued, var prompt, _) && WebState(busy, queued, prompt, WebStatus(busy)) is var state && _webStates.GetValueOrDefault(id) != state)
+            if (ConversationNow(id) is (_, var busy, _, var queued, var prompt, _) && WebState(busy, queued, prompt, WebStatus(busy), WebQueue(id)) is var state && _webStates.GetValueOrDefault(id) != state)
                 PublishWebEvent(id, _webStates[id] = state);
     }
 
@@ -89,11 +89,12 @@ public partial class MainWindow
     {
         if (ConversationNow(id) is not (_, var busy, _, var queued, var prompt, var reply))
             return (404, new { error = "No such conversation" });
-        _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(busy)));
+        var queue = WebQueue(id);
+        _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(busy), queue));
         var life = new CancellationTokenSource();
         var picture = _webPicture is { } p && p.Id == id ? new { width = p.Width, height = p.Height, text = p.Text, progress = p.Progress, frame = p.Frame } : null;
         var events = busy && _webTurn.TryGetValue(id, out var kept) && kept.Count > 0 ? kept.Select(j => JsonDocument.Parse(j).RootElement).ToList() : null;
-        return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, prompt, reply, picture, events }), _webEvents.Subscribe(id, life.Token), life));
+        return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, queue, prompt, reply, picture, events }), _webEvents.Subscribe(id, life.Token), life));
     }
 
     private static JsonElement WebBody(byte[] body) => global::AgentOrchestrator.WebApi.Body(body);
@@ -522,7 +523,7 @@ public partial class MainWindow
         var context = (id == _chatConv?.Id ? _chatContext : id == _codeConv?.Id ? _codeContext : _codeParked is { } p && p.Conv?.Id == id ? p.Context : null) ?? saved.Context;
         return (200, new
         {
-            id, title = ConversationStore.TitleOf(saved), kind = Kind(saved.Kind), worker = WebWorker(saved), busy, queued, prompt, reply,
+            id, title = ConversationStore.TitleOf(saved), kind = Kind(saved.Kind), worker = WebWorker(saved), busy, queued, queue = WebQueue(id), prompt, reply,
             context = context is { } c ? new { nCtx = c.NCtx, used = c.Used, fraction = c.Fraction, parts = c.Parts } : null,
             messages = messages.Select(m => new
             {
@@ -720,6 +721,8 @@ public partial class MainWindow
                 return Fail("system: " + system);
             if (await WebKnowledgeSmoke() is { } knowledge)
                 return Fail("knowledge: " + knowledge);
+            if (await WebMemorySmoke() is { } memory)
+                return Fail("memory: " + memory);
             if (await WebExtrasSmoke() is { } extras)
                 return Fail("extras: " + extras);
             if (await FeedSyncSmoke() is { } feedSync)
