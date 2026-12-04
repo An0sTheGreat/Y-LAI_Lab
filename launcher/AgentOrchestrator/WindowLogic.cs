@@ -64,5 +64,10 @@ internal static class WindowLogic
         var settingsButton = new System.Windows.Controls.Button { Content = inner };
         if (IsInsideButton(run) || IsInsideButton(tokens) || IsInsideButton(null) || !IsInsideButton(innerRun) || !IsInsideButton(inner) || !IsInsideButton(settingsButton))
             throw new InvalidOperationException("Button ancestor detection failed.");
+
+        // the context ring's colour (MainWindow.RingColor), tested with ContextSnapshot before it moved to AgentOrchestrator.Core
+        if (string.Join(",", new[] { 0.01, 0.60, 0.604, 0.61, 0.89, 0.894, 0.895, 0.90, 1.0 }.Select(MainWindow.RingColor)) !=
+            "#4C8DFF,#4C8DFF,#4C8DFF,#E8A33D,#E8A33D,#E8A33D,#E5484D,#E5484D,#E5484D")
+            throw new InvalidOperationException("Context ring colours are wrong.");
     }
 }

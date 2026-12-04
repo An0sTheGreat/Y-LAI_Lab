@@ -270,13 +270,17 @@ internal sealed class HubDownloader(HttpClient http, string root, HubLayout layo
             return;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // no symlink privilege (Developer Mode off)
-        if (!CreateHardLinkW(snapshot, blob, IntPtr.Zero))
+        if (!(OperatingSystem.IsWindows() ? CreateHardLinkW(snapshot, blob, IntPtr.Zero) : link(blob, snapshot) == 0))
             File.Move(blob, snapshot); // ponytail: a moved blob is not shared with a later revision, which downloads it again
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLinkW(string newFile, string existingFile, IntPtr securityAttributes);
+
+    // POSIX link(existing, new): 0 on success, -1 (errno set) on failure.
+    [DllImport("libc", SetLastError = true)]
+    private static extern int link(string existingFile, string newFile);
 
     // A file's size through a symlink; -1 when it (or the link's target) is missing.
     private static long SizeOf(string path)
