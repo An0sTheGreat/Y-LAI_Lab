@@ -243,6 +243,8 @@ def risky_git(dotgit: str) -> str:
     """Why a .git a command made could run code as the user when git runs there (hooks, config that names programs, a
     .git file pointing elsewhere); "" when it holds nothing of that kind."""
     path = Path(dotgit)
+    if os.path.islink(dotgit):  # the Linux sandbox does not bind it read-only: what it points to may be writable
+        return "it is a link to another folder, which git would use as this repository"
     if path.is_file():
         return f"it is a .git file pointing to another repository ({path.read_text(encoding='utf-8', errors='replace').strip()[:200]})"
     hooks = [h.name for h in (path / "hooks").glob("*") if h.is_file() and not h.name.endswith(".sample")]
@@ -654,7 +656,7 @@ BLOCKED = re.compile(r"access (is )?denied|permission denied|PermissionError|EAC
 
 if os.name != "nt":  # Linux: bubblewrap instead of AppContainer and ACLs
     from sandbox_linux import (container_sid, sync_grants, setup_done, run, environment_protected,  # noqa: E402,F401
-                               environment_secrets, list_ancestors, final_path)
+                               environment_secrets, list_ancestors, final_path, unprotected_git, private_dir, data_root)
 
 
 if __name__ == "__main__":  # the launcher's "Set up sandbox access" runs this elevated

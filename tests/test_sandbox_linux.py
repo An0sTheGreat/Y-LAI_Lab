@@ -1,13 +1,14 @@
-import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import sandbox
 import sandbox_linux
@@ -27,10 +28,11 @@ class BwrapArgsTests(unittest.TestCase):
         self.assertNotIn("--unshare-net", sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=True))
 
     def test_bwrap_args_write_and_read_grants(self):
+        p, r = os.path.realpath("/p"), os.path.realpath("/r")  # bound by their real paths ("/p" on Linux)
         found = pairs(sandbox_linux.bwrap_args({"/p": "write", "/r": "read"}, "/p", Path("/t"), network=False))
-        self.assertIn(["--bind", "/p", "/p"], found)
-        self.assertIn(["--ro-bind", "/r", "/r"], found)
-        self.assertGreater(found.index(["--bind", "/p", "/p"]), found.index(["--tmpfs", str(Path.home()), "--tmpfs"]))
+        self.assertIn(["--bind", p, p], found)
+        self.assertIn(["--ro-bind", r, r], found)
+        self.assertGreater(found.index(["--bind", p, p]), found.index(["--tmpfs", str(Path.home()), "--tmpfs"]))
 
     def test_bwrap_args_git_read_only(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -51,9 +53,98 @@ class BwrapArgsTests(unittest.TestCase):
                 patch.object(sandbox_linux.os.path, "isdir", return_value=True):
             args = sandbox_linux.bwrap_args({"/mnt/c/p": "write"}, "/mnt/c/p", Path("/t"), network=False)
         tmpfs = [args[i + 1] for i in range(len(args) - 1) if args[i] == "--tmpfs"]
-        for hidden in ("/run/user", "/mnt", "/media", "/run/media", str(sandbox_linux.APP_ROOT), "/data/y"):
+        for hidden in ("/run", "/mnt", "/media", str(sandbox_linux.APP_ROOT), os.path.realpath("/data/y")):  # /run: /run/user, /run/media
             self.assertIn(hidden, tmpfs)
-        self.assertGreater(args.index("/mnt/c/p"), args.index("/mnt"))  # a granted folder on a drive stays reachable
+        self.assertGreater(args.index(os.path.realpath("/mnt/c/p")), args.index("/mnt"))  # a granted folder on a drive stays reachable
+
+    def test_bwrap_args_hides_run_sockets(self):
+        args = sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=True)
+        self.assertIn(["--tmpfs", "/run"], [args[i:i + 2] for i in range(len(args) - 1)])
+        self.assertIn(["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"], pairs(args))  # DNS only
+        self.assertFalse([a for a in args if "docker.sock" in a or a.startswith("/run/dbus") or a.startswith("/var/run/")])
+        self.assertLess(args.index("/run"), args.index("/run/systemd/resolve"))
+
+    def test_bwrap_args_skips_symlinked_git(self):
+        # a command makes x/.git -> a hidden folder (home): bwrap would mount the link's target there, readable
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as secret:
+            (Path(folder) / "x").mkdir()
+            try:
+                os.symlink(secret, Path(folder) / "x" / ".git", target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"cannot make a symlink here ({exc}); the mocked variant covers the logic")
+            args = sandbox_linux.bwrap_args({folder: "write"}, folder, Path("/t"), network=False)
+        named = {os.path.normcase(a) for a in args}
+        self.assertNotIn(os.path.normcase(str(Path(folder) / "x" / ".git")), named)
+        self.assertNotIn(os.path.normcase(os.path.realpath(secret)), named)
+
+    def test_bwrap_args_skips_symlinked_git_mocked(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as secret:
+            (Path(folder) / "x" / ".git").mkdir(parents=True)
+            (Path(folder) / "y" / ".git").mkdir(parents=True)  # a real one, still bound read-only
+            real_realpath = os.path.realpath
+            linked = lambda p: os.path.normcase(str(p)).endswith(os.path.normcase(os.path.join("x", ".git")))
+            with patch.object(sandbox_linux.os.path, "islink", side_effect=linked), \
+                    patch.object(sandbox_linux.os.path, "realpath", side_effect=lambda p: secret if linked(p) else real_realpath(p)):
+                args = sandbox_linux.bwrap_args({folder: "write"}, folder, Path("/t"), network=False)
+        named = [os.path.normcase(a) for a in args]
+        self.assertNotIn(os.path.normcase(str(Path(folder) / "x" / ".git")), named)
+        self.assertNotIn(os.path.normcase(secret), named)
+        self.assertIn(os.path.normcase(str(Path(folder) / "y" / ".git")), named)
+
+    def test_bwrap_args_skips_grant_linked_from_write_folder(self):
+        # a command replaces a nested grant with a link to a hidden folder: neither the link nor its target is bound
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as secret:
+            nested = str(Path(folder) / "sub")
+            Path(nested).mkdir()
+            real_realpath = os.path.realpath
+            linked = lambda p: os.path.normcase(str(p)) == os.path.normcase(nested)
+            with patch.object(sandbox_linux.os.path, "islink", side_effect=linked), \
+                    patch.object(sandbox_linux.os.path, "realpath", side_effect=lambda p: secret if linked(p) else real_realpath(p)):
+                args = sandbox_linux.bwrap_args({folder: "write", nested: "read"}, folder, Path("/t"), network=False)
+        named = [os.path.normcase(a) for a in args]
+        self.assertNotIn(os.path.normcase(secret), named)
+        self.assertNotIn(os.path.normcase(nested), named)
+        self.assertIn(os.path.normcase(real_realpath(folder)), named)
+
+    def test_bwrap_args_binds_real_path_of_link_outside_write_folders(self):
+        # /home -> /var/home (Fedora Silverblue): a link no command could have made resolves, on both sides of the bind
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as target:
+            real_realpath = os.path.realpath
+            linked = lambda p: os.path.normcase(str(p)) == os.path.normcase(folder)
+            with patch.object(sandbox_linux.os.path, "islink", side_effect=linked), \
+                    patch.object(sandbox_linux.os.path, "realpath", side_effect=lambda p: target if linked(p) else real_realpath(p)):
+                args = sandbox_linux.bwrap_args({folder: "read"}, folder, Path("/t"), network=False)
+        self.assertIn(["--ro-bind", target, target], pairs(args))
+
+    def test_bwrap_args_write_inside_read_stays_writable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inner = Path(folder) / "out"
+            inner.mkdir()
+            args = sandbox_linux.bwrap_args({str(inner): "write", folder: "read"}, folder, Path("/t"), network=False)
+        outer, inner = os.path.realpath(folder), os.path.realpath(inner)
+        found = pairs(args)
+        self.assertLess(found.index(["--ro-bind", outer, outer]), found.index(["--bind", inner, inner]))
+
+    def test_bwrap_args_git_after_nested_write_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "sub" / ".git").mkdir(parents=True)
+            args = sandbox_linux.bwrap_args({folder: "write", str(Path(folder) / "sub"): "write"}, folder, Path("/t"), network=False)
+        sub = os.path.realpath(str(Path(folder) / "sub"))
+        git = [i for i in range(len(args) - 1) if args[i] == "--ro-bind" and args[i + 1].endswith(".git")]
+        self.assertTrue(git)
+        self.assertGreater(git[0], pairs(args).index(["--bind", sub, sub]))
+
+    def test_bwrap_args_hides_real_data_root_and_home(self):
+        real_realpath = os.path.realpath
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_DATA": "/link/data"}), \
+                patch.object(sandbox_linux.os.path, "isdir", return_value=True), \
+                patch.object(sandbox_linux.os.path, "realpath",
+                             side_effect=lambda p: "/real/data" if p == "/link/data" else "/real/home" if p == str(Path.home()) else real_realpath(p)):
+            args = sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=False)
+        tmpfs = [args[i + 1] for i in range(len(args) - 1) if args[i] == "--tmpfs"]
+        self.assertIn("/real/data", tmpfs)
+        self.assertIn("/real/home", tmpfs)
+        self.assertNotIn("/link/data", tmpfs)
 
 
 class RunTests(unittest.TestCase):
@@ -73,18 +164,61 @@ class RunTests(unittest.TestCase):
         self.assertIn("passt", text)
         popen.assert_not_called()
 
-    def test_sync_grants_writes_state(self):
+    def test_sync_grants_keeps_state_in_memory(self):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as state:
             sandbox_linux.sync_grants("n", "n", {folder: "write"}, Path(state))
-            saved = json.loads((Path(state) / "n.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["grants"], {str(Path(folder).resolve()): "write"})
+            self.assertEqual(os.listdir(state), [])  # nothing on disk another user could plant or read
+        self.assertEqual(sandbox_linux._STATE["n"]["grants"], {folder: "write"})
 
     def test_sync_grants_records_existing_git(self):
         # bwrap_args binds every .git read-only, so only a .git a command makes later is reported to the user
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as state:
             (Path(folder) / ".git").mkdir()
             sandbox_linux.sync_grants("n", "n", {folder: "write"}, Path(state))
-            self.assertEqual(sandbox.unprotected_git("n", {folder: "write"}, Path(state)), [])
+            self.assertEqual(sandbox_linux.unprotected_git("n", {folder: "write"}, Path(state)), [])
+            (Path(folder) / "made" / ".git").mkdir(parents=True)
+            self.assertEqual(len(sandbox_linux.unprotected_git("n", {folder: "write"}, Path(state))), 1)
+
+    def test_risky_git_flags_symlinked_git(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / ".git").mkdir()
+            self.assertEqual(sandbox.risky_git(str(Path(folder) / ".git")), "")
+            with patch.object(sandbox.os.path, "islink", return_value=True):
+                self.assertIn("link", sandbox.risky_git(str(Path(folder) / ".git")))
+
+    def test_private_dir_refuses_shared_or_foreign(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for mode, uid, ok in ((stat.S_IFDIR | 0o700, 1000, True), (stat.S_IFDIR | 0o700, 0, False),
+                                  (stat.S_IFDIR | 0o777, 1000, False), (stat.S_IFLNK | 0o777, 1000, False)):
+                with patch.object(sandbox_linux.os, "lstat", return_value=SimpleNamespace(st_mode=mode, st_uid=uid)), \
+                        patch.object(sandbox_linux.os, "getuid", create=True, return_value=1000):
+                    if ok:
+                        self.assertEqual(sandbox_linux.private_dir(Path(folder) / "home"), Path(folder) / "home")
+                    else:
+                        self.assertRaises(sandbox.SandboxError, sandbox_linux.private_dir, Path(folder) / "home")
+
+    def run_fake(self, finished):
+        read_fd, write_fd = os.pipe()
+        os.close(write_fd)
+        proc = MagicMock(pid=4321, returncode=0 if finished else None, stdout=os.fdopen(read_fd, "rb"))
+
+        def wait(timeout=None):
+            if timeout is not None and not finished:
+                raise subprocess.TimeoutExpired("bwrap", timeout)
+            return 0
+        proc.wait.side_effect = wait
+        proc.poll.return_value = 0 if finished else None
+        with patch.object(sandbox_linux.shutil, "which", return_value="/usr/bin/bwrap"), \
+                patch.object(sandbox_linux.subprocess, "Popen", return_value=proc), \
+                patch.object(sandbox_linux, "_kill_group") as kill:
+            sandbox_linux.run("n", "echo hi", "/p", Path(tempfile.gettempdir()), timeout=0.05)
+        return kill
+
+    def test_run_never_kills_a_reaped_pid(self):
+        self.run_fake(finished=True).assert_not_called()  # the pid may be another program's group by now
+
+    def test_run_kills_group_on_timeout(self):
+        self.run_fake(finished=False).assert_called_once_with(4321)
 
     def test_secret_values_without_winreg(self):
         with patch.dict(sys.modules, {"winreg": None}):
