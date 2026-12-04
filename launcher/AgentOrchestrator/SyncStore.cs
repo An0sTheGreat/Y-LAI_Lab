@@ -33,6 +33,7 @@ internal sealed class SyncStore
     public long Pulled { get; private set; }
     public IReadOnlyCollection<SyncRecord> Records => _records.Values;
     public int Waiting => _outbox.Count;
+    public bool Unsaved { get; private set; } // changed since the last Save
 
     // Missing file = empty store. A damaged one is renamed aside (kept) and the store starts empty with Damaged set.
     public static SyncStore Open(string folder)
@@ -81,6 +82,7 @@ internal sealed class SyncStore
         var record = new SyncRecord(kind, id, ++_next, now > floor ? now : floor, device, payload is null, payload);
         _records[(kind, id)] = record;
         _outbox.Add((kind, id));
+        Unsaved = true;
         return record;
     }
 
@@ -91,6 +93,7 @@ internal sealed class SyncStore
             !(theirs.Changed != mine.Changed ? theirs.Changed > mine.Changed : string.CompareOrdinal(theirs.Device, mine.Device) > 0))
             return false;
         _records[(theirs.Kind, theirs.Id)] = theirs;
+        Unsaved = true;
         return true;
     }
 
@@ -136,9 +139,10 @@ internal sealed class SyncStore
     public IReadOnlyList<SyncRecord> Apply(SyncReply reply, SyncRequest sent)
     {
         foreach (var record in sent.Changes)
-            if (Get(record.Kind, record.Id)?.Changed == record.Changed)
-                _outbox.Remove((record.Kind, record.Id));
+            if (Get(record.Kind, record.Id)?.Changed == record.Changed && _outbox.Remove((record.Kind, record.Id)))
+                Unsaved = true;
         var taken = reply.Changes.Where(Merge).ToList();
+        Unsaved |= Pulled != reply.Version || PrimaryName != reply.Primary;
         Pulled = reply.Version;
         PrimaryName = reply.Primary;
         return taken;
@@ -171,6 +175,7 @@ internal sealed class SyncStore
         var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList());
         File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(file, Web));
         File.Move(_path + ".tmp", _path, overwrite: true);
+        Unsaved = false;
     }
 
     public static void SelfTest()
@@ -237,6 +242,12 @@ internal sealed class SyncStore
             Assert(A.Waiting == 1 && Value(P, "Font") == "Sans" && Value(A, "Font") == "Mono", "(f) a record edited while in flight stays in the outbox");
             Sync(P, A, "A");
             Assert(Value(P, "Font") == "Mono" && A.Waiting == 0, "(f) the next sync sends the newer value");
+            Assert(A.Unsaved, "a sync that cleared the outbox leaves the store to save");
+            A.Save();
+            Sync(P, A, "A");
+            Assert(!A.Unsaved, "a sync that changed nothing leaves nothing to save");
+            Sync(P, B, "B");
+            Assert(B.Unsaved && Value(B, "Font") == "Mono", "a sync that took records leaves the store to save");
 
             var P2 = Open(Path.Combine(root, "P2"));
             for (var i = 0; i < 1200; i++)

@@ -459,6 +459,7 @@ public partial class MainWindow
             ApiKeys.Save(ModelShare.KeyEnv, ShareLabel, key);
             _settings.ShareHost = RemoteCatalog.ShareHost = host;
             RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
+            _settings.SyncMode = Profiles.AfterPairing(_settings.SyncMode, File.Exists(Profiles.PathOf("local")));
             _settings.Save();
             RefreshModeSwitch(); // Synced becomes available, or not
             ShareCodeInput.Clear();

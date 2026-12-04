@@ -95,7 +95,8 @@ public partial class MainWindow
                 (_syncOffline, _syncNeedsUpdate) = (false, false); // any other answer proves the primary has the endpoint
                 Log("Sync: " + x.Message);
             }
-            SaveSync(); // what the rounds before a failure applied
+            if (_sync.Unsaved) // records taken, outbox entries cleared or the primary's Version moved, even in rounds before a failure
+                SaveSync();
         }
         finally
         {

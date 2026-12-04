@@ -99,6 +99,10 @@ internal static class Profiles
     // The starting SyncMode for settings from before modes (SyncMode ""): synced when connected to a primary, else local.
     public static string Decide(AppSettings s) => s.ShareHost != "" ? "synced" : "local";
 
+    // The mode once pairing or a connection code sets ShareHost: Synced, unless the user ever chose Local (its profile exists).
+    // A PC Decide put in Local only because it was not connected yet would otherwise stay there, its syncs stopped.
+    public static string AfterPairing(string mode, bool choseLocal) => choseLocal ? mode : "synced";
+
     // Why a switch from one mode to another is refused; null = allowed (or no switch at all).
     public static string? SwitchRefusal(string from, string to, bool primary, bool connected, bool working) =>
         from == to ? null
@@ -182,6 +186,8 @@ internal static class Profiles
         }
 
         Assert(Decide(new AppSettings { ShareHost = "100.1.1.1" }) == "synced" && Decide(new AppSettings()) == "local", "Decide: synced with a ShareHost, else local");
+        Assert(AfterPairing("local", false) == "synced", "AfterPairing: an undecided PC moves to Synced");
+        Assert(AfterPairing("local", true) == "local" && AfterPairing("synced", true) == "synced", "AfterPairing: a PC that chose Local stays as it is");
 
         Assert(SwitchRefusal("local", "synced", false, true, true) == "Wait for the reply or run to finish, then switch", "refused while working");
         Assert(SwitchRefusal("synced", "local", true, false, false) == "This PC is the primary: its setup is the synced one", "refused on the primary");
