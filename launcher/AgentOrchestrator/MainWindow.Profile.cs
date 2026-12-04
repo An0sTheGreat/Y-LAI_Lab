@@ -384,7 +384,9 @@ public partial class MainWindow
         _stats.Lifetime = 0;
         _stats.Daily.Clear();
         _stats.LongestTaskSeconds = 0;
-        _stats.Others.Clear(); // until the PCs next sync (each keeps its own)
+        _stats.Others.Clear(); // each PC keeps its own; the other PCs' come back from their "usage" records (MainWindow.SyncApply.cs)
+        if (SyncsRecords)
+            StoreRecords.TakeUsage(_stats, _sync.Records, _pcName);
         _stats.Save();
         RefreshProfile();
     }

@@ -70,8 +70,8 @@ public partial class MainWindow
     // connected PC shows the same name and picture within a minute of a change on any of them.
     private async Task SyncProfileAsync()
     {
-        if (StoresAsRecords) // profile and usage are records (MainWindow.SyncApply.cs) once the primary answers /share/sync
-            return;
+        if (StoresAsRecords || _settings.SyncMode == "local") // profile and usage are records (MainWindow.SyncApply.cs) once the primary
+            return; // answers /share/sync; a PC in Local mode keeps its own (its Local profile's name, never the primary's)
         if (_settings.ShareModels || _settings.ShareHost is not { Length: > 0 } host || ApiKeys.Get(ModelShare.KeyEnv) is not { Length: > 0 } key)
             return;
         try

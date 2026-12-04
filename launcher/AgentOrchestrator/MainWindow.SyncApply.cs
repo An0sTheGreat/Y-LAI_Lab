@@ -170,6 +170,14 @@ public partial class MainWindow
         RecordChange("profile", "me", StoreRecords.ProfilePayload(own.Name, own.Png, own.Changed));
     }
 
+    // The primary only, once (each sync, SyncNowAsync): a profile not edited since this update has no record, and an updated PC no
+    // longer asks /share/profile, so one joining now would never get it. Never a device: its fresh record would beat the primary's.
+    private void SeedProfile()
+    {
+        if (_settings.ShareModels && _settings.SyncMode != "local" && _sync.Get("profile", "me") is null)
+            RecordProfile();
+    }
+
     // Each Tailscale tick (TailnetTickAsync): this PC's own usage, when it changed since its record.
     private void RecordOwnUsage()
     {
@@ -942,10 +950,27 @@ public partial class MainWindow
             ApplyRecords([mine]);
             if (_stats.Lifetime != 5 || _stats.Others.ContainsKey("SMOKE-B"))
                 return $"a usage record under B's own id from another PC changed B's own usage ({_stats.Lifetime})";
+            ApiKeys.Save(ModelShare.KeyEnv, "Smoke", "smoke-key"); // in B's temp data folder: the old paths run only with a saved key
             await SyncProfileAsync();
             lock (old)
                 if (old.Count > 0)
                     return "the old paths were called: " + string.Join(" ", old);
+            // Local mode, still paired: the old /share/profile and /share/usage are never asked (its profile is its own).
+            _settings.SyncMode = "local";
+            await SyncProfileAsync();
+            _settings.SyncMode = "synced";
+            lock (old)
+                if (old.Count > 0)
+                    return "a PC in Local mode exchanged its profile or usage with the primary: " + string.Join(" ", old);
+            // The seed: a primary whose store has no profile records its own at its sync; a device with none records nothing.
+            (_settings.ShareModels, _sync, _settings.ProfileName) = (true, SyncStore.Open(Path.Combine(area, "P2")), "Smoke Primary");
+            await SyncNowAsync();
+            if (_sync.Get("profile", "me") is not { Deleted: false, Payload: { } seeded } || StoreRecords.ProfileFrom(seeded)?.Name != "Smoke Primary")
+                return "a primary with no profile record did not record its own at its sync";
+            (_settings.ShareModels, _sync) = (false, SyncStore.Open(Path.Combine(area, "B2")));
+            SeedProfile();
+            if (_sync.Get("profile", "me") is not null || _sync.Waiting != 0)
+                return "a device with no profile record recorded its own (it would beat the primary's)";
             return null;
         }
         finally
