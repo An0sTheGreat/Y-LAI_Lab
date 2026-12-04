@@ -52,6 +52,30 @@ public partial class MainWindow
         }
     }
 
+    // The close is certain (OnClosing): held card records go into settings.json and config.json without reloading the cards, so
+    // a quit during a reply or with unsaved worker edits never loses them (the store has already moved past them).
+    private void FlushPendingRecords()
+    {
+        if (_settings.Frozen || _syncPending.Count == 0)
+            return;
+        var held = _syncPending.Where(r => _sync.Get(r.Kind, r.Id) is { } now && now.Changed == r.Changed && now.Device == r.Device).ToList();
+        _syncPending = [];
+        _applying = true;
+        try
+        {
+            try { ApplySettings(held); }
+            catch (Exception x) when (x is JsonException or InvalidOperationException)
+            {
+                foreach (var r in held)
+                    try { ApplySettings([r]); }
+                    catch (Exception y) when (y is JsonException or InvalidOperationException) { Log($"Sync: skipped a setting from another PC: {r.Kind} {r.Id}"); }
+            }
+            ApplyRoles(held.Where(r => r.Kind == "role" && r.Payload is { ValueKind: JsonValueKind.Object }).ToList());
+        }
+        catch (Exception x) { Log("Sync: the held changes from another PC were not all saved: " + x.Message); }
+        finally { _applying = false; }
+    }
+
     private void RecordSettings()
     {
         if (_settings.Frozen || !SyncsRecords || _applying)
@@ -312,6 +336,13 @@ public partial class MainWindow
             ApplyPendingRecords(); // the next tick
             if (CardFor("smoke-sync-w")?.Title != "C" || CardFor("smoke-sync-n") is null || _syncPending.Count != 0)
                 return Fail($"waiting worker records apply on the next free tick ({CardFor("smoke-sync-w")?.Title}, {CardFor("smoke-sync-n")?.Title}, {_syncPending.Count} pending)");
+
+            _chatBusy = true; // held again, then the app closes before the next free tick
+            ApplyRecords([R("worker", "smoke-sync-w", new { Id = "smoke-sync-w", Title = "D", Custom = true })]);
+            FlushPendingRecords(); // OnClosing
+            _chatBusy = false;
+            if (_syncPending.Count != 0 || !File.ReadAllText(Path.Combine(AppSettings.DataRoot, "settings.json")).Contains("\"Title\":\"D\""))
+                return Fail($"a held worker record reaches settings.json when the app closes ({_syncPending.Count} pending)");
 
             byte[] Disk() => [.. File.ReadAllBytes(AppSettings.FilePath), .. WorkerConfigTargets().Where(File.Exists).SelectMany(File.ReadAllBytes)];
             var disk = Disk();
