@@ -162,20 +162,25 @@ public partial class MainWindow
     private string _pcName = Environment.MachineName; // this PC's usage record id; StoreSyncSmoke plays two PCs
 
     // After the name or picture is edited here (MainWindow.Profile.cs); never for one taken from another PC (_applying).
-    private void RecordProfile()
+    // ownTime: stamped with the profile's own edit time, not now, so a newer edit still on its way from another PC wins (the seed, and
+    // a push from a not-yet-updated PC).
+    private void RecordProfile(bool ownTime = false)
     {
         if (_settings.Frozen || !SyncsRecords || _applying)
             return;
         var own = OwnProfile();
-        RecordChange("profile", "me", StoreRecords.ProfilePayload(own.Name, own.Png, own.Changed));
+        var at = own.Changed.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(own.Changed, DateTimeKind.Utc) : own.Changed.ToUniversalTime();
+        if (ownTime && _sync.Get("profile", "me") is { } held && held.Changed >= at)
+            return; // the store already holds a newer profile: recording an older one would beat it by the store's +1 ms floor
+        RecordChange("profile", "me", StoreRecords.ProfilePayload(own.Name, own.Png, own.Changed), ownTime ? at : null);
     }
 
     // The primary only, once (each sync, SyncNowAsync): a profile not edited since this update has no record, and an updated PC no
     // longer asks /share/profile, so one joining now would never get it. Never a device: its fresh record would beat the primary's.
     private void SeedProfile()
     {
-        if (_settings.ShareModels && _settings.SyncMode != "local" && _sync.Get("profile", "me") is null)
-            RecordProfile();
+        if (_settings.ShareModels && _sync.Get("profile", "me") is null) // a primary's own SyncMode is usually "local": not checked
+            RecordProfile(ownTime: true);
     }
 
     // Each Tailscale tick (TailnetTickAsync): this PC's own usage, when it changed since its record.
@@ -963,8 +968,9 @@ public partial class MainWindow
                 if (old.Count > 0)
                     return "a PC in Local mode exchanged its profile or usage with the primary: " + string.Join(" ", old);
             // The seed: a primary whose store has no profile records its own at its sync; a device with none records nothing.
-            (_settings.ShareModels, _sync, _settings.ProfileName) = (true, SyncStore.Open(Path.Combine(area, "P2")), "Smoke Primary");
-            await SyncNowAsync();
+            (_settings.ShareModels, _sync, _settings.ProfileName, _settings.SyncMode) = (true, SyncStore.Open(Path.Combine(area, "P2")), "Smoke Primary", "local");
+            await SyncNowAsync(); // a primary's SyncMode is "local" (Profiles.Decide): it still seeds
+            _settings.SyncMode = "synced";
             if (_sync.Get("profile", "me") is not { Deleted: false, Payload: { } seeded } || StoreRecords.ProfileFrom(seeded)?.Name != "Smoke Primary")
                 return "a primary with no profile record did not record its own at its sync";
             (_settings.ShareModels, _sync) = (false, SyncStore.Open(Path.Combine(area, "B2")));
