@@ -217,7 +217,10 @@ public partial class MainWindow
                     if (ImageShare.ParseProfile(System.Text.Encoding.UTF8.GetString(request.Body)) is not { } theirs)
                         return ImageShare.Error(400, "Not a profile");
                     if (ImageShare.ProfileSync(ProfileStamp, theirs.Changed) == "pull")
+                    {
                         TakeProfile(theirs);
+                        RecordProfile(); // a not-yet-updated PC's edit: the updated ones get it as the "profile" record
+                    }
                 }
                 return new ImageShare.Response(200, ImageShare.ProfileJson(OwnProfile()));
             });
