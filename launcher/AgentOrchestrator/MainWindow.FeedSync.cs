@@ -95,7 +95,7 @@ public partial class MainWindow
                 return ImageShare.Error(400, "Send {\"action\": \"add\" or \"remove\", \"url\"}");
             args = [action + "-feed", url];
         }
-        var (result, error) = await RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. args]);
+        var (result, error) = await ScanFeedsAsync(args); // under the feed records' lock, and the change recorded (MainWindow.SyncApply.cs)
         if (result is not { ValueKind: JsonValueKind.Array } list)
             return ImageShare.Error(400, error ?? "No feeds list");
         if (request.Method == "POST")

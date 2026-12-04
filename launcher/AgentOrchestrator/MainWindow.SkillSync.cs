@@ -286,7 +286,8 @@ public partial class MainWindow
         var bundled = _workflowRoot is null ? null : Path.Combine(_workflowRoot, "skills");
         string Bundled() => bundled is null ? "" : string.Join(" ", SkillStates(bundled).Select(s => s.Name + s.Hash + s.Modified.Ticks));
         var bundledBefore = Bundled();
-        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => Task.FromResult(ServeSkills(r, theirs)));
+        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => Task.FromResult(r.Path == ImageShare.SyncPath
+            ? ImageShare.Error(404, "No such path: " + r.Path) : ServeSkills(r, theirs))); // an older primary: the record sync stays off
         void Write(string folder, string name, string body, DateTime? when = null)
         {
             Directory.CreateDirectory(Path.Combine(folder, name));

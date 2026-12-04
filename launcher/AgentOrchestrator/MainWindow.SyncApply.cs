@@ -127,6 +127,7 @@ public partial class MainWindow
             && _sync.Get(r.Kind, r.Id) is { } now && now.Changed == r.Changed && now.Device == r.Device).ToList();
         if (apply.Where(r => StoreKinds.Contains(r.Kind)).ToList() is { Count: > 0 } stores)
         {
+            _feedsArriving.AddRange(stores.Where(r => r.Kind == "feed").Select(r => r.Id)); // before any await: a scan skips these
             _ = ApplyStoresAsync(stores);
             apply = apply.Except(stores).ToList();
         }
@@ -270,6 +271,12 @@ public partial class MainWindow
     // A scan and an apply never overlap: a scan between a feed record's arrival and its apply would read the feed as removed here.
     private readonly SemaphoreSlim _storesOne = new(1, 1);
     private bool _memoryStale, _feedsStale; // an apply failed: the next scan applies every record of that kind first
+    // Feed urls merged into the store but not yet written to feeds.json: handed to ApplyStoresAsync (until its set-feeds), or taken
+    // by a SyncNowAsync still in its rounds (_syncTaking). A scan meanwhile leaves them alone: feeds.json is behind for them, so
+    // it would record the arrived feed as removed (or a removed one as added) on every PC. Memory needs no such guard: a missing
+    // item is never a removal there, and an older one never replaces a newer record (StoreRecords.MemoryChanges).
+    private readonly List<string> _feedsArriving = [];
+    private List<SyncRecord> _syncTaking = [];
     // The old memory and feed syncs (MemorySync.cs, FeedSync.cs) give way once the primary answers /share/sync.
     private bool StoresAsRecords => SyncsRecords && !_syncNeedsUpdate;
 
@@ -305,7 +312,8 @@ public partial class MainWindow
         finally { _storesOne.Release(); }
     }
 
-    // feeds.json against the feed records. change: a knowledge.py add-feed or remove-feed run first, under the same lock (an apply
+    // feeds.json against the feed records. change: a knowledge.py command run first (add-feed, remove-feed; feeds for
+    // ServeFeedsAsync), under the same lock (an apply
     // meanwhile would write the recorded list over it); its answer is returned.
     private async Task<(JsonElement? Result, string? Error)> ScanFeedsAsync(params string[] change)
     {
@@ -319,13 +327,11 @@ public partial class MainWindow
             var done = change.Length > 0 ? await RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. change]) : (null, null);
             if (_feedsStale || _settings.Frozen || !SyncsRecords)
                 return done;
-            var file = Path.Combine(LauncherLogic.LearningFolder, "feeds.json");
-            JsonArray? feeds;
-            try { feeds = File.Exists(file) ? JsonNode.Parse(await File.ReadAllTextAsync(file)) as JsonArray : null; }
-            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { feeds = null; }
-            if (feeds is null) // none yet (knowledge.py seeds it) or unreadable: never read as every feed removed
+            if (ReadFeedsFile() is not { } feeds) // none yet (knowledge.py seeds it) or unreadable: never read as every feed removed
                 return done;
-            foreach (var (id, payload) in StoreRecords.FeedChanges(feeds.OfType<JsonObject>(), _sync.Records))
+            var arriving = _feedsArriving.Concat(_syncTaking.Where(r => r.Kind == "feed").Select(r => r.Id)).ToHashSet();
+            foreach (var (id, payload) in StoreRecords.FeedChanges(feeds.OfType<JsonObject>().Where(f => !arriving.Contains(f["url"]?.ToString() ?? "")),
+                _sync.Records.Where(r => !(r.Kind == "feed" && arriving.Contains(r.Id)))))
                 RecordChange("feed", id, payload is null ? null : JsonSerializer.SerializeToElement(payload));
             return done;
         }
@@ -346,7 +352,12 @@ public partial class MainWindow
                 await SetFeedsAsync();
         }
         catch (Exception x) { Log("Sync: memory or feeds from another PC were not applied: " + x.Message); }
-        finally { _storesOne.Release(); }
+        finally
+        {
+            foreach (var feed in records.Where(r => r.Kind == "feed"))
+                _feedsArriving.Remove(feed.Id);
+            _storesOne.Release();
+        }
         if (memory && _learningPage == "mk")
             _ = RefreshMemory();
     }
@@ -362,6 +373,7 @@ public partial class MainWindow
 
     private async Task SetFeedsAsync()
     {
+        ReadFeedsFile(); // a damaged one is set aside first, or set-feeds fails on it every time
         var list = new JsonArray(StoreRecords.FeedList(_sync.Records).ToArray<JsonNode?>()).ToJsonString();
         var (result, error) = await RunLearningAsync("knowledge.py", LauncherLogic.LearningFolder, "set-feeds", list);
         if (_feedsStale = result is not { ValueKind: JsonValueKind.Array })
@@ -371,6 +383,31 @@ public partial class MainWindow
             _feeds = result!.Value;
             RenderKnowledgePage(null);
         }
+    }
+
+    // <LearningFolder>eeds.json; null when there is none or it cannot be read now. One that does not read as a list is set aside
+    // (feeds.json.bad-<time>, never deleted) and the feeds marked stale, so the next scan or apply writes a fresh one from the records.
+    private JsonArray? ReadFeedsFile()
+    {
+        var file = Path.Combine(LauncherLogic.LearningFolder, "feeds.json");
+        try
+        {
+            if (!File.Exists(file))
+                return null;
+            if (JsonNode.Parse(File.ReadAllText(file)) is JsonArray list)
+                return list;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
+        catch (JsonException) { }
+        var aside = $"{file}.bad-{DateTime.Now:yyyyMMdd-HHmmss}";
+        try
+        {
+            File.Move(file, aside);
+            _feedsStale = true;
+            Log($"Sync: feeds.json did not read as a list of feeds; set aside as {Path.GetFileName(aside)}");
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return null;
     }
 
     // --ui-smoke, on a scratch store as the primary: a save records the change; an applied record changes the setting and its
@@ -486,8 +523,8 @@ public partial class MainWindow
 
     // --webapp-smoke, after MemorySyncSmoke: memory and feeds on the record path. This window is device A, then device B (each its
     // own scratch data folder and store), with a fake primary on loopback:ModelShare.ImagePort answering /share/sync from a scratch
-    // store: a memory added on A appears in B; a feed removed on A goes from B; the old /share/memory and /share/feeds are never
-    // called. Every folder is the smoke's own, in a temp folder (AGENT_ORCHESTRATOR_DATA points there for its run).
+    // store: a memory added on A appears in B; a feed removed on A goes from B; a feed arriving during a local add on A leaves both;
+    // a damaged feeds.json is set aside and written again; the old /share/memory and /share/feeds are never called. Every folder is the smoke's own, in a temp folder (AGENT_ORCHESTRATOR_DATA points there for its run).
     internal async Task<string?> StoreSyncSmoke()
     {
         var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
@@ -543,6 +580,25 @@ public partial class MainWindow
             await Sync(b);
             if (Feeds(b).Contains("drop.example") || !Feeds(b).Contains("keep.example"))
                 return $"a feed removed on A did not go from B: B {Feeds(b)}, A {Feeds(a)}";
+            // A feed from another PC arriving (as ServeSync takes it) while a local add is running: both stay, in the store and feeds.json.
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", a);
+            _sync = stores[a];
+            var adding = ScanFeedsAsync("add-feed", "https://mine.example/rss");
+            var other = new SyncRecord("feed", "https://other.example/rss", 1, DateTime.UtcNow, "OTHER", false, JsonSerializer.SerializeToElement(new { url = "https://other.example/rss" }));
+            _sync.Merge(other);
+            ApplyRecords([other]);
+            await adding;
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+            foreach (var url in new[] { "https://other.example/rss", "https://mine.example/rss" })
+                if (_sync.Get("feed", url) is not { Deleted: false } || !Feeds(a).Contains(url))
+                    return $"{url} was lost when a feed arrived during a local add: store {(_sync.Get("feed", url) is { } r ? r.Deleted ? "tombstone" : "live" : "none")}, A {Feeds(a)}";
+            // A damaged feeds.json is set aside and written again from the records.
+            File.WriteAllText(Path.Combine(a, "learning", "feeds.json"), "{ not json");
+            await ScanFeedsAsync();
+            await ScanFeedsAsync();
+            if (!Feeds(a).Contains("other.example") || Directory.GetFiles(Path.Combine(a, "learning"), "feeds.json.bad-*") is not [var bad] || File.ReadAllText(bad) != "{ not json")
+                return $"a damaged feeds.json was not set aside and written again: A {Feeds(a)}";
             lock (old)
                 if (old.Count > 0)
                     return "the old paths were called: " + string.Join(" ", old);
@@ -553,6 +609,7 @@ public partial class MainWindow
             primary.Dispose();
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _sync) = (root, host, sharing, mode, store);
+            (_memoryStale, _feedsStale) = (false, false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             try { Directory.Delete(area, true); } catch (IOException) { }
         }

@@ -79,6 +79,7 @@ public partial class MainWindow
             var (primary, key) = (ModelShare.ImagesUrl(_settings.ShareHost), WebKey(ModelShare.KeyEnv) ?? "");
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             var taken = new List<SyncRecord>(); // also the rounds' before a failure
+            _syncTaking = taken; // merged before ApplyRecords hands them on: a feed scan meanwhile leaves them alone
             try
             {
                 await _sync.SyncAsync(Environment.MachineName, async sent =>
@@ -105,6 +106,7 @@ public partial class MainWindow
         }
         finally
         {
+            _syncTaking = [];
             _syncing = false;
             _syncOne.Release();
             SyncStateChanged?.Invoke();
