@@ -686,12 +686,14 @@ internal static class ImageGen
         string.Join("\n", lines.Skip((int)Math.Clamp(since - (total - lines.Count), 0, lines.Count)));
 
     // The release's Windows build for this machine: NVIDIA → the CUDA zip and its matching cudart zip, else Vulkan, else CPU.
-    public static LauncherLogic.LlamaAssets PickAssets(string releaseJson, bool nvidia)
+    public static LauncherLogic.LlamaAssets PickAssets(string releaseJson, bool nvidia, bool? windows = null)
     {
         using var doc = JsonDocument.Parse(releaseJson);
         var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
         var assets = doc.RootElement.GetProperty("assets").EnumerateArray()
             .Select(a => (Name: a.GetProperty("name").GetString() ?? "", Url: a.GetProperty("browser_download_url").GetString() ?? "")).ToList();
+        if (!(windows ?? OperatingSystem.IsWindows()))
+            return LauncherLogic.PickLinuxAssets(tag, assets, nvidia) ?? throw new InvalidOperationException($"stable-diffusion.cpp release {tag} has no Linux x64 build.");
         string? Find(string pattern) => assets.FirstOrDefault(a => Regex.IsMatch(a.Name, pattern, RegexOptions.IgnoreCase)).Url;
         if (nvidia)
             foreach (var cuda in assets.Select(a => Regex.Match(a.Name, @"^sd-.*-bin-win-cuda(\d+)-x64\.zip$", RegexOptions.IgnoreCase)).Where(m => m.Success)
@@ -1119,6 +1121,12 @@ internal static class ImageGen
         Check(PickAssets(release, nvidia: true) is { Tag: "master-1106-532d2c1", Flavour: "CUDA 12", Urls: ["u/cuda", "u/cudart"] }, "NVIDIA: cuda12 + cudart");
         Check(PickAssets(release, nvidia: false) is { Flavour: "Vulkan", Urls: ["u/vulkan"] }, "no NVIDIA: vulkan");
         Check(PickAssets(release.Replace("cudart-sd", "x-sd").Replace("bin-win-vulkan", "bin-x"), nvidia: true) is { Flavour: "CPU", Urls: ["u/cpu"] }, "no cudart, no vulkan: cpu");
+        {
+            const string vulkan = "sd-master-532d2c1-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", cuda = "sd-master-532d2c1-bin-Linux-Ubuntu-26.04-x86_64-cuda12.zip";
+            Check(PickAssets(release, nvidia: true, windows: false) is { Flavour: "vulkan", Urls: ["u/linux"] }, "PickLinux_NoCuda_TakesVulkan");
+            var withCuda = release.Replace("""{"name": "%v", """.Replace("%v", vulkan), """{"name": "%c", "browser_download_url": "u/linux-cuda"}, {"name": "%v", """.Replace("%c", cuda).Replace("%v", vulkan));
+            Check(PickAssets(withCuda, nvidia: true, windows: false) is { Flavour: "cuda", Urls: ["u/linux-cuda"] }, "PickLinux_Cuda_WhenPresent");
+        }
         var at = new DateTime(2026, 11, 18, 9, 5, 7);
         var one = OutputNames(@"C:\i", at, 7, 1);
         Check(one.Output == @"C:\i\20261118-090507-7.png" && one.Files is [(@"C:\i\20261118-090507-7.png", @"C:\i\20261118-090507-7.png", 7)], "one picture");

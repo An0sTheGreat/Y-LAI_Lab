@@ -727,24 +727,87 @@ internal static class LauncherLogic
     // The newest release that has a Windows x64 build for this machine: with an NVIDIA GPU the highest CUDA version the driver
     // supports (from nvidia-smi's "CUDA Version: X.Y"; unreadable: 12.x before 13.x) that has its cudart runtime zip, else
     // Vulkan, else CPU. get fetches a URL's text (the GitHub API; tests pass sample JSON).
-    public static async Task<LlamaAssets> FetchLlamaAssetsAsync(Func<string, Task<string>> get, bool nvidia, string? nvidiaSmi = null)
+    public static async Task<LlamaAssets> FetchLlamaAssetsAsync(Func<string, Task<string>> get, bool nvidia, string? nvidiaSmi = null, bool? windows = null)
     {
         using var doc = JsonDocument.Parse(await get(LlamaReleaseUrl));
         var releases = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToList() : [doc.RootElement];
         foreach (var release in releases.Where(r => !(r.TryGetProperty("draft", out var draft) && draft.GetBoolean())))
         {
-            try { return PickLlamaAssets(release.GetRawText(), nvidia, nvidiaSmi); }
+            try { return PickLlamaAssets(release.GetRawText(), nvidia, nvidiaSmi, windows); }
             catch (InvalidOperationException) { } // a release without Windows binaries: try the next one
         }
-        throw new InvalidOperationException("No recent llama.cpp release has a Windows x64 build.");
+        throw new InvalidOperationException($"No recent llama.cpp release has a {((windows ?? OperatingSystem.IsWindows()) ? "Windows" : "Linux")} x64 build.");
     }
 
-    public static LlamaAssets PickLlamaAssets(string releaseJson, bool nvidia, string? nvidiaSmi = null)
+    // Linux x64 builds only (never win / macOS / arm64): NVIDIA → a CUDA build (the system CUDA and driver supply the runtime, so no
+    // cudart pairing), else Vulkan, else the plain CPU build. Null when the release has none. Shared by llama.cpp and sd.cpp.
+    // ponytail: the CPU build is any Linux x64 archive that names no other backend (rocm, openvino, ...).
+    public static LlamaAssets? PickLinuxAssets(string tag, IEnumerable<(string Name, string Url)> assets, bool nvidia, string? nvidiaSmi = null)
+    {
+        var linux = assets.Where(a => Regex.IsMatch(a.Name, @"\.(zip|tar\.gz|tgz)$", RegexOptions.IgnoreCase) && Regex.IsMatch(a.Name, "(?i)(linux|ubuntu)") &&
+            Regex.IsMatch(a.Name, "(?i)(x64|x86_64|amd64)") && !Regex.IsMatch(a.Name, "(?i)(win|macos|arm64|aarch64)")).ToList();
+        var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null; // a CUDA build above the driver's fails to load
+        static Version CudaOf(string name) => Regex.Match(name, @"(?i)cuda-?(\d+(?:\.\d+)*)") is { Success: true } m ? Version.Parse(m.Groups[1].Value.Contains('.') ? m.Groups[1].Value : m.Groups[1].Value + ".0") : new Version();
+        (string Name, string Url)? Cuda() => linux.Where(a => Regex.IsMatch(a.Name, "(?i)cuda") && (driver is null || CudaOf(a.Name) <= driver))
+            .OrderByDescending(a => CudaOf(a.Name))
+            .Select(a => ((string, string)?)a).FirstOrDefault();
+        if (nvidia && Cuda() is { } cuda)
+            return new(tag, "cuda", [cuda.Url]);
+        if (linux.FirstOrDefault(a => Regex.IsMatch(a.Name, "(?i)vulkan")) is { Url: not null } vulkan)
+            return new(tag, "vulkan", [vulkan.Url]);
+        if (linux.FirstOrDefault(a => !Regex.IsMatch(a.Name, "(?i)(cuda|vulkan|rocm|hip|openvino|sycl|musa|opencl|kompute)")) is { Url: not null } cpu)
+            return new(tag, "cpu", [cpu.Url]);
+        return null;
+    }
+
+    // Unpacks a .zip or .tar.gz (told by its first bytes) into folder, flattened: only each file's name counts, nothing climbs out of
+    // the folder. Linux archives hold symlinks (libllama.so -> libllama.so.0); they are recreated as links to the target's name.
+    public static void ExtractFlat(string archive, string folder)
+    {
+        var root = Path.GetFullPath(folder) + Path.DirectorySeparatorChar;
+        string? Destination(string fullName)
+        {
+            var name = fullName[(fullName.LastIndexOfAny(['/', '\\']) + 1)..];
+            var destination = Path.GetFullPath(Path.Combine(folder, name));
+            return name.Length > 0 && destination.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? destination : null;
+        }
+        var gzip = false;
+        using (var head = File.OpenRead(archive))
+            gzip = head.ReadByte() == 0x1f && head.ReadByte() == 0x8b;
+        if (!gzip)
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(archive);
+            foreach (var entry in zip.Entries)
+                if (Destination(entry.FullName) is { } destination)
+                    System.IO.Compression.ZipFileExtensions.ExtractToFile(entry, destination, overwrite: true);
+            return;
+        }
+        using var stream = new System.IO.Compression.GZipStream(File.OpenRead(archive), System.IO.Compression.CompressionMode.Decompress);
+        using var tar = new System.Formats.Tar.TarReader(stream);
+        while (tar.GetNextEntry() is { } entry)
+        {
+            if (Destination(entry.Name) is not { } destination)
+                continue;
+            if (entry.EntryType is System.Formats.Tar.TarEntryType.SymbolicLink && Destination(entry.LinkName) is { } target)
+            {
+                File.Delete(destination);
+                File.CreateSymbolicLink(destination, Path.GetFileName(target));
+            }
+            else if (entry.DataStream is not null)
+            {
+                entry.ExtractToFile(destination, overwrite: true);
+            }
+        }
+    }
+
+    public static LlamaAssets PickLlamaAssets(string releaseJson, bool nvidia, string? nvidiaSmi = null, bool? windows = null)
     {
         using var doc = JsonDocument.Parse(releaseJson);
         var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
         var assets = doc.RootElement.GetProperty("assets").EnumerateArray().ToDictionary(
             a => a.GetProperty("name").GetString() ?? "", a => a.GetProperty("browser_download_url").GetString() ?? "", StringComparer.OrdinalIgnoreCase);
+        if (!(windows ?? OperatingSystem.IsWindows()))
+            return PickLinuxAssets(tag, assets.Select(a => (a.Key, a.Value)), nvidia, nvidiaSmi) ?? throw new InvalidOperationException($"llama.cpp release {tag} has no Linux x64 build.");
         static string Cudart(string version) => $"cudart-llama-bin-win-cuda-{version}-x64.zip";
         var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null;
         if (nvidia && assets.Keys.Select(n => Regex.Match(n, $@"^llama-{Regex.Escape(tag)}-bin-win-cuda-(\d+(?:\.\d+)+)-x64\.zip$", RegexOptions.IgnoreCase))
@@ -861,16 +924,13 @@ internal static class LauncherLogic
         {
             Directory.CreateDirectory(fresh);
             foreach (var zip in zips)
-                using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
-                    foreach (var entry in archive.Entries)
-                    {
-                        var name = entry.FullName[(entry.FullName.LastIndexOfAny(['/', '\\']) + 1)..];
-                        var destination = Path.GetFullPath(Path.Combine(fresh, name));
-                        if (name.Length > 0 && destination.StartsWith(Path.GetFullPath(fresh) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                            System.IO.Compression.ZipFileExtensions.ExtractToFile(entry, destination, overwrite: true);
-                    }
+                ExtractFlat(zip, fresh);
             if (!File.Exists(Path.Combine(fresh, exe)))
                 throw new InvalidOperationException($"The download has no {exe}.");
+            if (!OperatingSystem.IsWindows()) // the server and its .so files must be runnable (zip entries carry no mode)
+                foreach (var file in Directory.GetFiles(fresh).Where(f => f.EndsWith(".so", StringComparison.Ordinal) || f.Contains(".so.") || Path.GetFileName(f) == exe))
+                    if (new FileInfo(file).LinkTarget is null)
+                        File.SetUnixFileMode(file, File.GetUnixFileMode(file) | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.WriteAllText(Path.Combine(fresh, "version.txt"), version);
             if (Directory.Exists(target))
                 moveDirectory(target, old);
@@ -2107,6 +2167,33 @@ internal static class LauncherLogic
         }
         catch (InvalidOperationException e) when (e.Message.Contains("no Windows x64 build")) { }
 
+        // Linux (forced with windows: false): CUDA, else Vulkan, else CPU; never a Windows asset; no cudart pairing.
+        {
+            const string ubuntu = "llama-b7000-bin-ubuntu-x64.zip", ubuntuVulkan = "llama-b7000-bin-ubuntu-vulkan-x64.zip", ubuntuCuda = "llama-b7000-bin-ubuntu-cuda-12.8-x64.tar.gz";
+            string[] linuxLlama = [.. all, ubuntu, ubuntuVulkan, "llama-b7000-bin-macos-arm64.tar.gz", "llama-b7000-bin-ubuntu-arm64.zip"];
+            var noCuda = PickLlamaAssets(Release([.. linuxLlama]), nvidia: true, windows: false);
+            if (noCuda.Flavour != "vulkan" || noCuda.Urls is not ["https://dl/" + ubuntuVulkan])
+                throw new InvalidOperationException("PickLinux_NoCuda_TakesVulkan (llama.cpp) failed.");
+            var withCuda = PickLlamaAssets(Release([.. linuxLlama, ubuntuCuda]), nvidia: true, windows: false);
+            if (withCuda.Flavour != "cuda" || withCuda.Urls is not ["https://dl/" + ubuntuCuda] ||
+                PickLlamaAssets(Release([.. linuxLlama, ubuntuCuda]), nvidia: false, windows: false).Flavour != "vulkan" ||
+                PickLlamaAssets(Release(ubuntu, ubuntuCuda), nvidia: false, windows: false).Flavour != "cpu")
+                throw new InvalidOperationException("PickLinux_Cuda_WhenPresent (llama.cpp) failed.");
+            try
+            {
+                PickLlamaAssets(Release(all.Where(n => !n.Contains("ubuntu")).ToArray()), nvidia: true, windows: false);
+                throw new InvalidOperationException("PickLinux_NeverWindows: only Windows assets must be refused.");
+            }
+            catch (InvalidOperationException e) when (e.Message.Contains("no Linux x64 build")) { }
+        }
+
+        {
+            const string c12 = "llama-b7000-bin-ubuntu-cuda-12.8-x64.tar.gz", c13 = "llama-b7000-bin-ubuntu-cuda-13.1-x64.tar.gz", vk = "llama-b7000-bin-ubuntu-vulkan-x64.zip";
+            string Pick(string smi) => PickLlamaAssets(Release(c12, c13, vk), nvidia: true, nvidiaSmi: smi, windows: false).Urls[0];
+            if (Pick("CUDA Version: 12.9") != "https://dl/" + c12 || Pick("CUDA Version: 13.1") != "https://dl/" + c13 || Pick("CUDA Version: 11.0") != "https://dl/" + vk)
+                throw new InvalidOperationException("PickLinux_CudaCappedByDriver failed.");
+        }
+
         var local = BuildChatStartInfo("python.exe", root, @"Y:\p", @"Y:\req.json");
         local.Environment["AGENT_ORCHESTRATOR_GGUF_DIRS"] = @"Y:\stale"; // inherited from the launcher's own environment
         local.Environment["AGENT_ORCHESTRATOR_BACKEND"] = "other";
@@ -2183,6 +2270,18 @@ internal static class LauncherLogic
             // Zip entries cannot climb out of the install folder or name an absolute path: only the file name counts.
             var hostile = Path.Combine(area, "hostile");
             InstallLlamaServer([Zip("evil.zip", "llama-server.exe", @"..\evil.dll", @"C:\x\y.dll", "../up.dll", "dir/", "x/..")], hostile, "b6100\nCPU");
+
+            // A .tar.gz (Linux builds) unpacks the same way: nested files flattened, other folders' names ignored.
+            var tgz = Path.Combine(area, "linux.tar.gz");
+            using (var gz = new System.IO.Compression.GZipStream(File.Create(tgz), System.IO.Compression.CompressionLevel.Fastest))
+            using (var writer = new System.Formats.Tar.TarWriter(gz))
+                foreach (var entry in new[] { "build/bin/llama-server", "build/bin/libggml.so" })
+                    writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, entry) { DataStream = new MemoryStream("x"u8.ToArray()) });
+            var unpacked = Path.Combine(area, "unpacked");
+            Directory.CreateDirectory(unpacked);
+            ExtractFlat(tgz, unpacked);
+            if (!File.Exists(Path.Combine(unpacked, "llama-server")) || !File.Exists(Path.Combine(unpacked, "libggml.so")))
+                throw new InvalidOperationException("A .tar.gz must unpack its files flattened.");
             if (!File.Exists(Path.Combine(hostile, "evil.dll")) || !File.Exists(Path.Combine(hostile, "y.dll")) || !File.Exists(Path.Combine(hostile, "up.dll")) ||
                 File.Exists(Path.Combine(area, "evil.dll")) || File.Exists(Path.Combine(area, "up.dll")) || Directory.GetFiles(hostile).Length != 5)
                 throw new InvalidOperationException("A zip entry with a path must extract into the install folder by file name only.");
