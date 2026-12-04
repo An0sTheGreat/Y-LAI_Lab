@@ -120,11 +120,12 @@ public partial class App : Application
         var ttsSmoke = e.Args.Contains("--tts-smoke", StringComparer.OrdinalIgnoreCase); // the Text to Speech tab (MainWindow.TtsSmoke.cs)
         var runSmoke = e.Args.Contains("--run-smoke", StringComparer.OrdinalIgnoreCase); // starting a project run from Code (MainWindow.RunSmoke.cs), then the dim behind popups (MainWindow.Dim.cs)
         var strataSmoke = e.Args.Contains("--strata-smoke", StringComparer.OrdinalIgnoreCase); // Start Strata with a fake CLI (MainWindow.Strata.cs)
+        var basaltSmoke = e.Args.Contains("--basalt-smoke", StringComparer.OrdinalIgnoreCase); // Start Basalt with fake seams (MainWindow.Basalt.cs)
         var scriptSmoke = e.Args.Contains("--browser-script-smoke", StringComparer.OrdinalIgnoreCase); // the browser tool's 'script' (MainWindow.BrowserScriptSmoke.cs)
         // --mem-report <file>: the memory after each page opens, written to <file> (MainWindow.MemReport.cs)
         var memReport = Array.FindIndex(e.Args, a => a.Equals("--mem-report", StringComparison.OrdinalIgnoreCase)) is var mem and >= 0 && mem + 1 < e.Args.Length
             ? System.IO.Path.GetFullPath(e.Args[mem + 1]) : null;
-        if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || scriptSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
+        if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || basaltSmoke || scriptSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
             SweepOldSmokeFolders();
             var data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
@@ -134,6 +135,7 @@ public partial class App : Application
             (Strata.Leftovers, Strata.Kill) = (() => [], _ => { }); // nor its processes (Unload all ends any it finds)
             AgentOrchestrator.MainWindow.NoFeedSchedule = true; // no feed fetches from a smoke
             AgentOrchestrator.MainWindow.NoStrataWatch = true; // nor background Strata looks
+            NoRealBasalt(); // nor the real Basalt
             var failed = false;
             DispatcherUnhandledException += (_, args) =>
             {
@@ -148,15 +150,15 @@ public partial class App : Application
             };
             window.Show();
             KeepBehind();
-            if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || scriptSmoke) // a check that never ends fails the run instead of hanging it
-                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : strataSmoke ? "strata" : scriptSmoke ? "browser-script" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
+            if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || basaltSmoke || scriptSmoke) // a check that never ends fails the run instead of hanging it
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : strataSmoke ? "strata" : basaltSmoke ? "basalt" : scriptSmoke ? "browser-script" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             if (memReport is not null) // about 2 minutes of waits and checks
                 _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("mem-report: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.BasaltSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);
@@ -171,6 +173,7 @@ public partial class App : Application
             Strata.Runner = (_, _, _, _) => Task.FromResult((1, "")); // never the real Strata: the pictures set the pill's states themselves
             (Strata.Leftovers, Strata.Kill) = (() => [], _ => { });
             AgentOrchestrator.MainWindow.NoStrataWatch = true;
+            NoRealBasalt();
             AgentOrchestrator.MainWindow.NoFeedSchedule = true;
             var window = new MainWindow
             {
@@ -262,6 +265,15 @@ public partial class App : Application
             catch (System.IO.DirectoryNotFoundException) { return; }
             catch (Exception) { Thread.Sleep(250); }
         }
+    }
+
+    // Every smoke and the screenshots: never the real Basalt (the user may be using it), its processes or background looks.
+    private static void NoRealBasalt()
+    {
+        Basalt.Spawn = (_, _, _) => Task.FromResult(-1);
+        Basalt.Probe = _ => Task.FromResult((0, ""));
+        (Basalt.Leftovers, Basalt.Kill) = (() => [], _ => { });
+        AgentOrchestrator.MainWindow.NoBasaltWatch = true;
     }
 
     // Earlier runs that were killed left their folders behind: remove this app's own smoke folders older than a day (best effort).

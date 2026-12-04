@@ -260,6 +260,12 @@ public partial class MainWindow
                 loading = (mine && _strataWaitCts is not null ? "Starting Strata, the message goes when it is ready… " : "Strata is starting… ")
                     + $"{(int)since.TotalMinutes}:{since.Seconds:00}";
             }
+            else if (_basaltState == "starting")
+            {
+                var since = DateTime.Now - _basaltSince;
+                loading = (mine && _basaltWaitCts is not null ? "Starting Basalt, the message goes when it is ready… " : "Basalt is starting… ")
+                    + $"{(int)since.TotalMinutes}:{since.Seconds:00}";
+            }
             else if (_loadingRole is not null)
                 loading = $"Loading {_loadingTitle}…";
             else if (_chatBusy && _turnLoading is not null)
@@ -752,7 +758,7 @@ public partial class MainWindow
             }
             catch (InvalidOperationException) { } // already gone
         }
-        else if (_chatBusy && _strataWaitCts is { } wait) // waiting for Strata to start: the message is not sent (Strata keeps starting)
+        else if (_chatBusy && (_strataWaitCts ?? _basaltWaitCts) is { } wait) // waiting for Strata or Basalt to start: the message is not sent (it keeps starting)
         {
             _chatStopRequested = true;
             wait.Cancel();
@@ -977,7 +983,7 @@ public partial class MainWindow
             c.Input.Clear();
         try
         {
-            if (StrataWorker(role) && await StrataReadyForTurnAsync() is { } notReady)
+            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync() : null) is { } notReady)
                 throw new InvalidOperationException(notReady);
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
@@ -1537,6 +1543,7 @@ public partial class MainWindow
                 RecordUsage((long)(Num(ev, "prompt") + Num(ev, "completion")));
                 ChatUsage(role, LauncherLogic.StatsLine(name, Num(ev, "tps"), (long)Num(ev, "completion"), (long)Num(ev, "prompt")), Num(ev, "tps"), (long)(Num(ev, "prompt") + Num(ev, "completion")));
                 StrataReply(role, Num(ev, "tps"));
+                BasaltReply(role, Num(ev, "tps"));
                 break;
             case "chat_stage":
                 EndChatBlock();
