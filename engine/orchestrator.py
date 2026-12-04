@@ -37,7 +37,7 @@ import uuid
 from html.parser import HTMLParser
 
 import sandbox
-from typing import Any
+from typing import Any, Mapping
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -1252,9 +1252,25 @@ def kill_tree(pid: int, posix: bool = os.name != "nt") -> None:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, **HIDDEN)
         return
     try:
-        os.killpg(os.getpgid(pid), signal.SIGKILL)
+        pgid = os.getpgid(pid)
+        if pgid == os.getpgrp():  # not in its own session: its group is ours, so kill only the child
+            os.kill(pid, signal.SIGKILL)
+        else:
+            os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+def exe(base: str, posix: bool = os.name != "nt") -> str:
+    """Executable file name for `base`: ".exe" on Windows only."""
+    return base if posix else base + ".exe"
+
+
+def autostart_dir(env: Mapping[str, str], posix: bool = os.name != "nt") -> Path:
+    """The folder whose entries start at login."""
+    if posix:
+        return Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart"
+    return Path(env.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
 
 def pid_is(pid: int, name: str, posix: bool = os.name != "nt") -> bool:
@@ -1685,9 +1701,9 @@ def llama_ensure(client: ApiClient, role: str) -> str:
     else start one: after stopping the others (multi_model never), beside them (always), or beside the ones that leave
     it room on the GPU (fit: the least recently used others are stopped)."""
     name = client.title or role
-    exe = os.environ.get("AGENT_ORCHESTRATOR_LLAMA_SERVER", "")
-    if not exe or not Path(exe).is_file():
-        raise WorkflowError(f"{name}: llama-server.exe was not found ({exe or 'AGENT_ORCHESTRATOR_LLAMA_SERVER is not set'}). "
+    server = os.environ.get("AGENT_ORCHESTRATOR_LLAMA_SERVER", "")
+    if not server or not Path(server).is_file():
+        raise WorkflowError(f"{name}: {exe('llama-server')} was not found ({server or 'AGENT_ORCHESTRATOR_LLAMA_SERVER is not set'}). "
                             "Download llama-server in Options.")
     path, base = str(client.auto_load["model_path"]), client.llama_base or client.llama_port
     model_file = gguf_file(client.auto_load)
@@ -1727,7 +1743,7 @@ def llama_ensure(client: ApiClient, role: str) -> str:
         log = llama_path(f"-{port}.log")
         with open(log, "wb") as out:  # the child keeps its own handle
             process = subprocess.Popen(
-                [exe, *args], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **detached_kwargs())
+                [server, *args], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, **detached_kwargs())
         llama_save(servers + [{"pid": process.pid, "port": port, "signature": " ".join(args), "args": args,
                                "model_file": str(model_file), "log": str(log), "last_used": time.time()}])
         emit("loading", role=role, path=path, port=port)
@@ -2783,16 +2799,23 @@ def behaviour_probe(steps: list[dict[str, Any]] | None) -> tuple[str, int]:
     return BEHAVIOUR_PROBE.replace("__AO_BUDGET__", str(budget - 2000)).replace("__AO_STEPS__", encoded), budget
 
 
-def find_browser(configured: str | None = None) -> str | None:
-    """Configured path, else Edge, else Chrome at their standard install paths, else msedge/chrome/chromium on PATH."""
+def _browser_candidates(posix: bool) -> list[str]:
+    return ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"] if posix else [
+        "msedge", "chrome", "chromium", "chromium-browser", "google-chrome"]
+
+
+def find_browser(configured: str | None = None, posix: bool = os.name != "nt") -> str | None:
+    """Configured path, else (Windows) Edge, else Chrome at their standard install paths, else a browser on PATH."""
     if configured:
         return configured if Path(configured).is_file() else None
+    if posix:
+        return next(filter(None, map(shutil.which, _browser_candidates(True))), None)
     roots = [os.environ.get(v) for v in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
     for sub in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
         for root in filter(None, roots):
             if (Path(root) / sub).is_file():
                 return str(Path(root) / sub)
-    return next(filter(None, map(shutil.which, ("msedge", "chrome", "chromium", "chromium-browser", "google-chrome"))), None)
+    return next(filter(None, map(shutil.which, _browser_candidates(False))), None)
 
 
 def load_page(
@@ -5842,7 +5865,7 @@ def never_writable(request: dict[str, Any]) -> list[Path]:
     found = [ROOT, Path(sys.prefix), Path(sys.base_prefix), Path(sys.exec_prefix), *map(Path, site.getsitepackages()),
              Path(site.getusersitepackages()), Path(env.get("SystemRoot", r"C:\Windows")), Path(env.get("ProgramFiles", r"C:\Program Files")),
              Path(env.get("ProgramFiles(x86)", r"C:\Program Files (x86)")), Path(env.get("ProgramData", r"C:\ProgramData")),
-             Path(env.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup",
+             autostart_dir(env),
              Path.home() / "Documents" / "WindowsPowerShell", Path.home() / "Documents" / "PowerShell",
              *(Path(p) for p in env.get("PATH", "").split(os.pathsep) if p.strip())]
     settings = request.get("sandbox") if isinstance(request.get("sandbox"), dict) else {}

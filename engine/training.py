@@ -35,7 +35,11 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, **HIDDEN)
     else:
         try:  # the trainer runs in its own session (start_new_session), so its group is its whole tree
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            pgid = os.getpgid(proc.pid)
+            if pgid == os.getpgrp():  # not in its own session: its group is ours, so kill only the child
+                os.kill(proc.pid, signal.SIGKILL)
+            else:
+                os.killpg(pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
     proc.wait()
