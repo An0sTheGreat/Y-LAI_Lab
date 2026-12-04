@@ -113,7 +113,7 @@ internal sealed class WebServer
             }
             // http.sys routes on the Host header, so a LAN device naming 127.0.0.1 could reach the port and forge the
             // header: only this PC's connections (tailscaled's Serve proxy) count.
-            if (!IPAddress.IsLoopback(request.RemoteEndPoint.Address))
+            if (Refused(request.RemoteEndPoint.Address, request.Headers.AllKeys))
             {
                 response.StatusCode = 403;
                 return;
@@ -248,6 +248,14 @@ internal sealed class WebServer
 
     private static Response Json(int status, object body) => new(status, "application/json; charset=utf-8", JsonSerializer.SerializeToUtf8Bytes(body, JsonOptions));
 
+    // A request a proxy passed on (Serve or Funnel, a persisted `tailscale serve --bg` still forwarding to the port): the dev
+    // login is for this PC's own browser only, so with DevLogin set such a request is refused.
+    internal bool Refused(IPAddress remote, IEnumerable<string?> headerNames) => !IPAddress.IsLoopback(remote) || DevLogin is not null && Proxied(headerNames);
+
+    private static bool Proxied(IEnumerable<string?> headerNames) => headerNames.Any(n => n is not null &&
+        (n.StartsWith("Tailscale-", StringComparison.OrdinalIgnoreCase) || n.Equals("X-Forwarded-For", StringComparison.OrdinalIgnoreCase) ||
+         n.Equals("X-Forwarded-Host", StringComparison.OrdinalIgnoreCase) || n.Equals("X-Forwarded-Proto", StringComparison.OrdinalIgnoreCase)));
+
     public static bool IsOwner(string? headerLogin, string? owner) =>
         !string.IsNullOrEmpty(headerLogin) && !string.IsNullOrEmpty(owner) && string.Equals(headerLogin, owner, StringComparison.OrdinalIgnoreCase);
 
@@ -372,6 +380,13 @@ internal sealed class WebServer
             .GetAwaiter().GetResult();
         Check(Local(dev, "http://127.0.0.1:48741").Status == 200 && Local(dev, "http://127.0.0.1:9999").Status == 403 && Local(dev, "http://evil.com").Status == 403 &&
             Local(noSuffix, "http://127.0.0.1:48741").Status == 403, "the dev page's own http origin reaches the API under --webapp-dev only");
+        var (here, there) = (IPAddress.Loopback, IPAddress.Parse("100.80.1.3"));
+        Check(dev.Refused(here, ["Host", "x-forwarded-for"]) && dev.Refused(here, ["X-Forwarded-Host"]) && dev.Refused(here, ["X-Forwarded-Proto"]) &&
+            dev.Refused(here, ["tailscale-user-login"]) && dev.Refused(here, ["Tailscale-Funnel-Request"]) && dev.Refused(there, ["Host"]) &&
+            !dev.Refused(here, ["Host", "Origin", "Accept", null]) && !dev.Refused(IPAddress.IPv6Loopback, []),
+            "the dev login: a proxied (Serve, Funnel) or remote request is refused, this PC's own is not");
+        Check(!server.Refused(here, ["Tailscale-User-Login", "X-Forwarded-For"]) && server.Refused(there, ["Tailscale-User-Login"]),
+            "the app's server takes Serve's proxied requests, from this PC only");
         Check(Call("GET", "/") is { Status: 200 } page && page.Type.StartsWith("text/html") && page.Body.Length > 1000, "the page");
         var api = Call("POST", "/api/send", body: [1, 2, 3]);
         Check(api.Status == 200 && api.Type.StartsWith("application/json") &&

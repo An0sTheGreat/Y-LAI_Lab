@@ -81,12 +81,13 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         var title = c.Messages.Count == 0;
         c.Messages.Add(new("user", text, DateTimeOffset.Now));
         _store.Save(c);
-        var request = Path.Combine(Path.GetTempPath(), $"y-lai-lab-chat-{Guid.NewGuid():N}.json");
+        var run = RunFolder(c.Id);
+        var request = Path.Combine(run, "request.json");
         try
         {
-            var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(Path.GetTempPath(), "y-lai-lab-chat-" + c.Id)).Path;
+            var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
             System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, c.Messages, title: title));
-            _run = Process.Start(LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request))!;
+            _run = StartEngine(LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request));
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -98,44 +99,78 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         return (200, new { id = c.Id, queued = false });
     }
 
+    // Starts the engine; a seam for the self-test.
+    internal Func<ProcessStartInfo, Process> StartEngine { get; init; } = info => Process.Start(info)!;
+
+    // A conversation's run files (request.json, the kept chat folder): <data>/host-runs/<id>, only this user's (0700) off Windows.
+    internal static string RunFolder(string id)
+    {
+        var root = Path.Combine(AppSettings.DataRoot, "host-runs");
+        var folder = Directory.CreateDirectory(Path.Combine(root, id)).FullName;
+        if (!OperatingSystem.IsWindows())
+            foreach (var d in new[] { root, folder })
+                System.IO.File.SetUnixFileMode(d, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return folder;
+    }
+
     // The engine's lines (off the UI thread): its events go to the phone as they come; at the end the reply is saved on the UI thread.
+    // Whatever happens here, the run ends (RunningId is cleared); a failure is saved as the reply's note and the phone told (saved).
     private async Task Pump(Process process, string id, string request)
     {
         string? reply = null, title = null;
-        var stderr = process.StandardError.ReadToEndAsync();
-        while (await process.StandardOutput.ReadLineAsync() is { } line)
+        var failed = "";
+        try
         {
-            if (LauncherLogic.TryParseEvent(line) is not { } ev)
-                continue;
-            var json = line[LauncherLogic.EventPrefix.Length..];
-            _events.Publish(id, json);
-            var (kind, text) = (Str(ev, "e"), Str(ev, "text"));
-            if (kind == "delta" && Str(ev, "kind") == "answer")
-                ui.Post(() => _replyText += text);
-            else if (kind is "chat_reply")
-                reply = text;
-            else if (kind == "chat_title")
-                title = text;
-        }
-        await process.WaitForExitAsync();
-        var failed = process.ExitCode != 0 && reply is null ? (await stderr).Trim() : "";
-        try { System.IO.File.Delete(request); } catch (IOException) { }
-        ui.Post(() =>
-        {
-            if (_store.Get(id) is { } c)
+            var stderr = process.StandardError.ReadToEndAsync();
+            while (await process.StandardOutput.ReadLineAsync() is { } line)
             {
-                if (reply is not null || _replyText.Length > 0)
-                    c.Messages.Add(new("assistant", reply ?? _replyText, DateTimeOffset.Now));
-                else if (failed.Length > 0)
-                    c.Messages.Add(new("assistant", "The engine stopped: " + failed.Split('\n')[^1], DateTimeOffset.Now));
-                if (title is { Length: > 0 } && c.Title is null)
-                    c.Title = title;
-                _store.Save(c);
+                if (LauncherLogic.TryParseEvent(line) is not { } ev)
+                    continue;
+                var json = line[LauncherLogic.EventPrefix.Length..];
+                _events.Publish(id, json);
+                var (kind, text) = (Str(ev, "e"), Str(ev, "text"));
+                if (kind == "delta" && Str(ev, "kind") == "answer")
+                    ui.Post(() => _replyText += text);
+                else if (kind is "chat_reply")
+                    reply = text;
+                else if (kind == "chat_title")
+                    title = text;
             }
-            (RunningId, _run, _replyText) = (null, null, "");
-            process.Dispose();
-            _events.Publish(id, """{"e":"saved"}""");
-        });
+            await process.WaitForExitAsync();
+            failed = process.ExitCode != 0 && reply is null ? (await stderr).Trim() : "";
+        }
+        catch (Exception x)
+        {
+            Console.Error.WriteLine($"chat {id}: the engine run failed: {x}");
+            failed = x.Message;
+        }
+        finally
+        {
+            try { System.IO.File.Delete(request); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            ui.Post(() =>
+            {
+                try
+                {
+                    if (_store.Get(id) is { } c)
+                    {
+                        if (reply is not null || _replyText.Length > 0)
+                            c.Messages.Add(new("assistant", reply ?? _replyText, DateTimeOffset.Now));
+                        else if (failed.Length > 0)
+                            c.Messages.Add(new("assistant", "The engine stopped: " + failed.Split('\n')[^1], DateTimeOffset.Now));
+                        if (title is { Length: > 0 } && c.Title is null)
+                            c.Title = title;
+                        _store.Save(c);
+                    }
+                }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"chat {id}: not saved: {x.Message}"); }
+                finally
+                {
+                    (RunningId, _run, _replyText) = (null, null, "");
+                    process.Dispose();
+                    _events.Publish(id, """{"e":"saved"}""");
+                }
+            });
+        }
     }
 
     private static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
@@ -486,6 +521,32 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             var (m, local) = Call("GET", "/api/models/local");
             Check(m == 200 && local.GetProperty("models").EnumerateArray().Any(e => e.GetProperty("label").GetString() == "TestModel-Q4_K_M"), "local models: " + local);
             Check(Call("GET", "/api/workers").Item1 == 501, "workers answer 501");
+
+            // An engine run that throws (here: a process never started) still ends: RunningId is cleared, the failure saved as
+            // the reply, the run files are under the data folder (request.json deleted), and the next Send is taken.
+            var failing = new HeadlessHost(ui, () => null) { StartEngine = _ => new Process() };
+            var send = new WebApi(failing, ui);
+            (int, JsonElement) Send(string json)
+            {
+                var (status, body) = send.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(json), "", null).GetAwaiter().GetResult();
+                return (status, JsonSerializer.SerializeToElement(body));
+            }
+            var (sent, first) = Send("""{"text":"hi"}""");
+            Check(sent == 200, "the first send: " + first);
+            var id = first.GetProperty("id").GetString()!;
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
+            Check(ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is null, "a failed engine run left RunningId set");
+            Check(ui.InvokeAsync(() => failing._store.Get(id)!.Messages[^1]).GetAwaiter().GetResult() is { Role: "assistant" } note && note.Content.StartsWith("The engine stopped: "),
+                "the failure is saved as the reply");
+            var run = Path.Combine(data, "host-runs", id);
+            Check(Directory.Exists(Path.Combine(run, "chat")) && !System.IO.File.Exists(Path.Combine(run, "request.json")), "the run files are under the data folder");
+            if (!OperatingSystem.IsWindows())
+                Check(System.IO.File.GetUnixFileMode(Path.GetDirectoryName(run)!) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "host-runs is 0700");
+            var (again, second) = Send($$"""{"id":"{{id}}","text":"again"}""");
+            Check(again == 200, "the next send after a failed run: " + second);
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
         }
         finally
         {
