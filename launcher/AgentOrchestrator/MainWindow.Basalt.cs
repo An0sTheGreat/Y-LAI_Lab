@@ -28,6 +28,7 @@ public partial class MainWindow
     private bool _basaltPolling, _basaltPulse;
     private double _basaltTps; // the last reply's tok/s on a Basalt worker since it ran; 0 = none
     private IReadOnlyList<string> _basaltPacks = []; // the packs the popover lists (a connected PC: the primary's)
+    private int _basaltDown; // looks in a row that found a Basalt not started here down
     private int _basaltStopping; // stops in flight: a probe then sees a server that is about to end
     internal static bool NoBasaltWatch; // smokes: no background looks for a Basalt started elsewhere (App sets it)
 
@@ -115,6 +116,31 @@ public partial class MainWindow
             _basaltPolling = true;
             Forget(BasaltWatchAsync());
         }
+        else if (!connected && !NoBasaltWatch && _basaltState == "running" && _basaltServer is not { IsCompleted: false } && _basaltTicks % 15 == 0)
+        {
+            _basaltPolling = true;
+            Forget(BasaltWatchRunningAsync());
+        }
+    }
+
+    private async Task BasaltWatchRunningAsync()
+    {
+        try { await BasaltCheckRunningAsync(); }
+        finally { _basaltPolling = false; }
+    }
+
+    // A running Basalt this AO did not spawn (found by the probe, e.g. after AO restarted): BasaltEndedAsync watches only its own
+    // server, so /health is looked at instead; two looks in a row that find it down turn the pill off (a chat then starts it again).
+    private async Task BasaltCheckRunningAsync()
+    {
+        var gen = _basaltGen;
+        var (status, body) = await Basalt.Probe(_settings.BasaltPort);
+        if (gen != _basaltGen || _basaltState != "running" || _basaltServer is { IsCompleted: false })
+            return;
+        if (Basalt.ParseHealth(status, body).State != "down")
+            _basaltDown = 0;
+        else if (++_basaltDown >= 2)
+            BasaltFailed("Basalt stopped");
     }
 
     private async Task BasaltWatchAsync()
@@ -172,7 +198,7 @@ public partial class MainWindow
     private void BasaltReady(Basalt.Health health)
     {
         var was = _basaltState;
-        (_basaltState, _basaltError) = ("running", "");
+        (_basaltState, _basaltError, _basaltDown) = ("running", "", 0);
         if (health.Model.Length > 0)
             _basaltModel = health.Model;
         if (health.MaxContext > 0)
@@ -1093,6 +1119,17 @@ public partial class MainWindow
                 answered.SetResult((200, Ready));
                 if (!await Until(() => _basaltState == "off"))
                     return Fail($"24: a server that ended after answering ready: state {_basaltState}");
+            // 25. A Basalt found running (not spawned here) that dies: two looks that find it down turn the pill off.
+            Basalt.Probe = _ => Task.FromResult((200, Ready));
+            await BasaltProbeAsync();
+            if (_basaltState != "running")
+                return Fail($"25: the found Basalt is not running: {_basaltState}");
+            Basalt.Probe = _ => Task.FromResult((0, ""));
+            await BasaltCheckRunningAsync();
+            var afterOne = _basaltState;
+            await BasaltCheckRunningAsync();
+            if (afterOne != "running" || _basaltState != "off")
+                return Fail($"25: a found Basalt that died: after one look {afterOne}, after two {_basaltState}");
             }
             finally { (Basalt.Probe, Basalt.Leftovers) = (probe, leftovers23); }
             return true;
