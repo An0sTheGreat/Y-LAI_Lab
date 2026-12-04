@@ -1467,9 +1467,16 @@ public partial class MainWindow
         }
         lockButton.Click += (_, _) =>
         {
+            // unsaved edits first: saved (lock only if that worked), discarded, or Cancel and no lock; either way the tab is rebuilt
+            var edited = !card.Config.Locked && _workerDirty();
+            if (edited && !SaveWorkerEditsFirst())
+                return;
             card.Config.Locked = !card.Config.Locked;
             SaveWorkers();
-            SyncLock();
+            if (edited)
+                RefreshWorkerTab(force: true);
+            else
+                SyncLock();
             Log($"{card.Title}: model settings {(card.Config.Locked ? "locked" : "unlocked")}");
         };
         SyncLock();
@@ -1528,6 +1535,11 @@ public partial class MainWindow
         }
         bool Save()
         {
+            if (card.Config.Locked) // before anything is written, the primary PC's load options too
+            {
+                ShowErrors(new() { [""] = WorkerSetting.LockedText });
+                return false;
+            }
             var fields = editors.ToDictionary(p => p.Key, p => Value(p.Value));
             var choice = Picked();
             if (!card.IsCustom && !string.Equals(ActiveConfigPath(), path, StringComparison.OrdinalIgnoreCase))
@@ -2171,44 +2183,99 @@ public partial class MainWindow
         d is T t && match(t) ? t : LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().Select(c => SmokeFind(c, match)).FirstOrDefault(r => r is not null);
     private static void SmokeClick(ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
-    // The padlock: locked, LEAD's settings stay shown but greyed (the padlock live) and the phone's save is refused with
-    // config.json untouched; unlocked, they are live again.
+    // The padlock: with an unsaved edit it asks first (Cancel: no lock, the edit kept; Discard: the edit gone, then locked).
+    // Locked, LEAD's settings stay shown but greyed (the padlock live), and every write refuses with config.json untouched: the
+    // phone's save (423), SaveWorkerModel, AssignModel; a saved preset carries no lock; a preset applied changes the unlocked
+    // workers and leaves LEAD's settings and roles.planner as they are. Unlocked, they are live again.
     private async Task<bool> WorkerLockSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: worker lock: {what}"); return false; }
-        var planner = CardFor("planner")!;
-        SelectWorker(planner);
+        RoleCard Planner() => CardFor("planner")!; // a preset applied rebuilds the cards
+        SelectWorker(Planner());
         RefreshWorkerTab(force: true);
         await Task.Delay(200);
         Button? Padlock() => SmokeFind<Button>(WorkerSettingsHost, b => b.Tag as string == "WorkerLock");
         bool Live(string tag) => SmokeFind<Control>(WorkerSettingsHost, c => c.Tag as string == tag) is { IsEnabled: true };
         bool SaveLive() => SmokeFind<Button>(WorkerSettingsHost, b => b.Content as string == "Save") is { IsEnabled: true };
+        var path = ActiveConfigPath();
+        JsonNode Roles() => JsonNode.Parse(File.ReadAllText(path))!["roles"]!;
+        var (ask, activePreset) = (_codeChoice, ActivePresetName);
+        string? answer = null;
+        _codeChoice = _ => answer;
+        WorkerPreset? restore = null;
         try
         {
-            if (planner.Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
+            if (Planner().Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
                 return Fail("unlocked at the start");
+            var temperature = SmokeField("temperature").Text;
+            SmokeField("temperature").Text = "0.43";
             SmokeClick(Padlock()!);
-            if (!planner.Config.Locked || _settings.Workers.FirstOrDefault(w => w.Id == "planner") is not { Locked: true })
+            if (Planner().Config.Locked || !_workerDirty() || SmokeField("temperature").Text != "0.43")
+                return Fail("an unsaved edit, the padlock: Cancel locks nothing and keeps the edit");
+            answer = "discard";
+            SmokeClick(Padlock()!);
+            answer = null;
+            if (!Planner().Config.Locked || _workerDirty() || SmokeField("temperature").Text != temperature)
+                return Fail("an unsaved edit, the padlock: Discard drops the edit, then locks");
+            if (_settings.Workers.FirstOrDefault(w => w.Id == "planner") is not { Locked: true })
                 return Fail("the lock is saved with the worker");
             if (Padlock() is not { IsEnabled: true } || Live("ModelPresets") || Live("temperature") || SaveLive())
                 return Fail("locked: the settings greyed, the padlock live");
-            var config = File.ReadAllBytes(ActiveConfigPath());
+            var config = File.ReadAllBytes(path);
             var (status, _) = await WebWorkerPost("planner/save", JsonDocument.Parse("""{"fields":{"temperature":"0.11"}}""").RootElement);
-            if (status != 423 || !File.ReadAllBytes(ActiveConfigPath()).SequenceEqual(config))
+            if (status != 423 || !File.ReadAllBytes(path).SequenceEqual(config))
                 return Fail($"the phone's save of a locked worker answered {status}");
+            if (SaveWorkerModel(Planner(), path, Roles()["planner"]!.AsObject(), new() { ["temperature"] = "0.11" }, null, null, null, new(), null, "")
+                    .GetValueOrDefault("") != WorkerSetting.LockedText || !File.ReadAllBytes(path).SequenceEqual(config))
+                return Fail("SaveWorkerModel of a locked worker refuses");
+            var model = (Planner().ModelId, Planner().Config.ModelPath);
+            if (AssignModel(Planner(), new ModelChoice("smoke", "smoke/lock", "smoke/lock", null, "lock")) != WorkerSetting.LockedText ||
+                (Planner().ModelId, Planner().Config.ModelPath) != model)
+                return Fail("AssignModel of a locked worker refuses");
+
+            SavePreset("smoke-lock");
+            if (PresetList.FirstOrDefault(p => p.Name == "smoke-lock") is not { } captured || captured.Workers.Any(w => w.Locked) || !Planner().Config.Locked)
+                return Fail("a saved preset carries no lock");
+            DeletePreset(captured);
+            // a preset changing LEAD and IMPLEMENTER (a lock in it is ignored): IMPLEMENTER takes it, unlocked; LEAD stays as it is
+            restore = LauncherLogic.CapturePreset("smoke-lock-restore", path, CurrentWorkers());
+            var preset = LauncherLogic.CapturePreset("smoke-lock-apply", path, CurrentWorkers());
+            foreach (var w in preset.Workers.Where(w => w.Id is "planner" or "implementer"))
+                (w.ModelOptions["temperature"], w.Locked) = ("0.77", w.Id == "implementer");
+            foreach (var role in new[] { "planner", "implementer" })
+            {
+                var stored = (preset.Roles.TryGetValue(role, out var json) ? JsonNode.Parse(json) : null) as JsonObject ?? new JsonObject { ["same_as"] = "planner" };
+                stored["smoke_lock"] = role;
+                preset.Roles[role] = stored.ToJsonString();
+            }
+            var lead = JsonSerializer.Serialize(CurrentWorkers().First(w => w.Id == "planner"));
+            var leadRole = Roles()["planner"]!.DeepClone();
+            ApplyPreset(preset);
+            if (JsonSerializer.Serialize(CurrentWorkers().First(w => w.Id == "planner")) != lead || !JsonNode.DeepEquals(Roles()["planner"], leadRole))
+                return Fail("a preset applied leaves the locked LEAD's settings and roles.planner as they are");
+            if (CardFor("implementer") is not { Config.Locked: false } implementer || implementer.Config.ModelOptions.GetValueOrDefault("temperature") != "0.77" ||
+                (string?)Roles()["implementer"]?["smoke_lock"] != "implementer")
+                return Fail("a preset applied changes the unlocked IMPLEMENTER (settings and roles.implementer), unlocked");
+
             SmokeClick(Padlock()!);
-            if (planner.Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
+            if (Planner().Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
                 return Fail("unlocked again: the settings live");
             return true;
         }
         finally
         {
-            if (planner.Config.Locked)
+            if (Planner().Config.Locked)
             {
-                planner.Config.Locked = false;
+                Planner().Config.Locked = false;
                 SaveWorkers();
                 RefreshWorkerTab(force: true);
             }
+            if (restore is not null)
+                ApplyPreset(restore);
+            ActivePresetName = activePreset;
+            _settings.Save();
+            RefreshPresetButtons();
+            _codeChoice = ask;
         }
     }
     private TextBox SmokeField(string key) => SmokeFind<TextBox>(WorkerSettingsHost, t => t.Tag as string == key)!;
