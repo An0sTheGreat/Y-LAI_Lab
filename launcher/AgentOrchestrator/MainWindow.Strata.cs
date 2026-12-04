@@ -694,10 +694,12 @@ public partial class MainWindow
             Toast("Strata: " + error, "#FF667A");
     }
 
-    // A connected PC: its custom worker "Flash Next Fast" goes to Strata through the primary's share (created when missing).
+    // A connected PC: a custom worker goes to Strata through the primary's share. One already pointing at Strata (whatever its
+    // name: the user may have renamed it, say "Qwen 3.8 Flash Next") is the one; "Flash Next Fast" is made only when none does.
     private void EnsureStrataWorker()
     {
-        var card = _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase));
+        var card = _cards.FirstOrDefault(c => c.IsCustom && c.Config.Remote is { BaseUrl: var url } && url.Contains(Strata.Prefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            ?? _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase));
         if (card is null)
         {
             card = AddCustomWorker(select: false);

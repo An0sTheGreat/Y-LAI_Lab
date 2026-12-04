@@ -55,16 +55,17 @@ public partial class MainWindow
 
     private void StartShare()
     {
+        // Wanted on from here: a start that fails (Tailscale not up yet at boot, the port still held by the app that just quit,
+        // llama-server being replaced) keeps the switch on and tries again (ShareRetry); only the switch turns it off.
+        SaveShare(true);
         if (!File.Exists(LauncherLogic.LlamaServerPath))
         {
-            _shareState = "llama-server is not installed: download it under Model runtime";
-            SaveShare(false);
+            ShareRetry("llama-server is not installed: download it under Model runtime");
             return;
         }
         if ((_shareIp = ModelShare.TailscaleIp()) is null)
         {
-            _shareState = "Tailscale is not connected: sign in to Tailscale";
-            SaveShare(false);
+            ShareRetry("Tailscale is not connected: sign in to Tailscale");
             return;
         }
         // The saved key, read from the store itself (not the environment, which can hold another value), so the same key
@@ -109,8 +110,7 @@ public partial class MainWindow
         if (portTaken)
         {
             StopShare();
-            _shareState = $"Failed: port {ModelShare.ChatPort} is in use by another program";
-            SaveShare(false);
+            ShareRetry($"Failed: port {ModelShare.ChatPort} is in use by another program");
             return;
         }
         _sharedModels = models;
@@ -130,8 +130,7 @@ public partial class MainWindow
         {
             process.Dispose();
             StopShare();
-            _shareState = "Failed: " + x.Message;
-            SaveShare(false);
+            ShareRetry("Failed: " + x.Message);
             return;
         }
         var started = DateTime.Now;
@@ -375,6 +374,25 @@ public partial class MainWindow
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         }
         return reply;
+    }
+
+    // A start that failed: the reason shows, the switch stays on, and the start runs again in ShareRetryDelay (unless the
+    // switch was turned off, or another start began, meanwhile).
+    internal static TimeSpan ShareRetryDelay = TimeSpan.FromSeconds(30);
+    private void ShareRetry(string why)
+    {
+        _shareState = $"{why} · trying again in {ShareRetryDelay.TotalSeconds:0} s";
+        RefreshShare();
+        Log("Share models: " + why);
+        var generation = _shareGeneration;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = ShareRetryDelay };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_settings.ShareModels && generation == _shareGeneration && _shareProcess is null)
+                StartShare();
+        };
+        timer.Start();
     }
 
     private void SaveShare(bool on)
