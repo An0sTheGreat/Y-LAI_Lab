@@ -975,3 +975,8 @@ img.pic { background-size: cover; background-position: center; }
 /* the drawer's Memory (memory.js): Edit and Delete side by side on each item */
 .mbtns { display: flex; gap: 4px; align-self: flex-start; }
 #view-memory .keyrow select { flex: none; }
+
+/* the queue's rows (chat.js drawState): Queued / Steering…, the message, Send now */
+.queue:has(.qrow) { flex-direction: column; align-items: stretch; gap: 4px; }
+.qrow { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.qrow .qtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg, inherit); }
