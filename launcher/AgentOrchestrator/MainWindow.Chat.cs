@@ -629,6 +629,7 @@ public partial class MainWindow
     {
         UnloadLocalModels();
         await StrataSweepAsync("Unload all"); // the primary PC: every Strata, also one started another way (a connected PC's goes through /share/unload)
+        await BasaltSweepAsync("Unload all"); // and every Basalt
         var remote = "";
         if (_settings.ShareHost.Length > 0)
         {
@@ -667,8 +668,8 @@ public partial class MainWindow
     private bool ModelsLoaded => _modelsLoadedStub?.Invoke() ?? File.Exists(_llamaStateFile);
 
     // Unload all models has something to do: a chat model, the image model (sd-server, kept after a picture), Strata, a speech
-    // model, or a connected PC (the primary PC's state is not known here).
-    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _settings.ShareHost.Length > 0
+    // Basalt, a speech model, or a connected PC (the primary PC's state is not known here).
+    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _basaltState != "off" || _settings.ShareHost.Length > 0
         || Chatterbox.Loaded || Tts.Loaded || Speech.Loaded;
     private Func<bool>? _modelsLoadedStub; // --ui-smoke (CallSmoke): whether a chat model is loaded
 
