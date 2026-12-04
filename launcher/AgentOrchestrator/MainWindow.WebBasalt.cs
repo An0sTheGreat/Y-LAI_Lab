@@ -12,16 +12,20 @@ public partial class MainWindow
     {
         if (_settings.ShareHost.Length > 0 && !_basaltPolling)
             await BasaltPollAsync();
-        return (200, WebBasaltState());
+        return (200, WebBasaltState(await BasaltPackListAsync()));
     }
 
-    private object WebBasaltState() => new
+    // BasaltPackList off the UI thread: the phone asks every few seconds and this PC's list is a recursive scan.
+    private Task<IReadOnlyList<string>> BasaltPackListAsync() =>
+        _settings.ShareHost.Length > 0 ? Task.FromResult(_basaltPacks) : Task.Run(() => Basalt.FindPacks(BasaltModelsDir));
+
+    private object WebBasaltState(IReadOnlyList<string> packs) => new
     {
         state = _basaltState,
         error = _basaltError,
         model = _basaltModel,
         pack = _basaltState != "off" ? _basaltPack : _settings.BasaltPack, // off: the last choice, as the PC's popover shows it
-        packs = BasaltPackList().Select(p => new { path = p, name = Basalt.PackName(p) }),
+        packs = packs.Select(p => new { path = p, name = Basalt.PackName(p) }),
         vision = _settings.BasaltVision,
         context = _settings.BasaltContext,
         contexts = Strata.Contexts,
@@ -38,20 +42,22 @@ public partial class MainWindow
         {
             if (_settings.ShareHost.Length > 0 && !_basaltPolling)
                 await BasaltPollAsync(); // the primary's packs
-            var packs = BasaltPackList();
+            var packs = await BasaltPackListAsync();
             var pack = WebField(body, "pack");
             if (pack.Length > 0 && !packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
                 return (400, new { error = "That model is not one of the primary PC's Basalt models" });
-            if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Strata.Contexts.Contains(size))
-                _settings.BasaltContext = size; // saved with the others by BasaltStartAsync
-            if (_basaltState == "off")
+            if (_basaltState == "off") // still off after the look at the primary: the start goes ahead
+            {
+                if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Strata.Contexts.Contains(size))
+                    _settings.BasaltContext = size; // saved with the others by BasaltStartAsync
                 await BasaltStartAsync(pack.Length > 0 ? pack : BasaltDefaultPack(packs), WebBool(body, "vision") ?? _settings.BasaltVision);
+            }
         }
         else if (action == "stop" && _basaltState != "off")
             await BasaltPressAsync(); // not off: the press stops it
         return action == "start" && _basaltState == "off"
             ? (500, new { error = _basaltError.Length > 0 ? _basaltError : "Basalt did not start" })
-            : (200, WebBasaltState());
+            : (200, WebBasaltState(await BasaltPackListAsync()));
     }
 
     // --basalt-smoke, after BasaltSmoke: the phone's GET and POST start and stop Basalt through the pill's code (fake seams).
@@ -88,6 +94,14 @@ public partial class MainWindow
                 return Fail("POST stop: " + stopped);
             if ((await api("POST", new { action = "toggle" })).Item1 != 400)
                 return Fail("an unknown action was not refused");
+            var host = _settings.ShareHost;
+            try
+            {
+                _settings.ShareHost = "basalt-smoke.invalid"; // a connected PC whose primary never answers (.invalid never resolves)
+                if (Json(await api("POST", new { action = "start" })) is var unreachable && (!unreachable.StartsWith("500") || !unreachable.Contains("Cannot reach the primary PC")))
+                    return Fail("a start with the primary out of reach does not say why: " + unreachable);
+            }
+            finally { _settings.ShareHost = host; }
             return true;
         }
         finally { Directory.Delete(tmp, true); }
