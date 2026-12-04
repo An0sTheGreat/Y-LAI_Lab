@@ -6634,12 +6634,14 @@ public partial class MainWindow : Window
         if (!DiscardWorkerEdits())
         {
             e.Cancel = true; // the user kept the worker tab's unsaved edits
+            RelaunchStopped();
             return;
         }
         if ((_process is { HasExited: false } || _chatProcess is { HasExited: false }) &&
             SidebarAsk("Task running", "A task is still running. Closing the app now will stop it.", "Close and stop") is null)
         {
             e.Cancel = true; // the user chose to let the running task finish
+            RelaunchStopped();
             return;
         }
         EndCall();

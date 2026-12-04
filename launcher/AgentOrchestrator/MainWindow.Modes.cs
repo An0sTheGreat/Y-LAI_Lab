@@ -38,21 +38,49 @@ public partial class MainWindow
             Toast(refused, "#F7C873");
             return;
         }
-        if (_settings.SyncMode == to || !DiscardWorkerEdits()) // unsaved worker edits would cancel the close after the swap
+        if (_settings.SyncMode == to)
             return;
         if (to == "local" && !File.Exists(Profiles.PathOf("local")) &&
             AskDialog("Switch to Local", "Your synced setup is kept; Local uses this device's own", "Switch") is null)
             return;
+        if (!DiscardWorkerEdits()) // unsaved worker edits would cancel the close after the swap
+            return;
         if (!SwapProfiles(to))
             return;
-        Process.Start(Environment.ProcessPath!, $"--after {Environment.ProcessId}"); // App.OnStartup waits for this process to end
+        _relaunchTo = to;
+        try
+        {
+            Process.Start(Environment.ProcessPath!, $"--after {Environment.ProcessId}"); // App.OnStartup waits for this process to end
+        }
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            RelaunchStopped();
+            return;
+        }
         Quit();
+    }
+
+    private string? _relaunchTo; // the mode a switch restarts the app in, until this window closes
+
+    // The restart did not happen (it could not start, or OnClosing kept the window open): this window's settings save again.
+    private void RelaunchStopped()
+    {
+        if (_relaunchTo is not { } to)
+            return;
+        _relaunchTo = null;
+        _settings.Frozen = false;
+        Toast($"Restart the app to finish switching to {char.ToUpperInvariant(to[0])}{to[1..]}", "#F7C873");
     }
 
     // The swap without the restart (the --ui-smoke calls it): false, with a toast, when nothing was switched. On true the new
     // settings.json is written and _settings is Frozen: this window's settings never save over it.
     internal bool SwapProfiles(string to)
     {
+        if (_settings.LoadFailed) // the next settings.json would be written over the unreadable one
+        {
+            Toast("Settings could not be read at start, so the mode can't be switched: restart the app first", "#FF667A");
+            return false;
+        }
         var from = _settings.SyncMode;
         var incoming = Profiles.Read(Profiles.PathOf(to), out var problem);
         if (problem is not null)
@@ -66,16 +94,29 @@ public partial class MainWindow
             var outgoing = LauncherLogic.CapturePreset(from, LauncherLogic.EnsureWorkerConfig(_workflowRoot!), CurrentWorkers());
             Profiles.Write(Profiles.PathOf(from), current, outgoing);
             var (settings, workers) = incoming ?? (current, outgoing); // the first use of a profile starts as a copy of this one
-            var targets = WorkerConfigTargets();
-            if (targets.Length > 0 && WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, workers) ? null : $"{path} is missing") is { } missing)
-            {
-                Toast($"Could not switch: {missing}", "#FF667A");
-                return false;
-            }
             var next = AppSettings.Parse(Profiles.Overlay(current, settings).ToJsonString());
             next.Workers = workers.Workers;
             next.SyncMode = to;
-            next.Save();
+            // settings.json first, as it can fail without changing anything; the roles after it, which put it back if they fail
+            var before = File.Exists(AppSettings.FilePath) ? File.ReadAllBytes(AppSettings.FilePath) : null;
+            if (!next.TrySave())
+            {
+                Toast("Could not switch: settings.json could not be written", "#FF667A");
+                return false;
+            }
+            var targets = WorkerConfigTargets();
+            string? missing;
+            try { missing = targets.Length > 0 ? WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, workers) ? null : $"{path} is missing") : null; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { missing = x.Message; }
+            if (missing is not null)
+            {
+                if (before is null)
+                    File.Delete(AppSettings.FilePath);
+                else
+                    File.WriteAllBytes(AppSettings.FilePath, before);
+                Toast($"Could not switch: {missing}", "#FF667A");
+                return false;
+            }
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
@@ -103,6 +144,7 @@ public partial class MainWindow
         var key = Environment.GetEnvironmentVariable(ModelShare.KeyEnv);
         var file = Path.Combine(AppSettings.DataRoot, "settings.json");
         string? Saved(string name) => JsonNode.Parse(File.ReadAllText(file))?[name]?.GetValue<string>();
+        var loadFailed = typeof(AppSettings).GetProperty(nameof(AppSettings.LoadFailed))!; // its private init
         try
         {
             _settings.ShareModels = true;
@@ -131,9 +173,24 @@ public partial class MainWindow
                 return Fail($"back to Synced: its own Gold and the ShareHost (theme {Saved("Theme")}, host {Saved("ShareHost")})");
             if (JsonNode.Parse(File.ReadAllText(Profiles.PathOf("local")))?["settings"]?["Theme"]?.GetValue<string>() != "Oled")
                 return Fail("local.json keeps Local's Oled");
+
+            (_settings.Frozen, _settings.SyncMode) = (false, "local"); // the restarted app again: two switches that change nothing
+            var bytes = File.ReadAllBytes(file);
+            var configs = WorkerConfigTargets().Select(File.ReadAllText).ToArray();
+            loadFailed.SetValue(_settings, true); // as if settings.json could not be read at start
+            var refused = SwapProfiles("synced");
+            loadFailed.SetValue(_settings, false);
+            if (refused || !File.ReadAllBytes(file).SequenceEqual(bytes))
+                return Fail("settings that could not be read at start are never switched, nor written over");
+            bool locked;
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) // readable, but it cannot be replaced
+                locked = SwapProfiles("synced");
+            if (locked || _settings.Frozen || !File.ReadAllBytes(file).SequenceEqual(bytes) || !WorkerConfigTargets().Select(File.ReadAllText).SequenceEqual(configs))
+                return Fail("a settings.json that cannot be written stops the switch before the roles change");
         }
         finally
         {
+            loadFailed.SetValue(_settings, false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
             _settings.Frozen = false;
             (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels) = saved;

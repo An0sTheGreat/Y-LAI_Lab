@@ -23,7 +23,7 @@ public partial class App : Application
                 using var old = System.Diagnostics.Process.GetProcessById(oldPid);
                 old.WaitForExit(TimeSpan.FromSeconds(30));
             }
-            catch (ArgumentException) { } // it has ended already
+            catch (Exception x) when (x is ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException) { } // it has ended already, or cannot be waited on: start anyway
         }
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
