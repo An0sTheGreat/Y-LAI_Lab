@@ -1273,7 +1273,7 @@
                                 ToolTip="Sync status: click for details" AutomationProperties.Name="Sync status">
                             <StackPanel Orientation="Horizontal">
                                 <Ellipse x:Name="SyncIndicatorDot" Width="7" Height="7" Fill="#667085" VerticalAlignment="Center" Margin="0,0,7,0" />
-                                <TextBlock x:Name="SyncIndicatorText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="SyncIndicatorText" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="205" /><!-- the 235 px row less the dot and padding: long lines end in "…" -->
                             </StackPanel>
                         </Button>
                         <Border x:Name="PrimaryOfflineBanner" Visibility="Collapsed" Margin="0,6,0,0" Padding="10,8" Background="{DynamicResource Card}" BorderBrush="#FF667A"
