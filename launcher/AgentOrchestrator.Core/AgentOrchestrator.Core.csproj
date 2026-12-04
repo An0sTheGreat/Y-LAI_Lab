@@ -15,5 +15,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Agent Orchestrator" />
     <InternalsVisibleTo Include="AgentOrchestrator.Host" />
+    <InternalsVisibleTo Include="y-lai-lab-host" /><!-- the host's assembly name -->
   </ItemGroup>
 </Project>
