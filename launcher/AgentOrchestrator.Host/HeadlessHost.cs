@@ -1,0 +1,494 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentOrchestrator;
+
+// The phone app's host without a window (Program.cs): hello, the conversation list, reading and deleting one, send/stop of a
+// Chat turn, the other PCs, Settings (desktop-only ones kept as sent, applied by nothing here), the model lists. Every other family answers 501 (WebApi.Unsupported), which the phone app shows as not available on this PC.
+// Members run on UiLoop's one thread, so the state below needs no lock; the engine's reader posts back onto it.
+internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tailnet) : IAppHost
+{
+    private static readonly string[] Families = ["conversations", "send/stop", "settings", "workers/models", "sync/share"];
+    private readonly ConversationStore _store = Loaded(new(AppSettings.DataRoot));
+    private static ConversationStore Loaded(ConversationStore store) { store.Load(); return store; }
+    private readonly AppSettings _settings = Shared(AppSettings.Load());
+    private static AppSettings Shared(AppSettings s) { RemoteCatalog.ShareHost = s.ShareHost; return s; } // the Primary PC service, as the window sets it
+    private readonly UsageStats _stats = UsageStats.Load();
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan }; // RemoteCatalog caps each request at 15 s
+    private static readonly HttpClient ProbeHttp = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private readonly WebEvents _events = new();
+    private Process? _run; // the running turn's engine
+    private string _replyText = "";
+
+    public bool Supports(string routeFamily) => Families.Contains(routeFamily);
+
+    public string PcName => Environment.MachineName;
+    public string Version => typeof(WebApi).Assembly.GetName().Version?.ToString(3) ?? "";
+    public string DnsName => tailnet()?.DnsName ?? "";
+    public string Login => tailnet()?.Login ?? "";
+
+    public ConversationStore.SidebarView ConversationView() => _store.View();
+    public string? RunningId { get; private set; }
+    public bool ProjectsOn => _settings.Projects;
+    public string WorkerName(string conversationId) => _store.Get(conversationId)?.Worker ?? "";
+
+    public (int, object) Conversation(string id)
+    {
+        if (_store.Get(id) is not { } c)
+            return NoSuch;
+        var busy = id == RunningId;
+        return (200, new
+        {
+            id, title = ConversationStore.TitleOf(c), kind = WebApi.Kind(c.Kind), worker = c.Worker, busy, queued = 0, prompt = (object?)null,
+            reply = busy ? new { text = _replyText, status = "" } : null, context = (object?)null,
+            messages = c.Messages.Select(m => new { role = m.Role, text = m.Content, time = m.Time, stats = m.Stats, worker = (string?)null, images = new List<string>() }).ToList(),
+        });
+    }
+
+    public (int, object) OpenEvents(string id)
+    {
+        if (_store.Get(id) is null)
+            return NoSuch;
+        var busy = id == RunningId;
+        var life = new CancellationTokenSource();
+        var hello = JsonSerializer.Serialize(new { e = "hello", busy, queued = 0, prompt = (object?)null, reply = busy ? new { text = _replyText, status = "" } : null, picture = (object?)null, events = (object?)null });
+        return (200, new WebServer.EventStream(hello, _events.Subscribe(id, life.Token), life));
+    }
+
+    public (int, object) DeleteChat(string id) =>
+        _store.Get(id) is null ? NoSuch : id == RunningId ? (409, new { error = "Stop its reply or run first" }) : (200, new { ok = _store.Delete(id) });
+
+    // ponytail: a second copy of the desktop's Chat turn (MainWindow.Chat.cs RunTurn/FinishChatTurn is woven into its WPF views):
+    // one engine run per send, no queue, attachments, summary, effort, suggestion or custom-worker sync. Move RunTurn's UI-free
+    // part into Core when the Linux desktop needs it, and have both hosts call that.
+    public (int, object) Send(JsonElement body)
+    {
+        var (id, text) = (WebApi.Field(body, "id"), WebApi.Field(body, "text").Trim());
+        if (text.Length == 0)
+            return (400, new { error = "Empty message" });
+        if (text.StartsWith('/'))
+            return (400, new { error = "Slash commands only work at the PC." });
+        if (RunningId is not null)
+            return (409, new { error = "A reply is running; stop it first." });
+        if (LauncherLogic.FindWorkflowRoot() is not { } root)
+            return (500, new { error = "The engine folder (engine/orchestrator.py) was not found beside this host." });
+        var c = id.Length == 0 ? _store.Create("", "chat") : _store.Get(id);
+        if (c is null)
+            return (404, new { error = "No such conversation" });
+        if (id.Length == 0)
+            c.Worker = _settings.ChatWorker;
+        var title = c.Messages.Count == 0;
+        c.Messages.Add(new("user", text, DateTimeOffset.Now));
+        _store.Save(c);
+        var request = Path.Combine(Path.GetTempPath(), $"y-lai-lab-chat-{Guid.NewGuid():N}.json");
+        try
+        {
+            var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(Path.GetTempPath(), "y-lai-lab-chat-" + c.Id)).Path;
+            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, c.Messages, title: title));
+            _run = Process.Start(LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request))!;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            System.IO.File.Delete(request);
+            return (500, new { error = x.Message });
+        }
+        (RunningId, _replyText) = (c.Id, "");
+        _ = Task.Run(() => Pump(_run, c.Id, request));
+        return (200, new { id = c.Id, queued = false });
+    }
+
+    // The engine's lines (off the UI thread): its events go to the phone as they come; at the end the reply is saved on the UI thread.
+    private async Task Pump(Process process, string id, string request)
+    {
+        string? reply = null, title = null;
+        var stderr = process.StandardError.ReadToEndAsync();
+        while (await process.StandardOutput.ReadLineAsync() is { } line)
+        {
+            if (LauncherLogic.TryParseEvent(line) is not { } ev)
+                continue;
+            var json = line[LauncherLogic.EventPrefix.Length..];
+            _events.Publish(id, json);
+            var (kind, text) = (Str(ev, "e"), Str(ev, "text"));
+            if (kind == "delta" && Str(ev, "kind") == "answer")
+                ui.Post(() => _replyText += text);
+            else if (kind is "chat_reply")
+                reply = text;
+            else if (kind == "chat_title")
+                title = text;
+        }
+        await process.WaitForExitAsync();
+        var failed = process.ExitCode != 0 && reply is null ? (await stderr).Trim() : "";
+        try { System.IO.File.Delete(request); } catch (IOException) { }
+        ui.Post(() =>
+        {
+            if (_store.Get(id) is { } c)
+            {
+                if (reply is not null || _replyText.Length > 0)
+                    c.Messages.Add(new("assistant", reply ?? _replyText, DateTimeOffset.Now));
+                else if (failed.Length > 0)
+                    c.Messages.Add(new("assistant", "The engine stopped: " + failed.Split('\n')[^1], DateTimeOffset.Now));
+                if (title is { Length: > 0 } && c.Title is null)
+                    c.Title = title;
+                _store.Save(c);
+            }
+            (RunningId, _run, _replyText) = (null, null, "");
+            process.Dispose();
+            _events.Publish(id, """{"e":"saved"}""");
+        });
+    }
+
+    private static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+
+    public (int, object) Stop(JsonElement body)
+    {
+        if (RunningId is null || WebApi.Field(body, "id") != RunningId)
+            return (409, new { error = "Nothing is running there." });
+        StopRun();
+        return (200, new { ok = true });
+    }
+
+    // What was said so far is kept (Pump saves it when the engine has exited).
+    internal void StopRun()
+    {
+        try { _run?.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+    }
+
+    public (int, object) Answer(JsonElement body) => (409, new { error = "That request was already answered." });
+
+    private static readonly (int, object) NoSuch = (404, new { error = "No such conversation" });
+    private static readonly (int, object) No = WebApi.Unsupported;
+
+    // Supported families' members this host does not have yet: 501 like an unsupported family.
+    public (int, object) PicturePreview(string id) => No;
+    public (int, object) RenameChat(string id, JsonElement body) => No;
+    public (int, object) ArchiveChat(string id, JsonElement body) => No;
+    public (int, object) MoveChat(string id, JsonElement body) => No;
+    public (int, object) File(string? path, int width) => WebApi.NotFound;
+    public (int, object) Upload(string? fileName, byte[] body) => No;
+    public Task<List<ImageShare.Model>?> SharedImageModels() => Task.FromResult<List<ImageShare.Model>?>(null);
+    public (int, object) Composer(List<ImageShare.Model>? shared) => No;
+    public (int, object) SetComposer(JsonElement body, List<ImageShare.Model>? shared) => No;
+
+    // ---- sync/share: this PC first, then the owner's other PCs on the tailnet, each asked for its /api/hello (MainWindow.WebPcs).
+    public async Task<object> Pcs()
+    {
+        var t = tailnet();
+        var peers = t?.MyWindowsPcs.Where(p => p.DnsName.Length > 0).ToList() ?? [];
+        var answers = await Task.WhenAll(peers.Select(async p =>
+        {
+            try { return JsonNode.Parse(await ProbeHttp.GetStringAsync($"https://{p.DnsName}/api/hello")) as JsonObject; }
+            catch (Exception x) when (x is HttpRequestException or TaskCanceledException or JsonException) { return null; }
+        }));
+        return peers.Select((p, i) => new { pc = answers[i]?["pc"]?.ToString() ?? p.Name, dnsName = p.DnsName, online = answers[i] is not null, self = false })
+            .Prepend(new { pc = PcName, dnsName = t?.DnsName ?? "", online = true, self = true }).ToList();
+    }
+
+    // ---- settings: the shape of MainWindow.WebSettings. The desktop-only ones (theme, accent, links, computer use...) are kept as
+    // sent for the desktop app on this data folder; nothing here applies them. Start with Windows and Share models are refused.
+    // ponytail: themes and accents copied from MainWindow (WebThemes, AccentColors, AccentKey); move them to Core if they change.
+    private static readonly (string Key, string Name)[] Themes =
+        [("Flat", "Flat"), ("Gold", "Track Gold"), ("Glass", "Liquid Glass"), ("Oled", "OLED"), ("Graphite", "Graphite"),
+         ("Parchment", "Parchment"), ("ParchmentDark", "Dark Parchment"), ("Beautiful", "Beautiful UI")];
+    private static readonly (string Key, string Name, string Color)[] Accents =
+        [("Green", "Green", "#3DDC84"), ("Aqua", "Aqua", "#1FC8C8"), ("Purple", "Purple", "#9B6BFF"), ("LightBlue", "Light blue", "#6EA8FF"),
+         ("Navy", "Navy blue", "#2B4FB0"), ("Gold", "Track gold", "#D4A017"), ("Blue", "Flat blue", "#4C8DFF"), ("Pink", "Pink", "#FF6FB5"),
+         ("Orange", "Orange", "#FF8A3D"), ("Silver", "Light gray", "#C0C0C0"), ("Peru", "Peru", "#CF8E4E"), ("Clay", "Clay", "#C15F3C")];
+    private string AccentKey => _settings.ThemeAccents.TryGetValue(_settings.Theme, out var key) && Accents.Any(x => x.Key == key) ? key
+        : _settings.Theme switch { "Gold" => "Gold", "Glass" => "LightBlue", "Oled" => "Purple", "Graphite" => "Silver", "Parchment" or "ParchmentDark" => "Clay", _ => "Blue" };
+
+    public object Settings()
+    {
+        var (s, all) = (_settings, _stats.Combined());
+        return new
+        {
+            general = new
+            {
+                startWithWindows = false, notifyWhenDone = s.NotifyWhenDone, linkOpen = s.LinkOpen, followTabs = s.FollowTabs is >= 3 and <= 10 ? s.FollowTabs : 11,
+                computerUse = s.ComputerUse, computerApps = s.ComputerApps, stats = $"{UsageStats.Short(all.Lifetime)} tokens · longest task {UsageStats.Duration(all.LongestTaskSeconds)}",
+                phoneApp = new { on = true, address = DnsName.Length > 0 ? $"https://{DnsName}/" : "" },
+            },
+            appearance = new
+            {
+                theme = s.Theme, themes = Themes.Select(t => new { key = t.Key, name = t.Name }), accent = AccentKey,
+                accents = Accents.Select(a => new { key = a.Key, name = a.Name, color = a.Color }), centerChat = s.CenterChat,
+                readingSize = s.ReadingSize, emoji = s.Emoji, contextPercent = s.ContextPercent, suggestNext = s.SuggestNext,
+            },
+            models = new { keepLoaded = s.ChatKeepLoaded, multiModel = s.MultiModel, share = new { on = s.ShareModels } },
+            agents = new { workflow = s.WorkflowMode, codeEngine = s.CodeEngine, fullAccess = s.FullAccess, sandboxNetwork = s.SandboxNetwork },
+            plugins = new { ponytail = s.Ponytail },
+            about = new { version = LauncherLogic.VersionText(), pc = PcName },
+        };
+    }
+
+    // {key, value}: one setting by the GET's leaf name, checked as the desktop checks it, then saved.
+    public (int, object) SetSettings(JsonElement body)
+    {
+        var (s, key) = (_settings, WebApi.Field(body, "key"));
+        var value = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("value", out var v) ? v : default;
+        bool? flag = value.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
+        var text = value.ValueKind == JsonValueKind.String ? value.GetString()! : null;
+        bool Flag(Action<bool> set) { if (flag is { } f) set(f); return flag is not null; }
+        bool Pick(string[] allowed, Action<string> set) { if (text is not null && allowed.Contains(text)) { set(text); return true; } return false; }
+        if (key is "startWithWindows" or "share" or "share.on")
+            return (409, new { error = "Not available on this PC" });
+        if (key is "workflow" or "codeEngine" && RunningId is not null && text != (key == "workflow" ? s.WorkflowMode : s.CodeEngine))
+            return (409, new { error = "Wait for the reply or run to finish" });
+        bool? ok = key switch
+        {
+            "notifyWhenDone" => Flag(f => s.NotifyWhenDone = f),
+            "linkOpen" => Pick(["", "app", "default"], t => s.LinkOpen = t),
+            "followTabs" => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var tabs) && tabs is >= 3 and <= 11 && (s.FollowTabs = tabs == 11 ? 0 : tabs) >= 0,
+            "computerUse" => Flag(f => s.ComputerUse = f),
+            "theme" => Pick(Themes.Select(t => t.Key).ToArray(), t => s.Theme = t),
+            "accent" => Pick(Accents.Select(a => a.Key).ToArray(), t => s.ThemeAccents[s.Theme] = t),
+            "centerChat" => Flag(f => s.CenterChat = f),
+            "readingSize" => Pick(["compact", "comfortable", "large"], t => s.ReadingSize = t),
+            "emoji" => Pick(["none", "less", "standard", "more"], t => s.Emoji = t),
+            "contextPercent" => Flag(f => s.ContextPercent = f),
+            "suggestNext" => Flag(f => s.SuggestNext = f),
+            "keepLoaded" => Flag(f => s.ChatKeepLoaded = f),
+            "multiModel" => Pick(["never", "fit", "always"], t => s.MultiModel = t),
+            "workflow" => Pick(["dual", "tri", "solo"], t => s.WorkflowMode = t),
+            "codeEngine" => Pick(["", "pi"], t => s.CodeEngine = t),
+            "fullAccess" => Flag(f => s.FullAccess = f),
+            "sandboxNetwork" => Flag(f => s.SandboxNetwork = f),
+            "ponytail" => Pick(["", "lite", "full", "ultra"], t => s.Ponytail = t),
+            _ => null,
+        };
+        if (ok is null)
+            return (400, new { error = $"Unknown setting {key}" });
+        if (ok == false)
+            return (400, new { error = $"Bad value for {key}" });
+        s.Save();
+        return (200, new { ok = true, settings = Settings() });
+    }
+
+    public (int, object) ResetStats()
+    {
+        (_stats.Lifetime, _stats.LongestTaskSeconds) = (0, 0);
+        _stats.Daily.Clear();
+        _stats.Others.Clear(); // until the PCs next sync (each keeps its own)
+        _stats.Save();
+        return (200, new { ok = true, settings = Settings() });
+    }
+
+    public (int, object) Usage()
+    {
+        var (all, today) = (_stats.Combined(), DateTime.Today);
+        return (200, new
+        {
+            lifetime = _stats.Lifetime, combined = all.Lifetime, longestTask = all.LongestTaskSeconds,
+            peak = all.Peak, longestStreak = all.LongestStreak, currentStreak = all.CurrentStreak(today),
+            days = Enumerable.Range(-6, 7).Select(i => UsageStats.Key(today.AddDays(i))).Select(day => new { day, tokens = all.Daily.GetValueOrDefault(day) }).ToList(),
+            pcs = _stats.Others.Select(o => new { name = o.Key, lifetime = o.Value.Lifetime }).Prepend(new { name = PcName, lifetime = _stats.Lifetime }).ToList(),
+        });
+    }
+
+    // ---- workers/models: the model lists and favorites (MainWindow.WebModels.cs); editing a worker stays on the desktop (501).
+    // The installed GGUFs as the desktop's picker lists them (FetchModelChoicesAsync + DescribeChoices), read off the UI thread.
+    // ponytail: an image model is told by its missing tokenizer only (the picker also checks the architecture list); uncached.
+    public async Task<(int, object)> LocalModels()
+    {
+        var (folder, favorites) = await ui.InvokeAsync(() => (_settings.ModelsFolder ?? "", _settings.LocalFavorites.ToHashSet()));
+        var models = await Task.Run(() => LauncherLogic.FindLocalGgufs(folder, LauncherLogic.HubCache())
+            .Select(g => (Label: ModelShare.DisplayId(g), Gguf: g)).DistinctBy(x => x.Label).OrderBy(x => x.Label, StringComparer.OrdinalIgnoreCase)
+            .Select(x =>
+            {
+                var meta = LauncherLogic.ReadGgufMetadata(x.Gguf.File);
+                var (size, vision) = VramEstimate.FileSizes(x.Gguf.File);
+                var image = meta is not null && !meta.ContainsKey("tokenizer.ggml.model");
+                var quant = x.Gguf.Variant is { Length: > 0 } q ? q : LauncherLogic.QuantOfFileType(meta?.GetValueOrDefault("general.file_type"));
+                return new
+                {
+                    label = x.Label, display = x.Label.Split("  ·  ")[0], group = image ? "image" : vision > 0 ? "vision" : "text", size,
+                    quant = quant.Length > 0 ? quant : "—", favorite = favorites.Contains(x.Label), pickable = !image,
+                };
+            }).ToList());
+        return (200, new { models });
+    }
+
+    // {kind: local|remote, id, on}: a starred local model (its label) or remote one ("<service id>|<model id>").
+    public (int, object) Favorite(JsonElement body)
+    {
+        var (kind, id) = (WebApi.Field(body, "kind"), WebApi.Field(body, "id").Trim());
+        bool? on = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("on", out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+        if (kind is not ("local" or "remote") || id.Length == 0 || on is null)
+            return (400, new { error = "Send kind (local or remote), id and on" });
+        var list = kind == "local" ? _settings.LocalFavorites : _settings.RemoteFavorites;
+        list.Remove(id);
+        if (on == true)
+            list.Add(id);
+        _settings.Save();
+        return (200, new { ok = true });
+    }
+
+    private static bool NetFailure(Exception e) => e is HttpRequestException or TaskCanceledException or InvalidOperationException or UriFormatException or JsonException;
+    private static bool HasKey(string keyEnv) => keyEnv.Trim() is { Length: > 0 } name && (ApiKeys.Has(name) || Environment.GetEnvironmentVariable(name) is { Length: > 0 });
+    private static string? Key(string name) => name.Trim() is not { Length: > 0 } n ? null
+        : ApiKeys.Get(n) is { Length: > 0 } key ? key : Environment.GetEnvironmentVariable(n) is { Length: > 0 } env ? env : null;
+
+    public async Task<(int, object)> PrimaryModels()
+    {
+        if (await ui.InvokeAsync(() => _settings.ShareHost) is not { Length: > 0 } host)
+            return (404, new { error = "No primary PC is set" });
+        try
+        {
+            var models = await RemoteCatalog.FetchModelsAsync(Http, ModelShare.ChatUrl(host), Key(ModelShare.KeyEnv), CancellationToken.None);
+            return (200, new { host, models = models.Select(m => new { id = m.Id }).ToList() });
+        }
+        catch (Exception e) when (NetFailure(e)) { return (502, new { error = "Could not list the primary PC's models: " + e.Message }); }
+    }
+
+    public (int, object) RemoteServices() => (200, new
+    {
+        services = RemoteCatalog.Services.Select(s => new
+        {
+            id = s.Id, name = s.Name, baseUrl = s.BaseUrl, keyEnv = s.KeyEnv, hasKey = HasKey(s.KeyEnv), hasProviders = s.HasProviders, modelsNeedKey = s.ModelsNeedKey,
+        }).ToList(),
+        favorites = _settings.RemoteFavorites.ToList(),
+    });
+
+    // ponytail: a custom baseUrl may be any address this PC reaches (a LAN one too), as the desktop's; owner-only route, no key sent.
+    public async Task<(int, object)> RemoteModels(string id, string baseUrl)
+    {
+        if (RemoteCatalog.Services.FirstOrDefault(s => s.Id == id) is not { } service)
+            return (400, new { error = "Unknown service" });
+        var custom = service.BaseUrl.Length == 0;
+        var url = custom ? baseUrl.Trim() : service.BaseUrl;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            return (400, new { error = "Send the custom server's http(s) address as baseUrl" });
+        var key = custom ? null : Key(service.KeyEnv);
+        if (service.ModelsNeedKey && !custom && key is null)
+            return (409, new { error = $"Add a key for {service.Name} on the PC" });
+        try
+        {
+            var models = await RemoteCatalog.FetchModelsAsync(Http, url, key, CancellationToken.None);
+            return (200, new
+            {
+                models = models.Select(m => new { id = m.Id, name = m.Name, vision = (bool?)null, priceIn = m.InputPerM, priceOut = m.OutputPerM, context = m.ContextLength }).ToList(),
+            });
+        }
+        catch (Exception e) when (NetFailure(e)) { return (502, new { error = $"Could not load {service.Name}'s models: {e.Message}" }); }
+    }
+
+    public async Task<(int, object)> RemoteProviders(string model)
+    {
+        if (model.Trim().Length == 0)
+            return (400, new { error = "Send the model's id" });
+        try
+        {
+            var rows = await RemoteCatalog.FetchProvidersAsync(Http, model, CancellationToken.None, Key("OPENROUTER_API_KEY"));
+            return (200, new
+            {
+                providers = rows.Select(r => new
+                {
+                    name = r.Name, tag = r.Tag, priceIn = r.InputPerM, priceOut = r.OutputPerM, latency = r.LatencySeconds, tps = r.ThroughputTps, uptime = r.Uptime,
+                    quant = r.Quantization, vision = r.Vision,
+                }).ToList(),
+            });
+        }
+        catch (Exception e) when (NetFailure(e)) { return (502, new { error = "Could not load OpenRouter's providers: " + e.Message }); }
+    }
+
+    // The workers and their editing: the desktop's (its worker tabs and config.json writes), 501 here.
+    public (int, object) Workers() => No;
+    public (int, object) AddWorker() => No;
+    public Task<(int, object)> Worker(string role) => Task.FromResult(No);
+    public Task<(int, object)> WorkerPost(string rest, JsonElement body) => Task.FromResult(No);
+
+    // Unsupported families: WebApi answers 501 before calling these.
+    private static NotSupportedException Never => new("WebApi gates this family (Supports)");
+    public (int, object) NewProject(JsonElement body) => throw Never;
+    public (int, object) RenameProject(string id, JsonElement body) => throw Never;
+    public (int, object) DeleteProject(string id) => throw Never;
+    public (int, object) Code(string method, string rest, IReadOnlyDictionary<string, string> query, JsonElement body) => throw Never;
+    public (int, object) FsDirs(string? path) => throw Never;
+    public Task<(int, object)> Skills() => throw Never;
+    public (int, object) Skill(string? key) => throw Never;
+    public (int, object) SetSkill(JsonElement body) => throw Never;
+    public (int, object) FavoriteSkill(JsonElement body) => throw Never;
+    public (int, object) NewSkill(JsonElement body) => throw Never;
+    public (int, object) SaveSkill(JsonElement body) => throw Never;
+    public (int, object) DeletePicture(string path) => throw Never;
+    public (int, object) Images(List<ImageShare.Model>? shared) => throw Never;
+    public (int, object) ImagesStatus() => throw Never;
+    public (int, object) ImagesPreview() => throw Never;
+    public (int, object) ImagesPicture(string? path) => throw Never;
+    public (int, object) GenerateImages(JsonElement body, List<ImageShare.Model>? shared) => throw Never;
+    public (int, object) CancelImages() => throw Never;
+    public (int, object) UnqueueImages(JsonElement body) => throw Never;
+    public (int, object) Terminal(string? since) => throw Never;
+    public (int, object) TerminalPost(string action, JsonElement body) => throw Never;
+    public (int, object) Browser() => throw Never;
+    public Task<(int, object)> BrowserShot() => throw Never;
+    public Task<(int, object)> BrowserAct(string action, JsonElement body) => throw Never;
+    public (int, object) DictateState() => throw Never;
+    public Task<(int, object)> Dictate(byte[] body) => throw Never;
+    public (int, object) VoiceState() => throw Never;
+    public (int, object) SetVoice(JsonElement body) => throw Never;
+    public Task<(int, object)> Speak(JsonElement body) => throw Never;
+    public Task<(int, object)> SpeakPlan(JsonElement body) => throw Never;
+    public Task<(int, object)> SystemStats() => throw Never;
+    public Task<(int, object)> Unload() => throw Never;
+    public Task<(int, object)> Knowledge(IReadOnlyDictionary<string, string> query) => throw Never;
+    public Task<(int, object)> SetKnowledge(JsonElement body) => throw Never;
+    public Task<(int, object)> Strata() => throw Never;
+    public Task<(int, object)> SetStrata(JsonElement body) => throw Never;
+    public Task<(int, object)> Basalt() => throw Never;
+    public Task<(int, object)> SetBasalt(JsonElement body) => throw Never;
+
+    // A temp data folder with one stored chat and settings naming a models folder with one GGUF: the list shows the chat, an
+    // unsupported family answers 501, hello names this PC, settings read what is stored and a write is saved, the GGUF is listed.
+    internal static void SelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("Headless host self-test: " + what);
+        }
+        const string variable = "AGENT_ORCHESTRATOR_DATA";
+        var (before, data) = (Environment.GetEnvironmentVariable(variable), Path.Combine(Path.GetTempPath(), $"y-lai-lab-host-test-{Guid.NewGuid():N}"));
+        var hubBefore = Environment.GetEnvironmentVariable("HF_HUB_CACHE");
+        Environment.SetEnvironmentVariable(variable, data);
+        Environment.SetEnvironmentVariable("HF_HUB_CACHE", Path.Combine(data, "no-hub")); // never the real cache
+        try
+        {
+            var store = new ConversationStore(AppSettings.DataRoot);
+            var stored = store.Create("", "chat")!;
+            stored.Messages.Add(new("user", "hello there", DateTimeOffset.Now));
+            store.Save(stored);
+            var models = Directory.CreateDirectory(Path.Combine(data, "models")).FullName;
+            System.IO.File.WriteAllBytes(Path.Combine(models, "TestModel-Q4_K_M.gguf"), new byte[64]);
+            new AppSettings { ModelsFolder = models, Emoji = "less" }.Save();
+            using var ui = new UiLoop();
+            var api = new WebApi(new HeadlessHost(ui, () => null), ui);
+            (int, JsonElement) Call(string method, string path, string json = "")
+            {
+                var (status, body) = api.Handle(method, path, new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(json), "", null).GetAwaiter().GetResult();
+                return (status, JsonSerializer.SerializeToElement(body));
+            }
+            var (s, list) = Call("GET", "/api/conversations");
+            Check(s == 200 && list.GetProperty("recents").EnumerateArray().Any(e => e.GetProperty("id").GetString() == stored.Id), "conversations: " + list);
+            Check(Call("POST", "/api/images/generate").Item1 == 501, "images answer 501");
+            var (h, hello) = Call("GET", "/api/hello");
+            Check(h == 200 && hello.GetProperty("pc").GetString() == Environment.MachineName, "hello: " + hello);
+            static string Emoji(JsonElement settings) => settings.GetProperty("appearance").GetProperty("emoji").GetString()!;
+            var (g, settings) = Call("GET", "/api/settings");
+            Check(g == 200 && Emoji(settings) == "less", "settings read the stored value: " + settings);
+            var (w, wrote) = Call("POST", "/api/settings", """{"key":"emoji","value":"more"}""");
+            Check(w == 200 && Emoji(wrote.GetProperty("settings")) == "more" && Emoji(Call("GET", "/api/settings").Item2) == "more" && AppSettings.Load().Emoji == "more",
+                "a settings write is saved: " + wrote);
+            Check(Call("POST", "/api/settings", """{"key":"emoji","value":"lots"}""").Item1 == 400, "a bad value is 400");
+            var (m, local) = Call("GET", "/api/models/local");
+            Check(m == 200 && local.GetProperty("models").EnumerateArray().Any(e => e.GetProperty("label").GetString() == "TestModel-Q4_K_M"), "local models: " + local);
+            Check(Call("GET", "/api/workers").Item1 == 501, "workers answer 501");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, before);
+            Environment.SetEnvironmentVariable("HF_HUB_CACHE", hubBefore);
+            try { Directory.Delete(data, true); } catch (IOException) { }
+        }
+    }
+}

@@ -1329,15 +1329,18 @@ internal static class LauncherLogic
         return backup;
     }
 
-    public static string FindPython()
+    public static string FindPython() => FindPython(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("PATH") ?? "");
+
+    // Windows: python.exe; elsewhere python3 first (most distributions have no plain python), then python.
+    internal static string FindPython(bool windows, string path)
     {
-        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var candidate = Path.Combine(directory.Trim('"'), PlatformPaths.Exe("python"));
-            if (File.Exists(candidate))
-                return candidate;
-        }
+        foreach (var name in windows ? ["python"] : new[] { "python3", "python" })
+            foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var candidate = Path.Combine(directory.Trim('"'), PlatformPaths.Exe(name, windows));
+                if (File.Exists(candidate))
+                    return candidate;
+            }
 
         throw new FileNotFoundException("Python was not found in PATH. Install Python 3.11 or newer and enable Add Python to PATH.");
     }
@@ -2376,6 +2379,18 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("ServesModel: the state file's model_file decides whether a model is loaded");
         }
         finally { File.Delete(state); }
+        var bins = Directory.CreateTempSubdirectory("ao-python-").FullName;
+        try
+        {
+            var (a, z) = (Directory.CreateDirectory(Path.Combine(bins, "a")).FullName, Directory.CreateDirectory(Path.Combine(bins, "z")).FullName);
+            File.WriteAllText(Path.Combine(a, "python"), "");
+            File.WriteAllText(Path.Combine(z, "python3"), "");
+            File.WriteAllText(Path.Combine(a, "python.exe"), "");
+            var path = a + Path.PathSeparator + z;
+            if (FindPython(false, path) != Path.Combine(z, "python3") || FindPython(true, path) != Path.Combine(a, "python.exe") || FindPython(false, a) != Path.Combine(a, "python"))
+                throw new InvalidOperationException("FindPython: python3 first off Windows (then python), python.exe on Windows");
+        }
+        finally { Directory.Delete(bins, true); }
         if (FormatElapsed((TimeSpan?)null) != "—" || FormatElapsed(TimeSpan.FromSeconds(65)) != "1:05" ||
             FormatElapsed(TimeSpan.FromSeconds(3725)) != "1:02:05" || FormatElapsed(TimeSpan.FromHours(25)) != "25:00:00")
             throw new InvalidOperationException("Elapsed time formatting failed.");
