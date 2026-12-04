@@ -51,6 +51,7 @@ public partial class App : Application
             ImageGen.ImageGenSelfTest();
             ImageMetadata.SelfTest();
             ModelShare.SelfTest();
+            WorkerSetting.SelfTest();
             Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();

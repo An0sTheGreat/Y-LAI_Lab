@@ -1444,10 +1444,39 @@ public partial class MainWindow
         var barRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { cancel, save } };
         DockPanel.SetDock(barRight, Dock.Right);
         var barLeft = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { barLabel, badge, presets, saveTo } };
+        // The padlock, rightmost in the band and outside what it disables: a locked worker's settings stay shown but greyed,
+        // and every write refuses (SaveWorkerModel); the worker still runs. A click toggles it and saves at once.
+        var lockGlyph = new TextBlock { Style = (Style)FindResource("RailGlyph"), FontSize = 13 };
+        var lockButton = new Button
+        {
+            Content = lockGlyph, Tag = "WorkerLock", Style = (Style)FindResource("GhostButton"), Width = 28, Height = 28, Padding = new Thickness(0),
+            Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+        };
+        DockPanel.SetDock(lockButton, Dock.Right);
+        void SyncLock()
+        {
+            var locked = card.Config.Locked;
+            lockGlyph.Text = locked ? "" : ""; // Lock / Unlock
+            if (locked)
+                lockGlyph.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            else
+                lockGlyph.ClearValue(TextBlock.ForegroundProperty);
+            lockButton.ToolTip = locked ? "Locked: settings can't be changed\nUnlock to change settings" : "Lock these settings against changes";
+            System.Windows.Automation.AutomationProperties.SetName(lockButton, locked ? "Unlock settings" : "Lock settings");
+            body.IsEnabled = barLeft.IsEnabled = barRight.IsEnabled = !locked;
+        }
+        lockButton.Click += (_, _) =>
+        {
+            card.Config.Locked = !card.Config.Locked;
+            SaveWorkers();
+            SyncLock();
+            Log($"{card.Title}: model settings {(card.Config.Locked ? "locked" : "unlocked")}");
+        };
+        SyncLock();
         var radius = (CornerRadius)FindResource("ControlRadius");
         var bar = new Border
         {
-            Child = new DockPanel { Children = { barRight, barLeft } }, Padding = new Thickness(20, 12, 20, 12), BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = new DockPanel { Children = { lockButton, barRight, barLeft } }, Padding = new Thickness(20, 12, 20, 12), BorderThickness = new Thickness(0, 0, 0, 1),
             Background = new SolidColorBrush(Color.FromArgb(0x26, 0, 0, 0)), CornerRadius = new CornerRadius(radius.TopLeft, radius.TopRight, 0, 0),
         };
         bar.SetResourceReference(Border.BorderBrushProperty, "Border");
@@ -1659,6 +1688,8 @@ public partial class MainWindow
     private Dictionary<string, string> SaveWorkerModel(RoleCard card, string path, JsonObject? role, Dictionary<string, string> fields, ModelChoice? choice,
         LauncherLogic.RemoteRole? remote, LauncherLogic.RemoteRole? remoteNow, Dictionary<string, string> inherits, WorkerEdit? custom, string chatPrompt)
     {
+        if (card.Config.Locked)
+            return new() { [""] = WorkerSetting.LockedText };
         if (card.IsCustom)
         {
             var w = card.Config;
@@ -2139,6 +2170,47 @@ public partial class MainWindow
     private static T? SmokeFind<T>(DependencyObject d, Func<T, bool> match) where T : DependencyObject =>
         d is T t && match(t) ? t : LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().Select(c => SmokeFind(c, match)).FirstOrDefault(r => r is not null);
     private static void SmokeClick(ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    // The padlock: locked, LEAD's settings stay shown but greyed (the padlock live) and the phone's save is refused with
+    // config.json untouched; unlocked, they are live again.
+    private async Task<bool> WorkerLockSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: worker lock: {what}"); return false; }
+        var planner = CardFor("planner")!;
+        SelectWorker(planner);
+        RefreshWorkerTab(force: true);
+        await Task.Delay(200);
+        Button? Padlock() => SmokeFind<Button>(WorkerSettingsHost, b => b.Tag as string == "WorkerLock");
+        bool Live(string tag) => SmokeFind<Control>(WorkerSettingsHost, c => c.Tag as string == tag) is { IsEnabled: true };
+        bool SaveLive() => SmokeFind<Button>(WorkerSettingsHost, b => b.Content as string == "Save") is { IsEnabled: true };
+        try
+        {
+            if (planner.Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
+                return Fail("unlocked at the start");
+            SmokeClick(Padlock()!);
+            if (!planner.Config.Locked || _settings.Workers.FirstOrDefault(w => w.Id == "planner") is not { Locked: true })
+                return Fail("the lock is saved with the worker");
+            if (Padlock() is not { IsEnabled: true } || Live("ModelPresets") || Live("temperature") || SaveLive())
+                return Fail("locked: the settings greyed, the padlock live");
+            var config = File.ReadAllBytes(ActiveConfigPath());
+            var (status, _) = await WebWorkerPost("planner/save", JsonDocument.Parse("""{"fields":{"temperature":"0.11"}}""").RootElement);
+            if (status != 423 || !File.ReadAllBytes(ActiveConfigPath()).SequenceEqual(config))
+                return Fail($"the phone's save of a locked worker answered {status}");
+            SmokeClick(Padlock()!);
+            if (planner.Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
+                return Fail("unlocked again: the settings live");
+            return true;
+        }
+        finally
+        {
+            if (planner.Config.Locked)
+            {
+                planner.Config.Locked = false;
+                SaveWorkers();
+                RefreshWorkerTab(force: true);
+            }
+        }
+    }
     private TextBox SmokeField(string key) => SmokeFind<TextBox>(WorkerSettingsHost, t => t.Tag as string == key)!;
     private Button SmokeButton(string label) => SmokeFind<Button>(WorkerSettingsHost, b => b.Content as string == label)!;
     private FrameworkElement? SmokeTab(RoleCard card)
