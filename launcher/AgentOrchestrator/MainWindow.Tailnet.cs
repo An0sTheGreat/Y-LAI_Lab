@@ -21,6 +21,8 @@ public partial class MainWindow
     private void InitTailnet()
     {
         _tailnetTimer.Tick += async (_, _) => await TailnetTickAsync();
+        _tailnetTimer.Tick += (_, _) => RefreshSyncStatus(); // "Synced · 5m ago" stays current
+        SyncStateChanged += RefreshSyncStatus;
         _tailnetTimer.Start();
         _ = TailnetTickAsync();
     }
