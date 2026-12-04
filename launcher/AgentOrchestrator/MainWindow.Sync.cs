@@ -47,8 +47,9 @@ public partial class MainWindow
             await SyncNowAsync();
     }
 
-    // The primary PC's POST /share/sync, on the UI thread (SyncStore is used from it only).
-    private ImageShare.Response ServeSync(ImageShare.Request request)
+    // The primary PC's POST /share/sync, on the UI thread (SyncStore is used from it only). Skills arriving: this PC's skills are
+    // scanned first, so an edit here not yet recorded meets them as a record (newest wins), never as a folder written over.
+    private async Task<ImageShare.Response> ServeSync(ImageShare.Request request)
     {
         if (!_settings.ShareModels)
             return ImageShare.Error(403, "This PC is not the primary");
@@ -57,6 +58,8 @@ public partial class MainWindow
         catch (JsonException) { asked = null; }
         if (SyncStore.Invalid(asked, DateTime.UtcNow) is { } refused)
             return ImageShare.Error(400, refused);
+        if (asked!.Changes.Any(c => c.Kind == "skill"))
+            await ScanSkillsAsync();
         var taken = new List<SyncRecord>();
         var reply = _sync.Exchange(asked!, Environment.MachineName, taken); // a newer protocol: HttpError 426, answered by the server
         SaveSync();
