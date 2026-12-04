@@ -5,13 +5,12 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Windows.Threading;
 
 namespace AgentOrchestrator;
 
 // System Monitoring (INTELLIGENCE LAB): live CPU, RAM and NVIDIA GPU stats for this PC and the account's other online PCs.
 // This PC's machine stats are sampled at most every Sample (CPU from GetSystemTimes deltas, RAM from GlobalMemoryStatusEx, the
-// first GPU from one nvidia-smi query) by one read at a time (Sampler): a caller that finds the sample stale awaits the read in progress.
+// first GPU from one nvidia-smi query; on Linux CPU and RAM from /proc/stat and /proc/meminfo) by one read at a time (Sampler): a caller that finds the sample stale awaits the read in progress.
 // Another PC answers GET /system/stats (ImageShare.StatsPath) on its stats-only listener (ModelShare.StatsPort, bound to its Tailscale
 // IPv4 while signed in, independent of model sharing), only to a caller whose Tailscale whois is this PC's own account
 // (Tailscale.MayPair, as /share/pair); SystemMonitor polls every PC while the page is open.
@@ -76,16 +75,49 @@ internal static class SystemStats
     private static Machine ReadMachine()
     {
         double? cpu = null;
-        if (GetSystemTimes(out var idle, out var kernel, out var user)) // kernel time includes idle time
+        (long Idle, long Total)? times = null;
+        long used = 0, total = 0;
+        if (OperatingSystem.IsWindows())
         {
-            var now = (idle, kernel + user);
+            if (GetSystemTimes(out var idle, out var kernel, out var user)) // kernel time includes idle time
+                times = (idle, kernel + user);
+            var mem = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+            if (GlobalMemoryStatusEx(ref mem))
+                (used, total) = ((long)(mem.TotalPhys - mem.AvailPhys), (long)mem.TotalPhys);
+        }
+        else
+        {
+            try
+            {
+                times = ParseProcStat(File.ReadLines("/proc/stat").First());
+                var (totalKb, availableKb) = ParseMeminfo(File.ReadAllText("/proc/meminfo"));
+                (used, total) = ((totalKb - availableKb) * 1024, totalKb * 1024);
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or InvalidOperationException) { } // no /proc: no figures
+        }
+        if (times is { } now)
+        {
             if (DateTime.UtcNow - _lastCpuAt <= CpuGap)
                 cpu = CpuPct(_lastCpu, now);
             (_lastCpu, _lastCpuAt) = (now, DateTime.UtcNow);
         }
-        var mem = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
-        var (used, total) = GlobalMemoryStatusEx(ref mem) ? ((long)(mem.TotalPhys - mem.AvailPhys), (long)mem.TotalPhys) : (0L, 0L);
         return new(cpu, used, total, ReadGpu());
+    }
+
+    // /proc/meminfo: MemTotal and MemAvailable in kB (0 for a line that is missing).
+    internal static (long TotalKb, long AvailableKb) ParseMeminfo(string text)
+    {
+        long Field(string name) => text.Split('\n').FirstOrDefault(l => l.StartsWith(name + ":", StringComparison.Ordinal)) is { } line &&
+            long.TryParse(line[(name.Length + 1)..].Trim().Split(' ')[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var kb) ? kb : 0;
+        return (Field("MemTotal"), Field("MemAvailable"));
+    }
+
+    // /proc/stat's first line ("cpu  user nice system idle iowait irq softirq steal guest guest_nice"): idle is idle + iowait;
+    // total is the first 8 fields (guest time is already counted in user and nice).
+    internal static (long Idle, long Total) ParseProcStat(string firstLine)
+    {
+        var f = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).Take(8).Select(x => long.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+        return (f[3] + f[4], f.Sum());
     }
 
     internal static double CpuPct((long Idle, long Total) before, (long Idle, long Total) now) =>
@@ -285,6 +317,8 @@ internal static class SystemStats
         Check(ParseGpu("") is null && ParseGpu("\r\n") is null && ParseGpu("[N/A], [N/A], [N/A], [N/A]") is null, "nvidia-smi: nothing read");
         Check(ParseGpu("12, 1000, 8000, 50\n99, 7000, 7000, 90\n") == new Gpu(12, 1000L << 20, 8000L << 20, 50), "nvidia-smi: two GPUs, the first");
         Check(CpuPct((100, 1000), (150, 1200)) == 75 && CpuPct((0, 0), (0, 0)) == 0, "the CPU from two GetSystemTimes samples");
+        Check(ParseMeminfo("MemTotal:       65536000 kB\nMemFree: 1000 kB\nMemAvailable:   32768000 kB\n") ==(65536000, 32768000), "/proc/meminfo");
+        Check(ParseProcStat("cpu  10 0 5 80 5 0 0 0 0 0") == (85, 100), "/proc/stat: idle + iowait over the first 8 fields");
 
         var at = new DateTime(2026, 11, 30, 9, 0, 0, DateTimeKind.Utc);
         var full = new Snapshot("desk", 12.5, 8L << 30, 32L << 30, 40, 6L << 30, 24L << 30, 63, "Qwen3 8B", true, at);
@@ -417,28 +451,27 @@ internal sealed class SystemMonitor(Func<IReadOnlyList<SystemStats.Peer>> pcs, F
     public bool Running => _timer is not null;
 
     private readonly Dictionary<string, Queue<(double Cpu, double? Gpu)>> _rings = [];
-    private DispatcherTimer? _timer;
+    private Timer? _timer;
     private CancellationTokenSource? _stop;
     private bool _busy;
     private DateTime _startedAt;
 
-    // On the UI thread. Idempotent; the first round starts at once.
+    // On the UI thread. Idempotent; the first round starts at once. Every tick runs its round on the thread Start was called on.
     public void Start()
     {
         if (_timer is not null)
             return;
         _stop = new();
         _startedAt = DateTime.UtcNow;
-        _timer = new DispatcherTimer { Interval = Interval };
-        _timer.Tick += async (_, _) => await RoundAsync();
-        _timer.Start();
+        var ui = SynchronizationContext.Current ?? new SynchronizationContext(); // none (a host without a UI thread): the thread pool
+        _timer = new Timer(_ => ui.Post(_ => _ = RoundAsync(), null), null, Interval, Interval);
         _ = RoundAsync();
     }
 
     // On the UI thread. Idempotent; a round in flight is cancelled and raises nothing.
     public void Stop()
     {
-        _timer?.Stop();
+        _timer?.Dispose();
         _timer = null;
         _stop?.Cancel(); // not disposed: nothing is registered on it once the round's requests end
         _stop = null;

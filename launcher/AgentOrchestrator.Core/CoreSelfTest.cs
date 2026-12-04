@@ -24,5 +24,6 @@ public static class CoreSelfTest
         Basalt.SelfTest();
         SecretStore.SelfTest();
         ApiKeys.SelfTest();
+        SystemStats.SelfTest();
     }
 }
