@@ -131,6 +131,11 @@ public partial class MainWindow
             _ = ApplyStoresAsync(stores);
             apply = apply.Except(stores).ToList();
         }
+        if (apply.Where(r => r.Kind is "profile" or "usage").ToList() is { Count: > 0 } mine)
+        {
+            ApplyProfileRecords(mine);
+            apply = apply.Except(mine).ToList();
+        }
         if (apply.Count == 0)
             return;
         _applying = true;
@@ -149,6 +154,47 @@ public partial class MainWindow
             _syncedRoles = ReadRoles(); // what the reload's SyncCustomWorkers wrote too
         }
         catch (Exception x) { Log("Sync: the changes from another PC were not all applied: " + x.Message); } // never the error dialog
+        finally { _applying = false; }
+    }
+
+    // ---- the profile ("profile" record, id "me": name, picture, when it changed) and usage ("usage" records, one per PC by name)
+
+    private string _pcName = Environment.MachineName; // this PC's usage record id; StoreSyncSmoke plays two PCs
+
+    // After the name or picture is edited here (MainWindow.Profile.cs); never for one taken from another PC (_applying).
+    private void RecordProfile()
+    {
+        if (_settings.Frozen || !SyncsRecords || _applying)
+            return;
+        var own = OwnProfile();
+        RecordChange("profile", "me", StoreRecords.ProfilePayload(own.Name, own.Png, own.Changed));
+    }
+
+    // Each Tailscale tick (TailnetTickAsync): this PC's own usage, when it changed since its record.
+    private void RecordOwnUsage()
+    {
+        if (_settings.Frozen || !SyncsRecords || _applying)
+            return;
+        if (StoreRecords.UsageChange(_stats.Own(), _sync.Get("usage", _pcName)) is { } payload)
+            RecordChange("usage", _pcName, payload);
+    }
+
+    // The profile taken with its own time (TakeProfile), not recorded back; other PCs' usage into Others, never this PC's own.
+    private void ApplyProfileRecords(List<SyncRecord> records)
+    {
+        _applying = true;
+        try
+        {
+            if (records.LastOrDefault(r => r is { Kind: "profile", Id: "me", Deleted: false, Payload: not null }) is { } r
+                && StoreRecords.ProfileFrom(r.Payload!.Value) is var (name, png, changed))
+                TakeProfile(new(name, png ?? "", changed), picture: png is not null);
+            if (StoreRecords.TakeUsage(_stats, records, _pcName))
+            {
+                _stats.Save();
+                RefreshProfile();
+            }
+        }
+        catch (Exception x) { Log("Sync: the profile or usage from another PC was not applied: " + x.Message); }
         finally { _applying = false; }
     }
 
@@ -696,6 +742,7 @@ public partial class MainWindow
         var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
         if (dataBefore is null || !Path.GetFullPath(dataBefore).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
             return $"refused: AGENT_ORCHESTRATOR_DATA must be a temp folder, not {dataBefore ?? "unset (the real data)"}";
+        var (profileBefore, statsBefore) = ((_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged), JsonSerializer.Serialize(_stats));
         var (root, host, sharing, keyBefore, mode, store) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), _settings.SyncMode, _sync);
         _workflowRoot = LauncherLogic.FindWorkflowRoot();
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-stores-{Guid.NewGuid():N}"); // swept as other smoke folders if left
@@ -705,7 +752,7 @@ public partial class MainWindow
         {
             if (r.Path != ImageShare.SyncPath)
             {
-                if (r.Path is ImageShare.MemoryPath or ImageShare.FeedsPath or ImageShare.SkillsPath)
+                if (r.Path is ImageShare.MemoryPath or ImageShare.FeedsPath or ImageShare.SkillsPath or ImageShare.ProfilePath or ImageShare.UsagePath)
                     lock (old)
                         old.Add(r.Path);
                 return ImageShare.Error(404, "No such path: " + r.Path);
@@ -854,6 +901,48 @@ public partial class MainWindow
             _storesOne.Release();
             if (_sync.Get("skill", "smoke-mine") is not { Deleted: true, Device: "OTHER" } || File.Exists(Skill(a, "smoke-mine")))
                 return $"a skill deleted elsewhere came back when a scan ran before its apply: store {(_sync.Get("skill", "smoke-mine") is { Deleted: false } ? "live" : "tombstone")}, A {File.Exists(Skill(a, "smoke-mine"))}";
+            // Profile and usage: a picture and name set on A reach B with A's time and are not recorded back; A's usage is in B's
+            // Combined(); a record under B's own id never touches B's own usage; the old /share/profile and /share/usage are skipped.
+            void Usage(long tokens)
+            {
+                (_stats.Lifetime, _stats.LongestTaskSeconds) = (0, 0);
+                _stats.Daily.Clear();
+                _stats.Others.Clear();
+                _stats.Add(tokens, DateTime.Now);
+            }
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", a);
+            (_sync, _pcName) = (stores[a], "SMOKE-A");
+            Usage(1000);
+            var picture = Path.Combine(area, "smoke-avatar.png");
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(2, 2, 96, 96,
+                System.Windows.Media.PixelFormats.Bgra32, null, new byte[16], 8)));
+            using (var file = File.Create(picture))
+                encoder.Save(file);
+            _settings.ProfileName = "Smoke A";
+            SetPicture(picture); // records the profile
+            RecordOwnUsage();
+            if (_sync.Get("profile", "me") is not { Payload: { } sent } || StoreRecords.ProfileFrom(sent) is not ("Smoke A", { Length: > 0 }, var sentAt) || _sync.Get("usage", "SMOKE-A") is null)
+                return "a picture set on A recorded no profile with its name and picture, or A's usage no usage record";
+            await Sync(a);
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", b);
+            (_sync, _pcName) = (stores[b], "SMOKE-B");
+            Usage(5);
+            (_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged) = ("Smoke B", "", DateTime.MinValue);
+            RecordOwnUsage();
+            await Sync(b);
+            if (_settings.ProfileName != "Smoke A" || _settings.ProfileChanged != sentAt || !_settings.ProfilePicture.StartsWith(b, StringComparison.OrdinalIgnoreCase) || !File.Exists(_settings.ProfilePicture))
+                return $"a profile renamed on A did not show on B with A's time and picture: B {_settings.ProfileName} {_settings.ProfileChanged:o} [{_settings.ProfilePicture}]";
+            if (_sync.Waiting != 0 || _sync.Get("profile", "me") is not { } held || StoreRecords.ProfileFrom(held.Payload!.Value)?.Changed != sentAt)
+                return $"a profile taken from A was recorded back on B ({_sync.Waiting} waiting)";
+            if (_stats.Others.GetValueOrDefault("SMOKE-A")?.Lifetime != 1000 || _stats.Combined().Lifetime != 1005 || _stats.Lifetime != 5)
+                return $"A's usage is not in B's Combined(): own {_stats.Lifetime}, combined {_stats.Combined().Lifetime}, others [{string.Join(" ", _stats.Others.Keys)}]";
+            var mine = new SyncRecord("usage", "SMOKE-B", 1, DateTime.UtcNow.AddMinutes(1), "OTHER", false, JsonSerializer.SerializeToElement(new UsageStats { Lifetime = 999 }));
+            _sync.Merge(mine);
+            ApplyRecords([mine]);
+            if (_stats.Lifetime != 5 || _stats.Others.ContainsKey("SMOKE-B"))
+                return $"a usage record under B's own id from another PC changed B's own usage ({_stats.Lifetime})";
+            await SyncProfileAsync();
             lock (old)
                 if (old.Count > 0)
                     return "the old paths were called: " + string.Join(" ", old);
@@ -867,6 +956,10 @@ public partial class MainWindow
             (_memoryStale, _feedsStale, _recycleSkill, _syncTaking) = (false, false, LauncherLogic.Recycle, []);
             _skillsStale.Clear();
             (_skillsHere, _skillsHereChanged) = (null, false);
+            (_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged) = profileBefore;
+            var stats = JsonSerializer.Deserialize<UsageStats>(statsBefore)!;
+            (_stats.Lifetime, _stats.Daily, _stats.LongestTaskSeconds, _stats.Others, _pcName, _pictureFrom) = (stats.Lifetime, stats.Daily, stats.LongestTaskSeconds, stats.Others, Environment.MachineName, null);
+            RefreshProfile();
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             try { Directory.Delete(area, true); } catch (IOException) { }
         }
