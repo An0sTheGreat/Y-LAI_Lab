@@ -144,9 +144,11 @@ public partial class MainWindow
 
     // True when the shown worker has no unsaved edits or the user discards them (the edits then count as gone; the caller
     // rebuilds the tab). False: the user kept them.
+    private bool WorkerEditsUnsaved => _shownWorker is { } shown && _cards.Contains(shown) && _workerDirty();
+
     private bool DiscardWorkerEdits()
     {
-        if (_shownWorker is not { } shown || !_cards.Contains(shown) || !_workerDirty())
+        if (!WorkerEditsUnsaved || _shownWorker is not { } shown)
             return true;
         if (SidebarAsk("Unsaved changes", $"Discard the unsaved changes to {ChatName(shown, shown.Role)}?", "Discard") is null)
             return false;

@@ -82,7 +82,6 @@ public partial class MainWindow : Window
         SetSidebar(_settings.SidebarCollapsed, animate: false);
         SidePane.SizeChanged += (_, _) => FitDetailsColumn();
         _settings.Theme = _settings.Theme is "Glass" or "Gold" or "Oled" or "Graphite" or "Flat" or "Parchment" or "ParchmentDark" or "Beautiful" ? _settings.Theme : "Graphite";
-        RefreshSettingsControls(); // MainWindow.SyncApply.cs
         ApplyTheme();
         InitRuntime();
         InitFeedSchedule();
