@@ -124,7 +124,7 @@ public partial class MainWindow
         var configured = Path.Combine(LauncherLogic.LearningFolder, "memory.db");
         static (bool, long, DateTime) Stamp(string file) => File.Exists(file) ? (true, new FileInfo(file).Length, File.GetLastWriteTimeUtc(file)) : (false, 0, default);
         var configuredBefore = Stamp(configured);
-        var (root, host, sharing, keyBefore) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
+        var (root, host, sharing, keyBefore, mode) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), _settings.SyncMode);
         _workflowRoot = LauncherLogic.FindWorkflowRoot();
         _memorySynced = DateTime.MaxValue; // the Tailscale tick stays out of it
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-memory-{Guid.NewGuid():N}"); // swept as other smoke folders if left
@@ -149,7 +149,7 @@ public partial class MainWindow
         try
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", area);
-            (_settings.ShareHost, _settings.ShareModels) = ("127.0.0.1", false);
+            (_settings.ShareHost, _settings.ShareModels, _settings.SyncMode) = ("127.0.0.1", false, "synced"); // Local mode never syncs
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Directory.CreateDirectory(theirs);
             await RunLearningAsync("memory.py", mine, "add", "fact", "Smoke here only knows Sam keeps bees");
@@ -189,7 +189,7 @@ public partial class MainWindow
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             primary.Dispose();
-            (_workflowRoot, _settings.ShareHost, _settings.ShareModels) = (root, host, sharing);
+            (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode) = (root, host, sharing, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             (_memoryOffline, _memoryNote, _memorySynced) = (false, null, DateTime.MinValue);
             try { Directory.Delete(area, true); } catch (IOException) { }

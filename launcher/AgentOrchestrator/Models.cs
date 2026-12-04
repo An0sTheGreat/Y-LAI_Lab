@@ -403,6 +403,8 @@ internal sealed class AppSettings
     public bool LocalApi { get; set; }
     public int LocalApiPort { get; set; } = 8830;
     public string ShareHost { get; set; } = "";
+    // The mode this PC runs in (Profiles.cs): "local", "synced" or "remote"; "" = not decided yet (MainWindow sets it once with Profiles.Decide).
+    public string SyncMode { get; set; } = "";
     // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
     public string StrataCommand { get; set; } = "";
     public string StrataProfile { get; set; } = "";
@@ -425,7 +427,7 @@ internal sealed class AppSettings
     // One conversation view: a chat until it works in a folder (then a Code conversation), and the sidebar's Chat and Code sections.
     public const bool Unified = true;
 
-    private static string FilePath => Path.Combine(DataRoot, "settings.json");
+    internal static string FilePath => Path.Combine(DataRoot, "settings.json");
 
     public static AppSettings Load()
     {
@@ -463,16 +465,25 @@ internal sealed class AppSettings
     [JsonIgnore]
     public bool LoadFailed { get; private init; }
 
-    public void Save()
+    // A mode switch (MainWindow.Modes.cs) wrote the next settings.json itself: these, still held by the closing window, never save over it.
+    [JsonIgnore]
+    internal bool Frozen { get; set; }
+
+    public void Save() => TrySave();
+
+    // True when settings.json was written: false when it could not be (locked, no permission) or must not be (LoadFailed, Frozen).
+    internal bool TrySave()
     {
-        if (LoadFailed)
-            return;
+        if (LoadFailed || Frozen)
+            return false;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this));
+            File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(this));
+            File.Move(FilePath + ".tmp", FilePath, overwrite: true);
+            return true;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 }
 

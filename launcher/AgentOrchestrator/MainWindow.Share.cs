@@ -249,6 +249,8 @@ public partial class MainWindow
             return await await Dispatcher.InvokeAsync(() => ServeMemoryAsync(request)); // MainWindow.MemorySync.cs
         if (request.Path == ImageShare.SkillsPath)
             return await Dispatcher.InvokeAsync(() => ServeSkills(request)); // MainWindow.SkillSync.cs
+        if (request.Path == ImageShare.SyncPath)
+            return await Dispatcher.InvokeAsync(() => ServeSync(request)); // MainWindow.Sync.cs
         if (request.Path == ImageShare.LoadPath)
             return await Dispatcher.InvokeAsync(() => ServeShareLoad(request));
         if (request.Path == ImageShare.EstimatePath)
@@ -413,6 +415,7 @@ public partial class MainWindow
         var host = key is { Length: > 0 } ? tailscale : null;
         ShareCodePanel.Visibility = host is null ? Visibility.Collapsed : Visibility.Visible;
         ShareCodeBox.Text = host is null ? "" : ModelShare.Code(host, key!);
+        RefreshModeSwitch(); // the primary's badge, or the switch
     }
 
     private void ShareCopy_Click(object sender, RoutedEventArgs e) => CopyToClipboard(ShareCodeBox.Text, "Connection code copied", "No connection code yet");
@@ -456,7 +459,9 @@ public partial class MainWindow
             ApiKeys.Save(ModelShare.KeyEnv, ShareLabel, key);
             _settings.ShareHost = RemoteCatalog.ShareHost = host;
             RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
+            PairedWithPrimary();
             _settings.Save();
+            RefreshModeSwitch(); // Synced becomes available, or not
             ShareCodeInput.Clear();
             ShareNote($"Connected to {host}: {models.Count} models · {await CopySharedPresetsAsync(http, host, key)}");
         }
@@ -511,6 +516,7 @@ public partial class MainWindow
         _settings.ShareHost = RemoteCatalog.ShareHost = "";
         RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
         _settings.Save();
+        RefreshModeSwitch(); // Synced becomes available, or not
         ShareNote("Not connected");
     }
 

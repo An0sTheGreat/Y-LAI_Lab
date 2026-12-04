@@ -53,6 +53,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         ApiKeys.ApplyAll(); // keys typed into the app, before anything reads a key variable
+        if (_settings.SyncMode == "") // settings from before modes: the one-time pick (Profiles.Decide)
+        {
+            _settings.SyncMode = Profiles.Decide(_settings);
+            _settings.Save();
+        }
         foreach (var (id, main) in _settings.ImageQuants)
             ImageGen.SetQuant(id, main); // the image models' picked quants
         InitializeComponent();
@@ -1302,6 +1307,8 @@ public partial class MainWindow : Window
         }
 
         await Settle();
+        if (!ModeSmoke()) // MainWindow.Modes.cs
+            return Fail();
         if (!WorkerRail.IsVisible || ModelSettingsView.IsVisible) // the right column is the rail
             return Fail();
         Snap("1-idle");
@@ -6627,12 +6634,14 @@ public partial class MainWindow : Window
         if (!DiscardWorkerEdits())
         {
             e.Cancel = true; // the user kept the worker tab's unsaved edits
+            RelaunchStopped();
             return;
         }
         if ((_process is { HasExited: false } || _chatProcess is { HasExited: false }) &&
             SidebarAsk("Task running", "A task is still running. Closing the app now will stop it.", "Close and stop") is null)
         {
             e.Cancel = true; // the user chose to let the running task finish
+            RelaunchStopped();
             return;
         }
         EndCall();
@@ -6681,6 +6690,7 @@ public partial class MainWindow : Window
         StopImageServer();
         StopLocalServer();
         _settings.Save();
+        Relaunch(); // a mode switch's restart (MainWindow.Modes.cs)
     }
 
     private Point? _maximizedPress; // a title-bar press on the maximized window that may still become a drag (title-bar coordinates)
