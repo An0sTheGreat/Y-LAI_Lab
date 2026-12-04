@@ -23,5 +23,8 @@ public static class CoreSelfTest
         Strata.SelfTest();
         Basalt.SelfTest();
         PlatformPaths.SelfTest();
+        SecretStore.SelfTest();
+        ApiKeys.SelfTest();
+        SystemStats.SelfTest();
     }
 }
