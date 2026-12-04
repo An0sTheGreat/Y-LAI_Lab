@@ -103,6 +103,7 @@ public partial class MainWindow : Window
         InitWebApp();
         InitShare();
         InitStrata();
+        InitBasalt();
         InitLocalApi();
 
         Closing += OnClosing;

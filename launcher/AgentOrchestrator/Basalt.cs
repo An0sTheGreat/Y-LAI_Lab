@@ -13,6 +13,9 @@ internal static class Basalt
 {
     public const string DefaultExe = @"W:\Basalt\source\bin\basalt.exe", DefaultModelsDir = @"W:\.llm_models", WorkerTitle = "Basalt",
         SharePath = "/share/basalt", Prefix = "/basalt/v1/";
+    // The chat worker's key variable: Basalt binds 127.0.0.1 and checks no key, but a remote worker needs a variable that holds
+    // something (the orchestrator refuses an empty key), so AO sets it to a placeholder in its own process only.
+    public const string KeyEnv = "BASALT_API_KEY";
     public const int DefaultPort = 8090; // not 8080: Strata's
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(10), MakeWayBound = TimeSpan.FromSeconds(30); // loads take 12-25 s
 
@@ -111,7 +114,7 @@ internal static class Basalt
                 last = line.Trim().Length > 0 ? line.Trim() : last;
             return last;
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return ""; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }
     }
 
     public static void SelfTest()
@@ -143,7 +146,7 @@ internal static class Basalt
             Assert(FindPacks(Path.Combine(tmp, "missing")).Count == 0 && FindPacks("").Count == 0, "no packs in a missing folder");
             var log = Path.Combine(tmp, "basalt.log");
             File.WriteAllText(log, "a\n\nerror: out of memory\n\n");
-            Assert(LastLine(log) == "error: out of memory" && LastLine(Path.Combine(tmp, "missing.log")) == "", "the log's last line");
+            Assert(LastLine(log) == "error: out of memory" && LastLine(Path.Combine(tmp, "missing.log")) == "" && LastLine("") == "", "the log's last line");
         }
         finally { Directory.Delete(tmp, true); }
 
