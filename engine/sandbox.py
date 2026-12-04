@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+HIDDEN: dict = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}  # as orchestrator.HIDDEN
+
 PREFIX = "AgentOrchestrator."
 NETWORK_CAPABILITIES = ("S-1-15-3-1",)  # internetClient: outbound internet only (no LAN, no listening, never loopback)
 WRITE_RIGHTS, READ_RIGHTS = "(OI)(CI)M", "(OI)(CI)RX"
@@ -161,7 +163,7 @@ def delete_container(name: str) -> None:
 
 def _icacls(*args: str) -> None:
     result = subprocess.run(["icacls", *args, "/Q", "/C"], capture_output=True, text=True,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                            **HIDDEN)
     if result.returncode != 0:
         raise SandboxError(f"icacls {' '.join(args[:2])} failed: {(result.stdout + result.stderr).strip()[-400:]}")
 
@@ -423,7 +425,7 @@ def environment_key(undo: bool, state_dir: Path, key: str = ENVIRONMENT_KEY) -> 
                   f"$_.IdentityReference.Value -like 'S-1-15-*' }} | ForEach-Object {{ [void]$a.RemoveAccessRuleSpecific($_) }}; Set-Acl '{key}' $a")
     state_dir.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                            **HIDDEN)
     if result.returncode != 0 or result.stderr.strip():
         return f"FAILED {key}: {(result.stderr or result.stdout).strip()[-300:]}"
     if undo:
@@ -509,7 +511,7 @@ def setup_done() -> bool:
     """Whether the system drive's root lists for this app's containers (setup ran), so PowerShell can work."""
     root = os.environ.get("SystemDrive", "C:") + "\\"
     try:
-        result = subprocess.run(["icacls", root], capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = subprocess.run(["icacls", root], capture_output=True, text=True, **HIDDEN)
     except OSError:
         return False
     return capability_sid() in result.stdout
