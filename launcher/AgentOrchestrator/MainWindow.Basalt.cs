@@ -1,5 +1,8 @@
 using System.IO;
+using System.Net.Http;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -24,7 +27,8 @@ public partial class MainWindow
     private int _basaltTicks;
     private bool _basaltPolling, _basaltPulse;
     private double _basaltTps; // the last reply's tok/s on a Basalt worker since it ran; 0 = none
-    private IReadOnlyList<string> _basaltPacks = []; // the packs the popover lists
+    private IReadOnlyList<string> _basaltPacks = []; // the packs the popover lists (a connected PC: the primary's)
+    private int _basaltStopping; // stops in flight: a probe then sees a server that is about to end
     internal static bool NoBasaltWatch; // smokes: no background looks for a Basalt started elsewhere (App sets it)
 
     private string BasaltModelsDir => _settings.BasaltModelsDir.Trim() is { Length: > 0 } dir ? dir : Basalt.DefaultModelsDir;
@@ -47,6 +51,8 @@ public partial class MainWindow
     {
         if (_basaltState != "running")
             _basaltTps = 0;
+        if (_basaltState == "off")
+            (_basaltPack, _basaltContextSize, _basaltVram) = ("", 0, "");
         var since = DateTime.Now - _basaltSince;
         var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
         var speed = _basaltTps > 0 ? $"{_basaltTps:0} tok/s" : "";
@@ -89,20 +95,22 @@ public partial class MainWindow
         return url is not null && BasaltUrl(url);
     }
 
-    // Each second: the clock; every Basalt.Poll while starting, /health; while off on the primary, every 15 s, a look for a
-    // Basalt started by hand (it then shows as running, so the pill can stop it).
+    // Each second: the clock; every Basalt.Poll while starting, the state (here: /health; a connected PC: the primary's), and a
+    // connected PC every 10 s while the window shows; while off on the primary, every 15 s, a look for a Basalt started by hand
+    // (it then shows as running, so the pill can stop it).
     private void BasaltTick()
     {
         _basaltTicks++;
         RefreshBasalt();
-        if (_settings.ShareHost.Length > 0 || _basaltPolling)
+        if (_basaltPolling)
             return;
-        if (_basaltState == "starting" && _basaltTicks % (int)Basalt.Poll.TotalSeconds == 0)
+        var connected = _settings.ShareHost.Length > 0;
+        if (_basaltState == "starting" && _basaltTicks % (int)Basalt.Poll.TotalSeconds == 0 || connected && IsVisible && _basaltTicks % 10 == 0)
         {
             _basaltPolling = true;
             Forget(BasaltPollAsync());
         }
-        else if (!NoBasaltWatch && _basaltState == "off" && _basaltTicks % 15 == 0)
+        else if (!connected && !NoBasaltWatch && _basaltState == "off" && _basaltTicks % 15 == 0)
         {
             _basaltPolling = true;
             Forget(BasaltWatchAsync());
@@ -118,6 +126,8 @@ public partial class MainWindow
     // A ready Basalt on BasaltPort while the pill is off: one started by hand or before AO.
     private async Task BasaltProbeAsync()
     {
+        if (_basaltStopping > 0)
+            return; // the server being stopped still answers until it ends
         var gen = _basaltGen;
         var (status, body) = await Basalt.Probe(_settings.BasaltPort);
         if (gen == _basaltGen && _basaltState == "off" && Basalt.ParseHealth(status, body) is { State: "ready" } health)
@@ -130,6 +140,13 @@ public partial class MainWindow
         var gen = _basaltGen;
         try
         {
+            if (_settings.ShareHost.Length > 0)
+            {
+                var reply = await BasaltShareAsync(HttpMethod.Get, null);
+                if (gen == _basaltGen)
+                    BasaltFromPrimary(reply);
+                return;
+            }
             if (_basaltState != "starting")
                 return;
             if (DateTime.Now - _basaltSince > Basalt.GiveUp)
@@ -148,6 +165,7 @@ public partial class MainWindow
             else if (server is { IsCompleted: true }) // it exited by itself while loading (out of memory, a bad pack): its log says why
                 BasaltFailed(Basalt.LastLine(_basaltLog) is { Length: > 0 } last ? last : $"Basalt exited with code {(server.IsCompletedSuccessfully ? server.Result : -1)}");
         }
+        catch (InvalidOperationException) { } // a connected PC: the primary is out of reach; the next look tries again
         finally { _basaltPolling = false; }
     }
 
@@ -179,8 +197,7 @@ public partial class MainWindow
             {
                 SetChatStatus("Basalt is off: starting it. The message goes when it is ready.");
                 Toast("Starting Basalt for this message");
-                var packs = Basalt.FindPacks(BasaltModelsDir);
-                await BasaltStartAsync(packs.FirstOrDefault(p => p.Equals(_settings.BasaltPack, StringComparison.OrdinalIgnoreCase)) ?? packs.FirstOrDefault() ?? "", _settings.BasaltVision);
+                await BasaltStartAsync(BasaltDefaultPack(BasaltPackList()), _settings.BasaltVision); // a connected PC with no list yet: "", the primary's own
                 if (_basaltState == "off")
                     return "Basalt did not start" + (_basaltError.Length > 0 ? ": " + _basaltError : "");
             }
@@ -223,28 +240,58 @@ public partial class MainWindow
     internal async Task BasaltPressAsync()
     {
         if (_basaltState != "off")
+        {
             await BasaltActAsync(null);
+            return;
+        }
+        if (_settings.ShareHost.Length > 0 && !_basaltPolling)
+            await BasaltPollAsync(); // the primary's packs for the popover
+        if (_basaltState != "off")
+            OpenBasaltPopover(); // the primary's Basalt is up already
         else if (await ChooseBasaltAsync() is { } chosen)
             await BasaltStartAsync(chosen.Pack, chosen.Vision);
     }
 
-    // The start without the popover (its Start, a chat turn). A start (Basalt off) saves the choices as the next ones shown.
+    // The start without the popover (its Start, a chat turn, the phone): here, or on a connected PC through the primary. A start
+    // (Basalt off) saves the choices as the next ones shown; a pack that is not in the list is not kept.
     internal Task BasaltStartAsync(string pack, bool vision)
     {
         if (_basaltState == "off")
         {
-            (_settings.BasaltPack, _settings.BasaltVision) = (pack, vision);
+            if (BasaltPackList().Contains(pack, StringComparer.OrdinalIgnoreCase))
+                _settings.BasaltPack = pack;
+            _settings.BasaltVision = vision;
             _settings.Save();
         }
         return BasaltActAsync((pack, vision));
     }
 
-    // Start with the choices, or stop (null).
+    // The packs a start may name: this PC's, or on a connected PC the primary's (its last answer).
+    private IReadOnlyList<string> BasaltPackList() => _settings.ShareHost.Length > 0 ? _basaltPacks : Basalt.FindPacks(BasaltModelsDir);
+
+    // The saved pack when it is one of these, else the first; "" when there are none.
+    private string BasaltDefaultPack(IReadOnlyList<string> packs) =>
+        packs.FirstOrDefault(p => p.Equals(_settings.BasaltPack, StringComparison.OrdinalIgnoreCase)) ?? packs.FirstOrDefault() ?? "";
+
+    // Start with the choices, or stop (null): here, or on a connected PC by asking the primary.
     private async Task BasaltActAsync((string Pack, bool Vision)? start)
     {
         BasaltPill.IsEnabled = false;
         try
         {
+            if (_settings.ShareHost.Length > 0)
+            {
+                try
+                {
+                    var reply = await BasaltShareAsync(HttpMethod.Post, start is { } c ? new { action = "start", pack = c.Pack, vision = c.Vision, context = _settings.BasaltContext } : new { action = "stop" });
+                    _basaltGen++;
+                    BasaltFromPrimary(reply);
+                    if (start is not null && _basaltState != "off")
+                        EnsureBasaltWorker();
+                }
+                catch (InvalidOperationException x) { Toast("Basalt: " + x.Message, "#FF667A"); }
+                return;
+            }
             if ((start is { } s ? await BasaltStartHereAsync(s.Pack, s.Vision) : await BasaltStopHereAsync()) is { } error)
                 BasaltFailed(error);
         }
@@ -263,6 +310,9 @@ public partial class MainWindow
             return $"No Basalt model found in {dir}";
         if (!packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
             return "That model is not one of this PC's Basalt models";
+        var exe = Basalt.Exe(_settings.BasaltExe);
+        if (!File.Exists(exe))
+            return "Basalt not found at " + exe;
         var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.BasaltContext;
         var log = Path.Combine(LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
@@ -275,14 +325,25 @@ public partial class MainWindow
         var gen = ++_basaltGen;
         (_basaltState, _basaltError, _basaltSince, _basaltPack, _basaltLog, _basaltContextSize, _basaltModel, _basaltServer) = ("starting", "", DateTime.Now, pack, log, size, "", null);
         RefreshBasalt();
+        BasaltPill.IsEnabled = true; // the make-way can take a while: the popover's Stop stays reachable
         UnloadLocalModels();
         await UnloadSharedChatModelsAsync(CancellationToken.None);
         await StrataMakeWayAsync("Basalt");
         if (gen != _basaltGen)
             return null; // stopped meanwhile
-        _basaltServer = Basalt.Spawn(Basalt.Exe(_settings.BasaltExe), Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, _settings.BasaltOneAtATime), log);
+        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, _settings.BasaltOneAtATime), log);
+        Forget(BasaltEndedAsync(server, gen));
         Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}, context {size / 1024}k, port {_settings.BasaltPort})");
         return null;
+    }
+
+    // The server started here ended by itself once ready (a crash, out of memory): the pill goes off and says why. A stop moves
+    // _basaltGen first; a server that ends while loading is BasaltPollAsync's.
+    private async Task BasaltEndedAsync(Task<int> server, int gen)
+    {
+        await server;
+        if (gen == _basaltGen && _basaltState == "running")
+            BasaltFailed(Basalt.LastLine(_basaltLog) is { Length: > 0 } last ? last : "Basalt stopped");
     }
 
     // Every Basalt server running ends: the one started here, and one started by hand or before AO (the pill showed it running).
@@ -291,14 +352,19 @@ public partial class MainWindow
         _basaltGen++;
         (_basaltState, _basaltServer) = ("off", null);
         RefreshBasalt();
-        var left = await Task.Run(() =>
+        _basaltStopping++;
+        try
         {
-            var found = Basalt.Leftovers();
-            foreach (var (pid, _) in found)
-                Basalt.Kill(pid);
-            return found;
-        });
-        Log($"Basalt stopped ({left.Count} process(es) ended)");
+            var left = await Task.Run(() =>
+            {
+                var found = Basalt.Leftovers();
+                foreach (var (pid, _) in found)
+                    Basalt.Kill(pid);
+                return found;
+            });
+            Log($"Basalt stopped ({left.Count} process(es) ended)");
+        }
+        finally { _basaltStopping--; }
         return null;
     }
 
@@ -360,7 +426,9 @@ public partial class MainWindow
             card.Title = Basalt.WorkerTitle;
         }
         var model = _basaltModel.Length > 0 ? _basaltModel : Basalt.PackName(_basaltPack);
-        var remote = new LauncherLogic.RemoteRole($"http://127.0.0.1:{_settings.BasaltPort}/v1", model, Basalt.KeyEnv, "600");
+        var remote = _settings.ShareHost.Length > 0 // a connected PC: through the primary's share
+            ? new LauncherLogic.RemoteRole(ModelShare.ImagesUrl(_settings.ShareHost) + Basalt.Prefix.TrimEnd('/'), model, ModelShare.KeyEnv, "600")
+            : new LauncherLogic.RemoteRole($"http://127.0.0.1:{_settings.BasaltPort}/v1", model, Basalt.KeyEnv, "600");
         if (card.Config.Remote == remote)
             return;
         SetCustomRemote(card, remote);
@@ -457,8 +525,10 @@ public partial class MainWindow
         {
             body.Children.Add(Line("Start Basalt", head: true));
             body.Children.Add(new Border { Height = 10 });
-            var dir = BasaltModelsDir;
-            _basaltPacks = Basalt.FindPacks(dir);
+            var connected = _settings.ShareHost.Length > 0;
+            var dir = connected ? "the primary PC's models folder" : BasaltModelsDir;
+            if (!connected) // a connected PC lists the primary's (BasaltFromPrimary)
+                _basaltPacks = Basalt.FindPacks(dir);
             ComboBox? model = null;
             if (_basaltPacks.Count == 0)
                 body.Children.Add(Line($"No Basalt model found in {dir}"));
@@ -519,9 +589,103 @@ public partial class MainWindow
     {
         var s = await SystemStats.CollectAsync(null, false);
         const double Gb = 1024.0 * 1024 * 1024;
+        if (_basaltState != "running")
+            return; // stopped while it sampled: off shows no VRAM
         _basaltVram = s is { VramUsed: { } used, VramTotal: { } total and > 0 } ? $"{used / Gb:0.0} / {total / Gb:0.0} GB" : "";
         if (_basaltPopoverLive is { } live && _basaltPopoverState == "running")
             live.Text = BasaltLive(TimeSpan.Zero);
+    }
+
+    // ---- the share: GET /share/basalt = the state and the packs, POST {"action":"start"|"stop"} (on the primary PC)
+
+    private string BasaltJson() => JsonSerializer.Serialize(new
+    {
+        state = _basaltState, error = _basaltError, model = _basaltModel, pack = _basaltPack,
+        packs = Basalt.FindPacks(BasaltModelsDir).Select(p => new { path = p, name = Basalt.PackName(p) }),
+        vision = _settings.BasaltVision, context = _basaltContextSize > 0 ? _basaltContextSize : _settings.BasaltContext,
+    });
+
+    // Another PC names a pack by path: only one of this PC's packs is started (a foreign path is refused before anything spawns).
+    // Missing choices are this PC's saved ones; a remote start saves nothing.
+    private async Task<ImageShare.Response> ServeBasaltAsync(ImageShare.Request request)
+    {
+        if (request.Method == "GET")
+            return new(200, await Dispatcher.InvokeAsync(BasaltJson));
+        string? action = null, pack = null;
+        bool? vision = null;
+        int? context = null;
+        try
+        {
+            var body = JsonNode.Parse(Encoding.UTF8.GetString(request.Body));
+            (action, pack, vision, context) = ((string?)body?["action"], (string?)body?["pack"], (bool?)body?["vision"], (int?)body?["context"]);
+        }
+        catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { action = null; }
+        if (action is not ("start" or "stop"))
+            return ImageShare.Error(400, "The body is not {\"action\":\"start\"|\"stop\"}");
+        return await await Dispatcher.InvokeAsync(async () =>
+        {
+            string? error;
+            if (action == "start")
+            {
+                var packs = Basalt.FindPacks(BasaltModelsDir);
+                pack = pack is { Length: > 0 } ? pack : BasaltDefaultPack(packs);
+                if (packs.Count > 0 && !packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
+                    return ImageShare.Error(400, "That model is not one of the primary PC's Basalt models");
+                error = await BasaltStartHereAsync(pack, vision ?? _settings.BasaltVision, context); // no packs: its "No Basalt model found"
+            }
+            else
+                error = await BasaltStopHereAsync();
+            if (error is not null)
+            {
+                BasaltFailed(error);
+                return ImageShare.Error(500, error);
+            }
+            return new ImageShare.Response(200, BasaltJson());
+        });
+    }
+
+    private (int Port, string Key) BasaltUpstream() => (_settings.BasaltPort, "");
+
+    // A connected PC's call to the primary's /share/basalt; InvalidOperationException with the message when it fails.
+    private async Task<string> BasaltShareAsync(HttpMethod method, object? payload)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        using var request = new HttpRequestMessage(method, ModelShare.ImagesUrl(_settings.ShareHost) + Basalt.SharePath);
+        if (payload is not null)
+            request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        request.Headers.Authorization = new("Bearer", Environment.GetEnvironmentVariable(ModelShare.KeyEnv) ?? "");
+        try
+        {
+            using var response = await http.SendAsync(request);
+            var body = await response.Content.ReadAsStringAsync();
+            return response.IsSuccessStatusCode ? body : throw new InvalidOperationException(ImageShare.ErrorText((int)response.StatusCode, body));
+        }
+        catch (Exception x) when (x is HttpRequestException or TaskCanceledException) { throw new InvalidOperationException(ImageShare.CannotReach, x); }
+    }
+
+    // A connected PC mirrors the primary's Basalt: its state, model, pack and context, and its packs for the popover.
+    private void BasaltFromPrimary(string json)
+    {
+        JsonNode? reply = null;
+        try { reply = JsonNode.Parse(json); }
+        catch (JsonException) { }
+        var (was, state) = (_basaltState, (string?)reply?["state"] is "starting" or "running" ? (string)reply!["state"]! : "off");
+        if (state == "starting" && was != "starting")
+            _basaltSince = DateTime.Now;
+        _basaltState = state;
+        _basaltModel = (string?)reply?["model"] ?? "";
+        if (reply?["packs"] is JsonArray packs)
+            _basaltPacks = packs.Select(p => (string?)p?["path"]).OfType<string>().ToList();
+        RefreshBasalt(); // off clears the pack and context
+        if (state != "off")
+            (_basaltPack, _basaltContextSize) = ((string?)reply?["pack"] ?? "", (int?)reply?["context"] ?? 0);
+        if (was == "starting" && state == "running")
+        {
+            Toast("Basalt is ready on the primary PC");
+            EnsureBasaltWorker(); // the model /health named
+        }
+        else if (was == "starting" && state == "off" && (string?)reply?["error"] is { Length: > 0 } error)
+            Toast("Basalt: " + error, "#FF667A");
     }
 
     // ---- --basalt-smoke (App.xaml.cs): the off-screen window with fake Spawn/Probe/Leftovers/Kill; nothing real starts.
@@ -559,7 +723,9 @@ public partial class MainWindow
         Directory.CreateDirectory(Path.Combine(tmp, "two"));
         File.WriteAllText(one, "");
         File.WriteAllText(two, "");
-        (_settings.BasaltModelsDir, _settings.BasaltExe, _settings.BasaltPort) = (tmp, @"X:\Smoke\basalt.exe", 18090);
+        var exe = Path.Combine(tmp, "basalt.exe"); // never run: Spawn is fake; it exists, as BasaltStartHereAsync asks
+        File.WriteAllText(exe, "");
+        (_settings.BasaltModelsDir, _settings.BasaltExe, _settings.BasaltPort) = (tmp, exe, 18090);
         var runner = Strata.Runner; // checks 12-15 fake Strata's CLI
         try
         {
@@ -606,7 +772,7 @@ public partial class MainWindow
                 return Fail($"2: a dismissal: state {_basaltState}, spawns [{Spawns()}]");
             // 3. Start with Two, Vision off, 256k: the serve line, the amber clock, the choices saved.
             if (!await PressStart(true, "Two", false, 262144)
-                || Spawns() != $@"X:\Smoke\basalt.exe serve --model {two} --port 18090 --max-context 262144 --kv int8 --max-running 1 --spec 4 --vision off --ram-reserve-mib 4096"
+                || Spawns() != $@"{exe} serve --model {two} --port 18090 --max-context 262144 --kv int8 --max-running 1 --spec 4 --vision off --ram-reserve-mib 4096"
                 || !BasaltText.Text.StartsWith("Basalt 0:0") || BasaltDot.Fill != StrataAmber)
                 return Fail($"3: after Start: \"{BasaltText.Text}\", spawns [{Spawns()}]");
             if (AppSettings.Load() is not { BasaltVision: false, BasaltContext: 262144 } saved || saved.BasaltPack != two)
@@ -617,8 +783,11 @@ public partial class MainWindow
             if (!await Until(() => probes > seen) || _basaltState != "starting")
                 return Fail($"4: a 503 health: state {_basaltState}");
             health = (200, Ready);
+            ChatReadyText.Text = CodeReadyText.Text = "";
             if (!await Until(() => Pill() == "Basalt: running") || BasaltDot.Fill != StrataGreen)
                 return Fail($"4: never running: \"{BasaltText.Text}\" ({Pill()})");
+            if (ChatReadyText.Text != "Basalt loaded" || CodeReadyText.Text != "Basalt loaded")
+                return Fail($"4: the ready pill says \"{ChatReadyText.Text}\" / \"{CodeReadyText.Text}\"");
             if (_cards.FirstOrDefault(c => c.IsCustom && c.Title == Basalt.WorkerTitle) is not { Config.Remote: { BaseUrl: "http://127.0.0.1:18090/v1", Model: "smoke-basalt" } } worker)
                 return Fail("4: no Basalt worker on http://127.0.0.1:18090/v1 with model smoke-basalt");
             // 5. A reply on that worker: the pill shows its speed.
@@ -630,9 +799,12 @@ public partial class MainWindow
             if (_basaltPopover is not { IsOpen: true, Child: var runCard } || SmokeFind<TextBlock>(runCard, t => t.Text == "smoke-basalt") is null
                 || SmokeFind<TextBlock>(runCard, t => t.Text.Contains("Context 256k")) is null || SmokeFind<Button>(runCard, b => b.Content as string == "Stop") is not { } stop)
                 return Fail("6: the running popover does not show the model, the context and Stop");
+            _basaltVram = "1.0 / 16.0 GB";
             SmokeClick(stop);
             if (!await Until(() => killed.Contains(4242) && _basaltState == "off") || Pill() != "Basalt: off")
                 return Fail($"6: Stop: killed [{string.Join(",", killed)}], state {_basaltState}");
+            if (_basaltPack != "" || _basaltContextSize != 0 || _basaltVram != "")
+                return Fail($"6: off keeps pack \"{_basaltPack}\", context {_basaltContextSize}, VRAM \"{_basaltVram}\"");
             // 7. The server exits by itself while starting: off within two polls, its exit code toasted.
             health = (0, "");
             var e7 = await BasaltStartHereAsync(two, true);
@@ -764,6 +936,122 @@ public partial class MainWindow
                 }
             }
             finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
+
+            // 16. The server started here exits once running: the pill goes off and says so.
+            if (await Running() is { } e16) return Fail("16: " + e16);
+            server!.SetResult(3);
+            if (!await Until(() => _basaltState == "off") || !ToastsOf("Basalt: Basalt stopped").Any() || _basaltPack != "")
+                return Fail($"16: an exit while running: state {_basaltState}, pack \"{_basaltPack}\"");
+            // 17. A look while a stop is ending the server (it still answers ready) leaves the pill off.
+            if (await Running() is { } e17) return Fail("17: " + e17);
+            using (var gate = new ManualResetEventSlim())
+            {
+                var kill = Basalt.Kill;
+                Basalt.Kill = pid => { gate.Wait(5000); kill(pid); };
+                var stopping = BasaltStopHereAsync();
+                await BasaltProbeAsync();
+                var during = _basaltState;
+                gate.Set();
+                await stopping;
+                Basalt.Kill = kill;
+                if (during != "off" || _basaltState != "off")
+                    return Fail($"17: a probe during the stop: {during}, then {_basaltState}");
+            }
+            // 18. No basalt.exe at the setting's path: said so, nothing spawns.
+            lock (spawns) spawns.Clear();
+            _settings.BasaltExe = Path.Combine(tmp, "missing.exe");
+            var e18 = await BasaltStartHereAsync(two, false);
+            _settings.BasaltExe = exe;
+            if (e18 != "Basalt not found at " + Path.Combine(tmp, "missing.exe") || Spawns().Length > 0 || _basaltState != "off")
+                return Fail($"18: a missing exe: \"{e18}\", spawns [{Spawns()}]");
+            // 19. A start with a pack that is not in the list does not save it.
+            _settings.BasaltPack = two;
+            _settings.Save();
+            await BasaltStartAsync(@"C:\elsewhere\x.basalt", true);
+            if (AppSettings.Load().BasaltPack != two || _settings.BasaltPack != two || Spawns().Length > 0)
+                return Fail($"19: a foreign pack was saved: {AppSettings.Load().BasaltPack}");
+            // 20. A Basalt found running (not started here) that a picture pushes off comes back with the saved pack.
+            health = (200, Ready);
+            await BasaltProbeAsync();
+            (keepBoth, loadedStub) = (_settings.ImageKeepBoth, _modelsLoadedStub);
+            try
+            {
+                (_settings.ImageKeepBoth, _modelsLoadedStub, _restoreBasalt) = (false, () => false, null);
+                try { await StartImageServerAsync([], CancellationToken.None); }
+                catch (Exception) { }
+                if (_restoreBasalt is not var (found, _, _) || found != two)
+                    return Fail($"20: the restore of a Basalt found running: {_restoreBasalt}");
+                _restoreBasalt = null;
+            }
+            finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
+            await BasaltStopHereAsync();
+
+            // 21. The share on the primary: GET lists the packs; a listed pack starts with its context and is not saved; a foreign
+            // pack is 400 and nothing spawns; with no packs on disk, 500.
+            (_settings.BasaltPack, health) = ("", (0, ""));
+            _settings.Save();
+            lock (spawns) spawns.Clear();
+            ImageShare.Request Share(string method, string body) => new(method, Basalt.SharePath, new(), Encoding.UTF8.GetBytes(body));
+            if (await ServeBasaltAsync(Share("GET", "")) is not { Status: 200 } listed || !listed.Json.Contains(JsonSerializer.Serialize(two)))
+                return Fail("21: GET does not list the packs");
+            var s21 = await ServeBasaltAsync(Share("POST", $$"""{"action":"start","pack":{{JsonSerializer.Serialize(two)}},"context":98304}"""));
+            if (s21.Status != 200 || !Spawns().Contains($"--model {two} ") || !Spawns().Contains("--max-context 98304") || _settings.BasaltPack != "" || AppSettings.Load().BasaltPack != "")
+                return Fail($"21: a listed pack: {s21}, spawns [{Spawns()}], saved \"{_settings.BasaltPack}\"");
+            await ServeBasaltAsync(Share("POST", """{"action":"stop"}"""));
+            lock (spawns) spawns.Clear();
+            if (await ServeBasaltAsync(Share("POST", """{"action":"start","pack":"C:\\Windows\\x.basalt"}""")) is not { Status: 400 } refused
+                || !refused.Json.Contains("not one of the primary PC") || Spawns().Length > 0 || _basaltState != "off")
+                return Fail($"21: a foreign pack: spawns [{Spawns()}], state {_basaltState}");
+            File.Delete(two);
+            if (await ServeBasaltAsync(Share("POST", """{"action":"start"}""")) is not { Status: 500 } none21 || !none21.Json.Contains("No Basalt model found") || Spawns().Length > 0)
+                return Fail($"21: no packs: spawns [{Spawns()}]");
+            File.WriteAllText(two, "");
+
+            // 22. A connected PC against a fake primary: the popover lists the primary's pack, Start and Stop and a turn's start go
+            // to /share/basalt, nothing spawns here, and the Basalt worker points at the primary's /basalt/v1.
+            var asked = new List<string>();
+            var primaryState = "off";
+            string Asked() { lock (asked) return string.Join("|", asked); }
+            using var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) =>
+            {
+                var text = Encoding.UTF8.GetString(r.Body);
+                lock (asked)
+                    asked.Add(r.Method + " " + r.Path + " " + text);
+                if (r.Method == "POST")
+                    primaryState = text.Contains("\"start\"") ? "starting" : "off";
+                return Task.FromResult(new ImageShare.Response(200, JsonSerializer.Serialize(new { state = primaryState, error = "", model = primaryState == "running" ? "smoke-primary" : "",
+                    pack = @"P:\a.basalt", packs = new[] { new { path = @"P:\a.basalt", name = "a" } }, vision = true, context = 131072 })));
+            });
+            var (host, keyBefore) = (_settings.ShareHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
+            try
+            {
+                _settings.ShareHost = "127.0.0.1";
+                Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
+                lock (spawns) spawns.Clear();
+                if (!await PressStart(true, "a", true) || !Asked().Contains("POST /share/basalt {\"action\":\"start\",\"pack\":\"P:\\\\a.basalt\",\"vision\":true,\"context\":") || Spawns().Length > 0)
+                    return Fail($"22: the connected start asked [{Asked()}], spawned [{Spawns()}]");
+                if (worker.Config.Remote is not { KeyEnv: ModelShare.KeyEnv } wr || wr.BaseUrl != $"http://127.0.0.1:{ModelShare.ImagePort}/basalt/v1")
+                    return Fail($"22: the Basalt worker: {worker.Config.Remote}");
+                primaryState = "running";
+                if (!await Until(() => Pill() == "Basalt: running") || worker.Config.Remote?.Model != "smoke-primary")
+                    return Fail($"22: never showed the primary's running Basalt: {Pill()}, worker {worker.Config.Remote}");
+                await BasaltPressAsync();
+                if (!Asked().Contains("POST /share/basalt {\"action\":\"stop\"}") || Pill() != "Basalt: off")
+                    return Fail($"22: the connected Stop: asked [{Asked()}], {Pill()}");
+                lock (asked) asked.Clear();
+                var turn = BasaltReadyForTurnAsync();
+                if (!await Until(() => Asked().Contains("POST /share/basalt {\"action\":\"start\"")))
+                    return Fail($"22: a turn on the connected PC asked [{Asked()}]");
+                primaryState = "running";
+                if (await Task.WhenAny(turn, Task.Delay(15000)) != turn || await turn is { } notReady22 || Spawns().Length > 0)
+                    return Fail($"22: the turn's wait: done {turn.IsCompleted}, spawns [{Spawns()}]");
+                await BasaltPressAsync();
+            }
+            finally
+            {
+                _settings.ShareHost = host;
+                Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
+            }
             return true;
         }
         finally

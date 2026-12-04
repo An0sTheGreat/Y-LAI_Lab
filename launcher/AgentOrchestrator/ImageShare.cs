@@ -123,7 +123,7 @@ internal static class ImageShare
     {
         if (Unauthorized(request, key) is { } refused)
             return refused;
-        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
+        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath or AgentOrchestrator.Basalt.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
         return method is null ? Error(404, $"No such path: {request.Path}") : request.Method == method ? null : Error(405, $"{request.Path} takes {method}");
     }
 

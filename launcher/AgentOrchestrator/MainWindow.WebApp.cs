@@ -389,6 +389,8 @@ public partial class MainWindow
             ("POST", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledgeSet(WebBody(body))),
             ("GET", "/api/strata") => await await Dispatcher.InvokeAsync(WebStrata),
             ("POST", "/api/strata") => await await Dispatcher.InvokeAsync(() => WebStrataSet(WebBody(body))),
+            ("GET", "/api/basalt") => await await Dispatcher.InvokeAsync(WebBasalt),
+            ("POST", "/api/basalt") => await await Dispatcher.InvokeAsync(() => WebBasaltSet(WebBody(body))),
             ("GET", "/api/voice") => await Dispatcher.InvokeAsync(WebVoiceState),
             ("POST", "/api/voice") => await Dispatcher.InvokeAsync(() => WebVoiceSet(WebBody(body))),
             ("POST", "/api/speak") => await WebSpeak(WebBody(body)),
