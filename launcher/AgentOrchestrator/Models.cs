@@ -529,12 +529,30 @@ internal sealed class WorkerSetting
     public string Thinking { get; set; } = "Auto";
     // The Model settings window's fields (ModelOptions table keys; only non-empty ones). Supersedes the six above.
     public Dictionary<string, string> ModelOptions { get; set; } = new();
+    // The Model settings lock (its padlock): while set, nothing may change this worker's model settings; it still runs.
+    // Absent in older settings.json: unlocked.
+    public bool Locked { get; set; }
+    internal const string LockedText = "This worker is locked";
 
     public WorkerSetting Clone()
     {
         var copy = (WorkerSetting)MemberwiseClone();
         copy.ModelOptions = new Dictionary<string, string>(ModelOptions);
         return copy;
+    }
+
+    // A worker saved before the lock existed loads unlocked; a locked one stays locked through a load and a Clone.
+    internal static void SelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("WorkerSetting: " + what);
+        }
+        var old = AppSettings.Parse("""{"Workers":[{"Id":"planner","Title":"LEAD"}]}""").Workers;
+        Check(old.Count == 1 && !old[0].Locked, "a worker without Locked loads unlocked");
+        var locked = AppSettings.Parse("""{"Workers":[{"Id":"planner","Locked":true}]}""").Workers;
+        Check(locked.Count == 1 && locked[0].Locked && locked[0].Clone().Locked, "a locked worker loads and clones locked");
     }
 }
 
