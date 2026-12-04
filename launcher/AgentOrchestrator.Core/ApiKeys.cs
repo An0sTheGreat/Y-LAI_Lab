@@ -1,6 +1,4 @@
 using System.IO;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -8,7 +6,8 @@ using System.Text.RegularExpressions;
 namespace AgentOrchestrator;
 
 // API keys typed into the app (Remote API page): kept per variable name, several per variable under names the user gives
-// them (one of them active), encrypted for this Windows user (DPAPI) in <data>\keys.json, and the active one put in this
+// them (one of them active), in <data>\keys.json as SecretStore keeps them (DPAPI for this Windows user; the keyring or a 0600 file
+// on Linux, under "<variable>/<name>"), and the active one put in this
 // process's environment under the variable's name, so the engine it starts, and the page's own requests, read it as they
 // read any key variable. Nothing is written to the user's own environment, and a key is only ever sent where the page
 // already sends it (the selected service's host). Names are shown in the app; keys never are.
@@ -64,23 +63,14 @@ public static class ApiKeys
         File.Move(temp, FilePath, overwrite: true);
     }
 
-    private static string? Decrypt(string stored)
-    {
-        try
-        {
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored), null, DataProtectionScope.CurrentUser));
-        }
-        catch (Exception x) when (x is CryptographicException or FormatException)
-        {
-            return null; // another Windows user's, or damaged: ignored
-        }
-    }
+    // A key's SecretStore label: the variable and the key's name.
+    private static string Id(string name, string label) => $"{name}/{label}";
 
-    private static string? ActiveKey(Var? v) => v is not null && v.Keys.TryGetValue(v.Active, out var stored) ? Decrypt(stored) : null;
+    private static string? ActiveKey(string name, Var? v) => v is not null && v.Keys.TryGetValue(v.Active, out var stored) ? SecretStore.Unprotect(Id(name, v.Active), stored) : null;
 
     // The variable gets its active key, or else the user's own environment value, if it has one.
     private static void Apply(string name, Var? v) =>
-        Environment.SetEnvironmentVariable(name, ActiveKey(v) is { Length: > 0 } key ? key : Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User));
+        Environment.SetEnvironmentVariable(name, ActiveKey(name, v) is { Length: > 0 } key ? key : Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User));
 
     public static IReadOnlyList<string> Labels(string name) =>
         Load().TryGetValue(name, out var v) ? [.. v.Keys.Keys.Order(StringComparer.OrdinalIgnoreCase)] : [];
@@ -90,13 +80,13 @@ public static class ApiKeys
     public static bool Has(string name) => Active(name) is not null;
 
     // The active saved key itself, decrypted; null when none is saved or it cannot be read.
-    public static string? Get(string name) => ActiveKey(Load().GetValueOrDefault(name));
+    public static string? Get(string name) => ActiveKey(name, Load().GetValueOrDefault(name));
 
     // At startup: every variable's active key into the process's environment (a saved key wins over a variable of the same name).
     public static void ApplyAll()
     {
         foreach (var (name, v) in Load())
-            if (name != LocalApi.KeyName && ValidName(name) && ActiveKey(v) is { Length: > 0 } key) // the Local API key is read from the store, never exported
+            if (name != LocalApi.KeyName && ValidName(name) && ActiveKey(name, v) is { Length: > 0 } key) // the Local API key is read from the store, never exported
                 Environment.SetEnvironmentVariable(name, key);
     }
 
@@ -111,7 +101,7 @@ public static class ApiKeys
             throw new ArgumentException("The key is empty.");
         var vars = Load();
         var v = vars.TryGetValue(name, out var had) ? had : vars[name] = new Var();
-        v.Keys[label] = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), null, DataProtectionScope.CurrentUser));
+        v.Keys[label] = SecretStore.Protect(Id(name, label), key);
         v.Active = label;
         Write(vars);
         Environment.SetEnvironmentVariable(name, key);
@@ -139,7 +129,10 @@ public static class ApiKeys
             return;
         if (v.Keys.ContainsKey(newLabel))
             throw new ArgumentException($"A key named \"{newLabel}\" is already saved for {name}.");
-        v.Keys[newLabel] = v.Keys[label];
+        // a DPAPI blob moves as it is; a keyring entry or file is stored again under the new name, so a key saved later under the old
+        // name does not replace this one's
+        var stored = v.Keys[label];
+        v.Keys[newLabel] = SecretStore.Named(stored) && SecretStore.Unprotect(Id(name, label), stored) is { } key ? SecretStore.Protect(Id(name, newLabel), key) : stored;
         v.Keys.Remove(label);
         if (v.Active == label)
             v.Active = newLabel;
@@ -165,7 +158,7 @@ public static class ApiKeys
     public static void SelfTest()
     {
         const string Name = "AO_SELFTEST_API_KEY";
-        var (dataBefore, keyBefore) = (Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"), Environment.GetEnvironmentVariable(Name));
+        var (dataBefore, keyBefore, runBefore) = (Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"), Environment.GetEnvironmentVariable(Name), SecretStore.RunTool);
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-keys-{Guid.NewGuid():N}");
         static void Check(bool ok, string what)
         {
@@ -181,12 +174,19 @@ public static class ApiKeys
             foreach (var (name, label, key) in new[] { ("PATH", "Default", "x"), (Name, "Default", "  "), (Name, " ", "x"), (Name, new string('n', 41), "x"), (Name, "a\nb", "x") })
                 try { Save(name, label, key); throw new InvalidOperationException("A bad key was saved."); } catch (ArgumentException) { }
 
-            // A version 1 file: one key per variable, read as a key named Default and active.
+            // A version 1 file (Windows only, DPAPI): one key per variable, read as a key named Default and active. Elsewhere Default is saved.
             Directory.CreateDirectory(area);
-            var legacy = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes("sk-legacy"), null, DataProtectionScope.CurrentUser));
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(new Dictionary<string, string> { [Name] = legacy }));
-            ApplyAll();
-            Check(Has(Name) && Active(Name) == "Default" && Labels(Name).SequenceEqual(["Default"]) && Env() == "sk-legacy", "An old key file was not read.");
+            if (OperatingSystem.IsWindows())
+            {
+                File.WriteAllText(FilePath, JsonSerializer.Serialize(new Dictionary<string, string> { [Name] = SecretStore.Protect(Id(Name, "Default"), "sk-legacy") }));
+                ApplyAll();
+                Check(Has(Name) && Active(Name) == "Default" && Labels(Name).SequenceEqual(["Default"]) && Env() == "sk-legacy", "An old key file was not read.");
+            }
+            else
+            {
+                SecretStore.RunTool = (_, _) => (1, ""); // no keyring: the user's real one is never touched; keys go to files under area
+                Save(Name, "Default", "sk-legacy");
+            }
 
             // Two named keys: saving one makes it active; switching changes the variable; a restart applies the active one.
             Save(Name, " Personal ", "  sk-test-value-123 ");
@@ -234,6 +234,7 @@ public static class ApiKeys
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             Environment.SetEnvironmentVariable(Name, keyBefore);
+            SecretStore.RunTool = runBefore;
             try { Directory.Delete(area, true); } catch (IOException) { }
         }
     }

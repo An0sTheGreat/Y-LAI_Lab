@@ -6,6 +6,9 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
+        // API keys in keys.json are DPAPI blobs for this Windows user (SecretStore, in the UI-free library)
+        SecretStore.WindowsProtect = b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        SecretStore.WindowsUnprotect = b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser);
         // --quit: the running app (in the tray or not) closes as its tray's Quit does; exit 1 when none is running
         if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
         {
@@ -41,13 +44,11 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.RunLogSelfTest();
             AgentOrchestrator.MainWindow.InterruptSelfTest();
             CoreSelfTest.Run();
-            ApiKeys.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
             AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
             ImageMetadata.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
-            SystemStats.SelfTest();
             AgentOrchestrator.MainWindow.WebSpeakSelfTest();
             Speech.SelfTest();
             TtsEngine.TtsSelfTest();
