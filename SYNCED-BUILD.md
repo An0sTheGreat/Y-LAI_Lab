@@ -216,3 +216,4 @@ section 9 states, the order inside each build step, and the migration mechanics,
 - My calls (the owner may overrule): the phone's mode choice is the device's own mode (shared with its screen); record per setting key; old endpoints kept one release with a protocol version; each
   build step shippable; TTS/dictation stay on the device; primary has no Local profile while primary; device-bound parts
   of records as in 5.1.
+- 2026-12-04, my call: Local mode keeps its own memory, skills and Knowledge feeds (swapped with the profile), so Local edits never reach the primary.
