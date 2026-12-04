@@ -5954,6 +5954,7 @@ public partial class MainWindow : Window
         try
         {
             preset = LauncherLogic.CapturePreset(name, ActiveConfigPath(), CurrentWorkers());
+            preset.Workers.ForEach(w => w.Locked = false); // a preset never carries the lock (a mode profile's capture keeps it)
             if (ChatShown)
                 preset.ChatCards = _settings.ChatCards.ToList();
         }
@@ -5979,19 +5980,21 @@ public partial class MainWindow : Window
     {
         if (_process is not null)
             return;
-        if (_cards.FirstOrDefault(c => c.Config.Locked) is { } locked)
-        {
-            Toast($"{WorkerSetting.LockedText}: unlock {ChatName(locked, locked.Role)} to apply a preset", "#FF667A");
-            return;
-        }
         if (!DiscardWorkerEdits())
             return;
         var keepRole = _shownWorker?.Role;
+        // A locked worker keeps its settings and its roles.<role> (a locked one the preset lacks stays too); the rest take the
+        // preset's, unlocked (a preset never carries the lock).
+        var locked = CurrentWorkers().Where(w => w.Locked).ToList();
+        var lockedIds = locked.Select(w => w.Id).ToHashSet();
+        var workers = preset.Workers.Select(w => locked.FirstOrDefault(l => l.Id == w.Id) ?? Unlocked(w.Clone()))
+            .Concat(locked.Where(l => preset.Workers.All(w => w.Id != l.Id))).ToList();
+        static WorkerSetting Unlocked(WorkerSetting w) { w.Locked = false; return w; }
         bool rolesApplied;
         try
         {
             var targets = WorkerConfigTargets();
-            rolesApplied = targets.Length > 0 && WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, preset) ? null : $"{path} is missing") is null;
+            rolesApplied = targets.Length > 0 && WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, preset, lockedIds) ? null : $"{path} is missing") is null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
@@ -6000,7 +6003,7 @@ public partial class MainWindow : Window
             RefreshWorkerTab(force: true); // the edits were discarded above
             return;
         }
-        _settings.Workers = preset.Workers;
+        _settings.Workers = workers;
         ActivePresetName = preset.Name;
         _settings.Save();
         RefreshPresetButtons();
@@ -6016,7 +6019,7 @@ public partial class MainWindow : Window
             SelectWorker(_cards.FirstOrDefault(c => c.Role == keepRole) ?? FirstVisibleWorker());
             RefreshWorkerTab(force: true); // the restored settings, also when the same worker stays open
         });
-        Log($"Preset applied: {preset.Name}");
+        Log($"Preset applied: {preset.Name}{(locked.Count > 0 ? $" (kept locked: {string.Join(", ", locked.Select(w => w.Title.Length > 0 ? w.Title : w.Id))})" : "")}");
         if (preset.Roles.Count > 0 && !rolesApplied)
         {
             SetStatus("Built-in model settings were not changed", "#F7C873");
@@ -6153,8 +6156,11 @@ public partial class MainWindow : Window
     private sealed record ModelChoice(string Label, string Display, string LoadPath, string? Variant, string Expected, string? File = null);
 
     // A custom worker's model (kept in the launcher's settings); built-in roles write theirs in ModelSettingsBody's Save.
-    private void AssignModel(RoleCard card, ModelChoice choice)
+    // Returns the refusal for a locked worker, else null.
+    private string? AssignModel(RoleCard card, ModelChoice choice)
     {
+        if (card.Config.Locked)
+            return WorkerSetting.LockedText;
         card.ModelId = choice.Display;
         card.ModelVariant = choice.Variant;
         card.SetModel(LauncherLogic.DescribeModel(choice.Display, choice.Variant));
@@ -6168,6 +6174,7 @@ public partial class MainWindow : Window
         SaveWorkers();
         SyncCustomWorkers();
         RefreshEffort();
+        return null;
     }
 
     private static void SetRoleModel(JsonObject settings, ModelChoice choice)
