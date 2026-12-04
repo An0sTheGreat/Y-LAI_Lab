@@ -1674,7 +1674,7 @@ public partial class MainWindow
                 await DownloadAsync(http, url, zip, Path.GetFileName(url), ct, _imgStatus);
             }
             ImageStatus("Installing the image runtime…", indeterminate: true);
-            await Task.Run(() => LauncherLogic.InstallLlamaServer(zips, ImageGen.RuntimeFolder, $"{assets.Tag}\n{assets.Flavour}", exe: "sd-server.exe"), ct);
+            await Task.Run(() => LauncherLogic.InstallLlamaServer(zips, ImageGen.RuntimeFolder, $"{assets.Tag}\n{assets.Flavour}", exe: PlatformPaths.Exe("sd-server")), ct);
             Log($"stable-diffusion.cpp {assets.Tag} ({assets.Flavour}) installed in {ImageGen.RuntimeFolder}");
             ImageStatus($"Image runtime {assets.Tag} installed", 1);
         }

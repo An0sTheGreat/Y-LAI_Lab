@@ -34,7 +34,7 @@ internal static class Tailscale
     public static string? Exe =>
         new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe") }
             .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(d => d.IndexOfAny(Path.GetInvalidPathChars()) < 0).Select(d => Path.Combine(d, "tailscale.exe")))
+                .Where(d => d.IndexOfAny(Path.GetInvalidPathChars()) < 0).Select(d => Path.Combine(d, PlatformPaths.Exe("tailscale"))))
             .FirstOrDefault(File.Exists);
 
     private static async Task<(int Code, string Output)> RunAsync(TimeSpan timeout, CancellationToken ct, params string[] args)

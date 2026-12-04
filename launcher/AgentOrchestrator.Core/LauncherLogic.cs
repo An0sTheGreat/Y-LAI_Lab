@@ -656,7 +656,7 @@ internal static class LauncherLogic
     // without any binaries.
     public const string LlamaReleaseUrl = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20";
     public static string LlamaFolder => Path.Combine(AppSettings.DataRoot, "llama.cpp");
-    public static string LlamaServerPath => Path.Combine(LlamaFolder, "llama-server.exe");
+    public static string LlamaServerPath => Path.Combine(LlamaFolder, PlatformPaths.Exe("llama-server"));
     // The engine records its llama-servers here (one per loaded model, Settings > Models & Agents > Several models at once):
     // {"servers": [{"pid", "port", "signature", "args", "model_file", "log", "last_used"}, ...]}. Older engines wrote one
     // server as the whole file: {"pid", "port", ...}.
@@ -761,7 +761,7 @@ internal static class LauncherLogic
     // An NVIDIA driver installs nvidia-smi.exe in System32 (older ones elsewhere on PATH).
     public static bool HasNvidiaGpu() =>
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Prepend(Environment.SystemDirectory)
-            .Any(d => d.Trim().Length > 0 && File.Exists(Path.Combine(d.Trim().Trim('"'), "nvidia-smi.exe")));
+            .Any(d => d.Trim().Length > 0 && File.Exists(Path.Combine(d.Trim().Trim('"'), PlatformPaths.Exe("nvidia-smi"))));
 
     // nvidia-smi's text (it names the highest CUDA version the driver supports), or null when it cannot be run.
     public static string? ReadNvidiaSmi()
@@ -849,8 +849,9 @@ internal static class LauncherLogic
     // Entry names are cut to their last segment ("..\x.dll" is x.dll) and must still land inside the new folder.
     // moveDirectory is a test seam for a swap that fails.
     public static void InstallLlamaServer(IEnumerable<string> zips, string target, string version, Action<string, string>? moveDirectory = null,
-        string exe = "llama-server.exe") // the image runtime installs sd-server.exe the same way (ImageGen)
+        string? exe = null) // the image runtime installs sd-server.exe the same way (ImageGen)
     {
+        exe ??= PlatformPaths.Exe("llama-server");
         moveDirectory ??= Directory.Move;
         CleanLlamaLeftovers(target);
         var fresh = $"{target}.new-{Guid.NewGuid():N}";
@@ -1273,7 +1274,7 @@ internal static class LauncherLogic
         var path = Environment.GetEnvironmentVariable("PATH") ?? "";
         foreach (var directory in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var candidate = Path.Combine(directory.Trim('"'), "python.exe");
+            var candidate = Path.Combine(directory.Trim('"'), PlatformPaths.Exe("python"));
             if (File.Exists(candidate))
                 return candidate;
         }
