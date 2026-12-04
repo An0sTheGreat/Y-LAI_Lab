@@ -138,7 +138,8 @@ internal static class ImageGen
             new("--diffusion-model", "Abiray/Krea-2-Turbo-GGUF", "Krea-2-Turbo-Q6_K.gguf", 10583638350),
             new("--vae", "gguf-org/krea-2-gguf", "pig_wan_vae_fp32-f16.gguf", 253875904),
             new("--llm", "gguf-org/krea-2-gguf", "qwen3vl_4b-iq4_xs.gguf", 3096850208, Local: @"^qwen3-?vl[-_]?4b.*\.gguf$"),
-        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"krea[-_ ]?2"), // no tiny autoencoder fits it yet: its previews are the latent projection
+            new(LoraFlag, "alienmafio/my-krea2-loras", "Krea2_HMNSFW_AIO.safetensors", 228587200, Local: @"^krea2.*nsfw.*\.safetensors$"),
+        ], Steps: 8, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"krea[-_ ]?2", Plain: (8, 1.0, "euler", false)), // no tiny autoencoder fits it yet: its previews are the latent projection
         new("moss-image-sft", "MOSS-Image SFT", "Turbo LoRA · 8 steps",
         [
             new("--diffusion-model", "leejet/MOSS-Image-SFT-GGUF", "MOSS-Image-SFT-Q4_K.gguf", 3327400800),
@@ -159,7 +160,7 @@ internal static class ImageGen
     public const string LoraFlag = "--lora-model-dir";
     public const int MaxLoras = 5; // the Images page's LoRA slots
     // An extra LoRA's trigger word by its file name's start: put at the front of the prompt it is sent (Args).
-    public static readonly (string Prefix, string Trigger)[] LoraTriggers = [("MOSS-Image-NSFW-Uncensored-LoRA", "moss_xvstyle")];
+    public static readonly (string Prefix, string Trigger)[] LoraTriggers = [("MOSS-Image-NSFW-Uncensored-LoRA", "moss_xvstyle"), ("Krea2_HMNSFW_AIO", "HMNSFW")];
     // The tiny autoencoder (TAESD, madebyollin's) matching the model's VAE: it only draws the step previews (--taesd-preview-only);
     // the full VAE still decodes the picture.
     public const string TaesdFlag = "--taesd";
@@ -560,10 +561,18 @@ internal static class ImageGen
             if (!Regex.IsMatch(prompt, $@"<lora:{Regex.Escape(name)}(:[^>]*)?>", RegexOptions.IgnoreCase))
                 prompt += $" <lora:{name}:{F(strength)}>";
         }
+        var triggers = new List<string>();
+        void Trigger(string file) // an unknown name adds nothing; a trigger already typed is not doubled
+        {
+            if (LoraTriggers.FirstOrDefault(t => file.StartsWith(t.Prefix, StringComparison.OrdinalIgnoreCase)).Trigger is { } t &&
+                !prompt.Contains(t, StringComparison.OrdinalIgnoreCase) && !triggers.Contains(t))
+                triggers.Add(t);
+        }
         foreach (var (file, path) in recipe.Files.Zip(paths))
             if (file.Flag == LoraFlag)
             {
                 args.AddRange([file.Flag, loraDir = Path.GetDirectoryName(path)!]);
+                Trigger(Path.GetFileName(path)); // before the tag: the tag's own name holds the trigger word (Krea 2's HMNSFW)
                 Tag(Path.GetFileNameWithoutExtension(path), s.LoraStrength);
             }
             else if (file.Flag == TaesdFlag)
@@ -572,7 +581,6 @@ internal static class ImageGen
                 args.AddRange([file.Flag, path]);
         // the picked LoRAs, in order: a file name only (never out of the folder), one that is gone left out, a second pick of a name
         // skipped by Tag; each known trigger once, at the prompt's start in the picks' order
-        var triggers = new List<string>();
         foreach (var pick in s.Loras.Take(MaxLoras))
         {
             var file = Path.GetFileName(pick.File);
@@ -580,10 +588,8 @@ internal static class ImageGen
                 continue;
             if (!args.Contains(LoraFlag))
                 args.AddRange([LoraFlag, loraDir]);
+            Trigger(file);
             Tag(Path.GetFileNameWithoutExtension(file), pick.Strength);
-            if (LoraTriggers.FirstOrDefault(t => file.StartsWith(t.Prefix, StringComparison.OrdinalIgnoreCase)).Trigger is { } trigger &&
-                !prompt.Contains(trigger, StringComparison.OrdinalIgnoreCase) && !triggers.Contains(trigger))
-                triggers.Add(trigger);
         }
         if (triggers.Count > 0)
             prompt = string.Join(", ", triggers.Append(prompt));
@@ -886,7 +892,13 @@ internal static class ImageGen
         Check(TurboFlip(mossRecipe, false, 8, 1, "euler") == (20, 3.0, "") && TurboFlip(mossRecipe, true, 20, 3, "") == (8, 1.0, "euler") &&
             TurboFlip(mossRecipe, false, 12, 1, "euler") == (12, 3.0, "") && TurboFlip(mossRecipe, true, 12, 3, "") == (12, 1.0, "euler"),
             "the switch moves steps, guidance and sampler that are the defaults; hand-edited steps stay");
-        Check(Recipes.Where(r => r.Plain is not null).Select(r => r.Id).SequenceEqual(["qwen-image-2.1-omni", "moss-image-sft"]) &&
+        // Krea 2's own LoRA: the folder and tag with its trigger at the prompt's start, the same steps and guidance without it
+        var kreaRecipe = Recipe("krea-2-turbo");
+        Check(Run(kreaRecipe) is var kon && kon.Contains(LoraFlag) && kon[Array.IndexOf(kon, "-p") + 1] == "HMNSFW, p <lora:Krea2_HMNSFW_AIO:1>" &&
+            kon[Array.IndexOf(kon, "--steps") + 1] == "8" && kon[Array.IndexOf(kon, "--cfg-scale") + 1] == "1" &&
+            Run(kreaRecipe.Turbo(false)) is var kof && !kof.Contains(LoraFlag) && !kof.Any(a => a.Contains("<lora:")) && kof[Array.IndexOf(kof, "-p") + 1] == "p",
+            "Krea 2: its NSFW LoRA with the trigger first, the same 8 steps and guidance without it");
+        Check(Recipes.Where(r => r.Plain is not null).Select(r => r.Id).SequenceEqual(["qwen-image-2.1-omni", "krea-2-turbo", "moss-image-sft"]) &&
             Recipes.All(r => r.Plain is null == !r.Files.Any(f => f.Flag == LoraFlag)), "the recipes with a LoRA have the switch, no others");
         // the LoRA strength: MOSS's v0.7 LoRA at the page's weight, in the invariant culture; kept in the picture's .json and the settings' per-recipe list
         Check(mossRecipe.Files.Single(f => f.Flag == LoraFlag) is { Path: "HaDeS-MOSS-Turbo-8steps-v0.7.safetensors", Size: 3564208 }, "MOSS's LoRA is HaDeS v0.7");
