@@ -219,7 +219,7 @@ public partial class MainWindow
                     if (ImageShare.ProfileSync(ProfileStamp, theirs.Changed) == "pull")
                     {
                         TakeProfile(theirs);
-                        RecordProfile(); // a not-yet-updated PC's edit: the updated ones get it as the "profile" record
+                        RecordProfile(ownTime: true); // a not-yet-updated PC's edit: the updated ones get it as the "profile" record
                     }
                 }
                 return new ImageShare.Response(200, ImageShare.ProfileJson(OwnProfile()));

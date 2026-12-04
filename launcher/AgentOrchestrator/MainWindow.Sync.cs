@@ -26,10 +26,10 @@ public partial class MainWindow
     internal event Action? SyncStateChanged;
 
     // A local edit to one record (null payload = delete): kept at once, sent to the primary 2 s after the last of a burst.
-    internal void RecordChange(string kind, string id, JsonElement? payload)
+    internal void RecordChange(string kind, string id, JsonElement? payload, DateTime? at = null)
     {
         Dispatcher.VerifyAccess(); // the store is not thread-safe
-        _sync.Put(kind, id, payload, Environment.MachineName, DateTime.UtcNow);
+        _sync.Put(kind, id, payload, Environment.MachineName, at ?? DateTime.UtcNow);
         SaveSync();
         _ = SyncAfterDebounceAsync(++_syncDebounce);
     }
