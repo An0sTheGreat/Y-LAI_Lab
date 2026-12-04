@@ -5936,7 +5936,11 @@ def grantable(raw: Any, request: dict[str, Any], posix: bool = os.name != "nt") 
     named = posixpath.normpath(text) if posix else str(Path(text).resolve())  # on Linux any link on the way differs from the realpath
     if real.parent == real or os.path.normcase(str(real)) != os.path.normcase(named):
         raise WorkflowError(f"{raw} is a drive root, or a link to another folder: name the real folder")
-    blocked = next((p for p in never_writable(request, posix) if overlaps(real, p)), None)
+    # A folder on a mounted drive (KDE mounts drives at /run/media/<user>/<drive>) may be granted although /run may not;
+    # the drive itself and /run/media are still refused.
+    mounted = posix and len(real.parts) >= 6 and real.parts[1:3] == ("run", "media")
+    blocked = next((p for p in never_writable(request, posix) if overlaps(real, p)
+                    and not (mounted and p == Path("/run"))), None)
     if blocked is not None:
         raise WorkflowError(f"{raw} can never be granted to commands: it is, holds or lies in {blocked}")
     return str(real)

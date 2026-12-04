@@ -8644,6 +8644,12 @@ class PosixGrantTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertRaises(orchestrator.WorkflowError, self.grant, raw)
 
+    def test_grantable_posix_mounted_drive_folder(self):
+        self.assertEqual(self.grant("/run/media/u/Y/Programs/app"), str(Path("/run/media/u/Y/Programs/app")))
+        for raw in ("/run/media/u/Y", "/run/media/u", "/run/media", "/run/user/1000/x"):
+            with self.subTest(raw=raw):
+                self.assertRaises(orchestrator.WorkflowError, self.grant, raw)
+
     def test_grantable_posix_refuses_link(self):
         self.assertRaises(orchestrator.WorkflowError, self.grant, "/home/u/proj/link", {"/home/u/proj/link": "/home/u/.ssh"})
 
