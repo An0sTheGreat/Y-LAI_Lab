@@ -1661,8 +1661,8 @@ public partial class MainWindow
         http.DefaultRequestHeaders.UserAgent.ParseAdd("AgentOrchestrator");
         StopImageServer(); // its files are replaced
         ImageStatus("Looking up the latest stable-diffusion.cpp release…", indeterminate: true);
-        var nvidia = await Task.Run(LauncherLogic.HasNvidiaGpu, ct);
-        var assets = ImageGen.PickAssets(await http.GetStringAsync(ImageGen.ReleaseUrl, ct), nvidia);
+        var smi = await Task.Run(() => LauncherLogic.HasNvidiaGpu() ? LauncherLogic.ReadNvidiaSmi() ?? "" : null, ct); // "" = a GPU whose driver version is unreadable
+        var assets = ImageGen.PickAssets(await http.GetStringAsync(ImageGen.ReleaseUrl, ct), smi is not null, nvidiaSmi: smi);
         var zips = new List<string>();
         try
         {
