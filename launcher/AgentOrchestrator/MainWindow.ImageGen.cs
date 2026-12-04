@@ -2132,7 +2132,7 @@ public partial class MainWindow
         if (_strataState != "off" && _settings.ShareHost.Length == 0)
             _restoreStrata ??= (_settings.StrataVision, _settings.StrataProjection, _strataContextSize);
         if (_basaltState != "off" && _settings.ShareHost.Length == 0)
-            _restoreBasalt ??= (_basaltPack, _settings.BasaltVision, _basaltContextSize);
+            _restoreBasalt ??= (_basaltPack.Length > 0 ? _basaltPack : _settings.BasaltPack, _settings.BasaltVision, _basaltContextSize); // found running, not started here: the saved pack
         await GpuMakeWayAsync("an image model");
         StopImageServer();
         ImageStatus("Loading…", indeterminate: true);
