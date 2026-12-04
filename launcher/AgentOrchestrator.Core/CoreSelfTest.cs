@@ -22,5 +22,7 @@ public static class CoreSelfTest
         Profiles.SelfTest();
         Strata.SelfTest();
         Basalt.SelfTest();
+        SecretStore.SelfTest();
+        ApiKeys.SelfTest();
     }
 }
