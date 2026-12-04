@@ -54,6 +54,16 @@ public partial class MainWindow
         Quit(); // OnClosing starts the new instance once the close is certain (Relaunch)
     }
 
+    // Pairing or a connection code set ShareHost: an undecided PC moves to Synced (Profiles.AfterPairing), and its old syncs then
+    // start as a first join (a union: nothing deleted on the primary, nothing dropped here). The caller saves.
+    private void PairedWithPrimary()
+    {
+        var before = _settings.SyncMode;
+        _settings.SyncMode = Profiles.AfterPairing(before, Profiles.Chose(Profiles.Folder));
+        if (_settings.SyncMode != before)
+            (_settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = ("", "");
+    }
+
     private string? _relaunchTo; // the mode a switch restarts the app in, until this window closes
 
     // The end of OnClosing, the close now certain: the app starts again, in the mode just switched to.

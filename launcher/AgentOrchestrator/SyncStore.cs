@@ -240,12 +240,14 @@ internal sealed class SyncStore
             A.Put("setting", "Font", J("\"Mono\""), "A", t0.AddMinutes(6));
             A.Apply(P.Exchange(inFlight, "P"), inFlight);
             Assert(A.Waiting == 1 && Value(P, "Font") == "Sans" && Value(A, "Font") == "Mono", "(f) a record edited while in flight stays in the outbox");
+            A.Save(); // so the Unsaved check below measures this sync alone
             Sync(P, A, "A");
             Assert(Value(P, "Font") == "Mono" && A.Waiting == 0, "(f) the next sync sends the newer value");
             Assert(A.Unsaved, "a sync that cleared the outbox leaves the store to save");
             A.Save();
             Sync(P, A, "A");
             Assert(!A.Unsaved, "a sync that changed nothing leaves nothing to save");
+            B.Save();
             Sync(P, B, "B");
             Assert(B.Unsaved && Value(B, "Font") == "Mono", "a sync that took records leaves the store to save");
 
