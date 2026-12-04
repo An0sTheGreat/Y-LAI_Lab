@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Windows;
@@ -21,6 +22,8 @@ public partial class MainWindow
     private void InitTailnet()
     {
         _tailnetTimer.Tick += async (_, _) => await TailnetTickAsync();
+        _tailnetTimer.Tick += (_, _) => RefreshSyncStatus(); // "Synced · 5m ago" stays current
+        SyncStateChanged += RefreshSyncStatus;
         _tailnetTimer.Start();
         _ = TailnetTickAsync();
     }
@@ -41,6 +44,7 @@ public partial class MainWindow
             await SyncFeedsAtStartAsync(); // MainWindow.FeedSync.cs
             await SyncSkillsAtStartAsync(); // MainWindow.SkillSync.cs
             await SyncMemoryOnTickAsync(); // MainWindow.MemorySync.cs
+            await SyncNowAsync(); // MainWindow.Sync.cs
         }
         finally { _tailnetBusy = false; }
     }
@@ -117,7 +121,9 @@ public partial class MainWindow
             ApiKeys.Save(ModelShare.KeyEnv, ShareLabel, pairing.Key);
             _settings.ShareHost = RemoteCatalog.ShareHost = host;
             RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
+            PairedWithPrimary();
             _settings.Save();
+            RefreshModeSwitch(); // Synced becomes available
             var name = pairing.Name.Length > 0 ? pairing.Name : peer.Name;
             ShareNote($"Connected to {name} ({host}) through Tailscale · {await CopySharedPresetsAsync(http, host, pairing.Key)}");
             Log($"Share models: connected to {name} ({host}) through Tailscale");

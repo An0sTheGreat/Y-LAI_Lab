@@ -19,7 +19,8 @@ public partial class MainWindow
     private bool _feedsOffline; // a connected PC whose last sync failed
     private bool _feedsStartSynced;
 
-    private bool FeedsConnected => !_settings.ShareModels && _settings.ShareHost.Length > 0 && WebKey(ModelShare.KeyEnv) is not null;
+    // Local mode (MainWindow.Modes.cs) stops the memory, feeds and skills syncs; SyncNowAsync uses the same gate.
+    private bool FeedsConnected => ConnectedToPrimary && _settings.SyncMode != "local";
 
     // knowledge.py <args> on this PC's learning folder; on a connected PC the feeds list and its changes are the primary PC's.
     private Task<(JsonElement? Result, string? Error)> KnowledgeAsync(params string[] args) =>
@@ -108,7 +109,7 @@ public partial class MainWindow
     // PC's on the next sync; an unreachable primary leaves this PC's list read-only, with the line, on the phone and the page.
     internal async Task<string?> FeedSyncSmoke()
     {
-        var (root, host, sharing, synced, keyBefore) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
+        var (root, host, sharing, synced, keyBefore, mode) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), _settings.SyncMode);
         _workflowRoot = LauncherLogic.FindWorkflowRoot();
         _feedsStartSynced = true; // the Tailscale tick stays out of it
         var theirs = new List<string> { "https://both.example/rss", "https://primary.example/rss" };
@@ -136,7 +137,7 @@ public partial class MainWindow
         Button? Find(string tag) => _knowledgeSection is { } k ? SmokeFind<Button>(k, b => tag.Equals(b.Tag)) : null;
         try
         {
-            (_settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost) = ("127.0.0.1", false, "");
+            (_settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SyncMode) = ("127.0.0.1", false, "", "synced"); // Local mode never syncs
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             File.WriteAllText(Path.Combine(LauncherLogic.LearningFolder, "feeds.json"), """[{"url":"https://here.example/rss"},{"url":"https://both.example/rss"}]""");
             var (s, j) = await Call("GET");
@@ -170,7 +171,7 @@ public partial class MainWindow
         finally
         {
             primary.Dispose();
-            (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost) = (root, host, sharing, synced);
+            (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SyncMode) = (root, host, sharing, synced, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             _feedsOffline = false;
         }

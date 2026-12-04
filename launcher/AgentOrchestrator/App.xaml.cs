@@ -14,6 +14,17 @@ public partial class App : Application
                 quit?.Set();
             Environment.Exit(found ? 0 : 1);
         }
+        // --after <pid>: a mode switch's restart (MainWindow.Modes.cs) waits for the old app to end (up to 30 s), so its share port is free
+        if (Array.FindIndex(e.Args, a => a.Equals("--after", StringComparison.OrdinalIgnoreCase)) is var after and >= 0 && after + 1 < e.Args.Length &&
+            int.TryParse(e.Args[after + 1], out var oldPid))
+        {
+            try
+            {
+                using var old = System.Diagnostics.Process.GetProcessById(oldPid);
+                old.WaitForExit(TimeSpan.FromSeconds(30));
+            }
+            catch (Exception x) when (x is ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException) { } // it has ended already, or cannot be waited on: start anyway
+        }
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
             LauncherLogic.SelfTest();
@@ -43,6 +54,9 @@ public partial class App : Application
             Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();
+            SyncStore.SelfTest();
+            AgentOrchestrator.MainWindow.SyncLineSelfTest();
+            Profiles.SelfTest();
             Strata.SelfTest();
             SystemStats.SelfTest();
             WebServer.SelfTest();

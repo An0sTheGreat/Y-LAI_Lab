@@ -1,0 +1,233 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+
+namespace AgentOrchestrator;
+
+// The mode switch at the top of the sidebar (SYNCED-BUILD.md): Local runs this device's own setup, Synced the one shared with the
+// primary (Remote comes later). Each mode's setup is a profile (Profiles.cs); a switch saves the outgoing one, writes the incoming
+// one into settings.json and the worker configs, and restarts the app on it. The primary has no modes: "★ Primary" instead.
+public partial class MainWindow
+{
+    // Connected to a primary: its host and the key to reach it (FeedsConnected adds "not in Local mode").
+    private bool ConnectedToPrimary => !_settings.ShareModels && _settings.ShareHost.Length > 0 && WebKey(ModelShare.KeyEnv) is not null;
+
+    private void RefreshModeSwitch()
+    {
+        var (primary, mode) = (_settings.ShareModels, _settings.SyncMode);
+        ModeSwitch.Visibility = primary ? Visibility.Collapsed : Visibility.Visible;
+        PrimaryBadge.Visibility = primary ? Visibility.Visible : Visibility.Collapsed;
+        ModeLocal.IsChecked = mode == "local";
+        ModeSynced.IsChecked = mode == "synced";
+        ModeRemote.IsChecked = mode == "remote";
+        ModeSynced.IsEnabled = ConnectedToPrimary || mode == "synced";
+        RefreshSyncStatus(); // MainWindow.Sync.cs
+    }
+
+    private void Mode_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshModeSwitch(); // the toggle shows the mode this PC runs in until a switch restarts it
+        SwitchMode((string)((FrameworkElement)sender).Tag);
+    }
+
+    private void SwitchMode(string to)
+    {
+        // working: whenever OnClosing would ask "Task running", which can keep this window open, Frozen, after the swap
+        var working = ModelsWorking || _chatProcess is { HasExited: false } || _process is { HasExited: false };
+        if (Profiles.SwitchRefusal(_settings.SyncMode, to, _settings.ShareModels, ConnectedToPrimary, working) is { } refused)
+        {
+            Toast(refused, "#F7C873");
+            return;
+        }
+        if (_settings.SyncMode == to)
+            return;
+        if (to == "local" && !File.Exists(Profiles.PathOf("local")) &&
+            AskDialog("Switch to Local", "Your synced setup is kept; Local uses this device's own", "Switch") is null)
+            return;
+        if (!DiscardWorkerEdits()) // unsaved worker edits would cancel the close after the swap
+            return;
+        if (!SwapProfiles(to))
+            return;
+        _relaunchTo = to;
+        Quit(); // OnClosing starts the new instance once the close is certain (Relaunch)
+    }
+
+    // Pairing or a connection code set ShareHost: an undecided PC moves to Synced (Profiles.AfterPairing), and its old syncs then
+    // start as a first join (a union: nothing deleted on the primary, nothing dropped here). The caller saves.
+    private void PairedWithPrimary()
+    {
+        var before = _settings.SyncMode;
+        _settings.SyncMode = Profiles.AfterPairing(before, Profiles.Chose(Profiles.Folder));
+        if (_settings.SyncMode != before)
+            (_settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = ("", "");
+    }
+
+    private string? _relaunchTo; // the mode a switch restarts the app in, until this window closes
+
+    // The end of OnClosing, the close now certain: the app starts again, in the mode just switched to.
+    private void Relaunch()
+    {
+        if (_relaunchTo is null)
+            return;
+        try { Process.Start(Environment.ProcessPath!, $"--after {Environment.ProcessId}"); } // App.OnStartup waits for this process to end
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { } // settings.json holds the switch: the next start runs in it
+    }
+
+    // OnClosing kept the window open: settings.json already holds the switched mode, so this window's settings stay Frozen (they
+    // would write the old mode back over it) until the user restarts.
+    private void RelaunchStopped()
+    {
+        if (_relaunchTo is not { } to)
+            return;
+        _relaunchTo = null;
+        Toast($"Restart the app to finish switching to {char.ToUpperInvariant(to[0])}{to[1..]}", "#F7C873");
+    }
+
+    // The swap without the restart (the --ui-smoke calls it): false, with a toast, when nothing was switched. On true the new
+    // settings.json is written and _settings is Frozen: this window's settings never save over it.
+    internal bool SwapProfiles(string to)
+    {
+        if (_settings.LoadFailed) // the next settings.json would be written over the unreadable one
+        {
+            Toast("Settings could not be read at start, so the mode can't be switched: restart the app first", "#FF667A");
+            return false;
+        }
+        if (_workflowRoot is null)
+        {
+            Toast("The worker config could not be found, so the mode can't be switched", "#FF667A");
+            return false;
+        }
+        var from = _settings.SyncMode;
+        var incoming = Profiles.Read(Profiles.PathOf(to), out var problem);
+        if (problem is not null)
+        {
+            Toast(problem, "#FF667A");
+            return false;
+        }
+        var current = JsonSerializer.SerializeToNode(_settings)!.AsObject();
+        try
+        {
+            var targets = WorkerConfigTargets(); // the outgoing roles from the file the incoming ones overwrite
+            var outgoing = LauncherLogic.CapturePreset(from, targets.Length > 0 ? targets[0] : LauncherLogic.EnsureWorkerConfig(_workflowRoot), CurrentWorkers());
+            Profiles.Write(Profiles.PathOf(from), current, outgoing);
+            var (settings, workers) = incoming ?? (current, outgoing); // the first use of a profile starts as a copy of this one
+            var next = AppSettings.Parse(Profiles.Overlay(current, settings).ToJsonString());
+            next.Workers = workers.Workers;
+            next.SyncMode = to;
+            // Back to Synced: the first feeds and skills syncs are a first join again (a union), so what Local added stays and what it
+            // deleted is not deleted on the primary (SkillsSynced only counts while SkillsSyncedHost is the primary's).
+            if (to == "synced")
+            {
+                next.FeedsSyncedHost = "";
+                next.SkillsSyncedHost = "";
+            }
+            // settings.json first, as it can fail without changing anything; the roles after it, which put it back if they fail
+            var before = File.Exists(AppSettings.FilePath) ? File.ReadAllBytes(AppSettings.FilePath) : null;
+            if (!next.TrySave())
+            {
+                Toast("Could not switch: settings.json could not be written", "#FF667A");
+                return false;
+            }
+            string? missing;
+            try { missing = targets.Length > 0 ? WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, workers) ? null : $"{path} is missing") : null; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { missing = x.Message; }
+            if (missing is not null)
+            {
+                if (before is null)
+                    File.Delete(AppSettings.FilePath);
+                else
+                    File.WriteAllBytes(AppSettings.FilePath, before);
+                Toast($"Could not switch: {missing}", "#FF667A");
+                return false;
+            }
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            Toast($"Could not switch: {x.Message}", "#FF667A");
+            return false;
+        }
+        _settings.Frozen = true;
+        return true;
+    }
+
+    // --ui-smoke: the switch on a fresh data folder (no ShareHost): Local, Synced unavailable, Remote not yet. Then, in that scratch
+    // folder, the badge on a primary, and the swap: Synced (Gold) to Local, Oled there, back to Synced. Synchronous: no tick runs a
+    // sync against the made-up primary meanwhile.
+    private bool ModeSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: mode switch: {what}"); return false; }
+        if (ModeLocal is null || ModeSynced is null || ModeRemote is null)
+            return Fail("ModeLocal, ModeSynced and ModeRemote exist");
+        if (ModeRemote.IsEnabled)
+            return Fail("Remote is not enabled");
+        if (ModeLocal.IsChecked != true || ModeSynced.IsEnabled)
+            return Fail($"a fresh folder is Local with Synced unavailable (local {ModeLocal.IsChecked}, synced enabled {ModeSynced.IsEnabled})");
+        if (SyncIndicatorText.Text != "Local mode · not syncing" || SyncIndicator.Visibility != Visibility.Visible)
+            return Fail($"the sync indicator shows Local mode · not syncing (it shows \"{SyncIndicatorText.Text}\")");
+
+        var saved = (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SkillsSyncedHost);
+        var key = Environment.GetEnvironmentVariable(ModelShare.KeyEnv);
+        var file = Path.Combine(AppSettings.DataRoot, "settings.json");
+        string? Saved(string name) => JsonNode.Parse(File.ReadAllText(file))?[name]?.GetValue<string>();
+        var loadFailed = typeof(AppSettings).GetProperty(nameof(AppSettings.LoadFailed))!; // its private init
+        try
+        {
+            _settings.ShareModels = true;
+            RefreshModeSwitch();
+            if (ModeSwitch.Visibility != Visibility.Collapsed || PrimaryBadge.Visibility != Visibility.Visible || PrimaryBadge.Text != "★ Primary")
+                return Fail("the primary shows ★ Primary in place of the switch");
+            _settings.ShareModels = false;
+
+            (_settings.Theme, _settings.ShareHost, _settings.SyncMode) = ("Gold", "100.64.0.1", "synced");
+            (_settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = ("100.64.0.1", "100.64.0.1"); // as after Synced's first syncs
+            Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key"); // this process only
+            _settings.Save();
+            RefreshModeSwitch();
+            if (ModeSynced.IsChecked != true || !ModeSynced.IsEnabled || !FeedsConnected)
+                return Fail("connected in Synced: Synced shows and the memory, feeds and skills syncs run");
+            if (!SwapProfiles("local") || !_settings.Frozen || Saved("Theme") != "Gold" || Saved("SyncMode") != "local" || Saved("ShareHost") != "100.64.0.1")
+                return Fail("the first switch to Local starts from the synced setup and keeps ShareHost");
+            _settings.Theme = "Oled";
+            _settings.Save();
+            if (Saved("Theme") != "Gold")
+                return Fail("the closing window's Frozen settings never save over the switch's");
+
+            (_settings.Frozen, _settings.SyncMode, _settings.Theme) = (false, "local", "Oled"); // as the restarted app, after a change
+            if (FeedsConnected)
+                return Fail("Local mode stops the memory, feeds and skills syncs");
+            if (!SwapProfiles("synced") || Saved("Theme") != "Gold" || Saved("ShareHost") != "100.64.0.1" || Saved("SyncMode") != "synced")
+                return Fail($"back to Synced: its own Gold and the ShareHost (theme {Saved("Theme")}, host {Saved("ShareHost")})");
+            if (Saved("FeedsSyncedHost") != "" || Saved("SkillsSyncedHost") != "")
+                return Fail($"back to Synced: the feeds and skills syncs start as a first join (feeds {Saved("FeedsSyncedHost")}, skills {Saved("SkillsSyncedHost")})");
+            if (JsonNode.Parse(File.ReadAllText(Profiles.PathOf("local")))?["settings"]?["Theme"]?.GetValue<string>() != "Oled")
+                return Fail("local.json keeps Local's Oled");
+
+            (_settings.Frozen, _settings.SyncMode) = (false, "local"); // the restarted app again: two switches that change nothing
+            var bytes = File.ReadAllBytes(file);
+            var configs = WorkerConfigTargets().Select(File.ReadAllText).ToArray();
+            loadFailed.SetValue(_settings, true); // as if settings.json could not be read at start
+            var refused = SwapProfiles("synced");
+            loadFailed.SetValue(_settings, false);
+            if (refused || !File.ReadAllBytes(file).SequenceEqual(bytes))
+                return Fail("settings that could not be read at start are never switched, nor written over");
+            bool locked;
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) // readable, but it cannot be replaced
+                locked = SwapProfiles("synced");
+            if (locked || _settings.Frozen || !File.ReadAllBytes(file).SequenceEqual(bytes) || !WorkerConfigTargets().Select(File.ReadAllText).SequenceEqual(configs))
+                return Fail("a settings.json that cannot be written stops the switch before the roles change");
+        }
+        finally
+        {
+            loadFailed.SetValue(_settings, false);
+            Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
+            _settings.Frozen = false;
+            (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = saved;
+            _settings.Save();
+            try { Directory.Delete(Profiles.Folder, true); } catch (IOException) { }
+            RefreshModeSwitch();
+        }
+        return true;
+    }
+}
