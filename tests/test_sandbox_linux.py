@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -104,6 +105,25 @@ class RunTests(unittest.TestCase):
         finally:
             probe.unlink(missing_ok=True)
             Path(f"{probe}.w").unlink(missing_ok=True)
+
+
+class ImportTests(unittest.TestCase):
+    def test_sandbox_imports_without_wintypes(self):
+        engine = str(Path(__file__).resolve().parent.parent / "engine")
+        code = chr(10).join([
+            "import sys, os, pathlib, subprocess, threading, json, re, base64, ctypes, time, shutil, signal, types, typing",
+            "class Block:",
+            "    def find_spec(self, name, path=None, target=None):",
+            "        if name == 'ctypes.wintypes': raise ImportError('blocked')",
+            "sys.meta_path.insert(0, Block())",
+            "sys.modules.pop('ctypes.wintypes', None)",
+            f"sys.path.insert(0, {engine!r})",
+            "import sandbox_linux  # its Path use needs the real os.name; sandbox's own module level is what is under test",
+            "os.name = 'posix'",
+            "import sandbox",
+            "print('ok')"])
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertIn("ok", proc.stdout, proc.stderr)
 
 
 if __name__ == "__main__":
