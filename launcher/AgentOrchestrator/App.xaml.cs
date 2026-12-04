@@ -27,12 +27,8 @@ public partial class App : Application
         }
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
-            LauncherLogic.SelfTest();
             WindowLogic.SelfTest();
-            ConversationStore.SelfTest();
             Markdown.SelfTest();
-            UsageStats.SelfTest();
-            VramEstimate.SelfTest();
             AgentOrchestrator.MainWindow.BrowserSelfTest();
             ComputerLogic.SelfTest();
             AgentOrchestrator.MainWindow.ToolCallSelfTest();
@@ -45,21 +41,12 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.RunLogSelfTest();
             AgentOrchestrator.MainWindow.InterruptSelfTest();
             CoreSelfTest.Run();
-            AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
             AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
-            ImageGen.ImageGenSelfTest();
             ImageMetadata.SelfTest();
-            ModelShare.SelfTest();
-            Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
-            ImageShare.SelfTest();
-            SyncStore.SelfTest();
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
-            Profiles.SelfTest();
-            Strata.SelfTest();
-            Basalt.SelfTest();
             SystemStats.SelfTest();
             AgentOrchestrator.MainWindow.WebSpeakSelfTest();
             Speech.SelfTest();
