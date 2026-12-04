@@ -8,6 +8,7 @@ namespace AgentOrchestrator;
 // y-lai-lab-host [--self-test] [--port N] [--dev-login LOGIN]: the phone app served from this PC (WebServer + WebApi on HeadlessHost),
 // published on the tailnet by `tailscale serve` as the desktop app does (MainWindow.WebApp.cs). Ctrl+C / SIGTERM turns Serve off.
 // --dev-login (testing only, as the desktop's --webapp-dev): no Tailscale; a local request without the header counts as LOGIN.
+// It needs its own --port (never WebAppPort), and a proxied request (X-Forwarded-*, Tailscale-*) is refused (WebServer.Refused).
 internal static class Program
 {
     [SupportedOSPlatform("windows")]
@@ -29,6 +30,7 @@ internal static class Program
             {
                 CoreSelfTest.Run();
                 HeadlessHost.SelfTest();
+                SelfTest();
                 Console.WriteLine("self-test passed");
                 return 0;
             }
@@ -38,8 +40,14 @@ internal static class Program
                 return 1;
             }
         }
-        var port = int.TryParse(Arg("--port"), out var p) ? p : new AppSettings().WebAppPort;
+        var webAppPort = new AppSettings().WebAppPort;
+        var port = int.TryParse(Arg("--port"), out var p) ? p : webAppPort;
         var dev = Arg("--dev-login");
+        if (DevPortProblem(dev, Arg("--port"), webAppPort) is { } refused)
+        {
+            Console.Error.WriteLine(refused);
+            return 1;
+        }
 
         Tailscale.State? tailnet = null;
         if (dev is null)
@@ -75,15 +83,43 @@ internal static class Program
         else
             Console.WriteLine($"Phone app (dev, no Tailscale): http://127.0.0.1:{server.Port}/ as {dev} (data {AppSettings.DataRoot})");
 
+        if (dev is null) // a crash still takes the phone app off the tailnet
+            AppDomain.CurrentDomain.UnhandledException += (_, _) =>
+            {
+                try { Tailscale.ServeOffAsync(CancellationToken.None).Wait(TimeSpan.FromSeconds(10)); } catch (Exception) { }
+            };
         var quit = new TaskCompletionSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; quit.TrySetResult(); };
         using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; quit.TrySetResult(); });
+        using var hup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, c => { c.Cancel = true; quit.TrySetResult(); });
+        using var sigquit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, c => { c.Cancel = true; quit.TrySetResult(); });
         await quit.Task;
-        server.Stop();
-        host.StopRun();
-        if (dev is null)
-            await Tailscale.ServeOffAsync(CancellationToken.None);
+        try
+        {
+            server.Stop();
+            await ui.InvokeAsync(host.StopRun).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch (Exception x) { Console.Error.WriteLine("stopping the run: " + x.Message); }
+        finally
+        {
+            if (dev is null)
+                await Tailscale.ServeOffAsync(CancellationToken.None);
+        }
         return 0;
+    }
+
+    // --dev-login answers any local request as the owner, so it needs its own --port: never the phone app's WebAppPort, which a
+    // persisted `tailscale serve --bg` may still forward the tailnet (or Funnel) to. The refusal, or null to go on.
+    internal static string? DevPortProblem(string? dev, string? portArg, int webAppPort) =>
+        dev is null ? null
+        : !int.TryParse(portArg, out var port) ? "--dev-login needs its own --port (not the phone app's port)"
+        : port == webAppPort ? $"--dev-login cannot use the phone app's port {webAppPort}: Tailscale Serve may forward to it" : null;
+
+    internal static void SelfTest()
+    {
+        if (DevPortProblem(null, null, 8790) is not null || DevPortProblem("a@b", "18765", 8790) is not null ||
+            DevPortProblem("a@b", null, 8790) is null || DevPortProblem("a@b", "x", 8790) is null || DevPortProblem("a@b", "8790", 8790) is null)
+            throw new InvalidOperationException("Host self-test: --dev-login takes only its own --port, never the phone app's");
     }
 }
 
