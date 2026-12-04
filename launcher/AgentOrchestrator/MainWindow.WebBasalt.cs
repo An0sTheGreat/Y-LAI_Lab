@@ -28,7 +28,7 @@ public partial class MainWindow
         packs = packs.Select(p => new { path = p, name = Basalt.PackName(p) }),
         vision = _settings.BasaltVision,
         context = _settings.BasaltContext,
-        contexts = Strata.Contexts,
+        contexts = Basalt.Contexts,
         presets = BasaltPresetsJson(packs),
         preset = _basaltState != "off" ? _basaltPresetName : _settings.BasaltPreset, // off: the last chosen
         since = _basaltState == "starting" ? (int)(DateTime.Now - _basaltSince).TotalSeconds : 0, // seconds since the start
@@ -59,7 +59,7 @@ public partial class MainWindow
             }
             else if (_basaltState == "off") // still off after the look at the primary: the start goes ahead
             {
-                if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Strata.Contexts.Contains(size))
+                if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Basalt.Contexts.Contains(size))
                     _settings.BasaltContext = size; // saved with the others by BasaltStartAsync
                 await BasaltStartAsync(pack.Length > 0 ? pack : BasaltDefaultPack(packs), WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
             }

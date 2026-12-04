@@ -17,6 +17,8 @@ internal static class Basalt
     // something (the orchestrator refuses an empty key), so AO sets it to a placeholder in its own process only.
     public const string KeyEnv = "BASALT_API_KEY";
     public const int DefaultPort = 8090; // not 8080: Strata's
+    // The Context sizes Basalt offers: Strata's, then 384K, 512K and 1M (Inkling 2 Mini reads up to 1,048,576 tokens).
+    public static readonly int[] Contexts = [.. Strata.Contexts, 393216, 524288, 1048576];
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(10), MakeWayBound = TimeSpan.FromSeconds(30); // loads take 12-25 s
 
     // (exe, args, log) -> the exit code once the server process ends; -1 when it could not start. The server outlives AO, so AO
@@ -128,6 +130,7 @@ internal static class Basalt
             if (!ok)
                 throw new InvalidOperationException("Basalt: " + what);
         }
+        Assert(Contexts[^3..] is [393216, 524288, 1048576] && Contexts.Contains(Strata.DefaultContext), "the context sizes");
         var on = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true));
         Assert(on == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --max-running 1 --spec 4 --vision dynamic --ram-reserve-mib 4096", "the serve args: " + on);
         var off = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, false, false));
