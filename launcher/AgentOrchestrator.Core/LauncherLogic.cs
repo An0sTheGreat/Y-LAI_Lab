@@ -2278,13 +2278,20 @@ internal static class LauncherLogic
             var tgz = Path.Combine(area, "linux.tar.gz");
             using (var gz = new System.IO.Compression.GZipStream(File.Create(tgz), System.IO.Compression.CompressionLevel.Fastest))
             using (var writer = new System.Formats.Tar.TarWriter(gz))
-                foreach (var entry in new[] { "build/bin/llama-server", "build/bin/libggml.so" })
+            {
+                foreach (var entry in new[] { "build/bin/llama-server", "build/bin/libggml.so", "../../x" })
                     writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, entry) { DataStream = new MemoryStream("x"u8.ToArray()) });
+                writer.WriteEntry(new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.SymbolicLink, "build/bin/evil") { LinkName = "/etc/passwd" });
+            }
             var unpacked = Path.Combine(area, "unpacked");
             Directory.CreateDirectory(unpacked);
             ExtractFlat(tgz, unpacked);
             if (!File.Exists(Path.Combine(unpacked, "llama-server")) || !File.Exists(Path.Combine(unpacked, "libggml.so")))
                 throw new InvalidOperationException("A .tar.gz must unpack its files flattened.");
+            // A climbing entry lands inside by its name; a link to an absolute path is remade as a link to that name in the folder.
+            if (!File.Exists(Path.Combine(unpacked, "x")) || File.Exists(Path.Combine(area, "x")) || Directory.GetParent(area) is { } up && File.Exists(Path.Combine(up.FullName, "x")) ||
+                new FileInfo(Path.Combine(unpacked, "evil")).LinkTarget != "passwd" || Directory.GetFileSystemEntries(unpacked).Length != 4)
+                throw new InvalidOperationException("A .tar.gz entry must not climb out, and a link must point at a name in the folder.");
             if (!File.Exists(Path.Combine(hostile, "evil.dll")) || !File.Exists(Path.Combine(hostile, "y.dll")) || !File.Exists(Path.Combine(hostile, "up.dll")) ||
                 File.Exists(Path.Combine(area, "evil.dll")) || File.Exists(Path.Combine(area, "up.dll")) || Directory.GetFiles(hostile).Length != 5)
                 throw new InvalidOperationException("A zip entry with a path must extract into the install folder by file name only.");

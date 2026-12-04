@@ -30,12 +30,17 @@ internal static class Tailscale
 
     public const string DownloadPage = "https://tailscale.com/download/windows";
 
-    // tailscale.exe in Program Files, else on PATH; null = not installed.
-    public static string? Exe =>
-        new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe") }
-            .Concat((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(d => d.IndexOfAny(Path.GetInvalidPathChars()) < 0).Select(d => Path.Combine(d, PlatformPaths.Exe("tailscale"))))
-            .FirstOrDefault(File.Exists);
+    // tailscale.exe in Program Files (Windows), else on PATH; null = not installed.
+    public static string? Exe => FindExe(Environment.GetEnvironmentVariable("PATH") ?? "", OperatingSystem.IsWindows(), File.Exists);
+
+    // Only absolute PATH entries count: a relative one (or Program Files' relative stand-in off Windows) would run a binary
+    // planted in the current folder.
+    internal static string? FindExe(string path, bool windows, Func<string, bool> exists) =>
+        (windows ? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Tailscale", "tailscale.exe") } : [])
+            .Concat(path.Split(windows ? ';' : ':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(d => d.IndexOfAny(Path.GetInvalidPathChars()) < 0 && (windows ? Path.IsPathFullyQualified(d) : d.StartsWith('/')))
+                .Select(d => d.TrimEnd('/', '\\') + (windows ? "\\" : "/") + PlatformPaths.Exe("tailscale", windows)))
+            .FirstOrDefault(exists);
 
     private static async Task<(int Code, string Output)> RunAsync(TimeSpan timeout, CancellationToken ct, params string[] args)
     {
@@ -230,6 +235,9 @@ internal static class Tailscale
             if (!ok)
                 throw new InvalidOperationException($"Tailscale self-test failed: {what}");
         }
+        Check(FindExe("rel:/a:/b", false, f => f is "/b/tailscale" or "rel/tailscale" or "Tailscale/tailscale") == "/b/tailscale" &&
+            FindExe("rel:.:/a", false, f => !f.StartsWith('/')) is null, "a Linux PATH splits on ':' and relative entries are never tried");
+        Check(FindExe(@"rel;C:\t", true, f => f is @"C:\t\tailscale.exe" or @"rel\tailscale.exe") == @"C:\t\tailscale.exe", "a Windows PATH splits on ';', absolute entries only");
         var status = ParseStatus("""
             {"BackendState":"Running","Self":{"UserID":111,"HostName":"desk","OS":"windows","TailscaleIPs":["fd7a:115c:a1e0::1","100.80.1.2"],"Online":true},
              "Peer":{"k1":{"UserID":111,"HostName":"laptop","OS":"windows","TailscaleIPs":["100.80.1.3"],"Online":true},
