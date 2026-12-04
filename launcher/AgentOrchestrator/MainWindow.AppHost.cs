@@ -38,6 +38,7 @@ public partial class MainWindow : IAppHost
     (int, object) IAppHost.RenameChat(string id, JsonElement body) => WebRenameChat(id, body);
     (int, object) IAppHost.ArchiveChat(string id, JsonElement body) => WebArchiveChat(id, body);
     (int, object) IAppHost.MoveChat(string id, JsonElement body) => WebMoveChat(id, body);
+    (int, object) IAppHost.Steer(string id, JsonElement body) => WebSteer(id, body);
     (int, object) IAppHost.File(string? path, int width) => WebFile(path, width);
 
     (int, object) IAppHost.Answer(JsonElement body) => RemoteAct("POST", "/api/answer", body);
@@ -108,6 +109,8 @@ public partial class MainWindow : IAppHost
 
     Task<(int, object)> IAppHost.SystemStats() => WebSystem();
     Task<(int, object)> IAppHost.Unload() => WebUnload();
+    Task<(int, object)> IAppHost.Memory() => WebMemory();
+    Task<(int, object)> IAppHost.SetMemory(JsonElement body) => WebMemorySet(body);
     Task<(int, object)> IAppHost.Knowledge(IReadOnlyDictionary<string, string> query) => WebKnowledge(query);
     Task<(int, object)> IAppHost.SetKnowledge(JsonElement body) => WebKnowledgeSet(body);
     Task<(int, object)> IAppHost.Strata() => WebStrata();

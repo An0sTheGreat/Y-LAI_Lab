@@ -19,6 +19,8 @@ public partial class MainWindow
 {
     private volatile string _basaltState = "off"; // "off" | "starting" | "running"
     private string _basaltError = "", _basaltModel = "", _basaltPack = "", _basaltLog = "";
+    private string _basaltPresetName = ""; // the preset the running Basalt started from; "" = none
+    private List<BasaltPreset> _basaltPrimaryPresets = []; // a connected PC: the primary's presets (name, pack, context, vision)
     private int _basaltGen; // a new one for every start and stop: a stale poll is ignored
     private int _basaltContextSize; // the running Basalt's context; 0 = unknown (started elsewhere)
     private DateTime _basaltSince;
@@ -53,7 +55,7 @@ public partial class MainWindow
         if (_basaltState != "running")
             _basaltTps = 0;
         if (_basaltState == "off")
-            (_basaltPack, _basaltContextSize, _basaltVram) = ("", 0, "");
+            (_basaltPack, _basaltContextSize, _basaltVram, _basaltPresetName) = ("", 0, "", "");
         var since = DateTime.Now - _basaltSince;
         var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
         var speed = _basaltTps > 0 ? $"{_basaltTps:0} tok/s" : "";
@@ -275,22 +277,38 @@ public partial class MainWindow
         if (_basaltState != "off")
             OpenBasaltPopover(); // the primary's Basalt is up already
         else if (await ChooseBasaltAsync() is { } chosen)
-            await BasaltStartAsync(chosen.Pack, chosen.Vision);
+            await BasaltStartAsync(chosen.Pack, chosen.Vision, chosen.Preset);
     }
 
     // The start without the popover (its Start, a chat turn, the phone): here, or on a connected PC through the primary. A start
-    // (Basalt off) saves the choices as the next ones shown; a pack that is not in the list is not kept.
-    internal Task BasaltStartAsync(string pack, bool vision)
+    // (Basalt off) saves the choices as the next ones shown; a pack that is not in the list is not kept. preset: the chosen one's
+    // name ("" = Custom: the saved kv and spec stay; null = the saved choice stays, a chat turn's start); here, a preset's kv, spec
+    // and one-at-a-time are saved too (a connected PC sends the name: the primary uses its own).
+    internal Task BasaltStartAsync(string pack, bool vision, string? preset = null)
     {
         if (_basaltState == "off")
         {
             if (BasaltPackList().Contains(pack, StringComparer.OrdinalIgnoreCase))
                 _settings.BasaltPack = pack;
             _settings.BasaltVision = vision;
+            if (preset is not null)
+                _settings.BasaltPreset = preset;
+            if (_settings.ShareHost.Length == 0 && BasaltPresetNamed(_settings.BasaltPresets, preset) is { } p)
+                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime) = (p.Context, p.Kv, p.Spec, p.OneAtATime);
             _settings.Save();
         }
-        return BasaltActAsync((pack, vision));
+        return BasaltActAsync((pack, vision, preset));
     }
+
+    // The presets a start may name: this PC's, or on a connected PC the primary's (its last answer).
+    private IReadOnlyList<BasaltPreset> BasaltPresetList() => _settings.ShareHost.Length > 0 ? _basaltPrimaryPresets : _settings.BasaltPresets;
+
+    private static BasaltPreset? BasaltPresetNamed(IReadOnlyList<BasaltPreset> presets, string? name) =>
+        name is { Length: > 0 } ? presets.FirstOrDefault(p => p.Name == name) : null;
+
+    // The presets whose pack is one of these, for the popover, the share and the phone.
+    private static IEnumerable<BasaltPreset> BasaltPresetsFor(IReadOnlyList<BasaltPreset> presets, IReadOnlyList<string> packs) =>
+        presets.Where(p => packs.Contains(p.Pack, StringComparer.OrdinalIgnoreCase));
 
     // The packs a start may name: this PC's, or on a connected PC the primary's (its last answer).
     private IReadOnlyList<string> BasaltPackList() => _settings.ShareHost.Length > 0 ? _basaltPacks : Basalt.FindPacks(BasaltModelsDir);
@@ -300,7 +318,7 @@ public partial class MainWindow
         packs.FirstOrDefault(p => p.Equals(_settings.BasaltPack, StringComparison.OrdinalIgnoreCase)) ?? packs.FirstOrDefault() ?? "";
 
     // Start with the choices, or stop (null): here, or on a connected PC by asking the primary.
-    private async Task BasaltActAsync((string Pack, bool Vision)? start)
+    private async Task BasaltActAsync((string Pack, bool Vision, string? Preset)? start)
     {
         BasaltPill.IsEnabled = false;
         try
@@ -309,7 +327,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    var reply = await BasaltShareAsync(HttpMethod.Post, start is { } c ? new { action = "start", pack = c.Pack, vision = c.Vision, context = _settings.BasaltContext } : new { action = "stop" });
+                    var reply = await BasaltShareAsync(HttpMethod.Post, start is { } c ? new { action = "start", pack = c.Pack, vision = c.Vision, context = _settings.BasaltContext, preset = c.Preset ?? "" } : new { action = "stop" });
                     _basaltGen++;
                     BasaltFromPrimary(reply);
                     if (start is not null && _basaltState != "off")
@@ -322,18 +340,22 @@ public partial class MainWindow
                 }
                 return;
             }
-            if ((start is { } s ? await BasaltStartHereAsync(s.Pack, s.Vision) : await BasaltStopHereAsync()) is { } error)
+            if ((start is { } s ? await BasaltStartHereAsync(s.Pack, s.Vision, preset: BasaltPresetNamed(_settings.BasaltPresets, s.Preset)) : await BasaltStopHereAsync()) is { } error)
                 BasaltFailed(error);
         }
         finally { BasaltPill.IsEnabled = true; }
     }
 
     // The primary PC: the other models leave the GPU (as Strata's start: the card holds one), then `basalt.exe serve` with the
-    // pack (one of this PC's: another PC may name any path), polled until ready.
-    private async Task<string?> BasaltStartHereAsync(string pack, bool vision, int? context = null)
+    // pack (one of this PC's: another PC may name any path), polled until ready. A preset gives every choice; without one the kv,
+    // spec and one-at-a-time are the saved ones.
+    private async Task<string?> BasaltStartHereAsync(string pack, bool vision, int? context = null, BasaltPreset? preset = null)
     {
         if (_basaltState != "off" || _settings.ShareHost.Length > 0) // a connected PC starts the primary's (/share/basalt), never one here
             return null;
+        if (preset is not null)
+            (pack, vision, context) = (preset.Pack, preset.Vision, preset.Context);
+        var (kv, spec, oneAtATime) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime);
         var dir = BasaltModelsDir;
         var packs = Basalt.FindPacks(dir);
         if (packs.Count == 0)
@@ -343,7 +365,7 @@ public partial class MainWindow
         var exe = Basalt.Exe(_settings.BasaltExe);
         if (!File.Exists(exe))
             return "Basalt not found at " + exe;
-        var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.BasaltContext;
+        var size = context is { } c && Basalt.Contexts.Contains(c) ? c : _settings.BasaltContext;
         var log = Path.Combine(AppSettings.LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
@@ -354,6 +376,7 @@ public partial class MainWindow
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return "The log folder cannot be written: " + x.Message; }
         var gen = ++_basaltGen;
         (_basaltState, _basaltError, _basaltSince, _basaltPack, _basaltLog, _basaltContextSize, _basaltModel, _basaltServer) = ("starting", "", DateTime.Now, pack, log, size, "", null);
+        _basaltPresetName = preset?.Name ?? "";
         RefreshBasalt();
         BasaltPill.IsEnabled = true; // the make-way can take a while: the popover's Stop stays reachable
         UnloadLocalModels();
@@ -361,7 +384,7 @@ public partial class MainWindow
         await StrataMakeWayAsync("Basalt");
         if (gen != _basaltGen)
             return null; // stopped meanwhile
-        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, _settings.BasaltOneAtATime), log);
+        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec), log);
         Forget(BasaltEndedAsync(server, gen));
         Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}, context {size / 1024}k, port {_settings.BasaltPort})");
         return null;
@@ -476,9 +499,9 @@ public partial class MainWindow
     private TextBlock? _basaltPopoverLive;
     private string _basaltVram = "";
     private DateTime _basaltPopoverClosedAt;
-    private TaskCompletionSource<(string Pack, bool Vision)?>? _basaltChoice;
+    private TaskCompletionSource<(string Pack, bool Vision, string Preset)?>? _basaltChoice;
 
-    private Task<(string Pack, bool Vision)?> ChooseBasaltAsync()
+    private Task<(string Pack, bool Vision, string Preset)?> ChooseBasaltAsync()
     {
         _basaltChoice?.TrySetResult(null);
         var choice = (_basaltChoice = new()).Task;
@@ -561,21 +584,48 @@ public partial class MainWindow
             var dir = connected ? "the primary PC's models folder" : BasaltModelsDir;
             if (!connected) // a connected PC lists the primary's (BasaltFromPrimary)
                 _basaltPacks = Basalt.FindPacks(dir);
-            ComboBox? model = null;
+            ComboBox? model = null, preset = null;
             if (_basaltPacks.Count == 0)
                 body.Children.Add(Line($"No Basalt model found in {dir}"));
             else
             {
+                preset = new ComboBox { Tag = "Preset", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                AutomationProperties.SetName(preset, "Preset");
+                preset.Items.Add(new ComboBoxItem { Content = "Custom" });
+                foreach (var p in BasaltPresetsFor(BasaltPresetList(), _basaltPacks))
+                    preset.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p, ToolTip = p.Pack });
+                PopoverRow(body, preset, "Preset", "Saved choices, speed settings included", top: 0);
                 model = new ComboBox { Tag = "Model", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(model, "Model");
                 foreach (var pack in _basaltPacks)
                     model.Items.Add(new ComboBoxItem { Content = Basalt.PackName(pack), Tag = pack, ToolTip = pack, IsSelected = pack.Equals(_settings.BasaltPack, StringComparison.OrdinalIgnoreCase) });
                 if (model.SelectedIndex < 0)
                     model.SelectedIndex = 0;
-                PopoverRow(body, model, "Model", "A .basalt model in " + dir, top: 0);
+                PopoverRow(body, model, "Model", "A .basalt model in " + dir);
             }
             var vision = PopoverToggle(body, "Vision", "On: pictures are read when sent", "Off: text only", _settings.BasaltVision);
-            var context = PopoverContext(body, _settings.BasaltContext);
+            var context = PopoverContext(body, _settings.BasaltContext, Basalt.Contexts);
+            if (preset is not null)
+            {
+                // A preset sets Model, Vision and Context; any of them changed by hand afterwards is Custom again.
+                var applying = false;
+                preset.SelectionChanged += (_, _) =>
+                {
+                    if (preset.SelectedItem is not ComboBoxItem { Tag: BasaltPreset p })
+                        return;
+                    applying = true;
+                    model!.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
+                    vision.IsChecked = p.Vision;
+                    context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
+                    applying = false;
+                };
+                void ByHand() { if (!applying) preset.SelectedIndex = 0; }
+                model!.SelectionChanged += (_, _) => ByHand();
+                context.SelectionChanged += (_, _) => ByHand();
+                vision.Checked += (_, _) => ByHand();
+                vision.Unchecked += (_, _) => ByHand();
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is BasaltPreset p && p.Name == _settings.BasaltPreset) ?? preset.Items[0];
+            }
             var start = Action("Start", "Start Basalt", primary: true);
             (start.IsDefault, start.IsEnabled) = (true, model is not null);
             start.Click += (_, _) =>
@@ -583,7 +633,7 @@ public partial class MainWindow
                 _settings.BasaltContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the others by BasaltStartAsync
                 var answer = _basaltChoice;
                 _basaltChoice = null;
-                answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true));
+                answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, ((ComboBoxItem?)preset?.SelectedItem)?.Tag is BasaltPreset p ? p.Name : ""));
                 _basaltPopover!.IsOpen = false;
             };
         }
@@ -607,6 +657,8 @@ public partial class MainWindow
         if (_basaltState == "starting")
             return $"Loading the model… {(int)since.TotalMinutes}:{since.Seconds:00}";
         var lines = new List<string>();
+        if (_basaltPresetName.Length > 0)
+            lines.Add("Preset " + _basaltPresetName);
         if (_basaltPack.Length > 0)
             lines.Add(Basalt.PackName(_basaltPack));
         if (_basaltContextSize > 0)
@@ -636,22 +688,27 @@ public partial class MainWindow
         state = _basaltState, error = _basaltError, model = _basaltModel, pack = _basaltPack,
         packs = packs.Select(p => new { path = p, name = Basalt.PackName(p) }),
         vision = _settings.BasaltVision, context = _basaltContextSize > 0 ? _basaltContextSize : _settings.BasaltContext,
+        presets = BasaltPresetsJson(packs), preset = _basaltState != "off" ? _basaltPresetName : _settings.BasaltPreset,
     });
 
+    // UI thread: the presets another PC or the phone may name (vision too, so a connected PC's popover shows it).
+    private object BasaltPresetsJson(IReadOnlyList<string> packs) =>
+        BasaltPresetsFor(BasaltPresetList(), packs).Select(p => new { name = p.Name, pack = p.Pack, context = p.Context, vision = p.Vision }).ToList();
+
     // Another PC names a pack by path: only one of this PC's packs is started (a foreign path is refused before anything spawns).
-    // Missing choices are this PC's saved ones; a remote start saves nothing.
+    // Missing choices are this PC's saved ones; a named preset (one of this PC's, its pack too) gives them all. A remote start saves nothing.
     private async Task<ImageShare.Response> ServeBasaltAsync(ImageShare.Request request)
     {
         var packs = Basalt.FindPacks(BasaltModelsDir); // the share's thread, not the UI's
         if (request.Method == "GET")
             return new(200, await Dispatcher.InvokeAsync(() => BasaltJson(packs)));
-        string? action = null, pack = null;
+        string? action = null, pack = null, presetName = null;
         bool? vision = null;
         int? context = null;
         try
         {
             var body = JsonNode.Parse(Encoding.UTF8.GetString(request.Body));
-            (action, pack, vision, context) = ((string?)body?["action"], (string?)body?["pack"], (bool?)body?["vision"], (int?)body?["context"]);
+            (action, pack, vision, context, presetName) = ((string?)body?["action"], (string?)body?["pack"], (bool?)body?["vision"], (int?)body?["context"], (string?)body?["preset"]);
         }
         catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { action = null; }
         if (action is not ("start" or "stop"))
@@ -661,10 +718,13 @@ public partial class MainWindow
             string? error;
             if (action == "start")
             {
-                pack = pack is { Length: > 0 } ? pack : BasaltDefaultPack(packs);
+                var preset = BasaltPresetNamed(_settings.BasaltPresets, presetName);
+                if (presetName is { Length: > 0 } && preset is null)
+                    return ImageShare.Error(400, "That preset is not one of the primary PC's Basalt presets");
+                pack = preset?.Pack ?? (pack is { Length: > 0 } ? pack : BasaltDefaultPack(packs));
                 if (packs.Count > 0 && !packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
                     return ImageShare.Error(400, "That model is not one of the primary PC's Basalt models");
-                error = await BasaltStartHereAsync(pack, vision ?? _settings.BasaltVision, context); // no packs: its "No Basalt model found"
+                error = await BasaltStartHereAsync(pack, vision ?? _settings.BasaltVision, context, preset); // no packs: its "No Basalt model found"
             }
             else
                 error = await BasaltStopHereAsync();
@@ -709,9 +769,12 @@ public partial class MainWindow
         (_basaltModel, _basaltError) = ((string?)reply?["model"] ?? "", (string?)reply?["error"] ?? "");
         if (reply?["packs"] is JsonArray packs)
             _basaltPacks = packs.Select(p => (string?)p?["path"]).OfType<string>().ToList();
-        RefreshBasalt(); // off clears the pack and context
+        if (reply?["presets"] is JsonArray presets)
+            _basaltPrimaryPresets = presets.Select(p => new BasaltPreset { Name = (string?)p?["name"] ?? "", Pack = (string?)p?["pack"] ?? "", Context = (int?)p?["context"] ?? 0, Vision = (bool?)p?["vision"] ?? true })
+                .Where(p => p.Name.Length > 0).ToList();
+        RefreshBasalt(); // off clears the pack, context and preset
         if (state != "off")
-            (_basaltPack, _basaltContextSize) = ((string?)reply?["pack"] ?? "", (int?)reply?["context"] ?? 0);
+            (_basaltPack, _basaltContextSize, _basaltPresetName) = ((string?)reply?["pack"] ?? "", (int?)reply?["context"] ?? 0, (string?)reply?["preset"] ?? "");
         if (was == "starting" && state == "running")
         {
             Toast("Basalt is ready on the primary PC");
@@ -762,13 +825,15 @@ public partial class MainWindow
         var runner = Strata.Runner; // checks 12-15 fake Strata's CLI
         try
         {
-            // Answers the popover the next press opens: Model, Vision, Context (null = as shown), then Start or a dismissal.
-            Task<bool> Answer(bool start, string? model = null, bool? vision = null, int? context = null) => Dispatcher.InvokeAsync(async () =>
+            // Answers the popover the next press opens: Preset, Model, Vision, Context (null = as shown), then Start or a dismissal.
+            Task<bool> Answer(bool start, string? model = null, bool? vision = null, int? context = null, string? preset = null) => Dispatcher.InvokeAsync(async () =>
             {
                 for (var i = 0; i < 100; i++)
                 {
                     if (_basaltPopover is { IsOpen: true, Child: var dialog } && SmokeFind<ToggleButton>(dialog, t => "Vision".Equals(t.Tag)) is { } v)
                     {
+                        if (preset is not null && SmokeFind<ComboBox>(dialog, c => "Preset".Equals(c.Tag)) is { } p)
+                            p.SelectedItem = p.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == preset);
                         v.IsChecked = vision ?? v.IsChecked;
                         if (model is not null && SmokeFind<ComboBox>(dialog, c => "Model".Equals(c.Tag)) is { } m)
                             m.SelectedItem = m.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == model);
@@ -784,9 +849,9 @@ public partial class MainWindow
                 }
                 return false;
             }).Task.Unwrap();
-            async Task<bool> PressStart(bool start, string? model = null, bool? vision = null, int? context = null)
+            async Task<bool> PressStart(bool start, string? model = null, bool? vision = null, int? context = null, string? preset = null)
             {
-                var answer = Answer(start, model, vision, context);
+                var answer = Answer(start, model, vision, context, preset);
                 await BasaltPressAsync();
                 return await answer;
             }
@@ -1057,7 +1122,8 @@ public partial class MainWindow
                 if (r.Method == "POST")
                     primaryState = text.Contains("\"start\"") ? "starting" : "off";
                 return Task.FromResult(new ImageShare.Response(200, JsonSerializer.Serialize(new { state = primaryState, error = "", model = primaryState == "running" ? "smoke-primary" : "",
-                    pack = @"P:\a.basalt", packs = new[] { new { path = @"P:\a.basalt", name = "a" } }, vision = true, context = 131072 })));
+                    pack = @"P:\a.basalt", packs = new[] { new { path = @"P:\a.basalt", name = "a" } }, vision = true, context = 131072,
+                    presets = new[] { new { name = "Remote fast", pack = @"P:\a.basalt", context = 98304, vision = false } } })));
             });
             var (host, keyBefore) = (_settings.ShareHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
             try
@@ -1075,6 +1141,10 @@ public partial class MainWindow
                 await BasaltPressAsync();
                 if (!Asked().Contains("POST /share/basalt {\"action\":\"stop\"}") || Pill() != "Basalt: off")
                     return Fail($"22: the connected Stop: asked [{Asked()}], {Pill()}");
+                lock (asked) asked.Clear();
+                if (!await PressStart(true, preset: "Remote fast") || !Asked().Contains("\"vision\":false,\"context\":98304,\"preset\":\"Remote fast\"}") || Spawns().Length > 0)
+                    return Fail($"22: the connected start with the primary's preset asked [{Asked()}], spawned [{Spawns()}]");
+                await BasaltPressAsync(); // starting: the press stops it
                 lock (asked) asked.Clear();
                 var turn = BasaltReadyForTurnAsync();
                 if (!await Until(() => Asked().Contains("POST /share/basalt {\"action\":\"start\"")))
@@ -1132,6 +1202,49 @@ public partial class MainWindow
                 return Fail($"25: a found Basalt that died: after one look {afterOne}, after two {_basaltState}");
             }
             finally { (Basalt.Probe, Basalt.Leftovers) = (probe, leftovers23); }
+
+            // 26. Presets: one with kv fp8, spec 0 and 96k chosen in the popover starts with its values and saves them; one whose pack
+            // is gone is not listed; Model by hand is Custom again (the kv and spec stay); the share starts one by name; an unknown
+            // name, or one whose pack is gone, is 400.
+            File.WriteAllText(one, "");
+            health = (0, "");
+            _settings.BasaltPresets = [new() { Name = "Fast", Pack = two, Context = 98304, Kv = "fp8", Spec = 0, Vision = false, OneAtATime = false },
+                new() { Name = "Gone", Pack = Path.Combine(tmp, "gone.basalt") }];
+            (_settings.BasaltPreset, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltContext, _settings.BasaltPack, _settings.BasaltVision) = ("", "int8", 4, 131072, one, true);
+            lock (spawns) spawns.Clear();
+            var fast = $"--port 18090 --max-context 98304 --kv fp8 --vision off --ram-reserve-mib 4096";
+            if (!await PressStart(true, preset: "Fast") || Spawns() != $"{exe} serve --model {two} {fast}")
+                return Fail($"26: the preset's start: spawns [{Spawns()}]");
+            if (AppSettings.Load() is not { BasaltPreset: "Fast", BasaltKv: "fp8", BasaltSpec: 0, BasaltOneAtATime: false, BasaltContext: 98304, BasaltVision: false } saved26 || saved26.BasaltPack != two)
+                return Fail("26: the preset's start did not save its values");
+            health = (200, Ready);
+            if (!await Until(() => _basaltState == "running") || !BasaltLive(TimeSpan.Zero).StartsWith("Preset Fast\n"))
+                return Fail($"26: the running details: {BasaltLive(TimeSpan.Zero)}");
+            await BasaltStopHereAsync();
+            health = (0, "");
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card26 } || SmokeFind<ComboBox>(card26, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2 } presetBox
+                || (presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Fast" || SmokeFind<ComboBox>(card26, c => "Model".Equals(c.Tag)) is not { } modelBox)
+                return Fail("26: the popover does not show Custom and Fast, Fast chosen");
+            modelBox.SelectedItem = modelBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "one");
+            if ((presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Custom")
+                return Fail("26: Model by hand left the preset chosen");
+            lock (spawns) spawns.Clear();
+            SmokeClick(SmokeFind<Button>(card26, b => b.Content as string == "Start")!);
+            if (!await Until(() => Spawns().Length > 0) || Spawns() != $"{exe} serve --model {one} {fast}" || AppSettings.Load().BasaltPreset != "")
+                return Fail($"26: Custom after the preset: spawns [{Spawns()}], saved preset \"{AppSettings.Load().BasaltPreset}\"");
+            await BasaltStopHereAsync();
+            (_settings.BasaltKv, _settings.BasaltSpec) = ("int8", 4);
+            lock (spawns) spawns.Clear();
+            if (await ServeBasaltAsync(Share("GET", "")) is not { Status: 200 } listed26 || !listed26.Json.Contains("\"presets\":[{\"name\":\"Fast\"") || listed26.Json.Contains("Gone"))
+                return Fail("26: GET does not list Fast alone");
+            if (await ServeBasaltAsync(Share("POST", """{"action":"start","preset":"Fast"}""")) is not { Status: 200 } || Spawns() != $"{exe} serve --model {two} {fast}")
+                return Fail($"26: the share's start with Fast: spawns [{Spawns()}]");
+            await ServeBasaltAsync(Share("POST", """{"action":"stop"}"""));
+            lock (spawns) spawns.Clear();
+            foreach (var bad in new[] { "Nope", "Gone" })
+                if (await ServeBasaltAsync(Share("POST", $$"""{"action":"start","preset":"{{bad}}"}""")) is not { Status: 400 } || Spawns().Length > 0 || _basaltState != "off")
+                    return Fail($"26: the preset {bad} was not refused: spawns [{Spawns()}]");
             return true;
         }
         finally

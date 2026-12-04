@@ -164,6 +164,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     public (int, object) RenameChat(string id, JsonElement body) => No;
     public (int, object) ArchiveChat(string id, JsonElement body) => No;
     public (int, object) MoveChat(string id, JsonElement body) => No;
+    public (int, object) Steer(string id, JsonElement body) => No; // nothing queues here (queued is always 0)
     public (int, object) File(string? path, int width) => WebApi.NotFound;
     public (int, object) Upload(string? fileName, byte[] body) => No;
     public Task<List<ImageShare.Model>?> SharedImageModels() => Task.FromResult<List<ImageShare.Model>?>(null);
@@ -431,6 +432,8 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     public Task<(int, object)> SpeakPlan(JsonElement body) => throw Never;
     public Task<(int, object)> SystemStats() => throw Never;
     public Task<(int, object)> Unload() => throw Never;
+    public Task<(int, object)> Memory() => throw Never;
+    public Task<(int, object)> SetMemory(JsonElement body) => throw Never;
     public Task<(int, object)> Knowledge(IReadOnlyDictionary<string, string> query) => throw Never;
     public Task<(int, object)> SetKnowledge(JsonElement body) => throw Never;
     public Task<(int, object)> Strata() => throw Never;

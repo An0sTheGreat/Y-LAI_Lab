@@ -17,7 +17,7 @@ public interface IUiDispatcher
 internal interface IAppHost
 {
     // The route families WebApi asks: conversations, send/stop, code/projects, images, voice, settings, workers/models, skills,
-    // terminal/browser, basalt/strata, knowledge, search, system, unload, sync/share. A family this host lacks answers 501.
+    // terminal/browser, basalt/strata, memory, knowledge, search, system, unload, sync/share. A family this host lacks answers 501.
     bool Supports(string routeFamily);
 
     // hello (never gated: the page asks it first)
@@ -41,6 +41,7 @@ internal interface IAppHost
     (int, object) RenameChat(string id, JsonElement body);
     (int, object) ArchiveChat(string id, JsonElement body);
     (int, object) MoveChat(string id, JsonElement body);
+    (int, object) Steer(string id, JsonElement body); // Send now on a queued message: steers it into the running reply
     (int, object) File(string? path, int width);
 
     // send/stop (the chat's composer too)
@@ -110,9 +111,11 @@ internal interface IAppHost
     Task<(int, object)> Speak(JsonElement body);
     Task<(int, object)> SpeakPlan(JsonElement body);
 
-    // system, unload, knowledge, basalt/strata
+    // system, unload, memory, knowledge, basalt/strata
     Task<(int, object)> SystemStats();
     Task<(int, object)> Unload();
+    Task<(int, object)> Memory();
+    Task<(int, object)> SetMemory(JsonElement body);
     Task<(int, object)> Knowledge(IReadOnlyDictionary<string, string> query);
     Task<(int, object)> SetKnowledge(JsonElement body);
     Task<(int, object)> Strata();
@@ -163,6 +166,7 @@ internal sealed class WebApi(IAppHost host, IUiDispatcher ui)
             ("POST", one + "delete") => none, // no id, as with events
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/delete") => (conversations, () => ui.InvokeAsync(() => host.DeleteChat(Id(one, "/delete")))),
             ("POST", one + "rename" or one + "archive" or one + "move") => none, // no id, as with delete
+            ("POST", _) when path.StartsWith(one) && path.EndsWith("/steer") => (send, () => ui.InvokeAsync(() => host.Steer(Id(one, "/steer"), B()))),
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/rename") => (conversations, () => ui.InvokeAsync(() => host.RenameChat(Id(one, "/rename"), B()))),
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/archive") => (conversations, () => ui.InvokeAsync(() => host.ArchiveChat(Id(one, "/archive"), B()))),
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/move") => (conversations, () => ui.InvokeAsync(() => host.MoveChat(Id(one, "/move"), B()))),
@@ -210,6 +214,8 @@ internal sealed class WebApi(IAppHost host, IUiDispatcher ui)
             ("POST", "/api/dictate") => (voice, () => host.Dictate(body)),
             ("GET", "/api/system") => ("system", host.SystemStats),
             ("POST", "/api/unload") => ("unload", () => ui.InvokeAsync(host.Unload).Unwrap()),
+            ("GET", "/api/memory") => ("memory", () => ui.InvokeAsync(host.Memory).Unwrap()),
+            ("POST", "/api/memory") => ("memory", () => ui.InvokeAsync(() => host.SetMemory(B())).Unwrap()),
             ("GET", "/api/knowledge") => ("knowledge", () => ui.InvokeAsync(() => host.Knowledge(query)).Unwrap()),
             ("POST", "/api/knowledge") => ("knowledge", () => ui.InvokeAsync(() => host.SetKnowledge(B())).Unwrap()),
             ("GET", "/api/strata") => (strata, () => ui.InvokeAsync(host.Strata).Unwrap()),

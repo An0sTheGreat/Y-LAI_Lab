@@ -64,6 +64,24 @@ public partial class MainWindow
             PublishWebEvent("smoke-turn", """{"e":"saved"}""");
             if (_webTurn.ContainsKey("smoke-turn"))
                 return "the turn's events outlived its save";
+            // Send now on a queued message: listed with the conversation; with no reply running it stays queued (409), a gone one is 404
+            if (_chatConv is { } open && !_chatBusy)
+            {
+                var queued = new QueuedMessage("smoke queued", []);
+                _chatQueue.Add(queued);
+                try
+                {
+                    var steer = "/api/conversation/" + open.Id + "/steer";
+                    json = JsonSerializer.Serialize(WebQueue(open.Id)); // what state, hello and the conversation carry
+                    if (!json.StartsWith("[{\"text\":\"smoke queued\"") || !json.Contains("\"canSteer\":false"))
+                        return "the queue the phone gets: " + json;
+                    if ((await Call("POST", steer, new { index = 0 })).Status != 409 || !_chatQueue.Contains(queued))
+                        return "Send now with no reply running";
+                    if ((await Call("POST", steer, new { index = 99 })).Status != 404)
+                        return "Send now on a message no longer queued";
+                }
+                finally { _chatQueue.Remove(queued); }
+            }
             return null;
         }
         finally

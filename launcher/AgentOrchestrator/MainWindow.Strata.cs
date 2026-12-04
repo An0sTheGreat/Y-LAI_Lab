@@ -522,12 +522,12 @@ public partial class MainWindow
         return toggle;
     }
 
-    // The Context dropdown (Strata.Contexts), the saved size selected.
-    private static ComboBox PopoverContext(StackPanel rows, int selected)
+    // The Context dropdown (sizes: Strata.Contexts unless given), the saved size selected.
+    private static ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
     {
         var context = new ComboBox { Tag = "Context", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(context, "Context");
-        foreach (var size in Strata.Contexts)
+        foreach (var size in sizes ?? Strata.Contexts)
             context.Items.Add(new ComboBoxItem { Content = $"{size / 1024}k", Tag = size, IsSelected = size == selected });
         if (context.SelectedIndex < 0)
             context.SelectedIndex = 0;
