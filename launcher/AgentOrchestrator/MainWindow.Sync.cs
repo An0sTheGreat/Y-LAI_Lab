@@ -145,7 +145,8 @@ public partial class MainWindow
         SyncIndicator.Visibility = primary ? Visibility.Collapsed : Visibility.Visible; // the strip's ★ Primary says it
         SyncIndicatorText.Text = SyncLine(primary, mode, _syncing, _syncOffline, _syncNeedsUpdate, _sync.Waiting, _syncedAt, DateTime.UtcNow);
         SyncIndicatorDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(
-            mode == "local" ? "#667085" : _syncOffline ? "#FF667A" : _syncing || _sync.Waiting > 0 || _syncNeedsUpdate || _syncedAt is null ? "#F7C873" : "#5BD6A2"));
+            mode == "local" ? "#667085" : _syncNeedsUpdate || _syncing ? "#F7C873" : _syncOffline ? "#FF667A" // SyncLine's order
+            : _sync.Waiting > 0 || _syncedAt is null ? "#F7C873" : "#5BD6A2"));
         var offline = !primary && mode == "synced" && _syncOffline;
         PrimaryOfflineBanner.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
         PrimaryOfflineText.Text = _sync.PrimaryName.Length > 0 ? $"{_sync.PrimaryName} (primary) is offline" : "The primary is offline";
