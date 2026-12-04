@@ -34,6 +34,10 @@ internal static class ImageShare
     // POST {"records": [...]}: a connected PC's whole memory store (memory.py export), merged into this PC's; answers the merged
     // store (MainWindow.MemorySync.cs). Its body may be up to MaxSkillBody, for a caller with the key.
     public const string MemoryPath = "/share/memory";
+    // POST a SyncRequest: the Synced build's records (SyncStore, MainWindow.Sync.cs); answers a SyncReply. Its body may be up to
+    // MaxSkillBody, for a caller with the key. A primary on an older app answers 404, which reads as SyncMissing.
+    public const string SyncPath = "/share/sync";
+    public const string SyncMissing = "The primary PC: No such path: " + SyncPath;
     // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
     public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
@@ -119,7 +123,7 @@ internal static class ImageShare
     {
         if (Unauthorized(request, key) is { } refused)
             return refused;
-        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
+        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
         return method is null ? Error(404, $"No such path: {request.Path}") : request.Method == method ? null : Error(405, $"{request.Path} takes {method}");
     }
 
@@ -294,6 +298,10 @@ internal static class ImageShare
     // This PC's memory store sent to the primary PC; the answer is the primary's store after merging it in.
     public static Task<string> SyncMemoryAsync(HttpClient http, string baseUrl, string key, string records, CancellationToken ct) =>
         SendAsync(http, new(HttpMethod.Post, baseUrl + MemoryPath) { Content = new StringContent(records, Encoding.UTF8, "application/json") }, key, ct);
+
+    // This PC's SyncRequest (JSON) sent to the primary PC; the answer is its SyncReply.
+    public static Task<string> SyncAsync(HttpClient http, string baseUrl, string key, string json, CancellationToken ct) =>
+        SendAsync(http, new(HttpMethod.Post, baseUrl + SyncPath) { Content = new StringContent(json, Encoding.UTF8, "application/json") }, key, ct);
 
     public static Task<string> ChangeSkillAsync(HttpClient http, string baseUrl, string key, string body, CancellationToken ct) =>
         SendAsync(http, new(HttpMethod.Post, baseUrl + SkillsPath) { Content = new StringContent(body, Encoding.UTF8, "application/json") }, key, ct);
@@ -481,7 +489,7 @@ internal static class ImageShare
                         (request, lines, rest) = await ReadHeadAsync(stream, read.Token);
                         if (!Proxied(request.Path))
                             request = await ReadBodyAsync(stream, request, rest, read.Token,
-                                request.Path is SkillsPath or MemoryPath && Unauthorized(request, key()) is null ? MaxSkillBody : MaxBody); // only the key's holder sends a big one
+                                request.Path is SkillsPath or MemoryPath or SyncPath && Unauthorized(request, key()) is null ? MaxSkillBody : MaxBody); // only the key's holder sends a big one
                     }
                     var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
                     request = request with { Remote = remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote };
@@ -638,6 +646,9 @@ internal static class ImageShare
             "/share/skills: GET and POST with the key, 401 without");
         Assert(Check(R("POST", MemoryPath, null), "key")?.Status == 401 && Check(R("POST", MemoryPath, "Bearer key"), "key") is null &&
             Check(R("GET", MemoryPath, "Bearer key"), "key")?.Status == 405, "/share/memory: POST with the key, 401 without");
+        Assert(Check(R("POST", SyncPath, null), "key")?.Status == 401 && Check(R("POST", SyncPath, "Bearer key"), "key") is null &&
+            Check(R("GET", SyncPath, "Bearer key"), "key")?.Status == 405, "/share/sync: POST with the key, 401 without");
+        Assert(ErrorText(404, Error(404, $"No such path: {SyncPath}").Json) == SyncMissing, "an older primary's 404 for /share/sync reads as SyncMissing");
         Assert(Parse("GET /share/load?model=Qwen%20%C2%B7%20Q4 HTTP/1.1\r\n\r\n") is { Path: LoadPath, Query: "model=Qwen%20%C2%B7%20Q4" } && Parse("GET /x HTTP/1.1\r\n\r\n").Query == "",
             "the query"); 
 

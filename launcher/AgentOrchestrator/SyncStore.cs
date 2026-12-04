@@ -16,7 +16,7 @@ internal sealed record SyncReply(int Protocol, string Primary, long Version, boo
 internal sealed class SyncStore
 {
     public const int Protocol = 1, PageSize = 500;
-    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records);
 
     private readonly string _path;
@@ -41,9 +41,12 @@ internal sealed class SyncStore
         FileShape? file = null;
         try { file = JsonSerializer.Deserialize<FileShape>(File.ReadAllText(store._path), Web); }
         catch (JsonException) { }
-        if (file is null)
+        if (file is null || file.Records?.Contains(null!) == true)
         {
-            File.Move(store._path, $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}");
+            var aside = $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}";
+            for (var n = 1; File.Exists(aside); n++)
+                aside = $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}-{n}";
+            File.Move(store._path, aside);
             store.Damaged = true;
             return store;
         }
@@ -98,20 +101,56 @@ internal sealed class SyncStore
         return new(Protocol, primary, page.Count > 0 ? page[^1].Version : request.Since, more, page);
     }
 
+    // POST /share/sync's body checked before Exchange: why it is refused (400), or null. A newer protocol passes, for Exchange's 426.
+    public static string? Invalid(SyncRequest? request, DateTime utcNow)
+    {
+        if (request is { Protocol: > Protocol })
+            return null;
+        if (request is not { Device.Length: > 0, Changes: not null })
+            return "The body is not a sync request";
+        foreach (var record in request.Changes)
+        {
+            if (record is not { Kind.Length: > 0, Id.Length: > 0, Device.Length: > 0 })
+                return "A change has no kind, id or device";
+            if (record.Changed > utcNow.AddDays(1))
+                return $"A change is dated {record.Changed:u}, over a day ahead of this PC's clock";
+        }
+        return null;
+    }
+
     // The device's side: up to PageSize outbox records and the newest primary Version it has.
     public SyncRequest Request(string device) =>
         new(Protocol, device, Pulled, _outbox.Where(_records.ContainsKey).Take(PageSize).Select(key => _records[key]).ToList());
 
     // Takes the primary's reply; a sent record leaves the outbox unless it was edited again while in flight. Answers the records taken.
+    // The outbox goes first: a sent record that then loses to the reply's newer one must not stay in it.
     public IReadOnlyList<SyncRecord> Apply(SyncReply reply, SyncRequest sent)
     {
-        var taken = reply.Changes.Where(Merge).ToList();
-        Pulled = reply.Version;
-        PrimaryName = reply.Primary;
         foreach (var record in sent.Changes)
             if (Get(record.Kind, record.Id)?.Changed == record.Changed)
                 _outbox.Remove((record.Kind, record.Id));
+        var taken = reply.Changes.Where(Merge).ToList();
+        Pulled = reply.Version;
+        PrimaryName = reply.Primary;
         return taken;
+    }
+
+    // One sync, the device's side: Request, exchange (the wire), Apply, again while the primary has more or the outbox still
+    // holds records this sync has not sent (a round that sends nothing new ends it, so it cannot spin). Answers the records
+    // taken and the exchanges made. Throws what exchange throws; the rounds before it stay applied.
+    public async Task<(List<SyncRecord> Taken, int Exchanges)> SyncAsync(string device, Func<SyncRequest, Task<SyncReply>> exchange)
+    {
+        var taken = new List<SyncRecord>();
+        var sentBefore = new HashSet<(string, string, DateTime)>();
+        for (var exchanges = 1; ; exchanges++)
+        {
+            var sent = Request(device);
+            var fresh = sent.Changes.Count(r => sentBefore.Add((r.Kind, r.Id, r.Changed)));
+            var reply = await exchange(sent);
+            taken.AddRange(Apply(reply, sent));
+            if (!reply.More && (fresh == 0 || Waiting == 0))
+                return (taken, exchanges);
+        }
     }
 
     // Atomic: a temp file, then moved over records.json.
@@ -133,17 +172,8 @@ internal sealed class SyncStore
         static JsonElement J(string json) => JsonSerializer.Deserialize<JsonElement>(json);
         static T Wire<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, Web), Web)!;
         // One sync: the device's request and the primary's reply both cross the JSON wire format; repeats while More. Answers the exchanges made.
-        static int Sync(SyncStore primary, SyncStore device, string name)
-        {
-            for (var exchanges = 1; ; exchanges++)
-            {
-                var sent = device.Request(name);
-                var reply = Wire(primary.Exchange(Wire(sent), "P"));
-                device.Apply(reply, sent);
-                if (!reply.More)
-                    return exchanges;
-            }
-        }
+        static int Sync(SyncStore primary, SyncStore device, string name) =>
+            device.SyncAsync(name, sent => Task.FromResult(Wire(primary.Exchange(Wire(sent), "P")))).GetAwaiter().GetResult().Exchanges;
         static string? Value(SyncStore store, string id) => store.Get("setting", id)?.Payload?.GetString();
 
         var root = Path.Combine(Path.GetTempPath(), "ao-sync-selftest-" + Guid.NewGuid().ToString("N"));
@@ -225,6 +255,53 @@ internal sealed class SyncStore
             Sync(P, B, "B");
             Sync(P, A, "A");
             Assert(All("Theme", "Fixed"), "(j) the later edit wins despite the other PC's clock running ahead");
+
+            A.Put("setting", "Lost", J("\"a\""), "A", now.AddHours(2));
+            B.Put("setting", "Lost", J("\"b\""), "B", now.AddHours(3));
+            Sync(P, B, "B");
+            var lost = A.Request("A");
+            A.Apply(P.Exchange(lost, "P"), lost);
+            Assert(Value(A, "Lost") == "b" && A.Waiting == 0, "(k) a record that lost a conflict leaves the outbox in the same exchange");
+
+            var P3 = Open(Path.Combine(root, "P3"));
+            for (var i = 0; i < 1000; i++)
+                P3.Put("note", $"n{i}", J(i.ToString()), "P", t0);
+            Assert(Sync(P3, Open(Path.Combine(root, "D")), "D") == 2, "(l) exactly 1,000 records take exactly two exchanges");
+
+            var P4 = Open(Path.Combine(root, "P4"));
+            var E = Open(Path.Combine(root, "E"));
+            for (var i = 0; i < 1200; i++)
+                E.Put("note", $"n{i}", J(i.ToString()), "E", t0);
+            Assert(Sync(P4, E, "E") == 3 && E.Waiting == 0 && P4.Records.Count == 1200, "(m) an outbox over a page is all sent in one sync");
+
+            var ghost = Path.Combine(root, "G");
+            Directory.CreateDirectory(ghost);
+            File.WriteAllText(Path.Combine(ghost, "records.json"), "{\"schema\":1,\"outbox\":[\"setting|Ghost\"],\"records\":[]}");
+            var G = Open(ghost);
+            Assert(G.Waiting == 1 && Sync(Open(Path.Combine(root, "P5")), G, "G") == 1, "(m) an outbox key it cannot send does not keep the sync going");
+
+            var nulls = Path.Combine(root, "N");
+            Directory.CreateDirectory(nulls);
+            File.WriteAllText(Path.Combine(nulls, "records.json"), "{\"schema\":1,\"records\":[null]}");
+            var stamp = DateTime.Now;
+            foreach (var taken in new[] { stamp, stamp.AddSeconds(1) })
+                File.WriteAllText(Path.Combine(nulls, $"records.json.damaged-{taken:yyyyMMddHHmmss}"), "older");
+            var N = Open(nulls);
+            Assert(N.Damaged && N.Records.Count == 0 && Directory.GetFiles(nulls, "records.json.damaged-*").Length == 3,
+                "(h) a null record is damage, and the set-aside name never overwrites an older one");
+
+            var later = DateTime.UtcNow;
+            SyncRecord Rec(string? kind = "setting", string? id = "Theme", string? device = "A", DateTime? changed = null) =>
+                new(kind!, id!, 0, changed ?? later, device!, false, null);
+            SyncRequest Ask(params SyncRecord?[] changes) => new(Protocol, "A", 0, changes.ToList()!);
+            Assert(Invalid(Ask(Rec()), later) is null && Invalid(Ask(Rec(changed: later.AddHours(23))), later) is null && Invalid(new(Protocol, "A", 0, []), later) is null,
+                "(n) a well-formed request is valid");
+            Assert(Invalid(null, later) is not null && Invalid(new(Protocol, "A", 0, null!), later) is not null && Invalid(new(Protocol, "", 0, []), later) is not null &&
+                Invalid(Ask((SyncRecord?)null), later) is not null && Invalid(Ask(Rec(kind: null)), later) is not null && Invalid(Ask(Rec(kind: "")), later) is not null &&
+                Invalid(Ask(Rec(id: null)), later) is not null && Invalid(Ask(Rec(id: "")), later) is not null && Invalid(Ask(Rec(device: null)), later) is not null &&
+                Invalid(Ask(Rec(device: "")), later) is not null && Invalid(Ask(Rec(changed: later.AddDays(1).AddMinutes(1))), later) is not null,
+                "(n) a malformed request or record, or one dated over a day ahead, is refused");
+            Assert(Invalid(new(Protocol + 1, "A", 0, null!), later) is null, "(n) a newer protocol is left to Exchange's 426");
         }
         finally
         {
