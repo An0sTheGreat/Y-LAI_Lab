@@ -11,6 +11,7 @@ public static class CoreSelfTest
         VramEstimate.SelfTest();
         HubLogic.HubLogicSelfTest();
         WebServer.SelfTest();
+        WebApi.SelfTest();
         LocalApi.SelfTest();
         WebEvents.SelfTest();
         HubDownloader.HubDownloadSelfTest();

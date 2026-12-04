@@ -9,7 +9,7 @@ namespace AgentOrchestrator;
 // The tailnet phone app's server: http://127.0.0.1:<port>/ only, published on the tailnet by `tailscale serve`, which adds
 // Tailscale-User-Login to every request it proxies. Every path, the page and its files included, needs that header naming
 // the PC's own Tailscale user (`ownerLogin`); anything else gets 403. "/" and the embedded web\ files are the app;
-// /api/* goes to `api` (MainWindow.WebApp.cs), which answers (status, JSON body).
+// /api/* goes to `api` (WebApi.Handle), which answers (status, JSON body).
 internal sealed class WebServer
 {
     public record Response(int Status, string Type, byte[] Body)
@@ -23,14 +23,14 @@ internal sealed class WebServer
         : Response(200, "text/event-stream; charset=utf-8", []);
 
     // `fileName`: the request's X-File-Name header (/api/upload's file, URL-encoded), null without one.
-    public delegate Task<(int Status, object Body)> WebApi(string method, string path, IReadOnlyDictionary<string, string> query, byte[] body, string contentType, string? fileName);
+    public delegate Task<(int Status, object Body)> ApiHandler(string method, string path, IReadOnlyDictionary<string, string> query, byte[] body, string contentType, string? fileName);
 
     private const int MaxBody = 25 << 20;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly Func<string?> _owner;
     private readonly Func<IReadOnlyList<string>?> _origins;
-    private readonly WebApi _api;
+    private readonly ApiHandler _api;
     private HttpListener? _listener;
     private readonly CancellationTokenSource _stopping = new(); // ends the open event streams
 
@@ -43,7 +43,7 @@ internal sealed class WebServer
     // `ownerLogin`: the PC's Tailscale login; `ownerOrigins`: https://<DnsName> of this PC and the owner's other PCs
     // (Tailscale.State.OwnerOrigins), which may call the API and whose pictures the page may show. Both are asked on every
     // request: null while Tailscale is not known.
-    public WebServer(Func<string?> ownerLogin, Func<IReadOnlyList<string>?> ownerOrigins, WebApi api) =>
+    public WebServer(Func<string?> ownerLogin, Func<IReadOnlyList<string>?> ownerOrigins, ApiHandler api) =>
         (_owner, _origins, _api) = (ownerLogin, ownerOrigins, api);
 
     public int? Port { get; private set; }
