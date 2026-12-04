@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace AgentOrchestrator;
 
 // The stores beside the settings as records (SYNCED-BUILD.md 5.1): memory.py's export as "memory-item" records (id = uid) and
-// feeds.json as "feed" records (id = url). Pure: the scans (MainWindow.SyncApply.cs) record what these return.
+// feeds.json as "feed" records (id = url), the user's skills as "skill" records (id = folder name). Pure: the scans (MainWindow.SyncApply.cs) record what these return.
 internal static class StoreRecords
 {
     // Each export record that is new, or whose updated is newer than its stored record's. A deleted one stays a payload with
@@ -47,6 +47,19 @@ internal static class StoreRecords
         feedRecords.Where(r => r.Kind == "feed" && !r.Deleted && r.Payload is { ValueKind: JsonValueKind.Object })
             .OrderBy(r => r.Changed).Select(r => JsonNode.Parse(r.Payload!.Value.GetRawText())!.AsObject()).ToList();
 
+    // Each local skill not recorded live or recorded with another hash; a tombstone for each live record whose folder is gone (names
+    // in any case, as Windows). A skill over SkillSyncCap is never recorded, nor tombstoned while its folder is here.
+    public static List<(string Id, bool Deleted)> SkillChanges(IEnumerable<MainWindow.SkillState> local, IEnumerable<SyncRecord> current)
+    {
+        var live = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in current.Where(r => r.Kind == "skill" && !r.Deleted && r.Payload is { ValueKind: JsonValueKind.Object }))
+            live[r.Id] = r.Payload!.Value.TryGetProperty("hash", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
+        var here = local.ToList();
+        var changes = here.Where(s => s.Size <= MainWindow.SkillSyncCap && (!live.TryGetValue(s.Name, out var was) || was != s.Hash)).Select(s => (s.Name, false)).ToList();
+        changes.AddRange(live.Keys.Where(id => !here.Any(s => s.Name.Equals(id, StringComparison.OrdinalIgnoreCase))).Select(id => (id, true)));
+        return changes;
+    }
+
     public static void SelfTest()
     {
         static void Assert(bool ok, string what)
@@ -78,5 +91,12 @@ internal static class StoreRecords
             "a new url is recorded, a removed one becomes a tombstone, a removed tombstone stays as it is: " + string.Join(",", changes.Select(c => c.Id)));
         Assert(FeedChanges([O("""{"url":"https://a/rss","title":"A"}""")], feeds) is [("https://a/rss", { }), ("https://b/rss", null)], "a feed's new title is recorded");
         Assert(string.Join(" ", FeedList(feeds).Select(f => f["url"]!.GetValue<string>())) == "https://a/rss https://b/rss", "FeedList ignores tombstones");
+
+        MainWindow.SkillState S(string name, string hash, long size = 10) => new(name, hash, t0, size);
+        List<SyncRecord> skills = [R("skill", "edited", """{"hash":"H1"}"""), R("skill", "same", """{"hash":"H3"}"""), R("skill", "gone", """{"hash":"H4"}"""),
+            R("skill", "dropped", null), R("skill", "big", """{"hash":"H5"}""")];
+        var skillChanges = StoreRecords.SkillChanges([S("new", "N"), S("edited", "H2"), S("Same", "H3"), S("big", "", MainWindow.SkillSyncCap + 1)], skills);
+        Assert(string.Join(",", skillChanges.Select(c => c.Id + (c.Deleted ? "-" : "+"))) == "new+,edited+,gone-",
+            "a new and an edited skill are changes, a removed one a tombstone; an unchanged, a big and an old tombstone nothing: " + string.Join(",", skillChanges.Select(c => c.Id + (c.Deleted ? "-" : "+"))));
     }
 }

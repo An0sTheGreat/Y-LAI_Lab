@@ -127,7 +127,7 @@ public partial class MainWindow
             && _sync.Get(r.Kind, r.Id) is { } now && now.Changed == r.Changed && now.Device == r.Device).ToList();
         if (apply.Where(r => StoreKinds.Contains(r.Kind)).ToList() is { Count: > 0 } stores)
         {
-            _feedsArriving.AddRange(stores.Where(r => r.Kind == "feed").Select(r => r.Id)); // before any await: a scan skips these
+            _storesArriving.AddRange(stores); // before any await: a scan skips these
             _ = ApplyStoresAsync(stores);
             apply = apply.Except(stores).ToList();
         }
@@ -267,16 +267,21 @@ public partial class MainWindow
 
     // ---- memory and the Knowledge feeds as records (StoreRecords.cs)
 
-    private static readonly HashSet<string> StoreKinds = ["memory-item", "feed"];
+    private static readonly HashSet<string> StoreKinds = ["memory-item", "feed", "skill"];
     // A scan and an apply never overlap: a scan between a feed record's arrival and its apply would read the feed as removed here.
     private readonly SemaphoreSlim _storesOne = new(1, 1);
     private bool _memoryStale, _feedsStale; // an apply failed: the next scan applies every record of that kind first
-    // Feed urls merged into the store but not yet written to feeds.json: handed to ApplyStoresAsync (until its set-feeds), or taken
-    // by a SyncNowAsync still in its rounds (_syncTaking). A scan meanwhile leaves them alone: feeds.json is behind for them, so
-    // it would record the arrived feed as removed (or a removed one as added) on every PC. Memory needs no such guard: a missing
-    // item is never a removal there, and an older one never replaces a newer record (StoreRecords.MemoryChanges).
-    private readonly List<string> _feedsArriving = [];
+    // Feed and skill records merged into the store but not yet written here: handed to ApplyStoresAsync (until it is done), or
+    // taken by a SyncNowAsync still in its rounds (_syncTaking). A scan meanwhile leaves them alone: feeds.json or the skills
+    // folder is behind for them, so it would record the arrived item as removed (or a removed one as added) on every PC. Memory
+    // needs no such guard: a missing item is never a removal there, and an older one never replaces a newer record
+    // (StoreRecords.MemoryChanges).
+    private readonly List<SyncRecord> _storesArriving = [];
     private List<SyncRecord> _syncTaking = [];
+    private HashSet<string> Arriving(string kind) => _storesArriving.Concat(_syncTaking).Where(r => r.Kind == kind).Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    // Skills whose record did not write here (a locked file): the scan tries them again first, and leaves them alone until they do.
+    private readonly HashSet<string> _skillsStale = new(StringComparer.OrdinalIgnoreCase);
+    private Action<string> _recycleSkill = LauncherLogic.Recycle; // StoreSyncSmoke watches it
     // The old memory and feed syncs (MemorySync.cs, FeedSync.cs) give way once the primary answers /share/sync.
     private bool StoresAsRecords => SyncsRecords && !_syncNeedsUpdate;
 
@@ -285,6 +290,7 @@ public partial class MainWindow
     {
         await ScanMemoryAsync();
         await ScanFeedsAsync();
+        await ScanSkillsAsync();
     }
 
     // memory.py export against the memory-item records: also after a Memory page change and a chat turn that saved memory.
@@ -329,7 +335,7 @@ public partial class MainWindow
                 return done;
             if (ReadFeedsFile() is not { } feeds) // none yet (knowledge.py seeds it) or unreadable: never read as every feed removed
                 return done;
-            var arriving = _feedsArriving.Concat(_syncTaking.Where(r => r.Kind == "feed").Select(r => r.Id)).ToHashSet();
+            var arriving = Arriving("feed");
             foreach (var (id, payload) in StoreRecords.FeedChanges(feeds.OfType<JsonObject>().Where(f => !arriving.Contains(f["url"]?.ToString() ?? "")),
                 _sync.Records.Where(r => !(r.Kind == "feed" && arriving.Contains(r.Id)))))
                 RecordChange("feed", id, payload is null ? null : JsonSerializer.SerializeToElement(payload));
@@ -338,8 +344,82 @@ public partial class MainWindow
         finally { _storesOne.Release(); }
     }
 
-    // Records taken from another PC (ApplyRecords): memory items into memory.py import, and on any feed change the whole recorded
-    // list into knowledge.py set-feeds; then the Memory page drawn again. Never throws.
+    // The skills folder (AppSettings.SkillsRoot) against the skill records, each change one record with the folder as its payload:
+    // before each sync round and in place of the old skill sync (SyncSkillsAsync). Not while the old one may run (StoresAsRecords):
+    // it writes the folder without the lock. No await between the folder's read and the records, so ServeSkills (UI thread) can't
+    // write between them.
+    // ponytail: hashes every skill on the UI thread each round (the old sync did too); a cached hash by write time if it shows.
+    private async Task ScanSkillsAsync()
+    {
+        if (_settings.Frozen || !StoresAsRecords)
+            return;
+        await _storesOne.WaitAsync();
+        try
+        {
+            var root = AppSettings.SkillsRoot;
+            if (_settings.Frozen || !StoresAsRecords || !Directory.Exists(root)) // none yet: never read as every skill removed
+                return;
+            ApplySkills(_skillsStale.ToList());
+            var skip = Arriving("skill");
+            skip.UnionWith(_skillsStale);
+            var local = SkillStates(root).Where(s => !skip.Contains(s.Name) && !s.Name.StartsWith(".sync-", StringComparison.Ordinal)).ToList();
+            foreach (var (id, deleted) in StoreRecords.SkillChanges(local, _sync.Records.Where(r => !(r.Kind == "skill" && skip.Contains(r.Id)))))
+            {
+                if (deleted)
+                {
+                    RecordChange("skill", id, null);
+                    continue;
+                }
+                var state = local.First(s => s.Name == id);
+                RecordChange("skill", id, JsonSerializer.SerializeToElement(new
+                {
+                    hash = state.Hash, modified = state.Modified, files = ReadSkillFolder(root, id).Files.Select(f => new { path = f.Path, data = f.Data }),
+                }));
+            }
+            var tooBig = local.Where(s => s.Size > SkillSyncCap).Select(s => s.Name).ToList();
+            _skillsNote = tooBig.Count > 0 ? $"Over {SkillSyncCap >> 20} MB, so not synced with the main PC: {string.Join(", ", tooBig)}" : null;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Log("Sync: this PC's skills were not read: " + x.Message); }
+        finally { _storesOne.Release(); }
+    }
+
+    // The store's current record for each skill: a live one written (staged, WriteSkillFolder), a tombstone's folder to the Recycle
+    // Bin. One that fails to write goes in _skillsStale; one that is refused (not a skill) is skipped.
+    private void ApplySkills(IEnumerable<string> ids)
+    {
+        var root = AppSettings.SkillsRoot;
+        foreach (var id in ids)
+        {
+            if (_sync.Get("skill", id) is not { } r)
+                continue;
+            _skillsStale.Remove(id);
+            try
+            {
+                if (r.Deleted || r.Payload is null)
+                {
+                    if (SkillNameOk(id) && Directory.Exists(Path.Combine(root, id)))
+                        _recycleSkill(Path.Combine(root, id));
+                }
+                else if (r.Payload.Value.Deserialize<SkillPayload>(SkillJson) is not { Files: not null } skill)
+                    Log($"Sync: skipped a skill from another PC: {id}");
+                else
+                {
+                    Directory.CreateDirectory(root);
+                    if (WriteSkillFolder(root, new(id, skill.Files.Select(f => f with { Modified = skill.Modified }).ToList())) is { } refused)
+                        Log($"Sync: skipped a skill from another PC: {id}: {refused}");
+                }
+            }
+            catch (JsonException) { Log($"Sync: skipped a skill from another PC: {id}"); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                _skillsStale.Add(id);
+                Log($"Sync: the skill {id} from another PC was not saved: {x.Message}");
+            }
+        }
+    }
+
+    // Records taken from another PC (ApplyRecords): memory items into memory.py import, on any feed change the whole recorded
+    // list into knowledge.py set-feeds, and each skill into the skills folder; then the Memory or Skills page drawn again. Never throws.
     private async Task ApplyStoresAsync(List<SyncRecord> records)
     {
         var memory = false;
@@ -350,16 +430,19 @@ public partial class MainWindow
                 memory = await ImportMemoryRecordsAsync(items);
             if (records.Any(r => r.Kind == "feed"))
                 await SetFeedsAsync();
+            ApplySkills(records.Where(r => r.Kind == "skill").Select(r => r.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
         }
         catch (Exception x) { Log("Sync: memory or feeds from another PC were not applied: " + x.Message); }
         finally
         {
-            foreach (var feed in records.Where(r => r.Kind == "feed"))
-                _feedsArriving.Remove(feed.Id);
+            foreach (var r in records)
+                _storesArriving.Remove(r);
             _storesOne.Release();
         }
         if (memory && _learningPage == "mk")
             _ = RefreshMemory();
+        if (records.Any(r => r.Kind == "skill"))
+            RefreshSkillsPageIfShown();
     }
 
     private async Task<bool> ImportMemoryRecordsAsync(List<SyncRecord> records)
@@ -524,7 +607,9 @@ public partial class MainWindow
     // --webapp-smoke, after MemorySyncSmoke: memory and feeds on the record path. This window is device A, then device B (each its
     // own scratch data folder and store), with a fake primary on loopback:ModelShare.ImagePort answering /share/sync from a scratch
     // store: a memory added on A appears in B; a feed removed on A goes from B; a feed arriving during a local add on A leaves both;
-    // a damaged feeds.json is set aside and written again; the old /share/memory and /share/feeds are never called. Every folder is the smoke's own, in a temp folder (AGENT_ORCHESTRATOR_DATA points there for its run).
+    // a damaged feeds.json is set aside and written again; a skill made on A appears on B, and deleted on A goes to B's Recycle Bin;
+    // a skill arriving while a scan runs is neither tombstoned nor brought back; the old /share/memory, /share/feeds and
+    // /share/skills are never called. Every folder is the smoke's own, in a temp folder (AGENT_ORCHESTRATOR_DATA points there for its run).
     internal async Task<string?> StoreSyncSmoke()
     {
         var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
@@ -539,7 +624,7 @@ public partial class MainWindow
         {
             if (r.Path != ImageShare.SyncPath)
             {
-                if (r.Path is ImageShare.MemoryPath or ImageShare.FeedsPath)
+                if (r.Path is ImageShare.MemoryPath or ImageShare.FeedsPath or ImageShare.SkillsPath)
                     lock (old)
                         old.Add(r.Path);
                 return ImageShare.Error(404, "No such path: " + r.Path);
@@ -599,6 +684,51 @@ public partial class MainWindow
             await ScanFeedsAsync();
             if (!Feeds(a).Contains("other.example") || Directory.GetFiles(Path.Combine(a, "learning"), "feeds.json.bad-*") is not [var bad] || File.ReadAllText(bad) != "{ not json")
                 return $"a damaged feeds.json was not set aside and written again: A {Feeds(a)}";
+            // Skills: made on A, on B; deleted on A, B's to the Recycle Bin (watched, so the smoke's folders never go there).
+            var recycled = new List<string>();
+            _recycleSkill = path => { recycled.Add(path); Directory.Delete(path, true); };
+            string Skill(string side, string name) => Path.Combine(side, "skills", name, "SKILL.md");
+            Directory.CreateDirectory(Path.GetDirectoryName(Skill(a, "smoke-skill"))!);
+            File.WriteAllText(Skill(a, "smoke-skill"), "---\nname: smoke-skill\n---\nmade on A");
+            await Sync(a);
+            await Sync(b);
+            if (!File.Exists(Skill(b, "smoke-skill")) || File.ReadAllText(Skill(b, "smoke-skill")) != File.ReadAllText(Skill(a, "smoke-skill")))
+                return "a skill made on A did not reach B";
+            Directory.Delete(Path.Combine(a, "skills", "smoke-skill"), true);
+            await Sync(a);
+            await Sync(b);
+            if (Directory.Exists(Path.Combine(b, "skills", "smoke-skill")) || recycled is not [var binned] || !binned.StartsWith(b, StringComparison.OrdinalIgnoreCase))
+                return $"a skill deleted on A did not go to B's Recycle Bin: B {Directory.Exists(Path.Combine(b, "skills", "smoke-skill"))}, recycled [{string.Join(" ", recycled)}]";
+            // A skill from another PC taken in a sync's rounds, not yet written: a scan does not tombstone it.
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", a);
+            _sync = stores[a];
+            var when = DateTime.UtcNow;
+            SyncRecord Other(bool deleted) => new("skill", "smoke-taken", 1, when = when.AddSeconds(1), "OTHER", deleted, deleted ? null : JsonSerializer.SerializeToElement(new
+            {
+                hash = "X", modified = when, files = new[] { new { path = "SKILL.md", data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("---\nname: smoke-taken\n---\nmade elsewhere")) } },
+            }));
+            var taken = Other(false);
+            _sync.Merge(taken);
+            _syncTaking = [taken];
+            await ScanSkillsAsync();
+            _syncTaking = [];
+            if (_sync.Get("skill", "smoke-taken") is not { Deleted: false, Device: "OTHER" })
+                return "a skill taken in a sync's rounds was tombstoned by a scan before it was written";
+            ApplyRecords([taken]);
+            if (!File.Exists(Skill(a, "smoke-taken")))
+                return "a skill from another PC was not written";
+            // Its deletion waiting for its apply behind a scan: the scan does not bring it back.
+            await _storesOne.WaitAsync();
+            var scan = ScanSkillsAsync();
+            var deletion = Other(true);
+            _sync.Merge(deletion);
+            ApplyRecords([deletion]);
+            _storesOne.Release();
+            await scan;
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+            if (_sync.Get("skill", "smoke-taken") is not { Deleted: true, Device: "OTHER" } || File.Exists(Skill(a, "smoke-taken")))
+                return $"a skill deleted elsewhere came back when a scan ran before its apply: store {(_sync.Get("skill", "smoke-taken") is { Deleted: false } ? "live" : "tombstone")}, A {File.Exists(Skill(a, "smoke-taken"))}";
             lock (old)
                 if (old.Count > 0)
                     return "the old paths were called: " + string.Join(" ", old);
@@ -609,7 +739,8 @@ public partial class MainWindow
             primary.Dispose();
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _sync) = (root, host, sharing, mode, store);
-            (_memoryStale, _feedsStale) = (false, false);
+            (_memoryStale, _feedsStale, _recycleSkill, _syncTaking) = (false, false, LauncherLogic.Recycle, []);
+            _skillsStale.Clear();
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             try { Directory.Delete(area, true); } catch (IOException) { }
         }
