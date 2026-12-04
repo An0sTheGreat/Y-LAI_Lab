@@ -43,6 +43,7 @@ public partial class App : Application
             Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();
+            SyncStore.SelfTest();
             Strata.SelfTest();
             SystemStats.SelfTest();
             WebServer.SelfTest();

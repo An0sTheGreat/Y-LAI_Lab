@@ -1,0 +1,235 @@
+using System.IO;
+using System.Text.Json;
+
+namespace AgentOrchestrator;
+
+// Synced mode's records (SYNCED-BUILD.md): one per (Kind, Id), newest Changed wins (a tie: the larger Device, ordinal).
+// Version is the primary's counter; a null Payload with Deleted = true is a tombstone.
+internal sealed record SyncRecord(string Kind, string Id, long Version, DateTime Changed, string Device, bool Deleted, JsonElement? Payload);
+// The device's POST /share/sync body: its outbox (up to PageSize) and the newest primary Version it has.
+internal sealed record SyncRequest(int Protocol, string Device, long Since, List<SyncRecord> Changes);
+// The primary's answer: its records with Version > Since in Version order, a page at a time; Version = the last one returned.
+internal sealed record SyncReply(int Protocol, string Primary, long Version, bool More, List<SyncRecord> Changes);
+
+// The record store, both sides: the primary answers Exchange; a device sends Request and takes the reply with Apply.
+// Kept in <folder>\records.json. Not thread-safe: callers use it from one thread (the UI dispatcher).
+internal sealed class SyncStore
+{
+    public const int Protocol = 1, PageSize = 500;
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+    private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records);
+
+    private readonly string _path;
+    private readonly Dictionary<(string Kind, string Id), SyncRecord> _records = [];
+    private readonly HashSet<(string Kind, string Id)> _outbox = [];
+    private long _next; // the last Version this store handed out
+
+    private SyncStore(string path) => _path = path;
+
+    public bool Damaged { get; private set; }
+    public string PrimaryName { get; private set; } = "";
+    public long Pulled { get; private set; }
+    public IReadOnlyCollection<SyncRecord> Records => _records.Values;
+    public int Waiting => _outbox.Count;
+
+    // Missing file = empty store. A damaged one is renamed aside (kept) and the store starts empty with Damaged set.
+    public static SyncStore Open(string folder)
+    {
+        var store = new SyncStore(Path.Combine(folder, "records.json"));
+        if (!File.Exists(store._path))
+            return store;
+        FileShape? file = null;
+        try { file = JsonSerializer.Deserialize<FileShape>(File.ReadAllText(store._path), Web); }
+        catch (JsonException) { }
+        if (file is null)
+        {
+            File.Move(store._path, $"{store._path}.damaged-{DateTime.Now:yyyyMMddHHmmss}");
+            store.Damaged = true;
+            return store;
+        }
+        store.PrimaryName = file.Primary ?? "";
+        store.Pulled = file.Pulled;
+        store._next = file.Next;
+        foreach (var record in file.Records ?? [])
+            store._records[(record.Kind, record.Id)] = record;
+        foreach (var key in file.Outbox ?? [])
+            if (key.Split('|', 2) is [var kind, var id])
+                store._outbox.Add((kind, id));
+        return store;
+    }
+
+    public SyncRecord? Get(string kind, string id) => _records.GetValueOrDefault((kind, id));
+
+    // A local edit (null payload = delete). Stamped max(now, previous + 1 ms) so it beats what it replaces even when the
+    // previous edit came from a PC whose clock runs ahead.
+    public SyncRecord Put(string kind, string id, JsonElement? payload, string device, DateTime now)
+    {
+        var floor = Get(kind, id)?.Changed.AddMilliseconds(1) ?? DateTime.MinValue;
+        now = now.ToUniversalTime();
+        var record = new SyncRecord(kind, id, ++_next, now > floor ? now : floor, device, payload is null, payload);
+        _records[(kind, id)] = record;
+        _outbox.Add((kind, id));
+        return record;
+    }
+
+    // Newest wins; true = theirs was taken.
+    public bool Merge(SyncRecord theirs)
+    {
+        if (_records.TryGetValue((theirs.Kind, theirs.Id), out var mine) &&
+            !(theirs.Changed != mine.Changed ? theirs.Changed > mine.Changed : string.CompareOrdinal(theirs.Device, mine.Device) > 0))
+            return false;
+        _records[(theirs.Kind, theirs.Id)] = theirs;
+        return true;
+    }
+
+    // The primary's side: takes the device's changes (each taken one gets the next Version), answers a page of what it lacks.
+    public SyncReply Exchange(SyncRequest request, string primary)
+    {
+        if (request.Protocol > Protocol)
+            throw new ImageShare.HttpError(426, $"This PC's app is older than {request.Device}'s: update it to sync");
+        foreach (var change in request.Changes)
+            if (Merge(change))
+                _records[(change.Kind, change.Id)] = change with { Version = ++_next };
+        // ponytail: scans and sorts every record per page; keep a Version-ordered index if stores grow past tens of thousands.
+        var page = _records.Values.Where(r => r.Version > request.Since).OrderBy(r => r.Version).Take(PageSize + 1).ToList();
+        var more = page.Count > PageSize;
+        if (more)
+            page.RemoveAt(PageSize);
+        return new(Protocol, primary, page.Count > 0 ? page[^1].Version : request.Since, more, page);
+    }
+
+    // The device's side: up to PageSize outbox records and the newest primary Version it has.
+    public SyncRequest Request(string device) =>
+        new(Protocol, device, Pulled, _outbox.Where(_records.ContainsKey).Take(PageSize).Select(key => _records[key]).ToList());
+
+    // Takes the primary's reply; a sent record leaves the outbox unless it was edited again while in flight. Answers the records taken.
+    public IReadOnlyList<SyncRecord> Apply(SyncReply reply, SyncRequest sent)
+    {
+        var taken = reply.Changes.Where(Merge).ToList();
+        Pulled = reply.Version;
+        PrimaryName = reply.Primary;
+        foreach (var record in sent.Changes)
+            if (Get(record.Kind, record.Id)?.Changed == record.Changed)
+                _outbox.Remove((record.Kind, record.Id));
+        return taken;
+    }
+
+    // Atomic: a temp file, then moved over records.json.
+    public void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList());
+        File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(file, Web));
+        File.Move(_path + ".tmp", _path, overwrite: true);
+    }
+
+    public static void SelfTest()
+    {
+        static void Assert(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("SyncStore: " + what);
+        }
+        static JsonElement J(string json) => JsonSerializer.Deserialize<JsonElement>(json);
+        static T Wire<T>(T value) => JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(value, Web), Web)!;
+        // One sync: the device's request and the primary's reply both cross the JSON wire format; repeats while More. Answers the exchanges made.
+        static int Sync(SyncStore primary, SyncStore device, string name)
+        {
+            for (var exchanges = 1; ; exchanges++)
+            {
+                var sent = device.Request(name);
+                var reply = Wire(primary.Exchange(Wire(sent), "P"));
+                device.Apply(reply, sent);
+                if (!reply.More)
+                    return exchanges;
+            }
+        }
+        static string? Value(SyncStore store, string id) => store.Get("setting", id)?.Payload?.GetString();
+
+        var root = Path.Combine(Path.GetTempPath(), "ao-sync-selftest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var P = Open(Path.Combine(root, "P"));
+            var A = Open(Path.Combine(root, "A"));
+            var B = Open(Path.Combine(root, "B"));
+            bool All(string id, string value) => Value(P, id) == value && Value(A, id) == value && Value(B, id) == value;
+            void Both() { Sync(P, A, "A"); Sync(P, B, "B"); Sync(P, A, "A"); }
+            var t0 = new DateTime(2026, 12, 4, 8, 0, 0, DateTimeKind.Utc);
+
+            A.Put("setting", "Theme", J("\"Gold\""), "A", t0);
+            Sync(P, A, "A");
+            Sync(P, B, "B");
+            Assert(Value(B, "Theme") == "Gold" && A.Waiting == 0, "(a) a setting put on A reaches B, and A's outbox empties");
+
+            A.Put("setting", "Theme", J("\"Blue\""), "A", t0.AddMinutes(1));
+            B.Put("setting", "Emoji", J("\"On\""), "B", t0.AddMinutes(1));
+            Both();
+            Assert(All("Theme", "Blue") && All("Emoji", "On"), "(b) offline edits to different records both arrive everywhere");
+
+            var t1 = t0.AddMinutes(2);
+            A.Put("setting", "Theme", J("\"Red\""), "A", t1);
+            B.Put("setting", "Theme", J("\"Green\""), "B", t1.AddSeconds(5));
+            Both();
+            Assert(All("Theme", "Green"), "(c) the newer edit wins");
+            A.Put("setting", "Tie", J("\"a\""), "A", t1);
+            B.Put("setting", "Tie", J("\"b\""), "B", t1);
+            Both();
+            Assert(All("Tie", "b"), "(c) on an exact tie the larger device name wins");
+
+            A.Put("setting", "Emoji", null, "A", t0.AddMinutes(3));
+            Sync(P, A, "A");
+            Sync(P, B, "B");
+            Assert(B.Get("setting", "Emoji") is { Deleted: true, Payload: null }, "(d) a delete reaches B as a tombstone");
+
+            A.Put("setting", "Font", J("\"Serif\""), "A", t0.AddMinutes(4));
+            A.Save();
+            A = Open(Path.Combine(root, "A"));
+            Assert(A.Waiting == 1 && Value(A, "Font") == "Serif" && A.PrimaryName == "P" && !A.Damaged, "(e) the outbox and records survive a restart");
+            Sync(P, A, "A");
+            Sync(P, B, "B");
+            Assert(Value(B, "Font") == "Serif" && A.Waiting == 0, "(e) the saved offline change is delivered after the restart");
+
+            A.Put("setting", "Font", J("\"Sans\""), "A", t0.AddMinutes(5));
+            var inFlight = A.Request("A");
+            A.Put("setting", "Font", J("\"Mono\""), "A", t0.AddMinutes(6));
+            A.Apply(P.Exchange(inFlight, "P"), inFlight);
+            Assert(A.Waiting == 1 && Value(P, "Font") == "Sans" && Value(A, "Font") == "Mono", "(f) a record edited while in flight stays in the outbox");
+            Sync(P, A, "A");
+            Assert(Value(P, "Font") == "Mono" && A.Waiting == 0, "(f) the next sync sends the newer value");
+
+            var P2 = Open(Path.Combine(root, "P2"));
+            for (var i = 0; i < 1200; i++)
+                P2.Put("note", $"n{i}", J(i.ToString()), "P", t0);
+            var C = Open(Path.Combine(root, "C"));
+            Assert(Sync(P2, C, "C") == 3 && C.Records.Count == 1200 && C.Pulled == 1200 && C.Get("note", "n1199")?.Payload?.GetInt32() == 1199,
+                "(g) 1,200 records arrive in three pages");
+
+            var hurt = Path.Combine(root, "H");
+            Directory.CreateDirectory(hurt);
+            File.WriteAllText(Path.Combine(hurt, "records.json"), "{not json");
+            var H = Open(hurt);
+            var aside = Directory.GetFiles(hurt, "records.json.damaged-*");
+            Assert(H.Damaged && H.Records.Count == 0 && aside.Length == 1 && File.ReadAllText(aside[0]) == "{not json", "(h) a damaged file is set aside and kept");
+
+            var refused = (Status: 0, Message: "");
+            try { P.Exchange(new(2, "A", 0, []), "P"); }
+            catch (ImageShare.HttpError x) { refused = (x.Status, x.Message); }
+            Assert(refused == (426, "This PC's app is older than A's: update it to sync"), "(i) a newer protocol is refused with 426");
+
+            var now = t0.AddDays(1);
+            A.Put("setting", "Theme", J("\"Skewed\""), "A", now.AddHours(1));
+            Sync(P, A, "A");
+            Sync(P, B, "B");
+            var fixedTheme = B.Put("setting", "Theme", J("\"Fixed\""), "B", now);
+            Assert(fixedTheme.Changed == A.Get("setting", "Theme")!.Changed.AddMilliseconds(1), "(j) an edit after a clock-ahead one is stamped 1 ms after it");
+            Sync(P, B, "B");
+            Sync(P, A, "A");
+            Assert(All("Theme", "Fixed"), "(j) the later edit wins despite the other PC's clock running ahead");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+}
