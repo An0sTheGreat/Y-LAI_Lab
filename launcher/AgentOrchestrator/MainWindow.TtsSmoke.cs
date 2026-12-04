@@ -217,7 +217,7 @@ public partial class MainWindow
         var lastVoice = "";
         Func<string, VoiceChoice, float, CancellationToken, float[]> toneKokoro = (_, v, _, _) => { lastVoice = v.Name; Interlocked.Increment(ref calls); return tone; };
         _studioKokoro = toneKokoro;
-        _studioOutput = () => new Tts.FakeOutput();
+        _studioOutput = () => new TtsEngine.FakeOutput();
         var id = 0;
         async Task<JsonElement> Cmd(string cmd, object? args = null)
         {
@@ -359,8 +359,8 @@ public partial class MainWindow
 
             // A call or chat read-aloud (StudioHalt) mid-making: Play plays what exists to its end and stops; a second Play rewinds;
             // an export of that take (and a speak) makes it again, and a call refuses an export that would have to
-            Tts.FakeOutput? lastOut = null;
-            _studioOutput = () => lastOut = new Tts.FakeOutput();
+            TtsEngine.FakeOutput? lastOut = null;
+            _studioOutput = () => lastOut = new TtsEngine.FakeOutput();
             var half = new ManualResetEventSlim();
             var made = 0;
             _studioKokoro = (_, _, _, ct) => { if (Interlocked.Increment(ref made) == 1) return tone; half.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
@@ -407,7 +407,7 @@ public partial class MainWindow
             if (!Ok(disposed) || !File.Exists(disposed.GetProperty("result").GetProperty("path").GetString()))
                 ok &= Fail($"Studio: an export in flight when the page was disposed answered {disposed}, expected its file");
             _studioKokoro = toneKokoro;
-            _studioOutput = () => new Tts.FakeOutput();
+            _studioOutput = () => new TtsEngine.FakeOutput();
 
             // Chatterbox failing: the stand-in reads it, and a studio.note says so
             _studioChatterbox = new(() => null, (_, _, _) => throw new InvalidOperationException("out of GPU memory"), () => { });
@@ -648,7 +648,7 @@ public partial class MainWindow
             Fake(TtsModels.Compact);
             var spoken = 0;
             var (player, test) = (_speechPlayer, _speechTest);
-            _speechPlayer = new SpeechPlayer((text, voice, speed, ct) => { Interlocked.Increment(ref spoken); return new float[Tts.Rate / 2]; }, () => new Tts.FakeOutput());
+            _speechPlayer = new SpeechPlayer((text, voice, speed, ct) => { Interlocked.Increment(ref spoken); return new float[Tts.Rate / 2]; }, () => new TtsEngine.FakeOutput());
             _speechTest = true;
             try
             {
@@ -792,7 +792,7 @@ public partial class MainWindow
         }
         _cbKokoro = (text, voice, speed, ct) => Tone(text.Length * 0.07, 0.3f, Tts.Rate);
         _cbMic = feed => { feed(Tone(6, 0.3f, Speech.Rate)); return new CancellationTokenSource(); };
-        _cbOutput = () => new Tts.FakeOutput();
+        _cbOutput = () => new TtsEngine.FakeOutput();
         try
         {
             // not installed: the old row's exact status; uninstall needs confirming; ▶ says why it can't play
@@ -1092,7 +1092,7 @@ public partial class MainWindow
         {
             _stText.Text = "The quick brown fox jumps over the lazy dog. It lands softly and trots away.";
             _studioKokoro = (_, _, _, _) => Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 0.06))).ToArray();
-            _studioOutput = () => new Tts.FakeOutput();
+            _studioOutput = () => new TtsEngine.FakeOutput();
             OpenTts("studio");
             await StInit(); // the saved (Kokoro) voice, as the Studio smoke left a Chatterbox one shown
             SmokeClick(_stSpeak); // content shown: the take's waveform and status
@@ -1164,7 +1164,7 @@ public partial class MainWindow
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
         var tone = Enumerable.Range(0, Tts.Rate / 5).Select(i => (float)(0.3 * Math.Sin(i * 2 * Math.PI * 440 / Tts.Rate))).ToArray();
         _studioKokoro = (_, _, _, _) => tone;
-        _studioOutput = () => new Tts.FakeOutput();
+        _studioOutput = () => new TtsEngine.FakeOutput();
         var codeStart = CodeStartButton.IsEnabled;
         try
         {
@@ -1260,8 +1260,8 @@ public partial class MainWindow
                 ok &= Fail("Studio page: the Studio's links answered " + links + ", expected four focusable buttons");
 
             // Leaving the Studio while the first sentence is still being made pauses the playing
-            Tts.FakeOutput? fake = null;
-            _studioOutput = () => fake = new Tts.FakeOutput();
+            TtsEngine.FakeOutput? fake = null;
+            _studioOutput = () => fake = new TtsEngine.FakeOutput();
             var first = new ManualResetEventSlim();
             _studioKokoro = (_, _, _, ct) => { first.Set(); ct.WaitHandle.WaitOne(); ct.ThrowIfCancellationRequested(); return tone; };
             _stText.Text = "Leave before the first.";
@@ -1275,7 +1275,7 @@ public partial class MainWindow
             ShowTtsTab("studio");
             SmokeClick(_stSpeak); // Stop
             await Until(() => !_stRunning);
-            _studioOutput = () => new Tts.FakeOutput();
+            _studioOutput = () => new TtsEngine.FakeOutput();
 
             // A halt mid-making (a call, chat read-aloud) keeps the part made: Play stays enabled
             var second = new ManualResetEventSlim();

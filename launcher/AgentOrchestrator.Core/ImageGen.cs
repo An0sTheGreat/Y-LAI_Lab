@@ -73,7 +73,7 @@ internal static class ImageGen
 {
     public const int MaxBatch = 20; // the Images page's Images list and a shared run's cap (orchestrator.py's IMAGE_MAX_COUNT for the chat's)
     public static string RuntimeFolder => Path.Combine(AppSettings.DataRoot, "sd.cpp");
-    public static string ServerPath => Path.Combine(RuntimeFolder, "sd-server.exe");
+    public static string ServerPath => Path.Combine(RuntimeFolder, PlatformPaths.Exe("sd-server"));
     public static string ModelsRoot => Path.Combine(AppSettings.DataRoot, "image-models");
     public static string ImagesFolder => Path.Combine(AppSettings.DataRoot, "images");
     public const string ReleaseUrl = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest";

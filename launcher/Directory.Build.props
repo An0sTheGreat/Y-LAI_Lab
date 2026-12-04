@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Shown at the bottom of Settings, with the git commit the SDK appends (+sha); LauncherLogic.VersionText reads it from
+         AgentOrchestrator.Core, so every launcher project carries the same version -->
+    <Version>1.1.0</Version>
+  </PropertyGroup>
+</Project>

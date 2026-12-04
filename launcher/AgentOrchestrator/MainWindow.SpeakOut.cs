@@ -94,7 +94,7 @@ public partial class MainWindow
         }
         if (text.Length > s.MaxChars && Choose("Read aloud", $"Read all {text.Length:N0} characters?", ("Read all", "all")) is null)
             return;
-        if (Tts.Weights(voice).note is { } note)
+        if (TtsEngine.Weights(voice).note is { } note)
             Toast(note, "#F7C873");
         StopSpeaking();
         StudioHalt(); // the Studio's take stays
@@ -257,7 +257,7 @@ public partial class MainWindow
                 await Task.Delay(40);
             return done();
         }
-        _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
+        _speechPlayer = new SpeechPlayer(Stub, () => new TtsEngine.FakeOutput());
         _speechTest = true;
         try
         {

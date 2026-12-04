@@ -1159,31 +1159,30 @@ public partial class MainWindow : Window
 
     // ---------------------------------------------------------------- execution log
 
-    // The execution log also goes to a file per day in <data>\logs, so a run's errors survive the app closing (the Run
+    // The execution log also goes to a file per day in <data>\logs (AppSettings.LogsRoot), so a run's errors survive the app closing (the Run
     // output's "Open logs" opens the folder). Files older than 14 days are removed at the first write of a session.
-    internal static string LogsRoot => Path.Combine(AppSettings.DataRoot, "logs");
     private bool _logsPruned;
 
     private void WriteLogFile(string line)
     {
         try
         {
-            Directory.CreateDirectory(LogsRoot);
+            Directory.CreateDirectory(AppSettings.LogsRoot);
             if (!_logsPruned)
             {
                 _logsPruned = true;
-                foreach (var old in new DirectoryInfo(LogsRoot).GetFiles("*.log").Where(f => f.LastWriteTime < DateTime.Now.AddDays(-14)))
+                foreach (var old in new DirectoryInfo(AppSettings.LogsRoot).GetFiles("*.log").Where(f => f.LastWriteTime < DateTime.Now.AddDays(-14)))
                     old.Delete();
             }
-            File.AppendAllText(Path.Combine(LogsRoot, $"{DateTime.Now:yyyy-MM-dd}.log"), line + Environment.NewLine);
+            File.AppendAllText(Path.Combine(AppSettings.LogsRoot, $"{DateTime.Now:yyyy-MM-dd}.log"), line + Environment.NewLine);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // logging never stops the app
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(LogsRoot);
-        Process.Start(new ProcessStartInfo(LogsRoot) { UseShellExecute = true });
+        Directory.CreateDirectory(AppSettings.LogsRoot);
+        Process.Start(new ProcessStartInfo(AppSettings.LogsRoot) { UseShellExecute = true });
     }
 
     private void Log(string text)
@@ -6649,7 +6648,7 @@ public partial class MainWindow : Window
         StudioStop();
         _exportCancel?.Cancel(); // an MP3 being encoded stops and deletes its partial file
         try { _exportTask?.Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { } // the failure path's own delete
-        _speechClosing.Cancel(); // a phone's sentence being made stops, so neither the web server nor Tts.Shutdown waits on it
+        _speechClosing.Cancel(); // a phone's sentence being made stops, so neither the web server nor TtsEngine.Shutdown waits on it
         WaitForWebAppStop(TimeSpan.FromSeconds(5)); // Serve's route would outlive the app (502 on the phone)
         StopShare();
         StopStatsListener();
@@ -6685,7 +6684,7 @@ public partial class MainWindow : Window
         StopSpeaking();
         _speechPlayer?.Dispose(); // waits for the reading to end and release the speaker
         Speech.Shutdown(); // the recognizer, if dictation made one
-        Tts.Shutdown(); // the Kokoro engines, if speech made them
+        TtsEngine.Shutdown(); // the Kokoro engines, if speech made them
         Chatterbox.Shutdown(); // the Chatterbox engine, if a voice loaded it
         CancelImageGen();
         StopImageServer();
@@ -6748,7 +6747,7 @@ public partial class MainWindow : Window
         GetMonitorInfo(MonitorFromPoint(new NativePoint { X = (int)cursor.X, Y = (int)cursor.Y }, 2 /* nearest */), ref monitor);
         var work = new Rect(fromDevice.Transform(new Point(monitor.Work.Left, monitor.Work.Top)),
             fromDevice.Transform(new Point(monitor.Work.Right, monitor.Work.Bottom)));
-        var bounds = LauncherLogic.DragRestoreBounds(fromDevice.Transform(cursor), inBar, TitleBar.ActualWidth, TitleBar.ActualHeight,
+        var bounds = WindowLogic.DragRestoreBounds(fromDevice.Transform(cursor), inBar, TitleBar.ActualWidth, TitleBar.ActualHeight,
             RestoreBounds, work, new Size(_settings.WindowWidth ?? 1400, _settings.WindowHeight ?? 860));
         WindowState = WindowState.Normal;
         (Left, Top, Width, Height) = (bounds.Left, bounds.Top, bounds.Width, bounds.Height);

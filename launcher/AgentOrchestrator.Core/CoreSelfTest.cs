@@ -5,9 +5,23 @@ public static class CoreSelfTest
 {
     public static void Run()
     {
+        LauncherLogic.SelfTest();
+        ConversationStore.SelfTest();
+        UsageStats.SelfTest();
+        VramEstimate.SelfTest();
         HubLogic.HubLogicSelfTest();
         WebServer.SelfTest();
         LocalApi.SelfTest();
         WebEvents.SelfTest();
+        HubDownloader.HubDownloadSelfTest();
+        ImageGen.ImageGenSelfTest();
+        ModelShare.SelfTest();
+        Tailscale.SelfTest();
+        ImageShare.SelfTest();
+        SyncStore.SelfTest();
+        Profiles.SelfTest();
+        Strata.SelfTest();
+        Basalt.SelfTest();
+        PlatformPaths.SelfTest();
     }
 }

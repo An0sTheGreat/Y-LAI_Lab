@@ -126,13 +126,13 @@ internal static class Strata
     private static async Task<(int, string)> RunLaunchAsync(string command, string dataDir, string[] args)
     {
         // a log of its own per start: the server an earlier launch started inherits that launch's log and may still hold it open
-        var log = Path.Combine(MainWindow.LogsRoot, $"strata-launch-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
+        var log = Path.Combine(AppSettings.LogsRoot, $"strata-launch-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
             if (args.Prepend(command).Any(a => a.Contains('"')))
                 throw new InvalidOperationException("an argument has a quote");
-            Directory.CreateDirectory(MainWindow.LogsRoot);
-            foreach (var old in Directory.GetFiles(MainWindow.LogsRoot, "strata-launch*.log"))
+            Directory.CreateDirectory(AppSettings.LogsRoot);
+            foreach (var old in Directory.GetFiles(AppSettings.LogsRoot, "strata-launch*.log"))
                 try { File.Delete(old); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // still held: kept
             var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), LaunchLine(command, args, log)) { UseShellExecute = false, CreateNoWindow = true };
             if (dataDir.Length > 0)

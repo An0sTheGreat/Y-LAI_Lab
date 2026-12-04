@@ -156,7 +156,7 @@ public partial class MainWindow
             _dictationFeed = f => feed = f;
             var heard = "Hello there";
             _dictationTranscribe = _ => heard;
-            _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
+            _speechPlayer = new SpeechPlayer(Stub, () => new TtsEngine.FakeOutput());
             _speechTest = true;
             bool toolTurn = false, interruptTurn = false, holdTurn = false; // holdTurn: the turn starts and keeps running (Thinking)
             bool refuse = false; // the turn is refused before it starts (as RunTurn without a runtime)

@@ -216,7 +216,7 @@ internal sealed class TtsSettings
     public Dictionary<string, string> WorkerVoices { get; set; } = new();
 }
 
-// A custom voice: built-in voice name -> weight (Tts.Weights normalises them to 1).
+// A custom voice: built-in voice name -> weight (TtsEngine.Weights normalises them to 1).
 internal sealed class CustomVoice
 {
     public string Name { get; set; } = "";
@@ -430,8 +430,9 @@ internal sealed class AppSettings
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).
-    public static string DataRoot => Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA")
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Agent Orchestrator");
+    public static string DataRoot => PlatformPaths.DataRoot();
+    // The execution log (a file per day) and the Strata and Basalt launch logs.
+    internal static string LogsRoot => Path.Combine(DataRoot, "logs");
 
     // One conversation view: a chat until it works in a folder (then a Code conversation), and the sidebar's Chat and Code sections.
     public const bool Unified = true;
