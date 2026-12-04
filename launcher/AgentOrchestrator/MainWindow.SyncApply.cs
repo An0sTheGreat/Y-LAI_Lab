@@ -282,6 +282,42 @@ public partial class MainWindow
     // Skills whose record did not write here (a locked file): the scan tries them again first, and leaves them alone until they do.
     private readonly HashSet<string> _skillsStale = new(StringComparer.OrdinalIgnoreCase);
     private Action<string> _recycleSkill = LauncherLogic.Recycle; // StoreSyncSmoke watches it
+    // <data>\sync\skills-here.json: each skill this PC has had on disk -> the record hash an apply last wrote there, or "" when the
+    // folder holds this PC's own content. Kept across restarts: a scan tombstones only a skill this PC had (one whose record never
+    // landed here is written again, never deleted everywhere); a folder still holding what an apply wrote is behind the store, not
+    // an edit; an apply sends a folder holding anything else to the Recycle Bin before it writes over it.
+    private (string Path, Dictionary<string, string> Ids)? _skillsHere;
+    private bool _skillsHereChanged;
+
+    private Dictionary<string, string> SkillsHere()
+    {
+        var path = Path.Combine(AppSettings.DataRoot, "sync", "skills-here.json");
+        if (_skillsHere is not { } here || here.Path != path)
+        {
+            Dictionary<string, string>? read = null;
+            try { read = File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) : null; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { } // none: nothing tombstoned, more kept
+            _skillsHere = here = (path, new(read ?? [], StringComparer.OrdinalIgnoreCase));
+        }
+        return here.Ids;
+    }
+
+    private void SaveSkillsHere()
+    {
+        if (!_skillsHereChanged || _skillsHere is not { } here)
+            return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(here.Path)!);
+            File.WriteAllText(here.Path + ".tmp", JsonSerializer.Serialize(here.Ids));
+            File.Move(here.Path + ".tmp", here.Path, overwrite: true);
+            _skillsHereChanged = false;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Log("Sync: could not save skills-here.json: " + x.Message); }
+    }
+
+    private static string? SkillHash(SyncRecord r) =>
+        r.Payload is { ValueKind: JsonValueKind.Object } p && p.TryGetProperty("hash", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
     // The old memory and feed syncs (MemorySync.cs, FeedSync.cs) give way once the primary answers /share/sync.
     private bool StoresAsRecords => SyncsRecords && !_syncNeedsUpdate;
 
@@ -359,17 +395,30 @@ public partial class MainWindow
             var root = AppSettings.SkillsRoot;
             if (_settings.Frozen || !StoresAsRecords || !Directory.Exists(root)) // none yet: never read as every skill removed
                 return;
-            ApplySkills(_skillsStale.ToList());
-            var skip = Arriving("skill");
+            ApplySkills(_skillsStale.ToList(), again: true);
+            var (skip, here) = (Arriving("skill"), SkillsHere());
+            var states = SkillStates(root).Where(s => !skip.Contains(s.Name)).ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var name in states.Keys.Where(n => here.TryAdd(n, "")))
+                _skillsHereChanged = true;
+            // Behind the store (a write that failed, before a restart too): a record that never landed here, or a folder still as
+            // an apply wrote it. Written again, never recorded back or tombstoned.
+            var behind = _sync.Records.Where(r => r.Kind == "skill" && !skip.Contains(r.Id) && (states.GetValueOrDefault(r.Id) is { } s
+                ? here.GetValueOrDefault(r.Id) is { Length: > 0 } wrote && wrote == s.Hash && (r.Deleted || SkillHash(r) != wrote)
+                : !r.Deleted && !here.ContainsKey(r.Id))).Select(r => r.Id).ToList();
+            ApplySkills(behind, again: true);
             skip.UnionWith(_skillsStale);
-            var local = SkillStates(root).Where(s => !skip.Contains(s.Name) && !s.Name.StartsWith(".sync-", StringComparison.Ordinal)).ToList();
+            skip.UnionWith(behind);
+            var local = states.Values.Where(s => !skip.Contains(s.Name)).ToList();
             foreach (var (id, deleted) in StoreRecords.SkillChanges(local, _sync.Records.Where(r => !(r.Kind == "skill" && skip.Contains(r.Id)))))
             {
+                _skillsHereChanged = true;
                 if (deleted)
                 {
+                    here.Remove(id);
                     RecordChange("skill", id, null);
                     continue;
                 }
+                here[id] = ""; // this PC's own content now
                 var state = local.First(s => s.Name == id);
                 RecordChange("skill", id, JsonSerializer.SerializeToElement(new
                 {
@@ -380,42 +429,66 @@ public partial class MainWindow
             _skillsNote = tooBig.Count > 0 ? $"Over {SkillSyncCap >> 20} MB, so not synced with the main PC: {string.Join(", ", tooBig)}" : null;
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Log("Sync: this PC's skills were not read: " + x.Message); }
-        finally { _storesOne.Release(); }
+        finally
+        {
+            SaveSkillsHere();
+            _storesOne.Release();
+        }
     }
 
     // The store's current record for each skill: a live one written (staged, WriteSkillFolder), a tombstone's folder to the Recycle
-    // Bin. One that fails to write goes in _skillsStale; one that is refused (not a skill) is skipped.
-    private void ApplySkills(IEnumerable<string> ids)
+    // Bin. A folder holding content no record here has (a local edit not scanned yet, or one that lost to a newer edit elsewhere)
+    // goes to the Recycle Bin before it is written over. One that fails to write goes in _skillsStale; one that is refused (not a
+    // skill) is skipped, and never landing here it is never tombstoned (SkillsHere). again: a retry, its refusal logged before.
+    private void ApplySkills(IEnumerable<string> ids, bool again = false)
     {
-        var root = AppSettings.SkillsRoot;
+        var (root, here) = (AppSettings.SkillsRoot, SkillsHere());
         foreach (var id in ids)
         {
             if (_sync.Get("skill", id) is not { } r)
                 continue;
             _skillsStale.Remove(id);
+            var folder = Path.Combine(root, id);
             try
             {
                 if (r.Deleted || r.Payload is null)
                 {
-                    if (SkillNameOk(id) && Directory.Exists(Path.Combine(root, id)))
-                        _recycleSkill(Path.Combine(root, id));
+                    if (SkillNameOk(id) && Directory.Exists(folder))
+                        _recycleSkill(folder);
+                    _skillsHereChanged |= here.Remove(id);
                 }
                 else if (r.Payload.Value.Deserialize<SkillPayload>(SkillJson) is not { Files: not null } skill)
-                    Log($"Sync: skipped a skill from another PC: {id}");
+                {
+                    if (!again)
+                        Log($"Sync: skipped a skill from another PC: {id}");
+                }
                 else
                 {
                     Directory.CreateDirectory(root);
-                    if (WriteSkillFolder(root, new(id, skill.Files.Select(f => f with { Modified = skill.Modified }).ToList())) is { } refused)
-                        Log($"Sync: skipped a skill from another PC: {id}: {refused}");
+                    var mine = SkillNameOk(id) ? SkillStateOf(folder) : null;
+                    var keep = mine is { } m && m.Hash != skill.Hash && !(here.GetValueOrDefault(id) is { Length: > 0 } wrote && wrote == m.Hash);
+                    if (WriteSkillFolder(root, new(id, skill.Files.Select(f => f with { Modified = skill.Modified }).ToList()), keep ? _recycleSkill : null) is { } refused)
+                    {
+                        if (!again)
+                            Log($"Sync: skipped a skill from another PC: {id}: {refused}");
+                    }
+                    else
+                    {
+                        here[id] = skill.Hash ?? "";
+                        _skillsHereChanged = true;
+                    }
                 }
             }
-            catch (JsonException) { Log($"Sync: skipped a skill from another PC: {id}"); }
+            catch (JsonException) { if (!again) Log($"Sync: skipped a skill from another PC: {id}"); }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or OperationCanceledException)
             {
                 _skillsStale.Add(id);
+                if (!Directory.Exists(folder)) // recycled, then not written: it never landed here, so no scan reads it as deleted
+                    _skillsHereChanged |= here.Remove(id);
                 Log($"Sync: the skill {id} from another PC was not saved: {x.Message}");
             }
         }
+        SaveSkillsHere();
     }
 
     // Records taken from another PC (ApplyRecords): memory items into memory.py import, on any feed change the whole recorded
@@ -686,7 +759,7 @@ public partial class MainWindow
                 return $"a damaged feeds.json was not set aside and written again: A {Feeds(a)}";
             // Skills: made on A, on B; deleted on A, B's to the Recycle Bin (watched, so the smoke's folders never go there).
             var recycled = new List<string>();
-            _recycleSkill = path => { recycled.Add(path); Directory.Delete(path, true); };
+            _recycleSkill = path => { recycled.Add(path + "|" + File.ReadAllText(Path.Combine(path, "SKILL.md")).Split("---\n")[^1]); Directory.Delete(path, true); };
             string Skill(string side, string name) => Path.Combine(side, "skills", name, "SKILL.md");
             Directory.CreateDirectory(Path.GetDirectoryName(Skill(a, "smoke-skill"))!);
             File.WriteAllText(Skill(a, "smoke-skill"), "---\nname: smoke-skill\n---\nmade on A");
@@ -703,9 +776,16 @@ public partial class MainWindow
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", a);
             _sync = stores[a];
             var when = DateTime.UtcNow;
-            SyncRecord Other(bool deleted) => new("skill", "smoke-taken", 1, when = when.AddSeconds(1), "OTHER", deleted, deleted ? null : JsonSerializer.SerializeToElement(new
+            string Hash(string text) // as the sending PC's scan computes it
             {
-                hash = "X", modified = when, files = new[] { new { path = "SKILL.md", data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("---\nname: smoke-taken\n---\nmade elsewhere")) } },
+                var folder = Path.Combine(area, "hash", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "SKILL.md"), "---\nname: smoke-taken\n---\n" + text);
+                return SkillStateOf(folder)!.Hash;
+            }
+            SyncRecord Other(bool deleted, string text = "made elsewhere") => new("skill", "smoke-taken", 1, when = when.AddSeconds(1), "OTHER", deleted, deleted ? null : JsonSerializer.SerializeToElement(new
+            {
+                hash = Hash(text), modified = when, files = new[] { new { path = "SKILL.md", data = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("---\nname: smoke-taken\n---\n" + text)) } },
             }));
             var taken = Other(false);
             _sync.Merge(taken);
@@ -717,18 +797,46 @@ public partial class MainWindow
             ApplyRecords([taken]);
             if (!File.Exists(Skill(a, "smoke-taken")))
                 return "a skill from another PC was not written";
-            // Its deletion waiting for its apply behind a scan: the scan does not bring it back.
+            // Edited here and not scanned yet when a newer edit arrives: the local folder goes to the Recycle Bin, never deleted.
+            File.WriteAllText(Skill(a, "smoke-taken"), "---\nname: smoke-taken\n---\nedited here");
+            var newer = Other(false, "edited elsewhere");
+            _sync.Merge(newer);
+            ApplyRecords([newer]);
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+            if (!File.ReadAllText(Skill(a, "smoke-taken")).EndsWith("edited elsewhere") || !recycled.Any(r => r.EndsWith("|edited here")))
+                return $"a local edit written over by a skill from another PC did not go to the Recycle Bin: recycled [{string.Join(" ", recycled)}]";
+            // A skill whose record failed to write here (a file in its way), then the app restarted: a scan does not tombstone it.
+            File.WriteAllText(Path.Combine(a, "skills", "smoke-stale"), "in the way");
+            var stale = new SyncRecord("skill", "smoke-stale", 1, when = when.AddSeconds(1), "OTHER", false, Other(false).Payload);
+            _sync.Merge(stale);
+            ApplyRecords([stale]);
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+            (_skillsHere, _skillsHereChanged) = (null, false); // the restart: memory gone, skills-here.json read again
+            _skillsStale.Clear();
+            await ScanSkillsAsync();
+            if (_sync.Get("skill", "smoke-stale") is not { Deleted: false, Device: "OTHER" })
+                return "a skill that failed to write here was tombstoned by a scan after a restart";
+            File.Delete(Path.Combine(a, "skills", "smoke-stale"));
+            await ScanSkillsAsync();
+            if (!File.Exists(Skill(a, "smoke-stale")) || _sync.Get("skill", "smoke-stale") is not { Deleted: false, Device: "OTHER" })
+                return $"a skill that failed to write here was not written once the way was clear: stale [{string.Join(" ", _skillsStale)}], [{string.Join(" ", Directory.GetFileSystemEntries(Path.Combine(a, "skills")).Select(Path.GetFileName))}]";
+            // A skill made here, its deletion elsewhere waiting for its apply behind a scan: the scan does not bring it back.
+            Directory.CreateDirectory(Path.GetDirectoryName(Skill(a, "smoke-mine"))!);
+            File.WriteAllText(Skill(a, "smoke-mine"), "---\nname: smoke-mine\n---\nmade on A");
+            await ScanSkillsAsync();
             await _storesOne.WaitAsync();
             var scan = ScanSkillsAsync();
-            var deletion = Other(true);
+            var deletion = new SyncRecord("skill", "smoke-mine", 1, DateTime.UtcNow.AddMinutes(1), "OTHER", true, null);
             _sync.Merge(deletion);
             ApplyRecords([deletion]);
             _storesOne.Release();
             await scan;
             await _storesOne.WaitAsync();
             _storesOne.Release();
-            if (_sync.Get("skill", "smoke-taken") is not { Deleted: true, Device: "OTHER" } || File.Exists(Skill(a, "smoke-taken")))
-                return $"a skill deleted elsewhere came back when a scan ran before its apply: store {(_sync.Get("skill", "smoke-taken") is { Deleted: false } ? "live" : "tombstone")}, A {File.Exists(Skill(a, "smoke-taken"))}";
+            if (_sync.Get("skill", "smoke-mine") is not { Deleted: true, Device: "OTHER" } || File.Exists(Skill(a, "smoke-mine")))
+                return $"a skill deleted elsewhere came back when a scan ran before its apply: store {(_sync.Get("skill", "smoke-mine") is { Deleted: false } ? "live" : "tombstone")}, A {File.Exists(Skill(a, "smoke-mine"))}";
             lock (old)
                 if (old.Count > 0)
                     return "the old paths were called: " + string.Join(" ", old);
@@ -741,6 +849,7 @@ public partial class MainWindow
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _sync) = (root, host, sharing, mode, store);
             (_memoryStale, _feedsStale, _recycleSkill, _syncTaking) = (false, false, LauncherLogic.Recycle, []);
             _skillsStale.Clear();
+            (_skillsHere, _skillsHereChanged) = (null, false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             try { Directory.Delete(area, true); } catch (IOException) { }
         }
