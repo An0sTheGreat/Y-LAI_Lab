@@ -71,3 +71,13 @@ export function aspectOptions(aspects, current) {
     return [ratio, ratio === 'Custom' ? 'Custom' : ratio + (name ? ' ' + name : '')]; // the ratio first: a narrow select still shows it
   });
 }
+
+// A finger's gesture as the shell reads it (main.js): 'right', a quick flat swipe right (back, or the drawer on Chats);
+// 'pull', a pull down that began with the page at its top (refresh); else null. blocked: it began where a swipe is the
+// page's own (a sheet, the viewer, the composer, a sideways scroller).
+export function swipeIntent({ dx, dy, ms, startedAtTop, blocked }) {
+  if (blocked) return null;
+  if (dx >= 60 && Math.abs(dx) > 2 * Math.abs(dy) && ms < 600) return 'right';
+  if (startedAtTop && dy >= 80 && Math.abs(dy) > 2 * Math.abs(dx)) return 'pull';
+  return null;
+}
