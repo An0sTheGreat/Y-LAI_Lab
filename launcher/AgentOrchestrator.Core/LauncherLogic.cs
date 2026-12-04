@@ -736,18 +736,20 @@ internal static class LauncherLogic
             try { return PickLlamaAssets(release.GetRawText(), nvidia, nvidiaSmi, windows); }
             catch (InvalidOperationException) { } // a release without Windows binaries: try the next one
         }
-        throw new InvalidOperationException("No recent llama.cpp release has a Windows x64 build.");
+        throw new InvalidOperationException($"No recent llama.cpp release has a {((windows ?? OperatingSystem.IsWindows()) ? "Windows" : "Linux")} x64 build.");
     }
 
     // Linux x64 builds only (never win / macOS / arm64): NVIDIA → a CUDA build (the system CUDA and driver supply the runtime, so no
     // cudart pairing), else Vulkan, else the plain CPU build. Null when the release has none. Shared by llama.cpp and sd.cpp.
     // ponytail: the CPU build is any Linux x64 archive that names no other backend (rocm, openvino, ...).
-    public static LlamaAssets? PickLinuxAssets(string tag, IEnumerable<(string Name, string Url)> assets, bool nvidia)
+    public static LlamaAssets? PickLinuxAssets(string tag, IEnumerable<(string Name, string Url)> assets, bool nvidia, string? nvidiaSmi = null)
     {
         var linux = assets.Where(a => Regex.IsMatch(a.Name, @"\.(zip|tar\.gz|tgz)$", RegexOptions.IgnoreCase) && Regex.IsMatch(a.Name, "(?i)(linux|ubuntu)") &&
             Regex.IsMatch(a.Name, "(?i)(x64|x86_64|amd64)") && !Regex.IsMatch(a.Name, "(?i)(win|macos|arm64|aarch64)")).ToList();
-        (string Name, string Url)? Cuda() => linux.Where(a => Regex.IsMatch(a.Name, "(?i)cuda"))
-            .OrderByDescending(a => Regex.Match(a.Name, @"(?i)cuda-?(\d+(?:\.\d+)*)") is { Success: true } m ? Version.Parse(m.Groups[1].Value.Contains('.') ? m.Groups[1].Value : m.Groups[1].Value + ".0") : new Version())
+        var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null; // a CUDA build above the driver's fails to load
+        static Version CudaOf(string name) => Regex.Match(name, @"(?i)cuda-?(\d+(?:\.\d+)*)") is { Success: true } m ? Version.Parse(m.Groups[1].Value.Contains('.') ? m.Groups[1].Value : m.Groups[1].Value + ".0") : new Version();
+        (string Name, string Url)? Cuda() => linux.Where(a => Regex.IsMatch(a.Name, "(?i)cuda") && (driver is null || CudaOf(a.Name) <= driver))
+            .OrderByDescending(a => CudaOf(a.Name))
             .Select(a => ((string, string)?)a).FirstOrDefault();
         if (nvidia && Cuda() is { } cuda)
             return new(tag, "cuda", [cuda.Url]);
@@ -805,7 +807,7 @@ internal static class LauncherLogic
         var assets = doc.RootElement.GetProperty("assets").EnumerateArray().ToDictionary(
             a => a.GetProperty("name").GetString() ?? "", a => a.GetProperty("browser_download_url").GetString() ?? "", StringComparer.OrdinalIgnoreCase);
         if (!(windows ?? OperatingSystem.IsWindows()))
-            return PickLinuxAssets(tag, assets.Select(a => (a.Key, a.Value)), nvidia) ?? throw new InvalidOperationException($"llama.cpp release {tag} has no Linux x64 build.");
+            return PickLinuxAssets(tag, assets.Select(a => (a.Key, a.Value)), nvidia, nvidiaSmi) ?? throw new InvalidOperationException($"llama.cpp release {tag} has no Linux x64 build.");
         static string Cudart(string version) => $"cudart-llama-bin-win-cuda-{version}-x64.zip";
         var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null;
         if (nvidia && assets.Keys.Select(n => Regex.Match(n, $@"^llama-{Regex.Escape(tag)}-bin-win-cuda-(\d+(?:\.\d+)+)-x64\.zip$", RegexOptions.IgnoreCase))
@@ -2183,6 +2185,13 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("PickLinux_NeverWindows: only Windows assets must be refused.");
             }
             catch (InvalidOperationException e) when (e.Message.Contains("no Linux x64 build")) { }
+        }
+
+        {
+            const string c12 = "llama-b7000-bin-ubuntu-cuda-12.8-x64.tar.gz", c13 = "llama-b7000-bin-ubuntu-cuda-13.1-x64.tar.gz", vk = "llama-b7000-bin-ubuntu-vulkan-x64.zip";
+            string Pick(string smi) => PickLlamaAssets(Release(c12, c13, vk), nvidia: true, nvidiaSmi: smi, windows: false).Urls[0];
+            if (Pick("CUDA Version: 12.9") != "https://dl/" + c12 || Pick("CUDA Version: 13.1") != "https://dl/" + c13 || Pick("CUDA Version: 11.0") != "https://dl/" + vk)
+                throw new InvalidOperationException("PickLinux_CudaCappedByDriver failed.");
         }
 
         var local = BuildChatStartInfo("python.exe", root, @"Y:\p", @"Y:\req.json");
