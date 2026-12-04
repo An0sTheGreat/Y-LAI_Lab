@@ -108,9 +108,12 @@ internal sealed class SyncStore
     {
         if (request.Protocol > Protocol)
             throw new ImageShare.HttpError(426, $"This PC's app is older than {request.Device}'s: update it to sync");
-        if (Epoch.Length == 0)
+        if (Epoch.Length == 0 || PrimaryName != primary) // a new store, or one that last pulled from another primary (this PC took over)
         {
-            Epoch = Guid.NewGuid().ToString("N");
+            if (_unreadable)
+                throw new ImageShare.HttpError(503, "The primary's sync store could not be read: restart the app on the primary");
+            (Epoch, PrimaryName) = (Guid.NewGuid().ToString("N"), primary);
+            _next = Math.Max(_next, _records.Count > 0 ? _records.Values.Max(r => r.Version) : 0);
             Unsaved = true;
         }
         foreach (var change in request.Changes)
@@ -138,13 +141,8 @@ internal sealed class SyncStore
         return (page, false);
     }
 
-    // Every record but tombstones back into the outbox: for a primary that lost them (a new epoch).
-    public void RequeueAll()
-    {
-        foreach (var (key, record) in _records)
-            if (!record.Deleted)
-                _outbox.Add(key);
-    }
+    // Every record back into the outbox, tombstones too (a deletion must not be lost): for a primary that lost them (a new epoch).
+    public void RequeueAll() => _outbox.UnionWith(_records.Keys);
 
     // POST /share/sync's body checked before Exchange: why it is refused (400), or null. A newer protocol passes, for Exchange's 426.
     public static string? Invalid(SyncRequest? request, DateTime utcNow)
@@ -403,7 +401,7 @@ internal sealed class SyncStore
             var old = Open(ghost); // saved by an older app: no "epoch"
             Assert(old.Epoch == "" && old.Exchange(new(Protocol, "G", 0, []), "P") is { Epoch.Length: 32 } && old.Unsaved && old.Epoch.Length == 32,
                 "(o) a store saved without an epoch opens with none, and its first Exchange mints one to save");
-            var live = A.Records.Where(r => !r.Deleted).Select(r => r.Id).ToHashSet();
+            var live = A.Records.Select(r => r.Id).ToHashSet(); // tombstones too: a deletion survives the rebuild
             P = Open(Path.Combine(root, "P-rebuilt"));
             var (up, down) = (new HashSet<string>(), new HashSet<string>());
             A.SyncAsync("A", sent =>
@@ -437,6 +435,23 @@ internal sealed class SyncStore
             var none = A.Request("A");
             A.Apply(JsonSerializer.Deserialize<SyncReply>($"{{\"protocol\":1,\"primary\":\"P\",\"version\":{A.Pulled},\"more\":false,\"changes\":[]}}", Web)!, none);
             Assert(A.Epoch == epochBefore && A.Pulled == pulledBefore && A.Waiting == waitingBefore && !A.Unsaved, "(q) a reply with no epoch changes nothing");
+
+            // (r) A PC that becomes the primary (its store last pulled from another primary) answers under a new epoch, numbering
+            // above every Version it holds, so devices that pulled from the old primary start over.
+            var oldEpoch = A.Epoch;
+            var top = A.Records.Max(r => r.Version);
+            var asPrimary = A.Exchange(new(Protocol, "B", 0, [new("setting", "NewOne", 0, t0.AddHours(9), "B", false, J("1"))]), "A");
+            Assert(asPrimary.Epoch != oldEpoch && asPrimary.Epoch is { Length: > 0 } && A.Get("setting", "NewOne")!.Version > top,
+                "(r) a PC that becomes the primary answers under a new epoch, numbering above what it holds");
+            // (s) a tombstone is requeued too: after a primary rebuild a deletion is not lost
+            var T = Open(Path.Combine(root, "T"));
+            T.Put("setting", "Gone", null, "T", t0);
+            T.Save();
+            T = Open(Path.Combine(root, "T"));
+            var TP = Open(Path.Combine(root, "TP"));
+            Sync(TP, T, "T");
+            T.RequeueAll();
+            Assert(T.Waiting == 1, "(s) RequeueAll puts tombstones back in the outbox too");
         }
         finally
         {
