@@ -31,8 +31,7 @@
     <!-- model makers' logos on the Remote API page (LobeHub icons, MIT; the notice is beside them) -->
     <Resource Include="Assets\Vendors\*.png" />
     <None Remove="Assets\make_icon.py" />
-    <!-- the tailnet phone app (WebServer.cs), named by its path under web\ with forward slashes: web/index.html, web/assets/fonts/... -->
-    <EmbeddedResource Include="web\**" Exclude="web\test\**" LogicalName="web/$([System.String]::Copy('%(RecursiveDir)').Replace('\', '/'))%(Filename)%(Extension)" />
+    <!-- web\ (the tailnet phone app) is embedded by AgentOrchestrator.Core, whose WebServer.cs reads it from its own assembly -->
     <!-- the terminal panel's xterm.js (MIT; the licenses are beside it in Terminal\) -->
     <EmbeddedResource Include="Terminal\xterm.js" LogicalName="xterm.js" />
     <EmbeddedResource Include="Terminal\xterm.css" LogicalName="xterm.css" />
@@ -41,6 +40,10 @@
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- the UI-free classes (net8.0), shared with the Linux host -->
+    <ProjectReference Include="..\AgentOrchestrator.Core\AgentOrchestrator.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
