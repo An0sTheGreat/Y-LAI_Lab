@@ -19,7 +19,7 @@ internal static class Profiles
         "ShareModels", "ShareHost", "LocalApi", "LocalApiPort", "WebAppOn", "WebAppPort",
         "Microphone", "CallMicMode", "PushToTalkKey",
         "ComputerApps",
-        "StrataCommand", "StrataDataDir", "StrataProjectionFile",
+        "StrataCommand", "StrataDataDir", "StrataProjectionFile", "BasaltExe", "BasaltModelsDir", "BasaltPack",
         "BrowserUrl", "BrowserOpen",
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced",
         "LoadSeconds", "RemoteHelpShown", "Once",

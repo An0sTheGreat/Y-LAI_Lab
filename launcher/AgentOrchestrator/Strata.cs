@@ -30,7 +30,10 @@ internal static class Strata
                     found.Add((p.Id, p.ProcessName));
         return found;
     };
-    public static Action<int> Kill = pid =>
+    public static Action<int> Kill = KillTree;
+
+    // Ends the process and everything it started (Basalt's Kill too).
+    public static void KillTree(int pid)
     {
         try
         {
@@ -39,7 +42,7 @@ internal static class Strata
             p.WaitForExit(5000);
         }
         catch (Exception x) when (x is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { } // gone already, or not ours to end
-    };
+    }
     private static readonly SemaphoreSlim Gate = new(1, 1);
     // Each call's limit (status and presets, stop, start; --strata-smoke shortens them): then it fails and the gate is free again.
     public static TimeSpan ShortTimeout = TimeSpan.FromSeconds(30), StopTimeout = TimeSpan.FromSeconds(90), StartTimeout = TimeSpan.FromSeconds(15);
@@ -263,14 +266,14 @@ internal static class Strata
 
     // A request's head for Strata: /strata/v1/... becomes /v1/..., Connection: close in place of the client's, and the client's
     // Authorization (the share key) replaced by Strata's own key ("" = none sent). Null for a target that could leave /v1/ (a ".."
-    // segment, an encoded dot, slash or backslash, a backslash): the share answers 400.
-    public static string[]? ForwardHead(string[] lines, string key)
+    // segment, an encoded dot, slash or backslash, a backslash): the share answers 400. prefix: Basalt's /basalt/v1/ the same way.
+    public static string[]? ForwardHead(string[] lines, string key, string prefix = Prefix)
     {
         var first = lines[0].Split(' ');
         var target = first[1];
         if (target.Contains('\\') || target.Split('?')[0].Split('/').Contains("..") || new[] { "%2e", "%2f", "%5c" }.Any(e => target.Contains(e, StringComparison.OrdinalIgnoreCase)))
             return null;
-        first[1] = target[Prefix.Length..].Insert(0, "/v1/");
+        first[1] = target[prefix.Length..].Insert(0, "/v1/");
         var head = new List<string> { string.Join(' ', first) };
         head.AddRange(lines.Skip(1).Where(l => l[..l.IndexOf(':')].Trim() is var name && !name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)));
         if (key.Length > 0)

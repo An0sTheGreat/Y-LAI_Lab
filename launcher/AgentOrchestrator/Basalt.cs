@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentOrchestrator;
+
+// Basalt (docs/superpowers/plans/2026-12-04-basalt.md): a faster, Blackwell-only fork of Strata on the primary PC. It has no CLI
+// wrapper: AO runs one `basalt.exe serve` itself and reads its state from GET /health. Spawn, Probe, Leftovers and Kill are the
+// seams the self-test and --basalt-smoke replace, so no test runs the real basalt.exe.
+internal static class Basalt
+{
+    public const string DefaultExe = @"W:\Basalt\source\bin\basalt.exe", DefaultModelsDir = @"W:\.llm_models", WorkerTitle = "Basalt",
+        SharePath = "/share/basalt", Prefix = "/basalt/v1/";
+    public const int DefaultPort = 8090; // not 8080: Strata's
+    public static readonly TimeSpan Poll = TimeSpan.FromSeconds(2), GiveUp = TimeSpan.FromMinutes(10), MakeWayBound = TimeSpan.FromSeconds(30); // loads take 12-25 s
+
+    // (exe, args, log) -> the exit code once the server process ends; -1 when it could not start. The server outlives AO, so AO
+    // holds none of its pipes (one that breaks when AO quits could kill it): cmd sends its output to the log.
+    public static Func<string, string[], string, Task<int>> Spawn = async (exe, args, log) =>
+    {
+        try
+        {
+            if (args.Prepend(exe).Any(a => a.Contains('"')))
+                return -1; // LaunchLine cannot quote it
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), Strata.LaunchLine(exe, args, log)) { UseShellExecute = false, CreateNoWindow = true };
+            using var process = Process.Start(info)!;
+            await process.WaitForExitAsync();
+            return process.ExitCode;
+        }
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return -1; }
+    };
+
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    // GET /health on 127.0.0.1 -> (status, body); (0, "") when nothing answers in time.
+    public static Func<int, Task<(int Status, string Body)>> Probe = async port =>
+    {
+        try
+        {
+            using var reply = await Http.GetAsync($"http://127.0.0.1:{port}/health");
+            return ((int)reply.StatusCode, await reply.Content.ReadAsStringAsync());
+        }
+        catch (Exception x) when (x is HttpRequestException or OperationCanceledException or IOException) { return (0, ""); }
+    };
+
+    // The Basalt servers running (one started by hand, or by an AO that has since quit): basalt.exe and its vision helper. The
+    // bench and probe tools are left alone.
+    public static Func<IReadOnlyList<(int Pid, string Name)>> Leftovers = () =>
+    {
+        var found = new List<(int, string)>();
+        foreach (var p in Process.GetProcesses())
+            using (p)
+                if (p.ProcessName.ToLowerInvariant() is "basalt" or "basalt-vision")
+                    found.Add((p.Id, p.ProcessName));
+        return found;
+    };
+    public static Action<int> Kill = Strata.KillTree;
+
+    // The setting, else basalt.exe on PATH, else the default build.
+    public static string Exe(string setting) =>
+        setting.Trim().Length > 0 ? setting.Trim()
+        : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).Select(d => Path.Combine(d.Trim(), "basalt.exe")).FirstOrDefault(File.Exists)
+          ?? DefaultExe;
+
+    // Every pack (*.basalt) under the models folder, at any depth; none when the folder is missing.
+    public static IReadOnlyList<string> FindPacks(string root) =>
+        Directory.Exists(root)
+            ? Directory.EnumerateFiles(root, "*.basalt", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Order(StringComparer.OrdinalIgnoreCase).ToList()
+            : [];
+
+    public static string PackName(string path) => Path.GetFileNameWithoutExtension(path);
+
+    // The best measured start. --max-running 1 is 6% faster but queues the phone's and other PCs' requests, so it is a setting.
+    // --ram-reserve-mib 4096 is always passed: without it a load can fail. No --host: Basalt then binds 127.0.0.1 and needs no key.
+    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime)
+    {
+        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", "int8" };
+        if (oneAtATime)
+            args.AddRange(["--max-running", "1"]);
+        args.AddRange(["--spec", "4", "--vision", vision ? "dynamic" : "off", "--ram-reserve-mib", "4096"]);
+        return [.. args];
+    }
+
+    // State: "ready" (it answers chat), "loading" (on its way) or "down". Model: what a chat request sends as its model.
+    public sealed record Health(string State, string Model, int MaxContext);
+
+    // GET /health: 503 while the server registers, then 200 with loaded false until the model is in, then loaded true. Anything
+    // else (nothing answered, a body that is not Basalt's) is down.
+    public static Health ParseHealth(int status, string body)
+    {
+        try
+        {
+            if (JsonNode.Parse(body) is not JsonObject json)
+                return new("down", "", 0);
+            var loaded = json["loaded"]?.GetValueKind();
+            var state = status == 503 || status == 200 && loaded == JsonValueKind.False ? "loading" : status == 200 && loaded == JsonValueKind.True ? "ready" : "down";
+            return new(state, (string?)json["model"] ?? "", (int?)json["max_context"] ?? 0);
+        }
+        catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { return new("down", "", 0); }
+    }
+
+    // The log's last non-blank line: why a server that exited by itself stopped. The server may still hold the file.
+    public static string LastLine(string log)
+    {
+        try
+        {
+            using var reader = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            var last = "";
+            while (reader.ReadLine() is { } line)
+                last = line.Trim().Length > 0 ? line.Trim() : last;
+            return last;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    public static void SelfTest()
+    {
+        static void Assert(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("Basalt: " + what);
+        }
+        var on = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true));
+        Assert(on == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --max-running 1 --spec 4 --vision dynamic --ram-reserve-mib 4096", "the serve args: " + on);
+        var off = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, false, false));
+        Assert(off == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --spec 4 --vision off --ram-reserve-mib 4096", "the serve args, vision off, many at a time: " + off);
+        Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
+
+        Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")
+            == new Health("ready", "qwen3.8-flash-next", 131072), "a ready health");
+        Assert(ParseHealth(503, """{"status":"starting"}""").State == "loading" && ParseHealth(200, """{"status":"ok","loaded":false,"loading":true}""").State == "loading", "a loading health");
+        Assert(ParseHealth(0, "").State == "down" && ParseHealth(200, "not json").State == "down", "a down health");
+
+        var tmp = Path.Combine(Path.GetTempPath(), "basalt-selftest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(tmp, "a"));
+            foreach (var file in new[] { @"a\x.basalt", "B.basalt", "c.gguf" })
+                File.WriteAllText(Path.Combine(tmp, file), "");
+            var packs = FindPacks(tmp);
+            Assert(packs.SequenceEqual([Path.Combine(tmp, @"a\x.basalt"), Path.Combine(tmp, "B.basalt")]), "the packs: " + string.Join(", ", packs));
+            Assert(FindPacks(Path.Combine(tmp, "missing")).Count == 0 && FindPacks("").Count == 0, "no packs in a missing folder");
+            var log = Path.Combine(tmp, "basalt.log");
+            File.WriteAllText(log, "a\n\nerror: out of memory\n\n");
+            Assert(LastLine(log) == "error: out of memory" && LastLine(Path.Combine(tmp, "missing.log")) == "", "the log's last line");
+        }
+        finally { Directory.Delete(tmp, true); }
+
+        Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen" && Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
+        var head = Strata.ForwardHead(["POST /basalt/v1/chat/completions HTTP/1.1", "Host: a", "Authorization: Bearer share"], "", Prefix);
+        Assert(string.Join("|", head!) == "POST /v1/chat/completions HTTP/1.1|Host: a", "the forwarded head: " + string.Join("|", head!));
+        Assert(Strata.ForwardHead(["GET /basalt/v1/../health HTTP/1.1", "Host: a"], "", Prefix) is null, "a target that could leave /v1/ is refused");
+    }
+}
