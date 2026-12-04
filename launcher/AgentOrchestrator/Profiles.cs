@@ -36,6 +36,86 @@ internal static class Profiles
 
     public static string Folder => Path.Combine(AppSettings.DataRoot, "profiles");
     public static string PathOf(string profile) => Path.Combine(Folder, profile + ".json");
+    // A mode's own memory, skills and Knowledge feeds while another mode runs (SwapStores). <data>\sync\skills-here.json is not
+    // among them: it describes the Synced skills folder, and Local never scans, so it stays with Synced.
+    public static string StoreFolder(string profile) => Path.Combine(Folder, profile);
+
+    // The live stores (<data>\skills, memory.db with its -wal and -shm, feeds.json) go into StoreFolder(from), and StoreFolder(to)'s
+    // take their place; a `to` with no StoreFolder yet starts as a copy of the outgoing ones. All or nothing: a step that fails (a
+    // memory.db held open by an engine) moves everything back and returns the problem. null: swapped.
+    public static string? SwapStores(string dataRoot, string learning, string from, string to)
+    {
+        if (from == to)
+            return null;
+        string[] live = [Path.Combine(dataRoot, "skills"), Path.Combine(learning, "feeds.json"),
+            .. new[] { "", "-wal", "-shm" }.Select(end => Path.Combine(learning, "memory.db" + end))];
+        var (outgoing, incoming) = (StoreFolder(from), StoreFolder(to));
+        static string In(string folder, string path) => Path.Combine(folder, Path.GetFileName(path));
+        static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+        static void Move(string source, string target)
+        {
+            if (Directory.Exists(source))
+                Directory.Move(source, target);
+            else
+                File.Move(source, target);
+        }
+        static void Copy(string source, string target)
+        {
+            if (File.Exists(source))
+            {
+                File.Copy(source, target);
+                return;
+            }
+            Directory.CreateDirectory(target);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+                Copy(entry, Path.Combine(target, Path.GetFileName(entry)));
+        }
+
+        if (live.FirstOrDefault(p => Exists(p) && Exists(In(outgoing, p))) is { } clash)
+            return $"{In(outgoing, clash)} is in the way: move it out of {outgoing}, then switch";
+        var first = !Directory.Exists(incoming);
+        var madeOutgoing = !Directory.Exists(outgoing);
+        var done = new List<(string Source, string Target)>();
+        try
+        {
+            if (first) // a first `to` starts as a copy: the outgoing stores stay whole, moved below like any other switch
+                foreach (var p in live.Where(Exists))
+                    Copy(p, In(incoming, p));
+            Directory.CreateDirectory(incoming);
+            Directory.CreateDirectory(outgoing);
+            Directory.CreateDirectory(learning);
+            foreach (var p in live.Where(Exists))
+            {
+                Move(p, In(outgoing, p));
+                done.Add((p, In(outgoing, p)));
+            }
+            foreach (var p in live.Where(p => Exists(In(incoming, p))))
+            {
+                Move(In(incoming, p), p);
+                done.Add((In(incoming, p), p));
+            }
+            return null;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            var (problem, back) = (x.Message, true);
+            done.Reverse();
+            foreach (var (source, target) in done)
+            {
+                try { Move(target, source); }
+                catch (Exception y) when (y is IOException or UnauthorizedAccessException) { (problem, back) = ($"{problem}; {target} could not be moved back to {source}: {y.Message}", false); }
+            }
+            try
+            {
+                if (first && back && Directory.Exists(incoming)) // only the copy made above, its originals all back in place
+                    LauncherLogic.Recycle(incoming);
+                if (madeOutgoing && Directory.Exists(outgoing) && !Directory.EnumerateFileSystemEntries(outgoing).Any())
+                    Directory.Delete(outgoing);
+            }
+            catch (Exception y) when (y is IOException or UnauthorizedAccessException) { }
+            return problem;
+        }
+    }
 
     public static JsonObject Strip(JsonObject settings)
     {
@@ -182,6 +262,36 @@ internal static class Profiles
                 frozen.Frozen = false;
                 frozen.Save();
                 Assert(File.Exists(file) && AppSettings.Parse(File.ReadAllText(file)).Theme == "Oled", "an AppSettings no longer Frozen saves again");
+
+                // SwapStores: each mode its own memory, skills and feeds
+                var stores = Path.Combine(root, "data");
+                Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", stores); // StoreFolder in the scratch folder
+                var (skills, learning) = (Path.Combine(stores, "skills"), Path.Combine(stores, "learning"));
+                Directory.CreateDirectory(Path.Combine(skills, "mine"));
+                Directory.CreateDirectory(learning);
+                File.WriteAllText(Path.Combine(skills, "mine", "SKILL.md"), "synced skill");
+                File.WriteAllBytes(Path.Combine(learning, "memory.db"), [1, 2, 3]);
+                File.WriteAllBytes(Path.Combine(learning, "memory.db-wal"), [4, 5]);
+                File.WriteAllText(Path.Combine(learning, "feeds.json"), """[{"url":"https://synced.example/rss"}]""");
+                static string Tree(string dir) => !Directory.Exists(dir) ? "" : string.Join("|", Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                    .Select(f => Path.GetRelativePath(dir, f)).Order().Select(f => f + "=" + Convert.ToBase64String(File.ReadAllBytes(Path.Combine(dir, f)))));
+                var syncedStores = Tree(skills) + "#" + Tree(learning);
+                Assert(SwapStores(stores, learning, "synced", "local") is null && Tree(skills) + "#" + Tree(learning) == syncedStores
+                    && File.ReadAllText(Path.Combine(StoreFolder("synced"), "skills", "mine", "SKILL.md")) == "synced skill"
+                    && File.Exists(Path.Combine(StoreFolder("synced"), "memory.db-wal")) && Tree(StoreFolder("local")) == "","a first Local starts as a copy of the synced stores, kept in StoreFolder(synced)");
+                File.WriteAllText(Path.Combine(skills, "mine", "SKILL.md"), "local edit");
+                Directory.CreateDirectory(Path.Combine(skills, "local-only"));
+                File.WriteAllText(Path.Combine(skills, "local-only", "SKILL.md"), "local skill");
+                File.WriteAllBytes(Path.Combine(learning, "memory.db"), [9]);
+                Assert(SwapStores(stores, learning, "local", "synced") is null && Tree(skills) + "#" + Tree(learning) == syncedStores,
+                    "back to Synced: its memory.db, skills and feeds byte-identical");
+                Assert(File.ReadAllText(Path.Combine(StoreFolder("local"), "skills", "local-only", "SKILL.md")) == "local skill"
+                    && File.ReadAllBytes(Path.Combine(StoreFolder("local"), "memory.db")).SequenceEqual(new byte[] { 9 }), "Local's own skill and memory stay in StoreFolder(local)");
+                var everything = Tree(stores);
+                string? lockedProblem;
+                using (new FileStream(Path.Combine(learning, "memory.db"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // as an engine holding it
+                    lockedProblem = SwapStores(stores, learning, "synced", "local");
+                Assert(lockedProblem is not null && Tree(stores) == everything, $"a locked memory.db stops the swap and leaves every file where it was ({lockedProblem})");
             }
             finally { Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data); }
         }
