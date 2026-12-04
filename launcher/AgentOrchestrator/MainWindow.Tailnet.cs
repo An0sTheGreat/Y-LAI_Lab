@@ -41,6 +41,7 @@ public partial class MainWindow
             await SyncFeedsAtStartAsync(); // MainWindow.FeedSync.cs
             await SyncSkillsAtStartAsync(); // MainWindow.SkillSync.cs
             await SyncMemoryOnTickAsync(); // MainWindow.MemorySync.cs
+            await SyncNowAsync(); // MainWindow.Sync.cs
         }
         finally { _tailnetBusy = false; }
     }

@@ -249,6 +249,8 @@ public partial class MainWindow
             return await await Dispatcher.InvokeAsync(() => ServeMemoryAsync(request)); // MainWindow.MemorySync.cs
         if (request.Path == ImageShare.SkillsPath)
             return await Dispatcher.InvokeAsync(() => ServeSkills(request)); // MainWindow.SkillSync.cs
+        if (request.Path == ImageShare.SyncPath)
+            return await Dispatcher.InvokeAsync(() => ServeSync(request)); // MainWindow.Sync.cs
         if (request.Path == ImageShare.LoadPath)
             return await Dispatcher.InvokeAsync(() => ServeShareLoad(request));
         if (request.Path == ImageShare.EstimatePath)
