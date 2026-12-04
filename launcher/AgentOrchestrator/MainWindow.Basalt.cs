@@ -365,7 +365,7 @@ public partial class MainWindow
         var exe = Basalt.Exe(_settings.BasaltExe);
         if (!File.Exists(exe))
             return "Basalt not found at " + exe;
-        var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.BasaltContext;
+        var size = context is { } c && Basalt.Contexts.Contains(c) ? c : _settings.BasaltContext;
         var log = Path.Combine(LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
@@ -604,7 +604,7 @@ public partial class MainWindow
                 PopoverRow(body, model, "Model", "A .basalt model in " + dir);
             }
             var vision = PopoverToggle(body, "Vision", "On: pictures are read when sent", "Off: text only", _settings.BasaltVision);
-            var context = PopoverContext(body, _settings.BasaltContext);
+            var context = PopoverContext(body, _settings.BasaltContext, Basalt.Contexts);
             if (preset is not null)
             {
                 // A preset sets Model, Vision and Context; any of them changed by hand afterwards is Custom again.
