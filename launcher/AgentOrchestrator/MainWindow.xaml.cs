@@ -1307,6 +1307,8 @@ public partial class MainWindow : Window
         }
 
         await Settle();
+        if (!ModeSmoke()) // MainWindow.Modes.cs
+            return Fail();
         if (!WorkerRail.IsVisible || ModelSettingsView.IsVisible) // the right column is the rail
             return Fail();
         Snap("1-idle");

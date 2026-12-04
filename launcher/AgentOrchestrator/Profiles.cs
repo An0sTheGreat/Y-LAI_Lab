@@ -160,6 +160,21 @@ internal static class Profiles
             using (new FileStream(synced, FileMode.Open, FileAccess.Read, FileShare.None))
                 Assert(Read(synced, out problem) is null && problem is not null, "an unreadable profile reads as null with a problem");
             Assert(File.Exists(synced) && Directory.GetFiles(root, "synced.json.damaged-*").Length == 0, "an unreadable profile is left in place");
+
+            // a mode switch freezes the closing window's settings: they never write over the settings.json it wrote
+            var data = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", Path.Combine(root, "data"));
+            try
+            {
+                var frozen = new AppSettings { Theme = "Oled", Frozen = true };
+                frozen.Save();
+                var file = Path.Combine(root, "data", "settings.json");
+                Assert(!File.Exists(file), "a Frozen AppSettings never writes settings.json");
+                frozen.Frozen = false;
+                frozen.Save();
+                Assert(File.Exists(file) && AppSettings.Parse(File.ReadAllText(file)).Theme == "Oled", "an AppSettings no longer Frozen saves again");
+            }
+            finally { Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data); }
         }
         finally
         {

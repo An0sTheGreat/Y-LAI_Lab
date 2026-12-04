@@ -279,6 +279,7 @@ public partial class MainWindow
     {
         var (root, host, sharing, syncedHost, synced, on, keyBefore) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost,
             _settings.SkillsSynced, _settings.Skills.ToList(), Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
+        var mode = _settings.SyncMode;
         _workflowRoot = LauncherLogic.FindWorkflowRoot();
         _skillsStartSynced = true; // the Tailscale tick stays out of it
         var (mine, theirs) = (AppSettings.SkillsRoot, Path.Combine(AppSettings.DataRoot, "smoke-primary-skills"));
@@ -309,7 +310,7 @@ public partial class MainWindow
         }
         try
         {
-            (_settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost) = ("127.0.0.1", false, "");
+            (_settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SyncMode) = ("127.0.0.1", false, "", "synced"); // Local mode never syncs
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Directory.CreateDirectory(theirs);
             Write(mine, "smoke-here", "made here");
@@ -353,7 +354,7 @@ public partial class MainWindow
         finally
         {
             primary.Dispose();
-            (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SkillsSynced, _settings.Skills) = (root, host, sharing, syncedHost, synced, on);
+            (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SkillsSynced, _settings.Skills, _settings.SyncMode) = (root, host, sharing, syncedHost, synced, on, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
             (_skillsOffline, _skillsNote) = (false, null);
             foreach (var folder in new[] { theirs }.Concat(Directory.Exists(mine) ? Directory.GetDirectories(mine, "smoke-*") : []))

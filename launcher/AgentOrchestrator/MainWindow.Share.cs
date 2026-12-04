@@ -415,6 +415,7 @@ public partial class MainWindow
         var host = key is { Length: > 0 } ? tailscale : null;
         ShareCodePanel.Visibility = host is null ? Visibility.Collapsed : Visibility.Visible;
         ShareCodeBox.Text = host is null ? "" : ModelShare.Code(host, key!);
+        RefreshModeSwitch(); // the primary's badge, or the switch
     }
 
     private void ShareCopy_Click(object sender, RoutedEventArgs e) => CopyToClipboard(ShareCodeBox.Text, "Connection code copied", "No connection code yet");
@@ -459,6 +460,7 @@ public partial class MainWindow
             _settings.ShareHost = RemoteCatalog.ShareHost = host;
             RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
             _settings.Save();
+            RefreshModeSwitch(); // Synced becomes available, or not
             ShareCodeInput.Clear();
             ShareNote($"Connected to {host}: {models.Count} models · {await CopySharedPresetsAsync(http, host, key)}");
         }
@@ -513,6 +515,7 @@ public partial class MainWindow
         _settings.ShareHost = RemoteCatalog.ShareHost = "";
         RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
         _settings.Save();
+        RefreshModeSwitch(); // Synced becomes available, or not
         ShareNote("Not connected");
     }
 
