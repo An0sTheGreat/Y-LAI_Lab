@@ -96,11 +96,7 @@ public partial class MainWindow
         return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, prompt, reply, picture, events }), _webEvents.Subscribe(id, life.Token), life));
     }
 
-    private static JsonElement WebBody(byte[] body)
-    {
-        try { return JsonDocument.Parse(body).RootElement.Clone(); }
-        catch (JsonException) { return default; }
-    }
+    private static JsonElement WebBody(byte[] body) => global::AgentOrchestrator.WebApi.Body(body);
 
     internal string? WebAppAddress => _webApp is not null && _webTailnet is { } t ? $"https://{t.DnsName}/" : null; // null while off
 
@@ -312,95 +308,11 @@ public partial class MainWindow
         timer.Stop();
     }
 
-    private static readonly (int, object) WebNotFound = (404, new { error = "Not found" });
+    private static readonly (int, object) WebNotFound = global::AgentOrchestrator.WebApi.NotFound;
 
-    // The phone app's API (WebServer has checked the caller). What reads the window's state runs on the UI thread.
-    private async Task<(int Status, object Body)> WebApi(string method, string path, IReadOnlyDictionary<string, string> query, byte[] body, string contentType, string? fileName)
-    {
-        const string one = "/api/conversation/";
-        const string project = "/api/project/";
-        const string worker = "/api/worker/";
-        return (method, path) switch
-        {
-            ("GET", "/api/hello") => (200, WebHello()),
-            ("GET", "/api/pcs") => (200, await WebPcs()),
-            ("GET", "/api/conversations") => await Dispatcher.InvokeAsync(WebConversations),
-            ("GET", one + "events") => WebNotFound, // no id: the events route below would slice past it
-            ("GET", _) when path.StartsWith(one) && path.EndsWith("/events") => await Dispatcher.InvokeAsync(() => WebEventsOpen(path[one.Length..^"/events".Length])),
-            ("GET", one + "picture") => WebNotFound, // no id, as with events
-            ("GET", _) when path.StartsWith(one) && path.EndsWith("/picture") => await Dispatcher.InvokeAsync(() => WebPicturePreview(path[one.Length..^"/picture".Length])),
-            ("POST", "/api/answer") => await Dispatcher.InvokeAsync(() => RemoteAct(method, path, WebBody(body))),
-            ("POST", "/api/stop") => WebDialog(await Dispatcher.InvokeAsync(() => WebPromptOpen() ? DialogOpen : RemoteAct(method, path, WebBody(body)))),
-            ("POST", "/api/send") => WebDialog(await Dispatcher.InvokeAsync(() => WebPromptOpen() ? DialogOpen : WebSend(WebBody(body)))),
-            ("POST", "/api/upload") => WebUpload(fileName, body),
-            ("POST", one + "delete") => WebNotFound, // no id, as with events
-            ("POST", _) when path.StartsWith(one) && path.EndsWith("/delete") =>
-                await Dispatcher.InvokeAsync(() => WebDeleteChat(path[one.Length..^"/delete".Length])),
-            ("POST", one + "rename" or one + "archive" or one + "move") => WebNotFound, // no id, as with delete
-            ("POST", _) when path.StartsWith(one) && path.EndsWith("/rename") => await Dispatcher.InvokeAsync(() => WebRenameChat(path[one.Length..^"/rename".Length], WebBody(body))),
-            ("POST", _) when path.StartsWith(one) && path.EndsWith("/archive") => await Dispatcher.InvokeAsync(() => WebArchiveChat(path[one.Length..^"/archive".Length], WebBody(body))),
-            ("POST", _) when path.StartsWith(one) && path.EndsWith("/move") => await Dispatcher.InvokeAsync(() => WebMoveChat(path[one.Length..^"/move".Length], WebBody(body))),
-            ("POST", "/api/projects") => await Dispatcher.InvokeAsync(() => WebNewProject(WebBody(body))),
-            ("POST", project + "rename" or project + "delete") => WebNotFound, // no id
-            ("POST", _) when path.StartsWith(project) && path.EndsWith("/rename") => await Dispatcher.InvokeAsync(() => WebRenameProject(path[project.Length..^"/rename".Length], WebBody(body))),
-            ("POST", _) when path.StartsWith(project) && path.EndsWith("/delete") => await Dispatcher.InvokeAsync(() => WebDeleteProject(path[project.Length..^"/delete".Length])),
-            ("GET", "/api/skills") => await await Dispatcher.InvokeAsync(WebSkillsAsync),
-            ("GET", "/api/skill") => await Dispatcher.InvokeAsync(() => WebSkill(query.GetValueOrDefault("key"))),
-            ("POST", "/api/skills/set") => await Dispatcher.InvokeAsync(() => WebSetSkill(WebBody(body))),
-            ("POST", "/api/skills/favorite") => await Dispatcher.InvokeAsync(() => WebFavoriteSkill(WebBody(body))),
-            ("POST", "/api/skills/new") => await Dispatcher.InvokeAsync(() => WebNewSkill(WebBody(body))),
-            ("POST", "/api/skills/save") => await Dispatcher.InvokeAsync(() => WebSaveSkill(WebBody(body))),
-            ("GET", "/api/usage") => await Dispatcher.InvokeAsync(WebUsage),
-            ("POST", "/api/picture/delete") => WebPicturePath(WebField(WebBody(body), "path"), ["images"]) is { } picture && File.Exists(picture)
-                ? await Dispatcher.InvokeAsync(() => { ShredPictures([picture]); return File.Exists(picture) ? (409, (object)new { error = "Couldn't delete it (in use on the PC?)" }) : (200, (object)new { ok = true }); }) : WebNotFound,
-            ("GET", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposer(await WebSharedImageModels())),
-            ("POST", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposerSet(WebBody(body), await WebSharedImageModels())),
-            ("GET", "/api/images") => await await Dispatcher.InvokeAsync(async () => WebImages(await WebSharedImageModels())),
-            ("GET", "/api/images/status") => await Dispatcher.InvokeAsync(WebImagesStatus),
-            ("GET", "/api/images/preview") => await Dispatcher.InvokeAsync(WebImagesPreview),
-            ("GET", "/api/images/picture") => WebImagesPicture(query.GetValueOrDefault("path")),
-            ("POST", "/api/images/generate") => await await Dispatcher.InvokeAsync(async () => WebImagesGenerate(WebBody(body), await WebSharedImageModels())),
-            ("POST", "/api/images/cancel") => await Dispatcher.InvokeAsync(WebImagesCancel),
-            ("POST", "/api/images/unqueue") => await Dispatcher.InvokeAsync(() => WebImagesUnqueue(WebBody(body))),
-            ("GET", _) when path.StartsWith(one) => await Dispatcher.InvokeAsync(() => WebConversation(path[one.Length..])),
-            ("GET", "/api/file") => WebFile(query.GetValueOrDefault("path"), int.TryParse(query.GetValueOrDefault("w"), out var fileWidth) ? fileWidth : 0),
-            ("GET", "/api/settings") => (200, await Dispatcher.InvokeAsync(WebSettings)),
-            ("POST", "/api/settings") => await Dispatcher.InvokeAsync(() => WebSettingsSet(WebBody(body))),
-            ("POST", "/api/settings/reset-stats") => await Dispatcher.InvokeAsync(WebResetStats),
-            ("GET", "/api/fs/dirs") => WebFsDirs(query.GetValueOrDefault("path")),
-            ("GET", "/api/terminal") => await Dispatcher.InvokeAsync(() => WebTerminal(query.GetValueOrDefault("since"))),
-            ("POST", "/api/terminal/input" or "/api/terminal/new") => await Dispatcher.InvokeAsync(() => WebTerminalPost(path["/api/terminal/".Length..], WebBody(body))),
-            ("GET", "/api/browser") => await Dispatcher.InvokeAsync(WebBrowser),
-            ("GET", "/api/browser/shot") => await await Dispatcher.InvokeAsync(WebBrowserShot),
-            ("POST", _) when path.StartsWith("/api/browser/") => await await Dispatcher.InvokeAsync(() => WebBrowserAct(path["/api/browser/".Length..], WebBody(body))),
-            _ when path.StartsWith("/api/code/") => await Dispatcher.InvokeAsync(() => WebCode(method, path["/api/code/".Length..], query, WebBody(body))),
-            ("GET", "/api/workers") => await Dispatcher.InvokeAsync(WebWorkers),
-            ("POST", "/api/workers/add") => await Dispatcher.InvokeAsync(WebAddWorker),
-            ("GET", _) when path.StartsWith(worker) => await WebWorker(path[worker.Length..]),
-            ("POST", _) when path.StartsWith(worker) => await WebWorkerPost(path[worker.Length..], WebBody(body)),
-            ("GET", "/api/models/local") => await WebLocalModels(),
-            ("POST", "/api/favorites") => await Dispatcher.InvokeAsync(() => WebFavorite(WebBody(body))),
-            ("GET", "/api/primary/models") => await WebPrimaryModels(),
-            ("GET", "/api/dictate") => WebDictateState(),
-            ("POST", "/api/dictate") => await WebDictate(body),
-            ("GET", "/api/system") => await WebSystem(),
-            ("POST", "/api/unload") => await await Dispatcher.InvokeAsync(WebUnload),
-            ("GET", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledge(query)),
-            ("POST", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledgeSet(WebBody(body))),
-            ("GET", "/api/strata") => await await Dispatcher.InvokeAsync(WebStrata),
-            ("POST", "/api/strata") => await await Dispatcher.InvokeAsync(() => WebStrataSet(WebBody(body))),
-            ("GET", "/api/basalt") => await await Dispatcher.InvokeAsync(WebBasalt),
-            ("POST", "/api/basalt") => await await Dispatcher.InvokeAsync(() => WebBasaltSet(WebBody(body))),
-            ("GET", "/api/voice") => await Dispatcher.InvokeAsync(WebVoiceState),
-            ("POST", "/api/voice") => await Dispatcher.InvokeAsync(() => WebVoiceSet(WebBody(body))),
-            ("POST", "/api/speak") => await WebSpeak(WebBody(body)),
-            ("POST", "/api/speak/plan") => await WebSpeakPlan(WebBody(body)),
-            ("GET", "/api/remote/services") => await Dispatcher.InvokeAsync(WebRemoteServices),
-            ("GET", "/api/remote/models") => await WebRemoteModels(query.GetValueOrDefault("service") ?? "", query.GetValueOrDefault("baseUrl") ?? ""),
-            ("GET", "/api/remote/providers") => await WebRemoteProviders(query.GetValueOrDefault("model") ?? ""),
-            _ => WebNotFound,
-        };
-    }
+    // The phone app's API (WebServer has checked the caller): Core's WebApi routes it to this window (MainWindow.AppHost.cs).
+    private Task<(int Status, object Body)> WebApi(string method, string path, IReadOnlyDictionary<string, string> query, byte[] body, string contentType, string? fileName) =>
+        WebApiRoutes.Handle(method, path, query, body, contentType, fileName);
 
     // Send and stop wait for any PC popup, one tied to a conversation too (the sandbox's command approval, which the phone may answer):
     // either would otherwise run inside its dialog loop.
@@ -409,8 +321,7 @@ public partial class MainWindow
     // Send and stop while a PC dialog is open: the phone app's own error word, which its page explains.
     private static (int, object) WebDialog((int, object) result) => ReferenceEquals(result.Item2, DialogOpen.Item2) ? (409, new { error = "DialogOpen" }) : result;
 
-    private static string WebField(JsonElement body, string name) =>
-        body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    private static string WebField(JsonElement body, string name) => global::AgentOrchestrator.WebApi.Field(body, name);
 
     private static string WebPasted => Path.Combine(AppSettings.DataRoot, "pasted");
 
@@ -583,12 +494,6 @@ public partial class MainWindow
         return WebComposer(shared);
     }
 
-    private object WebHello() => new
-    {
-        pc = Environment.MachineName, dnsName = _webTailnet?.DnsName ?? "", user = _webTailnet?.Login ?? "",
-        version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "", shell = WebServer.Shell,
-    };
-
     // This PC first, then the owner's other PCs on the tailnet, each asked for its /api/hello at once: one that answers is online.
     // ponytail: the peers are those of the last status read (at start and every 5 minutes); a PC added since shows up at the next.
     private async Task<object> WebPcs()
@@ -600,22 +505,7 @@ public partial class MainWindow
             .Prepend(new { pc = Environment.MachineName, dnsName = tailnet?.DnsName ?? "", online = true, self = true }).ToList();
     }
 
-    private (int, object) WebConversations()
-    {
-        var (view, running) = (_store.View(), RunningId);
-        var item = (ConversationStore.Entry e) => new { id = e.Id, title = e.Title, kind = Kind(e.Kind), updated = e.Updated, busy = e.Id == running, folder = e.Folder,
-            worker = WebWorker(_store.Get(e.Id)), project = e.Project };
-        List<object> Items(IEnumerable<ConversationStore.Entry> entries, bool projects) => entries.Where(e => e.Project == projects).Select(item).ToList<object>();
-        // projects (the API's name for the sidebar's groups) and recents hold regular chats only; project conversations are in
-        // projectChats while Settings has Projects on, archived ones in archived (flagged); with it off they are left out
-        return (200, new
-        {
-            projects = view.Groups.Select(g => new { id = g.Id, name = g.Name, kind = g.Kind, items = Items(g.Items, false) }).ToList(),
-            recents = Items(view.Ungrouped, false),
-            projectChats = _settings.Projects ? Items(view.Groups.SelectMany(g => g.Items).Concat(view.Ungrouped), true) : [],
-            archived = view.Archived.Where(e => _settings.Projects || !e.Project).Select(item).ToList(),
-        });
-    }
+    private (int, object) WebConversations() => WebApiRoutes.Conversations(); // on the UI thread
 
     // The worker a conversation sends to, named as the desktop names it ("Lead" for the planner); "" when its card is unknown.
     private string WebWorker(ConversationStore.Conversation? c) => c is null ? "" : ChatName(CardFor(c.Worker), c.Worker);
