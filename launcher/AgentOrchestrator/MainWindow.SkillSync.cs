@@ -92,6 +92,7 @@ public partial class MainWindow
         catch (FormatException) { return "A file's data is not base64"; }
         if (bytes.Sum(b => (long)b.Length) > SkillSyncCap)
             return $"{skill.Name} is over {SkillSyncCap >> 20} MB, so it stays on its own PC";
+        var swapped = false;
         var (folder, staging, aside) = (Path.Combine(root, skill.Name), Path.Combine(root, ".sync-" + Guid.NewGuid().ToString("N")), Path.Combine(root, ".sync-" + Guid.NewGuid().ToString("N")));
         try
         {
@@ -112,14 +113,15 @@ public partial class MainWindow
             try { Directory.Move(staging, folder); }
             catch (IOException) when (Directory.Exists(aside))
             {
-                Directory.Move(aside, folder);
+                Directory.Move(aside, folder); // if this fails too, the old folder stays in aside: never deleted below
                 throw;
             }
+            swapped = true;
             return null;
         }
         finally
         {
-            foreach (var left in new[] { staging, aside }.Where(Directory.Exists))
+            foreach (var left in (swapped ? new[] { staging, aside } : [staging]).Where(Directory.Exists))
                 try { Directory.Delete(left, true); }
                 catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // a .sync-* leftover: every scan passes it by
         }

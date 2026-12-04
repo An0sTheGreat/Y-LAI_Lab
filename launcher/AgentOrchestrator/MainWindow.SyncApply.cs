@@ -296,7 +296,13 @@ public partial class MainWindow
         {
             Dictionary<string, string>? read = null;
             try { read = File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) : null; }
-            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { } // none: nothing tombstoned, more kept
+            catch (JsonException)
+            {
+                try { File.Move(path, path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")); } // kept for a look, never written over
+                catch (Exception y) when (y is IOException or UnauthorizedAccessException) { }
+                Log("Sync: skills-here.json could not be read; it was set aside");
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // none: nothing tombstoned, more kept
             _skillsHere = here = (path, new(read ?? [], StringComparer.OrdinalIgnoreCase));
         }
         return here.Ids;
@@ -385,11 +391,12 @@ public partial class MainWindow
     // it writes the folder without the lock. No await between the folder's read and the records, so ServeSkills (UI thread) can't
     // write between them.
     // ponytail: hashes every skill on the UI thread each round (the old sync did too); a cached hash by write time if it shows.
-    private async Task ScanSkillsAsync()
+    private async Task ScanSkillsAsync(TimeSpan? wait = null)
     {
         if (_settings.Frozen || !StoresAsRecords)
             return;
-        await _storesOne.WaitAsync();
+        if (!await _storesOne.WaitAsync(wait ?? Timeout.InfiniteTimeSpan))
+            return; // busy past the wait (the primary answering a sync): an apply still recycles an unrecorded edit
         try
         {
             var root = AppSettings.SkillsRoot;
@@ -466,7 +473,8 @@ public partial class MainWindow
                 {
                     Directory.CreateDirectory(root);
                     var mine = SkillNameOk(id) ? SkillStateOf(folder) : null;
-                    var keep = mine is { } m && m.Hash != skill.Hash && !(here.GetValueOrDefault(id) is { Length: > 0 } wrote && wrote == m.Hash);
+                    var keep = SkillNameOk(id) && Directory.Exists(folder) // a folder that is no skill here (no SKILL.md) is kept too
+                        && (mine is not { } m || m.Hash != skill.Hash && !(here.GetValueOrDefault(id) is { Length: > 0 } wrote && wrote == m.Hash));
                     if (WriteSkillFolder(root, new(id, skill.Files.Select(f => f with { Modified = skill.Modified }).ToList()), keep ? _recycleSkill : null) is { } refused)
                     {
                         if (!again)
@@ -759,7 +767,7 @@ public partial class MainWindow
                 return $"a damaged feeds.json was not set aside and written again: A {Feeds(a)}";
             // Skills: made on A, on B; deleted on A, B's to the Recycle Bin (watched, so the smoke's folders never go there).
             var recycled = new List<string>();
-            _recycleSkill = path => { recycled.Add(path + "|" + File.ReadAllText(Path.Combine(path, "SKILL.md")).Split("---\n")[^1]); Directory.Delete(path, true); };
+            _recycleSkill = path => { recycled.Add(path + "|" + (File.Exists(Path.Combine(path, "SKILL.md")) ? File.ReadAllText(Path.Combine(path, "SKILL.md")).Split("---\n")[^1] : string.Join(",", Directory.GetFiles(path).Select(Path.GetFileName)))); Directory.Delete(path, true); };
             string Skill(string side, string name) => Path.Combine(side, "skills", name, "SKILL.md");
             Directory.CreateDirectory(Path.GetDirectoryName(Skill(a, "smoke-skill"))!);
             File.WriteAllText(Skill(a, "smoke-skill"), "---\nname: smoke-skill\n---\nmade on A");
@@ -806,6 +814,15 @@ public partial class MainWindow
             _storesOne.Release();
             if (!File.ReadAllText(Skill(a, "smoke-taken")).EndsWith("edited elsewhere") || !recycled.Any(r => r.EndsWith("|edited here")))
                 return $"a local edit written over by a skill from another PC did not go to the Recycle Bin: recycled [{string.Join(" ", recycled)}]";
+            // Turned off here (SKILL.md renamed, other files kept) when a newer edit arrives: the folder goes to the Recycle Bin too.
+            File.Move(Skill(a, "smoke-taken"), Skill(a, "smoke-taken") + ".off");
+            var again = Other(false, "edited elsewhere again");
+            _sync.Merge(again);
+            ApplyRecords([again]);
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+            if (!recycled.Any(r => r.EndsWith("|SKILL.md.off")))
+                return $"a skill folder with no SKILL.md written over by a skill from another PC did not go to the Recycle Bin: recycled [{string.Join(" ", recycled)}], folder [{string.Join(" ", Directory.GetFileSystemEntries(Path.GetDirectoryName(Skill(a, "smoke-taken"))!).Select(Path.GetFileName))}], stale [{string.Join(" ", _skillsStale)}], store {_sync.Get("skill", "smoke-taken")?.Device} {_sync.Get("skill", "smoke-taken")?.Changed:o} vs {again.Changed:o}";
             // A skill whose record failed to write here (a file in its way), then the app restarted: a scan does not tombstone it.
             File.WriteAllText(Path.Combine(a, "skills", "smoke-stale"), "in the way");
             var stale = new SyncRecord("skill", "smoke-stale", 1, when = when.AddSeconds(1), "OTHER", false, Other(false).Payload);
