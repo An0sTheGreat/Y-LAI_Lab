@@ -544,7 +544,7 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .page.live img { display: block; width: 100%; height: auto; }
 .page.live > .muted { padding: 18px 16px; margin: 0; }
 .page.live .clickring { right: auto; transform: translate(-50%, -50%); pointer-events: none; }
-#pane-browser .pad { padding: 0 14px 14px; }
+#browserbody .pad { padding: 0 14px 14px; }
 .pad > .rowline { border-bottom: 0; }
 
 /* ============================== settings bits ============================== */
@@ -963,3 +963,23 @@ button, .composer { touch-action: manipulation; } /* no double-tap wait: a quick
 
 /* a reply's picture while it loads: the card's shape with its last preview behind (chat.js part 'image') */
 img.pic { background-size: cover; background-position: center; }
+
+/* the pull-to-refresh hint (main.js gestures): grows as the finger pulls; .go once letting go reloads */
+.pullhint { position: fixed; top: env(safe-area-inset-top, 0); left: 0; right: 0; height: 0; z-index: 60; pointer-events: none; display: flex;
+  align-items: flex-end; justify-content: center; opacity: 0; transition: opacity .15s; }
+.pullhint.on { opacity: .9; }
+.pullhint::after { content: '↻'; font-size: 22px; line-height: 36px; width: 36px; height: 36px; margin-bottom: 6px; text-align: center; border-radius: 50%;
+  background: var(--card, #222); color: var(--muted, #aaa); box-shadow: 0 2px 8px rgba(0,0,0,.3); transition: transform .15s, color .15s; }
+.pullhint.go::after { transform: rotate(180deg); color: var(--accent, #6af); }
+
+/* the drawer's Memory (memory.js): Edit and Delete side by side on each item */
+.mbtns { display: flex; gap: 4px; align-self: flex-start; }
+#view-memory .keyrow select { flex: none; }
+
+/* the queue's rows (chat.js drawState): Queued / Steering…, the message, Send now */
+.queue:has(.qrow) { flex-direction: column; align-items: stretch; gap: 4px; }
+.qrow { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.qrow .qtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg, inherit); }
+
+/* a regular chat's Browser screen (tools.js mountBrowser): the pane's body fills the screen below its header */
+#browserhost { position: relative; flex: 1; min-height: 0; }
