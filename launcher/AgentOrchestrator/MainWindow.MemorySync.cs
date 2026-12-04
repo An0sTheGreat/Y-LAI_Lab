@@ -43,6 +43,12 @@ public partial class MainWindow
     // when shown, is drawn again with it. Also after a chat turn that saved memory (MainWindow.Chat.cs, now = true).
     private async Task SyncMemoryOnTickAsync(bool now = false)
     {
+        if (StoresAsRecords) // memory items are records (MainWindow.SyncApply.cs): the tick's sync scans them
+        {
+            if (now)
+                await ScanMemoryAsync();
+            return;
+        }
         if (!FeedsConnected || !now && DateTime.UtcNow - _memorySynced < MemorySyncEvery)
             return;
         if (_learningPage == "mk")
@@ -54,6 +60,11 @@ public partial class MainWindow
     // A connected PC: its memory and the primary's made the same (one sync at a time); true when this PC's store changed.
     private async Task<bool> SyncMemoryAsync()
     {
+        if (StoresAsRecords) // the primary too: its own changes recorded at once
+        {
+            await ScanMemoryAsync();
+            return false;
+        }
         if (!FeedsConnected)
             return false;
         await _memorySyncing.WaitAsync();
@@ -129,7 +140,8 @@ public partial class MainWindow
         _memorySynced = DateTime.MaxValue; // the Tailscale tick stays out of it
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-memory-{Guid.NewGuid():N}"); // swept as other smoke folders if left
         var (mine, theirs) = (Path.Combine(area, "learning"), Path.Combine(area, "primary-learning")); // mine: LearningFolder once area is the data folder
-        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => ServeMemoryAsync(r, theirs));
+        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => r.Path == ImageShare.SyncPath // an older primary: the old sync stays on
+            ? Task.FromResult(ImageShare.Error(404, "No such path: " + r.Path)) : ServeMemoryAsync(r, theirs));
         async Task<string> Texts(string folder) => (await RunLearningAsync("memory.py", folder, "list")).Result is { } l
             ? string.Join("|", l.GetProperty("items").EnumerateArray().Select(i => Str(i, "text")).Order()) : "(none)";
         async Task<string> Id(string folder, string text) => (await RunLearningAsync("memory.py", folder, "list")).Result!.Value.GetProperty("items")
@@ -149,7 +161,7 @@ public partial class MainWindow
         try
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", area);
-            (_settings.ShareHost, _settings.ShareModels, _settings.SyncMode) = ("127.0.0.1", false, "synced"); // Local mode never syncs
+            (_settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _syncNeedsUpdate) = ("127.0.0.1", false, "synced", true); // Local mode never syncs; a primary without /share/sync
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Directory.CreateDirectory(theirs);
             await RunLearningAsync("memory.py", mine, "add", "fact", "Smoke here only knows Sam keeps bees");
@@ -191,7 +203,7 @@ public partial class MainWindow
             primary.Dispose();
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode) = (root, host, sharing, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
-            (_memoryOffline, _memoryNote, _memorySynced) = (false, null, DateTime.MinValue);
+            (_memoryOffline, _memoryNote, _memorySynced, _syncNeedsUpdate) = (false, null, DateTime.MinValue, false);
             try { Directory.Delete(area, true); } catch (IOException) { }
         }
     }

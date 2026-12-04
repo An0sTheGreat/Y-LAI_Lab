@@ -56,6 +56,7 @@ public partial class App : Application
             ImageShare.SelfTest();
             SyncStore.SelfTest();
             SettingsRecords.SelfTest();
+            StoreRecords.SelfTest();
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
             Profiles.SelfTest();
             Strata.SelfTest();

@@ -68,6 +68,7 @@ public partial class MainWindow
     // an older primary (404) sets _syncNeedsUpdate; another refusal is logged. SyncStateChanged fires after each.
     private async Task SyncNowAsync()
     {
+        await ScanStoresAsync(); // memory and feeds as records first (MainWindow.SyncApply.cs); the primary records its own this way
         if (!FeedsConnected)
             return;
         await _syncOne.WaitAsync();

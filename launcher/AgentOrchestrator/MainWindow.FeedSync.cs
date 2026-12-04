@@ -23,8 +23,10 @@ public partial class MainWindow
     private bool FeedsConnected => ConnectedToPrimary && _settings.SyncMode != "local";
 
     // knowledge.py <args> on this PC's learning folder; on a connected PC the feeds list and its changes are the primary PC's.
+    // Once the primary answers /share/sync, a change stays here and the scan records it (MainWindow.SyncApply.cs).
     private Task<(JsonElement? Result, string? Error)> KnowledgeAsync(params string[] args) =>
-        FeedsConnected && args is ["feeds"] or ["add-feed" or "remove-feed", _]
+        StoresAsRecords && args is ["add-feed" or "remove-feed", _] ? ScanFeedsAsync(args)
+        : FeedsConnected && !StoresAsRecords && args is ["feeds"] or ["add-feed" or "remove-feed", _]
             ? SyncFeedsAsync(args.Length == 2 ? args[0].Replace("-feed", "") : null, args.Length == 2 ? args[1] : null)
             : RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. args]);
 
@@ -70,7 +72,7 @@ public partial class MainWindow
     // Each Tailscale tick (MainWindow.Tailnet.cs) until one sync reaches the primary after start.
     private async Task SyncFeedsAtStartAsync()
     {
-        if (_feedsStartSynced || !FeedsConnected)
+        if (_feedsStartSynced || !FeedsConnected || StoresAsRecords)
             return;
         await SyncFeedsAsync();
         _feedsStartSynced = !_feedsOffline;
@@ -115,6 +117,8 @@ public partial class MainWindow
         var theirs = new List<string> { "https://both.example/rss", "https://primary.example/rss" };
         var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) =>
         {
+            if (r.Path == ImageShare.SyncPath) // an older primary: the old sync stays on
+                return Task.FromResult(ImageShare.Error(404, "No such path: " + r.Path));
             lock (theirs)
             {
                 if (r.Method == "POST" && JsonDocument.Parse(r.Body).RootElement is var b)
@@ -137,7 +141,7 @@ public partial class MainWindow
         Button? Find(string tag) => _knowledgeSection is { } k ? SmokeFind<Button>(k, b => tag.Equals(b.Tag)) : null;
         try
         {
-            (_settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SyncMode) = ("127.0.0.1", false, "", "synced"); // Local mode never syncs
+            (_settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SyncMode, _syncNeedsUpdate) = ("127.0.0.1", false, "", "synced", true); // Local mode never syncs; a primary without /share/sync
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             File.WriteAllText(Path.Combine(LauncherLogic.LearningFolder, "feeds.json"), """[{"url":"https://here.example/rss"},{"url":"https://both.example/rss"}]""");
             var (s, j) = await Call("GET");
@@ -173,7 +177,7 @@ public partial class MainWindow
             primary.Dispose();
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SyncMode) = (root, host, sharing, synced, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
-            _feedsOffline = false;
+            (_feedsOffline, _syncNeedsUpdate) = (false, false);
         }
     }
 }

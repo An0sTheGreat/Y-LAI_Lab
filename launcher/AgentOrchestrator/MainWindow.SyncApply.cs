@@ -125,6 +125,11 @@ public partial class MainWindow
         _syncPending.AddRange(changed.Where(r => hold && CardKinds.Contains(r.Kind)));
         var apply = changed.Where(r => !(hold && CardKinds.Contains(r.Kind))
             && _sync.Get(r.Kind, r.Id) is { } now && now.Changed == r.Changed && now.Device == r.Device).ToList();
+        if (apply.Where(r => StoreKinds.Contains(r.Kind)).ToList() is { Count: > 0 } stores)
+        {
+            _ = ApplyStoresAsync(stores);
+            apply = apply.Except(stores).ToList();
+        }
         if (apply.Count == 0)
             return;
         _applying = true;
@@ -259,6 +264,115 @@ public partial class MainWindow
         finally { _initializing = was; }
     }
 
+    // ---- memory and the Knowledge feeds as records (StoreRecords.cs)
+
+    private static readonly HashSet<string> StoreKinds = ["memory-item", "feed"];
+    // A scan and an apply never overlap: a scan between a feed record's arrival and its apply would read the feed as removed here.
+    private readonly SemaphoreSlim _storesOne = new(1, 1);
+    private bool _memoryStale, _feedsStale; // an apply failed: the next scan applies every record of that kind first
+    // The old memory and feed syncs (MemorySync.cs, FeedSync.cs) give way once the primary answers /share/sync.
+    private bool StoresAsRecords => SyncsRecords && !_syncNeedsUpdate;
+
+    // Before each sync round (SyncNowAsync): this PC's memory and feeds, each change one record.
+    private async Task ScanStoresAsync()
+    {
+        await ScanMemoryAsync();
+        await ScanFeedsAsync();
+    }
+
+    // memory.py export against the memory-item records: also after a Memory page change and a chat turn that saved memory.
+    private async Task ScanMemoryAsync()
+    {
+        if (_settings.Frozen || !SyncsRecords)
+            return;
+        await _storesOne.WaitAsync();
+        try
+        {
+            if (_memoryStale && !await ImportMemoryRecordsAsync(_sync.Records.Where(r => r.Kind == "memory-item").ToList()))
+                return;
+            var (export, error) = await RunLearningAsync("memory.py", LauncherLogic.LearningFolder, "export");
+            if (export is not { ValueKind: JsonValueKind.Object } e || !e.TryGetProperty("records", out var records) || records.ValueKind != JsonValueKind.Array)
+            {
+                Log("Sync: this PC's memory was not read: " + error);
+                return;
+            }
+            if (_settings.Frozen || !SyncsRecords)
+                return;
+            var items = records.EnumerateArray().Select(r => JsonNode.Parse(r.GetRawText())).OfType<JsonObject>();
+            foreach (var (id, payload) in StoreRecords.MemoryChanges(items, uid => _sync.Get("memory-item", uid)))
+                RecordChange("memory-item", id, JsonSerializer.SerializeToElement(payload));
+        }
+        finally { _storesOne.Release(); }
+    }
+
+    // feeds.json against the feed records. change: a knowledge.py add-feed or remove-feed run first, under the same lock (an apply
+    // meanwhile would write the recorded list over it); its answer is returned.
+    private async Task<(JsonElement? Result, string? Error)> ScanFeedsAsync(params string[] change)
+    {
+        if (_settings.Frozen || !SyncsRecords)
+            return change.Length > 0 ? await RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. change]) : (null, null);
+        await _storesOne.WaitAsync();
+        try
+        {
+            if (_feedsStale)
+                await SetFeedsAsync();
+            var done = change.Length > 0 ? await RunLearningAsync("knowledge.py", [LauncherLogic.LearningFolder, .. change]) : (null, null);
+            if (_feedsStale || _settings.Frozen || !SyncsRecords)
+                return done;
+            var file = Path.Combine(LauncherLogic.LearningFolder, "feeds.json");
+            JsonArray? feeds;
+            try { feeds = File.Exists(file) ? JsonNode.Parse(await File.ReadAllTextAsync(file)) as JsonArray : null; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { feeds = null; }
+            if (feeds is null) // none yet (knowledge.py seeds it) or unreadable: never read as every feed removed
+                return done;
+            foreach (var (id, payload) in StoreRecords.FeedChanges(feeds.OfType<JsonObject>(), _sync.Records))
+                RecordChange("feed", id, payload is null ? null : JsonSerializer.SerializeToElement(payload));
+            return done;
+        }
+        finally { _storesOne.Release(); }
+    }
+
+    // Records taken from another PC (ApplyRecords): memory items into memory.py import, and on any feed change the whole recorded
+    // list into knowledge.py set-feeds; then the Memory page drawn again. Never throws.
+    private async Task ApplyStoresAsync(List<SyncRecord> records)
+    {
+        var memory = false;
+        await _storesOne.WaitAsync();
+        try
+        {
+            if (records.Where(r => r.Kind == "memory-item").ToList() is { Count: > 0 } items)
+                memory = await ImportMemoryRecordsAsync(items);
+            if (records.Any(r => r.Kind == "feed"))
+                await SetFeedsAsync();
+        }
+        catch (Exception x) { Log("Sync: memory or feeds from another PC were not applied: " + x.Message); }
+        finally { _storesOne.Release(); }
+        if (memory && _learningPage == "mk")
+            _ = RefreshMemory();
+    }
+
+    private async Task<bool> ImportMemoryRecordsAsync(List<SyncRecord> records)
+    {
+        var json = new JsonObject { ["records"] = new JsonArray(records.Where(r => r.Payload is not null).Select(r => JsonNode.Parse(r.Payload!.Value.GetRawText())).ToArray()) };
+        var (_, error) = await ImportMemoryAsync(LauncherLogic.LearningFolder, json.ToJsonString());
+        if (_memoryStale = error is not null)
+            Log("Sync: memory from another PC was not saved: " + error);
+        return error is null;
+    }
+
+    private async Task SetFeedsAsync()
+    {
+        var list = new JsonArray(StoreRecords.FeedList(_sync.Records).ToArray<JsonNode?>()).ToJsonString();
+        var (result, error) = await RunLearningAsync("knowledge.py", LauncherLogic.LearningFolder, "set-feeds", list);
+        if (_feedsStale = result is not { ValueKind: JsonValueKind.Array })
+            Log("Sync: the feeds from another PC were not saved: " + error);
+        else
+        {
+            _feeds = result!.Value;
+            RenderKnowledgePage(null);
+        }
+    }
+
     // --ui-smoke, on a scratch store as the primary: a save records the change; an applied record changes the setting and its
     // control and is not recorded back; an applied worker renames its card and keeps this PC's model path; a bad record is
     // skipped; a superseded one is not applied; card records wait while the models work; a frozen window changes nothing.
@@ -368,5 +482,79 @@ public partial class MainWindow
             try { Directory.Delete(scratch, true); } catch (IOException) { }
         }
         return true;
+    }
+
+    // --webapp-smoke, after MemorySyncSmoke: memory and feeds on the record path. This window is device A, then device B (each its
+    // own scratch data folder and store), with a fake primary on loopback:ModelShare.ImagePort answering /share/sync from a scratch
+    // store: a memory added on A appears in B; a feed removed on A goes from B; the old /share/memory and /share/feeds are never
+    // called. Every folder is the smoke's own, in a temp folder (AGENT_ORCHESTRATOR_DATA points there for its run).
+    internal async Task<string?> StoreSyncSmoke()
+    {
+        var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
+        if (dataBefore is null || !Path.GetFullPath(dataBefore).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
+            return $"refused: AGENT_ORCHESTRATOR_DATA must be a temp folder, not {dataBefore ?? "unset (the real data)"}";
+        var (root, host, sharing, keyBefore, mode, store) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), _settings.SyncMode, _sync);
+        _workflowRoot = LauncherLogic.FindWorkflowRoot();
+        var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-stores-{Guid.NewGuid():N}"); // swept as other smoke folders if left
+        var (a, b, p) = (Path.Combine(area, "A"), Path.Combine(area, "B"), SyncStore.Open(Path.Combine(area, "P")));
+        var old = new List<string>();
+        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", async (r, _) =>
+        {
+            if (r.Path != ImageShare.SyncPath)
+            {
+                if (r.Path is ImageShare.MemoryPath or ImageShare.FeedsPath)
+                    lock (old)
+                        old.Add(r.Path);
+                return ImageShare.Error(404, "No such path: " + r.Path);
+            }
+            return await Dispatcher.InvokeAsync(() => new ImageShare.Response(200,
+                JsonSerializer.Serialize(p.Exchange(JsonSerializer.Deserialize<SyncRequest>(r.Body, SyncStore.Web)!, "SMOKE-PRIMARY"), SyncStore.Web)));
+        });
+        var stores = new Dictionary<string, SyncStore> { [a] = SyncStore.Open(Path.Combine(a, "sync")), [b] = SyncStore.Open(Path.Combine(b, "sync")) };
+        async Task Sync(string side) // this window as that device: one sync, and its apply finished
+        {
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", side);
+            _sync = stores[side];
+            await SyncNowAsync();
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+        }
+        async Task<string> Texts(string side) => (await RunLearningAsync("memory.py", Path.Combine(side, "learning"), "list")).Result is { } l
+            ? string.Join("|", l.GetProperty("items").EnumerateArray().Select(i => Str(i, "text")).Order()) : "(none)";
+        string Feeds(string side) => File.ReadAllText(Path.Combine(side, "learning", "feeds.json"));
+        try
+        {
+            (_settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _syncNeedsUpdate) = ("127.0.0.1", false, "synced", false);
+            Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
+            foreach (var side in new[] { a, b })
+            {
+                Directory.CreateDirectory(Path.Combine(side, "learning"));
+                File.WriteAllText(Path.Combine(side, "learning", "feeds.json"), """[{"url":"https://keep.example/rss"},{"url":"https://drop.example/rss"}]""");
+            }
+            await RunLearningAsync("memory.py", Path.Combine(a, "learning"), "add", "fact", "Smoke A knows Sam keeps bees");
+            await Sync(a);
+            await Sync(b);
+            if (!(await Texts(b)).Contains("Smoke A knows Sam keeps bees"))
+                return $"a memory added on A did not reach B: B [{await Texts(b)}], A [{await Texts(a)}]";
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", a);
+            _sync = stores[a];
+            await KnowledgeAsync("remove-feed", "https://drop.example/rss");
+            await Sync(a);
+            await Sync(b);
+            if (Feeds(b).Contains("drop.example") || !Feeds(b).Contains("keep.example"))
+                return $"a feed removed on A did not go from B: B {Feeds(b)}, A {Feeds(a)}";
+            lock (old)
+                if (old.Count > 0)
+                    return "the old paths were called: " + string.Join(" ", old);
+            return null;
+        }
+        finally
+        {
+            primary.Dispose();
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
+            (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _sync) = (root, host, sharing, mode, store);
+            Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
+            try { Directory.Delete(area, true); } catch (IOException) { }
+        }
     }
 }
