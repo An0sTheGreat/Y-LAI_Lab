@@ -165,7 +165,7 @@ internal sealed class WebApi(IAppHost host, IUiDispatcher ui)
             ("POST", "/api/upload") => (send, () => Task.FromResult(host.Upload(fileName, body))),
             ("POST", one + "delete") => none, // no id, as with events
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/delete") => (conversations, () => ui.InvokeAsync(() => host.DeleteChat(Id(one, "/delete")))),
-            ("POST", one + "rename" or one + "archive" or one + "move") => none, // no id, as with delete
+            ("POST", one + "rename" or one + "archive" or one + "move" or one + "steer") => none, // no id, as with delete
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/steer") => (send, () => ui.InvokeAsync(() => host.Steer(Id(one, "/steer"), B()))),
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/rename") => (conversations, () => ui.InvokeAsync(() => host.RenameChat(Id(one, "/rename"), B()))),
             ("POST", _) when path.StartsWith(one) && path.EndsWith("/archive") => (conversations, () => ui.InvokeAsync(() => host.ArchiveChat(Id(one, "/archive"), B()))),
@@ -284,6 +284,7 @@ internal sealed class WebApi(IAppHost host, IUiDispatcher ui)
         Check(c == 200 && string.Join(",", list.GetProperty("recents").EnumerateArray().Select(e => e.GetProperty("id").GetString() + ":" + e.GetProperty("worker").GetString()))
             == "first:Lead,second:Coder", "conversations: " + list);
         Check(Get("/api/x").Item1 == 404 && Get("/api/conversation/events").Item1 == 404, "an unknown route");
+        Check(api.Handle("POST", "/api/conversation/steer", new Dictionary<string, string>(), [], "", null).GetAwaiter().GetResult().Status == 404, "steer without an id: 404");
         var (v, voice) = Get("/api/voice"); // the fake supports every family but voice
         Check(v == 501 && voice.GetProperty("error").GetString() == "not available on this PC yet", $"an unsupported family: {v} {voice}");
     }

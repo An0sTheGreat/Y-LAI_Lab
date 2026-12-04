@@ -8,8 +8,8 @@ public static class PlatformPaths
     // $XDG_DATA_HOME/y-lai-lab (default ~/.local/share/y-lai-lab).
     public static string DataRoot(IDictionary? env = null, bool? windows = null)
     {
-        env ??= Environment.GetEnvironmentVariables();
-        string? Get(string k) => env[k] as string is { Length: > 0 } v ? v : null;
+        // without a table, the process's own (case-insensitive on Windows)
+        string? Get(string k) => (env is null ? Environment.GetEnvironmentVariable(k) : env[k] as string) is { Length: > 0 } v ? v : null;
         if (Get("AGENT_ORCHESTRATOR_DATA") is { } over) return over;
         if (windows ?? OperatingSystem.IsWindows())
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Agent Orchestrator");
@@ -29,5 +29,20 @@ public static class PlatformPaths
         Check(DataRoot(new Hashtable(), false) == home && DataRoot(new Hashtable { ["XDG_DATA_HOME"] = "" }, false) == home, "the default under ~/.local/share");
         Check(DataRoot(new Hashtable(), true) == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Agent Orchestrator"), "the Windows root");
         Check(Exe("tailscale", false) == "tailscale" && Exe("tailscale", true) == "tailscale.exe", "executable names");
+        if (OperatingSystem.IsWindows()) // the process's variables by any case, as Windows names them
+        {
+            var before = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
+            try
+            {
+                Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", null);
+                Environment.SetEnvironmentVariable("agent_orchestrator_data", @"C:\lower");
+                Check(DataRoot() == @"C:\lower", "the data override in another case");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("agent_orchestrator_data", null);
+                Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", before);
+            }
+        }
     }
 }

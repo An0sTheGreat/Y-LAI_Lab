@@ -32,13 +32,14 @@ public static class SecretStore
         return OwnFile + label;
     }
 
-    // The secret; null when it is missing, another Windows user's, or damaged.
+    // The secret; null when it is missing, another Windows user's, or damaged. A named value is looked up by the label it names
+    // (a rename whose re-store failed keeps the old one), not the caller's.
     public static string? Unprotect(string label, string stored, bool? windows = null)
     {
         if (stored.StartsWith(Tool, StringComparison.Ordinal))
-            return RunTool(["lookup", "service", "y-lai-lab", "key", label], null) is (0, var found) ? found.TrimEnd('\r', '\n') : null;
+            return RunTool(["lookup", "service", "y-lai-lab", "key", stored[Tool.Length..]], null) is (0, var found) ? found.TrimEnd('\r', '\n') : null;
         if (stored.StartsWith(OwnFile, StringComparison.Ordinal))
-            return File.Exists(SecretFile(label)) ? File.ReadAllText(SecretFile(label)) : null;
+            return SecretFile(stored[OwnFile.Length..]) is var file && File.Exists(file) ? File.ReadAllText(file) : null;
         if (!(windows ?? OperatingSystem.IsWindows()))
             return null; // a DPAPI blob off Windows
         try
@@ -127,6 +128,11 @@ public static class SecretStore
                 Check(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite) &&
                       File.GetUnixFileMode(Path.GetDirectoryName(file)!) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "the file is 0600 in a 0700 folder");
             Check(Unprotect("gone", "file:gone", windows: false) is null && Unprotect("x", "AAAA", windows: false) is null, "a missing file, a DPAPI blob off Windows");
+            // a value is found by the label it names, whatever the caller calls it now (a rename whose re-store failed)
+            Check(Unprotect("renamed", "file:openrouter", windows: false) == "sk-or-2", "a file value by its stored label");
+            RunTool = (args, _) => (0, args is ["lookup", .., "old"] ? "sk-old\n" : "");
+            Check(Unprotect("new", "secret-tool:old", windows: false) == "sk-old", "a keyring value by its stored label");
+            RunTool = (_, _) => (1, "");
             Check(Protect("A/../b", "x", windows: false) == "file:A/../b" && File.Exists(Path.Combine(area, "secrets", "A%2F..%2Fb")), "a label is one file name");
             // SecretStore_Forget: a keyring entry is cleared, a file deleted, a DPAPI blob left alone
             calls.Clear();
