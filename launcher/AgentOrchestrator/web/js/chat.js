@@ -613,6 +613,8 @@ if (typeof document !== 'undefined') {
   document.querySelectorAll('.ctxring[data-ctx]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); pop.hidden = !pop.hidden; }));
   document.addEventListener('click', e => { if (!pop.hidden && !pop.contains(e.target)) pop.hidden = true; });
 
+  // a regular chat's Browser (the header's globe): the Code tab's Browser pane, moved here while it shows
+  registerScreen('browser', { show: async () => (await import('./tools.js')).mountBrowser(document.getElementById('browserhost')) });
   registerScreen('chat', {
     mount() {
       $('#view-chat [data-sheet="sheet-chatmenu"]').addEventListener('click', () => { menu = null; readMenu(); });

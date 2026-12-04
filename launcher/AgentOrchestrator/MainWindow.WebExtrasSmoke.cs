@@ -72,9 +72,9 @@ public partial class MainWindow
                 try
                 {
                     var steer = "/api/conversation/" + open.Id + "/steer";
-                    (status, json) = await Call("GET", "/api/conversation/" + open.Id);
-                    if (status != 200 || !json.Contains("\"queue\":[{\"text\":\"smoke queued\"") || !json.Contains("\"canSteer\":false"))
-                        return "the queue in the conversation: " + status + " " + json;
+                    json = JsonSerializer.Serialize(WebQueue(open.Id)); // what state, hello and the conversation carry
+                    if (!json.StartsWith("[{\"text\":\"smoke queued\"") || !json.Contains("\"canSteer\":false"))
+                        return "the queue the phone gets: " + json;
                     if ((await Call("POST", steer, new { index = 0 })).Status != 409 || !_chatQueue.Contains(queued))
                         return "Send now with no reply running";
                     if ((await Call("POST", steer, new { index = 99 })).Status != 404)

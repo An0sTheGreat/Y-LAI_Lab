@@ -544,7 +544,7 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .page.live img { display: block; width: 100%; height: auto; }
 .page.live > .muted { padding: 18px 16px; margin: 0; }
 .page.live .clickring { right: auto; transform: translate(-50%, -50%); pointer-events: none; }
-#pane-browser .pad { padding: 0 14px 14px; }
+#browserbody .pad { padding: 0 14px 14px; }
 .pad > .rowline { border-bottom: 0; }
 
 /* ============================== settings bits ============================== */
@@ -980,3 +980,6 @@ img.pic { background-size: cover; background-position: center; }
 .queue:has(.qrow) { flex-direction: column; align-items: stretch; gap: 4px; }
 .qrow { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .qrow .qtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg, inherit); }
+
+/* a regular chat's Browser screen (tools.js mountBrowser): the pane's body fills the screen below its header */
+#browserhost { position: relative; flex: 1; min-height: 0; }
