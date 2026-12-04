@@ -1,11 +1,12 @@
 """Host-side command sandbox for Linux (bubblewrap): sandbox.py's AppContainer counterpart, which sandbox.py loads on POSIX.
 
 A command sees the file system read-only, with these replaced by empty tmpfs: /tmp, $HOME, /run (its sockets: the
-session bus, where systemd-run --user would run commands unconfined, docker.sock, the system bus; only DNS's
-/run/systemd/resolve comes back, read-only), the mounted drives (/mnt, /media), the Agent Orchestrator folder and its data
-root (keys). The conversation's granted folders are then bound back (write or read, parents first), so a granted folder in
-a hidden place stays reachable; every .git in a write folder stays read-only. Only real folders are bound: a link a
-command could have made (in a folder it can write) never stands in for a grant, and a .git that is a link is not bound. It runs in its own PID and IPC
+session bus, where systemd-run --user would run commands unconfined, docker.sock, the system bus, systemd-resolved's
+io.systemd.Resolve; with the network granted only resolv.conf's target file comes back, read-only), the mounted drives
+(/mnt, /media), the Agent Orchestrator folder and its data root (keys). The conversation's granted folders are then bound
+back (write or read, parents first), so a granted folder in a hidden place stays reachable; the app folder and data root
+are hidden again when a grant holds them. Every .git in a write folder stays read-only, by its real path. Only real
+folders are bound: a link a command could have made (in a folder it can write) never stands in for a grant. It runs in its own PID and IPC
 namespaces and session, dies with the engine, and has no network unless the network is granted for the command: then
 pasta gives it a network namespace of its own with outbound internet, no port forwarding either way, and the host's
 loopback never mapped in. sandbox.clean_env drops secret-named variables. Nothing runs unconfined: without bwrap (or
@@ -66,8 +67,9 @@ def private_dir(path: Path) -> Path:
     from sandbox import SandboxError
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = os.lstat(path)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-        raise SandboxError(f"{path} is a link, another user's folder or writable by others: the sandbox will not use it")
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise SandboxError(f"{path} is a link or another user's folder: the sandbox will not use it")
+    os.chmod(path, 0o700)  # made group-writable before (umask 002) or by hand: this user's own folder, closed again
     return path
 
 
@@ -104,24 +106,46 @@ def _real(path: str, writable: list[str]) -> str | None:
     return os.path.realpath(path)
 
 
+def _owner(path: str, folders: list[tuple[str, bool]]) -> bool | None:
+    """The flag of the deepest of `folders` ((folder, flag) pairs) holding `path`; a True flag wins a tie. None: none holds it."""
+    held = [(len(Path(f).parts), flag) for f, flag in folders if _inside(path, f)]
+    return max(held)[1] if held else None
+
+
 def bwrap_args(grants: dict[str, str], cwd: str, temp: Path, network: bool) -> list[str]:
     from sandbox import find_git
     home, data = os.path.realpath(str(Path.home())), os.path.realpath(data_root())
     args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", "/run"]
     if os.path.isdir("/var/run") and not os.path.islink("/var/run"):
         args += ["--tmpfs", "/var/run"]  # usually a link to /run, which is hidden already
-    args += ["--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve"]  # DNS (resolv.conf's target); no sockets
-    for hidden in sorted(("/mnt", "/media", str(APP_ROOT), data), key=lambda p: len(Path(p).parts)):  # parents first
-        if os.path.isdir(hidden):
-            args += ["--tmpfs", hidden]
+    resolv = os.path.realpath("/etc/resolv.conf")  # systemd-resolved: /run/systemd/resolve/stub-resolv.conf
+    if network and resolv != "/run" and _inside(resolv, "/run") and os.path.isfile(resolv):
+        args += ["--ro-bind-try", resolv, resolv]  # that file alone: its folder holds the io.systemd.Resolve socket
+    hidden = [h for h in sorted(("/mnt", "/media", str(APP_ROOT), data), key=lambda p: len(Path(p).parts)) if os.path.isdir(h)]
+    args += [a for h in hidden for a in ("--tmpfs", h)]  # parents first
+    temp_real = os.path.realpath(str(temp))
     args += ["--bind", str(temp), str(temp)]
-    writable = [os.path.realpath(p) for p, access in grants.items() if access == "write"] + [os.path.realpath(str(temp))]
-    binds = sorted(((real, access) for p, access in grants.items() if (real := _real(p, writable))),
+    writable = [os.path.realpath(p) for p, access in grants.items() if access == "write"] + [temp_real]
+    found = sorted(((real, access) for p, access in grants.items() if (real := _real(p, writable))),
                    key=lambda b: len(Path(b[0]).parts))  # parents first: a write folder inside a read one stays writable
+    # A write folder whose nearest enclosing grant is a write folder is covered by it: binding it again would only give a
+    # command (of another conversation) a window to swap it for a link between the check above and bwrap's mount.
+    binds = [(real, access) for real, access in found if access != "write"
+             or _owner(real, [(r, a == "write") for r, a in found if r != real]) is not True]
     args += [a for real, access in binds for a in ("--bind" if access == "write" else "--ro-bind", real, real)]
+    # A grant holding the app folder or the data root (keys) bound them back: hidden again, whatever the grant, and then
+    # what must stay visible inside them (the temp folder, grants within them such as the skills folder) is bound back.
+    rehidden = [h for h in hidden if h in (str(APP_ROOT), data) and any(_inside(h, real) for real, _ in binds)]
+    args += [a for h in rehidden for a in ("--tmpfs", h)]
+    inner = sorted(((real, access) for real, access in [*found, (temp_real, "write")]
+                    if any(_inside(real, h) and real != h for h in rehidden)), key=lambda b: len(Path(b[0]).parts))
+    args += [a for real, access in inner for a in ("--bind" if access == "write" else "--ro-bind", real, real)]
+    # Last, so nothing binds over them: every .git in a write folder, by its real path (a .git link into a write folder
+    # -- repo's proj/.git -> ../.repo/projects/proj.git -- included), read-only, unless it lies in a re-hidden folder.
     # ponytail: walks the write trees on every command (find_git's 20000-folder cap), as sync_grants does
-    args += [a for real, access in binds if access == "write" for g in find_git(real)  # last: nothing binds over them
-             if not os.path.islink(g) and _inside(os.path.realpath(g), real) for a in ("--ro-bind", g, g)]
+    owners = [(r, False) for r, a in found if a == "write"] + [(temp_real, False)] + [(h, True) for h in rehidden]
+    gits = dict.fromkeys(os.path.realpath(g) for real, access in binds if access == "write" for g in find_git(real))
+    args += [a for g in gits if _owner(g, owners) is False for a in ("--ro-bind", g, g)]
     args += ["--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session", "--chdir", os.path.realpath(cwd)]
     return args + ([] if network else ["--unshare-net"])
 

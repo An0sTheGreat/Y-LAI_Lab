@@ -239,11 +239,11 @@ RISKY_GIT_CONFIG = re.compile(r"(?im)^\s*(fsmonitor|hookspath|sshcommand|pager|e
                               r"clean|smudge|process|worktree)\s*=|^\s*\[\s*(include|includeif|alias|filter|credential|diff|merge|gpg)\b")
 
 
-def risky_git(dotgit: str) -> str:
+def risky_git(dotgit: str, posix: bool = os.name != "nt") -> str:
     """Why a .git a command made could run code as the user when git runs there (hooks, config that names programs, a
     .git file pointing elsewhere); "" when it holds nothing of that kind."""
     path = Path(dotgit)
-    if os.path.islink(dotgit):  # the Linux sandbox does not bind it read-only: what it points to may be writable
+    if posix and os.path.islink(dotgit):  # Linux binds only a link into a write folder read-only: elsewhere it may be writable
         return "it is a link to another folder, which git would use as this repository"
     if path.is_file():
         return f"it is a .git file pointing to another repository ({path.read_text(encoding='utf-8', errors='replace').strip()[:200]})"
