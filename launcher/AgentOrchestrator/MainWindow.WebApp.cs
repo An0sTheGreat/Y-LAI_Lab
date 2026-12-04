@@ -385,6 +385,8 @@ public partial class MainWindow
             ("POST", "/api/dictate") => await WebDictate(body),
             ("GET", "/api/system") => await WebSystem(),
             ("POST", "/api/unload") => await await Dispatcher.InvokeAsync(WebUnload),
+            ("GET", "/api/memory") => await await Dispatcher.InvokeAsync(() => WebMemory()),
+            ("POST", "/api/memory") => await await Dispatcher.InvokeAsync(() => WebMemorySet(WebBody(body))),
             ("GET", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledge(query)),
             ("POST", "/api/knowledge") => await await Dispatcher.InvokeAsync(() => WebKnowledgeSet(WebBody(body))),
             ("GET", "/api/strata") => await await Dispatcher.InvokeAsync(WebStrata),
@@ -830,6 +832,8 @@ public partial class MainWindow
                 return Fail("system: " + system);
             if (await WebKnowledgeSmoke() is { } knowledge)
                 return Fail("knowledge: " + knowledge);
+            if (await WebMemorySmoke() is { } memory)
+                return Fail("memory: " + memory);
             if (await WebExtrasSmoke() is { } extras)
                 return Fail("extras: " + extras);
             if (await FeedSyncSmoke() is { } feedSync)

@@ -971,3 +971,7 @@ img.pic { background-size: cover; background-position: center; }
 .pullhint::after { content: '↻'; font-size: 22px; line-height: 36px; width: 36px; height: 36px; margin-bottom: 6px; text-align: center; border-radius: 50%;
   background: var(--card, #222); color: var(--muted, #aaa); box-shadow: 0 2px 8px rgba(0,0,0,.3); transition: transform .15s, color .15s; }
 .pullhint.go::after { transform: rotate(180deg); color: var(--accent, #6af); }
+
+/* the drawer's Memory (memory.js): Edit and Delete side by side on each item */
+.mbtns { display: flex; gap: 4px; align-self: flex-start; }
+#view-memory .keyrow select { flex: none; }

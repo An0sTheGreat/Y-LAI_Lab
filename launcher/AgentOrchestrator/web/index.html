@@ -25,6 +25,7 @@
 <script type="module" src="js/strata.js"></script>
 <script type="module" src="js/basalt.js"></script>
 <script type="module" src="js/system.js"></script>
+<script type="module" src="js/memory.js"></script>
 <script type="module" src="js/knowledge.js"></script>
 <script type="module" src="js/viewer.js"></script>
 <script type="module" src="js/dictate.js"></script>
@@ -453,6 +454,20 @@
             </div>
           </section>
 
+          <section class="view spage" id="view-memory">
+            <header class="vhead">
+              <button class="iconbtn" data-back aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+              <div class="vhead-main"><h2 class="vtitle">Memory</h2><small class="vsub">What local models remember about you on this PC. Used in chat with models on this PC only; never sent to hosted models.</small></div>
+            </header>
+            <div class="vbody">
+              <p class="hintline danger tight" id="merror" hidden></p>
+              <p class="hintline" id="mnote" hidden></p>
+              <div class="keyrow"><select id="mkind" aria-label="Kind"><option value="fact">fact</option></select><input id="mtext" enterkeyhint="done" placeholder="Something to remember" aria-label="Something to remember"><button class="btn ghost tight" id="madd">Add</button></div>
+              <p class="secthead" id="mcount">0 ITEMS</p>
+              <div class="list" id="mitems"></div>
+            </div>
+          </section>
+
           <section class="view spage" id="view-knowledge">
             <header class="vhead">
               <button class="iconbtn" data-back aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
@@ -540,6 +555,7 @@
           <p class="secthead">PCS</p>
           <div id="pcList"></div>
           <button class="drawer-item" data-open="view-system"><svg class="ic sm"><use href="#i-gauge"/></svg> System monitoring</button>
+          <button class="drawer-item" data-open="view-memory"><svg class="ic sm"><use href="#i-spark"/></svg> Memory</button>
           <button class="drawer-item" data-open="view-knowledge"><svg class="ic sm"><use href="#i-globe"/></svg> Knowledge</button>
         </div>
         <div class="drawer-foot">
