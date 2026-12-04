@@ -2,7 +2,7 @@
 // Screen modules load as their own <script type="module"> after this one and call registerScreen at their top level;
 // start() runs on DOMContentLoaded, after every module script has run.
 import { api, nextWait, tailnetOf, failAction, baseOf, startBase, gone, latestOnly } from './api.js';
-import { makeRouter, keyboardBox } from './util.js';
+import { makeRouter, keyboardBox, swipeIntent } from './util.js';
 import { h } from './h.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -326,3 +326,51 @@ document.addEventListener('DOMContentLoaded', async () => {
   connect();
   registerWorker();
 });
+
+/* ---------- gestures: a swipe right goes back (on Chats it opens the drawer), a pull down from the top reloads the app ---------- */
+// Never where a swipe is the page's own: a sheet, the drawer, the viewer, the composer, a field, or anything scrolling sideways
+// (a wide table, a code block, the chips). Off while the drawer is pinned. In Safari (not the installed app) a touch from the
+// very left edge is Safari's own back swipe.
+{
+  const pull = h('div', { class: 'pullhint', 'aria-hidden': 'true' });
+  document.body.append(pull);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const sideways = el => {
+    for (; el && el !== document.body; el = el.parentElement)
+      if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    return false;
+  };
+  const atTop = el => { for (; el && el !== document.body; el = el.parentElement) if (el.scrollTop > 0) return false; return true; };
+  let start = null;
+  const reset = () => { pull.style.height = ''; pull.classList.remove('on', 'go'); };
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0], target = e.target;
+    start = e.touches.length !== 1 ? null : {
+      x: t.clientX, y: t.clientY, at: Date.now(), startedAtTop: atTop(target),
+      blocked: pinned.matches || $('#drawer').classList.contains('open') || !$('#viewer').hidden || $('.sheet.open') != null
+        || !!target.closest('.sheet,.viewer,.composer,input,textarea,select,[contenteditable],.drawer') || sideways(target)
+        || (!standalone && t.clientX < 24),
+    };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!start || start.blocked || !start.startedAtTop) return;
+    const t = e.touches[0], dy = t.clientY - start.y, dx = t.clientX - start.x;
+    if (dy > 10 && dy > 2 * Math.abs(dx)) {
+      pull.classList.add('on');
+      pull.classList.toggle('go', dy >= 80);
+      pull.style.height = Math.min(dy, 100) + 'px';
+    } else reset();
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!start) return;
+    const t = e.changedTouches[0];
+    const intent = swipeIntent({ dx: t.clientX - start.x, dy: t.clientY - start.y, ms: Date.now() - start.at, startedAtTop: start.startedAtTop, blocked: start.blocked });
+    start = null;
+    reset();
+    const name = router.stack[router.stack.length - 1].name;
+    if (intent === 'pull') location.reload();
+    else if (intent === 'right' && name === 'chats') toggleDrawer();
+    else if (intent === 'right' && (router.stack.length > 1 || name !== 'chats')) back();
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => { start = null; reset(); }, { passive: true });
+}

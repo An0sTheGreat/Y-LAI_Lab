@@ -125,3 +125,16 @@ test('aspect ratios: flip, portrait, and the presets shown in the current orient
   assert.deepEqual(aspectOptions(presets, '3:2'), [['Custom', 'Custom'], ['1:1', '1:1 Square'], ['5:4', '5:4'], ['3:2', '3:2 Photo']]);
   assert.deepEqual(aspectOptions(presets, '2:3'), [['Custom', 'Custom'], ['1:1', '1:1 Square'], ['4:5', '4:5'], ['2:3', '2:3 Photo']]);
 });
+
+test('swipeIntent: a quick flat swipe right, a pull down from the top; diagonals, short, slow and blocked ones are nothing', async () => {
+  const { swipeIntent } = await import('../js/util.js');
+  const g = o => swipeIntent({ dx: 0, dy: 0, ms: 200, startedAtTop: false, blocked: false, ...o });
+  assert.equal(g({ dx: 90, dy: 10 }), 'right');
+  assert.equal(g({ dx: 90, dy: 60 }), null);
+  assert.equal(g({ dx: 40 }), null);
+  assert.equal(g({ dx: 90, ms: 900 }), null);
+  assert.equal(g({ dx: 90, blocked: true }), null);
+  assert.equal(g({ dx: 5, dy: 100, ms: 300, startedAtTop: true }), 'pull');
+  assert.equal(g({ dx: 5, dy: 100, ms: 300 }), null);
+  assert.equal(g({ dx: -90, dy: 0 }), null);
+});

@@ -27,3 +27,10 @@ test('#sheet-basalt has the Model picker and the Start button basalt.js wires', 
   const s = html.slice(html.indexOf('id="sheet-basalt"'), html.indexOf('id="sheet-confirm"'));
   for (const id of ['sheet-basalt', 'basaltmodel', 'basaltgo']) assert.match(s, new RegExp(`id="${id}"`));
 });
+
+test("Chats' bottom-right has one New chat button (no New project / New code chat)", () => {
+  const v = section('view-chats'), fabs = v.slice(v.indexOf('class="fabs"'), v.indexOf('</div>', v.indexOf('class="fabs"')));
+  assert.equal((fabs.match(/class="fab"/g) || []).length, 1);
+  assert.match(fabs, /<button class="fab" data-newchat>[\s\S]*New chat<\/button>/);
+  assert.doesNotMatch(v, /id="newproject"|data-open="view-code"/);
+});
