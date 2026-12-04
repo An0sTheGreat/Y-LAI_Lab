@@ -23,6 +23,7 @@ internal static class Profiles
         "BrowserUrl", "BrowserOpen",
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced",
         "LoadSeconds", "RemoteHelpShown", "Once",
+        "MultiModel", "HubFitsGpu", // hardware: how many models this PC's GPU holds, and which fit it
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",
         "SyncMode",
         "SidebarSectionsCollapsed", "TodoCollapsed",
