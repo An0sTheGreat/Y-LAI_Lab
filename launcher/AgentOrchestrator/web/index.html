@@ -23,6 +23,7 @@
 <script type="module" src="js/skills.js"></script>
 <script type="module" src="js/agents.js"></script>
 <script type="module" src="js/strata.js"></script>
+<script type="module" src="js/basalt.js"></script>
 <script type="module" src="js/system.js"></script>
 <script type="module" src="js/knowledge.js"></script>
 <script type="module" src="js/viewer.js"></script>
@@ -545,6 +546,7 @@
         <div class="drawer-foot">
           <button class="drawer-item" id="unloadall"><svg class="ic sm"><use href="#i-eject"/></svg> Unload all models</button>
           <button class="drawer-item" id="strata" aria-label="Start Strata on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="stratatext">Start Strata</span></button>
+          <button class="drawer-item" id="basalt" aria-label="Start Basalt on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="basalttext">Start Basalt</span></button>
           <button class="drawer-item" data-open="view-settings"><svg class="ic sm"><use href="#i-gear"/></svg> Settings</button>
         </div>
       </div>
@@ -639,6 +641,19 @@
         <div class="rowline"><div><b>Context</b><small>How much text it remembers. More leaves less graphics memory for experts, so answers can be slower</small></div></div>
         <div class="seg wide" id="stratacontext" aria-label="Context"></div>
         <button class="drawer-item" id="stratago"><svg class="ic sm"><use href="#i-play"/></svg> Start</button>
+        <button class="drawer-item" data-close>Cancel</button>
+      </div>
+
+      <div class="sheet" id="sheet-basalt" role="dialog" aria-label="Start Basalt">
+        <div class="grab"></div>
+        <p class="confirm-title">Start Basalt</p>
+        <p class="hintline tight">On the primary PC; other models there leave the GPU.</p>
+        <p class="hintline tight" id="basaltnone" hidden>No Basalt model found on the primary PC</p>
+        <label class="field"><span>Model</span><select id="basaltmodel"></select></label>
+        <div class="rowline"><div><b>Vision</b><small>On: pictures are read. Off: text only</small></div><button class="switch" id="basaltvision" aria-label="Vision"></button></div>
+        <div class="rowline"><div><b>Context</b><small>How much text it remembers</small></div></div>
+        <div class="seg wide" id="basaltcontext" aria-label="Context"></div>
+        <button class="drawer-item" id="basaltgo"><svg class="ic sm"><use href="#i-play"/></svg> Start</button>
         <button class="drawer-item" data-close>Cancel</button>
       </div>
 

@@ -22,3 +22,8 @@ test('#sheet-strata has the Vision and Projection switches and the Start button 
   const s = html.slice(html.indexOf('id="sheet-strata"'), html.indexOf('id="sheet-confirm"'));
   for (const id of ['stratavision', 'strataprojection', 'stratacontext', 'stratago']) assert.match(s, new RegExp(`id="${id}"`));
 });
+
+test('#sheet-basalt has the Model picker and the Start button basalt.js wires', () => {
+  const s = html.slice(html.indexOf('id="sheet-basalt"'), html.indexOf('id="sheet-confirm"'));
+  for (const id of ['sheet-basalt', 'basaltmodel', 'basaltgo']) assert.match(s, new RegExp(`id="${id}"`));
+});
