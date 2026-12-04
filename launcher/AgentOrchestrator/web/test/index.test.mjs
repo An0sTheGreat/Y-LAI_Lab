@@ -34,3 +34,10 @@ test("Chats' bottom-right has one New chat button (no New project / New code cha
   assert.match(fabs, /<button class="fab" data-newchat>[\s\S]*New chat<\/button>/);
   assert.doesNotMatch(v, /id="newproject"|data-open="view-code"/);
 });
+
+test("the drawer's Memory comes right above Knowledge, and opens #view-memory", () => {
+  const drawer = html.slice(html.indexOf('id="drawer"'), html.indexOf('class="drawer-foot"'));
+  const m = drawer.indexOf('data-open="view-memory"'), k = drawer.indexOf('data-open="view-knowledge"');
+  assert.ok(m > 0 && m < k && !drawer.slice(m + 1, k).includes('data-open='));
+  assert.match(html, /<section class="view spage" id="view-memory">/);
+});
