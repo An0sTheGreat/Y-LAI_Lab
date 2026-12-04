@@ -717,7 +717,7 @@ public partial class MainWindow
         var remote = new LauncherLogic.RemoteRole(ModelShare.ImagesUrl(_settings.ShareHost) + Strata.Prefix.TrimEnd('/'), _strataModel, ModelShare.KeyEnv, "600");
         if (card.Config.Remote == remote)
             return;
-        SetCustomRemote(card, remote);
+        SetCustomRemote(card, remote); // exempt from the worker lock on purpose: Strata's worker follows the model Strata runs
         SyncCustomWorkers();
         SaveWorkers();
         Log($"{Strata.WorkerTitle}: Strata on the primary PC at {remote.BaseUrl}");
