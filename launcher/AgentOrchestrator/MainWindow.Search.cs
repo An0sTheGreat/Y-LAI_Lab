@@ -336,7 +336,7 @@ public partial class MainWindow
         }
         try
         {
-            var tags = SidebarList.Children.OfType<Button>().Select(b => b.Tag as string).ToList();
+            var tags = SidebarList.Children.OfType<Button>().Select(b => b.Tag as string).Where(t => t?.StartsWith("GROUP:") != true).ToList(); // the group headings are not rows
             var at = tags.IndexOf("+Search");
             if (at < 1 || tags[at - 1] != "+New" || tags.IndexOf("+Remote API") < at)
                 return Fail("the Search row is not below New: " + string.Join(",", tags));
