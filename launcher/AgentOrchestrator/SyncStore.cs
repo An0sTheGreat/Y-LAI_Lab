@@ -24,6 +24,8 @@ internal sealed class SyncStore
     private readonly HashSet<(string Kind, string Id)> _outbox = [];
     private long _next; // the last Version this store handed out
 
+    private bool _unreadable; // Open could not read the file (locked, no access): Save leaves it alone
+
     private SyncStore(string path) => _path = path;
 
     public bool Damaged { get; private set; }
@@ -55,7 +57,7 @@ internal sealed class SyncStore
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException)
         {
-            return new SyncStore(store._path) { Damaged = true }; // unreadable: empty in memory, the file stays as it is
+            return new SyncStore(store._path) { Damaged = true, _unreadable = true }; // unreadable: empty in memory, the file stays as it is
         }
         store.PrimaryName = file.Primary ?? "";
         store.Pulled = file.Pulled;
@@ -163,6 +165,8 @@ internal sealed class SyncStore
     // Atomic: a temp file, then moved over records.json.
     public void Save()
     {
+        if (_unreadable) // never write an empty store over a file that could not be read (it may be whole)
+            return;
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList());
         File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(file, Web));
@@ -303,6 +307,17 @@ internal sealed class SyncStore
             var NB = Open(nullBox);
             Assert(NB.Damaged && NB.Records.Count == 0 && Directory.GetFiles(nullBox, "records.json.damaged-*").Length == 1 && !File.Exists(Path.Combine(nullBox, "records.json")),
                 "(h) a null outbox entry is damage: set aside");
+
+            var lockedDir = Path.Combine(root, "L");
+            Directory.CreateDirectory(lockedDir);
+            var lockedFile = Path.Combine(lockedDir, "records.json");
+            File.WriteAllText(lockedFile, "whole");
+            SyncStore L;
+            using (new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.None))
+                L = Open(lockedDir);
+            L.Put("setting", "Theme", J("\"Gold\""), "A", t0);
+            L.Save();
+            Assert(L.Damaged && File.ReadAllText(lockedFile) == "whole", "(h) a store that could not be read never writes over its file");
 
             var later = DateTime.UtcNow;
             SyncRecord Rec(string? kind = "setting", string? id = "Theme", string? device = "A", DateTime? changed = null) =>
