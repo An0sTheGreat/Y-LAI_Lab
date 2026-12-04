@@ -966,9 +966,11 @@ internal static class LauncherLogic
     [System.Runtime.InteropServices.DllImport("ntdll.dll")]
     private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr buffer, int length, out int returned);
 
-    // A process's command line (ProcessCommandLineInformation, Windows 8.1+); null when it cannot be read.
+    // A process's command line (ProcessCommandLineInformation, Windows 8.1+; /proc/<pid>/cmdline elsewhere); null when it cannot be read.
     private static string? CommandLine(Process process)
     {
+        if (!OperatingSystem.IsWindows())
+            return CommandLineOf(process.Id);
         try
         {
             const int ProcessCommandLineInformation = 60;
@@ -988,6 +990,17 @@ internal static class LauncherLogic
             finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer); }
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    // POSIX: /proc/<pid>/cmdline, its NUL-separated arguments joined by spaces; null when it cannot be read or is empty (a zombie).
+    internal static string? CommandLineOf(int pid)
+    {
+        try
+        {
+            var raw = File.ReadAllText($"/proc/{pid}/cmdline").TrimEnd(' ');
+            return raw.Length == 0 ? null : raw.Replace(' ', ' ');
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     // Kills every recorded llama-server (each one's whole tree) and deletes the state file; the file stays if a kill failed.
@@ -1035,10 +1048,25 @@ internal static class LauncherLogic
                 try { process.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } // exited meanwhile
     }
 
-    // Every running process's pid and parent pid (a Toolhelp snapshot).
+    // Every running process's pid and parent pid (a Toolhelp snapshot; /proc/<pid>/stat elsewhere).
     internal static List<(int Pid, int Parent)> ParentPids()
     {
         var list = new List<(int, int)>();
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (var dir in Directory.EnumerateDirectories("/proc"))
+                if (int.TryParse(Path.GetFileName(dir), out var pid))
+                    try
+                    {
+                        // "pid (comm) state ppid ...": comm may hold spaces and ')', so the fields start after the last ')'
+                        var stat = File.ReadAllText(Path.Combine(dir, "stat"));
+                        var fields = stat[(stat.LastIndexOf(')') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (fields.Length > 1 && int.TryParse(fields[1], out var parent))
+                            list.Add((pid, parent));
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // exited meanwhile
+            return list;
+        }
         var snapshot = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
         if (snapshot == -1)
             return list;
@@ -1984,17 +2012,6 @@ internal static class LauncherLogic
         return skipped.ToArray();
     }
 
-    // True when the node, or any ancestor, is a button. A Run inside a TextBlock is not a Visual and
-    // VisualTreeHelper.GetParent throws for it, so non-visuals (and visuals not yet in a visual tree) use the logical tree.
-    public static bool IsInsideButton(System.Windows.DependencyObject? source)
-    {
-        for (; source is not null; source = (source is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
-                 ? System.Windows.Media.VisualTreeHelper.GetParent(source) : null) ?? System.Windows.LogicalTreeHelper.GetParent(source))
-            if (source is System.Windows.Controls.Primitives.ButtonBase)
-                return true;
-        return false;
-    }
-
     // The orchestrator is killed without cleanup, so leave a note on how the next run continues.
     public static string RecordStop(string projectRoot, DateTime when, string activity)
     {
@@ -2032,21 +2049,6 @@ internal static class LauncherLogic
 
     public static string FormatElapsed(System.Diagnostics.Stopwatch watch) =>
         FormatElapsed(watch.IsRunning || watch.Elapsed > TimeSpan.Zero ? watch.Elapsed : null);
-
-    // Dragging the title bar of a maximized window restores it to its pre-maximize size (restore; fallback only when
-    // that is empty) with the cursor at the same fraction of the bar's width and the same height within the bar, kept
-    // on the cursor's monitor work area but never leaving the cursor outside the restored title bar. All in DIPs.
-    public static System.Windows.Rect DragRestoreBounds(System.Windows.Point cursor, System.Windows.Point inBar, double barWidth,
-        double barHeight, System.Windows.Rect restore, System.Windows.Rect workArea, System.Windows.Size fallback)
-    {
-        var size = restore.IsEmpty ? fallback : restore.Size;
-        var left = cursor.X - size.Width * Math.Clamp(inBar.X / barWidth, 0, 1);
-        left = Math.Max(Math.Min(left, workArea.Right - size.Width), workArea.Left);
-        left = Math.Clamp(left, cursor.X - size.Width, cursor.X);
-        var top = Math.Max(cursor.Y - Math.Clamp(inBar.Y, 0, barHeight), workArea.Top);
-        top = Math.Clamp(top, cursor.Y - barHeight, cursor.Y);
-        return new System.Windows.Rect(left, top, size.Width, size.Height);
-    }
 
     // The local runtime: asset picking (no network: the fetch is a lambda), the child environment, the state file, install.
     private static void LlamaSelfTest(string root)
@@ -2274,30 +2276,6 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("ServesModel: the state file's model_file decides whether a model is loaded");
         }
         finally { File.Delete(state); }
-        var work = new System.Windows.Rect(0, 0, 1920, 1040);
-        var restored = new System.Windows.Rect(300, 200, 1000, 600);
-        var fallbackSize = new System.Windows.Size(1400, 860);
-        System.Windows.Rect Drag(double x, double y, double inX, double inY, System.Windows.Rect restore, System.Windows.Rect area)
-        {
-            var r = DragRestoreBounds(new(x, y), new(inX, inY), 1920, 32, restore, area, fallbackSize);
-            if (x < r.Left || x > r.Right || y < r.Top || y > r.Top + 32)
-                throw new InvalidOperationException($"Drag restore left the cursor ({x},{y}) outside the title bar: {r}");
-            return r;
-        }
-        foreach (var x in new[] { 5.0, 960, 1900 }) // left, centre, right of the bar: same fraction of the restored width
-        {
-            var r = Drag(x, 10, x, 10, restored, work);
-            if (r.Size != restored.Size || Math.Abs((x - r.Left) / r.Width - x / 1920) > 1e-9 || r.Top != 0 || r.Left < 0 || r.Right > 1920)
-                throw new InvalidOperationException($"Drag restore at x={x} failed: {r}");
-        }
-        if (Drag(50, 10, 1900, 10, restored, work).Left != 0 || // would hang off the left edge: clamped onto the work area
-            Drag(-960, 10, 960, 10, restored, new(-1920, 0, 1920, 1040)).Left != -1460 || // monitor left of the primary
-            Drag(960, 45, 960, 10, restored, new(0, 40, 1920, 1000)).Top != 40 || // taskbar on top
-            Drag(960, -3, 960, 2, restored, work).Top != -3 || // cursor above the work area: stays in the bar
-            Drag(960, 10, 960, 10, new(0, 0, 2500, 900), work).Left != 0 || // wider than the screen
-            Drag(960, 10, 960, 10, System.Windows.Rect.Empty, work).Size != fallbackSize)
-            throw new InvalidOperationException("Drag restore clamping or fallback failed.");
-
         if (FormatElapsed((TimeSpan?)null) != "—" || FormatElapsed(TimeSpan.FromSeconds(65)) != "1:05" ||
             FormatElapsed(TimeSpan.FromSeconds(3725)) != "1:02:05" || FormatElapsed(TimeSpan.FromHours(25)) != "25:00:00")
             throw new InvalidOperationException("Elapsed time formatting failed.");
@@ -3100,15 +3078,6 @@ internal static class LauncherLogic
             if (TitleProblem("reviewer", "a", peers) is null || TitleProblem(" Planner ", "a", peers) is null || TitleProblem("IMPLEMENTER", "a", peers) is null ||
                 TitleProblem("TESTER", "b", peers) is null || TitleProblem("  ", "a", peers) is null || TitleProblem("tester", "a", peers) is not null || TitleProblem("Docs", "a", peers) is not null)
                 throw new InvalidOperationException("Custom worker title validation failed.");
-            var run = new System.Windows.Documents.Run("12 tokens");
-            var tokens = new System.Windows.Controls.TextBlock();
-            tokens.Inlines.Add(run);
-            var inner = new System.Windows.Controls.TextBlock();
-            var innerRun = new System.Windows.Documents.Run("Settings");
-            inner.Inlines.Add(innerRun);
-            var settingsButton = new System.Windows.Controls.Button { Content = inner };
-            if (IsInsideButton(run) || IsInsideButton(tokens) || IsInsideButton(null) || !IsInsideButton(innerRun) || !IsInsideButton(inner) || !IsInsideButton(settingsButton))
-                throw new InvalidOperationException("Button ancestor detection failed.");
             var copied = InitializeProject(root, testProject, customProject, customConfig);
             if (copied.Length != ProjectFiles.Length || MissingProjectFiles(testProject).Length != 0)
                 throw new InvalidOperationException("Project initialization failed.");

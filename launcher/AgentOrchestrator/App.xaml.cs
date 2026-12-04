@@ -28,6 +28,7 @@ public partial class App : Application
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
             LauncherLogic.SelfTest();
+            WindowLogic.SelfTest();
             ConversationStore.SelfTest();
             Markdown.SelfTest();
             UsageStats.SelfTest();

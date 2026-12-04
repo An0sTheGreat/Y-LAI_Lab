@@ -6748,7 +6748,7 @@ public partial class MainWindow : Window
         GetMonitorInfo(MonitorFromPoint(new NativePoint { X = (int)cursor.X, Y = (int)cursor.Y }, 2 /* nearest */), ref monitor);
         var work = new Rect(fromDevice.Transform(new Point(monitor.Work.Left, monitor.Work.Top)),
             fromDevice.Transform(new Point(monitor.Work.Right, monitor.Work.Bottom)));
-        var bounds = LauncherLogic.DragRestoreBounds(fromDevice.Transform(cursor), inBar, TitleBar.ActualWidth, TitleBar.ActualHeight,
+        var bounds = WindowLogic.DragRestoreBounds(fromDevice.Transform(cursor), inBar, TitleBar.ActualWidth, TitleBar.ActualHeight,
             RestoreBounds, work, new Size(_settings.WindowWidth ?? 1400, _settings.WindowHeight ?? 860));
         WindowState = WindowState.Normal;
         (Left, Top, Width, Height) = (bounds.Left, bounds.Top, bounds.Width, bounds.Height);
