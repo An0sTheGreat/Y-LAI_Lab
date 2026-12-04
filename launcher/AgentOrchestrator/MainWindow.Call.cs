@@ -689,7 +689,7 @@ public partial class MainWindow
         }
         _dictationFeed = f => feed = f;
         _dictationTranscribe = _ => "Hello there";
-        _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput());
+        _speechPlayer = new SpeechPlayer(Stub, () => new TtsEngine.FakeOutput());
         _speechTest = true;
         _callTurnStub = text => // as CallTurn: RunTurn on the call's worker (VOICE), which frees the GPU for the chat model first
         {
@@ -773,7 +773,7 @@ public partial class MainWindow
 
             // A Chatterbox voice, no model loaded: StartCall loads the call's model, then warms Chatterbox; Chatterbox reads the reply
             _settings.Tts.Voice = VoiceChoice.ChatterboxDefault;
-            _speechPlayer = new SpeechPlayer(Stub, () => new Tts.FakeOutput(), new ChatterboxSeam(() => cbWhy, (text, _, _) =>
+            _speechPlayer = new SpeechPlayer(Stub, () => new TtsEngine.FakeOutput(), new ChatterboxSeam(() => cbWhy, (text, _, _) =>
             {
                 lock (spoken)
                     spoken.Add("cb:" + text);

@@ -56,7 +56,7 @@ public partial class MainWindow
             : $"Not installed · {ChatterboxRuntime.DownloadBytes / (double)(1L << 30):0.0} GB download";
     }
 
-    // Reading stops first; the engines reload for the new build on the next sentence (Tts.Synthesize). Nothing is read on its own.
+    // Reading stops first; the engines reload for the new build on the next sentence (TtsEngine.Synthesize). Nothing is read on its own.
     private void ChooseTtsModel(TtsModel model)
     {
         if (_settings.Tts.Model == model.Key)
@@ -76,7 +76,7 @@ public partial class MainWindow
         string? failed = null;
         StopSpeaking();
         StudioStop();
-        Tts.Release();
+        TtsEngine.Release();
         try
         {
             Directory.Delete(model.Folder, recursive: true);

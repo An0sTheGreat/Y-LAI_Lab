@@ -41,23 +41,10 @@ namespace AgentOrchestrator;
 // Integrity = exact sizes + immutable pinned URLs over TLS: a pinned Hugging Face revision, versioned nuget.org packages and
 // content-addressed PyPI wheel paths, each file checked against its expected size; no hashes beyond what those hosts guarantee.
 // Turbo takes no exaggeration or cfg (the torch Turbo ignores them as well); Temperature is used (top-p 0.95).
-internal sealed class ChatterboxVoice
-{
-    public string Name { get; set; } = "";
-    public string Clip { get; set; } = ""; // a 24 kHz mono WAV, a file name under chatterbox\voices\ (or a full path)
-    public double Exaggeration { get; set; } = 0.5;
-    public double Cfg { get; set; } = 0.5;
-    public double Temperature { get; set; } = 0.8;
-    public string Fallback { get; set; } = Tts.Default; // the Kokoro voice that reads when Chatterbox cannot
-
-    public static ChatterboxVoice Default => new() { Name = "Chatterbox default", Clip = ChatterboxRuntime.DefaultClipName };
-}
-
 internal static class ChatterboxRuntime
 {
     private const string Repo = "ResembleAI/chatterbox-turbo-ONNX", Revision = "d21799bd0354adb85e348b8a0442a8405110a2cf";
     private const string OrtVersion = "1.24.4", DirectMlVersion = "1.15.4";
-    internal const string DefaultClipName = "default.wav";
     private static readonly HubDownloadFile[] Models =
     [
         new("tokenizer.json", 3_562_272),
@@ -122,7 +109,7 @@ internal static class ChatterboxRuntime
     // Every file with its expected size, and the default voice: a half-finished install never counts.
     public static bool Ready =>
         Models.All(f => Size(ModelFile(f.Name)) == f.Size) && Needed(Nvidia).All(n => Size(RuntimeFile(n.File)) == n.Size)
-        && Size(Path.Combine(VoicesFolder, DefaultClipName)) > 44;
+        && Size(Path.Combine(VoicesFolder, ChatterboxVoice.DefaultClipName)) > 44;
     public static long InstallBytes => Models.Sum(f => f.Size) + Needed(Nvidia).Sum(n => n.Size); // on disk
     public static long DownloadBytes => Models.Sum(f => f.Size) + PackageBytes + (TtsModels.Ready ? 0 : TtsModels.Find(TtsModels.Chosen).DownloadBytes);
     private static long Size(string path) => new FileInfo(path) is { Exists: true } info ? info.Length : -1;
@@ -193,11 +180,11 @@ internal static class ChatterboxRuntime
             var start = done;
             await TtsModels.Find(TtsModels.Chosen).DownloadAsync(new Relay<(long done, long total)>(p => progress.Report((start + p.done, total))), ct);
         }
-        var clip = Path.Combine(VoicesFolder, DefaultClipName);
+        var clip = Path.Combine(VoicesFolder, ChatterboxVoice.DefaultClipName);
         if (Size(clip) <= 44)
         {
             Directory.CreateDirectory(VoicesFolder);
-            var samples = await Task.Run(() => SpeechText.Sentences(DefaultReference).SelectMany(s => Tts.Synthesize(s, new VoiceChoice(Tts.Default), 1f, ct)).ToArray(), ct);
+            var samples = await Task.Run(() => SpeechText.Sentences(DefaultReference).SelectMany(s => TtsEngine.Synthesize(s, new VoiceChoice(Tts.Default), 1f, ct)).ToArray(), ct);
             Chatterbox.WriteWav(clip + ".incomplete", samples);
             File.Move(clip + ".incomplete", clip, overwrite: true);
         }
@@ -799,14 +786,14 @@ internal static class Chatterbox
         void Cb() => Console.Error.WriteLine($"chatterbox ({Provider}): {Synthesize("Hello there, this is Chatterbox reading.", ChatterboxVoice.Default, CancellationToken.None).Length} samples");
         void Kokoro()
         {
-            var samples = Tts.Synthesize("The quick brown fox jumps over the lazy dog.", new VoiceChoice(Tts.Default), 1f);
+            var samples = TtsEngine.Synthesize("The quick brown fox jumps over the lazy dog.", new VoiceChoice(Tts.Default), 1f);
             WriteWav(wav, samples);
             Console.Error.WriteLine($"kokoro: {samples.Length} samples");
         }
         var code = 0;
         void Stt(string file) => code |= Speech.TranscribeFile(file);
         if (first == "cb") { Cb(); Kokoro(); Stt(wav); }
-        else { Stt(Path.Combine(ChatterboxRuntime.VoicesFolder, ChatterboxRuntime.DefaultClipName)); Kokoro(); Cb(); }
+        else { Stt(Path.Combine(ChatterboxRuntime.VoicesFolder, ChatterboxVoice.DefaultClipName)); Kokoro(); Cb(); }
         foreach (ProcessModule m in Process.GetCurrentProcess().Modules)
             if (m.ModuleName.Contains("onnxruntime", StringComparison.OrdinalIgnoreCase))
                 Console.Error.WriteLine("loaded: " + m.FileName);
