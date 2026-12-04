@@ -101,7 +101,10 @@ internal static class Profiles
 
     // The mode once pairing or a connection code sets ShareHost: Synced, unless the user ever chose Local (its profile exists).
     // A PC Decide put in Local only because it was not connected yet would otherwise stay there, its syncs stopped.
-    public static string AfterPairing(string mode, bool choseLocal) => choseLocal ? mode : "synced";
+    public static string AfterPairing(string mode, bool chose) => chose ? mode : "synced";
+
+    // The user has switched modes at least once: a switch writes the profile it leaves, so either file means a choice was made.
+    public static bool Chose(string folder) => File.Exists(Path.Combine(folder, "local.json")) || File.Exists(Path.Combine(folder, "synced.json"));
 
     // Why a switch from one mode to another is refused; null = allowed (or no switch at all).
     public static string? SwitchRefusal(string from, string to, bool primary, bool connected, bool working) =>
@@ -188,6 +191,15 @@ internal static class Profiles
         Assert(Decide(new AppSettings { ShareHost = "100.1.1.1" }) == "synced" && Decide(new AppSettings()) == "local", "Decide: synced with a ShareHost, else local");
         Assert(AfterPairing("local", false) == "synced", "AfterPairing: an undecided PC moves to Synced");
         Assert(AfterPairing("local", true) == "local" && AfterPairing("synced", true) == "synced", "AfterPairing: a PC that chose Local stays as it is");
+        var chosen = Path.Combine(Path.GetTempPath(), "ao-profiles-chose-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(chosen);
+            Assert(!Chose(chosen), "Chose: no profile file, no choice yet");
+            File.WriteAllText(Path.Combine(chosen, "synced.json"), "{}"); // Synced -> Local writes only synced.json
+            Assert(Chose(chosen), "Chose: a PC that switched Synced -> Local (only synced.json) chose, so pairing keeps it Local");
+        }
+        finally { try { Directory.Delete(chosen, true); } catch (IOException) { } }
 
         Assert(SwitchRefusal("local", "synced", false, true, true) == "Wait for the reply or run to finish, then switch", "refused while working");
         Assert(SwitchRefusal("synced", "local", true, false, false) == "This PC is the primary: its setup is the synced one", "refused on the primary");

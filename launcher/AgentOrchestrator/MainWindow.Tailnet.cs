@@ -121,7 +121,7 @@ public partial class MainWindow
             ApiKeys.Save(ModelShare.KeyEnv, ShareLabel, pairing.Key);
             _settings.ShareHost = RemoteCatalog.ShareHost = host;
             RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
-            _settings.SyncMode = Profiles.AfterPairing(_settings.SyncMode, File.Exists(Profiles.PathOf("local")));
+            PairedWithPrimary();
             _settings.Save();
             RefreshModeSwitch(); // Synced becomes available
             var name = pairing.Name.Length > 0 ? pairing.Name : peer.Name;
