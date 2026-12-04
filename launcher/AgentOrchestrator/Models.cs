@@ -418,6 +418,15 @@ internal sealed class AppSettings
     public List<string> FavoriteSkills { get; set; } = []; // skill names starred on the Skills page (any case)
     public bool SlashFavoritesOnly { get; set; } // the "/" list's Show Favorites: only starred skills (commands always show)
     public string StrataProjectionFile { get; set; } = ""; // Projection on: this vector (.gguf) in place of the install's, while it exists; "" = the install's
+    // Start Basalt (Basalt.cs): its exe ("" = basalt.exe on PATH, else the default build), the folder searched for packs ("" =
+    // Basalt.DefaultModelsDir), the last chosen pack (full path) and the popover's last choices. OneAtATime: --max-running 1.
+    public string BasaltExe { get; set; } = "";
+    public string BasaltModelsDir { get; set; } = "";
+    public string BasaltPack { get; set; } = "";
+    public bool BasaltVision { get; set; } = true;
+    public int BasaltContext { get; set; } = Strata.DefaultContext;
+    public bool BasaltOneAtATime { get; set; } = true;
+    public int BasaltPort { get; set; } = Basalt.DefaultPort;
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).

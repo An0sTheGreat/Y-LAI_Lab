@@ -58,6 +58,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
             Profiles.SelfTest();
             Strata.SelfTest();
+            Basalt.SelfTest();
             SystemStats.SelfTest();
             WebServer.SelfTest();
             LocalApi.SelfTest();
