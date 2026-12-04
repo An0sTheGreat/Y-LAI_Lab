@@ -1,6 +1,6 @@
 # Synced build: Local, Synced and Remote modes
 
-Status: design, awaiting Jordan's approval (2026-12-04). Approach chosen: **1, one sync system run by the primary PC**.
+Status: design approved by Jordan (2026-12-04). Approach chosen: **1, one sync system run by the primary PC**.
 This document is the reference for the whole build; the implementation plan will be written from it.
 
 ## 1. Why
