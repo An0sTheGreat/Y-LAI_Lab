@@ -12,7 +12,7 @@ import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 // The engine's deltas carry no section breaks: a text delta after a tool row (or anything not text) starts a new section.
 // refetch: load the conversation again. reopen: close the stream and open it again (a fresh hello replaces the parts).
 // suggestion: the last reply's suggested next message (the chip above the box), '' when none; a turn running clears it.
-export const emptyLive = () => ({ busy: false, queued: 0, prompt: null, status: '', parts: [], context: null, refetch: false, reopen: false, turn: 0, epoch: 0, suggestion: '' });
+export const emptyLive = () => ({ busy: false, queued: 0, queue: [], prompt: null, status: '', parts: [], context: null, refetch: false, reopen: false, turn: 0, epoch: 0, suggestion: '' });
 
 const picture = path => '/api/file?path=' + encodeURIComponent(path);
 // The PC path of a generated picture's URL (one in an images folder), which a long press may delete; null for the user's photos
@@ -53,11 +53,11 @@ export function applyEvent(s, ev) {
       const parts = ev.events?.length ? ev.events.reduce((r, e) => applyEvent(r, e), { ...emptyLive(), parts: [], turn: 0 }).parts
         : ev.reply?.text ? [{ t: 'text', text: ev.reply.text, turn: 0 }] : [];
       if (ev.picture) parts.push({ ...card(ev.picture), turn: 0 }); // a picture in progress: its card at once
-      return { ...s, refetch: true, busy: !!ev.busy, queued: ev.queued || 0, prompt: ev.prompt || null, status: ev.reply?.status || '', parts, turn: 0, epoch: s.epoch + 1,
+      return { ...s, refetch: true, busy: !!ev.busy, queued: ev.queued || 0, queue: ev.queue || [], prompt: ev.prompt || null, status: ev.reply?.status || '', parts, turn: 0, epoch: s.epoch + 1,
         suggestion: ev.busy ? '' : s.suggestion };
     }
     case 'state':
-      return { ...s, busy: !!ev.busy, queued: ev.queued || 0, prompt: ev.prompt || null, status: ev.status || '', suggestion: ev.busy ? '' : s.suggestion };
+      return { ...s, busy: !!ev.busy, queued: ev.queued || 0, queue: ev.queue || [], prompt: ev.prompt || null, status: ev.status || '', suggestion: ev.busy ? '' : s.suggestion };
     case 'suggestion': // after the reply (MainWindow.Chat.cs SuggestionLine): one, until the next turn
       return { ...s, suggestion: String(ev.text || '').trim() };
     case 'delta':
@@ -429,7 +429,15 @@ if (typeof document !== 'undefined') {
     view.querySelector('[data-stop]').classList.toggle('hidden', !live.busy);
     const n = live.queued, queue = view.querySelector('.queue');
     queue.classList.toggle('hidden', !n);
-    queue.replaceChildren(h('span', { class: 'dot live' }), ` ${n} message${n === 1 ? '' : 's'} queued`);
+    // one row per queued message (the PC's rows): Queued or Steering…, its text, and Send now while the running reply takes it
+    queue.replaceChildren(...(live.queue.length ? live.queue.map((m, index) => h('div', { class: 'qrow' },
+      h('span', { class: 'dot live' }), h('small', {}, m.steering ? 'Steering…' : 'Queued'),
+      h('span', { class: 'qtext' }, (m.text || '(attachments)') + (m.files ? ` · ${m.files} attachment${m.files === 1 ? '' : 's'}` : '')),
+      m.canSteer && h('button', { class: 'btn ghost tight', onclick: e => {
+        e.currentTarget.disabled = true;
+        post('steer', { index }).catch(fail);
+      } }, 'Send now')))
+      : [h('span', { class: 'dot live' }), ` ${n} message${n === 1 ? '' : 's'} queued`]));
   }
 
   // Per frame only the live reply's nodes are replaced; the saved messages' nodes are built when a load lands (`all`).
