@@ -251,17 +251,18 @@ public partial class MainWindow
         finally { BasaltPill.IsEnabled = true; }
     }
 
-    // The primary PC: `basalt.exe serve` with the pack (one of this PC's: another PC may name any path), polled until ready.
-    private Task<string?> BasaltStartHereAsync(string pack, bool vision, int? context = null)
+    // The primary PC: the other models leave the GPU (as Strata's start: the card holds one), then `basalt.exe serve` with the
+    // pack (one of this PC's: another PC may name any path), polled until ready.
+    private async Task<string?> BasaltStartHereAsync(string pack, bool vision, int? context = null)
     {
         if (_basaltState != "off")
-            return Task.FromResult<string?>(null);
+            return null;
         var dir = BasaltModelsDir;
         var packs = Basalt.FindPacks(dir);
         if (packs.Count == 0)
-            return Task.FromResult<string?>($"No Basalt model found in {dir}");
+            return $"No Basalt model found in {dir}";
         if (!packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
-            return Task.FromResult<string?>("That model is not one of this PC's Basalt models");
+            return "That model is not one of this PC's Basalt models";
         var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.BasaltContext;
         var log = Path.Combine(LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
@@ -270,13 +271,18 @@ public partial class MainWindow
             foreach (var old in Directory.GetFiles(LogsRoot, "basalt-*.log"))
                 try { File.Delete(old); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // still held: kept
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return Task.FromResult<string?>("The log folder cannot be written: " + x.Message); }
-        _basaltGen++;
-        (_basaltState, _basaltError, _basaltSince, _basaltPack, _basaltLog, _basaltContextSize, _basaltModel) = ("starting", "", DateTime.Now, pack, log, size, "");
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return "The log folder cannot be written: " + x.Message; }
+        var gen = ++_basaltGen;
+        (_basaltState, _basaltError, _basaltSince, _basaltPack, _basaltLog, _basaltContextSize, _basaltModel, _basaltServer) = ("starting", "", DateTime.Now, pack, log, size, "", null);
         RefreshBasalt();
+        UnloadLocalModels();
+        await UnloadSharedChatModelsAsync(CancellationToken.None);
+        await StrataMakeWayAsync("Basalt");
+        if (gen != _basaltGen)
+            return null; // stopped meanwhile
         _basaltServer = Basalt.Spawn(Basalt.Exe(_settings.BasaltExe), Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, _settings.BasaltOneAtATime), log);
         Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}, context {size / 1024}k, port {_settings.BasaltPort})");
-        return Task.FromResult<string?>(null);
+        return null;
     }
 
     // Every Basalt server running ends: the one started here, and one started by hand or before AO (the pill showed it running).
@@ -295,6 +301,52 @@ public partial class MainWindow
         Log($"Basalt stopped ({left.Count} process(es) ended)");
         return null;
     }
+
+    // The Basalt a picture pushed off the GPU (its pack, vision and context; null: none): it starts again after the last image
+    // job (RestoreAfterImageAsync), as Strata does.
+    private (string Pack, bool Vision, int Context)? _restoreBasalt;
+
+    // Basalt makes way for another model on this GPU (the primary only), as StrataMakeWayAsync: done when the stop is, or after
+    // Basalt.MakeWayBound. Any thread.
+    private async Task BasaltMakeWayAsync(string why)
+    {
+        if (_settings.ShareHost.Length > 0 || _basaltState == "off")
+            return;
+        var stop = Dispatcher.InvokeAsync(async () =>
+        {
+            if (_basaltState == "off")
+                return;
+            Log($"Basalt stopped to make room for {why}");
+            await BasaltStopHereAsync();
+        }).Task.Unwrap();
+        if (await Task.WhenAny(stop, Task.Delay(Basalt.MakeWayBound)) != stop)
+            Dispatcher.Invoke(() => Log($"Basalt had not stopped after {Basalt.MakeWayBound.TotalSeconds:0} s; {why} goes ahead"));
+    }
+
+    // Unload all on the primary PC: Basalt as the pill knows it, then any Basalt server still running (one the pill never saw,
+    // still loading by hand, say), ended; nothing comes back after a picture. Any thread.
+    private async Task BasaltSweepAsync(string why)
+    {
+        if (_settings.ShareHost.Length > 0)
+            return;
+        await BasaltMakeWayAsync(why);
+        var left = await Task.Run(() =>
+        {
+            var found = Basalt.Leftovers();
+            foreach (var (pid, _) in found)
+                Basalt.Kill(pid);
+            return found;
+        });
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (left.Count > 0)
+                Log($"{why}: ended {left.Count} Basalt process(es) still running ({string.Join(", ", left.Select(l => $"{l.Name} {l.Pid}"))})");
+            _restoreBasalt = null;
+        });
+    }
+
+    // Any model about to load on this GPU (a local chat model, a shared one, an image model, a project run): Strata and Basalt leave.
+    private Task GpuMakeWayAsync(string why) => Task.WhenAll(StrataMakeWayAsync(why), BasaltMakeWayAsync(why));
 
     // The primary PC: a custom worker goes to the local Basalt. One already pointing at it (whatever its name) is the one; else one
     // titled "Basalt"; else a new one.
@@ -508,6 +560,7 @@ public partial class MainWindow
         File.WriteAllText(one, "");
         File.WriteAllText(two, "");
         (_settings.BasaltModelsDir, _settings.BasaltExe, _settings.BasaltPort) = (tmp, @"X:\Smoke\basalt.exe", 18090);
+        var runner = Strata.Runner; // checks 12-15 fake Strata's CLI
         try
         {
             // Answers the popover the next press opens: Model, Vision, Context (null = as shown), then Start or a dismissal.
@@ -620,8 +673,103 @@ public partial class MainWindow
                 return Fail("10: the popover with no packs does not say so or leaves Start enabled");
             if (!await opened || await Task.WhenAny(pressed, Task.Delay(5000)) != pressed || Spawns().Length > 0)
                 return Fail("10: the popover with no packs");
+
+            // One model on the GPU. Strata's CLI is faked as --strata-smoke fakes it; its calls go into spawns too, so the order shows.
+            File.WriteAllText(two, "");
+            var basaltAtLaunch = "";
+            Strata.Runner = (_, _, args, _) =>
+            {
+                lock (spawns)
+                    spawns.Add("strata " + string.Join(' ', args));
+                if (args is ["launch", "--preset", ..])
+                    basaltAtLaunch = _basaltState;
+                return Task.FromResult(args switch
+                {
+                    ["launch", "--list-presets", ..] => (0, """{"ok": true, "presets": [{"name": "Best Speed"}]}"""),
+                    ["launch", "--status", ..] => (0, """{"ok": true, "running": [{"name": "best-speed", "profile": "launch-best-speed", "state": "ready"}]}"""),
+                    _ => (0, """{"ok": true}"""),
+                });
+            };
+            async Task<string?> Running()
+            {
+                health = (200, Ready);
+                if (await BasaltStartHereAsync(two, false) is { } error)
+                    return error;
+                if (!await Until(() => _basaltState == "running"))
+                    return "Basalt never came up";
+                lock (spawns) spawns.Clear();
+                lock (killed) killed.Clear();
+                return null;
+            }
+            bool Killed(int pid) { lock (killed) return killed.Contains(pid); }
+            // 11. A local worker's turn makes Basalt leave; a Basalt worker's (a remote one) does not.
+            var local = new RoleCard("cw-smoke-local", "Smoke local", custom: true) { Config = new WorkerSetting { Id = "cw-smoke-local", Title = "Smoke local", Custom = true } };
+            _cards.Add(local);
+            try
+            {
+                if (await Running() is { } e11) return Fail("11: " + e11);
+                FreeGpuForChat(worker.Role);
+                await Task.Delay(300);
+                if (_basaltState != "running" || Killed(4242))
+                    return Fail($"11: a Basalt worker's turn: state {_basaltState}, killed [{string.Join(",", killed)}]");
+                FreeGpuForChat(local.Role);
+                if (!await Until(() => Killed(4242) && _basaltState == "off"))
+                    return Fail($"11: a local worker's turn: state {_basaltState}, killed [{string.Join(",", killed)}]");
+            }
+            finally { _cards.Remove(local); }
+            // 12. Strata's start while Basalt runs: Basalt is off before Strata's launch.
+            if (await Running() is { } e12) return Fail("12: " + e12);
+            if (await StrataStartHereAsync(true, true) is { } strataError || basaltAtLaunch != "off" || !Killed(4242) || !Spawns().Contains("strata launch --preset"))
+                return Fail($"12: Strata's start: Basalt {basaltAtLaunch} at the launch, killed [{string.Join(",", killed)}], calls [{Spawns()}]");
+            await StrataStopHereAsync();
+            // 13. Basalt's start while Strata runs: `launch --stop` before the spawn.
+            lock (spawns) spawns.Clear();
+            health = (0, "");
+            _strataState = "running";
+            await BasaltStartHereAsync(two, false);
+            var calls = Spawns();
+            if (calls.IndexOf("strata launch --stop") is not (>= 0 and var stopAt) || calls.IndexOf("basalt.exe serve") < stopAt || _strataState != "off")
+                return Fail($"13: Basalt's start while Strata runs: [{calls}], Strata {_strataState}");
+            await BasaltStopHereAsync();
+            // 14. Unload all with Basalt off but a Basalt process left: it is ended, and nothing comes back after a picture.
+            var leftovers = Basalt.Leftovers;
+            Basalt.Leftovers = () => [(5151, "basalt")];
+            _restoreBasalt = (two, false, 262144);
+            try
+            {
+                await UnloadAllAsync();
+                if (!Killed(5151) || _restoreBasalt is not null)
+                    return Fail($"14: Unload all: killed [{string.Join(",", killed)}], restore {_restoreBasalt}");
+            }
+            finally { Basalt.Leftovers = leftovers; }
+            // 15. A picture pushes Basalt off and it comes back with the same pack and context; with Keep both on it does not.
+            var (keepBoth, loadedStub) = (_settings.ImageKeepBoth, _modelsLoadedStub);
+            try
+            {
+                (_settings.ImageKeepBoth, _modelsLoadedStub) = (false, () => false);
+                foreach (var keep in new[] { false, true })
+                {
+                    if (await Running() is { } e15) return Fail("15: " + e15);
+                    try { await StartImageServerAsync([], CancellationToken.None); }
+                    catch (Exception) { } // no sd-server in the smoke's data folder: only the make-way before it matters
+                    if (_basaltState != "off" || !Killed(4242) || _restoreBasalt is not var (pack, _, context) || pack != two || context != 262144)
+                        return Fail($"15: the picture: state {_basaltState}, restore {_restoreBasalt}");
+                    lock (spawns) spawns.Clear();
+                    _settings.ImageKeepBoth = keep;
+                    await RestoreAfterImageAsync();
+                    var again = Spawns().Contains($"--model {two} ") && Spawns().Contains("--max-context 262144");
+                    if (again == keep || _restoreBasalt is not null)
+                        return Fail($"15: the restore with Keep both {keep}: spawns [{Spawns()}]");
+                    await BasaltStopHereAsync();
+                }
+            }
+            finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
             return true;
         }
-        finally { Directory.Delete(tmp, true); }
+        finally
+        {
+            Directory.Delete(tmp, true);
+            Strata.Runner = runner;
+        }
     }
 }

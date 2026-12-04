@@ -546,6 +546,7 @@ public partial class MainWindow
         RefreshStrata();
         UnloadLocalModels();
         await UnloadSharedChatModelsAsync(CancellationToken.None);
+        await BasaltMakeWayAsync("Strata");
         var (code, output) = _settings.StrataPreset.Trim().Length > 0 ? (0, "") : await StrataRunAsync("launch", "--list-presets", "--output", "json");
         if (Strata.Preset(_settings.StrataPreset, output) is not { } preset)
             return code != 0 ? Strata.Message(output) ?? $"strata exited with code {code}" : "no Strata launch preset found (strata launch --list-presets)";

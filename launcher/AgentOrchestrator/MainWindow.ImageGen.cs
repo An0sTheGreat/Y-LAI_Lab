@@ -1262,22 +1262,22 @@ public partial class MainWindow
             _restoreShared ??= (await UnloadSharedChatModelsAsync(ct)).FirstOrDefault();
     }
 
-    // The text model a picture pushed off the GPU (Strata, the shared chat model; null: none): when the image jobs are done the
-    // image model leaves and it loads again (RestoreAfterImageAsync). A local chat model needs none: the next message loads it.
+    // The text model a picture pushed off the GPU (Strata, the shared chat model, Basalt's _restoreBasalt; null: none): when the
+    // image jobs are done the image model leaves and it loads again (RestoreAfterImageAsync). A local chat model needs none: the next message loads it.
     private (bool Vision, bool Projection, int Context)? _restoreStrata;
     private string? _restoreShared;
     private bool _chatPicture; // a chat's own picture is being made (PaintForChatAsync): Keep both does not keep its model
 
-    // After the last image job: unless Keep both is on, or something else holds the GPU by now (a local chat model, Strata started
-    // meanwhile), the image model stops and the text model it displaced starts again. A running turn does not hold it back: the
-    // chat's own picture (generate_image, /image) on a Strata worker needs Strata back; a shared model waits for no turn.
+    // After the last image job: unless Keep both is on, or something else holds the GPU by now (a local chat model, Strata or
+    // Basalt started meanwhile), the image model stops and the text model it displaced starts again. A running turn does not hold
+    // it back: the chat's own picture (generate_image, /image) on a Strata (Basalt) worker needs it back; a shared model waits for no turn.
     private async Task RestoreAfterImageAsync()
     {
-        var (strata, shared) = (_restoreStrata, _restoreShared);
-        if (strata is null && shared is null)
+        var (strata, basalt, shared) = (_restoreStrata, _restoreBasalt, _restoreShared);
+        if (strata is null && basalt is null && shared is null)
             return;
-        (_restoreStrata, _restoreShared) = (null, null);
-        if (_settings.ImageKeepBoth && !_chatPicture || ModelsLoaded || _strataState != "off" || strata is null && ChatModelsInUse)
+        (_restoreStrata, _restoreBasalt, _restoreShared) = (null, null, null);
+        if (_settings.ImageKeepBoth && !_chatPicture || ModelsLoaded || _strataState != "off" || _basaltState != "off" || strata is null && basalt is null && ChatModelsInUse)
             return;
         StopImageServer();
         if (strata is var (vision, projection, context))
@@ -1285,6 +1285,12 @@ public partial class MainWindow
             Log("Image done: Strata starts again");
             if (await StrataStartHereAsync(vision, projection, context > 0 ? context : null) is { } error)
                 StrataFailed(error);
+        }
+        else if (basalt is var (pack, basaltVision, basaltContext))
+        {
+            Log("Image done: Basalt starts again");
+            if (await BasaltStartHereAsync(pack, basaltVision, basaltContext > 0 ? basaltContext : null) is { } error)
+                BasaltFailed(error);
         }
         else if (shared is not null)
         {
@@ -1300,7 +1306,7 @@ public partial class MainWindow
     private async Task FreeGpuForChatAsync(string role)
     {
         if (LocalWorker(role))
-            await StrataMakeWayAsync("a chat model");
+            await GpuMakeWayAsync("a chat model");
         FreeGpuForChat(role);
     }
 
@@ -1308,7 +1314,7 @@ public partial class MainWindow
     private void FreeGpuForChat(string? role = null)
     {
         if (role is null || LocalWorker(role))
-            _ = StrataMakeWayAsync("a chat model");
+            _ = GpuMakeWayAsync("a chat model");
         // Chatterbox (about 3.5 GB of GPU, Chatterbox.NeedBytes) leaves first when the chat model would not fit beside it: in the
         // background (its read is cancelled, then the engine freed), never waited on here; FreeGpuBytes is the cached value.
         // While the chat model loads it does not load again (reads go to Kokoro), at most 5 minutes. A call whose voice fits beside
@@ -1841,12 +1847,13 @@ public partial class MainWindow
             Log($"Image Gen failed: {x.Message}");
             result = "ERROR: " + x.Message;
         }
-        // A Strata worker's turn: the picture pushed Strata off and it is starting again (RestoreAfterImageAsync); the reply carries
-        // on once it is back, or the turn's next call would find no Strata. The turn's Stop (its process ends) ends the wait.
-        while (asker is not null && asker == _chatProcess && !asker.HasExited && StrataWorker(_turnRole) && _strataState == "starting")
+        // A Strata (Basalt) worker's turn: the picture pushed it off and it is starting again (RestoreAfterImageAsync); the reply
+        // carries on once it is back, or the turn's next call would find none. The turn's Stop (its process ends) ends the wait.
+        while (asker is not null && asker == _chatProcess && !asker.HasExited
+            && (StrataWorker(_turnRole) && _strataState == "starting" || BasaltWorker(_turnRole) && _basaltState == "starting"))
         {
-            var since = DateTime.Now - _strataSince;
-            SetChatStatus($"Waiting for Strata to start again… {(int)since.TotalMinutes}:{since.Seconds:00}");
+            var (name, since) = _basaltState == "starting" && BasaltWorker(_turnRole) ? ("Basalt", DateTime.Now - _basaltSince) : ("Strata", DateTime.Now - _strataSince);
+            SetChatStatus($"Waiting for {name} to start again… {(int)since.TotalMinutes}:{since.Seconds:00}");
             _llamaProgressMs = _clockMs(); // a live status: the silence timer leaves it alone (ShowQuiet)
             await Task.Delay(1000);
         }
@@ -2124,7 +2131,9 @@ public partial class MainWindow
             return false;
         if (_strataState != "off" && _settings.ShareHost.Length == 0)
             _restoreStrata ??= (_settings.StrataVision, _settings.StrataProjection, _strataContextSize);
-        await StrataMakeWayAsync("an image model");
+        if (_basaltState != "off" && _settings.ShareHost.Length == 0)
+            _restoreBasalt ??= (_basaltPack, _settings.BasaltVision, _basaltContextSize);
+        await GpuMakeWayAsync("an image model");
         StopImageServer();
         ImageStatus("Loading…", indeterminate: true);
         using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))

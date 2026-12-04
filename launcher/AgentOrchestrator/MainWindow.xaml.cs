@@ -243,12 +243,12 @@ public partial class MainWindow : Window
     }
 
     private string RunLead => CodeTarget()?.Role ?? "planner";
-    // Strata makes way when any worker of the run is a local model; not awaited: StartCodeProject and the web app read _process as
+    // Strata and Basalt make way when any worker of the run is a local model; not awaited: StartCodeProject and the web app read _process as
     // soon as Start_Click reaches its first await.
     private void StrataMakeWayForRun()
     {
         if (RunRoles.Any(LocalWorker))
-            _ = StrataMakeWayAsync("a project run");
+            _ = GpuMakeWayAsync("a project run");
     }
 
     // The run's workers: the Lead, the Reviewer (not solo), the Implementer (tri).
