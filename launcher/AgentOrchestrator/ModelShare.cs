@@ -76,13 +76,17 @@ internal static class ModelShare
         ("speculative_type", ["spec-type"], v => v == "none" || v.StartsWith("draft-", StringComparison.Ordinal)), // the app's off/auto/mtp need the model: left out
     ];
 
+    // The app's speculative choice as llama-server's --spec-type, as orchestrator.py SPEC_TYPES maps it: off and the model's
+    // built-in MTP layers need no drafter file; auto, dspark and dflash do (the engine finds it), so they stay as they are and are left out.
+    private static string SpecType(string choice) => choice switch { "off" => "none", "mtp" => "draft-mtp", _ => choice };
+
     // The preset keys for saved load options (auto_load key -> value, a list comma-joined) and llama_extra_args: -t N and
     // --long value pairs become keys (they win, as in llama_args); anything else (short flags, bare switches) is skipped.
     public static List<(string Key, string Value)> LoadOptions(IReadOnlyDictionary<string, string> options, IReadOnlyList<string> extraArgs)
     {
         var ini = new List<(string Key, string Value)>();
         foreach (var (key, names, keep) in LoadKeys)
-            if (options.GetValueOrDefault(key)?.Trim() is { Length: > 0 } value && keep(value))
+            if (options.GetValueOrDefault(key)?.Trim() is { Length: > 0 } raw && (key == "speculative_type" ? SpecType(raw) : raw) is var value && keep(value))
                 ini.AddRange(names.Select(n => (n, value)));
         for (var i = 0; i + 1 < extraArgs.Count; i++)
             if ((extraArgs[i] == "-t" ? "threads" : extraArgs[i].StartsWith("--", StringComparison.Ordinal) && extraArgs[i].Length > 2 ? extraArgs[i][2..] : null) is { } name &&
@@ -334,7 +338,10 @@ internal static class ModelShare
             """), []);
         Check(Ini([new("Big-MoE", @"W:\m\Big-MoE.gguf", null, moe)]) ==
             "version = 1\n\n[Big-MoE]\nmodel = W:\\m\\Big-MoE.gguf\nctx-size = 65536\ncache-type-k = q8_0\ncache-type-v = q8_0\nn-cpu-moe = 39\n" +
-            "tensor-split = 3,1\nflash-attn = on\nthreads = 8\n", "a shared model's own load options: " + string.Join("; ", moe));
+            "tensor-split = 3,1\nspec-type = none\nflash-attn = on\nthreads = 8\n", "a shared model's own load options: " + string.Join("; ", moe));
+        Check(LoadOptions(new Dictionary<string, string> { ["speculative_type"] = "mtp" }, []).SequenceEqual([("spec-type", "draft-mtp")]) &&
+            LoadOptions(new Dictionary<string, string> { ["speculative_type"] = "auto" }, []).Count == 0,
+            "a preset's MTP reaches the shared model (draft-mtp); auto, which needs a drafter file, is left out");
         Check(SavedLoad(@"D:\x\Q.gguf", "Q  ·  Q4", null, [new() { Model = "Q  ·  Q4", Options = { ["n_cpu_moe"] = "12", ["llama_extra_args"] = "--threads 6" } }])
             .SequenceEqual([("n-cpu-moe", "12"), ("threads", "6")]) && SavedLoad(@"D:\x\Q.gguf", "Q", null, []).Count == 0, "load options from a model preset, and none");
         // /share/load: the options over the saved ones become this PC's own for that model, and SavedLoad takes them before the worker's

@@ -1316,8 +1316,9 @@ public partial class MainWindow
             var (quants, others) = (groups[2].Items, groups[3].Items);
             void Apply(ModelPreset preset)
             {
-                // values only; load options only with a model to load (Save would refuse them)
-                var load = hasModel && !remoteMode();
+                // values only; load options only with a model to load (Save would refuse them), or for the primary PC's shared
+                // model, whose load options these rows are (Save posts them there, POST /share/load)
+                var load = hasModel && !remoteMode() || primaryLoad is not null && remoteMode();
                 foreach (var (key, value) in preset.Options)
                     if (value.Trim().Length > 0 && editors.TryGetValue(key, out var editor) && (load || ModelOptions.All.First(o => o.Key == key).Target != "auto_load"))
                         SetValue(editor, value);
