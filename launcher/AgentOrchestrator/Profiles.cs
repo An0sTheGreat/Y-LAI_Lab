@@ -24,6 +24,7 @@ internal static class Profiles
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced",
         "LoadSeconds", "RemoteHelpShown", "Once",
         "MultiModel", "HubFitsGpu", // hardware: how many models this PC's GPU holds, and which fit it
+        "ImageParts", "ImageLoras", // the image files picked on this PC (text encoders, LoRAs)
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",
         "SyncMode",
         "SidebarSectionsCollapsed", "TodoCollapsed",
