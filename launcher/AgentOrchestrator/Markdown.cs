@@ -32,7 +32,7 @@ internal static class Markdown
     private static readonly Regex Rule = new(@"^\s{0,3}([-*_])(\s*\1){2,}\s*$");
     private static readonly Regex Item = new(@"^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$");
     private static readonly Regex Fence = new(@"^\s*(```|~~~)\s*([\w#+.-]*)");
-    private static readonly Regex TableRule = new(@"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$");
+    private static readonly Regex TableRule = new(@"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$"); // GitHub's rule: one dash or more per column
     private static readonly Regex Inline = new(
         @"(?<code>`+)(?<codetext>.+?)\k<code>|!\[(?<ialt>[^\]]*)\]\((?<iurl><[^>]+>|[^)]+?)(?:\s+""[^""]*"")?\)|\*\*(?<bold>.+?)\*\*|(?<!\w)__(?<bold2>.+?)__(?!\w)|~~(?<strike>.+?)~~|" +
         @"\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)(?:\s+""[^""]*"")?\)|(?<!\*)\*(?![\s*])(?<em>.+?)(?<!\s)\*|(?<!\w)_(?![\s_])(?<em2>.+?)(?<!\s)_(?!\w)|" +
@@ -856,6 +856,9 @@ internal static class Markdown
     // recurse until the stack overflowed, which ends the app without any error).
     public static void SelfTest()
     {
+        // a table whose divider row has fewer than three dashes per column (|:--|:--:|--:|) is still a table, as on GitHub
+        if (ToDocument("| Day | Total |\n|:--|--:|\n| Mon | $5 |", 14).Blocks.OfType<Table>().Count() != 1)
+            throw new InvalidOperationException("Markdown: a table with a short divider row is drawn as a table");
         var doc = ToDocument("see https://example.com/a and [https://x.org](https://x.org) **https://b.io**", 14);
         static IEnumerable<Inline> All(IEnumerable<Inline> inlines) => inlines.SelectMany(i => i is Span s ? All(s.Inlines).Prepend(i) : [i]);
         var links = doc.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<Hyperlink>().Count();
