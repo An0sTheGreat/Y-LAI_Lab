@@ -6060,7 +6060,7 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
             for folder in grants:
                 sandbox.list_ancestors(folder)  # for PowerShell; names only
             # PowerShell needs the setup's drive roots, and reads HKCU\Environment as it starts
-            synced.extend([sid, "powershell" if sandbox.setup_done() and not sandbox.environment_protected() else "cmd"])
+            synced.extend([sid, "bash" if os.name != "nt" else "powershell" if sandbox.setup_done() and not sandbox.environment_protected() else "cmd"])
         return synced[0]
 
     def run_command(command: str, shell: str = "", timeout_seconds: Any = None, request_network: bool = False,
@@ -6106,6 +6106,8 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
                     return ("ERROR: commands are off until the user runs Settings > Command sandbox > Set up sandbox access: "
                             "Windows lets sandboxed programs read their environment variables (API keys) until then.")
                 container = setup()
+                if os.name != "nt":
+                    shell = "bash"  # cmd or powershell asked for: Linux commands run in bash
                 if shell == "powershell" and synced[1] != "powershell":
                     return ("ERROR: PowerShell cannot start in this sandbox (it needs the administrator part of the setup, and "
                             "reads the user's environment variables, which are hidden from it). Use shell 'cmd'.")

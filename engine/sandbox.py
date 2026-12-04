@@ -496,7 +496,7 @@ def secret_values(extra: list[str] = ()) -> list[str]:
                 name, value, _ = winreg.EnumValue(key, i)
                 if SECRET_ENV.search(name) and isinstance(value, str):
                     values.add(value)
-    except OSError:
+    except (OSError, ImportError):  # no registry off Windows
         pass
     return sorted((v.strip() for v in values if len(v.strip()) >= 8), key=len, reverse=True)
 
@@ -644,6 +644,11 @@ NETWORK_BLOCKED = re.compile(r"getaddrinfo|ENOTFOUND|EAI_AGAIN|No such host is k
                              r"NameResolutionError|Failed to establish a new connection|ECONNREFUSED", re.I)
 BLOCKED = re.compile(r"access (is )?denied|permission denied|PermissionError|EACCES|EPERM|UnauthorizedAccess|"
                      r"not have permission|WinError 5\b|" + NETWORK_BLOCKED.pattern, re.I)
+
+
+if os.name != "nt":  # Linux: bubblewrap instead of AppContainer and ACLs
+    from sandbox_linux import (container_sid, sync_grants, setup_done, run, environment_protected,  # noqa: E402,F401
+                               environment_secrets, list_ancestors, final_path)
 
 
 if __name__ == "__main__":  # the launcher's "Set up sandbox access" runs this elevated
