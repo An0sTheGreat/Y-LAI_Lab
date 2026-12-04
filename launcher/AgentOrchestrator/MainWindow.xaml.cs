@@ -1641,6 +1641,9 @@ public partial class MainWindow : Window
                 return Fail();
             if (!await WorkerTabSmoke(presetConfig, Snap))
                 return Fail();
+            if (!await WorkerLockSmoke())
+                return Fail();
+            Console.Error.WriteLine("ui-smoke: worker lock ok");
 
             // Dialogs are built without ShowDialog (it would block), shown off-screen, and closed.
             async Task<bool> Show(DialogShell dialog, string name)
@@ -5976,6 +5979,11 @@ public partial class MainWindow : Window
     {
         if (_process is not null)
             return;
+        if (_cards.FirstOrDefault(c => c.Config.Locked) is { } locked)
+        {
+            Toast($"{WorkerSetting.LockedText}: unlock {ChatName(locked, locked.Role)} to apply a preset", "#FF667A");
+            return;
+        }
         if (!DiscardWorkerEdits())
             return;
         var keepRole = _shownWorker?.Role;
