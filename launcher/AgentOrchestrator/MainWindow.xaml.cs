@@ -1305,6 +1305,20 @@ public partial class MainWindow : Window
             return Fail();
         if (!SettingsSyncSmoke()) // MainWindow.SyncApply.cs
             return Fail();
+        OpenSettings(); // the scope line and the device-only chips (MainWindow.Sync.cs)
+        await Settle();
+        {
+            static IEnumerable<object> All(object o) => (o is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(All) : []).Prepend(o);
+            var chips = SettingsPages.Children.OfType<Panel>().ToDictionary(p => (string)p.Tag, p => All(p).OfType<Border>().Count(b => Equals(b.Tag, "DeviceOnlyChip")));
+            var ok = SyncScopeText.Text == "Local mode: changes here stay on this PC." && chips["Connections"] >= 1 && chips.Values.Sum() == DeviceOnlyControls.Count;
+            _settingsWindow!.Close();
+            if (!ok)
+            {
+                Console.Error.WriteLine($"ui-smoke: scope line \"{SyncScopeText.Text}\", device-only chips {string.Join(", ", chips.Select(c => $"{c.Key} {c.Value}"))}");
+                return Fail();
+            }
+            Console.Error.WriteLine("ui-smoke: sync scope line and device-only chips ok");
+        }
         if (!WorkerRail.IsVisible || ModelSettingsView.IsVisible) // the right column is the rail
             return Fail();
         Snap("1-idle");
@@ -6245,6 +6259,9 @@ public partial class MainWindow : Window
         }
         if (focus is Visual target && SettingsPages.Children.OfType<FrameworkElement>().FirstOrDefault(p => target.IsDescendantOf(p)) is { Tag: string tab })
             ShowSettingsTab(tab);
+        RefreshSyncScope(); // MainWindow.Sync.cs
+        if (SyncsRecords)
+            _ = SyncNowAsync();
         SettingsHolder.Child = null;
         var window = _settingsWindow = new DialogShell(this, null, SettingsContent, large: true);
         window.Loaded += (_, _) => focus?.Focus();

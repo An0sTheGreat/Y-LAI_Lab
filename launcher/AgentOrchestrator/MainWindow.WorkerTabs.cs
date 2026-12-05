@@ -41,6 +41,8 @@ public partial class MainWindow
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(ModelSettingsView, true);
+        if (SyncsRecords)
+            _ = SyncNowAsync();
     }
 
     private void CloseModelSettings() => Reveal(ModelSettingsView, false);

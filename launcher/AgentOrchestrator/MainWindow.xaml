@@ -2072,7 +2072,10 @@
                     </StackPanel>
                 </DockPanel>
                 <Border Grid.Column="1" Width="1" Background="{DynamicResource Border}" />
-                <ScrollViewer x:Name="SettingsScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,0,8,0">
+                <!-- Where a change here goes (SyncScopeLine, filled by OpenSettings) -->
+                <DockPanel Grid.Column="2">
+                <TextBlock x:Name="SyncScopeText" DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="28,0,8,16" />
+                <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,0,8,0">
                 <Grid x:Name="SettingsPages">
                     <StackPanel Tag="General">
                         <TextBlock Text="General" FontFamily="{StaticResource DisplayFont}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
@@ -2322,7 +2325,7 @@
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Share models (MainWindow.Share.cs, ModelShare.cs): llama-server on 127.0.0.1 behind the image server on the Tailscale IP; Connect on the other PC -->
-                        <TextBlock Text="This PC is the primary" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <TextBlock x:Name="ShareTitleText" Text="This PC is the primary" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
                         <DockPanel Margin="0,14,0,0">
                             <ToggleButton x:Name="ShareToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="ShareToggle_Click" VerticalAlignment="Center"
                                           AutomationProperties.Name="This PC is the primary" />
@@ -2404,6 +2407,7 @@
                     </StackPanel>
                 </Grid>
                 </ScrollViewer>
+                </DockPanel>
             </Grid>
             </Border>
         </Grid>

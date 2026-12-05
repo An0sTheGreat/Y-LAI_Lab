@@ -77,6 +77,8 @@ public partial class MainWindow
         Reveal(LearningView, true);
         if (page == "mk")
         {
+            if (SyncsRecords)
+                _ = SyncNowAsync();
             BuildMemoryKnowledgePage();
             await Task.WhenAll(RefreshMemory(), RefreshKnowledge());
         }
