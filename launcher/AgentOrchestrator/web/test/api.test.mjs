@@ -138,3 +138,14 @@ test('only a 501 means the PC does not do the feature yet', () => {
   assert.equal(unsupported({ status: 501 }), true);
   for (const e of [{ status: 500 }, { status: 404 }, { status: 0 }, null, undefined]) assert.equal(unsupported(e), false);
 });
+
+import { isOff } from '../js/api.js';
+test('isOff: unavailable only while the base that answered 501 is the base in use', () => {
+  assert.equal(isOff(null, ''), false);
+  assert.equal(isOff('', ''), true);
+  assert.equal(isOff('https://a', 'https://a'), true);
+  // a 501 from the page's own host ('') does not mark the PC the app then switches to
+  assert.equal(isOff('', 'https://win'), false);
+  // a late 501 tagged with the old base does not mark the new one
+  assert.equal(isOff('https://old', 'https://new'), false);
+});

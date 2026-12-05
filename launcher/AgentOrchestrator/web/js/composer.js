@@ -1,7 +1,7 @@
 // The Chat screen's composer: send (photos from the phone are uploaded as they are picked), the + sheet bound to
 // GET/POST /api/composer, and / completion of the composer's skills. main.js keeps the pill's expand and fold.
 // sizeBody, sizeBoxes, slashMatches and sendPayload are pure (Node tests them); the DOM part loads only in a page.
-import { api, unsupported, UNAVAILABLE } from './api.js';
+import { api, unsupported, isOff, UNAVAILABLE } from './api.js';
 import { h, icon } from './h.js';
 import { aspectOptions, flipRatio } from './util.js';
 
@@ -55,13 +55,18 @@ if (typeof document !== 'undefined') {
   const chat = await import('./chat.js');
   const $ = s => document.querySelector(s);
   const box = $('#chatbox'), pop = $('#skillpop'), picker = $('#photoinput'), strip = $('#attachrow'), sendBtn = $('#sendbtn');
-  let opts = null, off = false, photos = [], sending = false; // photos: {name, path} (path null while uploading)
+  let opts = null, offBase = null, photos = [], sending = false; // photos: {name, path} (path null while uploading)
 
   // quiet: the screens show the PC's own errors; a 501 is remembered (no asking again) until the PC changes
-  const refresh = () => off ? Promise.resolve() : api.get('/api/composer').then(draw, err => { if (unsupported(err)) off = true; });
+  const off = () => isOff(offBase, api.base);
+  const refresh = () => {
+    if (off()) return Promise.resolve();
+    const base = api.base; // a 501 counts for the PC that sent it, even if it lands after a switch
+    return api.get('/api/composer').then(draw, err => { if (unsupported(err)) offBase = base; });
+  };
   // A chip tap: set with the options in hand, say "not available" on a PC without them, else load them.
-  const tap = fn => { const a = chipTap(opts, off); if (a === 'set') fn(); else if (a === 'unavailable') toast(UNAVAILABLE); else refresh().then(() => off && toast(UNAVAILABLE)); };
-  const set = body => off ? toast(UNAVAILABLE) : api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
+  const tap = fn => { const a = chipTap(opts, off()); if (a === 'set') fn(); else if (a === 'unavailable') toast(UNAVAILABLE); else refresh().then(() => off() && toast(UNAVAILABLE)); };
+  const set = body => off() ? (toast(UNAVAILABLE), Promise.resolve()) : api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
 
   function options(sel, list, value, empty) {
     if (!list.some(([v]) => v === value)) list = [[value, value || empty], ...list];
@@ -113,7 +118,7 @@ if (typeof document !== 'undefined') {
     $('#effortpop').classList.add('hidden');
     if (!workerPop.classList.contains('hidden')) { workerPop.classList.add('hidden'); return; }
     await refresh(); // the desktop may have changed the target meanwhile
-    if (!opts) { if (off) toast(UNAVAILABLE); return; }
+    if (!opts) { if (off()) toast(UNAVAILABLE); return; }
     drawWorkers();
     workerPop.classList.remove('hidden');
   });
@@ -124,7 +129,7 @@ if (typeof document !== 'undefined') {
     workerPop.classList.add('hidden');
     if (!effortPop.classList.contains('hidden')) { effortPop.classList.add('hidden'); return; }
     await refresh();
-    if (!opts) { if (off) toast(UNAVAILABLE); return; }
+    if (!opts) { if (off()) toast(UNAVAILABLE); return; }
     effortPop.replaceChildren(h('p', { class: 'skillpop-head' }, 'Effort'), ...['', ...opts.efforts].map(v =>
       h('button', { class: v === opts.effort ? 'on' : null, role: 'menuitem', onclick: () => { effortPop.classList.add('hidden'); if (v !== opts.effort) set({ effort: v }); } },
         h('b', null, EFFORT[v] || 'Default'), ...(v === opts.effort ? [icon('check', 'ic sm')] : []))));
@@ -191,7 +196,7 @@ if (typeof document !== 'undefined') {
   }
 
   box.addEventListener('input', drawPop);
-  box.addEventListener('focus', () => { if (!opts && !off) refresh(); });
+  box.addEventListener('focus', () => { if (!opts && !off()) refresh(); });
   box.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
@@ -202,7 +207,7 @@ if (typeof document !== 'undefined') {
   const codeBox = $('#codebox'), codeSend = $('#codesend');
   codeSend.addEventListener('click', () => send(codeBox, codeSend));
   codeBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(codeBox, codeSend); } });
-  document.addEventListener('click', e => { if (!off && e.target.closest('[data-sheet="sheet-tools"]')) refresh(); });
+  document.addEventListener('click', e => { if (!off() && e.target.closest('[data-sheet="sheet-tools"]')) refresh(); });
   document.querySelectorAll('[data-opt]').forEach(sw => sw.addEventListener('click', () => tap(() => set({ [sw.dataset.opt]: !opts[sw.dataset.opt] }))));
   $('#visionchip').addEventListener('click', () => tap(() => set({ vision: !opts.vision })));
   $('#researchchip').addEventListener('click', () => tap(() => set({ research: !opts.research }))); // on turns Search on too (the PC)
@@ -219,6 +224,6 @@ if (typeof document !== 'undefined') {
   $('#photobtn').addEventListener('click', () => { closeOverlays(); picker.click(); });
   picker.addEventListener('change', () => { upload([...picker.files]); picker.value = ''; });
   // A PC switch (main.js usePc): the options and the uploaded photos belong to the old PC.
-  document.addEventListener('ao:pc', () => { opts = null; off = false; photos = []; drawStrip(); });
+  document.addEventListener('ao:pc', () => { opts = null; photos = []; drawStrip(); });
   refresh();
 }

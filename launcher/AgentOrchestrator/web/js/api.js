@@ -26,6 +26,8 @@ export const failAction = (err, reloaded) =>
 
 // A PC that answers 501 does not do this feature yet (the Linux interim host): the screens say so instead of asking again.
 export const unsupported = err => err?.status === 501;
+// Whether a feature is unavailable now: only while the base that answered 501 (offBase; null = none did) is the base in use.
+export const isOff = (offBase, base) => offBase !== null && offBase === base;
 export const UNAVAILABLE = 'Not available on this PC yet';
 
 // The tailnet of a Tailscale DNS name: "home.tail0000.ts.net." -> "tail0000.ts.net".

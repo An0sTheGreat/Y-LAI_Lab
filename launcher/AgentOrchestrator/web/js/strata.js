@@ -22,7 +22,7 @@ export const justLoaded = (before, after) => before === 'starting' && after === 
 export const boxLine = (state, seconds, loading) => state === 'starting' ? startingText(seconds) : loading || '';
 
 if (typeof document !== 'undefined') {
-  const { api, unsupported } = await import('./api.js');
+  const { api, unsupported, isOff } = await import('./api.js');
   const { fail, toast, openSheet, closeOverlays, pinned } = await import('./main.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
@@ -74,12 +74,12 @@ if (typeof document !== 'undefined') {
       }));
     context.dataset.value = String(s.context ?? '');
   };
-  let noStrata = false; // the PC answered 501: no more looks until the PC changes
+  let noStrataBase = null; // the base that answered 501: no more looks while it is the PC in use
   const look = async () => {
-    if (!shouldLook(noStrata)) return;
-    try { take(await api.get('/api/strata')); } catch (err) { if (unsupported(err)) noStrata = true; /* else the next look tries again */ }
+    if (!shouldLook(isOff(noStrataBase, api.base))) return;
+    const base = api.base;
+    try { take(await api.get('/api/strata')); } catch (err) { if (unsupported(err)) noStrataBase = base; /* else the next look tries again */ }
   };
-  document.addEventListener('ao:pc', () => { noStrata = false; });
   // Asked while the drawer shows (always when pinned) or a Chat or Code screen with its message box is open.
   const watching = () => !document.hidden && (pinned.matches || document.getElementById('drawer').classList.contains('open')
     || ['view-chat', 'view-code'].some(id => document.getElementById(id)?.classList.contains('on')));
