@@ -1361,10 +1361,16 @@
                         </Grid>
                         <Grid Margin="8,0,8,8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <Button x:Name="CallMicModeButton" Grid.Column="0" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0" HorizontalAlignment="Right"
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="UpdateButton" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0" Visibility="Collapsed"
+                                    Click="UpdateButton_Click" ToolTip="Update available" AutomationProperties.Name="Update available">
+                                <TextBlock Text="&#xE896;" Style="{StaticResource RailGlyph}" FontSize="14" Foreground="{DynamicResource Accent}" />
+                            </Button>
+                            <Button x:Name="CallMicModeButton" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0"
                                     Visibility="Collapsed" Click="CallMicMode_Click" ToolTip="Open mic" AutomationProperties.Name="Open mic">
                                 <TextBlock x:Name="CallMicModeGlyph" Text="&#xE720;" Style="{StaticResource RailGlyph}" FontSize="14" />
                             </Button>
+                            </StackPanel>
                             <Button x:Name="CallButton" Grid.Column="1" Style="{StaticResource CallButtonStyle}" Click="CallButton_Click" ToolTipService.ShowOnDisabled="True"
                                     ToolTip="Start a call" AutomationProperties.Name="Start a call">
                                 <TextBlock x:Name="CallGlyph" Text="&#xE717;" Style="{StaticResource RailGlyph}" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />

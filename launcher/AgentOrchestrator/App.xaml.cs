@@ -38,6 +38,8 @@ public partial class App : Application
             }
             catch (Exception x) when (x is ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException) { } // it has ended already, or cannot be waited on: start anyway
         }
+        if (e.Args.Contains("--updater-check", StringComparer.OrdinalIgnoreCase)) // the updater's helper against throwaway repos (MainWindow.Update.cs)
+            Environment.Exit(AgentOrchestrator.MainWindow.UpdaterCheck());
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
             LauncherLogic.SelfTest();
@@ -266,8 +268,12 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) => LogCrash(args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { LogCrash(args.Exception); args.SetObserved(); };
         var main = new MainWindow { LaunchStartsWebApp = true };
+        // --update-failed <file>: the updater's pull failed (MainWindow.Update.cs): start visible and show why
+        if (Array.FindIndex(e.Args, a => a.Equals("--update-failed", StringComparison.OrdinalIgnoreCase)) is var updateFailed and >= 0 && updateFailed + 1 < e.Args.Length)
+            main.UpdateFailedFile = e.Args[updateFailed + 1];
         main.StartWebAppAtLaunch();
-        main.InitTray(hidden: e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
+        main.InitTray(hidden: main.UpdateFailedFile is null && e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
+        main.InitUpdates();
         MainWindow = main;
         main.Show();
     }

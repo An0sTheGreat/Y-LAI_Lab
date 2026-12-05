@@ -69,6 +69,7 @@ public partial class MainWindow
     // The end of OnClosing, the close now certain: the app starts again, in the mode just switched to.
     private void Relaunch()
     {
+        StartPendingUpdate(); // the updater's helper (MainWindow.Update.cs)
         if (_relaunchTo is null)
             return;
         try { Process.Start(Environment.ProcessPath!, $"--after {Environment.ProcessId}"); } // App.OnStartup waits for this process to end
@@ -79,6 +80,7 @@ public partial class MainWindow
     // would write the old mode back over it) until the user restarts.
     private void RelaunchStopped()
     {
+        _updatePending = null; // an update waits for a close that didn't happen
         if (_relaunchTo is not { } to)
             return;
         _relaunchTo = null;
