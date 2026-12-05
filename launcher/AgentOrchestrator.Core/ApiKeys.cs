@@ -75,6 +75,9 @@ public static class ApiKeys
     public static IReadOnlyList<string> Labels(string name) =>
         Load().TryGetValue(name, out var v) ? [.. v.Keys.Keys.Order(StringComparer.OrdinalIgnoreCase)] : [];
 
+    // The variable names that have a saved key, in order (the host's --keys list).
+    public static IReadOnlyList<string> Names() => [.. Load().Where(v => v.Value.Keys.Count > 0).Select(v => v.Key).Order(StringComparer.OrdinalIgnoreCase)];
+
     public static string? Active(string name) => Load().TryGetValue(name, out var v) && v.Keys.ContainsKey(v.Active) ? v.Active : null;
 
     public static bool Has(string name) => Active(name) is not null;
