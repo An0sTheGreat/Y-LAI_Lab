@@ -310,6 +310,8 @@ internal static class Strata
             && ParseStatus(3, """{"ok": false, "error": {"message": "x"}}""") is { Down: true }, "which statuses are down");
         Assert(Command(" C:\\x\\strata.cmd ") == @"C:\x\strata.cmd", "the command setting wins");
 
+        if (OperatingSystem.IsWindows()) // the install is a Windows strata.cmd launched through cmd /c: its paths and command line are Windows-only
+        {
         Assert(DataDir("", DefaultCommand) == @"W:\Strata" && DataDir(" D:\\S ", DefaultCommand) == @"D:\S" && DataDir("", "strata.cmd") == "", "the data folder");
         const string cmd = @"D:\St\terminal\current\bin\strata.cmd", tail = " --restart --no-tui";
         const string on = @" --set control-vector-scaled=D:\St\terminal\current\data\experimental-speed-projection\Qwen3.8-Flash-Next-experimental-speed-projection.gguf:1.0"
@@ -342,6 +344,7 @@ internal static class Strata
             @"C:\Users\A B\logs\strata-launch.log");
         Assert(line == @"/d /s /c """"C:\Program Files\S\terminal\current\bin\strata.cmd"" launch --preset ""Best Speed"" --set ""control-vector-scaled=C:\A B\p.gguf:1.0"" --set cvec-mode=off --no-tui > ""C:\Users\A B\logs\strata-launch.log"" 2>&1""",
             "the launch's cmd line: " + line);
+        }
         const string presets = """{"schema_version": 1, "ok": true, "presets": [{"name": "Office"}, {"name": "best speed"}]}""";
         Assert(Preset("", presets) == "best speed" && Preset("", """{"ok": true, "presets": [{"name": "Office"}, {"name": "Home"}]}""") == "Office"
             && Preset(" Home ", presets) == "Home" && Preset("", """{"ok": true, "presets": []}""") is null && Preset("", "") is null, "the preset");

@@ -150,10 +150,10 @@ internal static class Basalt
         try
         {
             Directory.CreateDirectory(Path.Combine(tmp, "a"));
-            foreach (var file in new[] { @"a\x.basalt", "B.basalt", "c.gguf" })
+            foreach (var file in new[] { Path.Combine("a", "x.basalt"), "B.basalt", "c.gguf" })
                 File.WriteAllText(Path.Combine(tmp, file), "");
             var packs = FindPacks(tmp);
-            Assert(packs.SequenceEqual([Path.Combine(tmp, @"a\x.basalt"), Path.Combine(tmp, "B.basalt")]), "the packs: " + string.Join(", ", packs));
+            Assert(packs.SequenceEqual([Path.Combine(tmp, "a", "x.basalt"), Path.Combine(tmp, "B.basalt")]), "the packs: " + string.Join(", ", packs));
             Assert(FindPacks(Path.Combine(tmp, "missing")).Count == 0 && FindPacks("").Count == 0, "no packs in a missing folder");
             var log = Path.Combine(tmp, "basalt.log");
             File.WriteAllText(log, "a\n\nerror: out of memory\n\n");
@@ -161,7 +161,8 @@ internal static class Basalt
         }
         finally { Directory.Delete(tmp, true); }
 
-        Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen" && Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
+        Assert(PackName(OperatingSystem.IsWindows() ? @"W:\m\Qwen.basalt" : "/srv/w/m/Qwen.basalt") == "Qwen" &&
+            Exe(OperatingSystem.IsWindows() ? " C:\\b\\basalt.exe " : " /srv/c/b/basalt ") == (OperatingSystem.IsWindows() ? @"C:\b\basalt.exe" : "/srv/c/b/basalt"), "the pack's name and the exe setting");
         var head = Strata.ForwardHead(["POST /basalt/v1/chat/completions HTTP/1.1", "Host: a", "Authorization: Bearer share"], "", Prefix);
         Assert(string.Join("|", head!) == "POST /v1/chat/completions HTTP/1.1|Host: a", "the forwarded head: " + string.Join("|", head!));
         Assert(Strata.ForwardHead(["GET /basalt/v1/../health HTTP/1.1", "Host: a"], "", Prefix) is null, "a target that could leave /v1/ is refused");
