@@ -81,10 +81,11 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         if (id.Length == 0)
             c.Worker = _settings.ChatWorker;
         var title = c.Messages.Count == 0;
-        c.Messages.Add(new("user", text, DateTimeOffset.Now));
-        _store.Save(c);
         var run = RunFolder(c.Id);
         var request = Path.Combine(run, "request.json");
+        // The message is stored only once the engine has started: a failed start leaves the conversation as it was, so the phone's
+        // retry (it keeps the text in its box) stores it once. The desktop stores it first and shows the failure as the reply.
+        c.Messages.Add(new("user", text, DateTimeOffset.Now));
         try
         {
             var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
@@ -97,8 +98,12 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             System.IO.File.Delete(request);
+            c.Messages.RemoveAt(c.Messages.Count - 1);
+            if (id.Length == 0)
+                _store.Delete(c.Id); // the conversation this send created
             return (500, new { error = x.Message });
         }
+        _store.Save(c);
         (RunningId, _replyText, _stopped) = (c.Id, "", false);
         _events.Publish(c.Id, State(true));
         _ = Task.Run(() => Pump(_run, c.Id, request));
@@ -674,6 +679,26 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 Thread.Sleep(50);
             var lastSaved = ui.InvokeAsync(() => partial._store.Get(stored.Id)!.Messages[^1]).GetAwaiter().GetResult();
             Check(lastSaved is { Role: "assistant" } && lastSaved.Content == "A\n\nB\n\nC\n\n(Stopped before the reply finished.)", "a stopped run keeps the streamed answer: " + lastSaved.Content);
+            // An engine that fails to start stores nothing: the retry (the phone keeps the text) leaves exactly one copy, and a new
+            // conversation made by the failed send is not left behind.
+            var starts = 0;
+            var flaky = new HeadlessHost(ui, () => null)
+            {
+                StartEngine = i => starts++ == 0 ? throw new InvalidOperationException("no engine")
+                    : Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", "exit 0" }, RedirectStandardOutput = true, RedirectStandardError = true })!,
+            };
+            var retry = new WebApi(flaky, ui);
+            (int, object) Flaky(string json) => retry.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(json), "", null).GetAwaiter().GetResult();
+            int Copies() => ui.InvokeAsync(() => flaky._store.Get(stored.Id)!.Messages.Count(m => m.Role == "user" && m.Content == "retry me")).GetAwaiter().GetResult();
+            int Files() => Directory.EnumerateFiles(data, "*.json", SearchOption.AllDirectories).Count(f => !f.Contains("host-runs"));
+            var chats = Files();
+            Check(Flaky("""{"text":"fresh"}""").Item1 == 500 && Files() == chats, "a failed start in a new conversation leaves no conversation");
+            starts = 0;
+            Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 500 && Copies() == 0, "a failed start stores no message");
+            Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 200, "the retry is taken");
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => flaky.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
+            Check(Copies() == 1, "the retry leaves exactly one copy: " + Copies());
             var (again, second) = Send($$"""{"id":"{{id}}","text":"again"}""");
             Check(again == 200, "the next send after a failed run: " + second);
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
