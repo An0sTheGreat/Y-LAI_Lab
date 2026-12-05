@@ -79,7 +79,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         if (c is null)
             return (404, new { error = "No such conversation" });
         if (id.Length == 0)
-            c.Worker = _settings.ChatWorker;
+            c.Worker = ChatTarget();
         var title = c.Messages.Count == 0;
         var run = "";
         var request = "";
@@ -91,7 +91,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             run = RunFolderOf(c.Id);
             request = Path.Combine(run, "request.json");
             var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
-            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, [.. c.Messages, msg], ChatExtras(root), title: title, effort: EffortFor(c.Worker)));
+            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, [.. c.Messages, msg], ChatExtras(root, text), title: title, effort: EffortFor(c.Worker)));
             var info = LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request);
             LauncherLogic.ApplyRuntimeEnv(info, LauncherLogic.LlamaServerPath, _settings.ModelsFolder); // llama-server and the models folder, as the desktop does
             ApplyEngineEnv(info);
@@ -122,9 +122,14 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     }
 
     // The composer's choices as a chat run carries them (MainWindow.CurrentExtras for Chat; the computer-use and image options are the desktop's).
-    private LauncherLogic.Extras ChatExtras(string root) =>
-        new(_settings.UseSearch, _settings.UseTools, ListedSkills(root).Where(HasSkill).Select(k => k.Folder).ToList(), Vision: _settings.UseVision, Emoji: _settings.Emoji,
+    // As MainWindow.CurrentExtras(message:) sends them: every skill that is on, plus any the message names as "/name" or "$name".
+    private LauncherLogic.Extras ChatExtras(string root, string message) =>
+        new(_settings.UseSearch, _settings.UseTools, ListedSkills(root).Where(k => HasSkill(k) || InvokesSkill(message, Path.GetFileName(k.Folder))).Select(k => k.Folder).ToList(), Vision: _settings.UseVision, Emoji: _settings.Emoji,
             Research: _settings.UseResearch);
+
+    // MainWindow.InvokesSkill: a skill the message names as "/name" or "$name" (word-bounded, any case).
+    private static bool InvokesSkill(string? message, string name) =>
+        message is { Length: > 0 } && System.Text.RegularExpressions.Regex.IsMatch(message, $@"(?<![\w-])[/$]{System.Text.RegularExpressions.Regex.Escape(name)}(?![\w-])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private List<LauncherLogic.Skill> ListedSkills(string? root) => LauncherLogic.ListSkills(AppSettings.SkillsRoot, root is null ? null : Path.Combine(root, "skills"));
 
@@ -136,6 +141,9 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     private static readonly string[] AnyEfforts = ["off", "low", "medium", "high", "xhigh", "max"]; // a remote API, or a template that could not be read
 
     // The roles the chat may be sent to: the Lead and the workflow's added workers (MainWindow.ListedWorkers).
+    // The worker a chat is sent to: the chosen one while it is listed, else the Lead (MainWindow.TalkTarget).
+    private string ChatTarget() => ListedRoles().Contains(_settings.ChatWorker) ? _settings.ChatWorker : "planner";
+
     private List<string> ListedRoles() => ["planner", .. _settings.AddedRoles.Where(r => LauncherLogic.BuiltInRoles.Contains(r) && r != "planner")];
 
     // The effort levels a worker's model takes (MainWindow.EffortInfo): a remote API any, a thinking model its chat template's, else none.
@@ -313,7 +321,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     // the desktop's: imageGen reads as an empty, disabled one (no models, no size) and a set that names it is 501. On the UI thread.
     public (int, object) Composer(List<ImageShare.Model>? shared)
     {
-        var worker = ListedRoles().Contains(_settings.ChatWorker) ? _settings.ChatWorker : "planner";
+        var worker = ChatTarget();
         return (200, new
         {
             search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision,
@@ -1026,6 +1034,33 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             Compose("POST", """{"effort":"","research":false,"vision":true,"favoritesOnly":false,"skills":[{"name":"demo","on":true}]}""");
             for (var i = 0; i < 100 && ui.InvokeAsync(() => cHost.RunningId).GetAwaiter().GetResult() is not null; i++)
                 Thread.Sleep(50);
+            // A skill that is off still goes along when the message names it as /name or $name (CurrentExtras(message:)); an unnamed one does not.
+            Compose("POST", """{"skills":[{"name":"demo","on":false}]}""");
+            bool DemoSent(string text)
+            {
+                composed = null;
+                var (st, _) = new WebApi(cHost, ui).Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { text })), "", null).GetAwaiter().GetResult();
+                Check(st == 200 && composed is not null, "the send for " + text);
+                for (var i = 0; i < 100 && ui.InvokeAsync(() => cHost.RunningId).GetAwaiter().GetResult() is not null; i++)
+                    Thread.Sleep(50);
+                return composed!["skills"]!.AsArray().Any(x => (x?.ToString() ?? "").EndsWith("demo"));
+            }
+            Check(DemoSent("$demo hi") && DemoSent("please run /Demo now") && !DemoSent("hi") && !DemoSent("$demonstrate hi"), "an off skill goes along only when the message names it");
+            Compose("POST", """{"skills":[{"name":"demo","on":true}]}""");
+            // A new chat's worker is the chosen one only while the workflow lists it (the composer's TalkTarget), else the Lead.
+            var settingsNow = AppSettings.Load();
+            var chatWorkerBefore = settingsNow.ChatWorker;
+            settingsNow.ChatWorker = "reviewer";
+            var modeBefore = settingsNow.WorkflowMode;
+            settingsNow.WorkflowMode = "solo"; // reviewer is not listed
+            settingsNow.Save();
+            var wHost = new HeadlessHost(ui, () => null) { WorkflowRoot = () => wf, StartEngine = _ => new Process() };
+            var (wst, wbody) = new WebApi(wHost, ui).Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes("""{"text":"hi"}"""), "", null).GetAwaiter().GetResult();
+            Check(wst == 200 && Loaded(new(AppSettings.DataRoot)).Get(JsonSerializer.SerializeToElement(wbody).GetProperty("id").GetString()!)!.Worker == "planner", "an unlisted chat worker falls back to the Lead on a new chat");
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => wHost.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
+            (settingsNow.ChatWorker, settingsNow.WorkflowMode) = (chatWorkerBefore, modeBefore);
+            settingsNow.Save();
 
             // An engine run that throws (here: a process never started) still ends: RunningId is cleared, the failure saved as
             // the reply, the run files are under the data folder (request.json deleted), and the next Send is taken.
