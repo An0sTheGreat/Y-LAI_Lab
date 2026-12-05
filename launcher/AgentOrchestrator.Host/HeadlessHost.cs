@@ -124,7 +124,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     {
         string? reply = null, title = null;
         var failed = "";
-        var answering = true; // the desktop's stage: only the lead's (or an unstaged) text is the answer; thinking and other stages are not kept
+        var answering = true; // the desktop's stage: only text in the "answer" (or "lead") stage is the answer; thinking and other stages (delegate, ...) are not kept. Every engine path sends chat_stage before its first delta, so the initial value only covers a stage-less stream.
         try
         {
             var stderr = process.StandardError.ReadToEndAsync();
@@ -135,14 +135,16 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 var json = line[LauncherLogic.EventPrefix.Length..];
                 _events.Publish(id, json);
                 var (kind, text) = (Str(ev, "e"), Str(ev, "text"));
-                if (kind == "delta" && Str(ev, "kind") == "text" && answering)
-                    ui.Post(() => _replyText += text);
-                else if (kind == "delta" && Str(ev, "kind") == "tool" || kind == "chat_stage")
+                var deltaKind = kind == "delta" ? Str(ev, "kind") : "";
+                if (kind == "chat_stage")
+                    answering = Str(ev, "stage") is "answer" or "lead";
+                if (deltaKind == "text")
                 {
-                    if (kind == "chat_stage")
-                        answering = Str(ev, "stage") is "lead" or "";
-                    ui.Post(() => { if (_replyText.Length > 0 && !_replyText.EndsWith("\n\n")) _replyText += "\n\n"; }); // a tool call or a new stage ends an answer chunk
+                    if (answering)
+                        ui.Post(() => _replyText += text);
                 }
+                else if (kind == "delta" || kind == "chat_stage") // thinking, a tool call or a new stage ends an answer chunk (the desktop's DetachAnswer)
+                    ui.Post(() => { if (_replyText.Length > 0 && !_replyText.EndsWith("\n\n")) _replyText += "\n\n"; });
                 else if (kind is "chat_reply")
                     reply = text;
                 else if (kind == "chat_title")
@@ -174,7 +176,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                         else if (_stopped || failed.Length > 0)
                         {
                             var note = _stopped ? "(Stopped before the reply finished.)" : $"(The reply failed: {failed.Split('\n')[^1]})";
-                            c.Messages.Add(new("assistant", kept.Length > 0 ? $"{kept}\n\n{note}" : _stopped ? note : "The engine stopped: " + failed.Split('\n')[^1], DateTimeOffset.Now));
+                            c.Messages.Add(new("assistant", kept.Length > 0 ? $"{kept}\n\n{note}" : note, DateTimeOffset.Now));
                         }
                         else if (kept.Length > 0)
                             c.Messages.Add(new("assistant", kept, DateTimeOffset.Now));
@@ -591,7 +593,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
                 Thread.Sleep(50);
             Check(ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is null, "a failed engine run left RunningId set");
-            Check(ui.InvokeAsync(() => failing._store.Get(id)!.Messages[^1]).GetAwaiter().GetResult() is { Role: "assistant" } note && note.Content.StartsWith("The engine stopped: "),
+            Check(ui.InvokeAsync(() => failing._store.Get(id)!.Messages[^1]).GetAwaiter().GetResult() is { Role: "assistant" } note && note.Content.StartsWith("(The reply failed: "),
                 "the failure is saved as the reply");
             var run = Path.Combine(data, "host-runs", id);
             Check(Directory.Exists(Path.Combine(run, "chat")) && !System.IO.File.Exists(Path.Combine(run, "request.json")), "the run files are under the data folder");
@@ -614,24 +616,24 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 Thread.Sleep(50);
             }
             Check(order.IndexOf("state:True") is var on && on >= 0 && order.IndexOf("state:False") is var off && off > on && order.IndexOf("saved") > off, "state events around a run: " + string.Join(",", order));
-            // A run stopped partway keeps the streamed answer (kind "text" deltas; thinking is not kept) and a note, as the desktop does.
+            // A run stopped partway keeps the streamed answer (kind "text" deltas; thinking and non-answer stages are not kept) and a note, as the desktop does.
             var partial = new HeadlessHost(ui, () => null)
             {
                 StartEngine = i => Process.Start(new ProcessStartInfo("sh")
                 {
-                    ArgumentList = { "-c", $"echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"thinking\",\"text\":\"hmm\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"Partial \"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"answer\"}}'; sleep 30" },
+                    ArgumentList = { "-c", $"echo '{LauncherLogic.EventPrefix}{{\"e\":\"chat_stage\",\"role\":\"lead\",\"stage\":\"answer\",\"title\":\"Lead\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"thinking\",\"text\":\"hmm\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"A\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"thinking\",\"text\":\"more\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"B\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"chat_stage\",\"role\":\"worker\",\"stage\":\"delegate\",\"title\":\"Worker\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"worker\",\"kind\":\"text\",\"text\":\"WORKER\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"chat_stage\",\"role\":\"lead\",\"stage\":\"answer\",\"title\":\"Lead\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"C\"}}'; sleep 30" },
                     RedirectStandardOutput = true, RedirectStandardError = true,
                 })!,
             };
             var cut = new WebApi(partial, ui);
             Check(cut.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes($$"""{"id":"{{stored.Id}}","text":"go"}"""), "", null).GetAwaiter().GetResult().Item1 == 200, "the partial run's send");
-            for (var i = 0; i < 100 && !(ui.InvokeAsync(() => partial._replyText).GetAwaiter().GetResult() is "Partial answer"); i++)
+            for (var i = 0; i < 100 && !(ui.InvokeAsync(() => partial._replyText).GetAwaiter().GetResult() is "A\n\nB\n\nC"); i++)
                 Thread.Sleep(50);
             partial.StopRun();
             for (var i = 0; i < 100 && ui.InvokeAsync(() => partial.RunningId).GetAwaiter().GetResult() is not null; i++)
                 Thread.Sleep(50);
             var lastSaved = ui.InvokeAsync(() => partial._store.Get(stored.Id)!.Messages[^1]).GetAwaiter().GetResult();
-            Check(lastSaved is { Role: "assistant" } && lastSaved.Content == "Partial answer\n\n(Stopped before the reply finished.)", "a stopped run keeps the streamed answer: " + lastSaved.Content);
+            Check(lastSaved is { Role: "assistant" } && lastSaved.Content == "A\n\nB\n\nC\n\n(Stopped before the reply finished.)", "a stopped run keeps the streamed answer: " + lastSaved.Content);
             var (again, second) = Send($$"""{"id":"{{id}}","text":"again"}""");
             Check(again == 200, "the next send after a failed run: " + second);
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
