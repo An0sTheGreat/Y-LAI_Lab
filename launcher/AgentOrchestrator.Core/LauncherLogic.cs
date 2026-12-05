@@ -744,11 +744,15 @@ internal static class LauncherLogic
     // CUDA toolkit still runs; those builds are preferred, else the build alone (a system with the toolkit; sd.cpp). A cudart archive
     // is never the build itself. Null when the release has none. Shared by llama.cpp and sd.cpp.
     // ponytail: the CPU build is any Linux x64 archive that names no other backend (rocm, openvino, ...).
+    // The CUDA version nvidia-smi's header reports: "CUDA Version: X.Y" (older drivers) or "CUDA UMD Version: X.Y" (newer ones, after "KMD Version"). Null when unreadable.
+    internal static Version? DriverCuda(string? nvidiaSmi) =>
+        Regex.Match(nvidiaSmi ?? "", @"CUDA (?:UMD )?Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null;
+
     public static LlamaAssets? PickLinuxAssets(string tag, IEnumerable<(string Name, string Url)> assets, bool nvidia, string? nvidiaSmi = null)
     {
         var linux = assets.Where(a => Regex.IsMatch(a.Name, @"\.(zip|tar\.gz|tgz)$", RegexOptions.IgnoreCase) && Regex.IsMatch(a.Name, "(?i)(linux|ubuntu)") && !a.Name.StartsWith("cudart-", StringComparison.OrdinalIgnoreCase) &&
             Regex.IsMatch(a.Name, "(?i)(x64|x86_64|amd64)") && !Regex.IsMatch(a.Name, "(?i)(win|macos|arm64|aarch64)")).ToList();
-        var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null; // a CUDA build above the driver's fails to load
+        var driver = DriverCuda(nvidiaSmi); // a CUDA build above the driver's fails to load
         static Version CudaOf(string name) => Regex.Match(name, @"(?i)cuda-?(\d+(?:\.\d+)*)") is { Success: true } m ? Version.Parse(m.Groups[1].Value.Contains('.') ? m.Groups[1].Value : m.Groups[1].Value + ".0") : new Version();
         string? RuntimeUrl(string name) => assets.FirstOrDefault(a => a.Name.Equals("cudart-" + name, StringComparison.OrdinalIgnoreCase)).Url;
         var cudas = linux.Where(a => Regex.IsMatch(a.Name, "(?i)cuda") && (driver is null || CudaOf(a.Name) <= driver)).ToList();
@@ -812,7 +816,7 @@ internal static class LauncherLogic
         if (!(windows ?? OperatingSystem.IsWindows()))
             return PickLinuxAssets(tag, assets.Select(a => (a.Key, a.Value)), nvidia, nvidiaSmi) ?? throw new InvalidOperationException($"llama.cpp release {tag} has no Linux x64 build.");
         static string Cudart(string version) => $"cudart-llama-bin-win-cuda-{version}-x64.zip";
-        var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null;
+        var driver = DriverCuda(nvidiaSmi);
         if (nvidia && assets.Keys.Select(n => Regex.Match(n, $@"^llama-{Regex.Escape(tag)}-bin-win-cuda-(\d+(?:\.\d+)+)-x64\.zip$", RegexOptions.IgnoreCase))
                 .Where(m => m.Success && assets.ContainsKey(Cudart(m.Groups[1].Value)) && (driver is null || Version.Parse(m.Groups[1].Value) <= driver))
                 .OrderByDescending(m => driver is null && Version.Parse(m.Groups[1].Value).Major == 12).ThenByDescending(m => Version.Parse(m.Groups[1].Value))
@@ -2163,6 +2167,9 @@ internal static class LauncherLogic
         if (Flavour(all, Smi("12.8")) != "CUDA 12.4" || Flavour(withThirteenZero, Smi("13.0")) != "CUDA 13.0" || Flavour(all, Smi("13.2")) != "CUDA 13.1" ||
             Flavour(all, null) != "CUDA 12.4" || Flavour(all, "no driver here") != "CUDA 12.4" || Flavour(all, Smi("11.8")) != "Vulkan")
             throw new InvalidOperationException("CUDA picking must follow the driver's CUDA version.");
+        static string Umd(string version) => $"| NVIDIA-SMI 620.73.04  KMD Version: 620.73.04  CUDA UMD Version: {version} |";
+        if (Flavour(all, Umd("12.8")) != "CUDA 12.4" || Flavour(withThirteenZero, Umd("13.0")) != "CUDA 13.0" || Flavour(all, Umd("13.2")) != "CUDA 13.1" || Flavour(all, Umd("11.8")) != "Vulkan")
+            throw new InvalidOperationException("CUDA picking must read the newer nvidia-smi header (CUDA UMD Version).");
         if (noCudart.Flavour != "CUDA 12.4" || vulkan.Flavour != "Vulkan" || vulkan.Urls is not ["https://dl/llama-b6100-bin-win-vulkan-x64.zip"] ||
             cpu.Flavour != "CPU" || cpu.Urls is not ["https://dl/llama-b6100-bin-win-cpu-x64.zip"] || nvidiaNoCuda.Flavour != "Vulkan")
             throw new InvalidOperationException("Vulkan / CPU asset fallback failed.");
@@ -2210,6 +2217,9 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("PickLinux_CudaWithoutCudart failed.");
             if (Urls([r135, r128, cpuBuild], "CUDA Version: 13.5") != D(cpuBuild))
                 throw new InvalidOperationException("PickLinux_CudartNeverTheBuild failed.");
+            const string umd = "| NVIDIA-SMI 620.73.04  KMD Version: 620.73.04  CUDA UMD Version: ";
+            if (Urls(pair, umd + "13.5 |") != D(l135, r135) || Urls(pair, umd + "12.8 |") != D(l128, r128))
+                throw new InvalidOperationException("PickLinux_CudaUmdHeader failed.");
         }
 
         {
@@ -2217,6 +2227,8 @@ internal static class LauncherLogic
             string Pick(string smi) => PickLlamaAssets(Release(c12, c13, vk), nvidia: true, nvidiaSmi: smi, windows: false).Urls[0];
             if (Pick("CUDA Version: 12.9") != "https://dl/" + c12 || Pick("CUDA Version: 13.1") != "https://dl/" + c13 || Pick("CUDA Version: 11.0") != "https://dl/" + vk)
                 throw new InvalidOperationException("PickLinux_CudaCappedByDriver failed.");
+            if (Pick("KMD Version: 570.00  CUDA UMD Version: 12.9 |") != "https://dl/" + c12 || Pick("KMD Version: 620.73  CUDA UMD Version: 13.1 |") != "https://dl/" + c13)
+                throw new InvalidOperationException("PickLinux_CudaUmdCappedByDriver failed.");
         }
 
         var local = BuildChatStartInfo("python.exe", root, @"Y:\p", @"Y:\req.json");
