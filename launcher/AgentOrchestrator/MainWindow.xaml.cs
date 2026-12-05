@@ -1311,6 +1311,13 @@ public partial class MainWindow : Window
             static IEnumerable<object> All(object o) => (o is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(All) : []).Prepend(o);
             var chips = SettingsPages.Children.OfType<Panel>().ToDictionary(p => (string)p.Tag, p => All(p).OfType<Border>().Count(b => Equals(b.Tag, "DeviceOnlyChip")));
             var ok = SyncScopeText.Text == "Local mode: changes here stay on this PC." && chips["Connections"] >= 1 && chips.Values.Sum() == DeviceOnlyControls.Count;
+            var was = _settings.ShareModels; // Share/Connect/Disconnect call RefreshModeSwitch: the open line follows
+            _settings.ShareModels = true;
+            RefreshModeSwitch();
+            var follows = SyncScopeText.Text == "This PC is the primary: changes here reach every device." && ModelScopeText.Text == SyncScopeText.Text;
+            _settings.ShareModels = was;
+            RefreshModeSwitch();
+            ok &= follows && SyncScopeText.Text == "Local mode: changes here stay on this PC.";
             _settingsWindow!.Close();
             if (!ok)
             {
@@ -1337,6 +1344,9 @@ public partial class MainWindow : Window
         // Chat shows the same cards (one set for every conversation, checked below).
         OpenModelSettings(); // the worker tabs are made when the page is first laid out
         await Settle();
+        if (ModelScopeText.Text != "Local mode: changes here stay on this PC.")
+            return Fail();
+        Console.Error.WriteLine("ui-smoke: Model Settings scope line ok");
         ShowView();
         {
             var main = CardFor("planner")!;

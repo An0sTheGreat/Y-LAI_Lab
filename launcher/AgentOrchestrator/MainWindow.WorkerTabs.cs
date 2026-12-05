@@ -38,10 +38,12 @@ public partial class MainWindow
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
+        var showing = RevealWanted.TryGetValue(ModelSettingsView, out var wanted) ? wanted.Value : ModelSettingsView.Visibility == Visibility.Visible;
         Reveal(CodeView, false);
         Reveal(ChatView, false);
         Reveal(ModelSettingsView, true);
-        if (SyncsRecords)
+        RefreshScopeText(); // MainWindow.Sync.cs
+        if (SyncsRecords && !showing) // a click on the gear, rail or sidebar while it shows syncs nothing again
             _ = SyncNowAsync();
     }
 
