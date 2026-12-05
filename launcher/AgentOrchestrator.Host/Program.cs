@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -97,7 +98,13 @@ internal static class Program
         try
         {
             server.Stop();
-            await ui.InvokeAsync(host.StopRun).WaitAsync(TimeSpan.FromSeconds(10));
+            try { await ui.InvokeAsync(host.StopRun).WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (TimeoutException)
+            {
+                // the UI loop is stuck: kill the engine from here so it cannot record a llama-server after StopLlama has read the file
+                // (StopRun reads _run once and kills its tree; Process.Kill is safe off the loop thread, and Stop() runs it on request threads anyway)
+                host.StopRun();
+            }
         }
         catch (Exception x) { Console.Error.WriteLine("stopping the run: " + x.Message); }
         finally
@@ -105,6 +112,7 @@ internal static class Program
             if (dev is null)
                 await Tailscale.ServeOffAsync(CancellationToken.None);
         }
+        StopLlama(LauncherLogic.LlamaStateFile);
         return 0;
     }
 
@@ -115,8 +123,49 @@ internal static class Program
         : !int.TryParse(portArg, out var port) ? "--dev-login needs its own --port (not the phone app's port)"
         : port == webAppPort ? $"--dev-login cannot use the phone app's port {webAppPort}: Tailscale Serve may forward to it" : null;
 
+    // As the desktop does on close: stops the llama-servers the engine recorded in its state file (only pids still named
+    // llama-server, never an unrelated one) and deletes the file. The engine leaves them loaded between turns.
+    internal static void StopLlama(string stateFile)
+    {
+        try
+        {
+            if (LauncherLogic.StopLlamaServer(stateFile))
+                Console.WriteLine("Stopped the local llama-server.");
+        }
+        catch (Exception x) { Console.Error.WriteLine("stopping llama-server: " + x.Message); }
+    }
+
     internal static void SelfTest()
     {
+        if (OperatingSystem.IsLinux())
+        {
+            // Covered: a process named llama-server that is recorded in the state file is stopped and the file deleted; a recorded
+            // process named sleep is left alone (name check); a second process named llama-server that is NOT recorded is left alone
+            // (state-file check). Only pids this test started are ever killed, never a real llama-server.
+            var dir = Directory.CreateTempSubdirectory("host-llama-test").FullName;
+            Process? recorded = null, other = null, unrecorded = null;
+            try
+            {
+                var fake = Path.Combine(dir, "llama-server");
+                File.Copy("/bin/sleep", fake);
+                File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                recorded = Process.Start(fake, "60") ?? throw new InvalidOperationException("Host self-test: could not start the stand-in");
+                other = Process.Start("/bin/sleep", "60") ?? throw new InvalidOperationException("Host self-test: could not start the bystander");
+                unrecorded = Process.Start(fake, "60") ?? throw new InvalidOperationException("Host self-test: could not start the unrecorded stand-in");
+                var state = Path.Combine(dir, "state.json");
+                File.WriteAllText(state, $$"""{"servers": [{"pid": {{recorded.Id}}, "port": 8899}, {"pid": {{other.Id}}, "port": 8900}]}""");
+                StopLlama(state);
+                if (!recorded.WaitForExit(5000) || other.HasExited || unrecorded.HasExited || File.Exists(state))
+                    throw new InvalidOperationException("Host self-test: shutdown must stop the recorded llama-server and nothing else");
+            }
+            finally
+            {
+                try { other?.Kill(); } catch (Exception) { }
+                try { unrecorded?.Kill(); } catch (Exception) { }
+                try { recorded?.Kill(); } catch (Exception) { }
+                try { Directory.Delete(dir, true); } catch (Exception) { }
+            }
+        }
         if (DevPortProblem(null, null, 8790) is not null || DevPortProblem("a@b", "18765", 8790) is not null ||
             DevPortProblem("a@b", null, 8790) is null || DevPortProblem("a@b", "x", 8790) is null || DevPortProblem("a@b", "8790", 8790) is null)
             throw new InvalidOperationException("Host self-test: --dev-login takes only its own --port, never the phone app's");
