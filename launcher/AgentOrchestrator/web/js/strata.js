@@ -10,6 +10,9 @@ export const label = (state, seconds = 0) =>
 // The Context picker's sizes as the PC's window shows them: 131072 -> "128k".
 export const contextText = size => `${size / 1024}k`;
 
+// Whether the poller asks the PC now: not once it answered 501 (no Strata there; the PC changing or a reload starts it again).
+export const shouldLook = unsupportedPc => !unsupportedPc;
+
 export const pollEvery = state => state === 'starting' ? 2 : 10;
 
 // The message box's line while Strata starts (as the PC's box), and when the "Strata loaded" pill shows: starting -> running.
@@ -19,7 +22,7 @@ export const justLoaded = (before, after) => before === 'starting' && after === 
 export const boxLine = (state, seconds, loading) => state === 'starting' ? startingText(seconds) : loading || '';
 
 if (typeof document !== 'undefined') {
-  const { api } = await import('./api.js');
+  const { api, unsupported } = await import('./api.js');
   const { fail, toast, openSheet, closeOverlays, pinned } = await import('./main.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
@@ -71,7 +74,12 @@ if (typeof document !== 'undefined') {
       }));
     context.dataset.value = String(s.context ?? '');
   };
-  const look = async () => { try { take(await api.get('/api/strata')); } catch { /* the next look tries again */ } };
+  let noStrata = false; // the PC answered 501: no more looks until the PC changes
+  const look = async () => {
+    if (!shouldLook(noStrata)) return;
+    try { take(await api.get('/api/strata')); } catch (err) { if (unsupported(err)) noStrata = true; /* else the next look tries again */ }
+  };
+  document.addEventListener('ao:pc', () => { noStrata = false; });
   // Asked while the drawer shows (always when pinned) or a Chat or Code screen with its message box is open.
   const watching = () => !document.hidden && (pinned.matches || document.getElementById('drawer').classList.contains('open')
     || ['view-chat', 'view-code'].some(id => document.getElementById(id)?.classList.contains('on')));

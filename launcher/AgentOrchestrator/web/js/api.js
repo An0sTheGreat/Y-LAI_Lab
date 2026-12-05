@@ -24,6 +24,10 @@ export const nextWait = ms => Math.min(ms * 2, 15000);
 export const failAction = (err, reloaded) =>
   err?.status === 0 ? 'lost' : err?.status === 403 && err.message === 'SignedOut' && !reloaded ? 'reload' : 'toast';
 
+// A PC that answers 501 does not do this feature yet (the Linux interim host): the screens say so instead of asking again.
+export const unsupported = err => err?.status === 501;
+export const UNAVAILABLE = 'Not available on this PC yet';
+
 // The tailnet of a Tailscale DNS name: "home.tail0000.ts.net." -> "tail0000.ts.net".
 export const tailnetOf = dnsName => (dnsName || '').replace(/\.$/, '').split('.').slice(1).join('.');
 

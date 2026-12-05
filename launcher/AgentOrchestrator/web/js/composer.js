@@ -1,7 +1,7 @@
 // The Chat screen's composer: send (photos from the phone are uploaded as they are picked), the + sheet bound to
 // GET/POST /api/composer, and / completion of the composer's skills. main.js keeps the pill's expand and fold.
 // sizeBody, sizeBoxes, slashMatches and sendPayload are pure (Node tests them); the DOM part loads only in a page.
-import { api } from './api.js';
+import { api, unsupported, UNAVAILABLE } from './api.js';
 import { h, icon } from './h.js';
 import { aspectOptions, flipRatio } from './util.js';
 
@@ -43,6 +43,10 @@ export function sendPayload(id, text, attachments) {
   return t || attachments.length ? { id: id || '', text: t, attachments } : null;
 }
 
+// What a tap on a composer chip does: 'set' with the options loaded, 'unavailable' (say so) once the PC answered 501,
+// else 'load' (the options are not here yet: ask the PC).
+export const chipTap = (opts, off) => opts ? 'set' : off ? 'unavailable' : 'load';
+
 const EFFORT = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 
 /* ---------- the composer ---------- */
@@ -51,10 +55,13 @@ if (typeof document !== 'undefined') {
   const chat = await import('./chat.js');
   const $ = s => document.querySelector(s);
   const box = $('#chatbox'), pop = $('#skillpop'), picker = $('#photoinput'), strip = $('#attachrow'), sendBtn = $('#sendbtn');
-  let opts = null, photos = [], sending = false; // photos: {name, path} (path null while uploading)
+  let opts = null, off = false, photos = [], sending = false; // photos: {name, path} (path null while uploading)
 
-  const refresh = () => api.get('/api/composer').then(draw, () => {}); // quiet: the screens show the PC's own errors
-  const set = body => api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
+  // quiet: the screens show the PC's own errors; a 501 is remembered (no asking again) until the PC changes
+  const refresh = () => off ? Promise.resolve() : api.get('/api/composer').then(draw, err => { if (unsupported(err)) off = true; });
+  // A chip tap: set with the options in hand, say "not available" on a PC without them, else load them.
+  const tap = fn => { const a = chipTap(opts, off); if (a === 'set') fn(); else if (a === 'unavailable') toast(UNAVAILABLE); else refresh().then(() => off && toast(UNAVAILABLE)); };
+  const set = body => off ? toast(UNAVAILABLE) : api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
 
   function options(sel, list, value, empty) {
     if (!list.some(([v]) => v === value)) list = [[value, value || empty], ...list];
@@ -106,7 +113,7 @@ if (typeof document !== 'undefined') {
     $('#effortpop').classList.add('hidden');
     if (!workerPop.classList.contains('hidden')) { workerPop.classList.add('hidden'); return; }
     await refresh(); // the desktop may have changed the target meanwhile
-    if (!opts) return;
+    if (!opts) { if (off) toast(UNAVAILABLE); return; }
     drawWorkers();
     workerPop.classList.remove('hidden');
   });
@@ -117,7 +124,7 @@ if (typeof document !== 'undefined') {
     workerPop.classList.add('hidden');
     if (!effortPop.classList.contains('hidden')) { effortPop.classList.add('hidden'); return; }
     await refresh();
-    if (!opts) return;
+    if (!opts) { if (off) toast(UNAVAILABLE); return; }
     effortPop.replaceChildren(h('p', { class: 'skillpop-head' }, 'Effort'), ...['', ...opts.efforts].map(v =>
       h('button', { class: v === opts.effort ? 'on' : null, role: 'menuitem', onclick: () => { effortPop.classList.add('hidden'); if (v !== opts.effort) set({ effort: v }); } },
         h('b', null, EFFORT[v] || 'Default'), ...(v === opts.effort ? [icon('check', 'ic sm')] : []))));
@@ -184,7 +191,7 @@ if (typeof document !== 'undefined') {
   }
 
   box.addEventListener('input', drawPop);
-  box.addEventListener('focus', () => { if (!opts) refresh(); });
+  box.addEventListener('focus', () => { if (!opts && !off) refresh(); });
   box.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
@@ -195,23 +202,23 @@ if (typeof document !== 'undefined') {
   const codeBox = $('#codebox'), codeSend = $('#codesend');
   codeSend.addEventListener('click', () => send(codeBox, codeSend));
   codeBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(codeBox, codeSend); } });
-  document.addEventListener('click', e => { if (e.target.closest('[data-sheet="sheet-tools"]')) refresh(); });
-  document.querySelectorAll('[data-opt]').forEach(sw => sw.addEventListener('click', () => opts && set({ [sw.dataset.opt]: !opts[sw.dataset.opt] })));
-  $('#visionchip').addEventListener('click', () => opts && set({ vision: !opts.vision }));
-  $('#researchchip').addEventListener('click', () => opts && set({ research: !opts.research })); // on turns Search on too (the PC)
+  document.addEventListener('click', e => { if (!off && e.target.closest('[data-sheet="sheet-tools"]')) refresh(); });
+  document.querySelectorAll('[data-opt]').forEach(sw => sw.addEventListener('click', () => tap(() => set({ [sw.dataset.opt]: !opts[sw.dataset.opt] }))));
+  $('#visionchip').addEventListener('click', () => tap(() => set({ vision: !opts.vision })));
+  $('#researchchip').addEventListener('click', () => tap(() => set({ research: !opts.research }))); // on turns Search on too (the PC)
   $('#effortseg').addEventListener('change', e => set({ effort: e.currentTarget.dataset.value }));
   $('#imgmodel').addEventListener('change', e => set({ imageGen: { model: e.target.value } }));
   $('#imgaspect').addEventListener('change', e => set({ imageGen: { aspect: e.target.value } }));
   $('#imgwidth').addEventListener('change', e => set(sizeBody('width', e.target.value)));
   $('#imgheight').addEventListener('change', e => set(sizeBody('height', e.target.value)));
   $('#imgsteps').addEventListener('change', e => set({ imageGen: { steps: parseInt(e.target.value, 10) || 0 } }));
-  $('#cimglock').addEventListener('click', () => opts && set({ imageGen: { unlocked: !opts.imageGen.unlocked } }));
-  $('#cimgauto').addEventListener('click', () => opts && set({ imageGen: { autoAspect: !opts.imageGen.autoAspect } }));
+  $('#cimglock').addEventListener('click', () => tap(() => set({ imageGen: { unlocked: !opts.imageGen.unlocked } })));
+  $('#cimgauto').addEventListener('click', () => tap(() => set({ imageGen: { autoAspect: !opts.imageGen.autoAspect } })));
   $('#imgres').addEventListener('change', e => set({ imageGen: { autoShortSide: parseInt(e.target.value, 10) } }));
-  $('#cimgswap').addEventListener('click', () => opts && set(swapBody(opts.imageGen)));
+  $('#cimgswap').addEventListener('click', () => tap(() => set(swapBody(opts.imageGen))));
   $('#photobtn').addEventListener('click', () => { closeOverlays(); picker.click(); });
   picker.addEventListener('change', () => { upload([...picker.files]); picker.value = ''; });
   // A PC switch (main.js usePc): the options and the uploaded photos belong to the old PC.
-  document.addEventListener('ao:pc', () => { opts = null; photos = []; drawStrip(); });
+  document.addEventListener('ao:pc', () => { opts = null; off = false; photos = []; drawStrip(); });
   refresh();
 }

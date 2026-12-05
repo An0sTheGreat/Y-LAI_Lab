@@ -132,3 +132,9 @@ test('the stream watchdog reopens a connection with no frame for 45 s; open and 
     delete globalThis.EventSource;
   }
 });
+
+import { unsupported } from '../js/api.js';
+test('only a 501 means the PC does not do the feature yet', () => {
+  assert.equal(unsupported({ status: 501 }), true);
+  for (const e of [{ status: 500 }, { status: 404 }, { status: 0 }, null, undefined]) assert.equal(unsupported(e), false);
+});

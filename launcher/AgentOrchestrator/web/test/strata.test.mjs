@@ -37,3 +37,9 @@ test("strata: the message box spins for Strata starting first, else a model load
   assert.equal(boxLine('running', 0, 'Loading the Lead model…'), 'Loading the Lead model…');
   assert.equal(boxLine('off', 0, ''), '');
 });
+
+import { shouldLook } from '../js/strata.js';
+test('strata: no more looks once the PC answered 501', () => {
+  assert.equal(shouldLook(false), true);
+  assert.equal(shouldLook(true), false);
+});

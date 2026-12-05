@@ -65,3 +65,11 @@ test('the swap flips the ratio and swaps the typed boxes (empty stays empty)', (
   assert.deepEqual(swapBody({ aspect: '3:2', width: 1024, height: 0 }), { imageGen: { aspect: '2:3', width: 0, height: 1024 } });
   assert.deepEqual(swapBody({ aspect: '9:16', width: 576, height: 1024 }), { imageGen: { aspect: '16:9', width: 1024, height: 576 } });
 });
+
+import { chipTap } from '../js/composer.js';
+test('a chip tap sets with options, says "not available" after a 501, else loads the options', () => {
+  assert.equal(chipTap({ worker: 'a' }, false), 'set');
+  assert.equal(chipTap({ worker: 'a' }, true), 'set');
+  assert.equal(chipTap(null, true), 'unavailable');
+  assert.equal(chipTap(null, false), 'load');
+});
