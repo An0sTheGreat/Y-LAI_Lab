@@ -24,7 +24,6 @@ internal static class Program
             SecretStore.WindowsProtect = Protect;
             SecretStore.WindowsUnprotect = Unprotect;
         }
-        string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         if (args.Contains("--self-test"))
         {
             try
@@ -42,8 +41,10 @@ internal static class Program
                 return 1;
             }
         }
-        if (KeyCli.IsKeyMode(args))
-            return KeyCli.Run(args, KeyCli.ReadStdin, Console.Out, Console.Error);
+        var (exit, serveArgs) = KeyCli.Startup(args, KeyCli.ReadStdin, Console.Out, Console.Error);
+        if (exit is { } keyExit)
+            return keyExit;
+        string? Arg(string name) => Array.IndexOf(serveArgs, name) is var i and >= 0 && i + 1 < serveArgs.Length ? serveArgs[i + 1] : null;
         var webAppPort = new AppSettings().WebAppPort;
         var port = int.TryParse(Arg("--port"), out var p) ? p : webAppPort;
         var dev = Arg("--dev-login");
@@ -53,7 +54,6 @@ internal static class Program
             return 1;
         }
 
-        BeforeServe();
         Tailscale.State? tailnet = null;
         if (dev is null)
         {
@@ -120,10 +120,6 @@ internal static class Program
         StopLlama(LauncherLogic.LlamaStateFile);
         return 0;
     }
-
-    // Before serving (Main, and the self-test through this same method): saved API keys into the environment the engine inherits;
-    // a key changed with the key options needs a host restart.
-    internal static void BeforeServe() => ApiKeys.ApplyAll();
 
     // --dev-login answers any local request as the owner, so it needs its own --port: never the phone app's WebAppPort, which a
     // persisted `tailscale serve --bg` may still forward the tailnet (or Funnel) to. The refusal, or null to go on.
