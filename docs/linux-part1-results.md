@@ -78,11 +78,14 @@ All of the first run's leftovers that need no second PC are fixed, each reviewed
 - nvidia-smi's "CUDA UMD Version" header is read by every asset picker (Windows too).
 - `LocalApi` accepts `Host: localhost:<port>` on Linux; non-loopback callers get 403.
 
+Online model, end to end: passed. The key was added with `--set-key`, the Lead was switched from the phone to
+OpenRouter `z-ai/glm-5.3-flash`, and a chat from the phone got its reply.
+
 ## Still open
 
 - Worker option editing from the phone (save, vram, rename, remove, presets) and custom workers: 501 on the host; the
   desktop's `ModelOptions` would have to move to Core first.
 - Image generation (sd.cpp) on the host, and the composer's image options.
 - The host scans the models folder and Hugging Face cache on its UI loop for worker requests (slow with a large cache).
-- Untested: Windows-drive grant, the locked-KWallet fallback on the real wallet, and an online model end to end.
+- Untested: Windows-drive grant and the locked-KWallet fallback on the real wallet.
 - Everything Linux-to-Windows (Part 1b proper) waits for a second PC.
