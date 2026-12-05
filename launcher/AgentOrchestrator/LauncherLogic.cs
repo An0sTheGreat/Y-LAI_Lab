@@ -705,6 +705,13 @@ internal static class LauncherLogic
         return $"Version {parts[0]}" + (parts.Length == 2 && parts[1].Length >= 7 ? $" ({parts[1][..7]})" : "");
     }
 
+    // A Basalt build's version: "v0.6.2-516-g60e7b913" (git describe of a source build) as "0.6.2 (60e7b91)"; anything else as it is.
+    public static string EngineVersion(string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text.Trim(), @"^v?(\d[\w.]*)-\d+-g([0-9a-f]{7,})$");
+        return m.Success ? $"{m.Groups[1].Value} ({m.Groups[2].Value[..7]})" : text.Trim().TrimStart('v');
+    }
+
     // "v22.19.0" or newer (Pi's minimum Node.js).
     public static bool NodeVersionOk(string version) =>
         Version.TryParse(version.TrimStart('v').Split('-')[0], out var v) && v >= new Version(22, 19);
@@ -2403,6 +2410,8 @@ internal static class LauncherLogic
         if ((bool)chatOff["sandbox"]!["full_access"]! || (bool)chatOff["sandbox"]!["super_access"]! || (string)chatOff["permissions"]! != "safe" ||
             !(bool)chatOn["sandbox"]!["full_access"]! || !(bool)chatOn["sandbox"]!["super_access"]! || (string)chatOn["permissions"]! != "ask" || (string)chatOn["sandbox"]!["home"]! != SandboxHome)
             throw new InvalidOperationException("Chat PC access request failed.");
+        if (EngineVersion("v0.6.2-516-g60e7b913\n") != "0.6.2 (60e7b91)" || EngineVersion("v0.7.0") != "0.7.0" || EngineVersion("60e7b91") != "60e7b91")
+            throw new InvalidOperationException("The engine version failed.");
         if (VersionText("1.1.0+0123456789abcdef") != "Version 1.1.0 (0123456)" || VersionText("1.1.0") != "Version 1.1.0" ||
             !VersionText().StartsWith("Version 1.1.0"))
             throw new InvalidOperationException("The version text failed.");

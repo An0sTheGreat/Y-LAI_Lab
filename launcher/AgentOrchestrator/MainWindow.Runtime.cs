@@ -24,7 +24,34 @@ public partial class MainWindow
         ShowWorkflowMode();
         InitSandbox();
         AppVersionText.Text = LauncherLogic.VersionText();
+        _ = ShowEngineVersionsAsync();
         ShowSettingHints();
+    }
+
+    // Above the app's version: the Strata and Basalt installs it starts ("Strata 0.1.70", "Basalt 0.6.2 (60e7b91)"); a missing one is left out.
+    private async Task ShowEngineVersionsAsync()
+    {
+        var lines = new List<string>();
+        try
+        {
+            var strata = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Strata.Command(_settings.StrataCommand))) ?? "", "VERSION");
+            if (File.Exists(strata) && File.ReadAllText(strata).Trim() is { Length: > 0 } s)
+                lines.Add($"Strata {s}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        var exe = Basalt.Exe(_settings.BasaltExe);
+        if (File.Exists(exe) && Path.GetDirectoryName(exe) is { } dir)
+        {
+            string? version = null;
+            try { version = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "BUILD.json"))).RootElement.GetProperty("version").ToString(); } // a release
+            catch (Exception) { }
+            if (version is null && await Updater.Git(dir, "describe --tags --always", 10000) is { Code: 0 } git) // a source build
+                version = git.Output.Trim();
+            if (version is { Length: > 0 })
+                lines.Add($"Basalt {LauncherLogic.EngineVersion(version)}");
+        }
+        lines.Add(LauncherLogic.VersionText());
+        AppVersionText.Text = string.Join("\n", lines);
     }
 
     // The button above the version: every setting's description (Style SettingHint) hidden or shown, saved.
