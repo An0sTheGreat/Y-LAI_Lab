@@ -13,3 +13,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 - A picture made on the Images page (or by an app) no longer unloads the image model or restarts Strata or Basalt. A chat's own picture still brings them back afterwards.
 - Long Basalt chats on Flash Next no longer run out of GPU memory: older tool results are trimmed a step at a time, so Basalt can reuse the conversation instead of re-reading all of it.
 - Basalt presets have a RAM reserve setting, and there is a "Flash Next | 128K" preset.
+
+## b02ef47 — 2026-12-05
+- "Thought for N seconds" counts up live while the model thinks.
+- The reply footer ends with how long the turn took, after the Task tokens.
