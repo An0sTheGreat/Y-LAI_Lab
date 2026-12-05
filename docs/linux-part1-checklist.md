@@ -8,7 +8,9 @@ walking up from where it runs.
 
 - A KDE distro with glibc 2.38+ (Kubuntu 24.04+, Fedora 40+, Arch, openSUSE Tumbleweed).
 - Packages: `python3` (3.11+), `bubblewrap`, `passt` (provides `pasta`), `libsecret-tools` (provides `secret-tool`),
-  NVIDIA driver with CUDA 12.8+ (`nvidia-smi` works), .NET 8 SDK (only to build), Tailscale (for the phone app).
+  NVIDIA driver with CUDA 12.8+ (`nvidia-smi` works), .NET 8 SDK (only to build), Tailscale (for the phone app),
+  `nodejs` (only to run the phone app's tests).
+- Once: `sudo tailscale set --operator=$USER`, or the host exits with "serve config denied".
 - If you share the Windows models folder: mount the NTFS drive read-write (ntfs3) and turn Windows Fast Startup off.
 
 ## Build
@@ -26,7 +28,7 @@ python3 -m unittest tests.test_sandbox_linux -v   # expect 0 skipped (the real-b
 ```
 
 - In a chat with command running on: a command can write in the granted project folder but not in `~`
-  (e.g. `touch ~/x` fails), cannot see `~/.ssh` or the data root (`~/.local/share/y-lai-lab`), and `ls /run` is empty.
+  (e.g. `touch ~/x` succeeds inside but `~/x` never appears outside: `~` is a throwaway tmpfs), cannot see `~/.ssh` or the data root (`~/.local/share/y-lai-lab`), and `ls /run` is empty.
 - With network granted for one command: `curl -sI https://example.com` works; `curl http://127.0.0.1:<llama port>` fails.
   Note whether DNS works (systemd-resolved) — report it if not.
 - A project folder on the Windows drive (`/run/media/<you>/<drive>/...`) can be granted for writing.
