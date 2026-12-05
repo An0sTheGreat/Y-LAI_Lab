@@ -215,18 +215,19 @@ public partial class MainWindow
         (_strataState, _strataError) = ("running", "");
         RefreshStrata();
         if (was == "starting")
-            ShowStrataLoaded();
+            ShowModelLoaded("Strata");
     }
 
-    // "Strata loaded": a pill over the message box for a few seconds (a toast when neither Chat nor Code shows).
-    private void ShowStrataLoaded()
+    // "Strata loaded" (or Basalt): a pill over the message box for a few seconds (a toast when neither Chat nor Code shows).
+    private void ShowModelLoaded(string name)
     {
         RefreshChatInput(); // the spinner off
         if (!ChatScroll.IsVisible && !CodeScroll.IsVisible)
         {
-            Toast("Strata loaded");
+            Toast(name + " loaded");
             return;
         }
+        ChatReadyText.Text = CodeReadyText.Text = name + " loaded";
         foreach (var pill in new[] { ChatStrataReady, CodeStrataReady })
         {
             pill.Visibility = Visibility.Visible;
@@ -489,42 +490,49 @@ public partial class MainWindow
     // Vision, Projection and Context, from the saved choices, added to rows.
     private (ToggleButton Vision, ToggleButton Projection, ComboBox Context) StrataChoices(StackPanel rows)
     {
-        var first = rows.Children.Count;
-        ToggleButton Row(string name, string on, string off, bool value)
-        {
-            var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-            AutomationProperties.SetName(toggle, name);
-            var hint = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
-            hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            void Show() => hint.Text = toggle.IsChecked == true ? on : off;
-            toggle.Checked += (_, _) => Show();
-            toggle.Unchecked += (_, _) => Show();
-            Show();
-            DockPanel.SetDock(toggle, Dock.Right);
-            rows.Children.Add(new DockPanel
-            {
-                Margin = new Thickness(0, rows.Children.Count == first ? 0 : 12, 0, 0),
-                Children = { toggle, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold }, hint } } },
-            });
-            return toggle;
-        }
-        var vision = Row("Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision);
-        var projection = Row("Projection", "On: experimental speed projection, layers 4-44", "Off", _settings.StrataProjection);
-        var context = new ComboBox { Tag = "Context", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-        AutomationProperties.SetName(context, "Context");
-        foreach (var size in Strata.Contexts)
-            context.Items.Add(new ComboBoxItem { Content = $"{size / 1024}k", Tag = size, IsSelected = size == _settings.StrataContext });
-        if (context.SelectedIndex < 0)
-            context.SelectedIndex = 0;
-        var contextHint = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = "How much text it remembers. More leaves less graphics memory for experts, so answers can be slower" };
-        contextHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        DockPanel.SetDock(context, Dock.Right);
+        var vision = PopoverToggle(rows, "Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision, top: 0);
+        var projection = PopoverToggle(rows, "Projection", "On: experimental speed projection, layers 4-44", "Off", _settings.StrataProjection);
+        return (vision, projection, PopoverContext(rows, _settings.StrataContext));
+    }
+
+    // A popover row (Strata's, Basalt's): the name and a muted hint on the left, the control on the right.
+    private static TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint, double top = 12)
+    {
+        var hintText = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = hint };
+        hintText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        DockPanel.SetDock(control, Dock.Right);
         rows.Children.Add(new DockPanel
         {
-            Margin = new Thickness(0, 12, 0, 0),
-            Children = { context, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = "Context", FontWeight = FontWeights.SemiBold }, contextHint } } },
+            Margin = new Thickness(0, top, 0, 0),
+            Children = { control, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold }, hintText } } },
         });
-        return (vision, projection, context);
+        return hintText;
+    }
+
+    // A toggle row whose hint says what on and off mean.
+    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, double top = 12)
+    {
+        var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        AutomationProperties.SetName(toggle, name);
+        var hint = PopoverRow(rows, toggle, name, "", top);
+        void Show() => hint.Text = toggle.IsChecked == true ? on : off;
+        toggle.Checked += (_, _) => Show();
+        toggle.Unchecked += (_, _) => Show();
+        Show();
+        return toggle;
+    }
+
+    // The Context dropdown (sizes: Strata.Contexts unless given), the saved size selected.
+    private static ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
+    {
+        var context = new ComboBox { Tag = "Context", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        AutomationProperties.SetName(context, "Context");
+        foreach (var size in sizes ?? Strata.Contexts)
+            context.Items.Add(new ComboBoxItem { Content = $"{size / 1024}k", Tag = size, IsSelected = size == selected });
+        if (context.SelectedIndex < 0)
+            context.SelectedIndex = 0;
+        PopoverRow(rows, context, "Context", "How much text it remembers. More leaves less graphics memory for experts, so answers can be slower");
+        return context;
     }
 
     // The primary PC: the other models leave the GPU (as Unload all), then Strata starts as dist/Strata.bat starts it (headless);
@@ -538,6 +546,7 @@ public partial class MainWindow
         RefreshStrata();
         UnloadLocalModels();
         await UnloadSharedChatModelsAsync(CancellationToken.None);
+        await BasaltMakeWayAsync("Strata");
         var (code, output) = _settings.StrataPreset.Trim().Length > 0 ? (0, "") : await StrataRunAsync("launch", "--list-presets", "--output", "json");
         if (Strata.Preset(_settings.StrataPreset, output) is not { } preset)
             return code != 0 ? Strata.Message(output) ?? $"strata exited with code {code}" : "no Strata launch preset found (strata launch --list-presets)";
@@ -708,7 +717,7 @@ public partial class MainWindow
         var remote = new LauncherLogic.RemoteRole(ModelShare.ImagesUrl(_settings.ShareHost) + Strata.Prefix.TrimEnd('/'), _strataModel, ModelShare.KeyEnv, "600");
         if (card.Config.Remote == remote)
             return;
-        SetCustomRemote(card, remote);
+        SetCustomRemote(card, remote); // exempt from the worker lock on purpose: Strata's worker follows the model Strata runs
         SyncCustomWorkers();
         SaveWorkers();
         Log($"{Strata.WorkerTitle}: Strata on the primary PC at {remote.BaseUrl}");

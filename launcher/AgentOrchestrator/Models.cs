@@ -418,6 +418,20 @@ internal sealed class AppSettings
     public List<string> FavoriteSkills { get; set; } = []; // skill names starred on the Skills page (any case)
     public bool SlashFavoritesOnly { get; set; } // the "/" list's Show Favorites: only starred skills (commands always show)
     public string StrataProjectionFile { get; set; } = ""; // Projection on: this vector (.gguf) in place of the install's, while it exists; "" = the install's
+    // Start Basalt (Basalt.cs): its exe ("" = basalt.exe on PATH, else the default build), the folder searched for packs ("" =
+    // Basalt.DefaultModelsDir), the last chosen pack (full path) and the popover's last choices. OneAtATime: --max-running 1.
+    public string BasaltExe { get; set; } = "";
+    public string BasaltModelsDir { get; set; } = "";
+    public string BasaltPack { get; set; } = "";
+    public bool BasaltVision { get; set; } = true;
+    public int BasaltContext { get; set; } = Strata.DefaultContext;
+    public bool BasaltOneAtATime { get; set; } = true;
+    public int BasaltPort { get; set; } = Basalt.DefaultPort;
+    // The last start's --kv and --spec (0 = left out), the saved presets and the last chosen one's name ("" = Custom).
+    public string BasaltKv { get; set; } = "int8";
+    public int BasaltSpec { get; set; } = 4;
+    public List<BasaltPreset> BasaltPresets { get; set; } = [];
+    public string BasaltPreset { get; set; } = "";
 
     // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
     // UI tests so real data stays untouched).
@@ -519,12 +533,30 @@ internal sealed class WorkerSetting
     public string Thinking { get; set; } = "Auto";
     // The Model settings window's fields (ModelOptions table keys; only non-empty ones). Supersedes the six above.
     public Dictionary<string, string> ModelOptions { get; set; } = new();
+    // The Model settings lock (its padlock): while set, nothing may change this worker's model settings; it still runs.
+    // Absent in older settings.json: unlocked.
+    public bool Locked { get; set; }
+    internal const string LockedText = "This worker is locked";
 
     public WorkerSetting Clone()
     {
         var copy = (WorkerSetting)MemberwiseClone();
         copy.ModelOptions = new Dictionary<string, string>(ModelOptions);
         return copy;
+    }
+
+    // A worker saved before the lock existed loads unlocked; a locked one stays locked through a load and a Clone.
+    internal static void SelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("WorkerSetting: " + what);
+        }
+        var old = AppSettings.Parse("""{"Workers":[{"Id":"planner","Title":"LEAD"}]}""").Workers;
+        Check(old.Count == 1 && !old[0].Locked, "a worker without Locked loads unlocked");
+        var locked = AppSettings.Parse("""{"Workers":[{"Id":"planner","Locked":true}]}""").Workers;
+        Check(locked.Count == 1 && locked[0].Locked && locked[0].Clone().Locked, "a locked worker loads and clones locked");
     }
 }
 
@@ -538,6 +570,18 @@ internal sealed class ModelPreset
     public string Model { get; set; } = "";
     // The quantization of that model it was saved with ("IQ3_S"); "" = any (saved before presets kept it, or none known).
     public string Quant { get; set; } = "";
+}
+
+// A named Basalt start (the popover's Preset): the pack (full path) and the serve choices.
+internal sealed class BasaltPreset
+{
+    public string Name { get; set; } = "";
+    public string Pack { get; set; } = "";
+    public int Context { get; set; } = Strata.DefaultContext;
+    public string Kv { get; set; } = "int8";
+    public int Spec { get; set; } = 4;
+    public bool Vision { get; set; } = true;
+    public bool OneAtATime { get; set; } = true;
 }
 
 // A named snapshot of the worker cards plus each built-in role's roles.<role> object from the project's config.json.

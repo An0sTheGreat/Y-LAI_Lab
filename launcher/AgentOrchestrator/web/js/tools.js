@@ -59,6 +59,13 @@ export const TERM_KEYS = [['Ctrl+C', '\x03'], ['Tab', '\t'], ['↑', '\x1b[A'], 
 export const PAGE_KEYS = [['Enter', 'Enter'], ['⌫', 'Backspace'], ['Tab', 'Tab'], ['Esc', 'Escape'],
   ['←', 'ArrowLeft'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['→', 'ArrowRight']];
 
+// The PC has one browser, so its pane is one node: shown in the Code tab's Browser pane or a regular chat's Browser screen
+// (host), moved to whichever opens it. Its poller follows it (an IntersectionObserver).
+export function mountBrowser(host) {
+  const body = document.getElementById('browserbody');
+  if (body && host && body.parentElement !== host) host.append(body);
+}
+
 /* ---------- the DOM part ---------- */
 if (typeof document !== 'undefined') {
   const { fail, confirmSheet } = await import('./main.js');

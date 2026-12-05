@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion } from '../js/chat.js';
+import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking } from '../js/chat.js';
 
 test('deletablePicture: a generated picture in images, not a photo in pasted, a screenshot or another URL', () => {
   const url = p => '/api/file?path=' + encodeURIComponent(p);
@@ -256,4 +256,41 @@ test("a picture reply's ChatResult lines become the picture and a short caption,
   assert.deepEqual(pictureLines('Here it is:\n' + line), { text: 'Here it is:', pictures: [{ path: 'C:\\u\\images\\a.png', caption: 'Qwen-Image · 1920x1088 · seed 7' }] });
   assert.deepEqual(pictureLines('Image generated and shown to the user. Model: m. Size: 1x1. Prompt: p').pictures, [{ path: null, caption: 'm · 1x1' }]);
   assert.deepEqual(pictureLines('Hello'), { text: 'Hello', pictures: [] });
+});
+
+test("the queue's messages come with hello and state (Send now draws from them); none is []", async () => {
+  const { applyEvent, emptyLive } = await import('../js/chat.js');
+  const queue = [{ text: 'also this', files: 0, steering: false, canSteer: true }];
+  assert.deepEqual(applyEvent(emptyLive(), { e: 'hello', busy: true, queued: 1, queue }).queue, queue);
+  assert.deepEqual(applyEvent(emptyLive(), { e: 'state', busy: true, queued: 1, queue }).queue, queue);
+  assert.deepEqual(applyEvent(emptyLive(), { e: 'state', busy: false, queued: 0 }).queue, []);
+});
+
+test('View thinking on: a new thinking section opens and the older ones shut, an earlier turn\'s too; a tool call keeps its state', () => {
+  const think = text => ({ e: 'delta', kind: 'thinking', text });
+  const thinkingKeys = s => keyed(s).filter(([p]) => p.t === 'thinking').map(([, k]) => k);
+  let s = run({ e: 'hello', busy: true }, think('old'), { e: 'saved' }, think('first'));
+  const open = new Set();
+  let auto = foldThinking(open, thinkingKeys(s), null, true);
+  const [old, first] = thinkingKeys(s);
+  assert.deepEqual([...open], [first]);
+  s = applyEvent(s, { e: 'tool', name: 'read_file', args: '{}', result: 'OK' });
+  const tool = keyed(s).find(([p]) => p.t === 'tool')[1];
+  open.add(tool); // the user opens the call
+  open.delete(first); // and shuts the thinking: it stays shut until a new section starts
+  auto = foldThinking(open, thinkingKeys(s), auto, true);
+  assert.deepEqual([...open], [tool]);
+  s = applyEvent(s, think('second'));
+  const second = thinkingKeys(s)[2];
+  auto = foldThinking(open, thinkingKeys(s), auto, true);
+  assert.ok(open.has(second) && !open.has(first) && !open.has(old) && open.has(tool));
+  // off: every thinking section shuts, the streaming one too; the call is left alone
+  auto = foldThinking(open, thinkingKeys(s), auto, false);
+  assert.deepEqual([...open], [tool]);
+  open.add(first); // off, a tap inside the WORKED row stands
+  auto = foldThinking(open, thinkingKeys(s), auto, false);
+  assert.ok(open.has(first));
+  // on again: only the newest opens
+  auto = foldThinking(open, thinkingKeys(s), auto, true);
+  assert.deepEqual([...open].sort(), [second, tool].sort());
 });

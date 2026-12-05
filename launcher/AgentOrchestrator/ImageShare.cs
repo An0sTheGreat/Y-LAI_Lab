@@ -123,7 +123,7 @@ internal static class ImageShare
     {
         if (Unauthorized(request, key) is { } refused)
             return refused;
-        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
+        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath or AgentOrchestrator.Basalt.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
         return method is null ? Error(404, $"No such path: {request.Path}") : request.Method == method ? null : Error(405, $"{request.Path} takes {method}");
     }
 
@@ -393,6 +393,8 @@ internal static class ImageShare
         public Func<Request, Task<Response>>? Stats { get; set; }
         // /strata/v1/...: Strata's port on 127.0.0.1 and its key, read per request; null = 404. The share key is checked first.
         public Func<(int Port, string Key)>? Strata { get; set; }
+        // /basalt/v1/...: the same for Basalt (its key is "": it binds 127.0.0.1 only). Basalt never makes way for it.
+        public Func<(int Port, string Key)>? Basalt { get; set; }
         // Awaited before a /v1/ request that loads a router model (AgentOrchestrator.Strata.LoadsModel): Strata makes way.
         public Func<Task>? MakeWay { get; set; }
 
@@ -496,7 +498,9 @@ internal static class ImageShare
                     response = request.Path.StartsWith(ChatPrefix, StringComparison.Ordinal)
                         ? Unauthorized(request, key()) ?? await ChatAsync(stream, request, lines, rest)
                         : request.Path.StartsWith("/strata/", StringComparison.Ordinal)
-                        ? Unauthorized(request, key()) ?? await StrataAsync(stream, request, lines, rest)
+                        ? Unauthorized(request, key()) ?? await UpstreamAsync(stream, request, lines, rest, Strata, AgentOrchestrator.Strata.Prefix, "Strata is not running on the primary PC: press Start Strata")
+                        : request.Path.StartsWith("/basalt/", StringComparison.Ordinal)
+                        ? Unauthorized(request, key()) ?? await UpstreamAsync(stream, request, lines, rest, Basalt, AgentOrchestrator.Basalt.Prefix, "Basalt is not running on the primary PC: press Start Basalt")
                         : request.Path == PairPath && Pair is { } pair
                         ? request.Method == "GET" ? await pair(request) : Error(405, $"{PairPath} takes GET")
                         : request.Path == StatsPath && Stats is { } stats
@@ -515,7 +519,8 @@ internal static class ImageShare
             }
         }
 
-        private static bool Proxied(string path) => path.StartsWith(ChatPrefix, StringComparison.Ordinal) || path.StartsWith("/strata/", StringComparison.Ordinal);
+        private static bool Proxied(string path) => path.StartsWith(ChatPrefix, StringComparison.Ordinal) || path.StartsWith("/strata/", StringComparison.Ordinal)
+            || path.StartsWith("/basalt/", StringComparison.Ordinal);
 
         private async Task<Response?> ChatAsync(Stream stream, Request request, string[] lines, byte[] rest)
         {
@@ -524,15 +529,15 @@ internal static class ImageShare
             return await ProxyAsync(stream, lines, rest, _upstream, _stop.Token);
         }
 
-        private async Task<Response?> StrataAsync(Stream stream, Request request, string[] lines, byte[] rest)
+        // Strata's or Basalt's server (upstream: its port and key; null = 404), its prefix becoming /v1/; down: the 502's message.
+        private async Task<Response?> UpstreamAsync(Stream stream, Request request, string[] lines, byte[] rest, Func<(int Port, string Key)>? upstream, string prefix, string down)
         {
-            if (Strata is not { } strata || !request.Path.StartsWith(AgentOrchestrator.Strata.Prefix, StringComparison.Ordinal))
+            if (upstream is null || !request.Path.StartsWith(prefix, StringComparison.Ordinal))
                 return Error(404, $"No such path: {request.Path}");
-            var (port, key) = strata();
-            if (AgentOrchestrator.Strata.ForwardHead(lines, key) is null)
-                return Error(400, "That path is not under /strata/v1/");
-            return await ProxyAsync(stream, lines, rest, port, _stop.Token, l => AgentOrchestrator.Strata.ForwardHead(l, key)!,
-                "Strata is not running on the primary PC: press Start Strata");
+            var (port, key) = upstream();
+            if (AgentOrchestrator.Strata.ForwardHead(lines, key, prefix) is null)
+                return Error(400, $"That path is not under {prefix}");
+            return await ProxyAsync(stream, lines, rest, port, _stop.Token, l => AgentOrchestrator.Strata.ForwardHead(l, key, prefix)!, down);
         }
 
         // The generation, cancelled when the other PC hangs up (its Cancel closes the connection): else the primary PC kept
@@ -856,5 +861,35 @@ internal static class ImageShare
         using (var postChat = new HttpRequestMessage(HttpMethod.Post, strataBase + "/v1/chat/completions") { Headers = { Authorization = new("Bearer", "k") }, Content = new StringContent("{}") })
             http.Send(postChat).Dispose();
         Assert(makeWays == 1, "POST /v1/chat/completions makes way");
+
+        // /basalt/v1/ as /strata/v1/: 401 without the share key (Basalt never asked); with it the request reaches Basalt as /v1/...
+        // with no Authorization at all (Basalt has no key). It never makes way; with no Basalt the path is 404.
+        using var basaltUp = new TcpListener(IPAddress.Loopback, 0);
+        basaltUp.Start();
+        using var basaltShare = new Server(IPAddress.Loopback, 0, closedPort, () => "k", (_, _) => Task.FromResult(Error(404, "x")))
+            { Basalt = () => (((IPEndPoint)basaltUp.LocalEndpoint).Port, ""), MakeWay = () => { Interlocked.Increment(ref makeWays); return Task.CompletedTask; } };
+        var basaltBase = $"http://127.0.0.1:{basaltShare.Port}";
+        Assert((int)http.GetAsync(basaltBase + "/basalt/v1/models").GetAwaiter().GetResult().StatusCode == 401 && !basaltUp.Pending(), "Basalt through the share refuses a request without the share key");
+        var basaltSeen = Task.Run(async () =>
+        {
+            using var up = await basaltUp.AcceptTcpClientAsync();
+            var s = up.GetStream();
+            var seen = new MemoryStream();
+            var buffer = new byte[4096];
+            while (!Encoding.Latin1.GetString(seen.ToArray()).EndsWith("\r\n\r\n"))
+                seen.Write(buffer, 0, await s.ReadAsync(buffer) is > 0 and var n ? n : throw new IOException("the request ended early"));
+            await s.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray());
+            return Encoding.Latin1.GetString(seen.ToArray());
+        });
+        using (var ask = new HttpRequestMessage(HttpMethod.Get, basaltBase + "/basalt/v1/models") { Headers = { Authorization = new("Bearer", "k") } })
+        using (var basaltAnswer = http.Send(ask))
+            Assert((int)basaltAnswer.StatusCode == 200 && basaltAnswer.Content.ReadAsStringAsync().GetAwaiter().GetResult() == "ok", "Basalt's reply comes back");
+        var basaltHead = basaltSeen.GetAwaiter().GetResult();
+        Assert(basaltHead.StartsWith("GET /v1/models HTTP/1.1\r\n") && !basaltHead.Contains("Authorization", StringComparison.OrdinalIgnoreCase),
+            $"Basalt gets no key, never the share key: {basaltHead.Replace("Bearer k", "Bearer <share key>")}");
+        Assert(makeWays == 1, "a Basalt request does not make way");
+        using (var noBasalt = new HttpRequestMessage(HttpMethod.Get, strataBase + "/basalt/v1/models") { Headers = { Authorization = new("Bearer", "k") } })
+        using (var noBasaltAnswer = http.Send(noBasalt))
+            Assert((int)noBasaltAnswer.StatusCode == 404, "no Basalt: 404");
     }
 }

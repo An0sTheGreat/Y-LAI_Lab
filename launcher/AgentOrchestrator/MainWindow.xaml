@@ -1182,6 +1182,15 @@
                         <TextBlock x:Name="StrataText" Text="Strata" />
                     </StackPanel>
                 </Button>
+                <!-- Basalt (MainWindow.Basalt.cs): the same pill for basalt.exe serve on the primary PC -->
+                <Button x:Name="BasaltPill" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="0,0,8,0" Padding="9,3,10,3" FontSize="11"
+                        Background="{DynamicResource Card}" Click="BasaltPill_Click" AutomationProperties.Name="Basalt: off" ToolTip="Start Basalt on the primary PC">
+                    <Button.Resources><CornerRadius x:Key="ControlRadius">10</CornerRadius></Button.Resources>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="BasaltDot" Width="7" Height="7" Fill="#667085" VerticalAlignment="Center" Margin="0,1,6,0" />
+                        <TextBlock x:Name="BasaltText" Text="Basalt" />
+                    </StackPanel>
+                </Button>
                 <Button x:Name="TitleChatButton" Style="{StaticResource GhostButton}" VerticalAlignment="Center" Margin="0,0,8,0"
                         Padding="8,3" Visibility="Collapsed" Click="TitleChat_Click" ToolTip="Chat options">
                     <StackPanel Orientation="Horizontal">
@@ -1622,7 +1631,7 @@
                         <!-- "Strata loaded": a moment over the message box when Strata is ready (MainWindow.Strata.cs ShowStrataLoaded) -->
                         <Border x:Name="CodeStrataReady" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="14,6" CornerRadius="15"
                                 Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Hover}" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
-                            <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="#4CC38A" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="Strata loaded" FontSize="12" Foreground="{DynamicResource TextPrimary}" /></StackPanel>
+                            <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="#4CC38A" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock x:Name="CodeReadyText" Text="Strata loaded" FontSize="12" Foreground="{DynamicResource TextPrimary}" /></StackPanel>
                         </Border>
                     </Grid>
                     <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->
@@ -1914,7 +1923,7 @@
                     <!-- "Strata loaded": a moment over the message box when Strata is ready (MainWindow.Strata.cs ShowStrataLoaded) -->
                     <Border x:Name="ChatStrataReady" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12" Padding="14,6" CornerRadius="15"
                             Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Hover}" BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False">
-                        <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="#4CC38A" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock Text="Strata loaded" FontSize="12" Foreground="{DynamicResource TextPrimary}" /></StackPanel>
+                        <StackPanel Orientation="Horizontal"><Ellipse Width="8" Height="8" Fill="#4CC38A" Margin="0,0,8,0" VerticalAlignment="Center" /><TextBlock x:Name="ChatReadyText" Text="Strata loaded" FontSize="12" Foreground="{DynamicResource TextPrimary}" /></StackPanel>
                     </Border>
                 </Grid>
                 <!-- The model's to-do list over the message box, as Claude shows it (its last `todo` call; MainWindow.WebCode.cs RefreshTodoCards) -->

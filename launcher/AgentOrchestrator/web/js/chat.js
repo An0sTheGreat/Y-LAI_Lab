@@ -12,7 +12,7 @@ import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 // The engine's deltas carry no section breaks: a text delta after a tool row (or anything not text) starts a new section.
 // refetch: load the conversation again. reopen: close the stream and open it again (a fresh hello replaces the parts).
 // suggestion: the last reply's suggested next message (the chip above the box), '' when none; a turn running clears it.
-export const emptyLive = () => ({ busy: false, queued: 0, prompt: null, status: '', parts: [], context: null, refetch: false, reopen: false, turn: 0, epoch: 0, suggestion: '' });
+export const emptyLive = () => ({ busy: false, queued: 0, queue: [], prompt: null, status: '', parts: [], context: null, refetch: false, reopen: false, turn: 0, epoch: 0, suggestion: '' });
 
 const picture = path => '/api/file?path=' + encodeURIComponent(path);
 // The PC path of a generated picture's URL (one in an images folder), which a long press may delete; null for the user's photos
@@ -53,11 +53,11 @@ export function applyEvent(s, ev) {
       const parts = ev.events?.length ? ev.events.reduce((r, e) => applyEvent(r, e), { ...emptyLive(), parts: [], turn: 0 }).parts
         : ev.reply?.text ? [{ t: 'text', text: ev.reply.text, turn: 0 }] : [];
       if (ev.picture) parts.push({ ...card(ev.picture), turn: 0 }); // a picture in progress: its card at once
-      return { ...s, refetch: true, busy: !!ev.busy, queued: ev.queued || 0, prompt: ev.prompt || null, status: ev.reply?.status || '', parts, turn: 0, epoch: s.epoch + 1,
+      return { ...s, refetch: true, busy: !!ev.busy, queued: ev.queued || 0, queue: ev.queue || [], prompt: ev.prompt || null, status: ev.reply?.status || '', parts, turn: 0, epoch: s.epoch + 1,
         suggestion: ev.busy ? '' : s.suggestion };
     }
     case 'state':
-      return { ...s, busy: !!ev.busy, queued: ev.queued || 0, prompt: ev.prompt || null, status: ev.status || '', suggestion: ev.busy ? '' : s.suggestion };
+      return { ...s, busy: !!ev.busy, queued: ev.queued || 0, queue: ev.queue || [], prompt: ev.prompt || null, status: ev.status || '', suggestion: ev.busy ? '' : s.suggestion };
     case 'suggestion': // after the reply (MainWindow.Chat.cs SuggestionLine): one, until the next turn
       return { ...s, suggestion: String(ev.text || '').trim() };
     case 'delta':
@@ -138,6 +138,21 @@ const SAY = { thought: n => N(n, 'thought', 'thoughts'), read: n => 'read ' + N(
   edited: n => 'edited ' + N(n, 'file', 'files'), wrote: n => 'wrote ' + N(n, 'file', 'files'), ran: n => 'ran ' + N(n, 'command', 'commands'),
   browser: n => 'used the browser ' + N(n, 'time', 'times'), computer: n => 'used the computer ' + N(n, 'time', 'times'),
   web: n => 'searched the web ' + N(n, 'time', 'times'), step: n => N(n, 'other step', 'other steps') };
+// The live reply's parts with their keys: epoch, turn and place in its turn (landSaved drops whole turns from the front).
+export function keyed(live) {
+  const n = {};
+  return live.parts.map(p => [p, `${live.epoch}.${p.turn}.${n[p.turn] = (n[p.turn] ?? -1) + 1}`]);
+}
+// On, the newest thinking section opens and the older ones shut (an earlier turn's too); off, they all shut. It acts only when
+// the newest changes (a new section, or the toggle), so between those the user's taps stand; tool calls are never touched.
+// open: the open folds' keys (changed in place); keys: the thinking parts' keys in order; auto: what it last opened. Returns that.
+export function foldThinking(open, keys, auto, view) {
+  const latest = view ? keys.at(-1) ?? null : null;
+  if (latest === auto) return auto;
+  keys.forEach(k => open.delete(k));
+  if (latest) open.add(latest);
+  return latest;
+}
 export function workSummary(run) {
   const counts = new Map();
   for (const p of run) {
@@ -236,7 +251,7 @@ if (typeof document !== 'undefined') {
     return el;
   };
   const md = text => renderMarkdown(text, { picture: (path, alt) => steady(picture(path), alt) }); // a reply's ![alt](C:\…) in place
-  let viewThinking = true;
+  let viewThinking = true, autoThink = null; // the thinking fold foldThinking last opened
   try { viewThinking = localStorage.getItem('viewThinking') !== '0'; } catch {}
   const thinkBtns = document.querySelectorAll('[data-thinking]');
   const syncThinking = () => thinkBtns.forEach(b => b.setAttribute('aria-pressed', viewThinking));
@@ -372,8 +387,7 @@ if (typeof document !== 'undefined') {
     const out = outbox ? [message(outbox.message)] : [];
     if (live.parts.length) {
       const el = clone('tpl-msg-reply');
-      const n = {}; // a part's key: epoch, turn and place in its turn (landSaved drops whole turns from the front)
-      const items = live.parts.map(p => [p, `${live.epoch}.${p.turn}.${n[p.turn] = (n[p.turn] ?? -1) + 1}`]), nodes = [];
+      const items = keyed(live), nodes = [];
       const shown = new Set(live.parts.filter(p => p.t === 'image').map(p => p.src)); // a text's picture line adds no second copy
       for (let i = 0; i < items.length; i++) {
         if (viewThinking || !isWork(items[i][0])) { nodes.push(part(...items[i], shown)); continue; }
@@ -429,12 +443,21 @@ if (typeof document !== 'undefined') {
     view.querySelector('[data-stop]').classList.toggle('hidden', !live.busy);
     const n = live.queued, queue = view.querySelector('.queue');
     queue.classList.toggle('hidden', !n);
-    queue.replaceChildren(h('span', { class: 'dot live' }), ` ${n} message${n === 1 ? '' : 's'} queued`);
+    // one row per queued message (the PC's rows): Queued or Steering…, its text, and Send now while the running reply takes it
+    queue.replaceChildren(...(live.queue.length ? live.queue.map((m, index) => h('div', { class: 'qrow' },
+      h('span', { class: 'dot live' }), h('small', {}, m.steering ? 'Steering…' : 'Queued'),
+      h('span', { class: 'qtext' }, (m.text || '(attachments)') + (m.files ? ` · ${m.files} attachment${m.files === 1 ? '' : 's'}` : '')),
+      m.canSteer && h('button', { class: 'btn ghost tight', onclick: e => {
+        e.currentTarget.disabled = true;
+        post('steer', { index }).catch(fail);
+      } }, 'Send now')))
+      : [h('span', { class: 'dot live' }), ` ${n} message${n === 1 ? '' : 's'} queued`]));
   }
 
   // Per frame only the live reply's nodes are replaced; the saved messages' nodes are built when a load lands (`all`).
   function drawLive() {
     const open = new Set(liveEls.flatMap(el => [...el.querySelectorAll('details[open]')].map(d => d.dataset.key)));
+    autoThink = foldThinking(open, keyed(live).filter(([p]) => p.t === 'thinking').map(([, k]) => k), autoThink, viewThinking);
     liveEls.forEach(el => el.remove());
     liveEls = liveNodes();
     liveEls.forEach(el => el.querySelectorAll('details').forEach(d => { if (open.has(d.dataset.key)) d.open = true; }));
@@ -514,6 +537,7 @@ if (typeof document !== 'undefined') {
     stopEvents = () => {};
     chatId = id = params?.id ?? null;
     live = emptyLive();
+    autoThink = null; // another conversation's keys can repeat this one's
     answered = null;
     outbox = null;
     saved = [];
@@ -605,6 +629,8 @@ if (typeof document !== 'undefined') {
   document.querySelectorAll('.ctxring[data-ctx]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); pop.hidden = !pop.hidden; }));
   document.addEventListener('click', e => { if (!pop.hidden && !pop.contains(e.target)) pop.hidden = true; });
 
+  // a regular chat's Browser (the header's globe): the Code tab's Browser pane, moved here while it shows
+  registerScreen('browser', { show: async () => (await import('./tools.js')).mountBrowser(document.getElementById('browserhost')) });
   registerScreen('chat', {
     mount() {
       $('#view-chat [data-sheet="sheet-chatmenu"]').addEventListener('click', () => { menu = null; readMenu(); });

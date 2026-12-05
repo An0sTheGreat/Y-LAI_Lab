@@ -248,6 +248,12 @@ public partial class MainWindow
                 loading = (mine && _strataWaitCts is not null ? "Starting Strata, the message goes when it is ready… " : "Strata is starting… ")
                     + $"{(int)since.TotalMinutes}:{since.Seconds:00}";
             }
+            else if (_basaltState == "starting")
+            {
+                var since = DateTime.Now - _basaltSince;
+                loading = (mine && _basaltWaitCts is not null ? "Starting Basalt, the message goes when it is ready… " : "Basalt is starting… ")
+                    + $"{(int)since.TotalMinutes}:{since.Seconds:00}";
+            }
             else if (_loadingRole is not null)
                 loading = $"Loading {_loadingTitle}…";
             else if (_chatBusy && _turnLoading is not null)
@@ -611,6 +617,7 @@ public partial class MainWindow
     {
         UnloadLocalModels();
         await StrataSweepAsync("Unload all"); // the primary PC: every Strata, also one started another way (a connected PC's goes through /share/unload)
+        await BasaltSweepAsync("Unload all"); // and every Basalt
         var remote = "";
         if (_settings.ShareHost.Length > 0)
         {
@@ -649,8 +656,8 @@ public partial class MainWindow
     private bool ModelsLoaded => _modelsLoadedStub?.Invoke() ?? File.Exists(_llamaStateFile);
 
     // Unload all models has something to do: a chat model, the image model (sd-server, kept after a picture), Strata, a speech
-    // model, or a connected PC (the primary PC's state is not known here).
-    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _settings.ShareHost.Length > 0
+    // Basalt, a speech model, or a connected PC (the primary PC's state is not known here).
+    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _basaltState != "off" || _settings.ShareHost.Length > 0
         || Chatterbox.Loaded || Tts.Loaded || Speech.Loaded;
     private Func<bool>? _modelsLoadedStub; // --ui-smoke (CallSmoke): whether a chat model is loaded
 
@@ -740,7 +747,7 @@ public partial class MainWindow
             }
             catch (InvalidOperationException) { } // already gone
         }
-        else if (_chatBusy && _strataWaitCts is { } wait) // waiting for Strata to start: the message is not sent (Strata keeps starting)
+        else if (_chatBusy && (_strataWaitCts ?? _basaltWaitCts) is { } wait) // waiting for Strata or Basalt to start: the message is not sent (it keeps starting)
         {
             _chatStopRequested = true;
             wait.Cancel();
@@ -965,7 +972,7 @@ public partial class MainWindow
             c.Input.Clear();
         try
         {
-            if (StrataWorker(role) && await StrataReadyForTurnAsync() is { } notReady)
+            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync() : null) is { } notReady)
                 throw new InvalidOperationException(notReady);
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
@@ -1525,6 +1532,7 @@ public partial class MainWindow
                 RecordUsage((long)(Num(ev, "prompt") + Num(ev, "completion")));
                 ChatUsage(role, LauncherLogic.StatsLine(name, Num(ev, "tps"), (long)Num(ev, "completion"), (long)Num(ev, "prompt")), Num(ev, "tps"), (long)(Num(ev, "prompt") + Num(ev, "completion")));
                 StrataReply(role, Num(ev, "tps"));
+                BasaltReply(role, Num(ev, "tps"));
                 break;
             case "chat_stage":
                 EndChatBlock();
@@ -1970,6 +1978,8 @@ public partial class MainWindow
         block.Expander.Collapsed += (_, _) => { if (!block.Programmatic) block.Touched = true; };
         r.Content.Children.Add(block.Expander);
         r.Content.Children.Add(block.Live = NewLiveLine()); // outside the section, so it shows while the section is folded
+        if (kind == "thinking" && _settings.ViewThinking)
+            FocusThinking(_turn.Panel); // it opens; the conversation's older thinking shuts
         FadeIn(block.Expander);
         SetPulse(block, true);
         return block;
