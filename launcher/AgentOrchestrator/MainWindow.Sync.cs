@@ -204,6 +204,7 @@ public partial class MainWindow
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices", // voice pages
         "SuperAccess", "CommandPermissions", // no Settings control
+        "BasaltExe", "BasaltModelsDir", "BasaltPack", // set from the Basalt pill, not a Settings control
     ];
 
     private bool _deviceChipsAdded;
