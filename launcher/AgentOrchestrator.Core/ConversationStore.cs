@@ -408,6 +408,11 @@ internal sealed class ConversationStore
             if (!ok)
                 throw new InvalidOperationException("ConversationStore self-test failed: " + what);
         }
+        // Windows folder names as given there; on Linux the same shape rooted under /srv (C:\Work\Alpha -> /srv/c/Work/Alpha).
+        static string P(string windows) => OperatingSystem.IsWindows() ? windows : "/srv/" + char.ToLowerInvariant(windows[0]) + windows[2..].Replace('\\', '/');
+        // The same for paths inside JSON text (their backslashes are doubled).
+        static string J(string json) => OperatingSystem.IsWindows() ? json
+            : System.Text.RegularExpressions.Regex.Replace(json, @"([A-Za-z]):((?:\\\\[^""\\]+)+(?:\\\\)?)", m => "/srv/" + char.ToLowerInvariant(m.Groups[1].Value[0]) + m.Groups[2].Value.Replace(@"\\", "/"));
         static string Ids(IEnumerable<Entry> entries) => string.Join(",", entries.Select(e => e.Id));
         static string Of(params Conversation[] cs) => string.Join(",", cs.Select(c => c.Id));
 
@@ -426,13 +431,13 @@ internal sealed class ConversationStore
             }
 
             // Round trip; two chats on one folder; newest at the top; derived titles.
-            var a = s.Create(@"C:\Work\Alpha")!;
-            var b = s.Create(@"C:\Work\Alpha")!;
-            var c = s.Create(@"C:\Work\Gamma\")!;
+            var a = s.Create(P(@"C:\Work\Alpha"))!;
+            var b = s.Create(P(@"C:\Work\Alpha"))!;
+            var c = s.Create(P(@"C:\Work\Gamma\"))!;
             Check(a.Id != b.Id && IdName.IsMatch(a.Id) && File.Exists(Path.Combine(conversations, a.Id + ".json")), "create");
             a.Messages.Add(new("user", "  Fix   the\nlogin bug please, it fails whenever the password has a space ", new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.FromHours(2))));
             a.Messages.Add(new("assistant", "Done."));
-            a.Folders.Add(new(@"C:\Ref", "read"));
+            a.Folders.Add(new(P(@"C:\Ref"), "read"));
             a.Worker = "reviewer";
             a.Todo = [new("plan", "done"), new("build", "")];
             Check(s.Save(a), "save");
@@ -503,14 +508,14 @@ internal sealed class ConversationStore
             var chat = s.Create("", "chat")!;
             chat.Messages.Add(new("user", "plain question"));
             s.Save(chat);
-            File.WriteAllText(Path.Combine(conversations, new string('d', 32) + ".json"), """{"kind":"bogus","mode":"multi","folder":"C:\\K"}""");
+            File.WriteAllText(Path.Combine(conversations, new string('d', 32) + ".json"), J("""{"kind":"bogus","mode":"multi","folder":"C:\\K"}"""));
             s = Reload();
             Check(s.Get(chat.Id) is { Kind: "chat", Folder: "" } && s.View().Ungrouped[0] is { Kind: "chat", Title: "plain question" } &&
                   s.Get(new string('d', 32)) is { Kind: "code", Project: false } && !File.ReadAllText(Path.Combine(conversations, chat.Id + ".json")).Contains("\"mode\""), "chat kind");
             s.Delete(chat.Id);
             s.Delete(new string('d', 32));
             // A project (+ New Project): the flag round-trips, shows on its entry and keeps it when empty.
-            var proj = s.Create(@"C:\Work\Proj")!;
+            var proj = s.Create(P(@"C:\Work\Proj"))!;
             proj.Project = true;
             s.Save(proj);
             s = Reload();
@@ -534,23 +539,23 @@ internal sealed class ConversationStore
             Check(s.Get(c.Id) is null && s.View().Ungrouped.Count == 0 && s.Get(b.Id) is not null, "corrupt conversation tolerated");
             // Hand-edited conversation: null lists load empty, invalid messages and folders are dropped, unknown access is read.
             var edited = new string('e', 32);
-            File.WriteAllText(Path.Combine(conversations, edited + ".json"), """
+            File.WriteAllText(Path.Combine(conversations, edited + ".json"), J("""
                 {"messages":[null,{"role":"system","content":"x"},{"role":"user"},{"role":"user","content":"ok"},{"role":"assistant","content":"a","stats":"30 tok/s"}],
                  "folders":[null,{"path":""},{"path":"Y:\\lib","access":"bogus"},{"path":"Y:\\w","access":"write"}],"worker":null,"folder":null,
                  "summary":"S","summaryCovers":1}
-                """);
+                """));
             File.WriteAllText(Path.Combine(conversations, c.Id + ".json"), """{"messages":null,"folders":null,"summary":"S","summaryCovers":1}""");
             s = Reload();
             Check(s.Get(edited) is { Folder: "", Worker: "implementer", Summary: "S", SummaryCovers: 1, MemoryUsed: false } e &&e.Messages.SequenceEqual([new LauncherLogic.ChatMessage("user", "ok"), new LauncherLogic.ChatMessage("assistant", "a", Stats: "30 tok/s")]) &&
-                  e.Folders.SequenceEqual([new LauncherLogic.CodeFolder(@"Y:\lib", "read"), new LauncherLogic.CodeFolder(@"Y:\w", "write")]) &&
+                  e.Folders.SequenceEqual([new LauncherLogic.CodeFolder(P(@"Y:\lib"), "read"), new LauncherLogic.CodeFolder(P(@"Y:\w"), "write")]) &&
                   s.Get(c.Id) is { Messages.Count: 0, Folders.Count: 0, Summary: null, SummaryCovers: 0 }, "hand-edited conversation cleaned");
             // a reply's tool calls, changed files and their folders come back after a restart (its file chips)
             var chips = s.Create("", "chat")!;
-            chips.Messages = [new("user", "u"), new("assistant", "a", Changes: new(3, [new("a.py", 2, 1, [new("x", "y\nz")])], [@"C:\p"]))];
+            chips.Messages = [new("user", "u"), new("assistant", "a", Changes: new(3, [new("a.py", 2, 1, [new("x", "y\nz")])], [P(@"C:\p")]))];
             chips.MemoryUsed = true;
             s.Save(chips);
             s = Reload();
-            Check(s.Get(chips.Id)?.Messages[1].Changes is { ToolCalls: 3, Files: [{ Path: "a.py", Added: 2, Removed: 1, Edits: [{ Old: "x", New: "y\nz" }] }], Folders: [@"C:\p"] }, "a reply's file chips saved");
+            Check(s.Get(chips.Id)?.Messages[1].Changes is { ToolCalls: 3, Files: [{ Path: "a.py", Added: 2, Removed: 1, Edits: [{ Old: "x", New: "y\nz" }] }], Folders: [var chipFolder] } && chipFolder == P(@"C:\p"), "a reply's file chips saved");
             Check(s.Get(chips.Id) is { MemoryUsed: true }, "a memory-touched chat stays marked after a restart");
             s.Delete(chips.Id);
             s.Delete(edited);
@@ -562,11 +567,11 @@ internal sealed class ConversationStore
             var talk = s.Create("", "chat")!;
             talk.Messages.Add(new("user", "hi"));
             talk.Worker = "remote-worker"; // the chat's worker on a Remote API model: it stays the Code conversation's
-            Check(s.Create(@"C:\Work\New") is { Worker: "planner" } fresh && s.Delete(fresh.Id), "a new Code conversation talks to the lead");
+            Check(s.Create(P(@"C:\Work\New")) is { Worker: "planner" } fresh && s.Delete(fresh.Id), "a new Code conversation talks to the lead");
             Check(s.Save(talk) && s.CreateGroup("Chats", "chat") is { } chats && s.MoveToGroup(talk.Id, chats), "a chat in a project");
-            Check(s.MakeCode(talk.Id, @"C:\Work\Beta") && !s.MakeCode(talk.Id, @"C:\Work\Other"), "make code once");
+            Check(s.MakeCode(talk.Id, P(@"C:\Work\Beta")) && !s.MakeCode(talk.Id, P(@"C:\Work\Other")), "make code once");
             s = Reload();
-            Check(s.Get(talk.Id) is { Kind: "code", Folder: @"C:\Work\Beta", Worker: "remote-worker", Messages.Count: 1 } && s.View().Ungrouped[0].Id == talk.Id &&
+            Check(s.Get(talk.Id) is { Kind: "code", Worker: "remote-worker", Messages.Count: 1 } moved && moved.Folder == P(@"C:\Work\Beta") && s.View().Ungrouped[0].Id == talk.Id &&
                   s.GroupOf(talk.Id) is null, "the chat works in the folder");
             var codeArchived = s.View().ArchivedCollapsed;
             Check(s.SetArchivedCollapsed(false, chat: true) && Reload().View() is { ChatArchivedCollapsed: false } sections && sections.ArchivedCollapsed == codeArchived,
@@ -576,19 +581,19 @@ internal sealed class ConversationStore
             s.DeleteGroup(s.View().Groups.First(g => g.Name == "Chats").Id);
 
             // Legacy migration: converted once, folder and messages kept, file renamed .migrated.
-            var legacyPath = LauncherLogic.ConversationPath(@"C:\Work\Legacy", root);
-            File.WriteAllText(legacyPath, """{"folder":"C:\\Work\\Legacy","folders":[{"path":"C:\\Ref","access":"write"}],"worker":"planner","messages":[{"role":"user","content":"old question"},{"role":"assistant","content":"old answer"}],"updated":"2026-01-02T03:04:05"}""");
+            var legacyPath = LauncherLogic.ConversationPath(P(@"C:\Work\Legacy"), root);
+            File.WriteAllText(legacyPath, J("""{"folder":"C:\\Work\\Legacy","folders":[{"path":"C:\\Ref","access":"write"}],"worker":"planner","messages":[{"role":"user","content":"old question"},{"role":"assistant","content":"old answer"}],"updated":"2026-01-02T03:04:05"}"""));
             s = Reload();
             var migrated = s.View().Ungrouped;
-            Check(migrated.Count == 1 && s.Get(migrated[0].Id) is { Folder: @"C:\Work\Legacy", Worker: "planner", Messages.Count: 2 } m &&
-                  m.Folders.SequenceEqual([new LauncherLogic.CodeFolder(@"C:\Ref", "write")]) && migrated[0].Title == "old question" &&
+            Check(migrated.Count == 1 && s.Get(migrated[0].Id) is { Worker: "planner", Messages.Count: 2 } m && m.Folder == P(@"C:\Work\Legacy") &&
+                  m.Folders.SequenceEqual([new LauncherLogic.CodeFolder(P(@"C:\Ref"), "write")]) && migrated[0].Title == "old question" &&
                   !File.Exists(legacyPath) && File.Exists(Path.ChangeExtension(legacyPath, ".migrated")), "legacy migration");
             s = Reload();
             Check(s.View().Ungrouped.Count == 1 && Ids(s.View().Ungrouped) == Ids(migrated), "migrated once");
 
             // A file that cannot be read (locked) is not a corrupt one: the store turns read-only, every change is refused,
             // and sidebar.json is never rewritten, so a grouped chat keeps its place once the file can be read again.
-            var kept = s.Create(@"C:\Work\Kept")!;
+            var kept = s.Create(P(@"C:\Work\Kept"))!;
             var keptGroup2 = s.CreateGroup("Kept 2")!;
             var keptGroup = s.CreateGroup("Kept")!;
             Check(s.MoveToGroup(kept.Id, keptGroup) && !s.ReadOnly, "lock setup");
@@ -598,7 +603,7 @@ internal sealed class ConversationStore
             using (new FileStream(Path.Combine(conversations, kept.Id + ".json"), FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 s = Reload();
-                Check(s.ReadOnly && s.Get(kept.Id) is null && s.Create(@"C:\Work\X") is null && s.CreateGroup("X") is null && !s.DeleteGroup(keptGroup) &&
+                Check(s.ReadOnly && s.Get(kept.Id) is null && s.Create(P(@"C:\Work\X")) is null && s.CreateGroup("X") is null && !s.DeleteGroup(keptGroup) &&
                       !s.Save(s.Get(migrated[0].Id)!) && !s.Archive(migrated[0].Id, true) && !s.SetArchivedCollapsed(false) &&
                       !s.MoveTo(migrated[0].Id, keptGroup, null) && !s.MoveGroupTo(keptGroup, keptGroup2), "locked conversation: read-only");
             }
@@ -608,20 +613,21 @@ internal sealed class ConversationStore
             using (new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 s = Reload();
-                Check(s.ReadOnly && s.Get(kept.Id) is not null && s.Create(@"C:\Work\X") is null, "locked index: read-only");
+                Check(s.ReadOnly && s.Get(kept.Id) is not null && s.Create(P(@"C:\Work\X")) is null, "locked index: read-only");
             }
             Check(IndexUnchanged(), "locked index: unchanged");
 
             // A locked legacy file: unreadable leaves nothing behind; readable but not renamable removes its converted copy.
             // Once unlocked it is migrated exactly once.
-            var legacy2 = LauncherLogic.ConversationPath(@"C:\Work\Legacy2", root);
-            File.WriteAllText(legacy2, """{"folder":"C:\\Work\\Legacy2","messages":[{"role":"user","content":"second legacy"}]}""");
+            var legacy2 = LauncherLogic.ConversationPath(P(@"C:\Work\Legacy2"), root);
+            File.WriteAllText(legacy2, J("""{"folder":"C:\\Work\\Legacy2","messages":[{"role":"user","content":"second legacy"}]}"""));
             var files = Directory.GetFiles(conversations, "*.json").Length;
-            foreach (var share in new[] { FileShare.None, FileShare.Read })
+            // FileShare.Read (readable, not renamable) is a Windows sharing rule: an open file can always be renamed on Linux.
+            foreach (var share in OperatingSystem.IsWindows() ? new[] { FileShare.None, FileShare.Read } : new[] { FileShare.None })
                 using (new FileStream(legacy2, FileMode.Open, FileAccess.Read, share))
                 {
                     s = Reload();
-                    Check(s.ReadOnly && s.Create(@"C:\Work\X") is null && Directory.GetFiles(conversations, "*.json").Length == files, $"locked legacy ({share}): read-only, no copy");
+                    Check(s.ReadOnly && s.Create(P(@"C:\Work\X")) is null && Directory.GetFiles(conversations, "*.json").Length == files, $"locked legacy ({share}): read-only, no copy");
                 }
             Check(IndexUnchanged() && s.View().Groups.Any(g => g.Id == keptGroup), "locked legacy: groups kept");
             s = Reload();

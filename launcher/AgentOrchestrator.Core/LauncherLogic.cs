@@ -543,9 +543,12 @@ internal static class LauncherLogic
     // The legacy file's name for a folder.
     public static string ConversationPath(string folder, string? dataRoot = null)
     {
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(NormalizeFolder(folder).ToLowerInvariant())));
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? NormalizeFolder(folder).ToLowerInvariant() : NormalizeFolder(folder))));
         return Path.Combine(dataRoot ?? AppSettings.DataRoot, "conversations", hash[..16].ToLowerInvariant() + ".json");
     }
+
+    // Windows paths ignore case; Linux file systems are case-sensitive, so /srv/App and /srv/app are different folders there.
+    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private static string NormalizeFolder(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
 
@@ -555,8 +558,8 @@ internal static class LauncherLogic
         if (workflowRoot is null || folder.Length == 0)
             return false;
         var (a, b) = (NormalizeFolder(folder), NormalizeFolder(workflowRoot));
-        static bool Within(string inner, string outer) => inner.StartsWith(outer.EndsWith(Path.DirectorySeparatorChar) ? outer : outer + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        return a.Equals(b, StringComparison.OrdinalIgnoreCase) || Within(a, b) || Within(b, a);
+        static bool Within(string inner, string outer) => inner.StartsWith(outer.EndsWith(Path.DirectorySeparatorChar) ? outer : outer + Path.DirectorySeparatorChar, PathComparison);
+        return a.Equals(b, PathComparison) || Within(a, b) || Within(b, a);
     }
 
     // True when configPath is the workflow root's config.json: the template new projects are initialized from.
@@ -1162,7 +1165,7 @@ internal static class LauncherLogic
     // Display-only parsing of a model id or GGUF path; ggufVariant (from config.json) wins when present.
     public static ModelInfo DescribeModel(string id, string? ggufVariant = null)
     {
-        var tail = id.Contains('\\') ? Path.GetFileNameWithoutExtension(id) : id.Split('/')[^1].Split(':')[0];
+        var tail = id.Contains('\\') || id.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(id) : id.Split('/')[^1].Split(':')[0];
         var quant = ggufVariant;
         if (string.IsNullOrWhiteSpace(quant))
         {
@@ -2140,23 +2143,23 @@ internal static class LauncherLogic
         var list = $"[{{\"tag_name\":\"v0.8.0\",\"assets\":[{{\"name\":\"nightly-tag.txt\",\"browser_download_url\":\"https://dl/n\"}}]}}," +
             $"{JsonSerializer.Serialize(new { tag_name = "b9999", draft = true, assets = new[] { new { name = "llama-b9999-bin-win-cpu-x64.zip", browser_download_url = "https://dl/draft" } } })}," +
             $"{Release(all)}]";
-        var cuda = FetchLlamaAssetsAsync(url => { asked = url; return Task.FromResult(list); }, nvidia: true, Smi("13.1")).GetAwaiter().GetResult();
+        var cuda = FetchLlamaAssetsAsync(url => { asked = url; return Task.FromResult(list); }, nvidia: true, Smi("13.1"), windows: true).GetAwaiter().GetResult();
         try
         {
-            FetchLlamaAssetsAsync(_ => Task.FromResult("[{\"tag_name\":\"v0.8.0\",\"assets\":[]}]"), nvidia: false).GetAwaiter().GetResult();
+            FetchLlamaAssetsAsync(_ => Task.FromResult("[{\"tag_name\":\"v0.8.0\",\"assets\":[]}]"), nvidia: false, windows: true).GetAwaiter().GetResult();
             throw new InvalidOperationException("A release list without Windows builds must be refused.");
         }
         catch (InvalidOperationException e) when (e.Message.StartsWith("No recent llama.cpp release")) { }
         if (asked != LlamaReleaseUrl || cuda.Tag != "b6100" || cuda.Flavour != "CUDA 13.1" ||
             !cuda.Urls.SequenceEqual(["https://dl/llama-b6100-bin-win-cuda-13.1-x64.zip", "https://dl/cudart-llama-bin-win-cuda-13.1-x64.zip"]))
             throw new InvalidOperationException($"CUDA asset picking failed: {cuda.Flavour} {string.Join(", ", cuda.Urls)}");
-        var noCudart = PickLlamaAssets(Release(all.Where(n => n != "cudart-llama-bin-win-cuda-13.1-x64.zip").ToArray()), nvidia: true, Smi("13.1"));
-        var vulkan = PickLlamaAssets(Release(all), nvidia: false);
-        var cpu = PickLlamaAssets(Release(all.Where(n => !n.Contains("vulkan")).ToArray()), nvidia: false);
-        var nvidiaNoCuda = PickLlamaAssets(Release(all.Where(n => !n.Contains("cuda")).ToArray()), nvidia: true, Smi("13.1"));
+        var noCudart = PickLlamaAssets(Release(all.Where(n => n != "cudart-llama-bin-win-cuda-13.1-x64.zip").ToArray()), nvidia: true, Smi("13.1"), windows: true);
+        var vulkan = PickLlamaAssets(Release(all), nvidia: false, windows: true);
+        var cpu = PickLlamaAssets(Release(all.Where(n => !n.Contains("vulkan")).ToArray()), nvidia: false, windows: true);
+        var nvidiaNoCuda = PickLlamaAssets(Release(all.Where(n => !n.Contains("cuda")).ToArray()), nvidia: true, Smi("13.1"), windows: true);
         // The driver's CUDA version caps the build; with no readable version 12.x is preferred over 13.x.
         string[] withThirteenZero = [.. all, "llama-b6100-bin-win-cuda-13.0-x64.zip", "cudart-llama-bin-win-cuda-13.0-x64.zip"];
-        string Flavour(string[] names, string? smi) => PickLlamaAssets(Release(names), nvidia: true, smi).Flavour;
+        string Flavour(string[] names, string? smi) => PickLlamaAssets(Release(names), nvidia: true, smi, windows: true).Flavour;
         if (Flavour(all, Smi("12.8")) != "CUDA 12.4" || Flavour(withThirteenZero, Smi("13.0")) != "CUDA 13.0" || Flavour(all, Smi("13.2")) != "CUDA 13.1" ||
             Flavour(all, null) != "CUDA 12.4" || Flavour(all, "no driver here") != "CUDA 12.4" || Flavour(all, Smi("11.8")) != "Vulkan")
             throw new InvalidOperationException("CUDA picking must follow the driver's CUDA version.");
@@ -2165,7 +2168,7 @@ internal static class LauncherLogic
             throw new InvalidOperationException("Vulkan / CPU asset fallback failed.");
         try
         {
-            PickLlamaAssets(Release("llama-b6100-bin-ubuntu-x64.zip", "llama-b6100-bin-win-cuda-13.1-arm64.zip"), nvidia: true);
+            PickLlamaAssets(Release("llama-b6100-bin-ubuntu-x64.zip", "llama-b6100-bin-win-cuda-13.1-arm64.zip"), nvidia: true, windows: true);
             throw new InvalidOperationException("A release without a Windows x64 build must be refused.");
         }
         catch (InvalidOperationException e) when (e.Message.Contains("no Windows x64 build")) { }
@@ -2256,9 +2259,10 @@ internal static class LauncherLogic
                         writer.Write(entry);
                 return path;
             }
+            var srv = PlatformPaths.Exe("llama-server"); // llama-server.exe on Windows, llama-server elsewhere
             var target = Path.Combine(area, "llama.cpp");
-            InstallLlamaServer([Zip("a.zip", "build/bin/llama-server.exe", "build/bin/ggml.dll"), Zip("b.zip", "cudart64_12.dll")], target, "b6100\nCUDA 12.4");
-            if (!File.Exists(Path.Combine(target, "llama-server.exe")) || !File.Exists(Path.Combine(target, "cudart64_12.dll")) ||
+            InstallLlamaServer([Zip("a.zip", "build/bin/" + srv, "build/bin/ggml.dll"), Zip("b.zip", "cudart64_12.dll")], target, "b6100\nCUDA 12.4");
+            if (!File.Exists(Path.Combine(target, srv)) || !File.Exists(Path.Combine(target, "cudart64_12.dll")) ||
                 File.ReadAllText(Path.Combine(target, "version.txt")) != "b6100\nCUDA 12.4" || Directory.GetDirectories(area).Length != 1)
                 throw new InvalidOperationException("llama-server install failed.");
             try
@@ -2266,13 +2270,13 @@ internal static class LauncherLogic
                 InstallLlamaServer([Zip("c.zip", "readme.txt")], target, "b6200\nCPU");
                 throw new InvalidOperationException("An install without llama-server.exe must fail.");
             }
-            catch (InvalidOperationException e) when (e.Message.Contains("no llama-server.exe")) { }
+            catch (InvalidOperationException e) when (e.Message.Contains("no " + srv)) { }
             if (File.ReadAllText(Path.Combine(target, "version.txt")) != "b6100\nCUDA 12.4" || Directory.GetDirectories(area).Length != 1)
                 throw new InvalidOperationException("A failed install must leave the old one in place.");
 
             // Zip entries cannot climb out of the install folder or name an absolute path: only the file name counts.
             var hostile = Path.Combine(area, "hostile");
-            InstallLlamaServer([Zip("evil.zip", "llama-server.exe", @"..\evil.dll", @"C:\x\y.dll", "../up.dll", "dir/", "x/..")], hostile, "b6100\nCPU");
+            InstallLlamaServer([Zip("evil.zip", srv, @"..\evil.dll", @"C:\x\y.dll", "../up.dll", "dir/", "x/..")], hostile, "b6100\nCPU");
 
             // A .tar.gz (Linux builds) unpacks the same way: nested files flattened, other folders' names ignored.
             var tgz = Path.Combine(area, "linux.tar.gz");
@@ -2319,7 +2323,7 @@ internal static class LauncherLogic
             var before = Directory.GetDirectories(area).Order().ToArray();
             try
             {
-                InstallLlamaServer([Zip("d.zip", "llama-server.exe")], target, "b6300\nCPU",
+                InstallLlamaServer([Zip("d.zip", srv)], target, "b6300\nCPU",
                     (from, to) => { if (from.Contains(".new-")) throw new IOException("locked"); Directory.Move(from, to); });
                 throw new InvalidOperationException("A failed swap must fail the install.");
             }
@@ -2329,10 +2333,26 @@ internal static class LauncherLogic
 
             // Stop keeps the models loaded: an engine (cmd) with a stand-in llama-server (ping under that name) and a plain
             // ping as children; the engine and the ping die, the server lives.
-            var fakeServer = Path.Combine(area, "llama-server.exe");
-            File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), fakeServer);
-            using var engine = Process.Start(new ProcessStartInfo("cmd.exe", $"/c start /b \"\" \"{fakeServer}\" -n 60 127.0.0.1 & ping -n 60 127.0.0.1")
-                { UseShellExecute = false, CreateNoWindow = true })!;
+            var fakeServer = Path.Combine(area, srv);
+            string plainName;
+            ProcessStartInfo engineStart;
+            if (OperatingSystem.IsWindows())
+            {
+                File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), fakeServer);
+                plainName = "PING";
+                engineStart = new ProcessStartInfo("cmd.exe", $"/c start /b \"\" \"{fakeServer}\" -n 60 127.0.0.1 & ping -n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true };
+            }
+            else
+            {
+                // the same shape on Linux: sh with a copy of sleep under the llama-server name, and a plain sleep, as children
+                var sleep = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Select(d => Path.Combine(d, "sleep")).FirstOrDefault(File.Exists)
+                    ?? throw new InvalidOperationException("The Stop check needs sleep on PATH.");
+                File.Copy(sleep, fakeServer);
+                File.SetUnixFileMode(fakeServer, File.GetUnixFileMode(fakeServer) | UnixFileMode.UserExecute);
+                plainName = "sleep";
+                engineStart = new ProcessStartInfo("sh") { UseShellExecute = false, ArgumentList = { "-c", $"\"{fakeServer}\" 60 & sleep 60; true" } };
+            }
+            using var engine = Process.Start(engineStart)!;
             Process? server = null, plain = null;
             Process? Child(string name)
             {
@@ -2353,7 +2373,7 @@ internal static class LauncherLogic
                 {
                     Thread.Sleep(50);
                     server ??= Child("llama-server");
-                    plain ??= Child("PING");
+                    plain ??= Child(plainName);
                 }
                 if (server is null || plain is null)
                     throw new InvalidOperationException("The stand-in engine did not start its children.");
@@ -2697,16 +2717,26 @@ internal static class LauncherLogic
         var dataArea = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-conv-{Guid.NewGuid():N}");
         try
         {
-            var convPath = ConversationPath(@"Y:\Programs\My_App", dataArea);
-            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(@"y:\programs\my_app")))[..16].ToLowerInvariant();
-            if (convPath != Path.Combine(dataArea, "conversations", expectedHash + ".json") || ConversationPath(@"y:\programs\my_app", dataArea) != convPath)
+            // Windows inputs are kept as they were; Linux gets rooted paths, and case only folds on Windows.
+            var win = OperatingSystem.IsWindows();
+            var app = win ? @"Y:\Programs\My_App" : "/srv/Programs/My_App";
+            var convPath = ConversationPath(app, dataArea);
+            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(win ? @"y:\programs\my_app" : "/srv/Programs/My_App")))[..16].ToLowerInvariant();
+            var appLower = win ? @"y:\programs\my_app" : "/srv/programs/my_app";
+            if (convPath != Path.Combine(dataArea, "conversations", expectedHash + ".json") || (ConversationPath(appLower, dataArea) == convPath) != win)
                 throw new InvalidOperationException("Conversation path failed.");
-            if (ConversationPath(@"Y:\Programs\My_App\", dataArea) != convPath || ConversationPath(@"Y:\Programs\My_App\.", dataArea) != convPath)
+            var sep = win ? '\\' : '/';
+            if (ConversationPath(app + sep, dataArea) != convPath || ConversationPath(app + sep + ".", dataArea) != convPath)
                 throw new InvalidOperationException("A trailing separator must not change the conversation file.");
-            var wf = @"Y:\Programs\Agent Setup";
-            if (!OverlapsWorkflowRoot(wf, wf) || !OverlapsWorkflowRoot(@"y:\programs\agent setup\", wf) || !OverlapsWorkflowRoot(@"Y:\Programs/Agent Setup/templates", wf) ||
-                !OverlapsWorkflowRoot(@"Y:\Programs", wf) || !OverlapsWorkflowRoot(@"Y:\", wf) || OverlapsWorkflowRoot(@"Y:\Programs\Agent Setup2", wf) ||
-                OverlapsWorkflowRoot(@"Y:\Programs\My_App", wf) || OverlapsWorkflowRoot(@"Y:\Programs\My_App", null))
+            var wf = win ? @"Y:\Programs\Agent Setup" : "/srv/Programs/Agent Setup";
+            var wfLower = win ? @"y:\programs\agent setup\" : "/srv/Programs/Agent Setup/";
+            var wfSub = win ? @"Y:\Programs/Agent Setup/templates" : "/srv/Programs/Agent Setup/templates";
+            var wfParent = win ? @"Y:\Programs" : "/srv/Programs";
+            var wfTop = win ? @"Y:\" : "/";
+            var wfSibling = win ? @"Y:\Programs\Agent Setup2" : "/srv/Programs/Agent Setup2";
+            if (!OverlapsWorkflowRoot(wf, wf) || !OverlapsWorkflowRoot(wfLower, wf) || !OverlapsWorkflowRoot(wfSub, wf) ||
+                !OverlapsWorkflowRoot(wfParent, wf) || !OverlapsWorkflowRoot(wfTop, wf) || OverlapsWorkflowRoot(wfSibling, wf) ||
+                OverlapsWorkflowRoot(app, wf) || OverlapsWorkflowRoot(app, null))
                 throw new InvalidOperationException("Workflow root overlap failed.");
         }
         finally
@@ -2758,15 +2788,16 @@ internal static class LauncherLogic
                 Directory.Delete(ggufArea, recursive: true);
         }
 
-        var gguf = DescribeModel(@"Y:\.llm_models\Qwen3.5 9B｜Q8_0.gguf");
+        var llmModels = OperatingSystem.IsWindows() ? @"Y:\.llm_models" : "/srv/.llm_models";
+        var gguf = DescribeModel(Path.Combine(llmModels, "Qwen3.5 9B｜Q8_0.gguf"));
         if (gguf.Name != "Qwen3.5 9B" || gguf.Weights != "9B" || gguf.Quant != "Q8_0")
             throw new InvalidOperationException($"Model description failed: {gguf}");
         var moe = DescribeModel("unsloth/Qwen-AgentWorld-35B-A3B-GGUF", "UD-Q2_K_XL");
         if (moe.Weights != "35B · 3B active" || moe.Quant != "UD-Q2_K_XL" || moe.Name != "Qwen-AgentWorld-35B-A3B")
             throw new InvalidOperationException($"MoE model description failed: {moe}");
         // a "-mtp" suffix after the quant: the quant is still found, and the name has no dangling dash
-        var suffixed = DescribeModel(@"Y:\.llm_models\Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf", QuantOf("Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"));
-        if (suffixed.Name != "Qwen3.8-27B-GSQ-RCO" || suffixed.Quant != "IQ3_S" || DescribeModel(@"Y:\m\Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf").Name != "Qwen3.8-27B-GSQ-RCO")
+        var suffixed = DescribeModel(Path.Combine(llmModels, "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"), QuantOf("Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"));
+        if (suffixed.Name != "Qwen3.8-27B-GSQ-RCO" || suffixed.Quant != "IQ3_S" || DescribeModel(Path.Combine(OperatingSystem.IsWindows() ? @"Y:\m" : "/srv/m", "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf")).Name != "Qwen3.8-27B-GSQ-RCO")
             throw new InvalidOperationException($"A -mtp model's description: {suffixed}");
         // one name for presets from the card's name, the picker's labels and an older card name; a remote id kept whole
         string[] sameModel = ["X-9B-heretic", "X-9B-heretic.Q5_K_M", "X-9B-heretic.", DescribeModel("X-9B-heretic.Q5_K_M", "Q5_K_M").Name, "X-9B-heretic-GGUF  ·  Q5_K_M"];

@@ -658,14 +658,15 @@ internal static class ImageShare
             "the query"); 
 
         var moss = ImageGen.Recipe("moss-image-sft");
-        ImageGen.LocalModel[] locals = [new(moss, @"D:\m\MOSS-Image-SFT-Q8_0.gguf"), new(ImageGen.Recipe("sdxl"), @"E:\x\sd_xl_turbo.safetensors")];
+        string Lp(string windows, string linux) => OperatingSystem.IsWindows() ? windows : linux; // a local model path per OS
+        ImageGen.LocalModel[] locals = [new(moss, Lp(@"D:\m\MOSS-Image-SFT-Q8_0.gguf", "/srv/d/m/MOSS-Image-SFT-Q8_0.gguf")), new(ImageGen.Recipe("sdxl"), Lp(@"E:\x\sd_xl_turbo.safetensors", "/srv/e/x/sd_xl_turbo.safetensors"))];
         var models = Models(locals);
         Assert(models.Count == ImageGen.Recipes.Length + 2 && models[^2] is { Id: "local:MOSS-Image-SFT-Q8_0.gguf", Name: "MOSS-Image-SFT-Q8_0.gguf · MOSS-Image SFT", Negative: false, Steps: 8 }, // its Turbo LoRA's numbers
             "the recipes and the local models");
         foreach (var m in models)
             Assert(Resolve(m.Id, locals) is var (recipe, local) && (m.Id.StartsWith("local:") ? local.EndsWith(m.Id[6..]) && recipe == locals.First(l => l.Path == local).Recipe
                 : local == "" && recipe.Id == m.Id), $"the id round trip: {m.Id}");
-        Assert(Resolve("local:nope.gguf", locals) is null && Resolve("nope", locals) is null && Resolve(@"local:D:\m\MOSS-Image-SFT-Q8_0.gguf", locals) is null, "unknown ids");
+        Assert(Resolve("local:nope.gguf", locals) is null && Resolve("nope", locals) is null && Resolve("local:" + locals[0].Path, locals) is null, "unknown ids");
         Assert(ParseModels(ModelsJson(models)).SequenceEqual(models), "the models JSON round trip");
         Assert(ModelsJson([models[0]]) == """{"models":[{"id":"z-image-turbo","name":"Z-Image Turbo","note":"Recommended · runs on 4-6 GB VRAM","negative":false,"multiple":16,"steps":8,"cfg":1,"sampler":""}]}"""
             .Replace("·", "\\u00B7"), "the models JSON shape");

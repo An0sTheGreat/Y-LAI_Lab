@@ -237,7 +237,8 @@ internal static class Tailscale
         }
         Check(FindExe("rel:/a:/b", false, f => f is "/b/tailscale" or "rel/tailscale" or "Tailscale/tailscale") == "/b/tailscale" &&
             FindExe("rel:.:/a", false, f => !f.StartsWith('/')) is null, "a Linux PATH splits on ':' and relative entries are never tried");
-        Check(FindExe(@"rel;C:\t", true, f => f is @"C:\t\tailscale.exe" or @"rel\tailscale.exe") == @"C:\t\tailscale.exe", "a Windows PATH splits on ';', absolute entries only");
+        if (OperatingSystem.IsWindows()) // a simulated Windows PATH needs Windows path semantics (IsPathFullyQualified on C:\)
+            Check(FindExe(@"rel;C:\t", true, f => f is @"C:\t\tailscale.exe" or @"rel\tailscale.exe") == @"C:\t\tailscale.exe", "a Windows PATH splits on ';', absolute entries only");
         var status = ParseStatus("""
             {"BackendState":"Running","Self":{"UserID":111,"HostName":"desk","OS":"windows","TailscaleIPs":["fd7a:115c:a1e0::1","100.80.1.2"],"Online":true},
              "Peer":{"k1":{"UserID":111,"HostName":"laptop","OS":"windows","TailscaleIPs":["100.80.1.3"],"Online":true},
