@@ -3128,7 +3128,7 @@ public partial class MainWindow : Window
                 var thinkingSection = statsOne.Content.Children.OfType<Expander>().Single();
                 if (StatsIn(thinkingSection) != oneLine || !oneLine.Contains("42.1 tok/s") || !oneLine.Contains("1,234 generated") || !oneLine.Contains("5,678 prompt") ||
                     !((TextBlock)((StackPanel)thinkingSection.Header).Children[1]).Text.Contains("42.1 tok/s") ||
-                    statsOne.Stats.Text != $"{oneLine} · {LauncherLogic.TotalsLine(6912, taskBefore + 6912)}" || !statsOne.Stats.Text.Contains("Turn: 6.9k tokens"))
+                    statsOne.Stats.Text != $"{oneLine} · {LauncherLogic.TotalsLine(6912, taskBefore + 6912)} · 0s" || !statsOne.Stats.Text.Contains("Turn: 6.9k tokens"))
                     return Fail();
                 StartChatTurn("Stats multi"); // three delegations, a section each
                 var multiEvents = new List<string>();
@@ -3148,7 +3148,7 @@ public partial class MainWindow : Window
                 var stageSections = statsMulti.Content.Children.OfType<Expander>().ToList();
                 var stageRoles = new[] { "planner", "implementer", "reviewer" };
                 if (stageSections.Count != 3 || stageSections.Select((e, i) => StatsIn(e) == LauncherLogic.StatsLine(StatsName(stageRoles[i]), (i + 1) * 10, (i + 1) * 10, (i + 1) * 100)).Contains(false) ||
-                    statsMulti.Stats.Text != $"{LauncherLogic.StatsLine(StatsName("reviewer"), 30, 30, 300)} · {LauncherLogic.TotalsLine(660, taskBefore + 6912 + 660)}" ||
+                    statsMulti.Stats.Text != $"{LauncherLogic.StatsLine(StatsName("reviewer"), 30, 30, 300)} · {LauncherLogic.TotalsLine(660, taskBefore + 6912 + 660)} · 0s" ||
                     _chat.Tokens != taskBefore + 6912 + 660)
                     return Fail();
                 foreach (var e in stageSections.Append(thinkingSection))

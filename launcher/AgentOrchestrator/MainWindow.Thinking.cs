@@ -143,7 +143,10 @@ public partial class MainWindow
             }
             kept.Add(row);
             ((TextBlock)((StackPanel)row.Header).Children[1]).Text = WorkSummary(run);
-            var seconds = run.OfType<Expander>().Sum(x => x.DataContext is double d ? d : 0); // each ended thinking block keeps its length
+            var open = run.OfType<Expander>().Sum(OpenThought); // the thinking block still streaming: counts up
+            var seconds = run.OfType<Expander>().Sum(x => x.DataContext is double d ? d : 0) + open; // each ended thinking block keeps its length
+            if (open > 0)
+                TickThought();
             SetThoughtLabel((TextBlock)((StackPanel)row.Header).Children[0], seconds > 0 ? ThoughtFor(TimeSpan.FromSeconds(seconds)) : "Worked");
             var at = content.Children.IndexOf(run[0]);
             if (!content.Children.Contains(row) || content.Children.IndexOf(row) != at - 1) // (a run at the very start has no step before it)
@@ -160,6 +163,34 @@ public partial class MainWindow
         }
         foreach (var row in rows.Where(r => !kept.Contains(r)))
             content.Children.Remove(row);
+    }
+
+    // A thinking block still streaming (the chat's or a run's): its length so far, when x is its section; 0 otherwise.
+    private double OpenThought(Expander x)
+    {
+        foreach (var b in new[] { _reply?.Block, _stream })
+            if (b is { Kind: "thinking", Ended: 0 } && b.Expander == x)
+                return System.Diagnostics.Stopwatch.GetElapsedTime(b.Started).TotalSeconds;
+        return 0;
+    }
+
+    // While a thinking block streams, the row's "Thought for" counts up each second, deltas or not.
+    private DispatcherTimer? _thoughtClock;
+    private void TickThought()
+    {
+        if (_thoughtClock is null)
+        {
+            _thoughtClock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _thoughtClock.Tick += (_, _) =>
+            {
+                if (_reply?.Block is { Kind: "thinking" } || _stream is { Kind: "thinking" })
+                    QueueRegroup();
+                else
+                    _thoughtClock.Stop();
+            };
+        }
+        if (!_thoughtClock.IsEnabled)
+            _thoughtClock.Start();
     }
 
     // The row's heading: a muted sparkle, then the text ("Thought for 4 seconds"), in the ink-2 shade.
@@ -258,6 +289,21 @@ public partial class MainWindow
             if (r.Content.Children.OfType<Expander>().Any(x => x.Tag as string == WorkGroup) ||
                 r.Content.Children.OfType<UIElement>().Any(e => IsWork(e) && e.Visibility != Visibility.Visible))
                 return Fail("View thinking on");
+            // a thinking block still streaming: the row's "Thought for" counts its time so far
+            ClearConversation(_chat);
+            r = _reply = AddReply("planner");
+            AppendChatDelta("planner", "thinking", "hmm");
+            r.Block!.Started -= 5 * System.Diagnostics.Stopwatch.Frequency;
+            _settings.ViewThinking = false;
+            RegroupAll();
+            var live = r.Content.Children.OfType<Expander>().FirstOrDefault(x => x.Tag as string == WorkGroup);
+            var label = live is null ? "" : string.Concat(((TextBlock)((StackPanel)live.Header).Children[0]).Inlines.OfType<Run>().Select(x => x.Text));
+            r.Block.Started -= 2 * System.Diagnostics.Stopwatch.Frequency;
+            RegroupAll();
+            var later = live is null ? "" : string.Concat(((TextBlock)((StackPanel)live.Header).Children[0]).Inlines.OfType<Run>().Select(x => x.Text));
+            EndChatBlock();
+            if (!label.EndsWith("Thought for 5 seconds") || !later.EndsWith("Thought for 7 seconds"))
+                return Fail($"the streaming row: '{label}', then '{later}'");
             return true;
         }
         finally

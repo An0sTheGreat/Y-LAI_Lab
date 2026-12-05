@@ -117,6 +117,10 @@ internal static class LauncherLogic
 
     public static string TotalsLine(long turn, long task) => $"Turn: {ContextSnapshot.Tokens(turn)} tokens · Task: {ContextSnapshot.Tokens(task)} tokens";
 
+    // The turn's length at the end of the footer: "42s", "3m 7s", "1h 5m".
+    public static string TurnTime(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes}m"
+        : t.TotalMinutes >= 1 ? $"{(int)t.TotalMinutes}m {t.Seconds}s" : $"{(int)t.TotalSeconds}s";
+
     // "just now", "3 minutes ago", "2 hours ago", "yesterday", then a date, as the footer under a message shows it.
     public static string RelativeTime(DateTimeOffset time, DateTimeOffset now)
     {
@@ -2340,6 +2344,7 @@ internal static class LauncherLogic
             throw new InvalidOperationException("The llama progress line failed.");
         if (StatsLine("Planner", 42.14, 1234, 5678) !="Planner · 42.1 tok/s · 1,234 generated · 5,678 prompt" || StatsLine("", 0, 5, 7) != "5 generated · 7 prompt" ||
             TotalsLine(12345, 45600) != "Turn: 12.3k tokens · Task: 45.6k tokens" || TotalsLine(950, 1_200_000) != "Turn: 950 tokens · Task: 1.2M tokens" ||
+            TurnTime(TimeSpan.FromSeconds(42.7)) != "42s" || TurnTime(TimeSpan.FromSeconds(187)) != "3m 7s" || TurnTime(TimeSpan.FromMinutes(65)) != "1h 5m" ||
             LiveLine("Planner", 37.5, 1204) != "Planner · 37.5 tok/s · 1,204 tokens" || LiveLine("Planner", 0, 1) != "Planner · 1 tokens")
             throw new InvalidOperationException("Stats formatting failed.");
         if (SilenceLine(1000, 5999, "", "") is not null || SilenceLine(1000, 13_000, "", "") != "Waiting for the model… 0:12" ||

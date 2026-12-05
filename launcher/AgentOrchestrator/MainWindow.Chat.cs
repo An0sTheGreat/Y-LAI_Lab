@@ -120,6 +120,7 @@ public partial class MainWindow
         public TextBlock Stats = null!; // the footer's call / turn / task tokens
         public string? Last, Pending; // stats of the last call; of a call whose text streamed into the answer, not yet shown
         public long TurnTokens;
+        public long Started = Stopwatch.GetTimestamp(); // the turn's start, for its length in the footer
         public string Stage = "answer", StageTitle = "";
         public string? LastRole; // the model whose block was added last, to rule off the next model's
         public StreamBlock? Block;
@@ -1326,7 +1327,8 @@ public partial class MainWindow
                 : answer is null ? "The worker returned no reply." : null;
             // what the reply showed: the engine's final reply is only the text after the last tool call
             var shownText = LauncherLogic.ShownReply(reply.Earlier, answer);
-            var stats = answer is not null && (reply.Pending ?? reply.Last) is { } call ? $"{call} · {LauncherLogic.TotalsLine(reply.TurnTokens, c.Tokens)}" : null;
+            var stats = answer is not null && (reply.Pending ?? reply.Last) is { } call
+                ? $"{call} · {LauncherLogic.TotalsLine(reply.TurnTokens, c.Tokens)} · {LauncherLogic.TurnTime(Stopwatch.GetElapsedTime(reply.Started))}" : null;
             if (stopped)
                 AddChatNote(reply, "Stopped.");
             else if (problem is not null)
@@ -1583,7 +1585,7 @@ public partial class MainWindow
                 _steered.Add((before?.Final ?? before?.AnswerText.ToString() ?? "", steered.Text, Now(), steered.Images));
                 AddUserBubble(steered.Text, Now(), steered.Images);
                 _reply = AddReply(role);
-                _reply.TurnTokens = before?.TurnTokens ?? 0;
+                (_reply.TurnTokens, _reply.Started) = (before?.TurnTokens ?? 0, before?.Started ?? _reply.Started);
                 if (_pendingUser is { } steeredUser && _turn != _parked)
                     SavePendingTurn(_turn, steeredUser); // a crash keeps the steered message
                 break;
