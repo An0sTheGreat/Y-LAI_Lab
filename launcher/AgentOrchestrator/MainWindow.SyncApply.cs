@@ -183,6 +183,26 @@ public partial class MainWindow
             RecordProfile(ownTime: true);
     }
 
+    // The primary only (each sync, and before each Exchange in ServeSync): every setting, list item and built-in role with no record
+    // yet is recorded as of the Unix epoch, so a joining device gets the primary's untouched setup and any real edit beats it.
+    // Never a device: its own setup must not reach the primary.
+    private void SeedSetup()
+    {
+        if (!_settings.ShareModels || _settings.Frozen)
+            return;
+        var seeds = SettingsRecords.Diff(new JsonObject(), SettingsJson()).Select(c => (c.Kind, c.Id, c.Payload is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(c.Payload)))
+            .Concat(ReadRoles().Select(r => ("role", r.Key, (JsonElement?)JsonSerializer.Deserialize<JsonElement>(r.Value))));
+        var seeded = false;
+        foreach (var (kind, id, payload) in seeds)
+            if (payload is not null && _sync.Get(kind, id) is null)
+            {
+                _sync.Put(kind, id, payload, Environment.MachineName, DateTime.UnixEpoch);
+                seeded = true;
+            }
+        if (seeded)
+            SaveSync();
+    }
+
     // Each Tailscale tick (TailnetTickAsync): this PC's own usage, when it changed since its record.
     private void RecordOwnUsage()
     {
@@ -1000,7 +1020,8 @@ public partial class MainWindow
             // Its first sync fails (503) and an edit is made before the next (as after a restart): Forget does not run again on it.
             var (c, at) = (Path.Combine(area, "C"), DateTime.UtcNow);
             p = SyncStore.Open(Path.Combine(area, "P3"));
-            p.Put("setting", "Theme", JsonSerializer.SerializeToElement("Gold"), "SMOKE-PRIMARY", at.AddMinutes(-5));
+            (_settings.ShareModels, _sync, _settings.Theme) = (true, p, "Gold"); // the primary's Gold, never edited there: only its seed records it
+            SeedSetup();
             Directory.CreateDirectory(Path.Combine(c, "learning"));
             File.WriteAllText(Path.Combine(c, "learning", "feeds.json"), "[]");
             stores[c] = SyncStore.Open(Path.Combine(c, "sync"));
@@ -1018,6 +1039,8 @@ public partial class MainWindow
                 return "the first-join outbox holds no setting records: C's own Oled was sent to the primary or kept in C's store";
             if (_settings.Theme != "Gold")
                 return $"a first join: the primary's Gold applies over C's own Oled (Theme {_settings.Theme})";
+            if (p.Get("setting", "Theme") is not { Changed: var seededAt } || seededAt != DateTime.UnixEpoch)
+                return $"a primary's untouched Theme was not seeded as of the Unix epoch ({p.Get("setting", "Theme")?.Changed:o})";
             if (Profiles.Read(Profiles.PathOf("local"), out _)?.Settings["Theme"]?.GetValue<string>() != "Oled")
                 return "a first join: local.json holds Oled (C's own setup)";
             if (!File.Exists(Path.Combine(Profiles.StoreFolder("local"), "feeds.json")) || !File.Exists(Path.Combine(c, "learning", "feeds.json")))
@@ -1026,6 +1049,14 @@ public partial class MainWindow
             await Sync(c);
             if (p.Get("setting", "SmokeEdit")?.Payload?.GetString() != "Green")
                 return "after the first join, a new setting edit was not sent on the next sync";
+            // A device's edit beats the seeded value, and the primary's next seed leaves it alone.
+            _sync.Put("setting", "Theme", JsonSerializer.SerializeToElement("Flat"), Environment.MachineName, DateTime.UtcNow);
+            await Sync(c);
+            (_settings.ShareModels, _sync) = (true, p);
+            SeedSetup();
+            (_settings.ShareModels, _sync) = (false, stores[c]);
+            if (p.Get("setting", "Theme")?.Payload?.GetString() != "Flat")
+                return $"a device's Theme edit did not beat the primary's seeded one ({p.Get("setting", "Theme")?.Payload})";
             // Taking over as the primary changes nothing when its sync fails (the primary answers 503), or in Local mode.
             busy = true;
             if (await TakeOverPrimaryAsync(confirmed: true) || _settings.ShareModels || !Toasted("SMOKE-PRIMARY's synced setup could not be copied here, so this PC was not made the primary"))

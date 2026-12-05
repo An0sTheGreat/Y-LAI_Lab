@@ -60,6 +60,7 @@ public partial class MainWindow
             return ImageShare.Error(400, refused);
         if (asked!.Changes.Any(c => c.Kind == "skill"))
             await ScanSkillsAsync(TimeSpan.FromSeconds(10)); // inside the client's 30 s timeout
+        SeedSetup(); // MainWindow.SyncApply.cs: the primary's untouched setup, before a joining device pulls
         var taken = new List<SyncRecord>();
         var reply = _sync.Exchange(asked!, Environment.MachineName, taken); // a newer protocol: HttpError 426, answered by the server
         SaveSync();
@@ -72,6 +73,7 @@ public partial class MainWindow
     private async Task SyncNowAsync()
     {
         SeedProfile(); // MainWindow.SyncApply.cs
+        SeedSetup();
         await ScanStoresAsync(); // memory and feeds as records first (MainWindow.SyncApply.cs); the primary records its own this way
         if (!FeedsConnected)
             return;
