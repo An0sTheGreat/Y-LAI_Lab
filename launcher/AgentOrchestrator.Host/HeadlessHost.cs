@@ -232,7 +232,8 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     internal void StopRun()
     {
         _stopped = true;
-        try { _run?.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+        try { if (_run is { } engine) LauncherLogic.KillTreeExceptLlama(engine); } // the loaded models stay up, as on the desktop's Stop
+        catch (InvalidOperationException) { }
     }
 
     public (int, object) Answer(JsonElement body) => (409, new { error = "That request was already answered." });
@@ -679,6 +680,48 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 Thread.Sleep(50);
             var lastSaved = ui.InvokeAsync(() => partial._store.Get(stored.Id)!.Messages[^1]).GetAwaiter().GetResult();
             Check(lastSaved is { Role: "assistant" } && lastSaved.Content == "A\n\nB\n\nC\n\n(Stopped before the reply finished.)", "a stopped run keeps the streamed answer: " + lastSaved.Content);
+            // Stop kills the engine and its children but leaves a child named llama-server loaded (a copy of sleep stands in for it).
+            if (OperatingSystem.IsLinux())
+            {
+                var fakes = Directory.CreateDirectory(Path.Combine(data, "stop-test")).FullName;
+                var fakeLlama = Path.Combine(fakes, "llama-server");
+                System.IO.File.Copy("/bin/sleep", fakeLlama);
+                System.IO.File.SetUnixFileMode(fakeLlama, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                var (llamaPid, otherPid) = (Path.Combine(fakes, "llama.pid"), Path.Combine(fakes, "other.pid"));
+                Process? engine = null;
+                int? llama = null, other = null;
+                int? ReadPid(string file) => System.IO.File.Exists(file) && int.TryParse(System.IO.File.ReadAllText(file).Trim(), out var n) ? n : null;
+                try
+                {
+                    var stopping = new HeadlessHost(ui, () => null)
+                    {
+                        StartEngine = i => engine = Process.Start(new ProcessStartInfo("sh")
+                        {
+                            ArgumentList = { "-c", $"'{fakeLlama}' 60 & echo $! > '{llamaPid}'; sleep 60 & echo $! > '{otherPid}'; wait" },
+                            RedirectStandardOutput = true, RedirectStandardError = true,
+                        })!,
+                    };
+                    Check(new WebApi(stopping, ui).Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes("""{"text":"stop"}"""), "", null).GetAwaiter().GetResult().Item1 == 200, "the stop test's send");
+                    for (var i = 0; i < 100 && (ReadPid(llamaPid) is null || ReadPid(otherPid) is null); i++)
+                        Thread.Sleep(50);
+                    (llama, other) = (ReadPid(llamaPid), ReadPid(otherPid));
+                    Check(llama is not null && other is not null, "the stop test's children started");
+                    ui.InvokeAsync(() => { stopping.StopRun(); return 0; }).GetAwaiter().GetResult();
+                    for (var i = 0; i < 100 && ui.InvokeAsync(() => stopping.RunningId).GetAwaiter().GetResult() is not null; i++)
+                        Thread.Sleep(50);
+                    static bool Alive(int pid) { try { using var p = Process.GetProcessById(pid); return !p.HasExited; } catch (ArgumentException) { return false; } }
+                    for (var i = 0; i < 100 && Alive(other!.Value); i++)
+                        Thread.Sleep(50);
+                    Check(!Alive(other!.Value), "Stop kills the engine's other children");
+                    Check(Alive(llama!.Value), "Stop leaves the engine's llama-server loaded");
+                }
+                finally
+                {
+                    foreach (var pid in new[] { llama, other, ReadPid(llamaPid), ReadPid(otherPid) }.Where(p => p is not null).Distinct())
+                        try { using var p = Process.GetProcessById(pid!.Value); p.Kill(); } catch (Exception x) when (x is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                    try { engine?.Kill(true); } catch (Exception x) when (x is InvalidOperationException) { }
+                }
+            }
             // An engine that fails to start stores nothing: the retry (the phone keeps the text) leaves exactly one copy, and a new
             // conversation made by the failed send is not left behind.
             var starts = 0;
