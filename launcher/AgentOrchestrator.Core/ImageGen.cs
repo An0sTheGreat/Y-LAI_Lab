@@ -422,7 +422,7 @@ internal static class ImageGen
                 (file.Local.Length > 0 && Regex.IsMatch(n, file.Local, RegexOptions.IgnoreCase) || Own(p) && string.Equals(n, own, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(Near)];
         // how many folders deep a file's path shares the main model's (its own folder most, a comfy-style sibling vae folder next)
-        int Near(string p) => dir is null ? 0 : System.IO.Path.GetDirectoryName(p)!.Split('\\').Zip(dir.Split('\\')).TakeWhile(x => string.Equals(x.First, x.Second, StringComparison.OrdinalIgnoreCase)).Count();
+        int Near(string p) => dir is null ? 0 : System.IO.Path.GetDirectoryName(p)!.Split(System.IO.Path.DirectorySeparatorChar).Zip(dir.Split(System.IO.Path.DirectorySeparatorChar)).TakeWhile(x => string.Equals(x.First, x.Second, StringComparison.OrdinalIgnoreCase)).Count();
     }
 
     // A model downloaded with its parts from the hub: <Save to>\<model>\<file> (the model's repo name names its folder).
@@ -756,7 +756,11 @@ internal static class ImageGen
             Check(Directory.GetFileSystemEntries(shredDir).Length == 0, "Shred: the file is gone, renamed copy and all");
         }
         finally { Directory.Delete(shredDir, recursive: true); }
-        var root = @"C:\m";
+        // Windows paths as given there; on Linux the same text rooted under /srv (C:\m\x -> /srv/c/m/x).
+        static string W(string windows) => OperatingSystem.IsWindows() ? windows
+            : Regex.Replace(windows, @"([A-Za-z]):\\(\S*)", m => "/srv/" + char.ToLowerInvariant(m.Groups[1].Value[0]) + "/" + m.Groups[2].Value.Replace('\\', '/'));
+        static string Win(string relative) => relative.Replace('\\', Path.DirectorySeparatorChar); // a relative name written Windows style
+        var root = W(@"C:\m");
         var z = Recipe("z-image-turbo");
         var sdxl = Recipe("sdxl");
         // The chat's Image Gen: the model resolved, the run as the page would make it, the request field and the reply line.
@@ -829,12 +833,13 @@ internal static class ImageGen
             (last = (@"C:\g\p.png", "L")) is not null && TakeLastPicture(ref last, "edit", [@"C:\a.jpg"], true) is ("edit", [@"C:\a.jpg"]) && last is null,
             "Image Gen: the next message carries the last picture once (text only without vision), not with the user's own photo");
         var s = new ImageSettings { Prompt = "a cat", Negative = "blurry", Width = 512, Height = 512, Steps = 4, Cfg = 1, Seed = 42, LowVram = false };
-        Check(string.Join(" ", Args(z, s, Paths(z, "", [], root), @"C:\o\x.png")) ==
+        Check(string.Join(" ", Args(z, s, Paths(z, "", [], root), W(@"C:\o\x.png"))) ==
+            W(
             @"--diffusion-model C:\m\Z-Image-Turbo-GGUF\z_image_turbo-Q4_K.gguf --vae C:\m\Z-Image-Turbo\split_files\vae\ae.safetensors " +
-            @"--llm C:\m\Qwen3-4B-Instruct-2507-GGUF\Qwen3-4B-Instruct-2507-Q4_K_M.gguf --taesd C:\m\taef1\diffusion_pytorch_model.safetensors --taesd-preview-only -p a cat --cfg-scale 1 --steps 4 -W 512 -H 512 -s 42 -o C:\o\x.png",
+            @"--llm C:\m\Qwen3-4B-Instruct-2507-GGUF\Qwen3-4B-Instruct-2507-Q4_K_M.gguf --taesd C:\m\taef1\diffusion_pytorch_model.safetensors --taesd-preview-only -p a cat --cfg-scale 1 --steps 4 -W 512 -H 512 -s 42 -o C:\o\x.png"),
             "Z-Image args (no negative prompt for a recipe without one)");
         s.LowVram = true;
-        s.InitImage = @"C:\in.png";
+        s.InitImage = W(@"C:\in.png");
         s.Strength = 0.6;
         s.Batch = 2;
         s.Sampler = "euler";
@@ -843,18 +848,18 @@ internal static class ImageGen
             "the scheduler goes as --scheduler, and only when chosen");
         s.Cfg = 7.5;
         Check(string.Join(" ", Args(sdxl, s, Paths(sdxl, "", [], root), "o.png")) ==
-            @"-m C:\m\stable-diffusion-xl-base-1.0\sd_xl_base_1.0.safetensors --vae C:\m\sdxl-vae-fp16-fix\sdxl_vae.safetensors " +
+            W(@"-m C:\m\stable-diffusion-xl-base-1.0\sd_xl_base_1.0.safetensors --vae C:\m\sdxl-vae-fp16-fix\sdxl_vae.safetensors " +
             @"--taesd C:\m\taesdxl\diffusion_pytorch_model.safetensors --taesd-preview-only -p a cat -n blurry " +
-            @"--cfg-scale 7.5 --steps 4 -W 512 -H 512 -s 42 -b 2 --sampling-method euler --offload-to-cpu --vae-tiling -i C:\in.png --strength 0.6 -o o.png",
+            @"--cfg-scale 7.5 --steps 4 -W 512 -H 512 -s 42 -b 2 --sampling-method euler --offload-to-cpu --vae-tiling -i C:\in.png --strength 0.6 -o o.png"),
             "SDXL args with negative prompt, Low VRAM, init image");
         s.Negative = "  ";
         Check(!Args(sdxl, s, Paths(sdxl, "", [], root), "o.png").Contains("-n"), "a blank negative prompt is left out");
         var omni = Recipe("qwen-image-2.1-omni");
         var omniRun = new ImageSettings { Prompt = "a cat", Steps = 8, Cfg = 1, Seed = 42, Width = 1024, Height = 1024, LowVram = false };
         Check(string.Join(" ", Args(omni, omniRun, Paths(omni, "", [], root), "o.png")) ==
-            @"--diffusion-model C:\m\Qwen-Image-2.1-Uncensored-Omni-Quantized\qwen-image-2.1-step90000-FP8-comfy.safetensors --vae C:\m\Qwen-Image-2.1\vae\qwen_image_2.1_vae_bf16.safetensors " +
+            W(@"--diffusion-model C:\m\Qwen-Image-2.1-Uncensored-Omni-Quantized\qwen-image-2.1-step90000-FP8-comfy.safetensors --vae C:\m\Qwen-Image-2.1\vae\qwen_image_2.1_vae_bf16.safetensors " +
             @"--llm C:\m\Qwen3-VL-8B-Instruct-GGUF\Qwen3VL-8B-Instruct-Q4_K_M.gguf --lora-model-dir C:\m\Qwen-Image-2.1-Uncensored-Omni-LoRA-v0.1 " +
-            @"--taesd C:\m\taeqi2_1\taeqi2_1.safetensors --taesd-preview-only -p a cat <lora:chatrlabs-omni-turbo-8step-fp32:1> --cfg-scale 1 --steps 8 -W 1024 -H 1024 -s 42 -o o.png" && omniRun.Prompt == "a cat",
+            @"--taesd C:\m\taeqi2_1\taeqi2_1.safetensors --taesd-preview-only -p a cat <lora:chatrlabs-omni-turbo-8step-fp32:1> --cfg-scale 1 --steps 8 -W 1024 -H 1024 -s 42 -o o.png") && omniRun.Prompt == "a cat",
             "LoRA: sd-cli gets its folder and the prompt sent gets its tag (the settings' prompt unchanged)");
         omniRun.Prompt = "a cat <lora:chatrlabs-omni-turbo-8step-fp32:1>";
         Check(Args(omni, omniRun, Paths(omni, "", [], root), "o.png") is var tagged && tagged[tagged.IndexOf("-p") + 1] == omniRun.Prompt, "LoRA: a prompt with the tag already gets it once");
@@ -862,9 +867,9 @@ internal static class ImageGen
         var (omniContext, omniRequest) = ServerArgs(omni, new() { Prompt = "a cat", Negative = "x", Steps = 8, Cfg = 2.5, Seed = 42, Width = 768, Height = 512, Batch = 2, Sampler = "euler", LowVram = true },
             Paths(omni, "", [], root));
         Check(string.Join(" ", omniContext) ==
-            @"--diffusion-model C:\m\Qwen-Image-2.1-Uncensored-Omni-Quantized\qwen-image-2.1-step90000-FP8-comfy.safetensors --vae C:\m\Qwen-Image-2.1\vae\qwen_image_2.1_vae_bf16.safetensors " +
+            W(@"--diffusion-model C:\m\Qwen-Image-2.1-Uncensored-Omni-Quantized\qwen-image-2.1-step90000-FP8-comfy.safetensors --vae C:\m\Qwen-Image-2.1\vae\qwen_image_2.1_vae_bf16.safetensors " +
             @"--llm C:\m\Qwen3-VL-8B-Instruct-GGUF\Qwen3VL-8B-Instruct-Q4_K_M.gguf --lora-model-dir C:\m\Qwen-Image-2.1-Uncensored-Omni-LoRA-v0.1 " +
-            @"--taesd C:\m\taeqi2_1\taeqi2_1.safetensors --taesd-preview-only --offload-to-cpu --vae-tiling",
+            @"--taesd C:\m\taeqi2_1\taeqi2_1.safetensors --taesd-preview-only --offload-to-cpu --vae-tiling"),
             "sd-server context: the model files, the LoRA folder, the preview's tiny autoencoder and Low VRAM");
         Check(omniRequest.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) ==
             @"{""prompt"":""a cat"",""negative_prompt"":"""",""width"":768,""height"":512,""seed"":42,""batch_count"":2," +
@@ -873,12 +878,12 @@ internal static class ImageGen
         Check(ServerArgs(omni, new() { Prompt = "a dog <lora:chatrlabs-omni-turbo-8step-fp32:0.5> <lora:missing:1>, park" }, Paths(omni, "", [], root)).Request is var tagged2 &&
             (string?)tagged2["prompt"] == "a dog, park" && tagged2["lora"]!.AsArray().Count == 1 && (double?)tagged2["lora"]![0]!["multiplier"] == 0.5,
             "sd-server: a typed tag's weight is kept, a tag for a LoRA that isn't there is dropped, and neither stays in the prompt");
-        Check(ServerArgs(sdxl, new() { Prompt = "p", Negative = "n", Scheduler = "karras", InitImage = @"C:\in.png", Strength = 0.6 }, Paths(sdxl, "", [], root)).Request is var img &&
+        Check(ServerArgs(sdxl, new() { Prompt = "p", Negative = "n", Scheduler = "karras", InitImage = W(@"C:\in.png"), Strength = 0.6 }, Paths(sdxl, "", [], root)).Request is var img &&
             (string?)img["negative_prompt"] == "n" && (string?)img["sample_params"]!["scheduler"] == "karras" && (double?)img["strength"] == 0.6, "sd-server request: negative, scheduler, strength");
         Check(ServerArgs(z, new() { Prompt = "another", Seed = 9, Width = 1024, Steps = 20, Cfg = 4, Batch = 3, Sampler = "euler" }, Paths(z, "", [], root)).Context.SequenceEqual(
             ServerArgs(z, new() { Prompt = "a cat", Seed = 1, Width = 512, Steps = 4, Cfg = 1 }, Paths(z, "", [], root)).Context), "the same model reuses the server whatever the prompt and numbers");
         Check(!ServerArgs(z, new() { Prompt = "p", LowVram = false }, Paths(z, "", [], root)).Context.SequenceEqual(ServerArgs(z, new() { Prompt = "p" }, Paths(z, "", [], root)).Context) &&
-            !ServerArgs(z, new() { Prompt = "p" }, Paths(z, @"C:\x\z-image.gguf", [], root)).Context.SequenceEqual(ServerArgs(z, new() { Prompt = "p" }, Paths(z, "", [], root)).Context),
+            !ServerArgs(z, new() { Prompt = "p" }, Paths(z, W(@"C:\x\z-image.gguf"), [], root)).Context.SequenceEqual(ServerArgs(z, new() { Prompt = "p" }, Paths(z, "", [], root)).Context),
             "Low VRAM or another model file restarts it");
         // MOSS's Turbo LoRA switch: on, the LoRA folder and tag at 8 steps, CFG 1; off, neither at 20 steps, CFG 3 with its negative; a new server context
         var mossRecipe = Recipe("moss-image-sft");
@@ -982,8 +987,9 @@ internal static class ImageGen
                 (@"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors", 1), (@"h\vae\qwen_image_2.1_vae_bf16.safetensors", 1), (@"h\loras\chatrlabs-omni-turbo-8step-fp32.safetensors", 1),
                 (@"t\qwen-image-2.1-turbo-Q8_0.gguf", 1), (@"t\Qwen3VL-8B-Instruct-Q8_0.gguf", 1), (@"t\qwen_image_2.1_vae_bf16.safetensors", 1), (@"t\taeqi2_1.safetensors", 1) })
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, rel))!);
-                File.WriteAllBytes(Path.Combine(folder, rel), new byte[bytes]);
+                var file = Path.Combine(folder, rel.Replace('\\', Path.DirectorySeparatorChar)); // the names are written Windows style
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllBytes(file, new byte[bytes]);
             }
             var (found, all) = ScanFolder(folder);
             Check(string.Join(",", found.Select(m => $"{m.Recipe.Id}={Path.GetFileName(m.Path)}")) ==
@@ -997,23 +1003,23 @@ internal static class ImageGen
                 "Klein: its own model, VAE and Qwen3-4B downloaded (the Instruct-2507 file is not its text encoder)");
             var omniLocal = found.First(m => m.Recipe.Id == "qwen-image-2.1-omni");
             var omniPaths = Paths(omniLocal.Recipe, omniLocal.Path, all, root);
-            Check(omniPaths.SequenceEqual([omniLocal.Path, Path.Combine(folder, @"h\vae\qwen_image_2.1_vae_bf16.safetensors"), Path.Combine(folder, @"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors"),
-                Path.Combine(folder, @"h\loras\chatrlabs-omni-turbo-8step-fp32.safetensors"), LocalPath(root, omniLocal.Recipe.Files[4])]), "Omni: its own model, the folder's VAE, Qwen3-VL-8B and LoRA, the preview's TAE downloaded");
-            Check(Args(omniLocal.Recipe, new() { Prompt = "p" }, omniPaths, "o.png") is var omniArgs && omniArgs[omniArgs.IndexOf("--lora-model-dir") + 1] == Path.Combine(folder, @"h\loras") &&
+            Check(omniPaths.SequenceEqual([omniLocal.Path, Path.Combine(folder, Win(@"h\vae\qwen_image_2.1_vae_bf16.safetensors")), Path.Combine(folder, Win(@"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors")),
+                Path.Combine(folder, Win(@"h\loras\chatrlabs-omni-turbo-8step-fp32.safetensors")), LocalPath(root, omniLocal.Recipe.Files[4])]), "Omni: its own model, the folder's VAE, Qwen3-VL-8B and LoRA, the preview's TAE downloaded");
+            Check(Args(omniLocal.Recipe, new() { Prompt = "p" }, omniPaths, "o.png") is var omniArgs && omniArgs[omniArgs.IndexOf("--lora-model-dir") + 1] == Path.Combine(folder, Win(@"h\loras")) &&
                 omniArgs[omniArgs.IndexOf("-p") + 1] == "p <lora:chatrlabs-omni-turbo-8step-fp32:1>", "Omni: the folder's LoRA goes as its folder and the prompt's tag");
             // a hub download's own folder: its encoder, VAE and preview beside it are preferred to others in the models folder; a pick among two encoders holds
             var turbo = found.First(m => m.Recipe.Id == "qwen-image-2.1-turbo");
             var turboPaths = Paths(turbo.Recipe, turbo.Path, all, root);
-            var otherEncoder = Path.Combine(folder, @"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors");
+            var otherEncoder = Path.Combine(folder, Win(@"h\text_encoders\qwen3vl_8b_int8_convrot.safetensors"));
             Check(turboPaths.Skip(1).SequenceEqual(new[] { "qwen_image_2.1_vae_bf16.safetensors", "Qwen3VL-8B-Instruct-Q8_0.gguf", "taeqi2_1.safetensors" }.Select(n => Path.Combine(folder, "t", n))), "a model's own folder: its parts beside it first");
             Check(Choices(turbo.Recipe.Files[2], turbo.Path, all).Count == 1 && Choices(omniLocal.Recipe.Files[2], turbo.Path, all) is [var ownEnc, var other] && ownEnc == turboPaths[2] && other == otherEncoder, "two encoders to choose from, its own first");
             Check(Paths(omniLocal.Recipe, turbo.Path, all, root, new Dictionary<string, string> { ["--llm"] = otherEncoder })[2] == otherEncoder &&
                 Paths(omniLocal.Recipe, turbo.Path, all, root, new Dictionary<string, string> { ["--llm"] = @"C:\gone.gguf" })[2] == turboPaths[2] &&
-                ModelFolderPath(@"C:\s", "unsloth/Qwen-Image-2.1-Turbo-GGUF", turbo.Recipe.Files[1]) == @"C:\s\Qwen-Image-2.1-Turbo-GGUF\qwen_image_2.1_vae_bf16.safetensors",
+                ModelFolderPath(W(@"C:\s"), "unsloth/Qwen-Image-2.1-Turbo-GGUF", turbo.Recipe.Files[1]) == W(@"C:\s\Qwen-Image-2.1-Turbo-GGUF\qwen_image_2.1_vae_bf16.safetensors"),
                 "a model's own folder: its parts beside it first; a picked part holds while it is there");
             var moss = found[^1];
             var paths = Paths(moss.Recipe, moss.Path, all, root);
-            Check(paths[0] == moss.Path && paths[2] == Path.Combine(folder, @"b\Qwen3.5-9B-Q8_0.gguf") && paths[1] == LocalPath(root, moss.Recipe.Files[1]) &&
+            Check(paths[0] == moss.Path && paths[2] == Path.Combine(folder, Win(@"b\Qwen3.5-9B-Q8_0.gguf")) && paths[1] == LocalPath(root, moss.Recipe.Files[1]) &&
                 paths[3] == LocalPath(root, moss.Recipe.Files[3]), "MOSS: its own model, the folder's Qwen3.5-9B, the rest downloaded");
             // a MOSS downloaded before its LoRA: only the LoRA is missing (the switch off: nothing)
             var installed = Path.Combine(folder, "dl");
@@ -1036,7 +1042,7 @@ internal static class ImageGen
             Check(HubPlan(omni, omni.Files[0], q4, null, save, [], imgRoot) is [var m, var e, var v, var t] && m.Target == Path.Combine(omniDir, "qwen-image-2.1-step90000-FP8-comfy.safetensors") &&
                 (m.Repo, e.Repo, e.File.Name, v.File.Name, t.Repo) == (omni.Files[0].Repo, q4.Repo, q4.Path, "vae/qwen_image_2.1_vae_bf16.safetensors", "madebyollin/taeqi2_1") &&
                 new[] { e, v, t }.All(p => Path.GetDirectoryName(p.Target) == omniDir), "a whole Omni: model, encoder, VAE and preview into its folder");
-            Check(Plan(HubPlan(omni, omni.Files[0], q8, null, save, [.. all, @"x\qwen-image-2.1-step90000-FP8-comfy.safetensors"], imgRoot)) == "qwen-image-2.1-step90000-FP8-comfy.safetensors,taeqi2_1.safetensors",
+            Check(Plan(HubPlan(omni, omni.Files[0], q8, null, save, [.. all, Win(@"x\qwen-image-2.1-step90000-FP8-comfy.safetensors")], imgRoot)) == "qwen-image-2.1-step90000-FP8-comfy.safetensors,taeqi2_1.safetensors",
                 "the Q8_0 encoder and the VAE here are skipped; a model elsewhere is not its own");
             Check(Plan(HubPlan(omni, omni.Files[0], q4, null, save, all, imgRoot)).Contains("Qwen3VL-8B-Instruct-Q4_K_M.gguf"), "another encoder quant here is not the one chosen");
             foreach (var f in new[] { omni.Files[0], q4, omni.Files[1] })

@@ -229,6 +229,8 @@ internal static class LocalApi
             "no key: 401 with the error JSON");
         Check(Call("Bearer x").Status == 401, "wrong key: 401");
         Check(Call("Bearer k") is (200, _, "ok"), "right key: the route");
-        Check(Call("Bearer k", "evil.com") is (403, "application/json", _), "foreign host: 403");
+        // http.sys gives a foreign Host to the gate (403); Linux's HttpListener finds no prefix for it and answers before the gate (404). Either way the route never runs.
+        var foreign = Call("Bearer k", "evil.com");
+        Check(OperatingSystem.IsWindows() ? foreign is (403, "application/json", _) : foreign.Status is 400 or 403 or 404 && foreign.Body != "ok", $"foreign host refused ({foreign.Status})");
     }
 }
