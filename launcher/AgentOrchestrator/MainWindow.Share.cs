@@ -41,7 +41,7 @@ public partial class MainWindow
         InitTailnet(); // PCs on the same Tailscale account connect by themselves (MainWindow.Tailnet.cs)
     }
 
-    private void ShareToggle_Click(object sender, RoutedEventArgs e)
+    private async void ShareToggle_Click(object sender, RoutedEventArgs e)
     {
         if (ShareToggle.IsChecked != true)
         {
@@ -50,7 +50,96 @@ public partial class MainWindow
             SaveShare(false);
             return;
         }
+        if (ConnectedToPrimary && !_syncOffline ? !await TakeOverPrimaryAsync() : !await FreshPrimaryStoreAsync())
+        {
+            RefreshShare();
+            return;
+        }
         StartShare();
+    }
+
+    // Sharing turned on in Local mode, not taking over a primary that answers: a store whose records came from another primary
+    // describes that network's Synced setup, not this PC's live Local stores, so its scans as the primary would tombstone every
+    // synced feed and skill missing here on every device that pairs. It starts empty instead (records.json kept aside as a backup):
+    // its scans only add. Deletions made on the old network are forgotten, so a pairing device may bring those items back.
+    // Synced and still connected (so its primary is not answering): refused, or there would be two primaries.
+    private async Task<bool> FreshPrimaryStoreAsync(string? folder = null)
+    {
+        if (_settings.SyncMode != "local" && ConnectedToPrimary)
+        {
+            Toast($"{PrimaryLabel} (the primary) isn't answering. Make this PC the primary once it's back, or disconnect from it first.", "#F7C873");
+            return false;
+        }
+        if (_settings.SyncMode != "local" || _sync.PrimaryName.Length == 0 || _sync.PrimaryName == Environment.MachineName)
+            return true;
+        folder ??= Path.Combine(AppSettings.DataRoot, "sync");
+        if (!await _syncOne.WaitAsync(TimeSpan.FromSeconds(10)))
+        {
+            Toast("A sync is running; try again in a moment", "#FF667A");
+            return false;
+        }
+        try
+        {
+            if (!await _storesOne.WaitAsync(TimeSpan.FromSeconds(10)))
+            {
+                Toast("A sync is running; try again in a moment", "#FF667A");
+                return false;
+            }
+            try
+            {
+                var file = Path.Combine(folder, "records.json");
+                if (File.Exists(file))
+                    File.Move(file, file + ".before-primary-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                _sync = SyncStore.Open(folder);
+                _sync.Save();
+                Log("Sync: this PC is now the primary; the records from its old primary were set aside");
+                return true;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                Toast("Could not make this PC the primary: " + x.Message, "#FF667A");
+                return false;
+            }
+            finally { _storesOne.Release(); }
+        }
+        finally { _syncOne.Release(); }
+    }
+
+    // Changing the primary (SYNCED-BUILD.md, option A), asked first: the old primary's synced setup comes here (one full sync), and
+    // this PC's own setup is kept as its Local profile. The store keeps its records; its first answer as the primary mints a new
+    // epoch (SyncStore.Exchange), so every device sends and pulls everything again. The old primary steps down when it next pairs.
+    // Refused in Local mode: its sync store still holds the Synced records, so its scans as the primary would tombstone every synced
+    // feed and skill not in its Local stores. confirmed: the question already answered (StoreSyncSmoke).
+    private string PrimaryLabel => _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost;
+
+    private async Task<bool> TakeOverPrimaryAsync(bool confirmed = false)
+    {
+        if (_settings.SyncMode == "local")
+        {
+            Toast("Switch this PC to Synced first, then make it the primary", "#F7C873");
+            return false;
+        }
+        var name = PrimaryLabel;
+        if (!confirmed && AskDialog("Make this PC the primary?", $"{name}'s synced setup is copied here first; this PC's own setup is kept as its Local profile.", "Make primary") is null)
+            return false;
+        ShareToggle.IsEnabled = false;
+        try
+        {
+            var synced = _syncedAt;
+            await SyncNowAsync();
+            if (_syncedAt == synced) // only a whole exchange stamps it: not run (Frozen, a first join not kept) or refused (401, 426, 503...)
+            {
+                Toast($"{name}'s synced setup could not be copied here, so this PC was not made the primary", "#FF667A");
+                return false;
+            }
+            if (!await KeepLocalAsync())
+            {
+                Toast("This PC's own setup could not be kept as its Local profile, so it was not made the primary", "#FF667A");
+                return false;
+            }
+            return true;
+        }
+        finally { ShareToggle.IsEnabled = true; }
     }
 
     private void StartShare()
@@ -218,7 +307,10 @@ public partial class MainWindow
                     if (ImageShare.ParseProfile(System.Text.Encoding.UTF8.GetString(request.Body)) is not { } theirs)
                         return ImageShare.Error(400, "Not a profile");
                     if (ImageShare.ProfileSync(ProfileStamp, theirs.Changed) == "pull")
+                    {
                         TakeProfile(theirs);
+                        RecordProfile(ownTime: true); // a not-yet-updated PC's edit: the updated ones get it as the "profile" record
+                    }
                 }
                 return new ImageShare.Response(200, ImageShare.ProfileJson(OwnProfile()));
             });
@@ -253,7 +345,7 @@ public partial class MainWindow
         if (request.Path == ImageShare.SkillsPath)
             return await Dispatcher.InvokeAsync(() => ServeSkills(request)); // MainWindow.SkillSync.cs
         if (request.Path == ImageShare.SyncPath)
-            return await Dispatcher.InvokeAsync(() => ServeSync(request)); // MainWindow.Sync.cs
+            return await await Dispatcher.InvokeAsync(() => ServeSync(request)); // MainWindow.Sync.cs
         if (request.Path == ImageShare.LoadPath)
             return await Dispatcher.InvokeAsync(() => ServeShareLoad(request));
         if (request.Path == ImageShare.EstimatePath)
@@ -410,6 +502,7 @@ public partial class MainWindow
     private void RefreshShare()
     {
         ShareToggle.IsChecked = _settings.ShareModels;
+        ShareTitleText.Text = _settings.ShareModels ? "★ This PC is the primary" : "This PC is the primary";
         var tailscale = _settings.ShareModels && _shareIp is { } at && _imageShare is not null ? at.ToString() : null;
         var online = tailscale is null ? "" : $"Online on Tailscale at {tailscale}, a fixed address: the connection code stays the same when sharing restarts. " +
               "The first time, Windows may ask to allow \"Agent Orchestrator\" through the firewall: allow it";
@@ -483,6 +576,8 @@ public partial class MainWindow
     // The primary PC's presets for its shared models into this PC's (ModelShare.MergePresets): "N presets copied", or why not.
     private async Task<string> CopySharedPresetsAsync(HttpClient http, string host, string key)
     {
+        if (SyncsRecords && !_syncNeedsUpdate) // the presets arrive as records (MainWindow.SyncApply.cs)
+            return "presets sync with the primary";
         try
         {
             var count = ModelShare.MergePresets(_settings.ModelPresets,

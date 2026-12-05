@@ -9,9 +9,22 @@ public partial class App : Application
         // --quit: the running app (in the tray or not) closes as its tray's Quit does; exit 1 when none is running
         if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
         {
-            var found = EventWaitHandle.TryOpenExisting(AgentOrchestrator.MainWindow.QuitEvent, out var quit);
-            using (quit)
-                quit?.Set();
+            // every copy running from this exe's location (an auto-reset event wakes one per Set), and a build from before per-location events
+            var exe = Environment.ProcessPath ?? "";
+            var copies = System.Diagnostics.Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(exe)).Count(p =>
+            {
+                try { return p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase); }
+                catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+            });
+            var found = false;
+            foreach (var name in new[] { AgentOrchestrator.MainWindow.QuitEvent, AgentOrchestrator.MainWindow.LegacyQuitEvent + Environment.UserName })
+                if (EventWaitHandle.TryOpenExisting(name, out var quit))
+                    using (quit)
+                        for (var i = 0; i < Math.Max(1, copies); i++, found = true)
+                        {
+                            quit.Set();
+                            Thread.Sleep(150); // the woken copy takes it before the next Set
+                        }
             Environment.Exit(found ? 0 : 1);
         }
         // --after <pid>: a mode switch's restart (MainWindow.Modes.cs) waits for the old app to end (up to 30 s), so its share port is free
@@ -25,6 +38,8 @@ public partial class App : Application
             }
             catch (Exception x) when (x is ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException) { } // it has ended already, or cannot be waited on: start anyway
         }
+        if (e.Args.Contains("--updater-check", StringComparer.OrdinalIgnoreCase)) // the updater's helper against throwaway repos (MainWindow.Update.cs)
+            Environment.Exit(AgentOrchestrator.MainWindow.UpdaterCheck());
         if (e.Args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
         {
             LauncherLogic.SelfTest();
@@ -46,15 +61,19 @@ public partial class App : Application
             AgentOrchestrator.HubLogic.HubLogicSelfTest();
             AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();
+            Updater.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
             AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
             ImageGen.ImageGenSelfTest();
             ImageMetadata.SelfTest();
             ModelShare.SelfTest();
+            WorkerSetting.SelfTest();
             Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();
             SyncStore.SelfTest();
+            SettingsRecords.SelfTest();
+            StoreRecords.SelfTest();
             AgentOrchestrator.MainWindow.SyncLineSelfTest();
             Profiles.SelfTest();
             Strata.SelfTest();
@@ -249,8 +268,12 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) => LogCrash(args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { LogCrash(args.Exception); args.SetObserved(); };
         var main = new MainWindow { LaunchStartsWebApp = true };
+        // --update-failed <file>: the updater's pull failed (MainWindow.Update.cs): start visible and show why
+        if (Array.FindIndex(e.Args, a => a.Equals("--update-failed", StringComparison.OrdinalIgnoreCase)) is var updateFailed and >= 0 && updateFailed + 1 < e.Args.Length)
+            main.UpdateFailedFile = e.Args[updateFailed + 1];
         main.StartWebAppAtLaunch();
-        main.InitTray(hidden: e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
+        main.InitTray(hidden: main.UpdateFailedFile is null && e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
+        main.InitUpdates();
         MainWindow = main;
         main.Show();
     }

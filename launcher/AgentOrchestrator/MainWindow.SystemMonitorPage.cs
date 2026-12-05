@@ -60,6 +60,7 @@ public partial class MainWindow
         {
             if (!_pcCards.TryGetValue(stats.Pc.Key, out var card))
                 _pcCards[stats.Pc.Key] = card = new PcCard(stats.Pc);
+            card.Name.Text = (IsPrimaryPc(stats.Pc, _settings.ShareModels, _settings.ShareHost) ? "★ " : "") + stats.Pc.Name; // MainWindow.Sync.cs
             try { card.Show(stats); }
             catch (Exception x) when (!_pcCardFailed) // one bad snapshot: that card keeps its last values, the others still update
             {
@@ -137,7 +138,7 @@ public partial class MainWindow
     {
         private const double Gb = 1 << 30;
         public readonly Border Root;
-        public readonly TextBlock Pill = new();
+        public readonly TextBlock Pill = new(), Name;
         public readonly Border PillBox, BusyChip;
         public readonly StackPanel Body = new(), GpuKey;
         public readonly Meter Cpu = new("CPU"), Ram = new("RAM"), Gpu = new("GPU"), Vram = new("VRAM"), Temp = new("Temp", bar: false);
@@ -149,7 +150,7 @@ public partial class MainWindow
 
         public PcCard(SystemStats.Peer pc)
         {
-            var name = new TextBlock { Text = pc.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            var name = Name = new TextBlock { Text = pc.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             var head = new DockPanel { LastChildFill = true };
             PillBox = PcChip(Pill, "Border", "Muted");
             PillBox.SetResourceReference(Border.BackgroundProperty, "Hover");

@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         ApiKeys.ApplyAll(); // keys typed into the app, before anything reads a key variable
+        _switchUnfinished = Profiles.UnfinishedSwitch(Profiles.Folder, _settings); // before anything syncs, scans or saves (MainWindow.Modes.cs)
         if (_settings.SyncMode == "") // settings from before modes: the one-time pick (Profiles.Decide)
         {
             _settings.SyncMode = Profiles.Decide(_settings);
@@ -82,14 +83,6 @@ public partial class MainWindow : Window
         SetSidebar(_settings.SidebarCollapsed, animate: false);
         SidePane.SizeChanged += (_, _) => FitDetailsColumn();
         _settings.Theme = _settings.Theme is "Glass" or "Gold" or "Oled" or "Graphite" or "Flat" or "Parchment" or "ParchmentDark" or "Beautiful" ? _settings.Theme : "Graphite";
-        ThemeFlatRadio.IsChecked = _settings.Theme == "Flat";
-        ThemeGoldRadio.IsChecked = _settings.Theme == "Gold";
-        ThemeGlassRadio.IsChecked = _settings.Theme == "Glass";
-        ThemeOledRadio.IsChecked = _settings.Theme == "Oled";
-        ThemeGraphiteRadio.IsChecked = _settings.Theme == "Graphite";
-        ThemeParchmentRadio.IsChecked = _settings.Theme == "Parchment";
-        ThemeParchmentDarkRadio.IsChecked = _settings.Theme == "ParchmentDark";
-        ThemeBeautifulRadio.IsChecked = _settings.Theme == "Beautiful";
         ApplyTheme();
         InitRuntime();
         InitFeedSchedule();
@@ -138,6 +131,7 @@ public partial class MainWindow : Window
         Markdown.OpenPicture = path => ShowImage(path); // a reply's inline picture, full size
         if (_settings.BrowserOpen)
             OpenBrowser(null);
+        InitSyncApply(); // MainWindow.SyncApply.cs: after the start's own saves (migrations), which are not edits to sync
     }
 
     // ---------------------------------------------------------------- run control
@@ -717,6 +711,8 @@ public partial class MainWindow : Window
         AddBlock(block.Expander, kind == "tool" ? "\n[tool call]\n" : kind == "text" ? "\n[response]\n" : "\n[thinking]\n");
         if (kind != "tool")
             OutputPanel.Children.Add(block.Live = NewLiveLine());
+        if (kind == "thinking" && _settings.ViewThinking && OutputPanel.Parent is Panel conversation)
+            FocusThinking(conversation); // it opens; the conversation's older thinking shuts
         SetPulse(block, true);
         return block;
     }
@@ -902,6 +898,8 @@ public partial class MainWindow : Window
             return;
         AddRoleHeaderIfNeeded(role);
         AddBlock(BuildExpander("THINKING", Preview(text), BodyText(text, mono: false, muted: true), out _), $"[thinking]\n{text}\n");
+        if (_settings.ViewThinking && OutputPanel.Parent is Panel c) // a whole (not streamed) thinking section is focused too
+            FocusThinking(c);
     }
 
     private void AddTool(string role, string name, string args, string result)
@@ -1310,6 +1308,29 @@ public partial class MainWindow : Window
         await Settle();
         if (!ModeSmoke()) // MainWindow.Modes.cs
             return Fail();
+        if (!SettingsSyncSmoke()) // MainWindow.SyncApply.cs
+            return Fail();
+        OpenSettings(); // the scope line and the device-only chips (MainWindow.Sync.cs)
+        await Settle();
+        {
+            static IEnumerable<object> All(object o) => (o is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(All) : []).Prepend(o);
+            var chips = SettingsPages.Children.OfType<Panel>().ToDictionary(p => (string)p.Tag, p => All(p).OfType<Border>().Count(b => Equals(b.Tag, "DeviceOnlyChip")));
+            var ok = SyncScopeText.Text == "Local mode: changes here stay on this PC." && chips["Connections"] >= 1 && chips.Values.Sum() == DeviceOnlyControls.Count;
+            var was = _settings.ShareModels; // Share/Connect/Disconnect call RefreshModeSwitch: the open line follows
+            _settings.ShareModels = true;
+            RefreshModeSwitch();
+            var follows = SyncScopeText.Text == "This PC is the primary: changes here reach every device." && ModelScopeText.Text == SyncScopeText.Text;
+            _settings.ShareModels = was;
+            RefreshModeSwitch();
+            ok &= follows && SyncScopeText.Text == "Local mode: changes here stay on this PC.";
+            _settingsWindow!.Close();
+            if (!ok)
+            {
+                Console.Error.WriteLine($"ui-smoke: scope line \"{SyncScopeText.Text}\", device-only chips {string.Join(", ", chips.Select(c => $"{c.Key} {c.Value}"))}");
+                return Fail();
+            }
+            Console.Error.WriteLine("ui-smoke: sync scope line and device-only chips ok");
+        }
         if (!WorkerRail.IsVisible || ModelSettingsView.IsVisible) // the right column is the rail
             return Fail();
         Snap("1-idle");
@@ -1328,6 +1349,9 @@ public partial class MainWindow : Window
         // Chat shows the same cards (one set for every conversation, checked below).
         OpenModelSettings(); // the worker tabs are made when the page is first laid out
         await Settle();
+        if (ModelScopeText.Text != "Local mode: changes here stay on this PC.")
+            return Fail();
+        Console.Error.WriteLine("ui-smoke: Model Settings scope line ok");
         ShowView();
         {
             var main = CardFor("planner")!;
@@ -1641,6 +1665,9 @@ public partial class MainWindow : Window
                 return Fail();
             if (!await WorkerTabSmoke(presetConfig, Snap))
                 return Fail();
+            if (!await WorkerLockSmoke())
+                return Fail();
+            Console.Error.WriteLine("ui-smoke: worker lock ok");
 
             // Dialogs are built without ShowDialog (it would block), shown off-screen, and closed.
             async Task<bool> Show(DialogShell dialog, string name)
@@ -4633,7 +4660,7 @@ public partial class MainWindow : Window
             return false;
         if (!await SpeakOutSmoke() || !await ChatterboxVoicesSmoke())
             return false;
-        if (!AttachSmoke() || !ImagesSmoke() || !ReadingSmoke() || !ThinkingSmoke() || !ToolCallSmoke() || !AutoScrollSmoke() || !await RunThinkingSmoke(Snap))
+        if (!AttachSmoke() || !ImagesSmoke() || !ReadingSmoke() || !ThinkingSmoke() || !ThinkingExpandSmoke() || !ToolCallSmoke() || !AutoScrollSmoke() || !await RunThinkingSmoke(Snap))
             return false;
         // Notifications: off sends nothing; on, a fully finished reply (nothing queued) notifies with its preview.
         {
@@ -5692,6 +5719,7 @@ public partial class MainWindow : Window
                 foreach (var reason in skipped)
                     Log($"Not written to config.json, so it will not take part: {reason}");
             RefreshEffort(); // a custom worker's model or reasoning budget may have changed
+            RecordRoles(); // the role fallbacks may have changed (MainWindow.SyncApply.cs)
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
@@ -5742,6 +5770,7 @@ public partial class MainWindow : Window
             Log($"Saved to the project; the launcher's worker config could not be updated: {failed}");
             Toast($"Saved to the project; the launcher's worker config could not be updated: {failed}", "#F7C873");
         }
+        RecordRoles(); // MainWindow.SyncApply.cs
         return null;
     }
 
@@ -5951,6 +5980,7 @@ public partial class MainWindow : Window
         try
         {
             preset = LauncherLogic.CapturePreset(name, ActiveConfigPath(), CurrentWorkers());
+            preset.Workers.ForEach(w => w.Locked = false); // a preset never carries the lock (a mode profile's capture keeps it)
             if (ChatShown)
                 preset.ChatCards = _settings.ChatCards.ToList();
         }
@@ -5979,11 +6009,18 @@ public partial class MainWindow : Window
         if (!DiscardWorkerEdits())
             return;
         var keepRole = _shownWorker?.Role;
+        // A locked worker keeps its settings and its roles.<role> (a locked one the preset lacks stays too); the rest take the
+        // preset's, unlocked (a preset never carries the lock).
+        var locked = CurrentWorkers().Where(w => w.Locked).ToList();
+        var lockedIds = locked.Select(w => w.Id).ToHashSet();
+        var workers = preset.Workers.Select(w => locked.FirstOrDefault(l => l.Id == w.Id) ?? Unlocked(w.Clone()))
+            .Concat(locked.Where(l => preset.Workers.All(w => w.Id != l.Id))).ToList();
+        static WorkerSetting Unlocked(WorkerSetting w) { w.Locked = false; return w; }
         bool rolesApplied;
         try
         {
             var targets = WorkerConfigTargets();
-            rolesApplied = targets.Length > 0 && WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, preset) ? null : $"{path} is missing") is null;
+            rolesApplied = targets.Length > 0 && WriteConfigs(targets, path => LauncherLogic.ApplyPresetRoles(path, preset, lockedIds) ? null : $"{path} is missing") is null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
@@ -5992,7 +6029,7 @@ public partial class MainWindow : Window
             RefreshWorkerTab(force: true); // the edits were discarded above
             return;
         }
-        _settings.Workers = preset.Workers;
+        _settings.Workers = workers;
         ActivePresetName = preset.Name;
         _settings.Save();
         RefreshPresetButtons();
@@ -6008,7 +6045,7 @@ public partial class MainWindow : Window
             SelectWorker(_cards.FirstOrDefault(c => c.Role == keepRole) ?? FirstVisibleWorker());
             RefreshWorkerTab(force: true); // the restored settings, also when the same worker stays open
         });
-        Log($"Preset applied: {preset.Name}");
+        Log($"Preset applied: {preset.Name}{(locked.Count > 0 ? $" (kept locked: {string.Join(", ", locked.Select(w => w.Title.Length > 0 ? w.Title : w.Id))})" : "")}");
         if (preset.Roles.Count > 0 && !rolesApplied)
         {
             SetStatus("Built-in model settings were not changed", "#F7C873");
@@ -6145,8 +6182,11 @@ public partial class MainWindow : Window
     private sealed record ModelChoice(string Label, string Display, string LoadPath, string? Variant, string Expected, string? File = null);
 
     // A custom worker's model (kept in the launcher's settings); built-in roles write theirs in ModelSettingsBody's Save.
-    private void AssignModel(RoleCard card, ModelChoice choice)
+    // Returns the refusal for a locked worker, else null.
+    private string? AssignModel(RoleCard card, ModelChoice choice)
     {
+        if (card.Config.Locked)
+            return WorkerSetting.LockedText;
         card.ModelId = choice.Display;
         card.ModelVariant = choice.Variant;
         card.SetModel(LauncherLogic.DescribeModel(choice.Display, choice.Variant));
@@ -6160,6 +6200,7 @@ public partial class MainWindow : Window
         SaveWorkers();
         SyncCustomWorkers();
         RefreshEffort();
+        return null;
     }
 
     private static void SetRoleModel(JsonObject settings, ModelChoice choice)
@@ -6248,6 +6289,9 @@ public partial class MainWindow : Window
         }
         if (focus is Visual target && SettingsPages.Children.OfType<FrameworkElement>().FirstOrDefault(p => target.IsDescendantOf(p)) is { Tag: string tab })
             ShowSettingsTab(tab);
+        RefreshSyncScope(); // MainWindow.Sync.cs
+        if (SyncsRecords)
+            _ = SyncNowAsync();
         SettingsHolder.Child = null;
         var window = _settingsWindow = new DialogShell(this, null, SettingsContent, large: true);
         window.Loaded += (_, _) => focus?.Focus();
@@ -6690,6 +6734,7 @@ public partial class MainWindow : Window
         CancelImageGen();
         StopImageServer();
         StopLocalServer();
+        FlushPendingRecords(); // synced worker records held while the cards were busy (MainWindow.SyncApply.cs)
         _settings.Save();
         Relaunch(); // a mode switch's restart (MainWindow.Modes.cs)
     }

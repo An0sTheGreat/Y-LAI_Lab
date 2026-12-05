@@ -155,6 +155,10 @@ public partial class MainWindow
         if (cut <= 0)
             return WebNotFound;
         var (role, action) = (rest[..cut], rest[(cut + 1)..]);
+        // A locked worker (its Model settings padlock) still runs; only its model settings refuse to change.
+        if (action is "primary" or "remote" or "preset/apply" or "save" or "model" or "local" or "rename" &&
+            await Dispatcher.InvokeAsync(() => CardFor(role)?.Config.Locked == true))
+            return (423, new { error = WorkerSetting.LockedText });
         return action switch
         {
             "primary" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebUsePrimary(role, WebField(body, "model").Trim()))),
@@ -317,7 +321,8 @@ public partial class MainWindow
                 return (400, new { error = "An image model can't run as a worker" });
             if (s.Card.IsCustom)
             {
-                AssignModel(s.Card, entry.Choice);
+                if (AssignModel(s.Card, entry.Choice) is { } refused) // locked while the model list was read
+                    return (423, new { error = refused });
                 WebRefreshTab(s.Card);
                 return (200, "");
             }

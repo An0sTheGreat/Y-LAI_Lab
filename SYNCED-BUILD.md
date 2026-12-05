@@ -217,3 +217,4 @@ section 9 states, the order inside each build step, and the migration mechanics,
   build step shippable; TTS/dictation stay on the device; primary has no Local profile while primary; device-bound parts
   of records as in 5.1.
 - 2026-12-04, my call: Local mode keeps its own memory, skills and Knowledge feeds (swapped with the profile), so Local edits never reach the primary.
+- 2026-12-04, my call: knowledge.db (fetched articles) is shared by both modes; only feeds.json, memory and skills are per mode.

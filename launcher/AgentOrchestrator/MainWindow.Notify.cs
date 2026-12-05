@@ -72,5 +72,9 @@ public partial class MainWindow
                     (r, g, b, n) = (r + p.R, g + p.G, b + p.B, n + 1);
         if (n == 0 || b <= g || b <= r * 0.8)
             throw new InvalidOperationException($"Notify self-test failed: icon colour {r / Math.Max(n, 1)},{g / Math.Max(n, 1)},{b / Math.Max(n, 1)}");
+        // --quit reaches only copies of the same exe: one name per location, letter case aside
+        if (QuitEventFor(@"C:\A\Agent Orchestrator.exe") != QuitEventFor(@"c:\a\agent orchestrator.EXE") ||
+            QuitEventFor(@"C:\A\Agent Orchestrator.exe") == QuitEventFor(@"C:\B\Agent Orchestrator.exe"))
+            throw new InvalidOperationException("Notify self-test failed: the quit signal is not one per exe location");
     }
 }

@@ -26,10 +26,10 @@ public partial class MainWindow
     internal event Action? SyncStateChanged;
 
     // A local edit to one record (null payload = delete): kept at once, sent to the primary 2 s after the last of a burst.
-    internal void RecordChange(string kind, string id, JsonElement? payload)
+    internal void RecordChange(string kind, string id, JsonElement? payload, DateTime? at = null)
     {
         Dispatcher.VerifyAccess(); // the store is not thread-safe
-        _sync.Put(kind, id, payload, Environment.MachineName, DateTime.UtcNow);
+        _sync.Put(kind, id, payload, Environment.MachineName, at ?? DateTime.UtcNow);
         SaveSync();
         _ = SyncAfterDebounceAsync(++_syncDebounce);
     }
@@ -47,8 +47,9 @@ public partial class MainWindow
             await SyncNowAsync();
     }
 
-    // The primary PC's POST /share/sync, on the UI thread (SyncStore is used from it only).
-    private ImageShare.Response ServeSync(ImageShare.Request request)
+    // The primary PC's POST /share/sync, on the UI thread (SyncStore is used from it only). Skills arriving: this PC's skills are
+    // scanned first, so an edit here not yet recorded meets them as a record (newest wins), never as a folder written over.
+    private async Task<ImageShare.Response> ServeSync(ImageShare.Request request)
     {
         if (!_settings.ShareModels)
             return ImageShare.Error(403, "This PC is not the primary");
@@ -57,8 +58,13 @@ public partial class MainWindow
         catch (JsonException) { asked = null; }
         if (SyncStore.Invalid(asked, DateTime.UtcNow) is { } refused)
             return ImageShare.Error(400, refused);
-        var reply = _sync.Exchange(asked!, Environment.MachineName); // a newer protocol: HttpError 426, answered by the server
+        if (asked!.Changes.Any(c => c.Kind == "skill"))
+            await ScanSkillsAsync(TimeSpan.FromSeconds(10)); // inside the client's 30 s timeout
+        SeedSetup(); // MainWindow.SyncApply.cs: the primary's untouched setup, before a joining device pulls
+        var taken = new List<SyncRecord>();
+        var reply = _sync.Exchange(asked!, Environment.MachineName, taken); // a newer protocol: HttpError 426, answered by the server
         SaveSync();
+        ApplyRecords(taken); // MainWindow.SyncApply.cs
         return new(200, JsonSerializer.Serialize(reply, SyncStore.Web));
     }
 
@@ -66,6 +72,9 @@ public partial class MainWindow
     // an older primary (404) sets _syncNeedsUpdate; another refusal is logged. SyncStateChanged fires after each.
     private async Task SyncNowAsync()
     {
+        SeedProfile(); // MainWindow.SyncApply.cs
+        SeedSetup();
+        await ScanStoresAsync(); // memory and feeds as records first (MainWindow.SyncApply.cs); the primary records its own this way
         if (!FeedsConnected)
             return;
         await _syncOne.WaitAsync();
@@ -75,11 +84,34 @@ public partial class MainWindow
             SyncStateChanged?.Invoke();
             var (primary, key) = (ModelShare.ImagesUrl(_settings.ShareHost), WebKey(ModelShare.KeyEnv) ?? "");
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            if (_sync.Pulled == 0 && _sync.Epoch.Length == 0 && !_sync.Forgot) // a first join: nothing pulled from a primary yet, once
+            {
+                // An empty probe first (Since past every Version: no records back): a primary not reachable, or too old to sync
+                // (404, or 426 for an older protocol), leaves the first join for later rather than spending it. Any other answer
+                // proves the primary can sync.
+                try { await ImageShare.SyncAsync(http, primary, key, JsonSerializer.Serialize(new SyncRequest(SyncStore.Protocol, Environment.MachineName, long.MaxValue, []), SyncStore.Web), CancellationToken.None); }
+                catch (Exception x) when (x is HttpRequestException or TaskCanceledException || x is InvalidOperationException { Message: ImageShare.CannotReach })
+                {
+                    _syncOffline = true;
+                    return;
+                }
+                catch (InvalidOperationException x) when (ImageShare.SyncTooOld(x.Message))
+                {
+                    (_syncOffline, _syncNeedsUpdate) = (false, true);
+                    return;
+                }
+                catch (InvalidOperationException) { }
+                if (!await KeepLocalAsync())
+                    return; // never apply the primary's over a setup not kept
+                _sync.Forget(FirstJoinKinds); // memory, skills and feeds stay: they merge as a union
+            }
+            var taken = new List<SyncRecord>(); // also the rounds' before a failure
+            _syncTaking = taken; // merged before ApplyRecords hands them on: a feed scan meanwhile leaves them alone
             try
             {
-                var (taken, _) = await _sync.SyncAsync(Environment.MachineName, async sent =>
+                await _sync.SyncAsync(Environment.MachineName, async sent =>
                     JsonSerializer.Deserialize<SyncReply>(await ImageShare.SyncAsync(http, primary, key, JsonSerializer.Serialize(sent, SyncStore.Web), CancellationToken.None), SyncStore.Web)
-                        is { Primary: not null, Changes: not null } reply ? reply : throw new JsonException("The primary PC's sync reply is not a SyncReply"));
+                        is { Primary: not null, Changes: not null } reply ? reply : throw new JsonException("The primary PC's sync reply is not a SyncReply"), taken);
                 (_syncOffline, _syncNeedsUpdate, _syncedAt, _syncLastChanges) = (false, false, DateTime.UtcNow, taken);
             }
             catch (Exception x) when (x is HttpRequestException or TaskCanceledException || x is InvalidOperationException { Message: ImageShare.CannotReach })
@@ -97,14 +129,44 @@ public partial class MainWindow
             }
             if (_sync.Unsaved) // records taken, outbox entries cleared or the primary's Version moved, even in rounds before a failure
                 SaveSync();
+            ApplyRecords(taken); // MainWindow.SyncApply.cs
         }
         finally
         {
+            _syncTaking = [];
             _syncing = false;
             _syncOne.Release();
             SyncStateChanged?.Invoke();
         }
     }
+    // A first join never sends this PC's own setup: the primary's applies over it (kept as the Local profile).
+    private static readonly HashSet<string> FirstJoinKinds = ["setting", "role", .. SettingsRecords.Lists.Values.Select(l => l.Kind)];
+
+    // A first join, or this PC becoming the primary (MainWindow.Share.cs): its own setup is kept as its Local profile - settings and
+    // workers in local.json, a copy of its memory, skills and feeds in StoreFolder("local") - each only if Local has none yet.
+    // false (logged): not kept.
+    private async Task<bool> KeepLocalAsync()
+    {
+        await _storesOne.WaitAsync(); // no scan or apply while the stores are copied
+        try
+        {
+            if (_settings.Frozen)
+                return false;
+            if (!File.Exists(Profiles.PathOf("local")))
+                Profiles.Write(Profiles.PathOf("local"), SettingsJson(),
+                    LauncherLogic.CapturePreset("local", WorkerConfigTargets() is [var config, ..] ? config : "", CurrentWorkers()));
+            if (Profiles.KeepStores(AppSettings.DataRoot, LauncherLogic.LearningFolder, "local") is not { } problem)
+                return true;
+            Log("Sync: this PC's memory, skills and feeds were not kept as its Local profile: " + problem);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            Log("Sync: this PC's setup was not kept as its Local profile: " + x.Message);
+        }
+        finally { _storesOne.Release(); }
+        return false;
+    }
+
     // ---- the status under the sidebar's top strip: the primary line, the indicator (its panel on a click) and the offline banner
 
     // The indicator's text, first match winning.
@@ -129,6 +191,81 @@ public partial class MainWindow
     internal static string PrimaryLine(bool primary, string primaryName) =>
         primary ? "★ This PC · primary" : primaryName.Length > 0 ? $"★ {primaryName} · primary" : "★ primary not found yet";
 
+    // The line at the top of Settings: where a change made here goes. A primary's own SyncMode is usually "local"; it still syncs.
+    internal static string SyncScopeLine(bool primary, string mode, string primaryName) =>
+        primary ? "This PC is the primary: changes here reach every device."
+        : mode == "local" ? "Local mode: changes here stay on this PC."
+        : $"Synced from {primaryName} (primary): changes here reach every device.";
+
+    // System Monitoring's ★: this PC while it shares; otherwise the peer at ShareHost.
+    internal static bool IsPrimaryPc(SystemStats.Peer pc, bool shareModels, string shareHost) =>
+        shareModels ? pc.Self : !pc.Self && shareHost.Length > 0 && pc.Ip?.ToString() == shareHost;
+
+    // Settings controls bound to a Profiles.DeviceOnly member (control name -> member): each gets a "This device only" chip.
+    // The microphone has no control in Settings (it is picked on the voice page), so it has no chip.
+    internal static readonly Dictionary<string, string> DeviceOnlyControls = new()
+    {
+        ["ShareToggle"] = "ShareModels", ["ShareCodeInput"] = "ShareHost", ["WebAppToggle"] = "WebAppOn", ["LocalApiToggle"] = "LocalApi",
+        ["ModelsFoldersList"] = "ModelsFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
+        ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork", ["MultiModelOptions"] = "MultiModel",
+    };
+
+    // DeviceOnly members with no control in Settings (the self-test: every member is mapped above or listed here).
+    internal static readonly HashSet<string> DeviceOnlyNoControl =
+    [
+        "WindowLeft", "WindowTop", "WindowWidth", "WindowHeight", "WindowMaximized", "DetailsWidth", "SidebarCollapsed", "SidebarSectionsCollapsed", "TodoCollapsed", // window layout
+        "LastProject", "LastConversation", "SelectedWorker", "BrowserUrl", "BrowserOpen", "RemoteHelpShown", "Once", // where the app left off
+        "ImageModelsFolder", "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
+        "LocalApiPort", "WebAppPort", "ProfilePicture", // ports are fixed or set by the app; the picture is on the Profile page, synced as a record
+        "Microphone", "CallMicMode", // voice page and call bar
+        "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements
+        "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices", // voice pages
+        "SuperAccess", "CommandPermissions", // no Settings control
+        "BasaltExe", "BasaltModelsDir", "BasaltPack", // set from the Basalt pill, not a Settings control
+    ];
+
+    private bool _deviceChipsAdded;
+
+    // The scope line of Settings and of Model Settings; RefreshSyncStatus (so Connect, Disconnect, the share toggle, a switch and each
+    // sync) keeps them current while a page is open.
+    private void RefreshScopeText()
+    {
+        var connected = ConnectedToPrimary; // a PC not paired keeps its changes whatever its mode says
+        SyncScopeText.Text = ModelScopeText.Text = SyncScopeLine(_settings.ShareModels, connected ? _settings.SyncMode : "local",
+            _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost);
+    }
+
+    // OpenSettings: the scope line, and the chips once (SettingsContent outlives each Settings window).
+    private void RefreshSyncScope()
+    {
+        RefreshScopeText();
+        if (_deviceChipsAdded)
+            return;
+        _deviceChipsAdded = true;
+        foreach (var name in DeviceOnlyControls.Keys)
+        {
+            if (FindName(name) is not FrameworkElement control || control.Parent is not Panel panel)
+                continue;
+            var text = new TextBlock { Text = "This device only", FontSize = 10.5 };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var chip = new Border { Child = text, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 1, 7, 2),
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Tag = "DeviceOnlyChip" };
+            chip.SetResourceReference(Border.BorderBrushProperty, "Border");
+            var at = panel.Children.IndexOf(control);
+            if (panel is DockPanel) // beside it, left of a right-docked control; before the row's filling last child
+            {
+                DockPanel.SetDock(chip, Dock.Right);
+                chip.Margin = new Thickness(0, 0, 10, 0);
+                panel.Children.Insert(at == panel.Children.Count - 1 ? at : at + 1, chip);
+            }
+            else // a list in a page: above it
+            {
+                chip.Margin = new Thickness(0, 0, 0, 6);
+                panel.Children.Insert(at, chip);
+            }
+        }
+    }
+
     // The last sync's records counted by kind, in the order first taken: "3 settings, 1 worker".
     internal static string SyncChanges(IEnumerable<string> kinds)
     {
@@ -143,6 +280,7 @@ public partial class MainWindow
     {
         var (primary, mode) = (_settings.ShareModels, _settings.SyncMode);
         PrimaryLineText.Text = PrimaryLine(primary, _sync.PrimaryName);
+        RefreshScopeText();
         SyncIndicator.Visibility = primary ? Visibility.Collapsed : Visibility.Visible; // the strip's ★ Primary says it
         SyncIndicatorText.Text = SyncLine(primary, mode, _syncing, _syncOffline, _syncNeedsUpdate, _sync.Waiting, _syncedAt, DateTime.UtcNow);
         SyncIndicatorDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(
@@ -150,6 +288,8 @@ public partial class MainWindow
             : _sync.Waiting > 0 || _syncedAt is null ? "#F7C873" : "#5BD6A2"));
         var offline = !primary && mode == "synced" && _syncOffline;
         PrimaryOfflineBanner.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
+        SwitchUnfinishedBanner.Visibility = _switchUnfinished is null ? Visibility.Collapsed : Visibility.Visible; // MainWindow.Modes.cs
+        SwitchUnfinishedText.Text = _switchUnfinished ?? "";
         PrimaryOfflineText.Text = _sync.PrimaryName.Length > 0 ? $"{_sync.PrimaryName} (primary) is offline" : "The primary is offline";
         if (_syncPanel is { IsOpen: true })
             FillSyncPanel();
@@ -219,6 +359,18 @@ public partial class MainWindow
         Is(PrimaryLine(true, "DESK"), "★ This PC · primary");
         Is(PrimaryLine(false, "DESK"), "★ DESK · primary");
         Is(PrimaryLine(false, ""), "★ primary not found yet");
+        Is(SyncScopeLine(false, "synced", "HOME-PC"), "Synced from HOME-PC (primary): changes here reach every device.");
+        Is(SyncScopeLine(true, "local", ""), "This PC is the primary: changes here reach every device."); // a primary's mode is usually local
+        Is(SyncScopeLine(false, "local", "HOME-PC"), "Local mode: changes here stay on this PC.");
+        var (self, peer) = (new SystemStats.Peer("ME", System.Net.IPAddress.Parse("100.64.0.1"), true), new SystemStats.Peer("HOME-PC", System.Net.IPAddress.Parse("100.64.0.2"), false));
+        if (!IsPrimaryPc(self, true, "") || IsPrimaryPc(peer, true, "100.64.0.2") || !IsPrimaryPc(peer, false, "100.64.0.2") || IsPrimaryPc(self, false, "100.64.0.1") || IsPrimaryPc(peer, false, ""))
+            throw new InvalidOperationException("self-test failed: IsPrimaryPc");
+        foreach (var (control, member) in DeviceOnlyControls)
+            if (!Profiles.DeviceOnly.Contains(member))
+                throw new InvalidOperationException($"self-test failed: DeviceOnlyControls maps {control} to {member}, not a DeviceOnly member");
+        foreach (var member in Profiles.DeviceOnly)
+            if (!DeviceOnlyControls.ContainsValue(member) && !DeviceOnlyNoControl.Contains(member))
+                throw new InvalidOperationException($"self-test failed: DeviceOnly member {member} has no chip in DeviceOnlyControls and is not in DeviceOnlyNoControl");
         Is(SyncChanges([]), "Nothing changed");
         Is(SyncChanges(["setting", "worker", "setting", "memory-item", "setting"]), "3 settings, 1 worker, 1 memory item");
     }
