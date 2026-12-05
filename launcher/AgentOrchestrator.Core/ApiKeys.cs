@@ -39,6 +39,12 @@ public static class ApiKeys
         return label;
     }
 
+    // Whether Save accepts the label (the CLI checks it before it reads a secret).
+    internal static bool ValidLabel(string? label) => label?.Trim() is { Length: > 0 and <= 40 } l && !l.Any(char.IsControl);
+
+    // What SecretStore holds for a saved key ("secret-tool:<id>" or "file:<id>"); null when none.
+    internal static string? StoredRef(string name, string label) => Load().TryGetValue(name, out var v) ? v.Keys.GetValueOrDefault(label.Trim()) : null;
+
     private static Dictionary<string, Var> Load()
     {
         try
@@ -74,6 +80,9 @@ public static class ApiKeys
 
     public static IReadOnlyList<string> Labels(string name) =>
         Load().TryGetValue(name, out var v) ? [.. v.Keys.Keys.Order(StringComparer.OrdinalIgnoreCase)] : [];
+
+    // The variable names that have a saved key, in order (the host's --keys list).
+    public static IReadOnlyList<string> Names() => [.. Load().Where(v => v.Value.Keys.Count > 0).Select(v => v.Key).Order(StringComparer.OrdinalIgnoreCase)];
 
     public static string? Active(string name) => Load().TryGetValue(name, out var v) && v.Keys.ContainsKey(v.Active) ? v.Active : null;
 

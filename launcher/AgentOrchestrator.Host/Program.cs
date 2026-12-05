@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 
 namespace AgentOrchestrator;
 
-// y-lai-lab-host [--self-test] [--port N] [--dev-login LOGIN]: the phone app served from this PC (WebServer + WebApi on HeadlessHost),
+// y-lai-lab-host [--keys | --set-key ENV [label] | --select-key ENV label | --remove-key ENV label] (KeyCli) [--self-test] [--port N] [--dev-login LOGIN]: the phone app served from this PC (WebServer + WebApi on HeadlessHost),
 // published on the tailnet by `tailscale serve` as the desktop app does (MainWindow.WebApp.cs). Ctrl+C / SIGTERM turns Serve off.
 // --dev-login (testing only, as the desktop's --webapp-dev): no Tailscale; a local request without the header counts as LOGIN.
 // It needs its own --port (never WebAppPort), and a proxied request (X-Forwarded-*, Tailscale-*) is refused (WebServer.Refused).
@@ -24,7 +24,6 @@ internal static class Program
             SecretStore.WindowsProtect = Protect;
             SecretStore.WindowsUnprotect = Unprotect;
         }
-        string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
         if (args.Contains("--self-test"))
         {
             try
@@ -32,6 +31,7 @@ internal static class Program
                 CoreSelfTest.Run();
                 HeadlessHost.SelfTest();
                 SelfTest();
+                KeyCli.SelfTest();
                 Console.WriteLine("self-test passed");
                 return 0;
             }
@@ -41,6 +41,10 @@ internal static class Program
                 return 1;
             }
         }
+        var (exit, serveArgs) = KeyCli.Startup(args, KeyCli.ReadStdin, Console.Out, Console.Error);
+        if (exit is { } keyExit)
+            return keyExit;
+        string? Arg(string name) => Array.IndexOf(serveArgs, name) is var i and >= 0 && i + 1 < serveArgs.Length ? serveArgs[i + 1] : null;
         var webAppPort = new AppSettings().WebAppPort;
         var port = int.TryParse(Arg("--port"), out var p) ? p : webAppPort;
         var dev = Arg("--dev-login");
