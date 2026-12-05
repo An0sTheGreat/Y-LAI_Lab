@@ -24,7 +24,7 @@ internal static class Updater
             .Select(line => line.Split('\x1f'))
             .Where(f => f.Length == 3 && f[1].StartsWith(PublishSubject, StringComparison.Ordinal))
             .Select(f => new UpdateVersion(f[0], f[1][PublishSubject.Length..].Trim().ToLowerInvariant(), f[2]))
-            .Where(v => !v.BuiltFrom.Equals(stamp, StringComparison.OrdinalIgnoreCase))
+            .Where(v => !(v.BuiltFrom.Length >= 7 && stamp.StartsWith(v.BuiltFrom, StringComparison.OrdinalIgnoreCase))) // subjects name the short sha
             .ToList();
 
     // Each version's notes: the text under the "## <sha7>" heading, up to the next "## "; NoNotes when there is none.
@@ -53,16 +53,28 @@ internal static class Updater
 
     // Windows PowerShell run hidden once the app is closing: waits for it to exit, pulls, and restarts it in the tray; when the pull
     // fails, the git output goes to failFile and the app restarts with --update-failed to show it.
-    internal static string HelperScript(int pid, string repo, string exe, string failFile)
+    // An app that hasn't exited after waitSeconds is left alone: no pull (its exe is locked) and no second copy, only the reason
+    // in failFile. The pull never prompts for a sign-in and is stopped after 15 minutes, so the app always comes back.
+    internal static string HelperScript(int pid, string repo, string exe, string failFile, int waitSeconds = 60)
     {
         static string Q(string text) => "'" + text.Replace("'", "''") + "'";
         return $$"""
             $ErrorActionPreference = 'Continue'
-            Wait-Process -Id {{pid}} -Timeout 60 -ErrorAction SilentlyContinue
-            $out = & git -C {{Q(repo)}} pull --ff-only origin master 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0) { Start-Process -FilePath {{Q(exe)}} -ArgumentList '--tray' }
+            Wait-Process -Id {{pid}} -Timeout {{waitSeconds}} -ErrorAction SilentlyContinue
+            if (Get-Process -Id {{pid}} -ErrorAction SilentlyContinue) {
+                [IO.File]::WriteAllText({{Q(failFile)}}, "The app didn't close within {{waitSeconds}} s, so nothing was updated.", [Text.Encoding]::UTF8)
+                exit 1
+            }
+            $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
+            $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
+            $p = Start-Process -FilePath git -ArgumentList '-C', {{Q("\"" + repo.TrimEnd('\\') + "\"")}}, 'pull', '--ff-only', 'origin', 'master' -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+            $h = $p.Handle
+            if ($p.WaitForExit(900000)) { $code = $p.ExitCode; $out = (Get-Content $o -Raw) + (Get-Content $e -Raw) }
+            else { & taskkill.exe /T /F /PID $p.Id | Out-Null; $code = -1; $out = 'git pull took longer than 15 minutes and was stopped.' }
+            Remove-Item $o, $e -ErrorAction SilentlyContinue
+            if ($code -eq 0) { Start-Process -FilePath {{Q(exe)}} -ArgumentList '--tray' }
             else {
-                [IO.File]::WriteAllText({{Q(failFile)}}, $out, [Text.Encoding]::UTF8)
+                [IO.File]::WriteAllText({{Q(failFile)}}, "$out", [Text.Encoding]::UTF8)
                 Start-Process -FilePath {{Q(exe)}} -ArgumentList '--update-failed', {{Q("\"" + failFile + "\"")}}
             }
             """;
@@ -97,6 +109,7 @@ internal static class Updater
         };
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToList())
             start.Environment.Remove(name);
+        (start.Environment["GIT_TERMINAL_PROMPT"], start.Environment["GCM_INTERACTIVE"]) = ("0", "never"); // a background check never opens a sign-in
         Process process;
         try { process = Process.Start(start) ?? throw new InvalidOperationException("git did not start"); }
         catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { return (-1, x.Message); }
@@ -133,10 +146,13 @@ internal static class Updater
         var newer = NewerVersions(log, a);
         Check(newer.Select(v => v.BuiltFrom).SequenceEqual([c, b]) && newer[0].PublishSha == "p3" && newer[0].Date == "2026-12-06", "newer");
         Check(NewerVersions("", a).Count == 0, "empty log");
+        // real publish subjects name the 7-character sha: the running one is still recognised
+        var real = NewerVersions($"p2\u001fPublish the launcher built from {b[..7]}\u001f2026-12-05\np1\u001fPublish the launcher built from {a[..7]}\u001f2026-12-04", a);
+        Check(real.Count == 1 && real[0].BuiltFrom == b[..7], "short sha");
         var md = $"# Changelog\n\n## {c[..7]} — 2026-12-06\n- Third\n\n## {a[..7]} — 2026-12-04\n- First\n";
         var s = Sections(md, newer);
         Check(s.Count == 2 && s[0].Notes == "- Third" && s[1].Notes == NoNotes, "sections");
         var script = HelperScript(42, @"C:\Users\O'Neil\Agent Setup", @"C:\Users\O'Neil\Agent Setup\dist\Agent Orchestrator.exe", @"C:\T\fail.txt");
-        Check(script.Contains(@"'C:\Users\O''Neil\Agent Setup'") && script.Contains("--ff-only") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
+        Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && script.Contains("--ff-only") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
     }
 }
