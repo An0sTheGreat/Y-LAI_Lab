@@ -41,7 +41,8 @@ public partial class MainWindow
         panel.Children.OfType<FrameworkElement>()
             .Select(root => root.Tag is ChatReply reply ? reply.Content : root is StackPanel { Tag: RunOutput } run ? run : null)
             .OfType<Panel>().SelectMany(p => p.Children.OfType<Expander>())
-            .Where(x => x.Tag as string != WorkGroup && x.Header is StackPanel { Children: [TextBlock label, ..] } && label.Text.StartsWith("THINKING"))
+            .Where(x => x.Tag as string != WorkGroup && x.Header is StackPanel { Children: [TextBlock label, ..] }
+                && (label.Text == "THINKING" || label.Text.StartsWith("THINKING  ·  "))) // not a worker named "Thinking …" (its answer's title)
             .ToList();
 
     // View thinking on: the newest thinking section open, every older one shut; off: all shut. Runs when a thinking section

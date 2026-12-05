@@ -904,6 +904,8 @@ public partial class MainWindow : Window
             return;
         AddRoleHeaderIfNeeded(role);
         AddBlock(BuildExpander("THINKING", Preview(text), BodyText(text, mono: false, muted: true), out _), $"[thinking]\n{text}\n");
+        if (_settings.ViewThinking && OutputPanel.Parent is Panel c) // a whole (not streamed) thinking section is focused too
+            FocusThinking(c);
     }
 
     private void AddTool(string role, string name, string args, string result)
