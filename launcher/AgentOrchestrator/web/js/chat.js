@@ -138,6 +138,21 @@ const SAY = { thought: n => N(n, 'thought', 'thoughts'), read: n => 'read ' + N(
   edited: n => 'edited ' + N(n, 'file', 'files'), wrote: n => 'wrote ' + N(n, 'file', 'files'), ran: n => 'ran ' + N(n, 'command', 'commands'),
   browser: n => 'used the browser ' + N(n, 'time', 'times'), computer: n => 'used the computer ' + N(n, 'time', 'times'),
   web: n => 'searched the web ' + N(n, 'time', 'times'), step: n => N(n, 'other step', 'other steps') };
+// The live reply's parts with their keys: epoch, turn and place in its turn (landSaved drops whole turns from the front).
+export function keyed(live) {
+  const n = {};
+  return live.parts.map(p => [p, `${live.epoch}.${p.turn}.${n[p.turn] = (n[p.turn] ?? -1) + 1}`]);
+}
+// On, the newest thinking section opens and the older ones shut (an earlier turn's too); off, they all shut. It acts only when
+// the newest changes (a new section, or the toggle), so between those the user's taps stand; tool calls are never touched.
+// open: the open folds' keys (changed in place); keys: the thinking parts' keys in order; auto: what it last opened. Returns that.
+export function foldThinking(open, keys, auto, view) {
+  const latest = view ? keys.at(-1) ?? null : null;
+  if (latest === auto) return auto;
+  keys.forEach(k => open.delete(k));
+  if (latest) open.add(latest);
+  return latest;
+}
 export function workSummary(run) {
   const counts = new Map();
   for (const p of run) {
@@ -236,7 +251,7 @@ if (typeof document !== 'undefined') {
     return el;
   };
   const md = text => renderMarkdown(text, { picture: (path, alt) => steady(picture(path), alt) }); // a reply's ![alt](C:\…) in place
-  let viewThinking = true;
+  let viewThinking = true, autoThink = null; // the thinking fold foldThinking last opened
   try { viewThinking = localStorage.getItem('viewThinking') !== '0'; } catch {}
   const thinkBtns = document.querySelectorAll('[data-thinking]');
   const syncThinking = () => thinkBtns.forEach(b => b.setAttribute('aria-pressed', viewThinking));
@@ -372,8 +387,7 @@ if (typeof document !== 'undefined') {
     const out = outbox ? [message(outbox.message)] : [];
     if (live.parts.length) {
       const el = clone('tpl-msg-reply');
-      const n = {}; // a part's key: epoch, turn and place in its turn (landSaved drops whole turns from the front)
-      const items = live.parts.map(p => [p, `${live.epoch}.${p.turn}.${n[p.turn] = (n[p.turn] ?? -1) + 1}`]), nodes = [];
+      const items = keyed(live), nodes = [];
       const shown = new Set(live.parts.filter(p => p.t === 'image').map(p => p.src)); // a text's picture line adds no second copy
       for (let i = 0; i < items.length; i++) {
         if (viewThinking || !isWork(items[i][0])) { nodes.push(part(...items[i], shown)); continue; }
@@ -443,6 +457,7 @@ if (typeof document !== 'undefined') {
   // Per frame only the live reply's nodes are replaced; the saved messages' nodes are built when a load lands (`all`).
   function drawLive() {
     const open = new Set(liveEls.flatMap(el => [...el.querySelectorAll('details[open]')].map(d => d.dataset.key)));
+    autoThink = foldThinking(open, keyed(live).filter(([p]) => p.t === 'thinking').map(([, k]) => k), autoThink, viewThinking);
     liveEls.forEach(el => el.remove());
     liveEls = liveNodes();
     liveEls.forEach(el => el.querySelectorAll('details').forEach(d => { if (open.has(d.dataset.key)) d.open = true; }));
@@ -522,6 +537,7 @@ if (typeof document !== 'undefined') {
     stopEvents = () => {};
     chatId = id = params?.id ?? null;
     live = emptyLive();
+    autoThink = null; // another conversation's keys can repeat this one's
     answered = null;
     outbox = null;
     saved = [];

@@ -717,6 +717,8 @@ public partial class MainWindow : Window
         AddBlock(block.Expander, kind == "tool" ? "\n[tool call]\n" : kind == "text" ? "\n[response]\n" : "\n[thinking]\n");
         if (kind != "tool")
             OutputPanel.Children.Add(block.Live = NewLiveLine());
+        if (kind == "thinking" && _settings.ViewThinking && OutputPanel.Parent is Panel conversation)
+            FocusThinking(conversation); // it opens; the conversation's older thinking shuts
         SetPulse(block, true);
         return block;
     }
@@ -4636,7 +4638,7 @@ public partial class MainWindow : Window
             return false;
         if (!await SpeakOutSmoke() || !await ChatterboxVoicesSmoke())
             return false;
-        if (!AttachSmoke() || !ImagesSmoke() || !ReadingSmoke() || !ThinkingSmoke() || !ToolCallSmoke() || !AutoScrollSmoke() || !await RunThinkingSmoke(Snap))
+        if (!AttachSmoke() || !ImagesSmoke() || !ReadingSmoke() || !ThinkingSmoke() || !ThinkingExpandSmoke() || !ToolCallSmoke() || !AutoScrollSmoke() || !await RunThinkingSmoke(Snap))
             return false;
         // Notifications: off sends nothing; on, a fully finished reply (nothing queued) notifies with its preview.
         {

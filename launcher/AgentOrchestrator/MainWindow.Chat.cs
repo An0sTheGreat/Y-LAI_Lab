@@ -1990,6 +1990,8 @@ public partial class MainWindow
         block.Expander.Collapsed += (_, _) => { if (!block.Programmatic) block.Touched = true; };
         r.Content.Children.Add(block.Expander);
         r.Content.Children.Add(block.Live = NewLiveLine()); // outside the section, so it shows while the section is folded
+        if (kind == "thinking" && _settings.ViewThinking)
+            FocusThinking(_turn.Panel); // it opens; the conversation's older thinking shuts
         FadeIn(block.Expander);
         SetPulse(block, true);
         return block;
