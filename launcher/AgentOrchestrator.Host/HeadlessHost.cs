@@ -73,7 +73,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             return (400, new { error = "Slash commands only work at the PC." });
         if (RunningId is not null)
             return (409, new { error = "A reply is running; stop it first." });
-        if (LauncherLogic.FindWorkflowRoot() is not { } root)
+        if (WorkflowRoot() is not { } root)
             return (500, new { error = "The engine folder (engine/orchestrator.py) was not found beside this host." });
         var c = id.Length == 0 ? _store.Create("", "chat") : _store.Get(id);
         if (c is null)
@@ -474,11 +474,238 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         catch (Exception e) when (NetFailure(e)) { return (502, new { error = "Could not load OpenRouter's providers: " + e.Message }); }
     }
 
-    // The workers and their editing: the desktop's (its worker tabs and config.json writes), 501 here.
-    public (int, object) Workers() => No;
-    public (int, object) AddWorker() => No;
-    public Task<(int, object)> Worker(string role) => Task.FromResult(No);
-    public Task<(int, object)> WorkerPost(string rest, JsonElement body) => Task.FromResult(No);
+    // ---- the workers' models: a built-in role's choice of a local GGUF, a Remote API service or the primary PC (the desktop's
+    // WebPickModel / WebToLocal / WebApplyRemote / WebUsePrimary, MainWindow.WebModels.cs). Written to <data>/worker-config.json
+    // (LauncherLogic.EnsureWorkerConfig, the desktop's ActiveConfigPath with no project), which PrepareChatFolder copies into
+    // each chat's folder: the checkout's engine/config.json is a tracked template and is never written. Custom workers, VOICE,
+    // option editing (save, vram), presets, rename/remove/shown stay on the desktop (501; an unknown role is 404).
+    internal Func<string?> WorkflowRoot { get; init; } = LauncherLogic.FindWorkflowRoot;
+    private const string WorkerBusyText = "Wait for the reply or run to finish";
+
+    private static readonly JsonSerializerOptions ConfigJson = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static string RoleTitle(string role) => char.ToUpperInvariant(role[0]) + role[1..];
+
+    // The worker config's text, the roles it holds. UI thread.
+    private (string Root, string Path, JsonObject Config)? ReadWorkerConfig()
+    {
+        if (WorkflowRoot() is not { } root)
+            return null;
+        var path = LauncherLogic.EnsureWorkerConfig(root);
+        return (root, path, JsonNode.Parse(System.IO.File.ReadAllText(path))!.AsObject());
+    }
+
+    private static readonly (int, object) NoEngineFolder = (500, new { error = "The engine folder (engine/orchestrator.py) was not found beside this host." });
+    private static bool IsEditableRole(string role) => LauncherLogic.BuiltInRoles.Contains(role);
+
+    private string Source(LauncherLogic.RemoteRole? remote) => remote is null ? "local"
+        : _settings.ShareHost is { Length: > 0 } host && remote.BaseUrl.Trim().TrimEnd('/') == ModelShare.ChatUrl(host) ? "primary" : "api";
+
+    // A catalog GGUF as the desktop's picker names it (FetchModelChoicesAsync): Label, Display (the name stored as display_name),
+    // LoadPath (auto_load.model_path), Variant, Expected (expected_model_contains), File (a GGUF outside the Hugging Face cache).
+    private sealed record Choice(string Label, string Display, string LoadPath, string? Variant, string Expected, string? File, string Path);
+
+    private List<Choice> Choices() => LauncherLogic.FindLocalGgufs(_settings.ModelsFolder ?? "", LauncherLogic.HubCache()).Select(g =>
+    {
+        if (g.Repo.Length > 0)
+            return new Choice(ModelShare.DisplayId(g), g.Repo, g.Repo, g.Variant.Length > 0 ? g.Variant : null, g.Repo.Split('/')[^1], null, g.File);
+        var name = System.IO.Path.GetFileNameWithoutExtension(g.File);
+        return new Choice(name, name, name, g.Variant.Length > 0 ? g.Variant : null, name, g.File, g.File);
+    }).DistinctBy(c => c.Label).ToList();
+
+    private static void SetRoleModel(JsonObject settings, Choice choice)
+    {
+        var load = (settings["auto_load"] ??= new JsonObject()).AsObject();
+        load["model_path"] = choice.LoadPath;
+        if (choice.Variant is null) load.Remove("gguf_variant"); else load["gguf_variant"] = choice.Variant;
+        if (choice.File is null) load.Remove("gguf_file"); else load["gguf_file"] = choice.File;
+        settings["expected_model_contains"] = choice.Expected;
+        settings["display_name"] = choice.Display;
+    }
+
+    private static void WriteConfig(string path, JsonObject root)
+    {
+        var temp = path + ".tmp";
+        System.IO.File.WriteAllText(temp, root.ToJsonString(ConfigJson));
+        System.IO.File.Move(temp, path, overwrite: true);
+    }
+
+    public (int, object) Workers()
+    {
+        try
+        {
+            if (ReadWorkerConfig() is not { } cfg)
+                return NoEngineFolder;
+            var roles = cfg.Config["roles"] as JsonObject ?? [];
+            return (200, new
+            {
+                busy = RunningId is not null,
+                workers = LauncherLogic.BuiltInRoles.Where(r => roles[r] is JsonObject).Select(r =>
+                {
+                    var (source, name, quant) = Describe(roles[r]!);
+                    return new { role = r, title = RoleTitle(r), custom = false, kind = "", shown = r == "planner" || _settings.ChatCards.Contains(r), source, model = name, quant, problem = "" };
+                }).ToList(),
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
+        {
+            return (500, new { error = "Could not read config.json: " + e.Message });
+        }
+    }
+
+    private (string Source, string Name, string Quant) Describe(JsonNode role)
+    {
+        if (LauncherLogic.IsRemote(role))
+        {
+            var remote = RemoteOf(role);
+            return (Source(remote), LauncherLogic.RemoteModelInfo(remote.Model).Name, "Remote");
+        }
+        var load = role["auto_load"];
+        var id = (string?)role["display_name"] ?? (string?)load?["model_path"];
+        if (id is null)
+            return ("local", "Not loaded", "—");
+        var info = LauncherLogic.DescribeModel(id, (string?)load?["gguf_variant"]);
+        return ("local", info.Name, info.Quant);
+    }
+
+    private static LauncherLogic.RemoteRole RemoteOf(JsonNode settings)
+    {
+        var provider = settings["sampling"]?["extra_body"]?["provider"];
+        return new((string?)settings["base_url"] ?? "", (string?)settings["model"] ?? "", (string?)settings["api_key_env"] ?? "", settings["timeout_seconds"]?.ToJsonString() ?? "",
+            string.Join(", ", (provider?["order"] as JsonArray ?? []).Select(p => (string?)p ?? "")), provider?["sort"]?.ToString() == "price",
+            provider?["max_price"]?["prompt"]?.ToString() ?? "", provider?["max_price"]?["completion"]?.ToString() ?? "");
+    }
+
+    // GET /api/worker/{role}: the worker's model and source. Its option editors (options, presets) are the desktop's: listed empty.
+    public Task<(int, object)> Worker(string role) => ui.InvokeAsync(() => WorkerBody(role));
+
+    private (int, object) WorkerBody(string role)
+    {
+        if (!IsEditableRole(role))
+            return WebApi.NotFound;
+        try
+        {
+            if (ReadWorkerConfig() is not { } cfg)
+                return NoEngineFolder;
+            if (cfg.Config["roles"]?[role] is not JsonObject settings)
+                return WebApi.NotFound;
+            var (source, name, quant) = Describe(settings);
+            var remote = LauncherLogic.IsRemote(settings) ? RemoteOf(settings) : null;
+            var path = (string?)settings["auto_load"]?["model_path"];
+            var (variant, file) = ((string?)settings["auto_load"]?["gguf_variant"], (string?)settings["auto_load"]?["gguf_file"]);
+            var label = remote is null && path is not null
+                ? Choices().FirstOrDefault(c => c.LoadPath == path && c.Variant == variant && (file is null || c.File == file))?.Label ?? "" : "";
+            return (200, new
+            {
+                role, title = RoleTitle(role), followsMain = false, source,
+                model = new { name, quant, label },
+                remote = remote is null ? null : new
+                {
+                    service = RemoteCatalog.ServiceFor(remote.BaseUrl)?.Id ?? "custom", baseUrl = remote.BaseUrl, model = remote.Model, keyEnv = remote.KeyEnv, hasKey = HasKey(remote.KeyEnv),
+                    provider = remote.Provider, sortPrice = remote.SortPrice, maxInput = remote.MaxInput, maxOutput = remote.MaxOutput,
+                },
+                options = Array.Empty<object>(), custom = (object?)null,
+                presets = new { active = "", groups = Array.Empty<object>() },
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
+        {
+            return (500, new { error = "Could not read config.json: " + e.Message });
+        }
+    }
+
+    public (int, object) AddWorker() => No; // custom workers are the desktop's
+
+    // POST /api/worker/{role}/model {label} | local | primary {model} | remote {service, baseUrl, model, ...}. One write of the
+    // worker config, on the UI thread, refused while a reply runs (the desktop's ModelsWorking / CodeBusy guard).
+    public Task<(int, object)> WorkerPost(string rest, JsonElement body) => ui.InvokeAsync(() => EditWorker(rest, body));
+
+    private (int, object) EditWorker(string rest, JsonElement body)
+    {
+        var cut = rest.IndexOf('/');
+        if (cut <= 0)
+            return WebApi.NotFound;
+        var (role, action) = (rest[..cut], rest[(cut + 1)..]);
+        if (!IsEditableRole(role))
+            return WebApi.NotFound;
+        if (action is not ("model" or "local" or "primary" or "remote"))
+            return action is "save" or "vram" or "rename" or "remove" or "shown" || action.StartsWith("preset/") ? No : WebApi.NotFound;
+        if (RunningId is not null)
+            return (409, new { error = WorkerBusyText });
+        try
+        {
+            if (ReadWorkerConfig() is not { } cfg)
+                return NoEngineFolder;
+            if (cfg.Config["roles"]?[role] is not JsonObject settings)
+                return WebApi.NotFound;
+            var template = LauncherLogic.TemplateConfig(cfg.Root);
+            var wasRemote = LauncherLogic.IsRemote(settings);
+            (int, object)? refused = action switch
+            {
+                "model" => PickLocal(cfg.Config, role, wasRemote, WebApi.Field(body, "label"), template),
+                "local" => wasRemote ? Problem(LauncherLogic.WriteRemoteRole(cfg.Config, role, null, template)) : null,
+                "primary" => UsePrimary(cfg.Config, role, WebApi.Field(body, "model").Trim(), template),
+                _ => ApplyRemote(cfg.Config, role, settings, wasRemote, body, template),
+            };
+            if (refused is { } r)
+                return r;
+            WriteConfig(cfg.Path, cfg.Config);
+            var worker = WorkerBody(role).Item2;
+            return (200, new { ok = true, note = "", worker });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
+        {
+            return (500, new { error = "Could not update config.json: " + e.Message });
+        }
+    }
+
+    private static (int, object)? Problem(string? problem) => problem is null ? null : (400, new { error = problem });
+
+    private (int, object)? PickLocal(JsonObject root, string role, bool wasRemote, string label, string template)
+    {
+        if (Choices().FirstOrDefault(c => c.Label == label) is not { } choice)
+            return (400, new { error = "That model isn't on the PC" });
+        var meta = LauncherLogic.ReadGgufMetadata(choice.Path);
+        if (meta is not null && !meta.ContainsKey("tokenizer.ggml.model"))
+            return (400, new { error = "An image model can't run as a worker" });
+        if (wasRemote && LauncherLogic.WriteRemoteRole(root, role, null, template) is { } failed)
+            return (400, new { error = failed });
+        SetRoleModel(root["roles"]![role]!.AsObject(), choice);
+        return null;
+    }
+
+    private (int, object)? UsePrimary(JsonObject root, string role, string model, string template)
+    {
+        if (_settings.ShareHost is not { Length: > 0 } host)
+            return (404, new { error = "No primary PC is set" });
+        if (model.Length == 0)
+            return (400, new { error = "Send the model's id" });
+        return Problem(LauncherLogic.WriteRemoteRole(root, role, new(ModelShare.ChatUrl(host), model, ModelShare.KeyEnv, ""), template));
+    }
+
+    // The key variable never comes from the phone: a catalog service's own; a custom server's the worker's current one while the
+    // address stays the same, else none, which is refused (a new custom server is set up on the PC, where its key is chosen).
+    private (int, object)? ApplyRemote(JsonObject root, string role, JsonObject settings, bool wasRemote, JsonElement body, string template)
+    {
+        if (RemoteCatalog.Services.FirstOrDefault(s => s.Id == WebApi.Field(body, "service")) is not { } service)
+            return (400, new { error = "Unknown service" });
+        string Text(string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetRawText() : WebApi.Field(body, name).Trim();
+        var custom = service.BaseUrl.Length == 0;
+        var url = custom ? Text("baseUrl").TrimEnd('/') : service.BaseUrl;
+        var keyEnv = service.KeyEnv;
+        if (custom)
+        {
+            var now = wasRemote ? RemoteOf(settings) : null;
+            keyEnv = now is not null && now.BaseUrl.Trim().TrimEnd('/') == url ? now.KeyEnv : "";
+            if (keyEnv.Trim().Length == 0)
+                return (400, new { error = "A new custom server is set up on the PC's Remote API page, where its key variable is chosen" });
+        }
+        var sort = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("sortPrice", out var s) && s.ValueKind == JsonValueKind.True;
+        var remote = service.HasProviders
+            ? new LauncherLogic.RemoteRole(url, Text("model"), keyEnv, "", Text("provider"), sort, Text("maxInput"), Text("maxOutput"))
+            : new LauncherLogic.RemoteRole(url, Text("model"), keyEnv, "");
+        return Problem(LauncherLogic.WriteRemoteRole(root, role, remote, template));
+    }
 
     // Unsupported families: WebApi answers 501 before calling these.
     private static NotSupportedException Never => new("WebApi gates this family (Supports)");
@@ -588,7 +815,60 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             Check(Call("POST", "/api/settings", """{"key":"emoji","value":"lots"}""").Item1 == 400, "a bad value is 400");
             var (m, local) = Call("GET", "/api/models/local");
             Check(m == 200 && local.GetProperty("models").EnumerateArray().Any(e => e.GetProperty("label").GetString() == "TestModel-Q4_K_M"), "local models: " + local);
-            Check(Call("GET", "/api/workers").Item1 == 501, "workers answer 501");
+            // The workers' models, on a temp workflow root (a copy of the template's shape): changes go to <data>/worker-config.json, never to engine/config.json.
+            var wf = Directory.CreateDirectory(Path.Combine(data, "wf", "engine")).Parent!.FullName;
+            System.IO.File.WriteAllText(Path.Combine(wf, "engine", "orchestrator.py"), "");
+            var templateText = """{"roles":{"planner":{"base_url":"http://127.0.0.1:8899/v1","timeout_seconds":600,"auto_load":{"model_path":"unsloth/Qwen3.5-4B-GGUF","gguf_variant":"Q4_K_M"},"display_name":"Qwen3.5-4B"},"implementer":{"base_url":"http://127.0.0.1:8899/v1","auto_load":{"model_path":"x/y-GGUF"}},"reviewer":{"base_url":"http://127.0.0.1:8899/v1","auto_load":{"model_path":"x/z-GGUF"}}}}""";
+            var template = Path.Combine(wf, "engine", "config.json");
+            System.IO.File.WriteAllText(template, templateText);
+            var realTemplate = LauncherLogic.FindWorkflowRoot() is { } realRoot ? LauncherLogic.TemplateConfig(realRoot) : null;
+            var realBefore = realTemplate is null ? null : System.IO.File.ReadAllBytes(realTemplate);
+            var workerConfig = Path.Combine(data, "worker-config.json");
+            var wapi = new WebApi(new HeadlessHost(ui, () => null) { WorkflowRoot = () => wf, StartEngine = _ => new Process() }, ui);
+            (int, JsonElement) WCall(string method, string path, string json = "")
+            {
+                var (status, body) = wapi.Handle(method, path, new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(json), "", null).GetAwaiter().GetResult();
+                return (status, JsonSerializer.SerializeToElement(body));
+            }
+            JsonNode Role(string role) => JsonNode.Parse(System.IO.File.ReadAllText(workerConfig))!["roles"]![role]!;
+            var (ws, list2) = WCall("GET", "/api/workers");
+            Check(ws == 200 && list2.GetProperty("workers").EnumerateArray().Any(e => e.GetProperty("role").GetString() == "planner" && e.GetProperty("source").GetString() == "local"), "workers: " + list2);
+            var (picked, pickedBody) = WCall("POST", "/api/worker/planner/model", """{"label":"TestModel-Q4_K_M"}""");
+            Check(picked == 200 && Role("planner")["auto_load"]!["model_path"]!.ToString() == "TestModel-Q4_K_M" && Role("planner")["auto_load"]!["gguf_file"] is not null, "a local model is chosen: " + pickedBody + Role("planner"));
+            var (_, one) = WCall("GET", "/api/worker/planner");
+            Check(one.GetProperty("source").GetString() == "local" && one.GetProperty("model").GetProperty("label").GetString() == "TestModel-Q4_K_M", "the worker reads the choice: " + one);
+            Check(WCall("POST", "/api/worker/planner/model", """{"label":"nope"}""").Item1 == 400, "an unknown model is 400");
+            var (rs, rb) = WCall("POST", "/api/worker/planner/remote", """{"service":"openrouter","model":"openai/gpt-4o-mini"}""");
+            Check(rs == 200 && Role("planner")["auto_load"] is null && Role("planner")["base_url"]!.ToString().Contains("openrouter") && Role("planner")["model"]!.ToString() == "openai/gpt-4o-mini"
+                && Role("planner")["api_key_env"]!.ToString() == "OPENROUTER_API_KEY", "a remote service is applied: " + rb + Role("planner"));
+            var (_, two) = WCall("GET", "/api/worker/planner");
+            Check(two.GetProperty("source").GetString() == "api" && two.GetProperty("remote").GetProperty("model").GetString() == "openai/gpt-4o-mini", "the worker reads the remote: " + two);
+            Check(WCall("POST", "/api/worker/planner/remote", """{"service":"custom","baseUrl":"http://example.test/v1","model":"m"}""").Item1 == 400, "a new custom server is refused");
+            Check(WCall("POST", "/api/worker/planner/local").Item1 == 200 && Role("planner")["auto_load"]!["model_path"]!.ToString() == "TestModel-Q4_K_M" && Role("planner")["model"] is null, "back to local restores the model: " + Role("planner"));
+            Check(WCall("POST", "/api/worker/planner/remote", """{"service":"openrouter","model":"a/b"}""").Item1 == 200 && WCall("POST", "/api/worker/planner/model", """{"label":"TestModel-Q4_K_M"}""").Item1 == 200
+                && Role("planner")["auto_load"] is not null && Role("planner")["model"] is null, "choosing a local model on a remote worker switches it: " + Role("planner"));
+            Check(WCall("GET", "/api/worker/nobody").Item1 == 404 && WCall("POST", "/api/worker/planner/save", "{}").Item1 == 501, "an unknown worker is 404, option saving 501");
+            Check(System.IO.File.ReadAllText(template) == templateText && (realTemplate is null || System.IO.File.ReadAllBytes(realTemplate).SequenceEqual(realBefore!)), "the engine's config.json template is not written");
+            // The next chat runs on it: the chat folder's config.json is a copy of the worker config.
+            var (cs, chat) = WCall("POST", "/api/send", """{"text":"hi"}""");
+            Check(cs == 200, "the chat's send: " + chat);
+            var chatId = chat.GetProperty("id").GetString()!;
+            Check(JsonNode.Parse(System.IO.File.ReadAllText(Path.Combine(data, "host-runs", chatId, "chat", "config.json")))!["roles"]!["planner"]!["auto_load"]!["model_path"]!.ToString() == "TestModel-Q4_K_M", "the next chat runs on the chosen model");
+            // A worker edit is refused while a reply runs.
+            var busyHost = new HeadlessHost(ui, () => null)
+            {
+                WorkflowRoot = () => wf,
+                StartEngine = _ => Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", "sleep 30" }, RedirectStandardOutput = true, RedirectStandardError = true })!,
+            };
+            var busyApi = new WebApi(busyHost, ui);
+            var configBefore = System.IO.File.ReadAllText(workerConfig);
+            Check(busyApi.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes("""{"text":"busy"}"""), "", null).GetAwaiter().GetResult().Item1 == 200, "the busy send");
+            Check(busyApi.Handle("POST", "/api/worker/planner/local", new Dictionary<string, string>(), [], "", null).GetAwaiter().GetResult().Item1 == 409
+                && busyApi.Handle("POST", "/api/worker/planner/remote", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes("""{"service":"openrouter","model":"a/b"}"""), "", null).GetAwaiter().GetResult().Item1 == 409
+                && System.IO.File.ReadAllText(workerConfig) == configBefore, "a busy run refuses worker edits");
+            ui.InvokeAsync(() => { busyHost.StopRun(); return 0; }).GetAwaiter().GetResult();
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => busyHost.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
             var (sy, system) = Call("GET", "/api/system");
             Check(sy == 200 && system.GetProperty("pcs").EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } me && me.GetProperty("self").GetBoolean()
                 && me.GetProperty("status").GetString() == "ok" && me.GetProperty("now").GetProperty("ramTotal").GetInt64() > 0, "system: " + system);
