@@ -38,6 +38,8 @@ public partial class MainWindow
         {
             _tailnet = await Tailscale.StatusAsync();
             SyncStatsListener();
+            if (_settings.Frozen) // a mode switch made or unfinished: nothing synced, paired or recorded
+                return;
             if (_tailnet is { SignedIn: true } state && !_settings.ShareModels && !await SharedHostAnswersAsync())
                 await PairAsync(state);
             await SyncProfileAsync();

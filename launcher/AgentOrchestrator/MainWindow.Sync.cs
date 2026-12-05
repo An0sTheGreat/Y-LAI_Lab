@@ -161,6 +161,8 @@ public partial class MainWindow
             : _sync.Waiting > 0 || _syncedAt is null ? "#F7C873" : "#5BD6A2"));
         var offline = !primary && mode == "synced" && _syncOffline;
         PrimaryOfflineBanner.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
+        SwitchUnfinishedBanner.Visibility = _switchUnfinished is null ? Visibility.Collapsed : Visibility.Visible; // MainWindow.Modes.cs
+        SwitchUnfinishedText.Text = _switchUnfinished ?? "";
         PrimaryOfflineText.Text = _sync.PrimaryName.Length > 0 ? $"{_sync.PrimaryName} (primary) is offline" : "The primary is offline";
         if (_syncPanel is { IsOpen: true })
             FillSyncPanel();

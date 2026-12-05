@@ -20,7 +20,7 @@ public partial class MainWindow
     private bool _feedsStartSynced;
 
     // Local mode (MainWindow.Modes.cs) stops the memory, feeds and skills syncs; SyncNowAsync uses the same gate.
-    private bool FeedsConnected => ConnectedToPrimary && _settings.SyncMode != "local";
+    private bool FeedsConnected => ConnectedToPrimary && _settings.SyncMode != "local" && !_settings.Frozen; // Frozen: a mode switch's stores
 
     // knowledge.py <args> on this PC's learning folder; on a connected PC the feeds list and its changes are the primary PC's.
     // Once the primary answers /share/sync, a change stays here and the scan records it (MainWindow.SyncApply.cs).

@@ -99,6 +99,42 @@ public partial class MainWindow
             Toast("The worker config could not be found, so the mode can't be switched", "#FF667A");
             return false;
         }
+        // Frozen: a switch already made (its stores live, this window's SyncMode the old one) or one that never finished (the marker)
+        if (_settings.Frozen || File.Exists(Profiles.SwappingPath))
+        {
+            Toast(_switchUnfinished ?? "Restart the app before switching again", "#FF667A");
+            return false;
+        }
+        // No scan or apply of the stores meanwhile (MainWindow.SyncApply.cs): one would write this mode's records into the other's.
+        // Held from here; let go on a failure, kept on success (the window is Frozen and closes).
+        if (!_storesOne.Wait(0))
+        {
+            Toast("A sync is running; try again in a moment", "#F7C873");
+            return false;
+        }
+        if (!SwapProfilesHeld(to))
+        {
+            _storesOne.Release();
+            return false;
+        }
+        return true;
+    }
+
+    // A switch that could not move the stores back: nothing more is synced, scanned, applied or saved, and the marker brings the
+    // same warning back at the next start (Profiles.UnfinishedSwitch).
+    private string StoresStuck(string from, string to, string stuck)
+    {
+        _settings.Frozen = true;
+        _switchUnfinished = Profiles.UnfinishedSwitch(Profiles.Folder, _settings) ?? stuck;
+        RefreshSyncStatus();
+        return $"; the memory, skills and feeds could not all be moved back ({stuck}). Syncing is off. {from}'s are in {Profiles.StoreFolder(from)} or live, "
+            + $"{to}'s in {Profiles.StoreFolder(to)} or live (live: {AppSettings.SkillsRoot}, {LauncherLogic.LearningFolder})";
+    }
+
+    private string? _switchUnfinished; // the start-up check's line (Profiles.UnfinishedSwitch), shown in the sidebar until a restart
+
+    private bool SwapProfilesHeld(string to)
+    {
         var from = _settings.SyncMode;
         var incoming = Profiles.Read(Profiles.PathOf(to), out var problem);
         if (problem is not null)
@@ -128,15 +164,21 @@ public partial class MainWindow
             var (dataRoot, learning, first) = (AppSettings.DataRoot, LauncherLogic.LearningFolder, !Directory.Exists(Profiles.StoreFolder(to)));
             if (Profiles.SwapStores(dataRoot, learning, from, to) is { } locked)
             {
-                Toast($"Could not switch: {locked}", "#FF667A");
+                // SwapStores deletes the marker once everything is back; still there, something is not
+                Toast($"Could not switch: {(File.Exists(Profiles.SwappingPath) ? StoresStuck(from, to, locked) : locked)}", "#FF667A");
                 return false;
             }
             string StoresBack()
             {
                 if (Profiles.SwapStores(dataRoot, learning, to, from) is { } stuck)
-                    return $"; this mode's memory, skills and feeds could not be moved back from {Profiles.StoreFolder(from)} ({stuck})";
+                    return StoresStuck(from, to, stuck); // the marker stays: SwapStores keeps one it did not write
+                File.Delete(Profiles.SwappingPath);
                 if (first)
-                    LauncherLogic.Recycle(Profiles.StoreFolder(to));
+                    try { LauncherLogic.Recycle(Profiles.StoreFolder(to)); }
+                    catch (Exception x) when (x is IOException or UnauthorizedAccessException or OperationCanceledException) // a cancelled error dialog
+                    {
+                        return $"; the first copy in {Profiles.StoreFolder(to)} was left there ({x.Message})";
+                    }
                 return "";
             }
             // settings.json first, as it can fail without changing anything; the roles after it, which put it back if they fail
@@ -160,10 +202,12 @@ public partial class MainWindow
                 Toast($"Could not switch: {missing}{StoresBack()}", "#FF667A");
                 return false;
             }
+            File.Delete(Profiles.SwappingPath); // the switch is whole
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
-            Toast($"Could not switch: {x.Message}", "#FF667A");
+            // the marker is there from the first move until the switch is whole: a throw meanwhile leaves the stores as they are
+            Toast($"Could not switch: {x.Message}{(File.Exists(Profiles.SwappingPath) ? StoresStuck(_settings.SyncMode, to, x.Message) : "")}", "#FF667A");
             return false;
         }
         _settings.Frozen = true;
@@ -219,7 +263,10 @@ public partial class MainWindow
             if (Saved("Theme") != "Gold")
                 return Fail("the closing window's Frozen settings never save over the switch's");
 
+            if (File.Exists(Profiles.SwappingPath))
+                return Fail("a whole switch deletes its marker");
             (_settings.Frozen, _settings.SyncMode, _settings.Theme) = (false, "local", "Oled"); // as the restarted app, after a change
+            _storesOne.Release(); // a switch keeps the stores' lock: this window closes
             if (FeedsConnected)
                 return Fail("Local mode stops the memory, feeds and skills syncs");
             if (!SwapProfiles("synced") || Saved("Theme") != "Gold" || Saved("ShareHost") != "100.64.0.1" || Saved("SyncMode") != "synced")
@@ -231,7 +278,8 @@ public partial class MainWindow
             if (!File.Exists(skill) || File.ReadAllText(skill) != "synced skill" || Directory.Exists(Path.Combine(Profiles.StoreFolder("local"), "skills", "smoke-mode-skill")))
                 return Fail("a skill deleted in Local is still there back in Synced");
 
-            _settings.Frozen = false; // the restarted app (in Synced) again: two switches that change nothing
+            _settings.Frozen = false; // the restarted app (in Synced) again: switches that change nothing
+            _storesOne.Release();
             var bytes = File.ReadAllBytes(file);
             var configs = WorkerConfigTargets().Select(File.ReadAllText).ToArray();
             loadFailed.SetValue(_settings, true); // as if settings.json could not be read at start
@@ -246,9 +294,28 @@ public partial class MainWindow
                 return Fail("a settings.json that cannot be written stops the switch before the roles change");
             if (!File.Exists(skill) || Directory.Exists(Path.Combine(Profiles.StoreFolder("synced"), "skills")))
                 return Fail("a switch that settings.json stopped moves Synced's memory, skills and feeds back");
+            if (File.Exists(Profiles.SwappingPath))
+                return Fail("a switch moved back whole deletes its marker");
+
+            _storesOne.Wait(0); // a scan or apply of the stores running
+            var busy = SwapProfiles("local");
+            _storesOne.Release();
+            if (busy || !File.ReadAllBytes(file).SequenceEqual(bytes) || !File.Exists(skill) || Directory.Exists(Path.Combine(Profiles.StoreFolder("synced"), "skills"))
+                || File.Exists(Profiles.SwappingPath))
+                return Fail("a switch during a sync of the stores is refused and changes nothing");
+
+            Directory.Delete(Profiles.StoreFolder("local"), true); // a first Local again: its copy goes when settings.json stops the switch
+            bool firstLocked;
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                firstLocked = SwapProfiles("local");
+            if (firstLocked || _settings.Frozen || !File.ReadAllBytes(file).SequenceEqual(bytes) || !File.Exists(skill) || Directory.Exists(Profiles.StoreFolder("local"))
+                || Directory.Exists(Path.Combine(Profiles.StoreFolder("synced"), "skills")) || File.Exists(Profiles.SwappingPath))
+                return Fail("a first switch that settings.json stopped moves the stores back and recycles the copy");
         }
         finally
         {
+            if (_storesOne.CurrentCount == 0) // a switch made before a failed check
+                _storesOne.Release();
             loadFailed.SetValue(_settings, false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
             _settings.Frozen = false;
