@@ -81,3 +81,23 @@ export function swipeIntent({ dx, dy, ms, startedAtTop, blocked }) {
   if (startedAtTop && dy >= 80 && Math.abs(dy) > 2 * Math.abs(dx)) return 'pull';
   return null;
 }
+
+// One press, one action, for a button over moving content (Stop while a reply streams). iOS cancels the `click` of a tap
+// when the page scrolls under the finger, so a touch or pen press acts on pointerdown. The click that normally follows is
+// then swallowed (once, within `window` ms); a mouse press and keyboard activation (click, detail 0) act on click.
+// Returns { down(e), click(e) }; wire them to pointerdown and click.
+export function pressOnce(fn, window = 1000, now = () => Date.now()) {
+  let at = -Infinity;
+  return {
+    down(e) {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      at = now();
+      fn(e);
+    },
+    click(e) {
+      const swallow = e.detail !== 0 && now() - at <= window;
+      at = -Infinity;
+      if (!swallow) fn(e);
+    },
+  };
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions } from '../js/util.js';
+import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions, pressOnce } from '../js/util.js';
 
 test('keyboardBox: the visual viewport while the keyboard is up, null while it is down or missing', () => {
   assert.deepEqual(keyboardBox({ height: 420, offsetTop: 250 }, 844), { height: 420, top: 250 });
@@ -137,4 +137,34 @@ test('swipeIntent: a quick flat swipe right, a pull down from the top; diagonals
   assert.equal(g({ dx: 5, dy: 100, ms: 300, startedAtTop: true }), 'pull');
   assert.equal(g({ dx: 5, dy: 100, ms: 300 }), null);
   assert.equal(g({ dx: -90, dy: 0 }), null);
+});
+
+test('pressOnce: a touch press acts on pointerdown and its click is swallowed (one press, one action)', () => {
+  let n = 0, t = 0;
+  const p = pressOnce(() => n++, 1000, () => t);
+  p.down({ pointerType: 'touch' });
+  assert.equal(n, 1);
+  t = 50; p.click({ detail: 1 });
+  assert.equal(n, 1);
+});
+
+test('pressOnce: a pen press whose click never arrives acts once, and a later keyboard click acts', () => {
+  let n = 0, t = 0;
+  const p = pressOnce(() => n++, 1000, () => t);
+  p.down({ pointerType: 'pen' });
+  assert.equal(n, 1);
+  t = 100; p.click({ detail: 0 });
+  assert.equal(n, 2);
+});
+
+test('pressOnce: a mouse press acts on click only; a stale click after a touch is a new press', () => {
+  let n = 0, t = 0;
+  const p = pressOnce(() => n++, 1000, () => t);
+  p.down({ pointerType: 'mouse' });
+  assert.equal(n, 0);
+  p.click({ detail: 1 });
+  assert.equal(n, 1);
+  p.down({ pointerType: 'touch' });
+  t = 5000; p.click({ detail: 1 });
+  assert.equal(n, 3);
 });

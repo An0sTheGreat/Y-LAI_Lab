@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { h, icon } from './h.js';
 import { renderMarkdown } from './markdown.js';
-import { ago, longPress } from './util.js';
+import { ago, longPress, pressOnce } from './util.js';
 import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 
 /* ---------- the live reply: pure ---------- */
@@ -606,7 +606,12 @@ if (typeof document !== 'undefined') {
   };
 
   // Bound once at load, not in the Chat screen's mount: the Code screen shares these buttons and may be visited first.
-  document.querySelectorAll('[data-stop]').forEach(b => b.addEventListener('click', () => api.post('/api/stop', { id }).catch(fail)));
+  // Stop acts on pointerdown for touch: while a reply streams the view auto-follows, and iOS cancels a tap's click when content moves under the finger.
+  document.querySelectorAll('[data-stop]').forEach(b => {
+    const p = pressOnce(() => api.post('/api/stop', { id }).catch(fail));
+    b.addEventListener('pointerdown', p.down);
+    b.addEventListener('click', p.click);
+  });
   const chatBox = $('#chatbox');
   chatBox.addEventListener('input', drawSuggestion);
   $('[data-suggest]').addEventListener('click', () => takeSuggestion(live, chatBox));
