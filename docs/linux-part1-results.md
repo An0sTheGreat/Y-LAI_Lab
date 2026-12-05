@@ -59,17 +59,30 @@ Run on 2026-12-05 against [linux-part1-checklist.md](linux-part1-checklist.md), 
     keeps the answer stage's text plus "(Stopped before the reply finished.)", as the desktop does.
 11. **llama-server outlived the host.** Shutdown now stops the servers recorded in the engine's state file, never others.
 
-## Left for Part 1b
+## Follow-up fixes (same day, on `linux`)
 
-- The host cannot choose a worker's model, set the composer (Lead, Vision, Research, Effort), take API keys, or download
-  runtimes: all desktop-only. The checklist's local and online model steps need these, or a Linux desktop app.
-- The composer chips fail silently on a 501 (`opts && set(...)`): they should show the error state.
-- The phone polls `/api/strata` every 2 s and gets 501 each time.
-- The host does not pass `AGENT_ORCHESTRATOR_PROMPTS`, `_PONYTAIL` or `_MULTI_MODEL` to the engine, so the phone's
-  Ponytail setting saves but does nothing.
-- `nvidia-smi` on this driver prints "CUDA UMD Version", which the asset pickers' regex misses. Harmless here; on a 12.x
-  driver it could pick a 13.x build. Affects Windows too.
-- `LocalApi` on Linux has the same Host-routing problem: a client calling `http://localhost:<port>` gets 404.
-- A send whose engine fails to start saves the message but publishes no `saved`, so a retry stores it twice.
-- The phone's Stop kills the engine's whole process tree; the desktop keeps a llama-server it started loaded.
-- Windows-drive grant, sd.cpp image generation, the locked-KWallet fallback and an online model are untested.
+All of the first run's leftovers that need no second PC are fixed, each reviewed:
+
+- The phone chooses a worker's model on the host (local GGUF, Remote API service, primary PC), saved to
+  `<data root>/worker-config.json`; the tracked `engine/config.json` is never written.
+- The composer works on the host (Lead, Effort, Vision, Research, Search, Tools, skills), and a chat carries those choices,
+  skills named in the message (`$name`) included. Image options stay unsupported.
+- API keys from a terminal: `y-lai-lab-host --keys`, `--set-key ENV [label]` (key on stdin or a hidden prompt, never
+  argv), `--select-key`, `--remove-key`. The host applies the active keys at startup; restart it after a change. Without
+  a keyring the key goes to a mode-600 file, and the command says so.
+- The engine gets the prompts folder, Ponytail and multi-model settings.
+- A failed engine start leaves no message, conversation or run folder behind; a retry stores one copy.
+- Stop keeps the engine's llama-server loaded; host shutdown stops it.
+- Phone: composer chips and Strata say "Not available on this PC yet" after a 501 (tied to the PC that answered) and
+  stop polling.
+- nvidia-smi's "CUDA UMD Version" header is read by every asset picker (Windows too).
+- `LocalApi` accepts `Host: localhost:<port>` on Linux; non-loopback callers get 403.
+
+## Still open
+
+- Worker option editing from the phone (save, vram, rename, remove, presets) and custom workers: 501 on the host; the
+  desktop's `ModelOptions` would have to move to Core first.
+- Image generation (sd.cpp) on the host, and the composer's image options.
+- The host scans the models folder and Hugging Face cache on its UI loop for worker requests (slow with a large cache).
+- Untested: Windows-drive grant, the locked-KWallet fallback on the real wallet, and an online model end to end.
+- Everything Linux-to-Windows (Part 1b proper) waits for a second PC.
