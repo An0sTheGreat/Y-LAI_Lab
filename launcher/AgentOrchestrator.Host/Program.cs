@@ -98,7 +98,13 @@ internal static class Program
         try
         {
             server.Stop();
-            await ui.InvokeAsync(host.StopRun).WaitAsync(TimeSpan.FromSeconds(10));
+            try { await ui.InvokeAsync(host.StopRun).WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (TimeoutException)
+            {
+                // the UI loop is stuck: kill the engine from here so it cannot record a llama-server after StopLlama has read the file
+                // (StopRun reads _run once and kills its tree; Process.Kill is safe off the loop thread, and Stop() runs it on request threads anyway)
+                host.StopRun();
+            }
         }
         catch (Exception x) { Console.Error.WriteLine("stopping the run: " + x.Message); }
         finally
@@ -133,9 +139,11 @@ internal static class Program
     {
         if (OperatingSystem.IsLinux())
         {
-            // a stand-in process named llama-server, recorded in a state file, is stopped; an unrecorded one is not
+            // Covered: a process named llama-server that is recorded in the state file is stopped and the file deleted; a recorded
+            // process named sleep is left alone (name check); a second process named llama-server that is NOT recorded is left alone
+            // (state-file check). Only pids this test started are ever killed, never a real llama-server.
             var dir = Directory.CreateTempSubdirectory("host-llama-test").FullName;
-            Process? recorded = null, other = null;
+            Process? recorded = null, other = null, unrecorded = null;
             try
             {
                 var fake = Path.Combine(dir, "llama-server");
@@ -143,15 +151,17 @@ internal static class Program
                 File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 recorded = Process.Start(fake, "60") ?? throw new InvalidOperationException("Host self-test: could not start the stand-in");
                 other = Process.Start("/bin/sleep", "60") ?? throw new InvalidOperationException("Host self-test: could not start the bystander");
+                unrecorded = Process.Start(fake, "60") ?? throw new InvalidOperationException("Host self-test: could not start the unrecorded stand-in");
                 var state = Path.Combine(dir, "state.json");
                 File.WriteAllText(state, $$"""{"servers": [{"pid": {{recorded.Id}}, "port": 8899}, {"pid": {{other.Id}}, "port": 8900}]}""");
                 StopLlama(state);
-                if (!recorded.WaitForExit(5000) || other.HasExited || File.Exists(state))
+                if (!recorded.WaitForExit(5000) || other.HasExited || unrecorded.HasExited || File.Exists(state))
                     throw new InvalidOperationException("Host self-test: shutdown must stop the recorded llama-server and nothing else");
             }
             finally
             {
                 try { other?.Kill(); } catch (Exception) { }
+                try { unrecorded?.Kill(); } catch (Exception) { }
                 try { recorded?.Kill(); } catch (Exception) { }
                 try { Directory.Delete(dir, true); } catch (Exception) { }
             }
