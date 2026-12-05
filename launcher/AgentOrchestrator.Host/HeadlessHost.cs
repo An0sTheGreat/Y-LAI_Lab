@@ -52,7 +52,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             return NoSuch;
         var busy = id == RunningId;
         var life = new CancellationTokenSource();
-        var hello = JsonSerializer.Serialize(new { e = "hello", busy, queued = 0, prompt = (object?)null, reply = busy ? new { text = _replyText, status = "" } : null, picture = (object?)null, events = (object?)null });
+        var hello = JsonSerializer.Serialize(new { e = "hello", busy, queued = 0, queue = Array.Empty<object>(), prompt = (object?)null, reply = busy ? new { text = _replyText, status = "" } : null, picture = (object?)null, events = (object?)null });
         return (200, new WebServer.EventStream(hello, _events.Subscribe(id, life.Token), life));
     }
 
@@ -97,6 +97,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             return (500, new { error = x.Message });
         }
         (RunningId, _replyText) = (c.Id, "");
+        _events.Publish(c.Id, State(true));
         _ = Task.Run(() => Pump(_run, c.Id, request));
         return (200, new { id = c.Id, queued = false });
     }
@@ -169,11 +170,15 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 {
                     (RunningId, _run, _replyText) = (null, null, "");
                     process.Dispose();
+                    _events.Publish(id, State(false)); // the phone's Stop button follows this (chat.js applyEvent: state)
                     _events.Publish(id, """{"e":"saved"}""");
                 }
             });
         }
     }
+
+    // The desktop's WebState shape (MainWindow.WebApp.cs); nothing queues here and the status line is not kept.
+    private static string State(bool busy) => JsonSerializer.Serialize(new { e = "state", busy, queued = 0, prompt = (object?)null, status = "", queue = Array.Empty<object>() });
 
     private static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
 
@@ -549,6 +554,23 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             Check(Directory.Exists(Path.Combine(run, "chat")) && !System.IO.File.Exists(Path.Combine(run, "request.json")), "the run files are under the data folder");
             if (!OperatingSystem.IsWindows())
                 Check(System.IO.File.GetUnixFileMode(Path.GetDirectoryName(run)!) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "host-runs is 0700");
+            // A run that answers: the phone is told state busy=true when it starts and busy=false (then saved) when it ends.
+            var steady = new HeadlessHost(ui, () => null)
+            {
+                StartEngine = i => Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", $"echo '{LauncherLogic.EventPrefix}{{\"e\":\"chat_reply\",\"text\":\"ok\"}}'" },
+                    RedirectStandardOutput = true, RedirectStandardError = true })!,
+            };
+            var seen = steady._events.Subscribe(stored.Id, CancellationToken.None);
+            var (ran, ranBody) = new WebApi(steady, ui).Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes($$"""{"id":"{{stored.Id}}","text":"go"}"""), "", null).GetAwaiter().GetResult();
+            Check(ran == 200, "the run's send: " + JsonSerializer.Serialize(ranBody));
+            var order = new List<string>();
+            for (var i = 0; i < 100 && !order.Contains("saved"); i++)
+            {
+                while (seen.TryRead(out var line))
+                    order.Add(JsonDocument.Parse(line).RootElement is var e && Str(e, "e") == "state" ? "state:" + e.GetProperty("busy").GetBoolean() : Str(e, "e"));
+                Thread.Sleep(50);
+            }
+            Check(order.IndexOf("state:True") is var on && on >= 0 && order.IndexOf("state:False") is var off && off > on && order.IndexOf("saved") > off, "state events around a run: " + string.Join(",", order));
             var (again, second) = Send($$"""{"id":"{{id}}","text":"again"}""");
             Check(again == 200, "the next send after a failed run: " + second);
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
