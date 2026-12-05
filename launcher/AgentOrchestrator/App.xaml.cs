@@ -59,6 +59,7 @@ public partial class App : Application
             AgentOrchestrator.HubLogic.HubLogicSelfTest();
             AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();
+            Updater.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
             AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
             ImageGen.ImageGenSelfTest();
