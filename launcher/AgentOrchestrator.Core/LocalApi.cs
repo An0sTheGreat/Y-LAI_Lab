@@ -9,7 +9,8 @@ using System.Text.Json.Nodes;
 
 namespace AgentOrchestrator;
 
-// The local OpenAI-compatible API: http://127.0.0.1:<port>/ only, for this PC's own programs. Every request passes the gate
+// The local OpenAI-compatible API, for this PC's own programs: http://127.0.0.1:<port>/ on Windows; on Linux http://*:<port>/
+// (the managed listener routes on Host, so a 127.0.0.1 prefix would 404 "localhost"), kept to this PC by the gate below. Every request passes the gate
 // (a loopback caller, Host 127.0.0.1:<port> or localhost:<port>, then "Authorization: Bearer <key>") before its body is read.
 internal static class LocalApi
 {
@@ -143,7 +144,7 @@ internal static class LocalApi
             var (request, response) = (context.Request, context.Response);
             try
             {
-                // http.sys routes on the Host header, so a LAN device could reach the port: only this PC's connections count.
+                // A LAN device can reach the port (http.sys routes on Host; the Linux listener is on every interface): only this PC's connections count.
                 if (!IPAddress.IsLoopback(request.RemoteEndPoint.Address) || !HostAllowed(request.Headers["Host"], port))
                     await Write(response, 403, Error("Only this PC's programs may call the local API"));
                 else if (!KeyMatches(request.Headers["Authorization"], key() ?? ""))
@@ -250,6 +251,7 @@ internal static class LocalApi
                     using var lan = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
                     using var request = new HttpRequestMessage(HttpMethod.Get, $"http://{(address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{address}]" : address.ToString())}:{port}/v1/models");
                     request.Headers.TryAddWithoutValidation("Authorization", "Bearer k");
+                    request.Headers.Host = $"localhost:{port}"; // an allowed Host: only the remote-address check can refuse it
                     using var response = lan.Send(request);
                     Check(response.StatusCode == HttpStatusCode.Forbidden || response.Content.ReadAsStringAsync().GetAwaiter().GetResult() != "ok", $"{address} must not reach the route");
                 }
