@@ -81,13 +81,15 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         if (id.Length == 0)
             c.Worker = _settings.ChatWorker;
         var title = c.Messages.Count == 0;
-        var run = RunFolder(c.Id);
-        var request = Path.Combine(run, "request.json");
+        var run = "";
+        var request = "";
         // The message is stored only once the engine has started: a failed start leaves the conversation as it was, so the phone's
         // retry (it keeps the text in its box) stores it once. The desktop stores it first and shows the failure as the reply.
         var msg = new LauncherLogic.ChatMessage("user", text, DateTimeOffset.Now);
         try
         {
+            run = RunFolderOf(c.Id);
+            request = Path.Combine(run, "request.json");
             var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
             System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, [.. c.Messages, msg], ChatExtras(root), title: title, effort: EffortFor(c.Worker)));
             var info = LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request);
@@ -99,16 +101,20 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         {
             // Any failure before the engine runs (a corrupt worker-config.json throws JsonException): c was never touched, so only
             // the files this send made go. Best effort: a cleanup failure must not hide the start failure.
-            try { System.IO.File.Delete(request); } catch (Exception) { }
+            if (request.Length > 0)
+                try { System.IO.File.Delete(request); } catch (Exception) { }
             if (id.Length == 0)
             {
-                _store.Delete(c.Id); // the conversation this send created, and its run folder (request, chat/config.json)
-                try { Directory.Delete(run, true); } catch (Exception) { }
+                try { _store.Delete(c.Id); } catch (Exception) { } // the conversation this send created, and its run folder (request, chat/config.json)
+                if (run.Length > 0)
+                    try { Directory.Delete(run, true); } catch (Exception) { }
             }
             return (500, new { error = x.Message });
         }
         c.Messages.Add(msg);
-        _store.Save(c);
+        // The engine is running: a failed save must not orphan it. The message stays in memory and Pump's final save writes it again.
+        try { (SaveOnSend ?? _store.Save)(c); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"chat {c.Id}: not saved: {x.Message}"); }
         (RunningId, _replyText, _stopped) = (c.Id, "", false);
         _events.Publish(c.Id, State(true));
         _ = Task.Run(() => Pump(_run, c.Id, request));
@@ -164,6 +170,10 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
 
     // Starts the engine; a seam for the self-test.
     internal Func<ProcessStartInfo, Process> StartEngine { get; init; } = info => Process.Start(info)!;
+
+    // Where a conversation's run files go, and how Send saves the conversation once the engine runs; seams for the self-test.
+    internal Func<string, string> RunFolderOf { get; init; } = RunFolder;
+    internal Func<ConversationStore.Conversation, bool>? SaveOnSend { get; init; }
 
     // A conversation's run files (request.json, the kept chat folder): <data>/host-runs/<id>, only this user's (0700) off Windows.
     internal static string RunFolder(string id)
@@ -625,11 +635,19 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         settings["display_name"] = choice.Display;
     }
 
-    private static void WriteConfig(string path, JsonObject root)
+    internal static void WriteConfig(string path, JsonObject root)
     {
         var temp = path + ".tmp";
-        System.IO.File.WriteAllText(temp, root.ToJsonString(ConfigJson));
-        System.IO.File.Move(temp, path, overwrite: true);
+        try
+        {
+            System.IO.File.WriteAllText(temp, root.ToJsonString(ConfigJson));
+            System.IO.File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { System.IO.File.Delete(temp); } catch (Exception) { }
+            throw;
+        }
     }
 
     public (int, object) Workers()
@@ -1176,6 +1194,34 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 Check(DiskCopies() == 0, "a corrupt worker-config stores no message on disk");
             }
             finally { if (had is null) System.IO.File.Delete(goodConfig); else System.IO.File.WriteAllBytes(goodConfig, had); }
+            // A run folder that cannot be made leaves no conversation behind.
+            var noFolder = new WebApi(new HeadlessHost(ui, () => null) { RunFolderOf = _ => throw new UnauthorizedAccessException("read-only") }, ui);
+            Check(noFolder.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes("""{"text":"fresh"}"""), "", null).GetAwaiter().GetResult().Item1 == 500 && Files() == chats,
+                "a run folder that cannot be made leaves no conversation");
+            // A save that fails once the engine runs does not orphan it: the run is registered, the message stays in memory, Stop reaches the engine.
+            Process? kept = null;
+            var unsaved = new HeadlessHost(ui, () => null)
+            {
+                StartEngine = i => kept = Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", "sleep 60" }, RedirectStandardOutput = true, RedirectStandardError = true })!,
+                SaveOnSend = _ => throw new IOException("disk full"),
+            };
+            try
+            {
+                var unsavedApi = new WebApi(unsaved, ui);
+                Check(unsavedApi.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes($$"""{"id":"{{stored.Id}}","text":"unsaved"}"""), "", null).GetAwaiter().GetResult().Item1 == 200, "a failed save after the start still takes the send");
+                Check(ui.InvokeAsync(() => unsaved.RunningId).GetAwaiter().GetResult() == stored.Id, "a failed save after the start still registers the run");
+                Check(ui.InvokeAsync(() => unsaved._store.Get(stored.Id)!.Messages.Any(m => m.Content == "unsaved")).GetAwaiter().GetResult(), "a failed save keeps the message in memory");
+                ui.InvokeAsync(() => { unsaved.StopRun(); return 0; }).GetAwaiter().GetResult();
+                Check(kept!.WaitForExit(5000), "Stop reaches the engine after a failed save");
+                for (var i = 0; i < 100 && ui.InvokeAsync(() => unsaved.RunningId).GetAwaiter().GetResult() is not null; i++)
+                    Thread.Sleep(50);
+            }
+            finally { try { if (kept is { HasExited: false }) kept.Kill(true); } catch (InvalidOperationException) { } }
+            // A config write that fails leaves no .tmp behind (the target being a directory makes the move fail after the temp is written).
+            var blocked = Path.Combine(data, "blocked-config.json");
+            Directory.CreateDirectory(blocked);
+            try { WriteConfig(blocked, new JsonObject()); Check(false, "WriteConfig onto a directory should throw"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            Check(!System.IO.File.Exists(blocked + ".tmp"), "a failed WriteConfig leaves no .tmp");
             starts = 0;
             Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 500 && Copies() == 0, "a failed start stores no message");
             Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 200, "the retry is taken");
