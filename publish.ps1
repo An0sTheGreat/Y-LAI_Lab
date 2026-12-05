@@ -4,6 +4,13 @@ if (Get-Process 'Agent Orchestrator' -ErrorAction SilentlyContinue) {
     Write-Error 'Close Agent Orchestrator first: a running exe cannot be overwritten.'
     exit 1
 }
+# The SDK stamps the commit it builds from into the exe (1.1.0+<sha>): the in-app updater's version (Updater.cs). Each publish
+# needs its notes in CHANGELOG.md first, under a heading that starts with that commit's first 7 characters.
+$sha = (git -C $PSScriptRoot rev-parse HEAD).Trim()
+if (-not (Select-String -Path "$PSScriptRoot\CHANGELOG.md" -Pattern "^## $($sha.Substring(0, 7))" -Quiet)) {
+    Write-Error "CHANGELOG.md has no section for $($sha.Substring(0, 7)): add one first."
+    exit 1
+}
 dotnet publish "$PSScriptRoot\launcher\AgentOrchestrator\AgentOrchestrator.csproj" -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o "$PSScriptRoot\dist"
 exit $LASTEXITCODE
