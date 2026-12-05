@@ -101,8 +101,9 @@ internal static class Program
             try { await ui.InvokeAsync(host.StopRun).WaitAsync(TimeSpan.FromSeconds(10)); }
             catch (TimeoutException)
             {
-                // the UI loop is stuck: kill the engine from here so it cannot record a llama-server after StopLlama has read the file
-                // (StopRun reads _run once and kills its tree; Process.Kill is safe off the loop thread, and Stop() runs it on request threads anyway)
+                // the UI loop is stuck: best effort, kill the engine from here so it is less likely to record a llama-server after StopLlama
+                // has read the file. The one call of StopRun off the loop thread: it reads _run once, which only the (stuck) loop clears and
+                // disposes, and a Kill on a disposed Process throws InvalidOperationException, which StopRun catches. Keep StopRun that small.
                 host.StopRun();
             }
         }
