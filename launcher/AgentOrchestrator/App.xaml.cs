@@ -9,9 +9,22 @@ public partial class App : Application
         // --quit: the running app (in the tray or not) closes as its tray's Quit does; exit 1 when none is running
         if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
         {
-            var found = EventWaitHandle.TryOpenExisting(AgentOrchestrator.MainWindow.QuitEvent, out var quit);
-            using (quit)
-                quit?.Set();
+            // every copy running from this exe's location (an auto-reset event wakes one per Set), and a build from before per-location events
+            var exe = Environment.ProcessPath ?? "";
+            var copies = System.Diagnostics.Process.GetProcessesByName(System.IO.Path.GetFileNameWithoutExtension(exe)).Count(p =>
+            {
+                try { return p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, exe, StringComparison.OrdinalIgnoreCase); }
+                catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+            });
+            var found = false;
+            foreach (var name in new[] { AgentOrchestrator.MainWindow.QuitEvent, AgentOrchestrator.MainWindow.LegacyQuitEvent + Environment.UserName })
+                if (EventWaitHandle.TryOpenExisting(name, out var quit))
+                    using (quit)
+                        for (var i = 0; i < Math.Max(1, copies); i++, found = true)
+                        {
+                            quit.Set();
+                            Thread.Sleep(150); // the woken copy takes it before the next Set
+                        }
             Environment.Exit(found ? 0 : 1);
         }
         // --after <pid>: a mode switch's restart (MainWindow.Modes.cs) waits for the old app to end (up to 30 s), so its share port is free
