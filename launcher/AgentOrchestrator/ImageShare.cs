@@ -38,6 +38,8 @@ internal static class ImageShare
     // MaxSkillBody, for a caller with the key. A primary on an older app answers 404, which reads as SyncMissing.
     public const string SyncPath = "/share/sync";
     public const string SyncMissing = "The primary PC: No such path: " + SyncPath;
+    // A primary too old to sync with this PC: no /share/sync (404, SyncMissing), or an older protocol (426, SyncStore.OlderApp).
+    public static bool SyncTooOld(string message) => message == SyncMissing || message.StartsWith("The primary PC: " + SyncStore.OlderApp, StringComparison.Ordinal);
     // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
     public const string StatsPath = "/system/stats";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);

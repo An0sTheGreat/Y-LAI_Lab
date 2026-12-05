@@ -24,21 +24,29 @@ internal static class StoreRecords
         return changes;
     }
 
-    // Each local feed not recorded live, or recorded differently (its title); a tombstone for each live record missing locally.
-    public static List<(string Id, JsonNode? Payload)> FeedChanges(IEnumerable<JsonObject> feeds, IEnumerable<SyncRecord> current)
+    // A feed url as knowledge.py set_feeds keeps it: trimmed, http(s) with a host; null for anything it would drop.
+    public static string? FeedUrl(JsonNode? url) =>
+        url?.GetValueKind() == JsonValueKind.String && url.GetValue<string>().Trim() is var u && Uri.TryCreate(u, UriKind.Absolute, out var parsed)
+            && parsed.Scheme is "http" or "https" && parsed.Host.Length > 0 ? u : null;
+
+    // Each local feed (its url as FeedUrl keeps it) not recorded live, or recorded differently (its title); a tombstone for each
+    // live record missing locally that this PC has had (had: synceeds-here.json). One it never had is behind, never removed.
+    public static List<(string Id, JsonNode? Payload)> FeedChanges(IEnumerable<JsonObject> feeds, IEnumerable<SyncRecord> current, IReadOnlySet<string> had)
     {
-        var live = current.Where(r => r.Kind == "feed" && !r.Deleted && r.Payload is not null).ToDictionary(r => r.Id, r => JsonNode.Parse(r.Payload!.Value.GetRawText()));
+        var live = current.Where(r => r.Kind == "feed" && !r.Deleted && r.Payload is not null && FeedUrl(r.Id) == r.Id)
+            .ToDictionary(r => r.Id, r => JsonNode.Parse(r.Payload!.Value.GetRawText()));
         var changes = new List<(string, JsonNode?)>();
         var here = new HashSet<string>();
-        foreach (var feed in feeds)
+        foreach (var local in feeds)
         {
-            if (feed["url"]?.GetValueKind() != JsonValueKind.String || !here.Add(feed["url"]!.GetValue<string>()))
+            if (FeedUrl(local["url"]) is not { } url || !here.Add(url))
                 continue;
-            var url = feed["url"]!.GetValue<string>();
+            var feed = local.DeepClone().AsObject();
+            feed["url"] = url;
             if (!live.TryGetValue(url, out var was) || !JsonNode.DeepEquals(was, feed))
-                changes.Add((url, feed.DeepClone()));
+                changes.Add((url, feed));
         }
-        changes.AddRange(live.Keys.Where(url => !here.Contains(url)).Select(url => (url, (JsonNode?)null)));
+        changes.AddRange(live.Keys.Where(url => !here.Contains(url) && had.Contains(url)).Select(url => (url, (JsonNode?)null)));
         return changes;
     }
 
@@ -124,10 +132,17 @@ internal static class StoreRecords
 
         List<SyncRecord> feeds = [R("feed", "https://a/rss", """{"url":"https://a/rss"}""", 1), R("feed", "https://b/rss", """{"url":"https://b/rss"}""", 2),
             R("feed", "https://old/rss", null, 3)];
-        var changes = FeedChanges([O("""{"url":"https://a/rss"}"""), O("""{"url":"https://c/rss","title":"C"}""")], feeds);
+        HashSet<string> had = ["https://a/rss", "https://b/rss", "https://old/rss"];
+        var changes = FeedChanges([O("""{"url":"https://a/rss"}"""), O("""{"url":"https://c/rss","title":"C"}""")], feeds, had);
         Assert(changes.Count == 2 && changes[0] is ("https://c/rss", { }) && changes[1] is ("https://b/rss", null),
             "a new url is recorded, a removed one becomes a tombstone, a removed tombstone stays as it is: " + string.Join(",", changes.Select(c => c.Id)));
-        Assert(FeedChanges([O("""{"url":"https://a/rss","title":"A"}""")], feeds) is [("https://a/rss", { }), ("https://b/rss", null)], "a feed's new title is recorded");
+        Assert(FeedChanges([O("""{"url":"https://a/rss","title":"A"}""")], feeds, had) is [("https://a/rss", { }), ("https://b/rss", null)], "a feed's new title is recorded");
+        Assert(FeedChanges([O("""{"url":"https://a/rss"}""")], feeds, new HashSet<string> { "https://a/rss" }) is [],
+            "a live feed this PC never had (its record not written here yet) is not tombstoned");
+        Assert(FeedChanges([O("""{"url":" https://a/rss "}"""), O("""{"url":"https://b/rss"}"""), O("""{"url":"ftp://x/rss"}"""), O("""{"url":"https:///none"}""")], feeds, had) is [],
+            "a url is trimmed before it is compared, and one set_feeds would drop (not http(s), no host) is never recorded");
+        Assert(FeedChanges([O("""{"url":"https://a/rss "}""")], [R("feed", "https://a/rss ", """{"url":"https://a/rss "}""")], new HashSet<string> { "https://a/rss " }) is [("https://a/rss", { } trimmed)]
+            && trimmed["url"]!.GetValue<string>() == "https://a/rss", "an untrimmed url is recorded trimmed, and a live record under an untrimmed id is never tombstoned");
         Assert(string.Join(" ", FeedList(feeds).Select(f => f["url"]!.GetValue<string>())) == "https://a/rss https://b/rss", "FeedList ignores tombstones");
 
         MainWindow.SkillState S(string name, string hash, long size = 10) => new(name, hash, t0, size);
