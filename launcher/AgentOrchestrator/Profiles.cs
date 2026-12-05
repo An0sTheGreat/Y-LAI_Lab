@@ -62,6 +62,47 @@ internal static class Profiles
             + $"{AppSettings.SkillsRoot} and {LauncherLogic.LearningFolder}. Syncing is off: put each mode's memory, skills and feeds back, then delete {marker} and restart.";
     }
 
+    // The live stores: <data>\skills, feeds.json, memory.db with its -journal, -wal and -shm.
+    private static string[] Live(string dataRoot, string learning) => [Path.Combine(dataRoot, "skills"), Path.Combine(learning, "feeds.json"),
+        .. new[] { "", "-journal", "-wal", "-shm" }.Select(end => Path.Combine(learning, "memory.db" + end))];
+    private static string In(string folder, string path) => Path.Combine(folder, Path.GetFileName(path));
+    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
+    private static void Copy(string source, string target)
+    {
+        if (File.Exists(source))
+        {
+            File.Copy(source, target);
+            return;
+        }
+        Directory.CreateDirectory(target);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+            Copy(entry, Path.Combine(target, Path.GetFileName(entry)));
+    }
+
+    // A first join or a PC becoming the primary: a copy of the live stores becomes StoreFolder(profile), unless it exists (never
+    // written over). The live stores stay where they are. Copied beside it first, so a failed copy leaves no half folder; null = done.
+    public static string? KeepStores(string dataRoot, string learning, string profile)
+    {
+        var (folder, partial) = (StoreFolder(profile), StoreFolder(profile) + ".copying");
+        if (Directory.Exists(folder))
+            return null;
+        try
+        {
+            if (Directory.Exists(partial)) // a copy a crash cut short: only ever this routine's own
+                Directory.Delete(partial, true);
+            Directory.CreateDirectory(partial);
+            foreach (var p in Live(dataRoot, learning).Where(Exists))
+                Copy(p, In(partial, p));
+            Directory.Move(partial, folder);
+            return null;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            try { Directory.Delete(partial, true); } catch (Exception y) when (y is IOException or UnauthorizedAccessException) { }
+            return x.Message;
+        }
+    }
+
     // The live stores (<data>\skills, memory.db with its -journal, -wal and -shm, feeds.json) go into StoreFolder(from), and
     // StoreFolder(to)'s take their place; a `to` with no StoreFolder yet starts as a copy of the outgoing ones. All or nothing: a
     // step that fails (a memory.db held open by an engine) moves everything back and returns the problem. null: swapped, and the
@@ -70,28 +111,14 @@ internal static class Profiles
     {
         if (from == to)
             return null;
-        string[] live = [Path.Combine(dataRoot, "skills"), Path.Combine(learning, "feeds.json"),
-            .. new[] { "", "-journal", "-wal", "-shm" }.Select(end => Path.Combine(learning, "memory.db" + end))];
+        var live = Live(dataRoot, learning);
         var (outgoing, incoming) = (StoreFolder(from), StoreFolder(to));
-        static string In(string folder, string path) => Path.Combine(folder, Path.GetFileName(path));
-        static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
         static void Move(string source, string target)
         {
             if (Directory.Exists(source))
                 Directory.Move(source, target);
             else
                 File.Move(source, target);
-        }
-        static void Copy(string source, string target)
-        {
-            if (File.Exists(source))
-            {
-                File.Copy(source, target);
-                return;
-            }
-            Directory.CreateDirectory(target);
-            foreach (var entry in Directory.EnumerateFileSystemEntries(source))
-                Copy(entry, Path.Combine(target, Path.GetFileName(entry)));
         }
 
         // anything already in StoreFolder(from), even a stale -wal with no live one, would be paired with the moved memory.db

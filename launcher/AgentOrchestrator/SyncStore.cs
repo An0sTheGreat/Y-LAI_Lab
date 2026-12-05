@@ -148,6 +148,15 @@ internal sealed class SyncStore
     // Every record back into the outbox, tombstones too (a deletion must not be lost): for a primary that lost them (a new epoch).
     public void RequeueAll() => _outbox.UnionWith(_records.Keys);
 
+    // A first join: this PC's records of these kinds go, outbox and all, so they are never sent and the primary's apply over them.
+    public void Forget(IReadOnlySet<string> kinds)
+    {
+        var gone = _records.Keys.Where(k => kinds.Contains(k.Kind)).ToList();
+        foreach (var key in gone)
+            _records.Remove(key);
+        Unsaved |= _outbox.RemoveWhere(k => kinds.Contains(k.Kind)) + gone.Count > 0;
+    }
+
     // POST /share/sync's body checked before Exchange: why it is refused (400), or null. A newer protocol passes, for Exchange's 426.
     public static string? Invalid(SyncRequest? request, DateTime utcNow)
     {

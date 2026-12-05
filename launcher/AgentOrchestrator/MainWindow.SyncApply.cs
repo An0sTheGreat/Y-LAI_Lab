@@ -762,7 +762,7 @@ public partial class MainWindow
         var dataBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA");
         if (dataBefore is null || !Path.GetFullPath(dataBefore).StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase))
             return $"refused: AGENT_ORCHESTRATOR_DATA must be a temp folder, not {dataBefore ?? "unset (the real data)"}";
-        var (profileBefore, statsBefore) = ((_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged), JsonSerializer.Serialize(_stats));
+        var (profileBefore, statsBefore, themeBefore) = ((_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged), JsonSerializer.Serialize(_stats), _settings.Theme);
         var (root, host, sharing, keyBefore, mode, store) = (_workflowRoot, _settings.ShareHost, _settings.ShareModels, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), _settings.SyncMode, _sync);
         _workflowRoot = LauncherLogic.FindWorkflowRoot();
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-stores-{Guid.NewGuid():N}"); // swept as other smoke folders if left
@@ -984,6 +984,32 @@ public partial class MainWindow
             SeedProfile();
             if (_sync.Get("profile", "me") is not null || _sync.Waiting != 0)
                 return "a device with no profile record recorded its own (it would beat the primary's)";
+            // A first join: C's own Oled (recorded, newer than the primary's Gold) is never sent; the primary's Gold applies over it,
+            // and C's own setup is kept as its Local profile (local.json, a copy of its stores, the live ones left in place).
+            var (c, at) = (Path.Combine(area, "C"), DateTime.UtcNow);
+            p = SyncStore.Open(Path.Combine(area, "P3"));
+            p.Put("setting", "Theme", JsonSerializer.SerializeToElement("Gold"), "SMOKE-PRIMARY", at.AddMinutes(-5));
+            Directory.CreateDirectory(Path.Combine(c, "learning"));
+            File.WriteAllText(Path.Combine(c, "learning", "feeds.json"), "[]");
+            stores[c] = SyncStore.Open(Path.Combine(c, "sync"));
+            stores[c].Put("setting", "Theme", JsonSerializer.SerializeToElement("Oled"), "SMOKE-C", at);
+            (_settings.ShareModels, _settings.SyncMode, _settings.Theme) = (false, "synced", "Oled");
+            await Sync(c);
+            if (p.Records.Any(r => r.Kind == "setting" && r.Device == "SMOKE-C") || _sync.Records.Any(r => r.Kind == "setting" && r.Device == "SMOKE-C"))
+                return "the first-join outbox holds no setting records: C's own Oled was sent to the primary or kept in C's store";
+            if (_settings.Theme != "Gold")
+                return $"a first join: the primary's Gold applies over C's own Oled (Theme {_settings.Theme})";
+            if (Profiles.Read(Profiles.PathOf("local"), out _)?.Settings["Theme"]?.GetValue<string>() != "Oled")
+                return "a first join: local.json holds Oled (C's own setup)";
+            if (!File.Exists(Path.Combine(Profiles.StoreFolder("local"), "feeds.json")) || !File.Exists(Path.Combine(c, "learning", "feeds.json")))
+                return "a first join copies C's stores into StoreFolder(local) and leaves the live ones in place";
+            // C becomes the primary: its store keeps its records and answers under a new epoch
+            var epoch = _sync.Epoch;
+            _settings.ShareModels = true;
+            await ServeSync(new ImageShare.Request("POST", ImageShare.SyncPath, [], JsonSerializer.SerializeToUtf8Bytes(new SyncRequest(SyncStore.Protocol, "SMOKE-D", 0, []), SyncStore.Web)));
+            _settings.ShareModels = false;
+            if (epoch.Length == 0 || _sync.Epoch == epoch || _sync.Get("setting", "Theme") is null)
+                return $"a new primary's epoch differs from its previous one, and its store keeps its records ({epoch} -> {_sync.Epoch})";
             return null;
         }
         finally
@@ -995,6 +1021,11 @@ public partial class MainWindow
             _skillsStale.Clear();
             (_skillsHere, _skillsHereChanged) = (null, false);
             (_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged) = profileBefore;
+            if (_settings.Theme != themeBefore)
+            {
+                _settings.Theme = themeBefore;
+                ApplyTheme();
+            }
             var stats = JsonSerializer.Deserialize<UsageStats>(statsBefore)!;
             (_stats.Lifetime, _stats.Daily, _stats.LongestTaskSeconds, _stats.Others, _pcName, _pictureFrom) = (stats.Lifetime, stats.Daily, stats.LongestTaskSeconds, stats.Others, Environment.MachineName, null);
             RefreshProfile();
