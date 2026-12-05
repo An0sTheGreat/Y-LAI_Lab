@@ -174,6 +174,60 @@ public partial class MainWindow
     internal static string PrimaryLine(bool primary, string primaryName) =>
         primary ? "★ This PC · primary" : primaryName.Length > 0 ? $"★ {primaryName} · primary" : "★ primary not found yet";
 
+    // The line at the top of Settings: where a change made here goes. A primary's own SyncMode is usually "local"; it still syncs.
+    internal static string SyncScopeLine(bool primary, string mode, string primaryName) =>
+        primary ? "This PC is the primary: changes here reach every device."
+        : mode == "local" ? "Local mode: changes here stay on this PC."
+        : $"Synced from {primaryName} (primary): changes here reach every device.";
+
+    // System Monitoring's ★: this PC while it shares; otherwise the peer at ShareHost.
+    internal static bool IsPrimaryPc(SystemStats.Peer pc, bool shareModels, string shareHost) =>
+        shareModels ? pc.Self : !pc.Self && shareHost.Length > 0 && pc.Ip?.ToString() == shareHost;
+
+    // Settings controls bound to a Profiles.DeviceOnly member (control name -> member): each gets a "This device only" chip.
+    // The microphone has no control in Settings (it is picked on the voice page), so it has no chip.
+    internal static readonly Dictionary<string, string> DeviceOnlyControls = new()
+    {
+        ["ShareToggle"] = "ShareModels", ["ShareCodeInput"] = "ShareHost", ["WebAppToggle"] = "WebAppOn", ["LocalApiToggle"] = "LocalApi",
+        ["ModelsFoldersList"] = "ModelsFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
+        ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork",
+    };
+
+    private bool _deviceChipsAdded;
+
+    // OpenSettings: the scope line, and the chips once (SettingsContent outlives each Settings window).
+    private void RefreshSyncScope()
+    {
+        var connected = ConnectedToPrimary; // a PC not paired keeps its changes whatever its mode says
+        SyncScopeText.Text = SyncScopeLine(_settings.ShareModels, connected ? _settings.SyncMode : "local",
+            _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost);
+        if (_deviceChipsAdded)
+            return;
+        _deviceChipsAdded = true;
+        foreach (var name in DeviceOnlyControls.Keys)
+        {
+            if (FindName(name) is not FrameworkElement control || control.Parent is not Panel panel)
+                continue;
+            var text = new TextBlock { Text = "This device only", FontSize = 10.5 };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var chip = new Border { Child = text, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 1, 7, 2),
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Tag = "DeviceOnlyChip" };
+            chip.SetResourceReference(Border.BorderBrushProperty, "Border");
+            var at = panel.Children.IndexOf(control);
+            if (panel is DockPanel) // beside it, left of a right-docked control; before the row's filling last child
+            {
+                DockPanel.SetDock(chip, Dock.Right);
+                chip.Margin = new Thickness(0, 0, 10, 0);
+                panel.Children.Insert(at == panel.Children.Count - 1 ? at : at + 1, chip);
+            }
+            else // a list in a page: above it
+            {
+                chip.Margin = new Thickness(0, 0, 0, 6);
+                panel.Children.Insert(at, chip);
+            }
+        }
+    }
+
     // The last sync's records counted by kind, in the order first taken: "3 settings, 1 worker".
     internal static string SyncChanges(IEnumerable<string> kinds)
     {
@@ -266,6 +320,15 @@ public partial class MainWindow
         Is(PrimaryLine(true, "DESK"), "★ This PC · primary");
         Is(PrimaryLine(false, "DESK"), "★ DESK · primary");
         Is(PrimaryLine(false, ""), "★ primary not found yet");
+        Is(SyncScopeLine(false, "synced", "HOME-PC"), "Synced from HOME-PC (primary): changes here reach every device.");
+        Is(SyncScopeLine(true, "local", ""), "This PC is the primary: changes here reach every device."); // a primary's mode is usually local
+        Is(SyncScopeLine(false, "local", "HOME-PC"), "Local mode: changes here stay on this PC.");
+        var (self, peer) = (new SystemStats.Peer("ME", System.Net.IPAddress.Parse("100.64.0.1"), true), new SystemStats.Peer("HOME-PC", System.Net.IPAddress.Parse("100.64.0.2"), false));
+        if (!IsPrimaryPc(self, true, "") || IsPrimaryPc(peer, true, "100.64.0.2") || !IsPrimaryPc(peer, false, "100.64.0.2") || IsPrimaryPc(self, false, "100.64.0.1") || IsPrimaryPc(peer, false, ""))
+            throw new InvalidOperationException("self-test failed: IsPrimaryPc");
+        foreach (var (control, member) in DeviceOnlyControls)
+            if (!Profiles.DeviceOnly.Contains(member))
+                throw new InvalidOperationException($"self-test failed: DeviceOnlyControls maps {control} to {member}, not a DeviceOnly member");
         Is(SyncChanges([]), "Nothing changed");
         Is(SyncChanges(["setting", "worker", "setting", "memory-item", "setting"]), "3 settings, 1 worker, 1 memory item");
     }

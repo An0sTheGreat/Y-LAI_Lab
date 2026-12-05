@@ -491,6 +491,7 @@ public partial class MainWindow
     private void RefreshShare()
     {
         ShareToggle.IsChecked = _settings.ShareModels;
+        ShareTitleText.Text = _settings.ShareModels ? "★ This PC is the primary" : "This PC is the primary";
         var tailscale = _settings.ShareModels && _shareIp is { } at && _imageShare is not null ? at.ToString() : null;
         var online = tailscale is null ? "" : $"Online on Tailscale at {tailscale}, a fixed address: the connection code stays the same when sharing restarts. " +
               "The first time, Windows may ask to allow \"Agent Orchestrator\" through the firewall: allow it";
