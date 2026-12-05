@@ -982,6 +982,9 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 System.IO.File.Copy("/bin/sleep", fakeLlama);
                 System.IO.File.SetUnixFileMode(fakeLlama, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 var (llamaPid, otherPid) = (Path.Combine(fakes, "llama.pid"), Path.Combine(fakes, "other.pid"));
+                foreach (var keep in new[] { true, false }) // the phone's Stop keeps the models loaded; host shutdown does not
+                {
+                foreach (var f in new[] { llamaPid, otherPid }) System.IO.File.Delete(f);
                 Process? engine = null;
                 int? llama = null, other = null;
                 int? ReadPid(string file) => System.IO.File.Exists(file) && int.TryParse(System.IO.File.ReadAllText(file).Trim(), out var n) ? n : null;
@@ -1000,20 +1003,28 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                         Thread.Sleep(50);
                     (llama, other) = (ReadPid(llamaPid), ReadPid(otherPid));
                     Check(llama is not null && other is not null, "the stop test's children started");
-                    ui.InvokeAsync(() => { stopping.StopRun(); return 0; }).GetAwaiter().GetResult();
+                    ui.InvokeAsync(() => { stopping.StopRun(keep); return 0; }).GetAwaiter().GetResult();
                     for (var i = 0; i < 100 && ui.InvokeAsync(() => stopping.RunningId).GetAwaiter().GetResult() is not null; i++)
                         Thread.Sleep(50);
                     static bool Alive(int pid) { try { using var p = Process.GetProcessById(pid); return !p.HasExited; } catch (ArgumentException) { return false; } }
                     for (var i = 0; i < 100 && Alive(other!.Value); i++)
                         Thread.Sleep(50);
                     Check(!Alive(other!.Value), "Stop kills the engine's other children");
-                    Check(Alive(llama!.Value), "Stop leaves the engine's llama-server loaded");
+                    if (keep)
+                        Check(Alive(llama!.Value), "Stop leaves the engine's llama-server loaded");
+                    else
+                    {
+                        for (var i = 0; i < 100 && Alive(llama!.Value); i++)
+                            Thread.Sleep(50);
+                        Check(!Alive(llama!.Value), "shutdown kills the engine's llama-server too");
+                    }
                 }
                 finally
                 {
                     foreach (var pid in new[] { llama, other, ReadPid(llamaPid), ReadPid(otherPid) }.Where(p => p is not null).Distinct())
                         try { using var p = Process.GetProcessById(pid!.Value); p.Kill(); } catch (Exception x) when (x is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
                     try { engine?.Kill(true); } catch (Exception x) when (x is InvalidOperationException) { }
+                }
                 }
             }
             // An engine that fails to start stores nothing: the retry (the phone keeps the text) leaves exactly one copy, and a new
