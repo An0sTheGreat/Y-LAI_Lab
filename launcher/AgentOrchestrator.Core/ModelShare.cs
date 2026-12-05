@@ -362,7 +362,7 @@ internal static class ModelShare
         Check(changed.Count == 3 && changed["n_cpu_moe"] == "24" && changed["cache_type_kv"] == "" && changed["flash_attn"] == "on",
             "the changed load options: " + string.Join("; ", changed.Select(p => $"{p.Key}={p.Value}")));
         // /share/presets: shared models' presets (by id or file name) and any-model ones, named by the shared id, request options only
-        SharedModel[] shared = [new("Qwen3-GGUF  ·  Q4_K_M", @"C:\hub\qwen3-Q4_K_M.gguf", null), new("gemma", @"D:\m\gemma.gguf", null)];
+        SharedModel[] shared = [new("Qwen3-GGUF  ·  Q4_K_M", OperatingSystem.IsWindows() ? @"C:\hub\qwen3-Q4_K_M.gguf" : "/srv/c/hub/qwen3-Q4_K_M.gguf", null), new("gemma", OperatingSystem.IsWindows() ? @"D:\m\gemma.gguf" : "/srv/d/m/gemma.gguf", null)];
         var sent = ParsePresets(PresetsJson([
             new() { Name = "Coder", Model = "qwen3-Q4_K_M", Options = { ["temperature"] = "0.2", ["n_cpu_moe"] = "30", ["max_seq_length"] = "65536" }, SystemPrompt = "Be terse" },
             new() { Name = "Any", Options = { ["top_p"] = "0.9" } },
@@ -390,7 +390,7 @@ internal static class ModelShare
         Check(Change("delete", "chat", "gemma") is null && Change("delete", "Chat", "gemma") is not null && own.Count == 2 &&
             Change("save", "X", "Llama-70B") is not null && Change("save", " ", "gemma") is not null && ApplyPresetChange(own, shared, "{}") is not null &&
             ApplyPresetChange(own, shared, "nope") is not null && own.Count == 2, "deletes, and refused changes change nothing");
-        Check(DisplayId(new("unsloth/Qwen3-GGUF", "Q4_K_M", @"C:\x\q.gguf")) == "Qwen3-GGUF  ·  Q4_K_M" && DisplayId(new("", "", @"D:\m\My Model.gguf")) == "My Model",
+        Check(DisplayId(new("unsloth/Qwen3-GGUF", "Q4_K_M", @"C:\x\q.gguf")) == "Qwen3-GGUF  ·  Q4_K_M" && DisplayId(new("", "", OperatingSystem.IsWindows() ? @"D:\m\My Model.gguf" : "/srv/d/m/My Model.gguf")) == "My Model",
             "display ids");
     }
 }

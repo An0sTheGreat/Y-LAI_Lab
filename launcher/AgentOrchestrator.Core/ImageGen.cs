@@ -1057,9 +1057,9 @@ internal static class ImageGen
                 Plan(HubPlan(omni, omni.Files[0], q8, null, save, [], imgRoot)) == "Qwen3VL-8B-Instruct-Q8_0.gguf", "an installed Omni plans only the LoRA or the other encoder");
             // the model list's rows: MOSS-Image-SFT in any quant or format is the recipe's (its quant list), Base its own row; a family
             // without its recipe in the list is a row named by the file, quant stripped
-            var zFile = new LocalModel(Recipe("z-image-turbo"), @"C:\m\Z-Image-Turbo-FP8.safetensors");
-            var grouped = GroupLocal([mossRecipe], new[] { @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q4_K.gguf", @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q8_0.gguf",
-                @"D:\m\moss_image_sft_bf16.safetensors", @"D:\m\MOSS-Image-Base-BF16.gguf" }.Select(p => new LocalModel(mossRecipe, p)).Append(zFile));
+            var zFile = new LocalModel(Recipe("z-image-turbo"), W(@"C:\m\Z-Image-Turbo-FP8.safetensors"));
+            var grouped = GroupLocal([mossRecipe], new[] { W(@"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q4_K.gguf"), W(@"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q8_0.gguf"),
+                W(@"D:\m\moss_image_sft_bf16.safetensors"), W(@"D:\m\MOSS-Image-Base-BF16.gguf") }.Select(p => new LocalModel(mossRecipe, p)).Append(zFile));
             Check(grouped is [{ Own: true, Name: "MOSS-Image SFT", Files.Count: 3 } sft, { Own: false, Name: "MOSS-Image Base", Files: [var mossBase] }, { Own: false, Name: "Z-Image-Turbo", Files: [var zRow] }] &&
                 sft.Recipe == mossRecipe && mossBase.Path.EndsWith("Base-BF16.gguf") && zRow == zFile &&
                 sft.Files.Select(f => QuantLabel(f.Path)).SequenceEqual(["Q4_K", "Q8_0", "BF16"]) && QuantLabel("model-fp8.scaled.safetensors") == "FP8",
@@ -1069,14 +1069,14 @@ internal static class ImageGen
             // the page's rows: the recipes (Z-Image with its FP8, MOSS SFT with its three files), then MOSS Base; a saved pick finds
             // its row and quant entry; a file named as a repo quant is that entry, not a second one
             var zRecipe = Recipe("z-image-turbo");
-            var bf16 = @"D:\m\moss_image_sft_bf16.safetensors";
-            var rows = ModelRows([zRecipe, mossRecipe], new[] { @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q4_K.gguf", @"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q8_0.gguf",
-                bf16, @"D:\m\MOSS-Image-Base-BF16.gguf" }.Select(p => new LocalModel(mossRecipe, p)).Append(zFile).Append(new LocalModel(zRecipe, @"C:\m\z_image_turbo-Q4_K.gguf")));
+            var bf16 = W(@"D:\m\moss_image_sft_bf16.safetensors");
+            var rows = ModelRows([zRecipe, mossRecipe], new[] { W(@"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q4_K.gguf"), W(@"C:\i\MOSS-Image-SFT-GGUF\MOSS-Image-SFT-Q8_0.gguf"),
+                bf16, W(@"D:\m\MOSS-Image-Base-BF16.gguf") }.Select(p => new LocalModel(mossRecipe, p)).Append(zFile).Append(new LocalModel(zRecipe, W(@"C:\m\z_image_turbo-Q4_K.gguf"))));
             List<ImageFile> zRepo = [zRecipe.Files[0], zRecipe.Files[0] with { Path = "z_image_turbo-Q8_0.gguf" }];
             var zq = rows.Count > 0 ? QuantEntries(rows[0], zRepo) : [];
             Check(rows is [{ Key: "z-image-turbo", IsRecipe: true, Files.Count: 2 }, { Key: "moss-image-sft", IsRecipe: true, Files.Count: 3 }, { Key: "MOSS-Image Base", IsRecipe: false, Files.Count: 1 }] &&
-                PickAt(rows, "moss-image-sft", bf16.ToUpperInvariant()) == (1, bf16) && PickAt(rows, "moss-image-sft", @"D:\m\MOSS-Image-Base-BF16.gguf") == (2, @"D:\m\MOSS-Image-Base-BF16.gguf") &&
-                PickAt(rows, "z-image-turbo", "") == (0, "") && PickAt(rows, "z-image-turbo", @"C:\gone.gguf") == (0, "") && PickAt(rows, "nope", "") == (-1, "") &&
+                PickAt(rows, "moss-image-sft", bf16.ToUpperInvariant()) == (1, bf16) && PickAt(rows, "moss-image-sft", W(@"D:\m\MOSS-Image-Base-BF16.gguf")) == (2, W(@"D:\m\MOSS-Image-Base-BF16.gguf")) &&
+                PickAt(rows, "z-image-turbo", "") == (0, "") && PickAt(rows, "z-image-turbo", W(@"C:\gone.gguf")) == (0, "") && PickAt(rows, "nope", "") == (-1, "") &&
                 zq.Select(e => e.Repo?.Path ?? QuantLabel(e.Local)).SequenceEqual(["z_image_turbo-Q4_K.gguf", "z_image_turbo-Q8_0.gguf", "FP8"]) && zq.FindIndex(e => e.Local == zFile.Path) == 2 &&
                 QuantEntries(rows[1], [mossRecipe.Files[0]]).FindIndex(e => e.Local == bf16) > 0 && QuantEntries(rows[2], zRepo) is [(null, var baseFile)] && baseFile.EndsWith("Base-BF16.gguf"),
                 $"ModelRows/PickAt/QuantEntries: the page's rows, picks and quant entries ({string.Join("; ", rows.Select(r => $"{r.Key} {r.IsRecipe} {r.Files.Count}"))} | {string.Join(",", zq.Select(e => e.Repo?.Path ?? e.Local))})");
@@ -1124,9 +1124,9 @@ internal static class ImageGen
              {"name": "sd-master-532d2c1-bin-win-rocm-10.1.0-x64.zip", "browser_download_url": "u/rocm"},
              {"name": "sd-master-532d2c1-bin-win-vulkan-x64.zip", "browser_download_url": "u/vulkan"}]}
             """;
-        Check(PickAssets(release, nvidia: true) is { Tag: "master-1106-532d2c1", Flavour: "CUDA 12", Urls: ["u/cuda", "u/cudart"] }, "NVIDIA: cuda12 + cudart");
-        Check(PickAssets(release, nvidia: false) is { Flavour: "Vulkan", Urls: ["u/vulkan"] }, "no NVIDIA: vulkan");
-        Check(PickAssets(release.Replace("cudart-sd", "x-sd").Replace("bin-win-vulkan", "bin-x"), nvidia: true) is { Flavour: "CPU", Urls: ["u/cpu"] }, "no cudart, no vulkan: cpu");
+        Check(PickAssets(release, nvidia: true, windows: true) is { Tag: "master-1106-532d2c1", Flavour: "CUDA 12", Urls: ["u/cuda", "u/cudart"] }, "NVIDIA: cuda12 + cudart");
+        Check(PickAssets(release, nvidia: false, windows: true) is { Flavour: "Vulkan", Urls: ["u/vulkan"] }, "no NVIDIA: vulkan");
+        Check(PickAssets(release.Replace("cudart-sd", "x-sd").Replace("bin-win-vulkan", "bin-x"), nvidia: true, windows: true) is { Flavour: "CPU", Urls: ["u/cpu"] }, "no cudart, no vulkan: cpu");
         {
             const string vulkan = "sd-master-532d2c1-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip", cuda = "sd-master-532d2c1-bin-Linux-Ubuntu-26.04-x86_64-cuda12.zip";
             Check(PickAssets(release, nvidia: true, windows: false) is { Flavour: "vulkan", Urls: ["u/linux"] }, "PickLinux_NoCuda_TakesVulkan");
@@ -1136,13 +1136,14 @@ internal static class ImageGen
             Check(PickAssets(both, nvidia: true, windows: false, nvidiaSmi: "| NVIDIA-SMI 575.57  CUDA Version: 12.9 |") is { Urls: ["u/linux-cuda"] }, "PickLinux_Cuda_CappedByDriver");
         }
         var at = new DateTime(2026, 11, 18, 9, 5, 7);
-        var one = OutputNames(@"C:\i", at, 7, 1);
-        Check(one.Output == @"C:\i\20261118-090507-7.png" && one.Files is [(@"C:\i\20261118-090507-7.png", @"C:\i\20261118-090507-7.png", 7)], "one picture");
-        var three = OutputNames(@"C:\i", at, 7, 3);
-        Check(three.Output == @"C:\i\20261118-090507-7.png" && three.Files.Select(f => (f.Written, f.Final, f.Seed)).SequenceEqual(new[]
+        string O(string name) => W(@"C:\i\" + name);
+        var one = OutputNames(W(@"C:\i"), at, 7, 1);
+        Check(one.Output == O("20261118-090507-7.png") && one.Files is [(var oneW, var oneF, 7)] && oneW == O("20261118-090507-7.png") && oneF == O("20261118-090507-7.png"), "one picture");
+        var three = OutputNames(W(@"C:\i"), at, 7, 3);
+        Check(three.Output == O("20261118-090507-7.png") && three.Files.Select(f => (f.Written, f.Final, f.Seed)).SequenceEqual(new[]
         {
-            (@"C:\i\20261118-090507-7_0.png", @"C:\i\20261118-090507-7.png", 7L), (@"C:\i\20261118-090507-7_1.png", @"C:\i\20261118-090507-8.png", 8L),
-            (@"C:\i\20261118-090507-7_2.png", @"C:\i\20261118-090507-9.png", 9L),
+            (O("20261118-090507-7_0.png"), O("20261118-090507-7.png"), 7L), (O("20261118-090507-7_1.png"), O("20261118-090507-8.png"), 8L),
+            (O("20261118-090507-7_2.png"), O("20261118-090507-9.png"), 9L),
         }), "a batch: sd-cli's _0, _1, _2 renamed by seed");
     }
 }
