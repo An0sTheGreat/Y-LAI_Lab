@@ -1045,6 +1045,17 @@ public partial class MainWindow
             _settings.ShareModels = false;
             if (epoch.Length == 0 || _sync.Epoch == epoch || _sync.Get("setting", "Theme") is null)
                 return $"a new primary's epoch differs from its previous one, and its store keeps its records ({epoch} -> {_sync.Epoch})";
+            // A once-Synced PC in Local mode, not paired, turns sharing on: its store from the old primary is set aside, not served
+            var e = Path.Combine(area, "E", "sync");
+            Directory.CreateDirectory(e);
+            File.WriteAllText(Path.Combine(e, "records.json"), JsonSerializer.Serialize(new { schema = 1, primary = "OLD-PRIMARY", pulled = 3, next = 3, outbox = Array.Empty<string>(),
+                records = new[] { new SyncRecord("feed", "https://old.example/rss", 1, DateTime.UtcNow, "OLD-PRIMARY", false, JsonSerializer.SerializeToElement(new { url = "https://old.example/rss" })) }, epoch = "old" }, SyncStore.Web));
+            (_sync, _settings.SyncMode) = (SyncStore.Open(e), "local");
+            if (_sync.PrimaryName != "OLD-PRIMARY" || _sync.Get("feed", "https://old.example/rss") is null)
+                return "the smoke's old-primary store did not load";
+            if (!await FreshPrimaryStoreAsync(e) || _sync.Records.Any() || !Directory.GetFiles(e, "records.json.before-primary-*").Any())
+                return "a Local PC turning sharing on kept another primary's records (its scans would tombstone them everywhere)";
+            (_sync, _settings.SyncMode) = (stores[c], "synced");
             return null;
         }
         finally
