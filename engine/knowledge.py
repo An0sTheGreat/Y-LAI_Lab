@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -40,7 +41,7 @@ def feeds(folder: Path) -> list:
 def _save_feeds(folder: Path, items: list) -> list:
     """Written whole or not at all: a temp file beside it, then swapped in (a crash mid-write never leaves a torn list)."""
     Path(folder).mkdir(parents=True, exist_ok=True)
-    tmp = Path(folder) / "feeds.json.tmp"
+    tmp = Path(folder) / f"feeds.json.{os.getpid()}.{threading.get_ident()}.tmp"  # two writers never share one
     tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
     os.replace(tmp, Path(folder) / "feeds.json")
     return items

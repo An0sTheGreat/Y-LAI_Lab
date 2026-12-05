@@ -78,7 +78,7 @@ public partial class MainWindow
 
     // Settings, workers, presets and roles are not recorded when Frozen, not syncing or applying, nor on a device while its primary
     // is too old to sync (404): its first join has not run, so its own setup must not wait in the outbox for the primary's update.
-    private bool NotRecordingSetup => _settings.Frozen || !SyncsRecords || _applying || _syncNeedsUpdate && !_settings.ShareModels;
+    private bool NotRecordingSetup => _settings.Frozen || !SyncsRecords || _applying || _syncNeedsUpdate && !_settings.ShareModels && _sync.Epoch.Length == 0 && !_sync.Forgot; // a joined device keeps recording
 
     private void RecordSettings()
     {

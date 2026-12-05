@@ -52,7 +52,7 @@ internal static class StoreRecords
 
     // The live feeds, oldest record first (an added feed goes to the end, as knowledge.py adds it).
     public static List<JsonObject> FeedList(IEnumerable<SyncRecord> feedRecords) =>
-        feedRecords.Where(r => r.Kind == "feed" && !r.Deleted && r.Payload is { ValueKind: JsonValueKind.Object })
+        feedRecords.Where(r => r.Kind == "feed" && !r.Deleted && r.Payload is { ValueKind: JsonValueKind.Object } && FeedUrl(r.Id) == r.Id) // a legacy untrimmed id: never written back
             .OrderBy(r => r.Changed).Select(r => JsonNode.Parse(r.Payload!.Value.GetRawText())!.AsObject()).ToList();
 
     // Each local skill not recorded live or recorded with another hash; a tombstone for each live record whose folder is gone (names
@@ -143,6 +143,8 @@ internal static class StoreRecords
             "a url is trimmed before it is compared, and one set_feeds would drop (not http(s), no host) is never recorded");
         Assert(FeedChanges([O("""{"url":"https://a/rss "}""")], [R("feed", "https://a/rss ", """{"url":"https://a/rss "}""")], new HashSet<string> { "https://a/rss " }) is [("https://a/rss", { } trimmed)]
             && trimmed["url"]!.GetValue<string>() == "https://a/rss", "an untrimmed url is recorded trimmed, and a live record under an untrimmed id is never tombstoned");
+        Assert(FeedList([R("feed", "https://a/rss ", """{"url":"https://a/rss "}"""), R("feed", "https://b/rss", """{"url":"https://b/rss"}""")]) is [{ } only] && only["url"]!.GetValue<string>() == "https://b/rss",
+            "a legacy untrimmed feed record is never written back to feeds.json (it could never be unfollowed)");
         Assert(string.Join(" ", FeedList(feeds).Select(f => f["url"]!.GetValue<string>())) == "https://a/rss https://b/rss", "FeedList ignores tombstones");
 
         MainWindow.SkillState S(string name, string hash, long size = 10) => new(name, hash, t0, size);
