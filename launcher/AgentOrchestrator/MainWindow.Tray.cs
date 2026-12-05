@@ -11,7 +11,11 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     internal System.Windows.Forms.NotifyIcon? _tray; // null in test modes: closing then closes
-    internal static readonly string QuitEvent = $"AgentOrchestrator-Quit-{Environment.UserName}";
+    // One per exe location: a smoke or a worktree build never takes the published app's --quit (an auto-reset event wakes one waiter).
+    internal static readonly string QuitEvent = QuitEventFor(Environment.ProcessPath ?? "");
+    internal const string LegacyQuitEvent = "AgentOrchestrator-Quit-"; // + user name: builds before this one listen here
+    internal static string QuitEventFor(string exe) => $"AgentOrchestrator-Quit-{Environment.UserName}-" +
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(exe.ToLowerInvariant())))[..16];
     private bool _trayTold; // the first hide this session says where the app went
     private WindowState _trayRestore = WindowState.Normal;
 
