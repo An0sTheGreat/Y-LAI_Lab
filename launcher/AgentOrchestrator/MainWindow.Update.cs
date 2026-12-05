@@ -178,6 +178,23 @@ public partial class MainWindow
             return Fail("restart after a failed pull");
         if (!File.Exists(failFile) || File.ReadAllText(failFile).Trim().Length == 0)
             return Fail("failure text");
+        // 3: an app that never exits: no pull, no second copy, the reason in the failure file
+        File.Delete(failFile);
+        File.Delete(ran);
+        File.WriteAllText(Path.Combine(behind, "a.txt"), "two"); // the local edit is gone, so only the wait can stop the pull
+        using (var stuck = Process.Start(new ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!)
+        {
+            if (!Updater.StartHelper(Updater.HelperScript(stuck.Id, behind, fake, failFile, waitSeconds: 2), out _))
+                return Fail("start helper 3");
+            for (var i = 0; i < 40 && !File.Exists(failFile); i++)
+                await Task.Delay(500);
+            await Task.Delay(1500);
+            try { stuck.Kill(); } catch (Exception) { }
+        }
+        if (!File.Exists(failFile) || !File.ReadAllText(failFile).Contains("didn't close") || File.Exists(ran))
+            return Fail("app that didn't close");
+        if (File.ReadAllText(Path.Combine(behind, "a.txt")).Trim() != "two" || (await Updater.Git(behind, "log -1 --format=%s")).Output.Trim() != "two")
+            return Fail("no pull while the app runs");
         Console.Error.WriteLine("updater-check: ok");
         return 0;
     }
