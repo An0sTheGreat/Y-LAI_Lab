@@ -85,24 +85,29 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         var request = Path.Combine(run, "request.json");
         // The message is stored only once the engine has started: a failed start leaves the conversation as it was, so the phone's
         // retry (it keeps the text in its box) stores it once. The desktop stores it first and shows the failure as the reply.
-        c.Messages.Add(new("user", text, DateTimeOffset.Now));
+        var msg = new LauncherLogic.ChatMessage("user", text, DateTimeOffset.Now);
         try
         {
             var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
-            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, c.Messages, title: title));
+            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, [.. c.Messages, msg], title: title));
             var info = LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request);
             LauncherLogic.ApplyRuntimeEnv(info, LauncherLogic.LlamaServerPath, _settings.ModelsFolder); // llama-server and the models folder, as the desktop does
             ApplyEngineEnv(info);
             _run = StartEngine(info);
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch (Exception x)
         {
-            System.IO.File.Delete(request);
-            c.Messages.RemoveAt(c.Messages.Count - 1);
+            // Any failure before the engine runs (a corrupt worker-config.json throws JsonException): c was never touched, so only
+            // the files this send made go. Best effort: a cleanup failure must not hide the start failure.
+            try { System.IO.File.Delete(request); } catch (Exception) { }
             if (id.Length == 0)
-                _store.Delete(c.Id); // the conversation this send created
+            {
+                _store.Delete(c.Id); // the conversation this send created, and its run folder (request, chat/config.json)
+                try { Directory.Delete(run, true); } catch (Exception) { }
+            }
             return (500, new { error = x.Message });
         }
+        c.Messages.Add(msg);
         _store.Save(c);
         (RunningId, _replyText, _stopped) = (c.Id, "", false);
         _events.Publish(c.Id, State(true));
@@ -229,10 +234,19 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     }
 
     // What was said so far is kept (Pump saves it when the engine has exited).
-    internal void StopRun()
+    // keepModels: the phone's Stop keeps a llama-server the engine started loaded, as the desktop's Stop does; host shutdown
+    // (false) kills the whole tree, as the desktop's OnClosing does before it stops the recorded servers.
+    internal void StopRun(bool keepModels = true)
     {
         _stopped = true;
-        try { if (_run is { } engine) LauncherLogic.KillTreeExceptLlama(engine); } // the loaded models stay up, as on the desktop's Stop
+        try
+        {
+            if (_run is { } engine)
+            {
+                if (keepModels) LauncherLogic.KillTreeExceptLlama(engine);
+                else engine.Kill(true);
+            }
+        }
         catch (InvalidOperationException) { }
     }
 
@@ -1013,9 +1027,22 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             var retry = new WebApi(flaky, ui);
             (int, object) Flaky(string json) => retry.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(json), "", null).GetAwaiter().GetResult();
             int Copies() => ui.InvokeAsync(() => flaky._store.Get(stored.Id)!.Messages.Count(m => m.Role == "user" && m.Content == "retry me")).GetAwaiter().GetResult();
-            int Files() => Directory.EnumerateFiles(data, "*.json", SearchOption.AllDirectories).Count(f => !f.Contains("host-runs"));
+            int Files() => Directory.EnumerateFileSystemEntries(data, "*", SearchOption.AllDirectories)
+                .Count(f => f != Path.Combine(data, "host-runs") && !f.StartsWith(Path.Combine(data, "wf"))); // conversations and every run file (a leftover run folder counts)
+            int DiskCopies() { var d = new ConversationStore(AppSettings.DataRoot); d.Load(); return d.Get(stored.Id)?.Messages.Count(m => m.Content == "retry me") ?? 0; }
             var chats = Files();
             Check(Flaky("""{"text":"fresh"}""").Item1 == 500 && Files() == chats, "a failed start in a new conversation leaves no conversation");
+            // a failure that is not an IO error (a corrupt worker-config.json throws JsonException) is handled the same way
+            var goodConfig = Path.Combine(data, "worker-config.json");
+            var had = System.IO.File.Exists(goodConfig) ? System.IO.File.ReadAllBytes(goodConfig) : null;
+            System.IO.File.WriteAllText(goodConfig, "{ not json");
+            try
+            {
+                Check(Flaky("""{"text":"fresh"}""").Item1 == 500 && Files() == chats, "a corrupt worker-config leaves no conversation or run folder in a new send");
+                Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 500 && Copies() == 0, "a corrupt worker-config stores no message in memory");
+                Check(DiskCopies() == 0, "a corrupt worker-config stores no message on disk");
+            }
+            finally { if (had is null) System.IO.File.Delete(goodConfig); else System.IO.File.WriteAllBytes(goodConfig, had); }
             starts = 0;
             Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 500 && Copies() == 0, "a failed start stores no message");
             Check(Flaky($$"""{"id":"{{stored.Id}}","text":"retry me"}""").Item1 == 200, "the retry is taken");
