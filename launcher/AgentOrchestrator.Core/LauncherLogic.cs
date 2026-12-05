@@ -739,20 +739,23 @@ internal static class LauncherLogic
         throw new InvalidOperationException($"No recent llama.cpp release has a {((windows ?? OperatingSystem.IsWindows()) ? "Windows" : "Linux")} x64 build.");
     }
 
-    // Linux x64 builds only (never win / macOS / arm64): NVIDIA → a CUDA build (the system CUDA and driver supply the runtime, so no
-    // cudart pairing), else Vulkan, else the plain CPU build. Null when the release has none. Shared by llama.cpp and sd.cpp.
+    // Linux x64 builds only (never win / macOS / arm64): NVIDIA → a CUDA build, else Vulkan, else the plain CPU build. A CUDA build
+    // that has a "cudart-" partner archive in the release (llama.cpp ships one per build) is returned with it, so a machine without the
+    // CUDA toolkit still runs; those builds are preferred, else the build alone (a system with the toolkit; sd.cpp). A cudart archive
+    // is never the build itself. Null when the release has none. Shared by llama.cpp and sd.cpp.
     // ponytail: the CPU build is any Linux x64 archive that names no other backend (rocm, openvino, ...).
     public static LlamaAssets? PickLinuxAssets(string tag, IEnumerable<(string Name, string Url)> assets, bool nvidia, string? nvidiaSmi = null)
     {
-        var linux = assets.Where(a => Regex.IsMatch(a.Name, @"\.(zip|tar\.gz|tgz)$", RegexOptions.IgnoreCase) && Regex.IsMatch(a.Name, "(?i)(linux|ubuntu)") &&
+        var linux = assets.Where(a => Regex.IsMatch(a.Name, @"\.(zip|tar\.gz|tgz)$", RegexOptions.IgnoreCase) && Regex.IsMatch(a.Name, "(?i)(linux|ubuntu)") && !a.Name.StartsWith("cudart-", StringComparison.OrdinalIgnoreCase) &&
             Regex.IsMatch(a.Name, "(?i)(x64|x86_64|amd64)") && !Regex.IsMatch(a.Name, "(?i)(win|macos|arm64|aarch64)")).ToList();
         var driver = Regex.Match(nvidiaSmi ?? "", @"CUDA Version:\s*(\d+\.\d+)") is { Success: true } d ? Version.Parse(d.Groups[1].Value) : null; // a CUDA build above the driver's fails to load
         static Version CudaOf(string name) => Regex.Match(name, @"(?i)cuda-?(\d+(?:\.\d+)*)") is { Success: true } m ? Version.Parse(m.Groups[1].Value.Contains('.') ? m.Groups[1].Value : m.Groups[1].Value + ".0") : new Version();
-        (string Name, string Url)? Cuda() => linux.Where(a => Regex.IsMatch(a.Name, "(?i)cuda") && (driver is null || CudaOf(a.Name) <= driver))
-            .OrderByDescending(a => CudaOf(a.Name))
-            .Select(a => ((string, string)?)a).FirstOrDefault();
-        if (nvidia && Cuda() is { } cuda)
-            return new(tag, "cuda", [cuda.Url]);
+        string? RuntimeUrl(string name) => assets.FirstOrDefault(a => a.Name.Equals("cudart-" + name, StringComparison.OrdinalIgnoreCase)).Url;
+        var cudas = linux.Where(a => Regex.IsMatch(a.Name, "(?i)cuda") && (driver is null || CudaOf(a.Name) <= driver)).ToList();
+        if (nvidia && cudas.Any(a => RuntimeUrl(a.Name) is not null))
+            cudas = cudas.Where(a => RuntimeUrl(a.Name) is not null).ToList();
+        if (nvidia && cudas.OrderByDescending(a => CudaOf(a.Name)).FirstOrDefault() is { Url: not null } cuda)
+            return new(tag, "cuda", RuntimeUrl(cuda.Name) is { } runtime ? [cuda.Url, runtime] : [cuda.Url]);
         if (linux.FirstOrDefault(a => Regex.IsMatch(a.Name, "(?i)vulkan")) is { Url: not null } vulkan)
             return new(tag, "vulkan", [vulkan.Url]);
         if (linux.FirstOrDefault(a => !Regex.IsMatch(a.Name, "(?i)(cuda|vulkan|rocm|hip|openvino|sycl|musa|opencl|kompute)")) is { Url: not null } cpu)
@@ -2188,6 +2191,25 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("PickLinux_NeverWindows: only Windows assets must be refused.");
             }
             catch (InvalidOperationException e) when (e.Message.Contains("no Linux x64 build")) { }
+        }
+
+        // A real b13018-style release: each CUDA build has its cudart partner, which is never picked as the build itself.
+        {
+            const string l128 = "llama-b13018-bin-ubuntu-cuda-12.8-x64.tar.gz", l135 = "llama-b13018-bin-ubuntu-cuda-13.5-x64.tar.gz";
+            const string r128 = "cudart-" + l128, r135 = "cudart-" + l135, cpuBuild = "llama-b13018-bin-ubuntu-x64.tar.gz", vk = "llama-b13018-bin-ubuntu-vulkan-x64.tar.gz";
+            string[] pair = [r128, r135, l128, l135, cpuBuild, vk];
+            string Urls(string[] names, string? smi) => string.Join("|", PickLlamaAssets(Release(names), nvidia: true, smi, windows: false).Urls);
+            string D(params string[] n) => string.Join("|", n.Select(x => "https://dl/" + x));
+            if (Urls(pair, "CUDA Version: 13.5") != D(l135, r135) || Urls(pair, "CUDA Version: 12.9") != D(l128, r128))
+                throw new InvalidOperationException("PickLinux_CudaPairedWithCudart failed.");
+            if (Urls([r135, r128, l135, l128, cpuBuild], "CUDA Version: 12.8") != D(l128, r128))
+                throw new InvalidOperationException("PickLinux_CudaPairedWithCudart failed (12.8).");
+            if (Urls([r135, l135, l128, cpuBuild], "CUDA Version: 13.5") != D(l135, r135) || Urls([r128, l135, l128, cpuBuild], "CUDA Version: 13.5") != D(l128, r128))
+                throw new InvalidOperationException("PickLinux_CudaPrefersPartnered failed.");
+            if (Urls([l128, l135, cpuBuild], "CUDA Version: 13.5") != D(l135) || Urls([r135, r128, l135, l128], null!) != D(l135, r135))
+                throw new InvalidOperationException("PickLinux_CudaWithoutCudart failed.");
+            if (Urls([r135, r128, cpuBuild], "CUDA Version: 13.5") != D(cpuBuild))
+                throw new InvalidOperationException("PickLinux_CudartNeverTheBuild failed.");
         }
 
         {
