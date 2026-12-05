@@ -21,6 +21,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     private readonly WebEvents _events = new();
     private Process? _run; // the running turn's engine
     private string _replyText = "";
+    private volatile bool _stopped; // Stop was asked for the run in flight
 
     public bool Supports(string routeFamily) => Families.Contains(routeFamily);
 
@@ -97,7 +98,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             System.IO.File.Delete(request);
             return (500, new { error = x.Message });
         }
-        (RunningId, _replyText) = (c.Id, "");
+        (RunningId, _replyText, _stopped) = (c.Id, "", false);
         _events.Publish(c.Id, State(true));
         _ = Task.Run(() => Pump(_run, c.Id, request));
         return (200, new { id = c.Id, queued = false });
@@ -123,6 +124,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     {
         string? reply = null, title = null;
         var failed = "";
+        var answering = true; // the desktop's stage: only the lead's (or an unstaged) text is the answer; thinking and other stages are not kept
         try
         {
             var stderr = process.StandardError.ReadToEndAsync();
@@ -133,8 +135,14 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 var json = line[LauncherLogic.EventPrefix.Length..];
                 _events.Publish(id, json);
                 var (kind, text) = (Str(ev, "e"), Str(ev, "text"));
-                if (kind == "delta" && Str(ev, "kind") == "answer")
+                if (kind == "delta" && Str(ev, "kind") == "text" && answering)
                     ui.Post(() => _replyText += text);
+                else if (kind == "delta" && Str(ev, "kind") == "tool" || kind == "chat_stage")
+                {
+                    if (kind == "chat_stage")
+                        answering = Str(ev, "stage") is "lead" or "";
+                    ui.Post(() => { if (_replyText.Length > 0 && !_replyText.EndsWith("\n\n")) _replyText += "\n\n"; }); // a tool call or a new stage ends an answer chunk
+                }
                 else if (kind is "chat_reply")
                     reply = text;
                 else if (kind == "chat_title")
@@ -142,6 +150,8 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             }
             await process.WaitForExitAsync();
             failed = process.ExitCode != 0 && reply is null ? (await stderr).Trim() : "";
+            if (failed.Length == 0 && process.ExitCode != 0 && reply is null)
+                failed = $"The chat failed (exit code {process.ExitCode}).";
         }
         catch (Exception x)
         {
@@ -157,10 +167,17 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 {
                     if (_store.Get(id) is { } c)
                     {
-                        if (reply is not null || _replyText.Length > 0)
-                            c.Messages.Add(new("assistant", reply ?? _replyText, DateTimeOffset.Now));
-                        else if (failed.Length > 0)
-                            c.Messages.Add(new("assistant", "The engine stopped: " + failed.Split('\n')[^1], DateTimeOffset.Now));
+                        // As the desktop's FinishChatTurn: the final reply wins; a stopped or failed turn keeps what of the answer arrived, with a note.
+                        var kept = _replyText.Trim();
+                        if (reply is not null)
+                            c.Messages.Add(new("assistant", reply, DateTimeOffset.Now));
+                        else if (_stopped || failed.Length > 0)
+                        {
+                            var note = _stopped ? "(Stopped before the reply finished.)" : $"(The reply failed: {failed.Split('\n')[^1]})";
+                            c.Messages.Add(new("assistant", kept.Length > 0 ? $"{kept}\n\n{note}" : _stopped ? note : "The engine stopped: " + failed.Split('\n')[^1], DateTimeOffset.Now));
+                        }
+                        else if (kept.Length > 0)
+                            c.Messages.Add(new("assistant", kept, DateTimeOffset.Now));
                         if (title is { Length: > 0 } && c.Title is null)
                             c.Title = title;
                         _store.Save(c);
@@ -194,6 +211,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     // What was said so far is kept (Pump saves it when the engine has exited).
     internal void StopRun()
     {
+        _stopped = true;
         try { _run?.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
     }
 
@@ -596,6 +614,24 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
                 Thread.Sleep(50);
             }
             Check(order.IndexOf("state:True") is var on && on >= 0 && order.IndexOf("state:False") is var off && off > on && order.IndexOf("saved") > off, "state events around a run: " + string.Join(",", order));
+            // A run stopped partway keeps the streamed answer (kind "text" deltas; thinking is not kept) and a note, as the desktop does.
+            var partial = new HeadlessHost(ui, () => null)
+            {
+                StartEngine = i => Process.Start(new ProcessStartInfo("sh")
+                {
+                    ArgumentList = { "-c", $"echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"thinking\",\"text\":\"hmm\"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"Partial \"}}'; echo '{LauncherLogic.EventPrefix}{{\"e\":\"delta\",\"role\":\"lead\",\"kind\":\"text\",\"text\":\"answer\"}}'; sleep 30" },
+                    RedirectStandardOutput = true, RedirectStandardError = true,
+                })!,
+            };
+            var cut = new WebApi(partial, ui);
+            Check(cut.Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes($$"""{"id":"{{stored.Id}}","text":"go"}"""), "", null).GetAwaiter().GetResult().Item1 == 200, "the partial run's send");
+            for (var i = 0; i < 100 && !(ui.InvokeAsync(() => partial._replyText).GetAwaiter().GetResult() is "Partial answer"); i++)
+                Thread.Sleep(50);
+            partial.StopRun();
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => partial.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
+            var lastSaved = ui.InvokeAsync(() => partial._store.Get(stored.Id)!.Messages[^1]).GetAwaiter().GetResult();
+            Check(lastSaved is { Role: "assistant" } && lastSaved.Content == "Partial answer\n\n(Stopped before the reply finished.)", "a stopped run keeps the streamed answer: " + lastSaved.Content);
             var (again, second) = Send($$"""{"id":"{{id}}","text":"again"}""");
             Check(again == 200, "the next send after a failed run: " + second);
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
