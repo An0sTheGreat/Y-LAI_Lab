@@ -190,17 +190,37 @@ public partial class MainWindow
     {
         ["ShareToggle"] = "ShareModels", ["ShareCodeInput"] = "ShareHost", ["WebAppToggle"] = "WebAppOn", ["LocalApiToggle"] = "LocalApi",
         ["ModelsFoldersList"] = "ModelsFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
-        ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork",
+        ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork", ["MultiModelOptions"] = "MultiModel",
     };
 
+    // DeviceOnly members with no control in Settings (the self-test: every member is mapped above or listed here).
+    internal static readonly HashSet<string> DeviceOnlyNoControl =
+    [
+        "WindowLeft", "WindowTop", "WindowWidth", "WindowHeight", "WindowMaximized", "DetailsWidth", "SidebarCollapsed", "SidebarSectionsCollapsed", "TodoCollapsed", // window layout
+        "LastProject", "LastConversation", "SelectedWorker", "BrowserUrl", "BrowserOpen", "RemoteHelpShown", "Once", // where the app left off
+        "ImageModelsFolder", "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
+        "LocalApiPort", "WebAppPort", "ProfilePicture", // ports are fixed or set by the app; the picture is on the Profile page, synced as a record
+        "Microphone", "CallMicMode", // voice page and call bar
+        "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements
+        "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices", // voice pages
+        "SuperAccess", "CommandPermissions", // no Settings control
+    ];
+
     private bool _deviceChipsAdded;
+
+    // The scope line of Settings and of Model Settings; RefreshSyncStatus (so Connect, Disconnect, the share toggle, a switch and each
+    // sync) keeps them current while a page is open.
+    private void RefreshScopeText()
+    {
+        var connected = ConnectedToPrimary; // a PC not paired keeps its changes whatever its mode says
+        SyncScopeText.Text = ModelScopeText.Text = SyncScopeLine(_settings.ShareModels, connected ? _settings.SyncMode : "local",
+            _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost);
+    }
 
     // OpenSettings: the scope line, and the chips once (SettingsContent outlives each Settings window).
     private void RefreshSyncScope()
     {
-        var connected = ConnectedToPrimary; // a PC not paired keeps its changes whatever its mode says
-        SyncScopeText.Text = SyncScopeLine(_settings.ShareModels, connected ? _settings.SyncMode : "local",
-            _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost);
+        RefreshScopeText();
         if (_deviceChipsAdded)
             return;
         _deviceChipsAdded = true;
@@ -242,6 +262,7 @@ public partial class MainWindow
     {
         var (primary, mode) = (_settings.ShareModels, _settings.SyncMode);
         PrimaryLineText.Text = PrimaryLine(primary, _sync.PrimaryName);
+        RefreshScopeText();
         SyncIndicator.Visibility = primary ? Visibility.Collapsed : Visibility.Visible; // the strip's ★ Primary says it
         SyncIndicatorText.Text = SyncLine(primary, mode, _syncing, _syncOffline, _syncNeedsUpdate, _sync.Waiting, _syncedAt, DateTime.UtcNow);
         SyncIndicatorDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(
@@ -329,6 +350,9 @@ public partial class MainWindow
         foreach (var (control, member) in DeviceOnlyControls)
             if (!Profiles.DeviceOnly.Contains(member))
                 throw new InvalidOperationException($"self-test failed: DeviceOnlyControls maps {control} to {member}, not a DeviceOnly member");
+        foreach (var member in Profiles.DeviceOnly)
+            if (!DeviceOnlyControls.ContainsValue(member) && !DeviceOnlyNoControl.Contains(member))
+                throw new InvalidOperationException($"self-test failed: DeviceOnly member {member} has no chip in DeviceOnlyControls and is not in DeviceOnlyNoControl");
         Is(SyncChanges([]), "Nothing changed");
         Is(SyncChanges(["setting", "worker", "setting", "memory-item", "setting"]), "3 settings, 1 worker, 1 memory item");
     }

@@ -1443,6 +1443,8 @@
                  worker's settings (MainWindow.WorkerTabs.cs); in place of Code and Chat while open -->
             <Grid x:Name="ModelSettingsView" Grid.Column="1" Visibility="Collapsed">
               <DockPanel x:Name="ModelSettingsPage" Tag="ModelSettingsPage" Margin="19,8,19,0">
+                <!-- Where a change here goes (SyncScopeLine, MainWindow.Sync.cs) -->
+                <TextBlock x:Name="ModelScopeText" DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
                 <!-- Header: the title and the workflow presets left; Connection and Target agent in a pill exactly centred (the
                      right column balances the left); too narrow for that, they stack centred (MainWindow.WorkerTabs.cs). -->
                 <Grid DockPanel.Dock="Top" MinHeight="64" Margin="0,0,0,14">
