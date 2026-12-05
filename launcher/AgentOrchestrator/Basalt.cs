@@ -77,17 +77,19 @@ internal static class Basalt
     public static string PackName(string path) => Path.GetFileNameWithoutExtension(path);
 
     // The best measured start. --max-running 1 is 6% faster but queues the phone's and other PCs' requests, so it is a setting.
-    // --ram-reserve-mib 4096 is always passed: without it a load can fail. No --host: Basalt then binds 127.0.0.1 and needs no key.
+    // --ram-reserve-mib is always passed (4096 unless a preset says more): without it a load can fail; a model whose experts sit in RAM
+    // (Flash Next) needs more, or other programs growing trip the engine's RAM guard. No --host: Basalt then binds 127.0.0.1 and needs no key.
     // kv: the KV cache's type (anything else is int8). spec: the draft tokens; 0 leaves --spec out (the engine's own default: for a
     // pack with a drafter, a full block).
-    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4)
+    public const int DefaultRamReserve = 4096;
+    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve)
     {
         var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", kv is "int8" or "fp8" or "fp16" or "nvfp4" ? kv : "int8" };
         if (oneAtATime)
             args.AddRange(["--max-running", "1"]);
         if (spec > 0)
             args.AddRange(["--spec", spec.ToString()]);
-        args.AddRange(["--vision", vision ? "dynamic" : "off", "--ram-reserve-mib", "4096"]);
+        args.AddRange(["--vision", vision ? "dynamic" : "off", "--ram-reserve-mib", (ramReserve > 0 ? ramReserve : DefaultRamReserve).ToString()]);
         return [.. args];
     }
 
@@ -139,6 +141,8 @@ internal static class Basalt
         Assert(fp8 == @"serve --model W:\m\a b.basalt --port 8090 --max-context 98304 --kv fp8 --max-running 1 --vision dynamic --ram-reserve-mib 4096", "the serve args, kv fp8, spec 0: " + fp8);
         var bogus = string.Join(' ', ServeArgs("p", 1, 2, false, false, "bogus", 2));
         Assert(bogus == "serve --model p --port 1 --max-context 2 --kv int8 --spec 2 --vision off --ram-reserve-mib 4096", "an unknown kv is int8: " + bogus);
+        var ram = string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 10240));
+        Assert(ram.EndsWith("--ram-reserve-mib 10240") && ServeArgs("p", 1, 2, false, false, "int8", 0, 0)[^1] == "4096", "the ram reserve: " + ram);
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
 
         Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")

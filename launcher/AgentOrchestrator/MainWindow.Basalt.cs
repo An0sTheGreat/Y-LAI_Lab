@@ -294,7 +294,7 @@ public partial class MainWindow
             if (preset is not null)
                 _settings.BasaltPreset = preset;
             if (_settings.ShareHost.Length == 0 && BasaltPresetNamed(_settings.BasaltPresets, preset) is { } p)
-                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime) = (p.Context, p.Kv, p.Spec, p.OneAtATime);
+                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve) = (p.Context, p.Kv, p.Spec, p.OneAtATime, p.RamReserve);
             _settings.Save();
         }
         return BasaltActAsync((pack, vision, preset));
@@ -355,7 +355,7 @@ public partial class MainWindow
             return null;
         if (preset is not null)
             (pack, vision, context) = (preset.Pack, preset.Vision, preset.Context);
-        var (kv, spec, oneAtATime) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime);
+        var (kv, spec, oneAtATime, ram) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve);
         var dir = BasaltModelsDir;
         var packs = Basalt.FindPacks(dir);
         if (packs.Count == 0)
@@ -384,7 +384,7 @@ public partial class MainWindow
         await StrataMakeWayAsync("Basalt");
         if (gen != _basaltGen)
             return null; // stopped meanwhile
-        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec), log);
+        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram), log);
         Forget(BasaltEndedAsync(server, gen));
         Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}, context {size / 1024}k, port {_settings.BasaltPort})");
         return null;

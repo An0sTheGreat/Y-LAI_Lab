@@ -430,6 +430,7 @@ internal sealed class AppSettings
     // The last start's --kv and --spec (0 = left out), the saved presets and the last chosen one's name ("" = Custom).
     public string BasaltKv { get; set; } = "int8";
     public int BasaltSpec { get; set; } = 4;
+    public int BasaltRamReserve { get; set; } = Basalt.DefaultRamReserve;
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public string BasaltPreset { get; set; } = "";
 
@@ -560,6 +561,7 @@ internal sealed class BasaltPreset
     public int Spec { get; set; } = 4;
     public bool Vision { get; set; } = true;
     public bool OneAtATime { get; set; } = true;
+    public int RamReserve { get; set; } = Basalt.DefaultRamReserve; // --ram-reserve-mib
 }
 
 // A named snapshot of the worker cards plus each built-in role's roles.<role> object from the project's config.json.
