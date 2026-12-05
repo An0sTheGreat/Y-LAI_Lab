@@ -2,7 +2,7 @@
 
 A command sees the file system read-only, with these replaced by empty tmpfs: /tmp, $HOME, /run (its sockets: the
 session bus, where systemd-run --user would run commands unconfined, docker.sock, the system bus, systemd-resolved's
-io.systemd.Resolve; with the network granted only resolv.conf's target file comes back, read-only), the mounted drives
+io.systemd.Resolve), the mounted drives
 (/mnt, /media), the Agent Orchestrator folder and its data root (keys). The conversation's granted folders are then bound
 back (write or read, parents first), so a granted folder in a hidden place stays reachable; the app folder and data root
 are hidden again when a grant holds them. Every .git in a write folder stays read-only, by its real path. Only real
@@ -12,8 +12,13 @@ pasta gives it a network namespace of its own with outbound internet, no port fo
 loopback never mapped in. sandbox.clean_env drops secret-named variables. Nothing runs unconfined: without bwrap (or
 pasta, when the network is asked for) the command is refused.
 
-Known gaps: with the network granted the LAN is reachable too (Windows' internetClient excludes it); DNS through a
-loopback resolver (systemd-resolved's 127.0.0.53) inside pasta's namespace is still to be checked on Linux.
+DNS: the host's resolver may sit on its loopback (systemd-resolved's 127.0.0.53), which is the sandbox's own loopback
+inside pasta's namespace. So with the network granted pasta forwards queries sent to DNS_ADDRESS to the host's first
+nameserver (--dns-forward; pasta runs in the host's namespace, so loopback and LAN resolvers both work), and a generated
+resolv.conf naming DNS_ADDRESS (plus the host's search/options lines) is bound read-only over /etc/resolv.conf. The file
+lives in a private_dir of the data root, which no command can write; no host address is mapped in.
+
+Known gaps: with the network granted the LAN is reachable too (Windows' internetClient excludes it).
 """
 from __future__ import annotations
 
@@ -28,6 +33,8 @@ from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parent.parent  # the folder holding engine/ (orchestrator.ROOT): api_key.txt lives there
 PASTA = ["pasta", "--config-net", "--no-map-gw", "--quiet", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--"]
+DNS_ADDRESS = "169.254.0.53"  # link-local: what pasta forwards to the host's resolver, and the nameserver inside
+PASTA_DNS = PASTA[:-1] + ["--dns-forward", DNS_ADDRESS, "--"]
 _STATE: dict[str, dict] = {}  # container name -> {"grants", "git"}: kept in memory, never in a folder another user could plant
 
 
@@ -71,6 +78,23 @@ def private_dir(path: Path) -> Path:
         raise SandboxError(f"{path} is a link or another user's folder: the sandbox will not use it")
     os.chmod(path, 0o700)  # made group-writable before (umask 002) or by hand: this user's own folder, closed again
     return path
+
+
+def resolv_file() -> Path:
+    """The resolv.conf a command sees with the network granted: the nameserver is DNS_ADDRESS, and the host's search and
+    options lines are kept. Written (atomically) to a private_dir no sandboxed command can write."""
+    keep = []
+    try:
+        with open("/etc/resolv.conf", encoding="utf-8", errors="replace") as f:
+            keep = [" ".join(line.split()) for line in f if line.split()[:1] in (["search"], ["options"])]
+    except OSError:
+        pass
+    folder = private_dir(Path(data_root()) / "resolv")
+    target = folder / "resolv.conf"
+    scratch = folder / f"resolv.conf.{os.getpid()}.{threading.get_ident()}"
+    scratch.write_text("\n".join([f"nameserver {DNS_ADDRESS}", *keep]) + "\n", encoding="utf-8")
+    os.replace(scratch, target)
+    return target
 
 
 def sync_grants(name: str, sid: str, wanted: dict[str, str], state_dir: Path) -> None:
@@ -118,9 +142,12 @@ def bwrap_args(grants: dict[str, str], cwd: str, temp: Path, network: bool) -> l
     args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", "/run"]
     if os.path.isdir("/var/run") and not os.path.islink("/var/run"):
         args += ["--tmpfs", "/var/run"]  # usually a link to /run, which is hidden already
-    resolv = os.path.realpath("/etc/resolv.conf")  # systemd-resolved: /run/systemd/resolve/stub-resolv.conf
-    if network and resolv != "/run" and _inside(resolv, "/run") and os.path.isfile(resolv):
-        args += ["--ro-bind-try", resolv, resolv]  # that file alone: its folder holds the io.systemd.Resolve socket
+    if network:
+        # bwrap will not mount onto a symlink: bind onto what /etc/resolv.conf resolves to (a file in /run, on the tmpfs,
+        # is made by bwrap). The file is bound read-only and lives where no command can write.
+        resolv = os.path.realpath("/etc/resolv.conf")
+        if resolv != "/run" and (_inside(resolv, "/run") or os.path.isfile(resolv)):
+            args += ["--ro-bind", str(resolv_file()), resolv]
     hidden = [h for h in sorted(("/mnt", "/media", str(APP_ROOT), data), key=lambda p: len(Path(p).parts)) if os.path.isdir(h)]
     args += [a for h in hidden for a in ("--tmpfs", h)]  # parents first
     temp_real = os.path.realpath(str(temp))
@@ -168,7 +195,7 @@ def run(name: str, command: str, cwd: str, temp: Path, *, shell: str = "bash", n
         return 1, "Network access in the command sandbox needs pasta: install the 'passt' package (it provides pasta)."
     grants = _STATE.get(name, {}).get("grants", {})  # nothing synced: only the temp folder is writable
     temp.mkdir(parents=True, exist_ok=True)
-    args = (PASTA if network else []) + bwrap_args(grants, cwd, temp, network) + [shell, "-lc", command]
+    args = (PASTA_DNS if network else []) + bwrap_args(grants, cwd, temp, network) + [shell, "-lc", command]
     proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             env=clean_env(temp), start_new_session=True)
     chunks: list[bytes] = []

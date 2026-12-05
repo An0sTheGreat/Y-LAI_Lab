@@ -59,21 +59,50 @@ class BwrapArgsTests(unittest.TestCase):
 
     def test_bwrap_args_hides_run_sockets(self):
         # /run/systemd/resolve holds systemd-resolved's io.systemd.Resolve socket: a read-only bind still lets a command
-        # connect() to it, network or not (DNS exfiltration). Only resolv.conf's target file, and only with the network.
+        # connect() to it, network or not (DNS exfiltration). Nothing of /run comes back except the bind target of the
+        # generated resolv.conf (the resolved path of /etc/resolv.conf, when it is in /run), and only with the network.
         under_run = lambda args: [a for a in args if a == "/run" or a.startswith(("/run/", "/var/run/"))]
-        stub, real_realpath, real_isfile = "/run/systemd/resolve/stub-resolv.conf", os.path.realpath, os.path.isfile
+        stub, real_realpath = "/run/systemd/resolve/stub-resolv.conf", os.path.realpath
         for resolv in (None, stub):
             with self.subTest(resolv=resolv), patch.dict(os.environ, {"AGENT_ORCHESTRATOR_DATA": "/data/y"}), \
                     patch.object(sandbox_linux, "APP_ROOT", Path("/opt/ao")), \
-                    patch.object(sandbox_linux.os.path, "realpath", side_effect=lambda p: resolv if resolv and p == "/etc/resolv.conf" else real_realpath(p)), \
-                    patch.object(sandbox_linux.os.path, "isfile", side_effect=lambda p: p == resolv or real_isfile(p)):
+                    patch.object(sandbox_linux, "resolv_file", return_value=Path("/data/y/resolv/resolv.conf")), \
+                    patch.object(sandbox_linux.os.path, "realpath", side_effect=lambda p: resolv if resolv and p == "/etc/resolv.conf" else real_realpath(p)):
                 off = sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=False)
                 on = sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=True)
             self.assertIn(["--tmpfs", "/run"], [off[i:i + 2] for i in range(len(off) - 1)])
             self.assertEqual(under_run(off), ["/run"])
-            self.assertEqual(under_run(on), ["/run"] + ([stub, stub] if resolv else []))
+            self.assertEqual(under_run(on), ["/run"] + ([stub] if resolv else []))
             if resolv:
-                self.assertGreater(pairs(on).index(["--ro-bind-try", stub, stub]), on.index("/run"))
+                self.assertGreater(pairs(on).index(["--ro-bind", "/data/y/resolv/resolv.conf", stub]), on.index("/run"))
+
+    def test_dns_forward_and_generated_resolv_conf(self):
+        generated = Path("/data/y/resolv/resolv.conf")
+        with patch.object(sandbox_linux, "resolv_file", return_value=generated), \
+                patch.object(sandbox_linux.os.path, "realpath", side_effect=lambda p: "/etc/resolv.conf" if p == "/etc/resolv.conf" else os.path.abspath(p)), \
+                patch.object(sandbox_linux.os.path, "isfile", return_value=True):
+            on = sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=True)
+            off = sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=False)
+        self.assertIn(["--ro-bind", str(generated), "/etc/resolv.conf"], pairs(on))
+        self.assertNotIn(str(generated), off)
+        self.assertEqual(sandbox_linux.PASTA_DNS[sandbox_linux.PASTA_DNS.index("--dns-forward") + 1], sandbox_linux.DNS_ADDRESS)
+        self.assertEqual(sandbox_linux.PASTA_DNS[-1], "--")
+        self.assertIn("--no-map-gw", sandbox_linux.PASTA_DNS)
+        self.assertNotIn("--dns-forward", sandbox_linux.PASTA)
+        with patch.object(sandbox_linux, "bwrap_args", return_value=["bwrap"]), patch.object(sandbox_linux.shutil, "which", return_value="/x"), \
+                patch.object(sandbox_linux.subprocess, "Popen", side_effect=RuntimeError) as popen:
+            for network in (True, False):
+                with self.assertRaises(RuntimeError):
+                    sandbox_linux.run("n", "true", "/p", Path(tempfile.gettempdir()), network=network)
+        started = [c.args[0] for c in popen.call_args_list]
+        self.assertEqual(started[0][:len(sandbox_linux.PASTA_DNS)], sandbox_linux.PASTA_DNS)
+        self.assertEqual(started[1][0], "bwrap")
+
+    def test_resolv_file_names_forwarder_and_is_private(self):
+        with tempfile.TemporaryDirectory() as data, patch.dict(os.environ, {"AGENT_ORCHESTRATOR_DATA": data}):
+            path = sandbox_linux.resolv_file()
+            self.assertEqual(path.read_text(encoding="utf-8").splitlines()[0], f"nameserver {sandbox_linux.DNS_ADDRESS}")
+            self.assertEqual(stat.S_IMODE(os.lstat(path.parent).st_mode), 0o700)
 
     def test_bwrap_args_skips_symlinked_git(self):
         # a command makes x/.git -> a hidden folder (home): bwrap would mount the link's target there, readable
@@ -302,6 +331,28 @@ class RunTests(unittest.TestCase):
         finally:
             probe.unlink(missing_ok=True)
             Path(f"{probe}.w").unlink(missing_ok=True)
+
+    @unittest.skipUnless(shutil.which("bwrap") and shutil.which("pasta") and os.name != "nt", "needs bwrap and pasta on Linux")
+    def test_real_dns_resolves_and_host_loopback_stays_unreachable(self):
+        import socket
+        try:
+            socket.getaddrinfo("example.com", 443)
+        except OSError:
+            self.skipTest("no network")
+        with socket.socket() as server, tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as home, \
+                patch.dict(os.environ, {"AGENT_ORCHESTRATOR_DATA": str(Path(home) / "data")}):
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            port = server.getsockname()[1]
+            sandbox_linux.sync_grants("dns", "dns", {folder: "write"}, Path(home) / "grants")
+            code, output = sandbox_linux.run("dns", "getent hosts example.com", folder, Path(home) / "tmp", network=True)
+            self.assertEqual(code, 0, output)
+            self.assertIn("example.com", output)
+            code, output = sandbox_linux.run("dns", f"exec 3<>/dev/tcp/127.0.0.1/{port}", folder, Path(home) / "tmp", network=True)
+            self.assertNotEqual(code, 0, output)  # the host's loopback is not the sandbox's
+            code, output = sandbox_linux.run("dns", "cat /etc/resolv.conf; echo x > /etc/resolv.conf", folder, Path(home) / "tmp", network=True)
+            self.assertIn(f"nameserver {sandbox_linux.DNS_ADDRESS}", output)
+            self.assertNotEqual(code, 0, output)  # read-only
 
 
 class ImportTests(unittest.TestCase):
