@@ -13,3 +13,4 @@ dist/api_key.txt
 spikes/**/.venv/
 spikes/**/out/
 spikes/**/unsloth_compiled_cache/
+dist-linux/

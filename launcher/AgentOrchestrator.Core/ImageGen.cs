@@ -296,7 +296,7 @@ internal static class ImageGen
     // saved, so the model can use it (put it in a page, copy it into a project); "" leaves it out.
     public static string ChatResult(string model, ImageSettings run, int width, int height, string file = "")
     {
-        static string Line(string t) => string.Join(' ', t.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+        static string Line(string t) => string.Join(' ', t.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim();
         return $"Image generated and shown to the user. Model: {model}. Size: {width}x{height}." + (run.Seed >= 0 ? $" Seed: {run.Seed}." : "") +
             (file.Length > 0 ? $" Saved: {file}." : "") +
             $" Prompt: {Line(run.Prompt)}" + (run.Negative.Trim().Length > 0 ? $" Negative: {Line(run.Negative)}" : "");
