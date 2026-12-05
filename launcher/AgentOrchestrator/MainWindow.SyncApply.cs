@@ -376,33 +376,56 @@ public partial class MainWindow
     {
         var path = Path.Combine(AppSettings.DataRoot, "sync", "skills-here.json");
         if (_skillsHere is not { } here || here.Path != path)
-        {
-            Dictionary<string, string>? read = null;
-            try { read = File.Exists(path) ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path)) : null; }
-            catch (JsonException)
-            {
-                try { File.Move(path, path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")); } // kept for a look, never written over
-                catch (Exception y) when (y is IOException or UnauthorizedAccessException) { }
-                Log("Sync: skills-here.json could not be read; it was set aside");
-            }
-            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // none: nothing tombstoned, more kept
-            _skillsHere = here = (path, new(read ?? [], StringComparer.OrdinalIgnoreCase));
-        }
+            _skillsHere = here = (path, new(ReadHere<Dictionary<string, string>>(path) ?? [], StringComparer.OrdinalIgnoreCase));
         return here.Ids;
     }
 
     private void SaveSkillsHere()
     {
-        if (!_skillsHereChanged || _skillsHere is not { } here)
-            return;
+        if (_skillsHereChanged && _skillsHere is { } here && SaveHere(here.Path, here.Ids))
+            _skillsHereChanged = false;
+    }
+
+    // <data>\sync\feeds-here.json: each feed url this PC has had in feeds.json, as a scan read it there or an apply wrote it (an
+    // apply leaves exactly what it wrote). Kept across restarts, as skills-here: a scan tombstones only a url in it; a live record
+    // neither here nor in feeds.json never landed (set-feeds failed, or a quit or a Frozen switch before its apply) and is written
+    // again. Feeds stay with Synced too (Profiles.StoreFolder).
+    private (string Path, HashSet<string> Urls)? _feedsHere;
+
+    private HashSet<string> FeedsHere()
+    {
+        var path = Path.Combine(AppSettings.DataRoot, "sync", "feeds-here.json");
+        if (_feedsHere is not { } here || here.Path != path)
+            _feedsHere = here = (path, new(ReadHere<List<string>>(path) ?? []));
+        return here.Urls;
+    }
+
+    // A here-file: null when there is none or it cannot be read now (nothing tombstoned, more kept). A damaged one is set aside
+    // (<name>.bad-<time>, kept for a look, never written over) and read as empty.
+    private T? ReadHere<T>(string path) where T : class
+    {
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path)) : null; }
+        catch (JsonException)
+        {
+            try { File.Move(path, path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")); }
+            catch (Exception y) when (y is IOException or UnauthorizedAccessException) { }
+            Log($"Sync: {Path.GetFileName(path)} could not be read; it was set aside");
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    // Written whole (a temp file, then moved over it); false (logged) when it could not be.
+    private bool SaveHere(string path, object value)
+    {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(here.Path)!);
-            File.WriteAllText(here.Path + ".tmp", JsonSerializer.Serialize(here.Ids));
-            File.Move(here.Path + ".tmp", here.Path, overwrite: true);
-            _skillsHereChanged = false;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value));
+            File.Move(path + ".tmp", path, overwrite: true);
+            return true;
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Log("Sync: could not save skills-here.json: " + x.Message); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Log($"Sync: could not save {Path.GetFileName(path)}: " + x.Message); return false; }
     }
 
     private static string? SkillHash(SyncRecord r) =>
@@ -460,10 +483,21 @@ public partial class MainWindow
                 return done;
             if (ReadFeedsFile() is not { } feeds) // none yet (knowledge.py seeds it) or unreadable: never read as every feed removed
                 return done;
-            var arriving = Arriving("feed");
-            foreach (var (id, payload) in StoreRecords.FeedChanges(feeds.OfType<JsonObject>().Where(f => !arriving.Contains(f["url"]?.ToString() ?? "")),
-                _sync.Records.Where(r => !(r.Kind == "feed" && arriving.Contains(r.Id)))))
+            var (arriving, had) = (Arriving("feed"), FeedsHere());
+            var urls = feeds.OfType<JsonObject>().Select(f => StoreRecords.FeedUrl(f["url"])).OfType<string>().ToHashSet();
+            var changed = urls.Count(had.Add) > 0;
+            foreach (var (id, payload) in StoreRecords.FeedChanges(feeds.OfType<JsonObject>().Where(f => !arriving.Contains(StoreRecords.FeedUrl(f["url"]) ?? "")),
+                _sync.Records.Where(r => !(r.Kind == "feed" && arriving.Contains(r.Id))), had))
+            {
+                changed |= payload is null && had.Remove(id);
                 RecordChange("feed", id, payload is null ? null : JsonSerializer.SerializeToElement(payload));
+            }
+            if (changed)
+                SaveHere(_feedsHere!.Value.Path, had);
+            // Behind the store: a live record that never landed here (neither in feeds.json nor ever had). Written again, after this
+            // PC's own changes are recorded (set-feeds writes the recorded list, so an unrecorded local add would be lost).
+            if (_sync.Records.Any(r => r is { Kind: "feed", Deleted: false } && !arriving.Contains(r.Id) && StoreRecords.FeedUrl(r.Id) == r.Id && !urls.Contains(r.Id) && !had.Contains(r.Id)))
+                await SetFeedsAsync();
             return done;
         }
         finally { _storesOne.Release(); }
@@ -635,6 +669,10 @@ public partial class MainWindow
         else
         {
             _feeds = result!.Value;
+            var here = FeedsHere();
+            here.Clear(); // exactly what it wrote: a url it dropped (a tombstone) is no longer had here
+            here.UnionWith(result.Value.EnumerateArray().Select(f => f.ValueKind == JsonValueKind.Object && f.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null).OfType<string>());
+            SaveHere(_feedsHere!.Value.Path, here);
             RenderKnowledgePage(null);
         }
     }
@@ -794,6 +832,7 @@ public partial class MainWindow
         var old = new List<string>();
         var busy = false; // the primary answers 503
         var oldPrimary = false; // the primary's app predates /share/sync: it answers 404
+        var olderProtocol = false; // the primary's app syncs an older protocol: its Exchange answers 426
         var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", async (r, _) =>
         {
             if (r.Path != ImageShare.SyncPath || oldPrimary)
@@ -805,8 +844,8 @@ public partial class MainWindow
             }
             if (busy)
                 return ImageShare.Error(503, "Smoke: busy");
-            return await Dispatcher.InvokeAsync(() => new ImageShare.Response(200,
-                JsonSerializer.Serialize(p.Exchange(JsonSerializer.Deserialize<SyncRequest>(r.Body, SyncStore.Web)!, "SMOKE-PRIMARY"), SyncStore.Web)));
+            return await Dispatcher.InvokeAsync(() => new ImageShare.Response(200, JsonSerializer.Serialize(p.Exchange(JsonSerializer.Deserialize<SyncRequest>(r.Body, SyncStore.Web)! is var asked
+                && olderProtocol ? asked with { Protocol = SyncStore.Protocol + 1 } : asked, "SMOKE-PRIMARY"), SyncStore.Web)));
         });
         var stores = new Dictionary<string, SyncStore> { [a] = SyncStore.Open(Path.Combine(a, "sync")), [b] = SyncStore.Open(Path.Combine(b, "sync")) };
         async Task Sync(string side) // this window as that device: one sync, and its apply finished
@@ -868,6 +907,26 @@ public partial class MainWindow
             await ScanFeedsAsync();
             if (!Feeds(a).Contains("other.example") || Directory.GetFiles(Path.Combine(a, "learning"), "feeds.json.bad-*") is not [var bad] || File.ReadAllText(bad) != "{ not json")
                 return $"a damaged feeds.json was not set aside and written again: A {Feeds(a)}";
+            // A feed record merged but never written to feeds.json (set-feeds failed, or a quit before its apply), then a restart (every
+            // memory-only guard gone, feeds-here.json read again): a scan does not tombstone it on every PC, and writes it here.
+            // Again with feeds-here.json damaged: set aside, and nothing tombstoned.
+            foreach (var (url, damaged) in new[] { ("https://unwritten.example/rss", false), ("https://unwritten2.example/rss", true) })
+            {
+                _sync.Merge(new SyncRecord("feed", url, 1, DateTime.UtcNow, "OTHER", false, JsonSerializer.SerializeToElement(new { url })));
+                if (damaged)
+                    File.WriteAllText(Path.Combine(a, "sync", "feeds-here.json"), "{ not json");
+                (_feedsHere, _feedsStale, _syncTaking) = (null, false, []);
+                _storesArriving.Clear();
+                await ScanFeedsAsync();
+                if (_sync.Get("feed", url) is not { Deleted: false, Device: "OTHER" } || !Feeds(a).Contains(url))
+                    return $"a feed record never written here was tombstoned by a scan after a restart{(damaged ? " (feeds-here.json damaged)" : "")}, or not written: store {(_sync.Get("feed", url) is { Deleted: true } ? "tombstone" : "live")}, A {Feeds(a)}";
+                if (damaged && Directory.GetFiles(Path.Combine(a, "sync"), "feeds-here.json.bad-*").Length != 1)
+                    return "a damaged feeds-here.json was not set aside";
+            }
+            // Removed here once it was written: now it is a tombstone.
+            await KnowledgeAsync("remove-feed", "https://unwritten.example/rss");
+            if (_sync.Get("feed", "https://unwritten.example/rss") is not { Deleted: true })
+                return "a feed this PC had in feeds.json, removed here, was not tombstoned";
             // Skills: made on A, on B; deleted on A, B's to the Recycle Bin (watched, so the smoke's folders never go there).
             var recycled = new List<string>();
             _recycleSkill = path => { recycled.Add(path + "|" + (File.Exists(Path.Combine(path, "SKILL.md")) ? File.ReadAllText(Path.Combine(path, "SKILL.md")).Split("---\n")[^1] : string.Join(",", Directory.GetFiles(path).Select(Path.GetFileName)))); Directory.Delete(path, true); };
@@ -1034,6 +1093,12 @@ public partial class MainWindow
             (_settings.ShareModels, _settings.SyncMode, _settings.Theme) = (false, "synced", "Oled");
             // The primary's app too old to sync (404): the first join waits (nothing kept, nothing forgotten), and a setting saved
             // meanwhile is not recorded, so it never waits in the outbox for the primary's update. It runs once the primary answers.
+            olderProtocol = true; // an older protocol (426) waits the same way
+            await Sync(c);
+            olderProtocol = false;
+            if (_sync.Forgot || !_syncNeedsUpdate || File.Exists(Profiles.PathOf("local")))
+                return $"a first join against a primary on an older protocol (426) ran: Forgot {_sync.Forgot}, needs update {_syncNeedsUpdate}, local.json {File.Exists(Profiles.PathOf("local"))}";
+            _syncNeedsUpdate = false;
             oldPrimary = true;
             await Sync(c);
             oldPrimary = false;
@@ -1120,7 +1185,7 @@ public partial class MainWindow
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _sync) = (root, host, sharing, mode, store);
             (_memoryStale, _feedsStale, _recycleSkill, _syncTaking, _syncOffline, _syncNeedsUpdate) = (false, false, LauncherLogic.Recycle, [], false, false);
             _skillsStale.Clear();
-            (_skillsHere, _skillsHereChanged) = (null, false);
+            (_skillsHere, _skillsHereChanged, _feedsHere) = (null, false, null);
             (_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged) = profileBefore;
             if (_settings.Theme != themeBefore)
             {

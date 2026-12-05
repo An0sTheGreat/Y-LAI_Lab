@@ -87,14 +87,15 @@ public partial class MainWindow
             if (_sync.Pulled == 0 && _sync.Epoch.Length == 0 && !_sync.Forgot) // a first join: nothing pulled from a primary yet, once
             {
                 // An empty probe first (Since past every Version: no records back): a primary not reachable, or too old to sync
-                // (404), leaves the first join for later rather than spending it. Any other answer proves the endpoint.
+                // (404, or 426 for an older protocol), leaves the first join for later rather than spending it. Any other answer
+                // proves the primary can sync.
                 try { await ImageShare.SyncAsync(http, primary, key, JsonSerializer.Serialize(new SyncRequest(SyncStore.Protocol, Environment.MachineName, long.MaxValue, []), SyncStore.Web), CancellationToken.None); }
                 catch (Exception x) when (x is HttpRequestException or TaskCanceledException || x is InvalidOperationException { Message: ImageShare.CannotReach })
                 {
                     _syncOffline = true;
                     return;
                 }
-                catch (InvalidOperationException x) when (x.Message == ImageShare.SyncMissing)
+                catch (InvalidOperationException x) when (ImageShare.SyncTooOld(x.Message))
                 {
                     (_syncOffline, _syncNeedsUpdate) = (false, true);
                     return;

@@ -17,6 +17,7 @@ internal sealed record SyncReply(int Protocol, string Primary, long Version, boo
 internal sealed class SyncStore
 {
     public const int Protocol = 1, PageSize = 500;
+    public const string OlderApp = "This PC's app is older than "; // Exchange's 426: the primary's app speaks an older protocol
     public const int PageBytes = 4 << 20; // a page stops before the record that would take its serialized records past this
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records, string? Epoch, bool Forgot = false);
@@ -111,7 +112,7 @@ internal sealed class SyncStore
     public SyncReply Exchange(SyncRequest request, string primary, List<SyncRecord>? taken = null)
     {
         if (request.Protocol > Protocol)
-            throw new ImageShare.HttpError(426, $"This PC's app is older than {request.Device}'s: update it to sync");
+            throw new ImageShare.HttpError(426, $"{OlderApp}{request.Device}'s: update it to sync");
         if (Epoch.Length == 0 || PrimaryName != primary) // a new store, or one that last pulled from another primary (this PC took over)
         {
             if (_unreadable)
