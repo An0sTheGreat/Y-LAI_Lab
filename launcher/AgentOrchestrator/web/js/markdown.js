@@ -38,7 +38,7 @@ export function parseInline(s) {
 }
 
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(c => parseInline(c.trim()));
-const isRule = line => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
+const isRule = line => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line);
 const BULLET = /^\s*[-*+]\s+(.*)$/, NUMBER = /^\s*\d+[.)]\s+(.*)$/;
 const STARTS_BLOCK = /^\s*(```|#{1,3}\s|>)/;
 

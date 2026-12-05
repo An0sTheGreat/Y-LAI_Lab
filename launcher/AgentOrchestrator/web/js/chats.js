@@ -53,15 +53,6 @@ function deleteProject() {
     load();
   });
 }
-// A new project of the kind the filter shows (chat under All).
-function newProject() {
-  askName('NEW PROJECT', '', async name => {
-    if (!name) return;
-    try { await api.post('/api/projects', { name, kind: kind === 'code' ? 'code' : 'chat' }); } catch (err) { fail(err); return; }
-    toast('Project made');
-    load();
-  }, 'Create');
-}
 
 function filter() {
   const off = k => kind !== 'all' && k !== kind;
@@ -109,7 +100,6 @@ registerScreen('chats', {
   mount() {
     $('.seg[data-seg=kind]').addEventListener('change', e => { kind = e.currentTarget.dataset.value; filter(); });
     $('#sheet-search input').addEventListener('input', search);
-    $('#newproject').addEventListener('click', newProject);
     $('#projrename').addEventListener('click', renameProject);
     $('#projdelete').addEventListener('click', deleteProject);
     // New under the Code filter, or in a Code project: a new Code conversation (code.js picks its folder) instead of a chat.

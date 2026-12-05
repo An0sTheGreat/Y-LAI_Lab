@@ -165,6 +165,37 @@ public partial class MainWindow
         RefreshQueue(_turn);
     }
 
+    // The phone's queue chip (MainWindow.WebApp.cs): a conversation's queued messages, each with whether Send now may steer it into
+    // the running reply (as the desktop's row shows Send now).
+    private List<object> WebQueue(string id)
+    {
+        var view = id == _chatConv?.Id ? _chat : id == _codeConv?.Id ? _code : null;
+        if (view is null)
+            return [];
+        var running = view == _turn && _chatBusy && _turnSteers && RunningId == id;
+        return QueueOf(view).Select(m => (object)new
+        {
+            text = m.Text, files = m.Attachments.Count, steering = _steering.Values.Any(s => s.Item == m),
+            canSteer = running && !IsCommand(m.Text) && !_steering.Values.Any(s => s.Item == m),
+        }).ToList();
+    }
+
+    // POST /api/conversation/{id}/steer {index}: the phone's Send now on its queued message `index`.
+    private (int, object) WebSteer(string id, JsonElement body)
+    {
+        var view = id == _chatConv?.Id ? _chat : id == _codeConv?.Id ? _code : null;
+        var index = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var i) && i.TryGetInt32(out var n) ? n : -1;
+        if (view is null || index < 0 || index >= QueueOf(view).Count)
+            return (404, new { error = "That message is no longer queued" });
+        if (!(view == _turn && _chatBusy && RunningId == id && _chatProcess is not null))
+            return (409, new { error = "The reply has finished; it will be sent next" });
+        var item = QueueOf(view)[index];
+        if (!_turnSteers || IsCommand(item.Text) || _steering.Values.Any(s => s.Item == item))
+            return (409, new { error = "This message can't go into the running reply" });
+        Steer(item);
+        return (200, new { ok = true });
+    }
+
     // Takes queued messages (all when item is null) out of the queue and puts their text before whatever is typed, and
     // their attachments back with the composer's.
     private void Unqueue(Conversation c, QueuedMessage? item = null)

@@ -23,7 +23,36 @@ public partial class MainWindow
         _settings.ViewThinking = ((ToggleButton)sender).IsChecked == true;
         _settings.Save();
         ChatThinkingToggle.IsChecked = CodeThinkingToggle.IsChecked = _settings.ViewThinking;
+        ApplyViewThinking();
+    }
+
+    // The toggle changed: on, each conversation's newest thinking section opens (the older ones shut); off, they all shut.
+    private void ApplyViewThinking()
+    {
+        foreach (var panel in ConversationPanels)
+            FocusThinking(panel);
         RegroupAll();
+    }
+
+    private IEnumerable<Panel> ConversationPanels => new[] { _chat.Panel, _parked?.Panel, CodePanel }.OfType<Panel>();
+
+    // A conversation's THINKING sections, in order: in its replies and its project runs. Tool calls and stage sections are not.
+    private static List<Expander> ThinkingSections(Panel panel) =>
+        panel.Children.OfType<FrameworkElement>()
+            .Select(root => root.Tag is ChatReply reply ? reply.Content : root is StackPanel { Tag: RunOutput } run ? run : null)
+            .OfType<Panel>().SelectMany(p => p.Children.OfType<Expander>())
+            .Where(x => x.Tag as string != WorkGroup && x.Header is StackPanel { Children: [TextBlock label, ..] }
+                && (label.Text == "THINKING" || label.Text.StartsWith("THINKING  ·  "))) // not a worker named "Thinking …" (its answer's title)
+            .ToList();
+
+    // View thinking on: the newest thinking section open, every older one shut; off: all shut. Runs when a thinking section
+    // starts (on only) and when the toggle changes, so between those the user's clicks stand. Setting IsExpanded here counts
+    // as a touch (StreamBlock.Touched), so an opened section is not folded again when it ends.
+    private void FocusThinking(Panel panel)
+    {
+        var sections = ThinkingSections(panel);
+        for (var i = 0; i < sections.Count; i++)
+            sections[i].IsExpanded = _settings.ViewThinking && i == sections.Count - 1;
     }
 
     // After the reply's content changed: once, when the dispatcher is idle (a burst of deltas regroups once).
@@ -41,7 +70,7 @@ public partial class MainWindow
 
     private void RegroupAll()
     {
-        foreach (var panel in new[] { _chat.Panel, _parked?.Panel, CodePanel }.OfType<Panel>())
+        foreach (var panel in ConversationPanels)
             foreach (var root in panel.Children.OfType<FrameworkElement>())
                 if (root.Tag is ChatReply reply)
                     Regroup(reply.Content);
@@ -234,6 +263,55 @@ public partial class MainWindow
         finally
         {
             _settings.ViewThinking = view;
+            ClearConversation(_chat);
+            (_turn, _reply) = (turn, reply);
+        }
+    }
+
+    // --ui-smoke: View thinking on, a new thinking section opens and the older ones shut, an earlier turn's too; a tool call
+    // keeps the state it had; off shuts them all, the streaming one too; on again opens only the newest.
+    private bool ThinkingExpandSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: thinking expand: {what}"); return false; }
+        var (view, turn, reply) = (_settings.ViewThinking, _turn, _reply);
+        try
+        {
+            ClearConversation(_chat);
+            _turn = _chat;
+            _settings.ViewThinking = true;
+            _reply = AddReply("planner"); // an earlier turn's thinking
+            AppendChatDelta("planner", "thinking", "old");
+            EndChatBlock();
+            var r = _reply = AddReply("planner");
+            AppendChatDelta("planner", "thinking", "first");
+            var first = r.Block!.Expander!;
+            if (!first.IsExpanded || ThinkingSections(_chat.Panel)[0].IsExpanded)
+                return Fail("the first section did not open, or the earlier turn's stayed open");
+            AppendChatDelta("planner", "tool", "{\"path\": \"a.py\", \"content\": \"x", "write");
+            var tool = _toolBlock!.Expander!;
+            tool.IsExpanded = true; // the user opens the call
+            AppendChatDelta("planner", "tool", "y\"}", "write");
+            EndChatBlock(); // the call's model call is done
+            AppendChatDelta("planner", "thinking", "second");
+            var second = r.Block!.Expander!;
+            if (second == first || first.IsExpanded || !second.IsExpanded || !tool.IsExpanded)
+                return Fail($"after the second section: first {first.IsExpanded}, second {second.IsExpanded}, tool {tool.IsExpanded}");
+            _settings.ViewThinking = false;
+            ApplyViewThinking();
+            if (ThinkingSections(_chat.Panel).Any(x => x.IsExpanded))
+                return Fail("View thinking off left a section open");
+            _settings.ViewThinking = true;
+            ApplyViewThinking();
+            var sections = ThinkingSections(_chat.Panel);
+            if (sections.Count != 3 || sections[^1] != second || !second.IsExpanded || sections.Take(2).Any(x => x.IsExpanded) || !tool.IsExpanded)
+                return Fail($"View thinking on again: {string.Join(",", sections.Select(x => x.IsExpanded))}, tool {tool.IsExpanded}");
+            return true;
+        }
+        finally
+        {
+            _settings.ViewThinking = view;
+            _toolArgs.Clear();
+            _toolBlock = null;
             ClearConversation(_chat);
             (_turn, _reply) = (turn, reply);
         }

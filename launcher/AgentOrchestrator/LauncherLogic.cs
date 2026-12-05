@@ -1652,8 +1652,9 @@ internal static class LauncherLogic
     }
 
     // Replaces only the stored roles.<role> objects and task_limits ("{}" removes it; null leaves it);
-    // every other key and role in the config stays. Returns false when there is no config to write to.
-    public static bool ApplyPresetRoles(string configPath, WorkerPreset preset)
+    // every other key and role in the config stays, and so does each role in keep (a locked worker's). Returns false when there
+    // is no config to write to.
+    public static bool ApplyPresetRoles(string configPath, WorkerPreset preset, IReadOnlySet<string>? keep = null)
     {
         if (!File.Exists(configPath))
             return false;
@@ -1664,9 +1665,9 @@ internal static class LauncherLogic
         if (preset.Roles.Count > 0)
         {
             var roles = (root["roles"] ??= new JsonObject()).AsObject();
-            foreach (var (role, json) in preset.Roles.Where(r => BuiltInRoles.Contains(r.Key) || FollowerRoles.Contains(r.Key)))
+            foreach (var (role, json) in preset.Roles.Where(r => (BuiltInRoles.Contains(r.Key) || FollowerRoles.Contains(r.Key)) && keep?.Contains(r.Key) != true))
                 roles[role] = JsonNode.Parse(json);
-            foreach (var follower in FollowerRoles.Where(f => !preset.Roles.ContainsKey(f))) // a preset from before it: on MAIN's model
+            foreach (var follower in FollowerRoles.Where(f => !preset.Roles.ContainsKey(f) && keep?.Contains(f) != true)) // a preset from before it: on MAIN's model
                 roles[follower] = new JsonObject { ["same_as"] = "planner" };
         }
         if (preset.TaskLimits is { } stored)
