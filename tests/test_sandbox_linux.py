@@ -25,7 +25,8 @@ class BwrapArgsTests(unittest.TestCase):
         self.assertIn("--unshare-net", args)
 
     def test_bwrap_args_network_leaves_net_to_pasta(self):
-        self.assertNotIn("--unshare-net", sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=True))
+        with patch.object(sandbox_linux, "resolv_file", return_value=Path("/data/y/resolv/resolv.conf")):
+            self.assertNotIn("--unshare-net", sandbox_linux.bwrap_args({}, "/p", Path("/t"), network=True))
 
     def test_bwrap_args_write_and_read_grants(self):
         p, r = os.path.realpath("/p"), os.path.realpath("/r")  # bound by their real paths ("/p" on Linux)
