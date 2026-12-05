@@ -78,6 +78,12 @@ public partial class MainWindow
         await _syncOne.WaitAsync();
         try
         {
+            if (_sync.Pulled == 0 && _sync.Epoch.Length == 0) // a first join: nothing pulled from a primary yet
+            {
+                if (!await KeepLocalAsync())
+                    return; // never apply the primary's over a setup not kept
+                _sync.Forget(FirstJoinKinds); // memory, skills and feeds stay: they merge as a union
+            }
             _syncing = true;
             SyncStateChanged?.Invoke();
             var (primary, key) = (ModelShare.ImagesUrl(_settings.ShareHost), WebKey(ModelShare.KeyEnv) ?? "");
@@ -116,6 +122,34 @@ public partial class MainWindow
             SyncStateChanged?.Invoke();
         }
     }
+    // A first join never sends this PC's own setup: the primary's applies over it (kept as the Local profile).
+    private static readonly HashSet<string> FirstJoinKinds = ["setting", "role", .. SettingsRecords.Lists.Values.Select(l => l.Kind)];
+
+    // A first join, or this PC becoming the primary (MainWindow.Share.cs): its own setup is kept as its Local profile - settings and
+    // workers in local.json, a copy of its memory, skills and feeds in StoreFolder("local") - each only if Local has none yet.
+    // false (logged): not kept.
+    private async Task<bool> KeepLocalAsync()
+    {
+        await _storesOne.WaitAsync(); // no scan or apply while the stores are copied
+        try
+        {
+            if (_settings.Frozen)
+                return false;
+            if (!File.Exists(Profiles.PathOf("local")))
+                Profiles.Write(Profiles.PathOf("local"), SettingsJson(),
+                    LauncherLogic.CapturePreset("local", WorkerConfigTargets() is [var config, ..] ? config : "", CurrentWorkers()));
+            if (Profiles.KeepStores(AppSettings.DataRoot, LauncherLogic.LearningFolder, "local") is not { } problem)
+                return true;
+            Log("Sync: this PC's memory, skills and feeds were not kept as its Local profile: " + problem);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            Log("Sync: this PC's setup was not kept as its Local profile: " + x.Message);
+        }
+        finally { _storesOne.Release(); }
+        return false;
+    }
+
     // ---- the status under the sidebar's top strip: the primary line, the indicator (its panel on a click) and the offline banner
 
     // The indicator's text, first match winning.

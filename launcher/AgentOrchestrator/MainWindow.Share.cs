@@ -41,7 +41,7 @@ public partial class MainWindow
         InitTailnet(); // PCs on the same Tailscale account connect by themselves (MainWindow.Tailnet.cs)
     }
 
-    private void ShareToggle_Click(object sender, RoutedEventArgs e)
+    private async void ShareToggle_Click(object sender, RoutedEventArgs e)
     {
         if (ShareToggle.IsChecked != true)
         {
@@ -50,7 +50,39 @@ public partial class MainWindow
             SaveShare(false);
             return;
         }
+        if (ConnectedToPrimary && !_syncOffline && !await TakeOverPrimaryAsync())
+        {
+            RefreshShare();
+            return;
+        }
         StartShare();
+    }
+
+    // Changing the primary (SYNCED-BUILD.md, option A), asked first: the old primary's synced setup comes here (one full sync), and
+    // this PC's own setup is kept as its Local profile. The store keeps its records; its first answer as the primary mints a new
+    // epoch (SyncStore.Exchange), so every device sends and pulls everything again. The old primary steps down when it next pairs.
+    private async Task<bool> TakeOverPrimaryAsync()
+    {
+        var name = _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost;
+        if (AskDialog("Make this PC the primary?", $"{name}'s synced setup is copied here first; this PC's own setup is kept as its Local profile.", "Make primary") is null)
+            return false;
+        ShareToggle.IsEnabled = false;
+        try
+        {
+            await SyncNowAsync();
+            if (_syncOffline || _syncNeedsUpdate)
+            {
+                Toast($"{name}'s synced setup could not be copied here, so this PC was not made the primary", "#FF667A");
+                return false;
+            }
+            if (!await KeepLocalAsync())
+            {
+                Toast("This PC's own setup could not be kept as its Local profile, so it was not made the primary", "#FF667A");
+                return false;
+            }
+            return true;
+        }
+        finally { ShareToggle.IsEnabled = true; }
     }
 
     private void StartShare()
