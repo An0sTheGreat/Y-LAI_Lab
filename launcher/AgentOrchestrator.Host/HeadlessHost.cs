@@ -62,7 +62,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         _store.Get(id) is null ? NoSuch : id == RunningId ? (409, new { error = "Stop its reply or run first" }) : (200, new { ok = _store.Delete(id) });
 
     // ponytail: a second copy of the desktop's Chat turn (MainWindow.Chat.cs RunTurn/FinishChatTurn is woven into its WPF views):
-    // one engine run per send, no queue, attachments, summary, effort, suggestion or custom-worker sync. Move RunTurn's UI-free
+    // one engine run per send, no queue, attachments, summary, suggestion or custom-worker sync. Move RunTurn's UI-free
     // part into Core when the Linux desktop needs it, and have both hosts call that.
     public (int, object) Send(JsonElement body)
     {
@@ -89,7 +89,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         try
         {
             var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
-            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, [.. c.Messages, msg], title: title));
+            System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, [.. c.Messages, msg], ChatExtras(root), title: title, effort: EffortFor(c.Worker)));
             var info = LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request);
             LauncherLogic.ApplyRuntimeEnv(info, LauncherLogic.LlamaServerPath, _settings.ModelsFolder); // llama-server and the models folder, as the desktop does
             ApplyEngineEnv(info);
@@ -114,6 +114,41 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         _ = Task.Run(() => Pump(_run, c.Id, request));
         return (200, new { id = c.Id, queued = false });
     }
+
+    // The composer's choices as a chat run carries them (MainWindow.CurrentExtras for Chat; the computer-use and image options are the desktop's).
+    private LauncherLogic.Extras ChatExtras(string root) =>
+        new(_settings.UseSearch, _settings.UseTools, ListedSkills(root).Where(HasSkill).Select(k => k.Folder).ToList(), Vision: _settings.UseVision, Emoji: _settings.Emoji,
+            Research: _settings.UseResearch);
+
+    private List<LauncherLogic.Skill> ListedSkills(string? root) => LauncherLogic.ListSkills(AppSettings.SkillsRoot, root is null ? null : Path.Combine(root, "skills"));
+
+    // The user's skills are on when listed in Skills; the bundled ones unless listed in SkillsOff (MainWindow.HasSkill).
+    private bool HasSkill(LauncherLogic.Skill skill) => skill.BuiltIn
+        ? !_settings.SkillsOff.Contains(Path.GetFileName(skill.Folder), StringComparer.OrdinalIgnoreCase)
+        : _settings.Skills.Contains(Path.GetFileName(skill.Folder), StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string[] AnyEfforts = ["off", "low", "medium", "high", "xhigh", "max"]; // a remote API, or a template that could not be read
+
+    // The roles the chat may be sent to: the Lead and the workflow's added workers (MainWindow.ListedWorkers).
+    private List<string> ListedRoles() => ["planner", .. _settings.AddedRoles.Where(r => LauncherLogic.BuiltInRoles.Contains(r) && r != "planner")];
+
+    // The effort levels a worker's model takes (MainWindow.EffortInfo): a remote API any, a thinking model its chat template's, else none.
+    private string[] EffortLevels(string role)
+    {
+        JsonObject? entry = null;
+        try { entry = ReadWorkerConfig()?.Config["roles"]?[role is "implementer" or "reviewer" && !_settings.AddedRoles.Contains(role) ? "planner" : role] as JsonObject; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
+        if (LauncherLogic.IsRemote(entry))
+            return AnyEfforts;
+        var (load, folder) = (entry?["auto_load"] as JsonObject, _settings.ModelsFolder ?? "");
+        if (!LauncherLogic.IsThinkingModel(entry?["model"]?.ToString() ?? load?["model_path"]?.ToString() ?? entry?["display_name"]?.ToString() ?? "", load, folder))
+            return [];
+        var template = LauncherLogic.ReadGgufChatTemplate(LauncherLogic.ResolveGguf(load, folder, LauncherLogic.HubCache()));
+        return LauncherLogic.EffortLevels(template) is { Length: > 0 } own ? own : AnyEfforts;
+    }
+
+    // The effort a request carries: the chosen one when the worker's model takes it, else "" (the model's default).
+    private string EffortFor(string role) => _settings.ChatEffort is { Length: > 0 } chosen && EffortLevels(role).Contains(chosen) ? chosen : "";
 
     // The rest of the desktop's ApplyRuntime for a chat run (MainWindow.Runtime.cs; ApplyPiEnv is Code-only): the edited prompts,
     // the Ponytail level (removed when off) and the several-models mode.
@@ -264,8 +299,61 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     public (int, object) File(string? path, int width) => WebApi.NotFound;
     public (int, object) Upload(string? fileName, byte[] body) => No;
     public Task<List<ImageShare.Model>?> SharedImageModels() => Task.FromResult<List<ImageShare.Model>?>(null);
-    public (int, object) Composer(List<ImageShare.Model>? shared) => No;
-    public (int, object) SetComposer(JsonElement body, List<ImageShare.Model>? shared) => No;
+    // ---- composer (MainWindow.WebComposer / WebComposerSet): the toggles, effort, worker, skills and Show Favorites. Image generation is
+    // the desktop's: imageGen reads as an empty, disabled one (no models, no size) and a set that names it is 501. On the UI thread.
+    public (int, object) Composer(List<ImageShare.Model>? shared)
+    {
+        var worker = ListedRoles().Contains(_settings.ChatWorker) ? _settings.ChatWorker : "planner";
+        return (200, new
+        {
+            search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision,
+            effort = EffortFor(worker), efforts = EffortLevels(worker), worker,
+            workers = ListedRoles().Select(r => new { role = r, name = r == "planner" ? "Lead" : RoleTitle(r) }).ToList(),
+            skills = ListedSkills(WorkflowRoot()).Select(k => new
+            {
+                name = System.IO.Path.GetFileName(k.Folder), on = HasSkill(k), description = k.Description,
+                favorite = _settings.FavoriteSkills.Contains(k.Name, StringComparer.OrdinalIgnoreCase),
+            }).ToList(),
+            favoritesOnly = _settings.SlashFavoritesOnly,
+            imageGen = new
+            {
+                model = "", name = "", models = Array.Empty<object>(), aspect = "", aspects = Array.Empty<object>(), width = 0, height = 0, unlocked = false,
+                size = "", steps = 0, autoAspect = false, autoShortSide = 0, resolutions = Array.Empty<object>(),
+            },
+        });
+    }
+
+    public (int, object) SetComposer(JsonElement body, List<ImageShare.Model>? shared)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return (400, new { error = "Expected a JSON object" });
+        if (body.TryGetProperty("imageGen", out _))
+            return No;
+        bool? Flag(string name) => body.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
+        string? Text(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        var (worker, effort) = (Text("worker"), Text("effort"));
+        var all = ListedSkills(WorkflowRoot());
+        var toggles = body.TryGetProperty("skills", out var s) && s.ValueKind == JsonValueKind.Array
+            ? s.EnumerateArray().Select(t => (Skill: all.FirstOrDefault(k => System.IO.Path.GetFileName(k.Folder).Equals(WebApi.Field(t, "name"), StringComparison.OrdinalIgnoreCase)),
+                On: t.ValueKind == JsonValueKind.Object && t.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True)).ToList() : [];
+        if (worker is not null && !ListedRoles().Contains(worker) || effort is not null && effort.Length > 0 && !LauncherLogic.EffortValues.Contains(effort) || toggles.Any(t => t.Skill is null))
+            return (400, new { error = "No such worker, effort or skill" });
+        (_settings.UseSearch, _settings.UseTools, _settings.UseVision) = (Flag("search") ?? _settings.UseSearch, Flag("tools") ?? _settings.UseTools, Flag("vision") ?? _settings.UseVision);
+        if (Flag("research") is { } research) // as the PC's Research chip: on turns Search on too
+            (_settings.UseResearch, _settings.UseSearch) = (research, _settings.UseSearch || research);
+        (_settings.ChatWorker, _settings.ChatEffort) = (worker ?? _settings.ChatWorker, effort ?? _settings.ChatEffort);
+        foreach (var (skill, on) in toggles)
+        {
+            var (list, key) = (skill!.BuiltIn ? _settings.SkillsOff : _settings.Skills, System.IO.Path.GetFileName(skill.Folder));
+            list.RemoveAll(k => k.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (on != skill.BuiltIn) // as SetSkill: a user skill on, or a bundled one off
+                list.Add(key);
+        }
+        if (Flag("favoritesOnly") is { } favoritesOnly)
+            _settings.SlashFavoritesOnly = favoritesOnly;
+        _settings.Save();
+        return Composer(shared);
+    }
 
     // ---- sync/share: this PC first, then the owner's other PCs on the tailnet, each asked for its /api/hello (MainWindow.WebPcs).
     public async Task<object> Pcs()
@@ -886,6 +974,40 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             var (sy, system) = Call("GET", "/api/system");
             Check(sy == 200 && system.GetProperty("pcs").EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } me && me.GetProperty("self").GetBoolean()
                 && me.GetProperty("status").GetString() == "ok" && me.GetProperty("now").GetProperty("ramTotal").GetInt64() > 0, "system: " + system);
+
+            // The composer: read and set through /api/composer, and the next send's request carries the choices (effort, search, research, skills).
+            System.IO.File.WriteAllText(workerConfig, templateText); // the planner on the thinking template model again, whatever the checks above set
+            Directory.CreateDirectory(Path.Combine(wf, "skills", "demo"));
+            System.IO.File.WriteAllText(Path.Combine(wf, "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: A demo\n---\nbody");
+            JsonNode? composed = null;
+            var cHost = new HeadlessHost(ui, () => null)
+            {
+                WorkflowRoot = () => wf,
+                StartEngine = i => { composed = JsonNode.Parse(System.IO.File.ReadAllText(i.ArgumentList[i.ArgumentList.IndexOf("--chat") + 1])); return new Process(); },
+            };
+            var capi = new WebApi(cHost, ui);
+            (int, JsonElement) Compose(string method, string json = "")
+            {
+                var (status, body) = capi.Handle(method, "/api/composer", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes(json), "", null).GetAwaiter().GetResult();
+                return (status, JsonSerializer.SerializeToElement(body));
+            }
+            var (cg, comp) = Compose("GET");
+            Check(cg == 200 && comp.GetProperty("worker").GetString() == "planner" && comp.GetProperty("workers").EnumerateArray().Any(x => x.GetProperty("role").GetString() == "planner" && x.GetProperty("name").GetString() == "Lead")
+                && comp.GetProperty("efforts").EnumerateArray().Any(x => x.GetString() == "high") && comp.GetProperty("effort").GetString() == "" && !comp.GetProperty("research").GetBoolean()
+                && comp.GetProperty("skills").EnumerateArray().Any(x => x.GetProperty("name").GetString() == "demo" && x.GetProperty("on").GetBoolean())
+                && comp.GetProperty("imageGen").GetProperty("models").GetArrayLength() == 0, "composer read: " + comp);
+            var (ce, effortSet) = Compose("POST", """{"effort":"high"}""");
+            Check(ce == 200 && effortSet.GetProperty("effort").GetString() == "high" && AppSettings.Load().ChatEffort == "high", "composer effort is saved: " + effortSet);
+            Check(Compose("POST", """{"research":true}""").Item2.GetProperty("search").GetBoolean() && AppSettings.Load() is { UseResearch: true, UseSearch: true }, "research turns search on");
+            Check(Compose("POST", """{"skills":[{"name":"demo","on":false}],"favoritesOnly":true,"vision":false}""").Item1 == 200 && AppSettings.Load() is { SlashFavoritesOnly: true, UseVision: false } fav && fav.SkillsOff.Contains("demo"), "skills, favoritesOnly and vision are saved");
+            Check(Compose("POST", """{"effort":"loud"}""").Item1 == 400 && Compose("POST", """{"worker":"nobody"}""").Item1 == 400 && Compose("POST", """{"skills":[{"name":"nope","on":true}]}""").Item1 == 400, "an invalid effort, worker or skill is 400");
+            Check(Compose("POST", """{"imageGen":{"aspect":"1:1"}}""").Item1 == 501, "an imageGen set is refused");
+            var (csent, csBody) = new WebApi(cHost, ui).Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes("""{"text":"hi"}"""), "", null).GetAwaiter().GetResult();
+            Check(csent == 200 && composed is not null && (string?)composed["effort"] == "high" && (bool?)composed["research"] == true && (bool?)composed["search"] == true && (bool?)composed["vision"] == false
+                && composed["skills"]!.AsArray().Count == 0, "the next send carries the composer's choices: " + composed);
+            Compose("POST", """{"effort":"","research":false,"vision":true,"favoritesOnly":false,"skills":[{"name":"demo","on":true}]}""");
+            for (var i = 0; i < 100 && ui.InvokeAsync(() => cHost.RunningId).GetAwaiter().GetResult() is not null; i++)
+                Thread.Sleep(50);
 
             // An engine run that throws (here: a process never started) still ends: RunningId is cleared, the failure saved as
             // the reply, the run files are under the data folder (request.json deleted), and the next Send is taken.
