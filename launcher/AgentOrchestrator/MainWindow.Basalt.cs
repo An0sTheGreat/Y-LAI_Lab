@@ -294,7 +294,7 @@ public partial class MainWindow
             if (preset is not null)
                 _settings.BasaltPreset = preset;
             if (_settings.ShareHost.Length == 0 && BasaltPresetNamed(_settings.BasaltPresets, preset) is { } p)
-                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve) = (p.Context, p.Kv, p.Spec, p.OneAtATime, p.RamReserve);
+                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident) = (p.Context, p.Kv, p.Spec, p.OneAtATime, p.RamReserve, p.KvResident);
             _settings.Save();
         }
         return BasaltActAsync((pack, vision, preset));
@@ -359,7 +359,7 @@ public partial class MainWindow
             return null;
         if (preset is not null)
             (pack, vision, context) = (preset.Pack, preset.Vision, preset.Context);
-        var (kv, spec, oneAtATime, ram) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve);
+        var (kv, spec, oneAtATime, ram, resident) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve, preset.KvResident) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident);
         var dir = BasaltModelsDir;
         var packs = Basalt.FindPacks(dir);
         if (packs.Count == 0)
@@ -388,7 +388,7 @@ public partial class MainWindow
         await StrataMakeWayAsync("Basalt");
         if (gen != _basaltGen)
             return null; // stopped meanwhile
-        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram), log);
+        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram, resident), log);
         Forget(BasaltEndedAsync(server, gen));
         Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}, context {size / 1024}k, port {_settings.BasaltPort})");
         return null;
@@ -615,9 +615,9 @@ public partial class MainWindow
                 ram = new ComboBox { Tag = "RAM reserve", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(ram, "RAM reserve");
                 foreach (var gb in Basalt.RamReserves)
-                    ram.Items.Add(new ComboBoxItem { Content = $"{gb} GB", Tag = gb * 1024 });
+                    ram.Items.Add(new ComboBoxItem { Content = gb == 0 ? "Off" : $"{gb} GB", Tag = gb * 1024 });
                 SelectRam(ram, _settings.BasaltRamReserve);
-                PopoverRow(body, ram, "RAM reserve", "RAM kept free for other programs. Raise it if replies stop with \"RAM low\"; more leaves less RAM for experts");
+                PopoverRow(body, ram, "RAM reserve", "RAM kept free for other programs; replies stop when free RAM stays under it. Off: never stopped, as Strata");
             }
             if (preset is not null)
             {
@@ -1246,7 +1246,7 @@ public partial class MainWindow
             SmokeClick(BasaltPill);
             if (_basaltPopover is not { IsOpen: true, Child: var card26 } || SmokeFind<ComboBox>(card26, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2 } presetBox
                 || (presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Fast" || SmokeFind<ComboBox>(card26, c => "Model".Equals(c.Tag)) is not { } modelBox
-                || SmokeFind<ComboBox>(card26, c => "RAM reserve".Equals(c.Tag)) is not { Items.Count: 7, SelectedItem: ComboBoxItem { Content: "10 GB" } })
+                || SmokeFind<ComboBox>(card26, c => "RAM reserve".Equals(c.Tag)) is not { Items.Count: 8, SelectedItem: ComboBoxItem { Content: "10 GB" } })
                 return Fail("26: the popover does not show Custom and Fast, Fast chosen with its 10 GB RAM reserve");
             modelBox.SelectedItem = modelBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "one");
             if ((presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Custom")
