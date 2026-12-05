@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -37,8 +38,11 @@ def feeds(folder: Path) -> list:
 
 
 def _save_feeds(folder: Path, items: list) -> list:
+    """Written whole or not at all: a temp file beside it, then swapped in (a crash mid-write never leaves a torn list)."""
     Path(folder).mkdir(parents=True, exist_ok=True)
-    (Path(folder) / "feeds.json").write_text(json.dumps(items, indent=2), encoding="utf-8")
+    tmp = Path(folder) / "feeds.json.tmp"
+    tmp.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    os.replace(tmp, Path(folder) / "feeds.json")
     return items
 
 
