@@ -39,6 +39,12 @@ public static class ApiKeys
         return label;
     }
 
+    // Whether Save accepts the label (the CLI checks it before it reads a secret).
+    internal static bool ValidLabel(string? label) => label?.Trim() is { Length: > 0 and <= 40 } l && !l.Any(char.IsControl);
+
+    // What SecretStore holds for a saved key ("secret-tool:<id>" or "file:<id>"); null when none.
+    internal static string? StoredRef(string name, string label) => Load().TryGetValue(name, out var v) ? v.Keys.GetValueOrDefault(label.Trim()) : null;
+
     private static Dictionary<string, Var> Load()
     {
         try

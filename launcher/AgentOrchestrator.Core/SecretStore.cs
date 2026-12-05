@@ -61,6 +61,9 @@ public static class SecretStore
             File.Delete(SecretFile(stored[OwnFile.Length..]));
     }
 
+    // The file a stored "file:<label>" value names; null for any other value.
+    internal static string? FileOf(string stored) => stored.StartsWith(OwnFile, StringComparison.Ordinal) ? SecretFile(stored[OwnFile.Length..]) : null;
+
     // A stored value that names its secret ("secret-tool:…", "file:…"); a DPAPI blob is base64, which has no ':'.
     internal static bool Named(string stored) => stored.Contains(':');
 
