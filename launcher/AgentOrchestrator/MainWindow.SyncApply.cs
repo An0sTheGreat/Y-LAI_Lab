@@ -566,10 +566,17 @@ public partial class MainWindow
         await _storesOne.WaitAsync();
         try
         {
+            // Frozen again after each await: a mode switch's stores are not this mode's (SwapProfiles waits for this lock too)
+            if (_settings.Frozen)
+                return;
             if (records.Where(r => r.Kind == "memory-item").ToList() is { Count: > 0 } items)
                 memory = await ImportMemoryRecordsAsync(items);
+            if (_settings.Frozen)
+                return;
             if (records.Any(r => r.Kind == "feed"))
                 await SetFeedsAsync();
+            if (_settings.Frozen)
+                return;
             ApplySkills(records.Where(r => r.Kind == "skill").Select(r => r.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList());
         }
         catch (Exception x) { Log("Sync: memory or feeds from another PC were not applied: " + x.Message); }

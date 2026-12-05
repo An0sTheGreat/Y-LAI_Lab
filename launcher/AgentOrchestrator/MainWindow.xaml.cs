@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         ApiKeys.ApplyAll(); // keys typed into the app, before anything reads a key variable
+        _switchUnfinished = Profiles.UnfinishedSwitch(Profiles.Folder, _settings); // before anything syncs, scans or saves (MainWindow.Modes.cs)
         if (_settings.SyncMode == "") // settings from before modes: the one-time pick (Profiles.Decide)
         {
             _settings.SyncMode = Profiles.Decide(_settings);

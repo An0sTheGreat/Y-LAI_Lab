@@ -39,16 +39,39 @@ internal static class Profiles
     // A mode's own memory, skills and Knowledge feeds while another mode runs (SwapStores). <data>\sync\skills-here.json is not
     // among them: it describes the Synced skills folder, and Local never scans, so it stays with Synced.
     public static string StoreFolder(string profile) => Path.Combine(Folder, profile);
+    // On disk ({"from","to","time"}) from before a swap's first copy or move until the switch is whole: written by SwapStores,
+    // deleted by it after a complete move-back, else by SwapProfiles once settings.json is written or the stores are swapped back.
+    public static string SwappingPath => Path.Combine(Folder, "swapping");
 
-    // The live stores (<data>\skills, memory.db with its -wal and -shm, feeds.json) go into StoreFolder(from), and StoreFolder(to)'s
-    // take their place; a `to` with no StoreFolder yet starts as a copy of the outgoing ones. All or nothing: a step that fails (a
-    // memory.db held open by an engine) moves everything back and returns the problem. null: swapped.
+    // At start: a switch that never finished (a crash, a failed move-back) leaves the marker. Then the app runs Frozen (no sync,
+    // scan or apply, no settings saved) and the returned line says where the data is; nothing is moved back by itself.
+    public static string? UnfinishedSwitch(string folder, AppSettings settings)
+    {
+        var marker = Path.Combine(folder, "swapping");
+        if (!File.Exists(marker))
+            return null;
+        settings.Frozen = true;
+        var (from, to) = ("one mode", "another");
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(marker)) is JsonObject m)
+                (from, to) = (m["from"]?.ToString() ?? from, m["to"]?.ToString() ?? to);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { }
+        return $"A mode switch from {from} to {to} didn't finish; your data is safe in {Path.Combine(folder, from)}, {Path.Combine(folder, to)}, "
+            + $"{AppSettings.SkillsRoot} and {LauncherLogic.LearningFolder}. Syncing is off: put each mode's memory, skills and feeds back, then delete {marker} and restart.";
+    }
+
+    // The live stores (<data>\skills, memory.db with its -journal, -wal and -shm, feeds.json) go into StoreFolder(from), and
+    // StoreFolder(to)'s take their place; a `to` with no StoreFolder yet starts as a copy of the outgoing ones. All or nothing: a
+    // step that fails (a memory.db held open by an engine) moves everything back and returns the problem. null: swapped, and the
+    // SwappingPath marker is left for the caller to delete once the switch is whole. A marker there before (a swap back) is kept.
     public static string? SwapStores(string dataRoot, string learning, string from, string to)
     {
         if (from == to)
             return null;
         string[] live = [Path.Combine(dataRoot, "skills"), Path.Combine(learning, "feeds.json"),
-            .. new[] { "", "-wal", "-shm" }.Select(end => Path.Combine(learning, "memory.db" + end))];
+            .. new[] { "", "-journal", "-wal", "-shm" }.Select(end => Path.Combine(learning, "memory.db" + end))];
         var (outgoing, incoming) = (StoreFolder(from), StoreFolder(to));
         static string In(string folder, string path) => Path.Combine(folder, Path.GetFileName(path));
         static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
@@ -71,17 +94,22 @@ internal static class Profiles
                 Copy(entry, Path.Combine(target, Path.GetFileName(entry)));
         }
 
-        if (live.FirstOrDefault(p => Exists(p) && Exists(In(outgoing, p))) is { } clash)
+        // anything already in StoreFolder(from), even a stale -wal with no live one, would be paired with the moved memory.db
+        if (live.FirstOrDefault(p => Exists(In(outgoing, p))) is { } clash)
             return $"{In(outgoing, clash)} is in the way: move it out of {outgoing}, then switch";
         var first = !Directory.Exists(incoming);
         var madeOutgoing = !Directory.Exists(outgoing);
+        var marked = !File.Exists(SwappingPath);
         var done = new List<(string Source, string Target)>();
         try
         {
+            Directory.CreateDirectory(Folder);
+            if (marked)
+                File.WriteAllText(SwappingPath, new JsonObject { ["from"] = from, ["to"] = to, ["time"] = DateTime.UtcNow.ToString("o") }.ToJsonString());
+            Directory.CreateDirectory(incoming); // before the copy: with no skills folder, feeds.json and memory.db are copied into it
             if (first) // a first `to` starts as a copy: the outgoing stores stay whole, moved below like any other switch
                 foreach (var p in live.Where(Exists))
                     Copy(p, In(incoming, p));
-            Directory.CreateDirectory(incoming);
             Directory.CreateDirectory(outgoing);
             Directory.CreateDirectory(learning);
             foreach (var p in live.Where(Exists))
@@ -111,6 +139,15 @@ internal static class Profiles
                     LauncherLogic.Recycle(incoming);
                 if (madeOutgoing && Directory.Exists(outgoing) && !Directory.EnumerateFileSystemEntries(outgoing).Any())
                     Directory.Delete(outgoing);
+            }
+            catch (Exception y) when (y is IOException or UnauthorizedAccessException or OperationCanceledException) // a cancelled error dialog
+            {
+                problem = $"{problem}; the first copy in {incoming} was left there: {y.Message}";
+            }
+            try
+            {
+                if (marked && back) // whole again: nothing to warn about at the next start
+                    File.Delete(SwappingPath);
             }
             catch (Exception y) when (y is IOException or UnauthorizedAccessException) { }
             return problem;
@@ -272,6 +309,7 @@ internal static class Profiles
                 File.WriteAllText(Path.Combine(skills, "mine", "SKILL.md"), "synced skill");
                 File.WriteAllBytes(Path.Combine(learning, "memory.db"), [1, 2, 3]);
                 File.WriteAllBytes(Path.Combine(learning, "memory.db-wal"), [4, 5]);
+                File.WriteAllBytes(Path.Combine(learning, "memory.db-journal"), [6]); // memory.py's rollback journal
                 File.WriteAllText(Path.Combine(learning, "feeds.json"), """[{"url":"https://synced.example/rss"}]""");
                 static string Tree(string dir) => !Directory.Exists(dir) ? "" : string.Join("|", Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
                     .Select(f => Path.GetRelativePath(dir, f)).Order().Select(f => f + "=" + Convert.ToBase64String(File.ReadAllBytes(Path.Combine(dir, f)))));
@@ -279,12 +317,17 @@ internal static class Profiles
                 Assert(SwapStores(stores, learning, "synced", "local") is null && Tree(skills) + "#" + Tree(learning) == syncedStores
                     && File.ReadAllText(Path.Combine(StoreFolder("synced"), "skills", "mine", "SKILL.md")) == "synced skill"
                     && File.Exists(Path.Combine(StoreFolder("synced"), "memory.db-wal")) && Tree(StoreFolder("local")) == "","a first Local starts as a copy of the synced stores, kept in StoreFolder(synced)");
+                Assert(File.Exists(Path.Combine(StoreFolder("synced"), "memory.db-journal")) && !File.Exists(Path.Combine(StoreFolder("local"), "memory.db-journal")),
+                    "memory.db-journal goes with memory.db into StoreFolder(synced)");
+                Assert(File.Exists(SwappingPath), "a swap leaves the marker until the switch is whole");
+                File.Delete(SwappingPath); // as SwapProfiles once settings.json is written
                 File.WriteAllText(Path.Combine(skills, "mine", "SKILL.md"), "local edit");
                 Directory.CreateDirectory(Path.Combine(skills, "local-only"));
                 File.WriteAllText(Path.Combine(skills, "local-only", "SKILL.md"), "local skill");
                 File.WriteAllBytes(Path.Combine(learning, "memory.db"), [9]);
                 Assert(SwapStores(stores, learning, "local", "synced") is null && Tree(skills) + "#" + Tree(learning) == syncedStores,
                     "back to Synced: its memory.db, skills and feeds byte-identical");
+                File.Delete(SwappingPath);
                 Assert(File.ReadAllText(Path.Combine(StoreFolder("local"), "skills", "local-only", "SKILL.md")) == "local skill"
                     && File.ReadAllBytes(Path.Combine(StoreFolder("local"), "memory.db")).SequenceEqual(new byte[] { 9 }), "Local's own skill and memory stay in StoreFolder(local)");
                 var everything = Tree(stores);
@@ -292,6 +335,28 @@ internal static class Profiles
                 using (new FileStream(Path.Combine(learning, "memory.db"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) // as an engine holding it
                     lockedProblem = SwapStores(stores, learning, "synced", "local");
                 Assert(lockedProblem is not null && Tree(stores) == everything, $"a locked memory.db stops the swap and leaves every file where it was ({lockedProblem})");
+                File.WriteAllBytes(Path.Combine(StoreFolder("synced"), "memory.db-shm"), [7]); // stale, with no live -shm
+                Assert(SwapStores(stores, learning, "synced", "local") is not null && File.Exists(Path.Combine(learning, "memory.db")),
+                    "anything already in StoreFolder(from) refuses the swap");
+                File.Delete(Path.Combine(StoreFolder("synced"), "memory.db-shm"));
+
+                // a first switch on a PC with no skills folder
+                var bare = Path.Combine(root, "bare");
+                Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", bare);
+                var bareLearning = Path.Combine(bare, "learning");
+                Directory.CreateDirectory(bareLearning);
+                File.WriteAllBytes(Path.Combine(bareLearning, "memory.db"), [1]);
+                File.WriteAllText(Path.Combine(bareLearning, "feeds.json"), "[]");
+                var noSkills = SwapStores(bare, bareLearning, "synced", "local");
+                Assert(noSkills is null && File.Exists(Path.Combine(StoreFolder("synced"), "memory.db")) && File.Exists(Path.Combine(bareLearning, "memory.db")),
+                    $"a first switch with no skills folder swaps ({noSkills})");
+
+                // the start-up check: a marker left by an unfinished switch freezes the app and says where the data is
+                var start = new AppSettings();
+                Assert(UnfinishedSwitch(Path.Combine(root, "no-profiles"), start) is null && !start.Frozen, "no marker: the app starts as usual");
+                File.WriteAllText(SwappingPath, """{"from":"synced","to":"local","time":"2026-12-04T00:00:00Z"}""");
+                Assert(UnfinishedSwitch(Folder, start) is { } line && line.Contains(StoreFolder("synced")) && line.Contains(StoreFolder("local")) && start.Frozen,
+                    "a marker at start: Frozen, and the line names each mode's folder");
             }
             finally { Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", data); }
         }

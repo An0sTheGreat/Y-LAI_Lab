@@ -1284,6 +1284,10 @@
                                         Click="SwitchToLocal_Click" AutomationProperties.Name="Switch to Local" />
                             </StackPanel>
                         </Border>
+                        <Border x:Name="SwitchUnfinishedBanner" Visibility="Collapsed" Margin="0,6,0,0" Padding="10,8" Background="{DynamicResource Card}" BorderBrush="#FF667A"
+                                BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}">
+                            <TextBlock x:Name="SwitchUnfinishedText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
+                        </Border>
                     </StackPanel>
                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,12,12">
