@@ -78,7 +78,7 @@ public partial class MainWindow
         await _syncOne.WaitAsync();
         try
         {
-            if (_sync.Pulled == 0 && _sync.Epoch.Length == 0) // a first join: nothing pulled from a primary yet
+            if (_sync.Pulled == 0 && _sync.Epoch.Length == 0 && !_sync.Forgot) // a first join: nothing pulled from a primary yet, once
             {
                 if (!await KeepLocalAsync())
                     return; // never apply the primary's over a setup not kept

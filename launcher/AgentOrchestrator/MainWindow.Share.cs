@@ -61,16 +61,24 @@ public partial class MainWindow
     // Changing the primary (SYNCED-BUILD.md, option A), asked first: the old primary's synced setup comes here (one full sync), and
     // this PC's own setup is kept as its Local profile. The store keeps its records; its first answer as the primary mints a new
     // epoch (SyncStore.Exchange), so every device sends and pulls everything again. The old primary steps down when it next pairs.
-    private async Task<bool> TakeOverPrimaryAsync()
+    // Refused in Local mode: its sync store still holds the Synced records, so its scans as the primary would tombstone every synced
+    // feed and skill not in its Local stores. confirmed: the question already answered (StoreSyncSmoke).
+    private async Task<bool> TakeOverPrimaryAsync(bool confirmed = false)
     {
+        if (_settings.SyncMode == "local")
+        {
+            Toast("Switch this PC to Synced first, then make it the primary", "#F7C873");
+            return false;
+        }
         var name = _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost;
-        if (AskDialog("Make this PC the primary?", $"{name}'s synced setup is copied here first; this PC's own setup is kept as its Local profile.", "Make primary") is null)
+        if (!confirmed && AskDialog("Make this PC the primary?", $"{name}'s synced setup is copied here first; this PC's own setup is kept as its Local profile.", "Make primary") is null)
             return false;
         ShareToggle.IsEnabled = false;
         try
         {
+            var synced = _syncedAt;
             await SyncNowAsync();
-            if (_syncOffline || _syncNeedsUpdate)
+            if (_syncedAt == synced) // only a whole exchange stamps it: not run (Frozen, a first join not kept) or refused (401, 426, 503...)
             {
                 Toast($"{name}'s synced setup could not be copied here, so this PC was not made the primary", "#FF667A");
                 return false;
