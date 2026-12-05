@@ -140,31 +140,58 @@ test('swipeIntent: a quick flat swipe right, a pull down from the top; diagonals
 });
 
 test('pressOnce: a touch press acts on pointerdown and its click is swallowed (one press, one action)', () => {
-  let n = 0, t = 0;
-  const p = pressOnce(() => n++, 1000, () => t);
+  let n = 0;
+  const p = pressOnce(() => n++);
   p.down({ pointerType: 'touch' });
   assert.equal(n, 1);
-  t = 50; p.click({ detail: 1 });
+  p.click({ detail: 1 });
   assert.equal(n, 1);
 });
 
-test('pressOnce: a pen press whose click never arrives acts once, and a later keyboard click acts', () => {
-  let n = 0, t = 0;
-  const p = pressOnce(() => n++, 1000, () => t);
-  p.down({ pointerType: 'pen' });
+test('pressOnce: a press held for a long time still acts once (no time window)', (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  let n = 0;
+  const p = pressOnce(() => n++);
+  p.down({ pointerType: 'touch' });
+  t.mock.timers.tick(5000); // finger held well past a second before the click arrives
+  p.click({ detail: 1 });
   assert.equal(n, 1);
-  t = 100; p.click({ detail: 0 });
+});
+
+test('pressOnce: a touch press on a disabled button does nothing', () => {
+  let n = 0;
+  const p = pressOnce(() => n++);
+  p.down({ pointerType: 'touch', currentTarget: { disabled: true } });
+  assert.equal(n, 0);
+  p.down({ pointerType: 'touch', currentTarget: { disabled: false } });
+  assert.equal(n, 1);
+});
+
+test('pressOnce: a cancelled touch press leaves no stale arm for a later mouse click', () => {
+  let n = 0;
+  const p = pressOnce(() => n++);
+  p.down({ pointerType: 'touch' }); // scroll takeover: pointercancel, no click
+  assert.equal(n, 1);
+  p.down({ pointerType: 'mouse' });
+  p.click({ detail: 1 });
   assert.equal(n, 2);
 });
 
-test('pressOnce: a mouse press acts on click only; a stale click after a touch is a new press', () => {
-  let n = 0, t = 0;
-  const p = pressOnce(() => n++, 1000, () => t);
+test('pressOnce: a mouse click acts, and a keyboard click acts', () => {
+  let n = 0;
+  const p = pressOnce(() => n++);
   p.down({ pointerType: 'mouse' });
   assert.equal(n, 0);
   p.click({ detail: 1 });
   assert.equal(n, 1);
-  p.down({ pointerType: 'touch' });
-  t = 5000; p.click({ detail: 1 });
-  assert.equal(n, 3);
+  p.click({ detail: 0 });
+  assert.equal(n, 2);
+});
+
+test('pressOnce: a keyboard click after a touch press whose click never came acts', () => {
+  let n = 0;
+  const p = pressOnce(() => n++);
+  p.down({ pointerType: 'pen' });
+  p.click({ detail: 0 });
+  assert.equal(n, 2);
 });
