@@ -62,8 +62,14 @@ public partial class MainWindow
     // describes that network's Synced setup, not this PC's live Local stores, so its scans as the primary would tombstone every
     // synced feed and skill missing here on every device that pairs. It starts empty instead (records.json kept aside as a backup):
     // its scans only add. Deletions made on the old network are forgotten, so a pairing device may bring those items back.
+    // Synced and still connected (so its primary is not answering): refused, or there would be two primaries.
     private async Task<bool> FreshPrimaryStoreAsync(string? folder = null)
     {
+        if (_settings.SyncMode != "local" && ConnectedToPrimary)
+        {
+            Toast($"{PrimaryLabel} (the primary) isn't answering. Make this PC the primary once it's back, or disconnect from it first.", "#F7C873");
+            return false;
+        }
         if (_settings.SyncMode != "local" || _sync.PrimaryName.Length == 0 || _sync.PrimaryName == Environment.MachineName)
             return true;
         folder ??= Path.Combine(AppSettings.DataRoot, "sync");
@@ -104,6 +110,8 @@ public partial class MainWindow
     // epoch (SyncStore.Exchange), so every device sends and pulls everything again. The old primary steps down when it next pairs.
     // Refused in Local mode: its sync store still holds the Synced records, so its scans as the primary would tombstone every synced
     // feed and skill not in its Local stores. confirmed: the question already answered (StoreSyncSmoke).
+    private string PrimaryLabel => _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost;
+
     private async Task<bool> TakeOverPrimaryAsync(bool confirmed = false)
     {
         if (_settings.SyncMode == "local")
@@ -111,7 +119,7 @@ public partial class MainWindow
             Toast("Switch this PC to Synced first, then make it the primary", "#F7C873");
             return false;
         }
-        var name = _sync.PrimaryName.Length > 0 ? _sync.PrimaryName : _settings.ShareHost;
+        var name = PrimaryLabel;
         if (!confirmed && AskDialog("Make this PC the primary?", $"{name}'s synced setup is copied here first; this PC's own setup is kept as its Local profile.", "Make primary") is null)
             return false;
         ShareToggle.IsEnabled = false;

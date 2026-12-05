@@ -80,16 +80,30 @@ public partial class MainWindow
         await _syncOne.WaitAsync();
         try
         {
-            if (_sync.Pulled == 0 && _sync.Epoch.Length == 0 && !_sync.Forgot) // a first join: nothing pulled from a primary yet, once
-            {
-                if (!await KeepLocalAsync())
-                    return; // never apply the primary's over a setup not kept
-                _sync.Forget(FirstJoinKinds); // memory, skills and feeds stay: they merge as a union
-            }
             _syncing = true;
             SyncStateChanged?.Invoke();
             var (primary, key) = (ModelShare.ImagesUrl(_settings.ShareHost), WebKey(ModelShare.KeyEnv) ?? "");
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            if (_sync.Pulled == 0 && _sync.Epoch.Length == 0 && !_sync.Forgot) // a first join: nothing pulled from a primary yet, once
+            {
+                // An empty probe first (Since past every Version: no records back): a primary not reachable, or too old to sync
+                // (404), leaves the first join for later rather than spending it. Any other answer proves the endpoint.
+                try { await ImageShare.SyncAsync(http, primary, key, JsonSerializer.Serialize(new SyncRequest(SyncStore.Protocol, Environment.MachineName, long.MaxValue, []), SyncStore.Web), CancellationToken.None); }
+                catch (Exception x) when (x is HttpRequestException or TaskCanceledException || x is InvalidOperationException { Message: ImageShare.CannotReach })
+                {
+                    _syncOffline = true;
+                    return;
+                }
+                catch (InvalidOperationException x) when (x.Message == ImageShare.SyncMissing)
+                {
+                    (_syncOffline, _syncNeedsUpdate) = (false, true);
+                    return;
+                }
+                catch (InvalidOperationException) { }
+                if (!await KeepLocalAsync())
+                    return; // never apply the primary's over a setup not kept
+                _sync.Forget(FirstJoinKinds); // memory, skills and feeds stay: they merge as a union
+            }
             var taken = new List<SyncRecord>(); // also the rounds' before a failure
             _syncTaking = taken; // merged before ApplyRecords hands them on: a feed scan meanwhile leaves them alone
             try
