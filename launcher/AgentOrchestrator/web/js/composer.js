@@ -66,7 +66,14 @@ if (typeof document !== 'undefined') {
   };
   // A chip tap: set with the options in hand, say "not available" on a PC without them, else load them.
   const tap = fn => { const a = chipTap(opts, off()); if (a === 'set') fn(); else if (a === 'unavailable') toast(UNAVAILABLE); else refresh().then(() => off() && toast(UNAVAILABLE)); };
-  const set = body => off() ? (toast(UNAVAILABLE), Promise.resolve()) : api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
+  const set = body => {
+    if (off()) { toast(UNAVAILABLE); return Promise.resolve(); }
+    const base = api.base; // as refresh: a 501 from this PC is remembered, so the next tap asks no more
+    return api.post('/api/composer', body).then(draw, err => {
+      if (unsupported(err)) { offBase = base; toast(UNAVAILABLE); return; }
+      fail(err); if (opts) draw(opts);
+    });
+  };
 
   function options(sel, list, value, empty) {
     if (!list.some(([v]) => v === value)) list = [[value, value || empty], ...list];
