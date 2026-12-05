@@ -4,6 +4,7 @@
 // The pure helpers below are Node-tested; the DOM part loads only in a page.
 import { api } from './api.js';
 import { h, icon } from './h.js';
+import { pressOnce } from './util.js';
 
 /* ---------- pure ---------- */
 const leaf = p => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p || '');
@@ -315,7 +316,9 @@ if (typeof document !== 'undefined') {
       view.querySelector('.seg[data-pane-group]').addEventListener('change', e => showPane(e.currentTarget.querySelector('button.on').dataset.paneOn));
       $('#starthead').addEventListener('click', () => start());
       $('#runbtn').addEventListener('click', () => start());
-      $('#runstop').addEventListener('click', () => api.post('/api/stop', { id }).then(() => refresh(), fail));
+      const runStop = pressOnce(() => api.post('/api/stop', { id }).then(() => refresh(), fail));
+      $('#runstop').addEventListener('pointerdown', runStop.down);
+      $('#runstop').addEventListener('click', runStop.click);
       $('#codepick').addEventListener('click', () => newCodeChat());
       $('#pmdtemplate').addEventListener('click', async () => {
         closeOverlays();

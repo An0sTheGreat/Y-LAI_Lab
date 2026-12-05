@@ -81,3 +81,27 @@ export function swipeIntent({ dx, dy, ms, startedAtTop, blocked }) {
   if (startedAtTop && dy >= 80 && Math.abs(dy) > 2 * Math.abs(dx)) return 'pull';
   return null;
 }
+
+// One press, one action, for a button over moving content (Stop while a reply streams). iOS cancels the `click` of a tap
+// when the page scrolls under the finger, so a touch or pen press acts on pointerdown. That press arms a swallow: the next
+// click with detail !== 0 is the same press's click and is dropped, however long the finger was held. Any later pointerdown
+// (a mouse press, or a new touch after a cancelled one that sent no click) re-decides the arm, so none goes stale. A mouse
+// press and keyboard activation (click, detail 0) act on click. A disabled button gets pointerdown but no click, so it
+// never acts. Returns { down(e), click(e) }; wire them to pointerdown and click.
+export function pressOnce(fn) {
+  let armed = false;
+  return {
+    down(e) {
+      armed = false;
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      if (e.currentTarget && e.currentTarget.disabled) return;
+      armed = true;
+      fn(e);
+    },
+    click(e) {
+      const swallow = e.detail !== 0 && armed;
+      armed = false;
+      if (!swallow) fn(e);
+    },
+  };
+}
