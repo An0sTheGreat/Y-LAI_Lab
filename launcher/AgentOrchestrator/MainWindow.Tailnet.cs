@@ -38,12 +38,15 @@ public partial class MainWindow
         {
             _tailnet = await Tailscale.StatusAsync();
             SyncStatsListener();
+            if (_settings.Frozen) // a mode switch made or unfinished: nothing synced, paired or recorded
+                return;
             if (_tailnet is { SignedIn: true } state && !_settings.ShareModels && !await SharedHostAnswersAsync())
                 await PairAsync(state);
             await SyncProfileAsync();
             await SyncFeedsAtStartAsync(); // MainWindow.FeedSync.cs
             await SyncSkillsAtStartAsync(); // MainWindow.SkillSync.cs
             await SyncMemoryOnTickAsync(); // MainWindow.MemorySync.cs
+            RecordOwnUsage(); // MainWindow.SyncApply.cs: at most once a tick
             await SyncNowAsync(); // MainWindow.Sync.cs
         }
         finally { _tailnetBusy = false; }
@@ -69,6 +72,8 @@ public partial class MainWindow
     // connected PC shows the same name and picture within a minute of a change on any of them.
     private async Task SyncProfileAsync()
     {
+        if (StoresAsRecords || _settings.SyncMode == "local") // profile and usage are records (MainWindow.SyncApply.cs) once the primary
+            return; // answers /share/sync; a PC in Local mode keeps its own (its Local profile's name, never the primary's)
         if (_settings.ShareModels || _settings.ShareHost is not { Length: > 0 } host || ApiKeys.Get(ModelShare.KeyEnv) is not { Length: > 0 } key)
             return;
         try

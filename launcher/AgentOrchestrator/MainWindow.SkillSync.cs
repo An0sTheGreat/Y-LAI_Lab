@@ -15,6 +15,8 @@ namespace AgentOrchestrator;
 // (AppSettings.SkillsSyncedHost) is a union. Changed on both: the newer edit wins and the other is kept beside it as
 // "<name>.conflict-<pc>-<time>"; deleted on one and edited on the other: the edit wins. A skill over SkillSyncCap stays on its own
 // PC. The on/off switches stay per-PC; a skill new to a PC arrives on. While the primary does not answer, the page is read-only.
+// Once the primary answers /share/sync, skills are "skill" records instead (MainWindow.SyncApply.cs) and this sync gives way; the
+// primary still serves /share/skills to a PC with an older app.
 public partial class MainWindow
 {
     internal const string SkillsOfflineLine = "Can't reach the main PC; showing this PC's last synced skills";
@@ -30,34 +32,35 @@ public partial class MainWindow
     internal sealed record SkillManifest(string Pc, List<SkillState> Skills);
     internal sealed record SkillFile(string Path, string Data, DateTime Modified);
     internal sealed record SkillFolder(string Name, List<SkillFile> Files);
+    internal sealed record SkillPayload(string Hash, DateTime Modified, List<SkillFile> Files); // a "skill" record's (MainWindow.SyncApply.cs)
 
-    private bool SkillsReadOnly => _skillsOffline && FeedsConnected; // FeedsConnected: a connected PC with the share key
+    private bool SkillsReadOnly => _skillsOffline && FeedsConnected && !StoresAsRecords; // FeedsConnected: a connected PC with the share key
 
-    // Every folder under root with a SKILL.md: a hash of its files (relative paths and bytes), its newest file's time and its size.
-    // Over SkillSyncCap: no hash (it is not read).
-    internal static List<SkillState> SkillStates(string root)
+    // Every folder under root with a SKILL.md (not a sync's own .sync-* folder): a hash of its files (relative paths and bytes),
+    // its newest file's time and its size. Over SkillSyncCap: no hash (it is not read).
+    internal static List<SkillState> SkillStates(string root) =>
+        (Directory.Exists(root) ? Directory.GetDirectories(root) : []).Where(f => !Path.GetFileName(f).StartsWith(".sync-", StringComparison.Ordinal))
+            .Select(SkillStateOf).OfType<SkillState>().ToList();
+
+    // One skill folder's state; null when it has no SKILL.md.
+    internal static SkillState? SkillStateOf(string folder)
     {
-        var states = new List<SkillState>();
-        foreach (var folder in Directory.Exists(root) ? Directory.GetDirectories(root) : [])
+        if (!File.Exists(Path.Combine(folder, "SKILL.md")))
+            return null;
+        var files = SkillFiles(folder);
+        var size = files.Sum(f => f.Info.Length);
+        var hash = "";
+        if (size <= SkillSyncCap)
         {
-            if (!File.Exists(Path.Combine(folder, "SKILL.md")))
-                continue;
-            var files = SkillFiles(folder);
-            var size = files.Sum(f => f.Info.Length);
-            var hash = "";
-            if (size <= SkillSyncCap)
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var (relative, info) in files)
             {
-                using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                foreach (var (relative, info) in files)
-                {
-                    sha.AppendData(Encoding.UTF8.GetBytes(relative + "\0" + info.Length + "\0"));
-                    sha.AppendData(File.ReadAllBytes(info.FullName));
-                }
-                hash = Convert.ToHexString(sha.GetHashAndReset());
+                sha.AppendData(Encoding.UTF8.GetBytes(relative + "\0" + info.Length + "\0"));
+                sha.AppendData(File.ReadAllBytes(info.FullName));
             }
-            states.Add(new(Path.GetFileName(folder), hash, files.Max(f => f.Info.LastWriteTimeUtc), size));
+            hash = Convert.ToHexString(sha.GetHashAndReset());
         }
-        return states;
+        return new(Path.GetFileName(folder), hash, files.Max(f => f.Info.LastWriteTimeUtc), size);
     }
 
     private static List<(string Relative, FileInfo Info)> SkillFiles(string folder) =>
@@ -71,9 +74,10 @@ public partial class MainWindow
     private static bool SkillNameOk(string name) =>
         name.Length > 0 && name is not ("." or "..") && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !name.EndsWith('.');
 
-    // The folder as sent, in place of root\<name>: written beside it first, so a refused or failed write leaves the old one.
+    // The folder as sent, in place of root\<name>: written beside it first, then swapped in, so a refused or failed write leaves
+    // the old one whole. recycle: the old folder goes there (the Recycle Bin, under its own name) instead of being deleted.
     // null = written; else why not.
-    internal static string? WriteSkillFolder(string root, SkillFolder skill)
+    internal static string? WriteSkillFolder(string root, SkillFolder skill, Action<string>? recycle = null)
     {
         if (skill.Files.Any(f => f.Path is null || f.Data is null))
             return "Each file needs a path and data";
@@ -88,7 +92,8 @@ public partial class MainWindow
         catch (FormatException) { return "A file's data is not base64"; }
         if (bytes.Sum(b => (long)b.Length) > SkillSyncCap)
             return $"{skill.Name} is over {SkillSyncCap >> 20} MB, so it stays on its own PC";
-        var (folder, staging) = (Path.Combine(root, skill.Name), Path.Combine(root, ".sync-" + Guid.NewGuid().ToString("N")));
+        var swapped = false;
+        var (folder, staging, aside) = (Path.Combine(root, skill.Name), Path.Combine(root, ".sync-" + Guid.NewGuid().ToString("N")), Path.Combine(root, ".sync-" + Guid.NewGuid().ToString("N")));
         try
         {
             for (var i = 0; i < bytes.Count; i++)
@@ -99,14 +104,26 @@ public partial class MainWindow
                 File.SetLastWriteTimeUtc(file, skill.Files[i].Modified); // the edit's own time, which decides a later conflict
             }
             if (Directory.Exists(folder))
-                Directory.Delete(folder, true);
-            Directory.Move(staging, folder);
+            {
+                if (recycle is not null)
+                    recycle(folder);
+                else
+                    Directory.Move(folder, aside); // a rename: a locked file fails it whole
+            }
+            try { Directory.Move(staging, folder); }
+            catch (IOException) when (Directory.Exists(aside))
+            {
+                Directory.Move(aside, folder); // if this fails too, the old folder stays in aside: never deleted below
+                throw;
+            }
+            swapped = true;
             return null;
         }
         finally
         {
-            if (Directory.Exists(staging))
-                Directory.Delete(staging, true);
+            foreach (var left in (swapped ? new[] { staging, aside } : [staging]).Where(Directory.Exists))
+                try { Directory.Delete(left, true); }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // a .sync-* leftover: every scan passes it by
         }
     }
 
@@ -161,7 +178,7 @@ public partial class MainWindow
     // Each Tailscale tick (MainWindow.Tailnet.cs) until one sync reaches the primary after start.
     private async Task SyncSkillsAtStartAsync()
     {
-        if (_skillsStartSynced || !FeedsConnected)
+        if (_skillsStartSynced || !FeedsConnected || StoresAsRecords)
             return;
         await SyncSkillsAsync();
         _skillsStartSynced = !_skillsOffline;
@@ -170,6 +187,14 @@ public partial class MainWindow
     // A connected PC: its skills and the primary's made the same (one sync at a time); then its Skills page redrawn.
     private async Task SyncSkillsAsync()
     {
+        if (StoresAsRecords) // skills are records (MainWindow.SyncApply.cs): a sync with the primary (its scan first; the primary
+        {                    // only scans), then the page drawn again once what it took is written
+            await SyncNowAsync();
+            await _storesOne.WaitAsync();
+            _storesOne.Release();
+            RefreshSkillsPageIfShown();
+            return;
+        }
         if (!FeedsConnected)
             return;
         await _skillsSyncing.WaitAsync();
@@ -286,7 +311,8 @@ public partial class MainWindow
         var bundled = _workflowRoot is null ? null : Path.Combine(_workflowRoot, "skills");
         string Bundled() => bundled is null ? "" : string.Join(" ", SkillStates(bundled).Select(s => s.Name + s.Hash + s.Modified.Ticks));
         var bundledBefore = Bundled();
-        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => Task.FromResult(ServeSkills(r, theirs)));
+        var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", (r, _) => Task.FromResult(r.Path == ImageShare.SyncPath
+            ? ImageShare.Error(404, "No such path: " + r.Path) : ServeSkills(r, theirs))); // an older primary: the record sync stays off
         void Write(string folder, string name, string body, DateTime? when = null)
         {
             Directory.CreateDirectory(Path.Combine(folder, name));
@@ -310,7 +336,7 @@ public partial class MainWindow
         }
         try
         {
-            (_settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SyncMode) = ("127.0.0.1", false, "", "synced"); // Local mode never syncs
+            (_settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SyncMode, _syncNeedsUpdate) = ("127.0.0.1", false, "", "synced", true); // Local mode never syncs
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Directory.CreateDirectory(theirs);
             Write(mine, "smoke-here", "made here");
@@ -356,7 +382,7 @@ public partial class MainWindow
             primary.Dispose();
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SkillsSyncedHost, _settings.SkillsSynced, _settings.Skills, _settings.SyncMode) = (root, host, sharing, syncedHost, synced, on, mode);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, keyBefore);
-            (_skillsOffline, _skillsNote) = (false, null);
+            (_skillsOffline, _skillsNote, _syncNeedsUpdate) = (false, null, false);
             foreach (var folder in new[] { theirs }.Concat(Directory.Exists(mine) ? Directory.GetDirectories(mine, "smoke-*") : []))
                 if (Directory.Exists(folder))
                     Directory.Delete(folder, true);

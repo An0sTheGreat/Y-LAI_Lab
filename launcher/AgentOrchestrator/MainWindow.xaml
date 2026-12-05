@@ -1293,6 +1293,10 @@
                                         Click="SwitchToLocal_Click" AutomationProperties.Name="Switch to Local" />
                             </StackPanel>
                         </Border>
+                        <Border x:Name="SwitchUnfinishedBanner" Visibility="Collapsed" Margin="0,6,0,0" Padding="10,8" Background="{DynamicResource Card}" BorderBrush="#FF667A"
+                                BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}">
+                            <TextBlock x:Name="SwitchUnfinishedText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
+                        </Border>
                     </StackPanel>
                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,12,12">
@@ -1357,10 +1361,16 @@
                         </Grid>
                         <Grid Margin="8,0,8,8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <Button x:Name="CallMicModeButton" Grid.Column="0" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0" HorizontalAlignment="Right"
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="UpdateButton" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0" Visibility="Collapsed"
+                                    Click="UpdateButton_Click" ToolTip="Update available" AutomationProperties.Name="Update available">
+                                <TextBlock Text="&#xE896;" Style="{StaticResource RailGlyph}" FontSize="14" Foreground="{DynamicResource Accent}" />
+                            </Button>
+                            <Button x:Name="CallMicModeButton" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0"
                                     Visibility="Collapsed" Click="CallMicMode_Click" ToolTip="Open mic" AutomationProperties.Name="Open mic">
                                 <TextBlock x:Name="CallMicModeGlyph" Text="&#xE720;" Style="{StaticResource RailGlyph}" FontSize="14" />
                             </Button>
+                            </StackPanel>
                             <Button x:Name="CallButton" Grid.Column="1" Style="{StaticResource CallButtonStyle}" Click="CallButton_Click" ToolTipService.ShowOnDisabled="True"
                                     ToolTip="Start a call" AutomationProperties.Name="Start a call">
                                 <TextBlock x:Name="CallGlyph" Text="&#xE717;" Style="{StaticResource RailGlyph}" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
@@ -1448,6 +1458,8 @@
                  worker's settings (MainWindow.WorkerTabs.cs); in place of Code and Chat while open -->
             <Grid x:Name="ModelSettingsView" Grid.Column="1" Visibility="Collapsed">
               <DockPanel x:Name="ModelSettingsPage" Tag="ModelSettingsPage" Margin="19,8,19,0">
+                <!-- Where a change here goes (SyncScopeLine, MainWindow.Sync.cs) -->
+                <TextBlock x:Name="ModelScopeText" DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
                 <!-- Header: the title and the workflow presets left; Connection and Target agent in a pill exactly centred (the
                      right column balances the left); too narrow for that, they stack centred (MainWindow.WorkerTabs.cs). -->
                 <Grid DockPanel.Dock="Top" MinHeight="64" Margin="0,0,0,14">
@@ -2077,7 +2089,10 @@
                     </StackPanel>
                 </DockPanel>
                 <Border Grid.Column="1" Width="1" Background="{DynamicResource Border}" />
-                <ScrollViewer x:Name="SettingsScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,0,8,0">
+                <!-- Where a change here goes (SyncScopeLine, filled by OpenSettings) -->
+                <DockPanel Grid.Column="2">
+                <TextBlock x:Name="SyncScopeText" DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="28,0,8,16" />
+                <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="28,0,8,0">
                 <Grid x:Name="SettingsPages">
                     <StackPanel Tag="General">
                         <TextBlock Text="General" FontFamily="{StaticResource DisplayFont}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
@@ -2327,7 +2342,7 @@
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Share models (MainWindow.Share.cs, ModelShare.cs): llama-server on 127.0.0.1 behind the image server on the Tailscale IP; Connect on the other PC -->
-                        <TextBlock Text="This PC is the primary" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <TextBlock x:Name="ShareTitleText" Text="This PC is the primary" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
                         <DockPanel Margin="0,14,0,0">
                             <ToggleButton x:Name="ShareToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="ShareToggle_Click" VerticalAlignment="Center"
                                           AutomationProperties.Name="This PC is the primary" />
@@ -2409,6 +2424,7 @@
                     </StackPanel>
                 </Grid>
                 </ScrollViewer>
+                </DockPanel>
             </Grid>
             </Border>
         </Grid>

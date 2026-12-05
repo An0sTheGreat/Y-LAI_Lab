@@ -486,7 +486,7 @@ public partial class MainWindow
             : new LauncherLogic.RemoteRole($"http://127.0.0.1:{_settings.BasaltPort}/v1", model, Basalt.KeyEnv, "600");
         if (card.Config.Remote == remote)
             return;
-        SetCustomRemote(card, remote);
+        SetCustomRemote(card, remote); // exempt from the worker lock on purpose: Basalt's worker follows the model Basalt runs
         SyncCustomWorkers();
         SaveWorkers();
         Log($"{card.Title}: Basalt at {remote.BaseUrl}");

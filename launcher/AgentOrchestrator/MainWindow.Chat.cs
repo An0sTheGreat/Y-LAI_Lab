@@ -149,19 +149,7 @@ public partial class MainWindow
         RefreshPonytailSetting();
         if (CardFor(_settings.ChatWorker) is null)
             _settings.ChatWorker = "planner";
-        ChatKeepToggle.IsChecked = _settings.ChatKeepLoaded;
-        RefreshMultiModel();
-        CenterChatToggle.IsChecked = _settings.CenterChat;
-        ContextPercentToggle.IsChecked = _settings.ContextPercent;
-        SuggestNextToggle.IsChecked = _settings.SuggestNext;
-        ChatThinkingToggle.IsChecked = CodeThinkingToggle.IsChecked = _settings.ViewThinking;
-        CodeReviewerToggle.IsChecked = _settings.ReviewEveryTurn;
-        ShowFooterPath();
-        SelectTagged(ReadingSizeBox, _settings.ReadingSize);
-        SelectTagged(EmojiBox, _settings.Emoji);
-        SelectTagged(LinkOpenBox, _settings.LinkOpen);
-        FollowTabsSlider.Value = _settings.FollowTabs is >= 3 and <= 10 ? _settings.FollowTabs : 11;
-        FollowTabs_Changed(FollowTabsSlider, new RoutedPropertyChangedEventArgs<double>(0, FollowTabsSlider.Value)); // the label
+        RefreshSettingsControls(); // MainWindow.SyncApply.cs
         ApplyChatWidth();
         ShowContext(false, null);
         ShowContext(true, null);
@@ -1990,6 +1978,8 @@ public partial class MainWindow
         block.Expander.Collapsed += (_, _) => { if (!block.Programmatic) block.Touched = true; };
         r.Content.Children.Add(block.Expander);
         r.Content.Children.Add(block.Live = NewLiveLine()); // outside the section, so it shows while the section is folded
+        if (kind == "thinking" && _settings.ViewThinking)
+            FocusThinking(_turn.Panel); // it opens; the conversation's older thinking shuts
         FadeIn(block.Expander);
         SetPulse(block, true);
         return block;

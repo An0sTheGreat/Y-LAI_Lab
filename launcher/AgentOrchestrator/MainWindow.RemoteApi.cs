@@ -927,6 +927,8 @@ public partial class MainWindow
     {
         if (LauncherLogic.ValidateRemoteRole(remote) is { } problem)
             return problem;
+        if (card.Config.Locked)
+            return WorkerSetting.LockedText;
         var name = ChatName(card, card.Role);
         if (card.IsCustom)
         {
