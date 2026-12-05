@@ -768,6 +768,7 @@ public partial class MainWindow
         var area = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-smoke-stores-{Guid.NewGuid():N}"); // swept as other smoke folders if left
         var (a, b, p) = (Path.Combine(area, "A"), Path.Combine(area, "B"), SyncStore.Open(Path.Combine(area, "P")));
         var old = new List<string>();
+        var busy = false; // the primary answers 503
         var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", async (r, _) =>
         {
             if (r.Path != ImageShare.SyncPath)
@@ -777,6 +778,8 @@ public partial class MainWindow
                         old.Add(r.Path);
                 return ImageShare.Error(404, "No such path: " + r.Path);
             }
+            if (busy)
+                return ImageShare.Error(503, "Smoke: busy");
             return await Dispatcher.InvokeAsync(() => new ImageShare.Response(200,
                 JsonSerializer.Serialize(p.Exchange(JsonSerializer.Deserialize<SyncRequest>(r.Body, SyncStore.Web)!, "SMOKE-PRIMARY"), SyncStore.Web)));
         });
@@ -794,6 +797,14 @@ public partial class MainWindow
         string Feeds(string side) => File.ReadAllText(Path.Combine(side, "learning", "feeds.json"));
         try
         {
+            // A first join forgets only the setup kinds: memory, feed, skill, profile and usage records stay, to merge as a union.
+            var forget = SyncStore.Open(Path.Combine(area, "F"));
+            string[] kinds = ["memory-item", "feed", "skill", "profile", "usage", "setting", "role", .. SettingsRecords.Lists.Values.Select(l => l.Kind)];
+            foreach (var kind in kinds)
+                forget.Put(kind, "smoke", JsonSerializer.SerializeToElement("x"), "SMOKE-F", DateTime.UtcNow);
+            forget.Forget(FirstJoinKinds);
+            if (string.Join(" ", forget.Records.Select(r => r.Kind).Order()) != "feed memory-item profile skill usage")
+                return $"a first join's Forget keeps memory-item, feed, skill, profile and usage records only: [{string.Join(" ", forget.Records.Select(r => r.Kind))}]";
             (_settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _syncNeedsUpdate) = ("127.0.0.1", false, "synced", false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             foreach (var side in new[] { a, b })
@@ -986,6 +997,7 @@ public partial class MainWindow
                 return "a device with no profile record recorded its own (it would beat the primary's)";
             // A first join: C's own Oled (recorded, newer than the primary's Gold) is never sent; the primary's Gold applies over it,
             // and C's own setup is kept as its Local profile (local.json, a copy of its stores, the live ones left in place).
+            // Its first sync fails (503) and an edit is made before the next (as after a restart): Forget does not run again on it.
             var (c, at) = (Path.Combine(area, "C"), DateTime.UtcNow);
             p = SyncStore.Open(Path.Combine(area, "P3"));
             p.Put("setting", "Theme", JsonSerializer.SerializeToElement("Gold"), "SMOKE-PRIMARY", at.AddMinutes(-5));
@@ -994,7 +1006,14 @@ public partial class MainWindow
             stores[c] = SyncStore.Open(Path.Combine(c, "sync"));
             stores[c].Put("setting", "Theme", JsonSerializer.SerializeToElement("Oled"), "SMOKE-C", at);
             (_settings.ShareModels, _settings.SyncMode, _settings.Theme) = (false, "synced", "Oled");
+            busy = true;
             await Sync(c);
+            busy = false;
+            stores[c] = SyncStore.Open(Path.Combine(c, "sync"));
+            stores[c].Put("setting", "SmokeEdit", JsonSerializer.SerializeToElement("Blue"), Environment.MachineName, DateTime.UtcNow);
+            await Sync(c);
+            if (p.Get("setting", "SmokeEdit")?.Payload?.GetString() != "Blue")
+                return "an edit made after a failed first sync was not sent: the first join's Forget ran again";
             if (p.Records.Any(r => r.Kind == "setting" && r.Device == "SMOKE-C") || _sync.Records.Any(r => r.Kind == "setting" && r.Device == "SMOKE-C"))
                 return "the first-join outbox holds no setting records: C's own Oled was sent to the primary or kept in C's store";
             if (_settings.Theme != "Gold")
@@ -1003,6 +1022,22 @@ public partial class MainWindow
                 return "a first join: local.json holds Oled (C's own setup)";
             if (!File.Exists(Path.Combine(Profiles.StoreFolder("local"), "feeds.json")) || !File.Exists(Path.Combine(c, "learning", "feeds.json")))
                 return "a first join copies C's stores into StoreFolder(local) and leaves the live ones in place";
+            _sync.Put("setting", "SmokeEdit", JsonSerializer.SerializeToElement("Green"), Environment.MachineName, DateTime.UtcNow);
+            await Sync(c);
+            if (p.Get("setting", "SmokeEdit")?.Payload?.GetString() != "Green")
+                return "after the first join, a new setting edit was not sent on the next sync";
+            // Taking over as the primary changes nothing when its sync fails (the primary answers 503), or in Local mode.
+            busy = true;
+            if (await TakeOverPrimaryAsync(confirmed: true) || _settings.ShareModels || !Toasted("SMOKE-PRIMARY's synced setup could not be copied here, so this PC was not made the primary"))
+                return "a take-over whose sync failed (503) went ahead";
+            busy = false;
+            var d = Path.Combine(area, "D");
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", d);
+            (_sync, _settings.SyncMode) = (SyncStore.Open(Path.Combine(d, "sync")), "local");
+            if (await TakeOverPrimaryAsync(confirmed: true) || _settings.ShareModels || File.Exists(Profiles.PathOf("local")) || !Toasted("Switch this PC to Synced first, then make it the primary"))
+                return "a take-over in Local mode was not refused, or it changed something";
+            (_sync, _settings.SyncMode) = (stores[c], "synced");
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", c);
             // C becomes the primary: its store keeps its records and answers under a new epoch
             var epoch = _sync.Epoch;
             _settings.ShareModels = true;

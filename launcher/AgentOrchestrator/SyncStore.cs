@@ -19,7 +19,7 @@ internal sealed class SyncStore
     public const int Protocol = 1, PageSize = 500;
     public const int PageBytes = 4 << 20; // a page stops before the record that would take its serialized records past this
     internal static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records, string? Epoch);
+    private sealed record FileShape(int Schema, string? Primary, long Pulled, long Next, List<string>? Outbox, List<SyncRecord>? Records, string? Epoch, bool Forgot = false);
 
     private readonly string _path;
     private readonly Dictionary<(string Kind, string Id), SyncRecord> _records = [];
@@ -36,6 +36,8 @@ internal sealed class SyncStore
     // The primary's store's name: minted by the primary's first Exchange on a store without one (new, damaged, or saved by an
     // older app); on a device, the epoch of the primary it last pulled from.
     public string Epoch { get; private set; } = "";
+    // A first join's Forget has run (records.json): never again for this store, so edits made after a failed first sync are sent.
+    public bool Forgot { get; private set; }
     public IReadOnlyCollection<SyncRecord> Records => _records.Values;
     public int Waiting => _outbox.Count;
     public bool Unsaved { get; private set; } // changed since the last Save
@@ -68,6 +70,7 @@ internal sealed class SyncStore
         store.PrimaryName = file.Primary ?? "";
         store.Pulled = file.Pulled;
         store.Epoch = file.Epoch ?? "";
+        store.Forgot = file.Forgot;
         store._next = file.Next;
         foreach (var record in file.Records ?? [])
             store._records[(record.Kind, record.Id)] = record;
@@ -154,7 +157,8 @@ internal sealed class SyncStore
         var gone = _records.Keys.Where(k => kinds.Contains(k.Kind)).ToList();
         foreach (var key in gone)
             _records.Remove(key);
-        Unsaved |= _outbox.RemoveWhere(k => kinds.Contains(k.Kind)) + gone.Count > 0;
+        Unsaved |= _outbox.RemoveWhere(k => kinds.Contains(k.Kind)) + gone.Count > 0 || !Forgot;
+        Forgot = true;
     }
 
     // POST /share/sync's body checked before Exchange: why it is refused (400), or null. A newer protocol passes, for Exchange's 426.
@@ -235,7 +239,7 @@ internal sealed class SyncStore
         if (_unreadable) // never write an empty store over a file that could not be read (it may be whole)
             return;
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList(), Epoch);
+        var file = new FileShape(1, PrimaryName, Pulled, _next, _outbox.Select(key => $"{key.Kind}|{key.Id}").ToList(), _records.Values.ToList(), Epoch, Forgot);
         File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(file, Web));
         File.Move(_path + ".tmp", _path, overwrite: true);
         Unsaved = false;

@@ -81,13 +81,16 @@ internal static class Profiles
 
     // A first join or a PC becoming the primary: a copy of the live stores becomes StoreFolder(profile), unless it exists (never
     // written over). The live stores stay where they are. Copied beside it first, so a failed copy leaves no half folder; null = done.
+    // A folder with none of memory.db, skills and feeds.json (what SwapStores leaves for the running mode) counts as absent.
     public static string? KeepStores(string dataRoot, string learning, string profile)
     {
         var (folder, partial) = (StoreFolder(profile), StoreFolder(profile) + ".copying");
-        if (Directory.Exists(folder))
+        if (new[] { "memory.db", "skills", "feeds.json" }.Any(name => Exists(Path.Combine(folder, name))))
             return null;
         try
         {
+            if (Directory.Exists(folder))
+                Directory.Delete(folder); // only an empty one: anything left in it fails here, kept and reported
             if (Directory.Exists(partial)) // a copy a crash cut short: only ever this routine's own
                 Directory.Delete(partial, true);
             Directory.CreateDirectory(partial);
