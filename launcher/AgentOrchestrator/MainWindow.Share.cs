@@ -50,12 +50,53 @@ public partial class MainWindow
             SaveShare(false);
             return;
         }
-        if (ConnectedToPrimary && !_syncOffline && !await TakeOverPrimaryAsync())
+        if (ConnectedToPrimary && !_syncOffline ? !await TakeOverPrimaryAsync() : !await FreshPrimaryStoreAsync())
         {
             RefreshShare();
             return;
         }
         StartShare();
+    }
+
+    // Sharing turned on in Local mode, not taking over a primary that answers: a store whose records came from another primary
+    // describes that network's Synced setup, not this PC's live Local stores, so its scans as the primary would tombstone every
+    // synced feed and skill missing here on every device that pairs. It starts empty instead (records.json kept aside as a backup):
+    // its scans only add. Deletions made on the old network are forgotten, so a pairing device may bring those items back.
+    private async Task<bool> FreshPrimaryStoreAsync(string? folder = null)
+    {
+        if (_settings.SyncMode != "local" || _sync.PrimaryName.Length == 0 || _sync.PrimaryName == Environment.MachineName)
+            return true;
+        folder ??= Path.Combine(AppSettings.DataRoot, "sync");
+        if (!await _syncOne.WaitAsync(TimeSpan.FromSeconds(10)))
+        {
+            Toast("A sync is running; try again in a moment", "#FF667A");
+            return false;
+        }
+        try
+        {
+            if (!await _storesOne.WaitAsync(TimeSpan.FromSeconds(10)))
+            {
+                Toast("A sync is running; try again in a moment", "#FF667A");
+                return false;
+            }
+            try
+            {
+                var file = Path.Combine(folder, "records.json");
+                if (File.Exists(file))
+                    File.Move(file, file + ".before-primary-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                _sync = SyncStore.Open(folder);
+                _sync.Save();
+                Log("Sync: this PC is now the primary; the records from its old primary were set aside");
+                return true;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                Toast("Could not make this PC the primary: " + x.Message, "#FF667A");
+                return false;
+            }
+            finally { _storesOne.Release(); }
+        }
+        finally { _syncOne.Release(); }
     }
 
     // Changing the primary (SYNCED-BUILD.md, option A), asked first: the old primary's synced setup comes here (one full sync), and
