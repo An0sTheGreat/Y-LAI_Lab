@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -177,6 +178,16 @@ class DigestTests(TempFolder):
         self.assertEqual(knowledge.set_feeds(self.folder, []), [])
         with self.assertRaises(ValueError):
             knowledge.set_feeds(self.folder, {"url": "https://x.example"})
+
+    def test_save_feeds_is_atomic(self):
+        # a write that fails before the swap leaves the old list whole; a good one leaves no temp file behind
+        knowledge._save_feeds(self.folder, [{"url": "https://old.example/rss"}])
+        with mock.patch("os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            knowledge._save_feeds(self.folder, [{"url": "https://new.example/rss"}])
+        self.assertEqual(knowledge.feeds(self.folder), [{"url": "https://old.example/rss"}])
+        knowledge._save_feeds(self.folder, [{"url": "https://new.example/rss"}])
+        self.assertEqual(knowledge.feeds(self.folder), [{"url": "https://new.example/rss"}])
+        self.assertFalse((self.folder / "feeds.json.tmp").exists())
 
     def test_fts_syntax_in_query_is_literal(self):
         self.follow("https://rust.example/rss")
