@@ -91,6 +91,7 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, c.Messages, title: title));
             var info = LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request);
             LauncherLogic.ApplyRuntimeEnv(info, LauncherLogic.LlamaServerPath, _settings.ModelsFolder); // llama-server and the models folder, as the desktop does
+            ApplyEngineEnv(info);
             _run = StartEngine(info);
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -102,6 +103,18 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         _events.Publish(c.Id, State(true));
         _ = Task.Run(() => Pump(_run, c.Id, request));
         return (200, new { id = c.Id, queued = false });
+    }
+
+    // The rest of the desktop's ApplyRuntime for a chat run (MainWindow.Runtime.cs; ApplyPiEnv is Code-only): the edited prompts,
+    // the Ponytail level (removed when off) and the several-models mode.
+    private void ApplyEngineEnv(ProcessStartInfo info)
+    {
+        info.Environment["AGENT_ORCHESTRATOR_PROMPTS"] = Path.Combine(AppSettings.DataRoot, "prompts");
+        if (_settings.Ponytail is "lite" or "full" or "ultra")
+            info.Environment["AGENT_ORCHESTRATOR_PONYTAIL"] = _settings.Ponytail;
+        else
+            info.Environment.Remove("AGENT_ORCHESTRATOR_PONYTAIL");
+        info.Environment["AGENT_ORCHESTRATOR_MULTI_MODEL"] = _settings.MultiModel;
     }
 
     // Starts the engine; a seam for the self-test.
@@ -590,6 +603,33 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             string? EngineEnv(string key) => started is not null && started.Environment.TryGetValue(key, out var v) ? v : null;
             Check(EngineEnv("AGENT_ORCHESTRATOR_LLAMA_SERVER") == LauncherLogic.LlamaServerPath, "the engine gets AGENT_ORCHESTRATOR_LLAMA_SERVER");
             Check(EngineEnv("AGENT_ORCHESTRATOR_GGUF_DIRS") == models, "the engine gets AGENT_ORCHESTRATOR_GGUF_DIRS = the models folder");
+            Check(EngineEnv("AGENT_ORCHESTRATOR_PROMPTS") == Path.Combine(data, "prompts"), "the engine gets AGENT_ORCHESTRATOR_PROMPTS = <data>/prompts");
+            Check(EngineEnv("AGENT_ORCHESTRATOR_MULTI_MODEL") == "never", "the engine gets AGENT_ORCHESTRATOR_MULTI_MODEL = the setting");
+            Check(EngineEnv("AGENT_ORCHESTRATOR_PONYTAIL") is null, "no Ponytail level leaves AGENT_ORCHESTRATOR_PONYTAIL unset");
+            // Ponytail set and the multi-model mode reach the engine; Ponytail off removes a value the host inherited.
+            var ponyBefore = Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_PONYTAIL");
+            Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_PONYTAIL", "stale");
+            try
+            {
+                ProcessStartInfo? pony = null;
+                void SendWith(AppSettings settings, string text)
+                {
+                    settings.Save();
+                    var h = new HeadlessHost(ui, () => null) { StartEngine = i => { pony = i; return new Process(); } };
+                    Check(new WebApi(h, ui).Handle("POST", "/api/send", new Dictionary<string, string>(), System.Text.Encoding.UTF8.GetBytes($$"""{"text":"{{text}}"}"""), "", null).GetAwaiter().GetResult().Item1 == 200, "the " + text + " send");
+                    for (var i = 0; i < 100 && ui.InvokeAsync(() => h.RunningId).GetAwaiter().GetResult() is not null; i++)
+                        Thread.Sleep(50);
+                }
+                SendWith(new AppSettings { ModelsFolder = models, Emoji = "less", Ponytail = "full", MultiModel = "fit" }, "on");
+                Check(pony!.Environment["AGENT_ORCHESTRATOR_PONYTAIL"] == "full" && pony.Environment["AGENT_ORCHESTRATOR_MULTI_MODEL"] == "fit", "Ponytail and multi-model reach the engine");
+                SendWith(new AppSettings { ModelsFolder = models, Emoji = "less", Ponytail = "" }, "off");
+                Check(!pony!.Environment.TryGetValue("AGENT_ORCHESTRATOR_PONYTAIL", out var left) || left is null, "Ponytail off removes an inherited AGENT_ORCHESTRATOR_PONYTAIL");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_PONYTAIL", ponyBefore);
+                new AppSettings { ModelsFolder = models, Emoji = "less" }.Save();
+            }
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
                 Thread.Sleep(50);
             Check(ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is null, "a failed engine run left RunningId set");
