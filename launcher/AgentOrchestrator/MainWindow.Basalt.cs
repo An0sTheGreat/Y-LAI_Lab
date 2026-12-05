@@ -301,6 +301,10 @@ public partial class MainWindow
     }
 
     // The presets a start may name: this PC's, or on a connected PC the primary's (its last answer).
+    // the listed reserve nearest `mib`
+    private static void SelectRam(ComboBox ram, int mib) =>
+        ram.SelectedItem = ram.Items.OfType<ComboBoxItem>().MinBy(i => Math.Abs((int)i.Tag - mib));
+
     private IReadOnlyList<BasaltPreset> BasaltPresetList() => _settings.ShareHost.Length > 0 ? _basaltPrimaryPresets : _settings.BasaltPresets;
 
     private static BasaltPreset? BasaltPresetNamed(IReadOnlyList<BasaltPreset> presets, string? name) =>
@@ -605,6 +609,16 @@ public partial class MainWindow
             }
             var vision = PopoverToggle(body, "Vision", "On: pictures are read when sent", "Off: text only", _settings.BasaltVision);
             var context = PopoverContext(body, _settings.BasaltContext, Basalt.Contexts);
+            ComboBox? ram = null; // a connected PC starts the primary's Basalt with the primary's reserve
+            if (_settings.ShareHost.Length == 0)
+            {
+                ram = new ComboBox { Tag = "RAM reserve", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                AutomationProperties.SetName(ram, "RAM reserve");
+                foreach (var gb in Basalt.RamReserves)
+                    ram.Items.Add(new ComboBoxItem { Content = $"{gb} GB", Tag = gb * 1024 });
+                SelectRam(ram, _settings.BasaltRamReserve);
+                PopoverRow(body, ram, "RAM reserve", "RAM kept free for other programs. Raise it if replies stop with \"RAM low\"; more leaves less RAM for experts");
+            }
             if (preset is not null)
             {
                 // A preset sets Model, Vision and Context; any of them changed by hand afterwards is Custom again.
@@ -617,11 +631,15 @@ public partial class MainWindow
                     model!.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
                     vision.IsChecked = p.Vision;
                     context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
+                    if (ram is not null)
+                        SelectRam(ram, p.RamReserve);
                     applying = false;
                 };
                 void ByHand() { if (!applying) preset.SelectedIndex = 0; }
                 model!.SelectionChanged += (_, _) => ByHand();
                 context.SelectionChanged += (_, _) => ByHand();
+                if (ram is not null)
+                    ram.SelectionChanged += (_, _) => ByHand();
                 vision.Checked += (_, _) => ByHand();
                 vision.Unchecked += (_, _) => ByHand();
                 preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is BasaltPreset p && p.Name == _settings.BasaltPreset) ?? preset.Items[0];
@@ -631,6 +649,8 @@ public partial class MainWindow
             start.Click += (_, _) =>
             {
                 _settings.BasaltContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the others by BasaltStartAsync
+                if (ram is not null)
+                    _settings.BasaltRamReserve = (int)((ComboBoxItem)ram.SelectedItem).Tag;
                 var answer = _basaltChoice;
                 _basaltChoice = null;
                 answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, ((ComboBoxItem?)preset?.SelectedItem)?.Tag is BasaltPreset p ? p.Name : ""));
@@ -1209,14 +1229,14 @@ public partial class MainWindow
             // name, or one whose pack is gone, is 400.
             File.WriteAllText(one, "");
             health = (0, "");
-            _settings.BasaltPresets = [new() { Name = "Fast", Pack = two, Context = 98304, Kv = "fp8", Spec = 0, Vision = false, OneAtATime = false },
+            _settings.BasaltPresets = [new() { Name = "Fast", Pack = two, Context = 98304, Kv = "fp8", Spec = 0, Vision = false, OneAtATime = false, RamReserve = 10240 },
                 new() { Name = "Gone", Pack = Path.Combine(tmp, "gone.basalt") }];
             (_settings.BasaltPreset, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltContext, _settings.BasaltPack, _settings.BasaltVision) = ("", "int8", 4, 131072, one, true);
             lock (spawns) spawns.Clear();
-            var fast = $"--port 18090 --max-context 98304 --kv fp8 --vision off --ram-reserve-mib 4096";
+            var fast = $"--port 18090 --max-context 98304 --kv fp8 --vision off --ram-reserve-mib 10240";
             if (!await PressStart(true, preset: "Fast") || Spawns() != $"{exe} serve --model {two} {fast}")
                 return Fail($"26: the preset's start: spawns [{Spawns()}]");
-            if (AppSettings.Load() is not { BasaltPreset: "Fast", BasaltKv: "fp8", BasaltSpec: 0, BasaltOneAtATime: false, BasaltContext: 98304, BasaltVision: false } saved26 || saved26.BasaltPack != two)
+            if (AppSettings.Load() is not { BasaltPreset: "Fast", BasaltKv: "fp8", BasaltSpec: 0, BasaltOneAtATime: false, BasaltContext: 98304, BasaltVision: false, BasaltRamReserve: 10240 } saved26 || saved26.BasaltPack != two)
                 return Fail("26: the preset's start did not save its values");
             health = (200, Ready);
             if (!await Until(() => _basaltState == "running") || !BasaltLive(TimeSpan.Zero).StartsWith("Preset Fast\n"))
@@ -1225,8 +1245,9 @@ public partial class MainWindow
             health = (0, "");
             SmokeClick(BasaltPill);
             if (_basaltPopover is not { IsOpen: true, Child: var card26 } || SmokeFind<ComboBox>(card26, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2 } presetBox
-                || (presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Fast" || SmokeFind<ComboBox>(card26, c => "Model".Equals(c.Tag)) is not { } modelBox)
-                return Fail("26: the popover does not show Custom and Fast, Fast chosen");
+                || (presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Fast" || SmokeFind<ComboBox>(card26, c => "Model".Equals(c.Tag)) is not { } modelBox
+                || SmokeFind<ComboBox>(card26, c => "RAM reserve".Equals(c.Tag)) is not { Items.Count: 7, SelectedItem: ComboBoxItem { Content: "10 GB" } })
+                return Fail("26: the popover does not show Custom and Fast, Fast chosen with its 10 GB RAM reserve");
             modelBox.SelectedItem = modelBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "one");
             if ((presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Custom")
                 return Fail("26: Model by hand left the preset chosen");
@@ -1235,6 +1256,21 @@ public partial class MainWindow
             if (!await Until(() => Spawns().Length > 0) || Spawns() != $"{exe} serve --model {one} {fast}" || AppSettings.Load().BasaltPreset != "")
                 return Fail($"26: Custom after the preset: spawns [{Spawns()}], saved preset \"{AppSettings.Load().BasaltPreset}\"");
             await BasaltStopHereAsync();
+            // the RAM reserve by hand is Custom again, and starts and saves its value
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card26b } || SmokeFind<ComboBox>(card26b, c => "Preset".Equals(c.Tag)) is not { } presetB
+                || SmokeFind<ComboBox>(card26b, c => "RAM reserve".Equals(c.Tag)) is not { } ramBox)
+                return Fail("26: the popover did not open again");
+            presetB.SelectedIndex = 1; // Fast
+            ramBox.SelectedItem = ramBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "6 GB");
+            if ((presetB.SelectedItem as ComboBoxItem)?.Content as string != "Custom")
+                return Fail("26: the RAM reserve by hand left the preset chosen");
+            lock (spawns) spawns.Clear();
+            SmokeClick(SmokeFind<Button>(card26b, b => b.Content as string == "Start")!);
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().EndsWith("--ram-reserve-mib 6144") || AppSettings.Load().BasaltRamReserve != 6144)
+                return Fail($"26: the RAM reserve by hand: spawns [{Spawns()}], saved {AppSettings.Load().BasaltRamReserve}");
+            await BasaltStopHereAsync();
+            _settings.BasaltRamReserve = Basalt.DefaultRamReserve;
             (_settings.BasaltKv, _settings.BasaltSpec) = ("int8", 4);
             lock (spawns) spawns.Clear();
             if (await ServeBasaltAsync(Share("GET", "")) is not { Status: 200 } listed26 || !listed26.Json.Contains("\"presets\":[{\"name\":\"Fast\"") || listed26.Json.Contains("Gone"))

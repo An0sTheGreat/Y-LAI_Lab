@@ -82,6 +82,7 @@ internal static class Basalt
     // kv: the KV cache's type (anything else is int8). spec: the draft tokens; 0 leaves --spec out (the engine's own default: for a
     // pack with a drafter, a full block).
     public const int DefaultRamReserve = 4096;
+    public static readonly int[] RamReserves = [2, 4, 6, 8, 10, 12, 16]; // GB: the popover's RAM reserve list
     public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve)
     {
         var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", kv is "int8" or "fp8" or "fp16" or "nvfp4" ? kv : "int8" };
