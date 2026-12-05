@@ -76,10 +76,14 @@ public partial class MainWindow
         finally { _applying = false; }
     }
 
+    // Settings, workers, presets and roles are not recorded when Frozen, not syncing or applying, nor on a device while its primary
+    // is too old to sync (404): its first join has not run, so its own setup must not wait in the outbox for the primary's update.
+    private bool NotRecordingSetup => _settings.Frozen || !SyncsRecords || _applying || _syncNeedsUpdate && !_settings.ShareModels;
+
     private void RecordSettings()
     {
-        if (_settings.Frozen || !SyncsRecords || _applying)
-            return;
+        if (NotRecordingSetup)
+            return; // _syncedSettings stays: an edit meanwhile is still a change once the primary syncs
         var now = SettingsJson();
         foreach (var (kind, id, payload) in SettingsRecords.Diff(_syncedSettings ?? now, now))
             RecordChange(kind, id, payload is null ? null : JsonSerializer.SerializeToElement(payload));
@@ -106,7 +110,7 @@ public partial class MainWindow
     // After a successful WriteConfigs or SyncCustomWorkers: each built-in role that changed is one "role" record.
     private void RecordRoles()
     {
-        if (_settings.Frozen || !SyncsRecords || _applying)
+        if (NotRecordingSetup)
             return;
         var now = ReadRoles();
         foreach (var (role, text) in now)
@@ -789,9 +793,10 @@ public partial class MainWindow
         var (a, b, p) = (Path.Combine(area, "A"), Path.Combine(area, "B"), SyncStore.Open(Path.Combine(area, "P")));
         var old = new List<string>();
         var busy = false; // the primary answers 503
+        var oldPrimary = false; // the primary's app predates /share/sync: it answers 404
         var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, ModelShare.ImagePort, 1, () => "smoke-key", async (r, _) =>
         {
-            if (r.Path != ImageShare.SyncPath)
+            if (r.Path != ImageShare.SyncPath || oldPrimary)
             {
                 if (r.Path is ImageShare.MemoryPath or ImageShare.FeedsPath or ImageShare.SkillsPath or ImageShare.ProfilePath or ImageShare.UsagePath)
                     lock (old)
@@ -1027,6 +1032,18 @@ public partial class MainWindow
             stores[c] = SyncStore.Open(Path.Combine(c, "sync"));
             stores[c].Put("setting", "Theme", JsonSerializer.SerializeToElement("Oled"), "SMOKE-C", at);
             (_settings.ShareModels, _settings.SyncMode, _settings.Theme) = (false, "synced", "Oled");
+            // The primary's app too old to sync (404): the first join waits (nothing kept, nothing forgotten), and a setting saved
+            // meanwhile is not recorded, so it never waits in the outbox for the primary's update. It runs once the primary answers.
+            oldPrimary = true;
+            await Sync(c);
+            oldPrimary = false;
+            if (_sync.Forgot || !_syncNeedsUpdate || File.Exists(Profiles.PathOf("local")))
+                return $"a first join against an older primary (404) ran: Forgot {_sync.Forgot}, needs update {_syncNeedsUpdate}, local.json {File.Exists(Profiles.PathOf("local"))}";
+            _settings.Theme = "Smoke404";
+            RecordSettings();
+            _settings.Theme = "Oled";
+            if (_sync.Records.Any(r => r.Kind == "setting" && r.Device == Environment.MachineName))
+                return "a setting saved while the primary is too old to sync was recorded (it would be sent once the primary updates)";
             busy = true;
             await Sync(c);
             busy = false;
@@ -1062,6 +1079,13 @@ public partial class MainWindow
             if (await TakeOverPrimaryAsync(confirmed: true) || _settings.ShareModels || !Toasted("SMOKE-PRIMARY's synced setup could not be copied here, so this PC was not made the primary"))
                 return "a take-over whose sync failed (503) went ahead";
             busy = false;
+            // Sharing turned on in Synced mode while the primary isn't answering (ShareToggle_Click's offline path): refused, unchanged.
+            _syncOffline = true;
+            var fresh = await FreshPrimaryStoreAsync();
+            _syncOffline = false;
+            if (fresh || _settings.ShareModels || !ReferenceEquals(_sync, stores[c])
+                || !Toasted("SMOKE-PRIMARY (the primary) isn't answering. Make this PC the primary once it's back, or disconnect from it first."))
+                return "sharing turned on in Synced mode while the primary is offline was not refused (there would be two primaries)";
             var d = Path.Combine(area, "D");
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", d);
             (_sync, _settings.SyncMode) = (SyncStore.Open(Path.Combine(d, "sync")), "local");
@@ -1094,7 +1118,7 @@ public partial class MainWindow
             primary.Dispose();
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", dataBefore);
             (_workflowRoot, _settings.ShareHost, _settings.ShareModels, _settings.SyncMode, _sync) = (root, host, sharing, mode, store);
-            (_memoryStale, _feedsStale, _recycleSkill, _syncTaking) = (false, false, LauncherLogic.Recycle, []);
+            (_memoryStale, _feedsStale, _recycleSkill, _syncTaking, _syncOffline, _syncNeedsUpdate) = (false, false, LauncherLogic.Recycle, [], false, false);
             _skillsStale.Clear();
             (_skillsHere, _skillsHereChanged) = (null, false);
             (_settings.ProfileName, _settings.ProfilePicture, _settings.ProfileChanged) = profileBefore;
