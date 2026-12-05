@@ -1,15 +1,19 @@
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace AgentOrchestrator;
 
-// The tailnet phone app's server: http://127.0.0.1:<port>/ only, published on the tailnet by `tailscale serve`, which adds
+// The tailnet phone app's server: http://127.0.0.1:<port>/ on Windows, http://*:<port>/ on Linux (see Start), published on the tailnet by `tailscale serve`, which adds
 // Tailscale-User-Login to every request it proxies. Every path, the page and its files included, needs that header naming
 // the PC's own Tailscale user (`ownerLogin`); anything else gets 403. "/" and the embedded web\ files are the app;
 // /api/* goes to `api` (WebApi.Handle), which answers (status, JSON body).
+// Linux: .NET's managed HttpListener routes by the Host header, and Serve keeps `<machine>.ts.net`, so a 127.0.0.1 prefix
+// answers every proxied request with its own 404. The wildcard prefix routes any Host to the app and binds 0.0.0.0, so the
+// remote-address check in Serve (this PC's own connections only) is what keeps the LAN out.
 internal sealed class WebServer
 {
     public record Response(int Status, string Type, byte[] Body)
@@ -54,7 +58,7 @@ internal sealed class WebServer
         for (var p = port; p < port + 20 && p <= 65535; p++)
         {
             var listener = new HttpListener();
-            listener.Prefixes.Add($"http://127.0.0.1:{p}/");
+            listener.Prefixes.Add(OperatingSystem.IsWindows() ? $"http://127.0.0.1:{p}/" : $"http://*:{p}/");
             try { listener.Start(); }
             catch (HttpListenerException)
             {
@@ -111,8 +115,9 @@ internal sealed class WebServer
                     response.Headers["Access-Control-Max-Age"] = "600";
                 }
             }
-            // http.sys routes on the Host header, so a LAN device naming 127.0.0.1 could reach the port and forge the
-            // header: only this PC's connections (tailscaled's Serve proxy) count.
+            // Windows: http.sys routes on the Host header, so a LAN device naming 127.0.0.1 could reach the port and forge the
+            // header. Linux: the listener is bound to every interface (http://*:<port>/), so any LAN device reaches it.
+            // Either way only this PC's connections (tailscaled's Serve proxy) count.
             if (Refused(request.RemoteEndPoint.Address, request.Headers.AllKeys))
             {
                 response.StatusCode = 403;
@@ -387,6 +392,29 @@ internal sealed class WebServer
             "the dev login: a proxied (Serve, Funnel) or remote request is refused, this PC's own is not");
         Check(!server.Refused(here, ["Tailscale-User-Login", "X-Forwarded-For"]) && server.Refused(there, ["Tailscale-User-Login"]),
             "the app's server takes Serve's proxied requests, from this PC only");
+        // The real listener Start opens: Serve's proxy keeps Host: <machine>.ts.net, which must still reach the gate (Linux), and a
+        // connection from one of this machine's other addresses must be refused.
+        var live = new WebServer(() => "me@x.com", () => mine, (_, _, _, _, _, _) => Task.FromResult((200, (object)new { })));
+        try
+        {
+            Check(live.Start(48600) && live.Port is { } livePort, "a real listener starts");
+            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+            using var proxied = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{live.Port}/api/hello");
+            proxied.Headers.Host = "x.ts.net";
+            using var answer = http.Send(proxied);
+            var text = new StreamReader(answer.Content.ReadAsStream()).ReadToEnd();
+            Check((int)answer.StatusCode == 403 && text == """{"error":"SignedOut"}""", $"a foreign Host reaches the gate: {(int)answer.StatusCode} {text}");
+            var lan = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => a.Address)
+                .FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
+            if (lan is not null && !OperatingSystem.IsWindows())
+            {
+                using var fromLan = new HttpRequestMessage(HttpMethod.Get, $"http://{lan}:{live.Port}/api/hello");
+                using var refused = http.Send(fromLan);
+                Check((int)refused.StatusCode == 403 && new StreamReader(refused.Content.ReadAsStream()).ReadToEnd() == "", $"a non-loopback connection is refused: {(int)refused.StatusCode}");
+            }
+        }
+        finally { live.Stop(); }
         Check(Call("GET", "/") is { Status: 200 } page && page.Type.StartsWith("text/html") && page.Body.Length > 1000, "the page");
         var api = Call("POST", "/api/send", body: [1, 2, 3]);
         Check(api.Status == 200 && api.Type.StartsWith("application/json") &&
