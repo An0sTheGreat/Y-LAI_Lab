@@ -87,7 +87,9 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
         {
             var folder = LauncherLogic.PrepareChatFolder("", root, _settings.Workers, out _, keep: Path.Combine(run, "chat")).Path;
             System.IO.File.WriteAllText(request, LauncherLogic.BuildChatRequest(c.Worker, c.Messages, title: title));
-            _run = StartEngine(LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request));
+            var info = LauncherLogic.BuildChatStartInfo(LauncherLogic.FindPython(), root, folder, request);
+            LauncherLogic.ApplyRuntimeEnv(info, LauncherLogic.LlamaServerPath, _settings.ModelsFolder); // llama-server and the models folder, as the desktop does
+            _run = StartEngine(info);
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -524,7 +526,8 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
 
             // An engine run that throws (here: a process never started) still ends: RunningId is cleared, the failure saved as
             // the reply, the run files are under the data folder (request.json deleted), and the next Send is taken.
-            var failing = new HeadlessHost(ui, () => null) { StartEngine = _ => new Process() };
+            ProcessStartInfo? started = null;
+            var failing = new HeadlessHost(ui, () => null) { StartEngine = i => { started = i; return new Process(); } };
             var send = new WebApi(failing, ui);
             (int, JsonElement) Send(string json)
             {
@@ -534,6 +537,9 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             var (sent, first) = Send("""{"text":"hi"}""");
             Check(sent == 200, "the first send: " + first);
             var id = first.GetProperty("id").GetString()!;
+            string? EngineEnv(string key) => started is not null && started.Environment.TryGetValue(key, out var v) ? v : null;
+            Check(EngineEnv("AGENT_ORCHESTRATOR_LLAMA_SERVER") == LauncherLogic.LlamaServerPath, "the engine gets AGENT_ORCHESTRATOR_LLAMA_SERVER");
+            Check(EngineEnv("AGENT_ORCHESTRATOR_GGUF_DIRS") == models, "the engine gets AGENT_ORCHESTRATOR_GGUF_DIRS = the models folder");
             for (var i = 0; i < 100 && ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is not null; i++)
                 Thread.Sleep(50);
             Check(ui.InvokeAsync(() => failing.RunningId).GetAwaiter().GetResult() is null, "a failed engine run left RunningId set");
