@@ -543,12 +543,9 @@ internal static class LauncherLogic
     // The legacy file's name for a folder.
     public static string ConversationPath(string folder, string? dataRoot = null)
     {
-        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(OperatingSystem.IsWindows() ? NormalizeFolder(folder).ToLowerInvariant() : NormalizeFolder(folder))));
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(NormalizeFolder(folder).ToLowerInvariant())));
         return Path.Combine(dataRoot ?? AppSettings.DataRoot, "conversations", hash[..16].ToLowerInvariant() + ".json");
     }
-
-    // Windows paths ignore case; Linux file systems are case-sensitive, so /srv/App and /srv/app are different folders there.
-    private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private static string NormalizeFolder(string folder) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
 
@@ -558,8 +555,8 @@ internal static class LauncherLogic
         if (workflowRoot is null || folder.Length == 0)
             return false;
         var (a, b) = (NormalizeFolder(folder), NormalizeFolder(workflowRoot));
-        static bool Within(string inner, string outer) => inner.StartsWith(outer.EndsWith(Path.DirectorySeparatorChar) ? outer : outer + Path.DirectorySeparatorChar, PathComparison);
-        return a.Equals(b, PathComparison) || Within(a, b) || Within(b, a);
+        static bool Within(string inner, string outer) => inner.StartsWith(outer.EndsWith(Path.DirectorySeparatorChar) ? outer : outer + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return a.Equals(b, StringComparison.OrdinalIgnoreCase) || Within(a, b) || Within(b, a);
     }
 
     // True when configPath is the workflow root's config.json: the template new projects are initialized from.
@@ -1165,7 +1162,7 @@ internal static class LauncherLogic
     // Display-only parsing of a model id or GGUF path; ggufVariant (from config.json) wins when present.
     public static ModelInfo DescribeModel(string id, string? ggufVariant = null)
     {
-        var tail = id.Contains('\\') || id.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(id) : id.Split('/')[^1].Split(':')[0];
+        var tail = id.Contains('\\') || !OperatingSystem.IsWindows() && id.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(id) : id.Split('/')[^1].Split(':')[0];
         var quant = ggufVariant;
         if (string.IsNullOrWhiteSpace(quant))
         {
@@ -2717,19 +2714,19 @@ internal static class LauncherLogic
         var dataArea = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-conv-{Guid.NewGuid():N}");
         try
         {
-            // Windows inputs are kept as they were; Linux gets rooted paths, and case only folds on Windows.
+            // Windows inputs are kept as they were; Linux gets rooted paths, and the conversation file name and the workflow-root check ignore case on every OS.
             var win = OperatingSystem.IsWindows();
             var app = win ? @"Y:\Programs\My_App" : "/srv/Programs/My_App";
             var convPath = ConversationPath(app, dataArea);
-            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(win ? @"y:\programs\my_app" : "/srv/Programs/My_App")))[..16].ToLowerInvariant();
+            var expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(win ? @"y:\programs\my_app" : "/srv/programs/my_app")))[..16].ToLowerInvariant();
             var appLower = win ? @"y:\programs\my_app" : "/srv/programs/my_app";
-            if (convPath != Path.Combine(dataArea, "conversations", expectedHash + ".json") || (ConversationPath(appLower, dataArea) == convPath) != win)
+            if (convPath != Path.Combine(dataArea, "conversations", expectedHash + ".json") || ConversationPath(appLower, dataArea) != convPath)
                 throw new InvalidOperationException("Conversation path failed.");
             var sep = win ? '\\' : '/';
             if (ConversationPath(app + sep, dataArea) != convPath || ConversationPath(app + sep + ".", dataArea) != convPath)
                 throw new InvalidOperationException("A trailing separator must not change the conversation file.");
             var wf = win ? @"Y:\Programs\Agent Setup" : "/srv/Programs/Agent Setup";
-            var wfLower = win ? @"y:\programs\agent setup\" : "/srv/Programs/Agent Setup/";
+            var wfLower = win ? @"y:\programs\agent setup\" : "/srv/programs/agent setup/";
             var wfSub = win ? @"Y:\Programs/Agent Setup/templates" : "/srv/Programs/Agent Setup/templates";
             var wfParent = win ? @"Y:\Programs" : "/srv/Programs";
             var wfTop = win ? @"Y:\" : "/";
