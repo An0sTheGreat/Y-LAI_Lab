@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Stats = AgentOrchestrator.SystemStats;
 
 namespace AgentOrchestrator;
 
@@ -9,7 +10,7 @@ namespace AgentOrchestrator;
 // Members run on UiLoop's one thread, so the state below needs no lock; the engine's reader posts back onto it.
 internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tailnet) : IAppHost
 {
-    private static readonly string[] Families = ["conversations", "send/stop", "settings", "workers/models", "sync/share"];
+    private static readonly string[] Families = ["conversations", "send/stop", "settings", "workers/models", "sync/share", "system"];
     private readonly ConversationStore _store = Loaded(new(AppSettings.DataRoot));
     private static ConversationStore Loaded(ConversationStore store) { store.Load(); return store; }
     private readonly AppSettings _settings = Shared(AppSettings.Load());
@@ -472,7 +473,28 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
     public (int, object) SetVoice(JsonElement body) => throw Never;
     public Task<(int, object)> Speak(JsonElement body) => throw Never;
     public Task<(int, object)> SpeakPlan(JsonElement body) => throw Never;
-    public Task<(int, object)> SystemStats() => throw Never;
+    // MainWindow.WebSystem's response: this PC's snapshot, then each online PC's asked from here (Stats.MonitoredPcs; this PC alone without Tailscale).
+    // This host does not track the engine's llama-server ports, so Model is null; Busy is a running chat turn.
+    public async Task<(int, object)> SystemStats()
+    {
+        var (list, busy) = await ui.InvokeAsync(() => (Stats.MonitoredPcs(tailnet()), RunningId is not null));
+        using var cut = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var results = await Task.WhenAll(list.Select(async pc => pc.Self ? (Stats.PeerStatus.Ok, await Stats.CollectAsync(null, busy)) : await Stats.FetchPeerStats(pc, cut.Token)));
+        var since = DateTime.Now - Process.GetCurrentProcess().StartTime;
+        var known = tailnet() is not null;
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        return (200, new
+        {
+            pcs = list.Select((pc, i) => new
+            {
+                key = pc.Key,
+                name = pc.Name,
+                self = pc.Self,
+                status = Stats.Settle(results[i].Item1, since, known).ToString().ToLowerInvariant(),
+                now = results[i].Item1 == Stats.PeerStatus.Ok && results[i].Item2 is { } s ? JsonSerializer.SerializeToElement(s, web) : (JsonElement?)null,
+            }),
+        });
+    }
     public Task<(int, object)> Unload() => throw Never;
     public Task<(int, object)> Memory() => throw Never;
     public Task<(int, object)> SetMemory(JsonElement body) => throw Never;
@@ -528,6 +550,9 @@ internal sealed class HeadlessHost(IUiDispatcher ui, Func<Tailscale.State?> tail
             var (m, local) = Call("GET", "/api/models/local");
             Check(m == 200 && local.GetProperty("models").EnumerateArray().Any(e => e.GetProperty("label").GetString() == "TestModel-Q4_K_M"), "local models: " + local);
             Check(Call("GET", "/api/workers").Item1 == 501, "workers answer 501");
+            var (sy, system) = Call("GET", "/api/system");
+            Check(sy == 200 && system.GetProperty("pcs").EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } me && me.GetProperty("self").GetBoolean()
+                && me.GetProperty("status").GetString() == "ok" && me.GetProperty("now").GetProperty("ramTotal").GetInt64() > 0, "system: " + system);
 
             // An engine run that throws (here: a process never started) still ends: RunningId is cleared, the failure saved as
             // the reply, the run files are under the data folder (request.json deleted), and the next Send is taken.
