@@ -4,6 +4,11 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 50fd35e — 2026-12-06
+- Send now on a message that is still "Steering…" stops the reply and sends it next, as Enter does mid-reply.
+- In Code, the model crunches images and data with a Python script instead of slow PowerShell loops, and sets a timeout on long commands.
+- A layout glitch in a long reply no longer opens dozens of error windows: it is only logged, and only one error window shows at a time.
+
 ## f4a0e54 — 2026-12-06
 - Memory saves only when you ask: say "remember this", "don't forget", "keep in mind", "from now on" and the like, and the model saves it from the conversation. A "Saved to memory" notice shows each save. Nothing is saved automatically after every turn any more.
 - Every memory goes to the model on each message (up to about 3,000 characters), instead of a keyword search picking some.
