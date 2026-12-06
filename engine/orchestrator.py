@@ -5043,9 +5043,9 @@ def code_write_handlers(folders: list[dict[str, str]]) -> dict[str, Any]:
 
 
 def step_cap(config: dict[str, Any], role: str, key: str, default: int, remote: bool = False) -> int:
-    """A tool-step cap: the role's own (Model settings > Tool calls per reply), else 100 tool calls for a remote API model,
-    else config's, else `default`."""
-    own = ((config.get("roles") or {}).get(role) or {}).get(key)
+    """A tool-step cap: the role's own (Model settings > Tool calls per reply; a custom worker's from its entry), else 100
+    tool calls for a remote API model, else config's, else `default`."""
+    own = ((config.get("roles") or {}).get(role) or next((w for w in custom_workers(config) if w["id"] == role), {})).get(key)
     return int(own or (REMOTE_TOOL_STEPS if remote and key == "max_tool_steps" else config.get(key, default)))
 
 

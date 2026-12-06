@@ -6923,6 +6923,9 @@ class ExtrasTests(unittest.TestCase):
         self.assertEqual(orchestrator.step_cap(config, "reviewer", "max_tool_steps", 30, remote=True), 100)  # API models: 100
         self.assertEqual(orchestrator.step_cap(config, "planner", "max_tool_steps", 30, remote=True), 120)
         self.assertEqual(orchestrator.step_cap(config, "reviewer", "max_lead_steps", 200, remote=True), 200)
+        program = {"id": "w1", "title": "Builder", "kind": "specialist", "description": "d", "base_url": "http://x/v1",
+                   "model": "m", "system_prompt": "", "purpose": "program", "max_tool_steps": 45}
+        self.assertEqual(orchestrator.step_cap({**config, "custom_workers": [program]}, "w1", "max_tool_steps", 30), 45)  # a custom worker's own (Program: 1.5x)
         self.assertEqual(orchestrator.with_effort({}, {"effort": "xhigh"})["turn_effort"]["reasoning_effort"], "xhigh")  # Qwen3.8's top level
         body = {"model": "m", "reasoning_effort": "high", "reasoning_max_tokens": 4000}
         self.assertEqual(orchestrator.reasoning_budget(body, True), {"model": "m", "reasoning": {"max_tokens": 4000}})
