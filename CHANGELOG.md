@@ -4,6 +4,14 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## f4a0e54 — 2026-12-06
+- Memory saves only when you ask: say "remember this", "don't forget", "keep in mind", "from now on" and the like, and the model saves it from the conversation. A "Saved to memory" notice shows each save. Nothing is saved automatically after every turn any more.
+- Every memory goes to the model on each message (up to about 3,000 characters), instead of a keyword search picking some.
+- Workers have a Purpose (General Communications, Research, Coding, Web Development, Program Development, Default) that tunes their prompt, tools and settings. A new custom worker asks what it's for first, and Model Settings has a Purpose dropdown in the Model Presets header, now one row with the Preset dropdown and Revert, Save and lock on the right.
+- Custom workers start with the Lead prompt. Prompts are shorter with the hard rules first, and the prompt and tools stay the same between turns so the model can reuse them.
+- In Code, the project's checks run by themselves after edits (up to two rounds).
+- "Drop files here" goes away when a dragged file leaves the window without being dropped.
+
 ## fe8ad22 — 2026-12-06
 - Several pictures asked for in a chat are made in one go: Strata or Basalt comes back 10 seconds after the last picture, not between them.
 - After a batch of pictures, the next request for more makes them all again instead of one per reply.
