@@ -1240,7 +1240,7 @@ public partial class MainWindow
         var presetLabel = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var presets = new Button
         {
-            Tag = "ModelPresets", Style = (Style)FindResource("DropdownButton"), Margin = new Thickness(0, 0, 8, 0), MinWidth = 110,
+            Tag = "ModelPresets", Style = (Style)FindResource("DropdownButton"), Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center, ToolTip = "Save these options as a preset, or fill them from one", Content = presetLabel,
         };
         // The Purpose dropdown: the purposes, each one's description its tip. A pick re-derives the fields still showing defaults,
@@ -1511,14 +1511,27 @@ public partial class MainWindow
         purposeLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var presetsCaption = new TextBlock { Text = "Preset", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontSize = 12 };
         presetsCaption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var barLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true,
-            Children = { barLabel, badge, purposeLabel, purposeBox, presetsCaption, presets } };
+        // A Grid (not a StackPanel, whose ActualWidth is its content's): its width is the room the band leaves it, which FitChip needs
+        var barLeft = new Grid { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+        UIElement[] leftCells = { barLabel, badge, purposeLabel, purposeBox, presetsCaption, presets };
+        for (var c = 0; c < leftCells.Length; c++)
+        {
+            barLeft.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(leftCells[c], c);
+            barLeft.Children.Add(leftCells[c]);
+        }
         void FitChip()
         {
-            var others = barLeft.Children.Cast<UIElement>().Where(c => c != badge).Sum(c => c.DesiredSize.Width);
-            badge.MaxWidth = Math.Clamp(barLeft.ActualWidth - others - badge.Margin.Right, 40, 272);
+            // the room left for the chip and the preset label after the other controls (and the margins around them)
+            var avail = barLeft.ActualWidth - leftCells.Where(c => c != badge && c != presets).Sum(c => ((FrameworkElement)c).DesiredSize.Width)
+                - badge.Margin.Right - presets.Margin.Right - presets.Padding.Left - presets.Padding.Right - presets.BorderThickness.Left * 2;
+            presetLabel.MaxWidth = 160;
+            presetLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            badge.MaxWidth = Math.Clamp(avail - presetLabel.DesiredSize.Width, 40, 272); // the chip gives way first,
+            presetLabel.MaxWidth = Math.Clamp(avail - badge.MaxWidth, 40, 160); // then the preset label
         }
         barLeft.SizeChanged += (_, _) => FitChip();
+        purposeBox.SizeChanged += (_, _) => FitChip();
         presets.SizeChanged += (_, _) => FitChip();
         // The padlock, rightmost in the band and outside what it disables: a locked worker's settings stay shown but greyed,
         // and every write refuses (SaveWorkerModel); the worker still runs. A click toggles it and saves at once.
@@ -2999,24 +3012,33 @@ public partial class MainWindow
                 return false;
             }
             var row = new FrameworkElement?[] { Tagged("ModelBadge"), Purpose(), Tagged("ModelPresets"), SmokeButton("Revert"), SmokeButton("Save"), Tagged("WorkerLock") };
-            if (Purpose() is not { Parent: StackPanel { Orientation: Orientation.Horizontal, Parent: DockPanel { Parent: Border band } } } purposeBox || InWrap(purposeBox) ||
+            if (Purpose() is not { Parent: Grid { Parent: DockPanel { Parent: Border band } } } purposeBox || InWrap(purposeBox) ||
                 row.Any(e => e is null) || row.Select(e => e!.ActualHeight).Distinct().Count() != 1)
                 return Fail("the header in one row: " + string.Join(", ", row.Select(e => $"{e?.Tag ?? (e as Button)?.Content}={e?.ActualHeight:0.##}")));
-            // Narrow: the chip trims (a long name forced) and the Preset button stays whole inside the band
+            // Narrow: a long name forced into the chip and the preset label; at each left width the Preset button must lie whole inside
+            // the left part of the band (not cut by it), the chip no wider than its cap, and at the narrowest the chip at its floor
             var chipText = (TextBlock)((Border)Tagged("ModelBadge")!).Child;
-            var chipWas = chipText.Text;
-            chipText.Text = new string('m', 80);
-            WorkerSettingsHost.Width = 700;
+            var chipBox = (Border)Tagged("ModelBadge")!;
+            var presetBtn = (Button)Tagged("ModelPresets")!;
+            var presetText = (TextBlock)presetBtn.Content;
+            var left = (FrameworkElement)presetBtn.Parent;
+            var (chipWas, presetWas) = (chipText.Text, presetText.Text);
+            (chipText.Text, presetText.Text) = (new string('m', 80), new string('m', 80));
+            var narrowInfo = "";
+            foreach (var hostWidth in new[] { 600.0, 520.0 }) // the left part's width
+            {
+                left.Width = hostWidth;
+                WorkerSettingsHost.UpdateLayout();
+                var at = presetBtn.TransformToAncestor(left).TransformBounds(new Rect(0, 0, presetBtn.ActualWidth, presetBtn.ActualHeight));
+                narrowInfo = $"left {hostWidth:0} (band {band.ActualWidth:0}): preset {at.Left:0}-{at.Right:0} of {hostWidth:0}, chip {chipBox.ActualWidth:0}, label {presetText.ActualWidth:0}";
+                if (at.Right > hostWidth + 0.5 || chipBox.ActualWidth > 272.5 || (hostWidth < 550 && (chipBox.ActualWidth > 41 || presetText.ActualWidth > 120)))
+                    break;
+                narrowInfo = "";
+            }
+            left.ClearValue(FrameworkElement.WidthProperty);
+            (chipText.Text, presetText.Text) = (chipWas, presetWas);
             WorkerSettingsHost.UpdateLayout();
-            var presetBtn = Tagged("ModelPresets")!;
-            var presetBox = presetBtn.TransformToAncestor(band).TransformBounds(new Rect(0, 0, presetBtn.ActualWidth, presetBtn.ActualHeight));
-            chipText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var narrowOk = presetBox.Right <= band.ActualWidth + 0.5 && presetBox.Left >= 0 && chipText.ActualWidth < chipText.DesiredSize.Width - 1;
-            var narrowInfo = $"preset {presetBox.Left:0}-{presetBox.Right:0} of band {band.ActualWidth:0}, chip {chipText.ActualWidth:0} of {chipText.DesiredSize.Width:0}";
-            WorkerSettingsHost.ClearValue(FrameworkElement.WidthProperty);
-            chipText.Text = chipWas;
-            WorkerSettingsHost.UpdateLayout();
-            if (!narrowOk)
+            if (narrowInfo.Length > 0)
                 return Fail("the header at a narrow width: " + narrowInfo);
             purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "coding");
             if (SmokeField("temperature").Text != "0.6" || !FromCoding("temperature") || !_workerDirty() || coding.Config.Purpose != "")

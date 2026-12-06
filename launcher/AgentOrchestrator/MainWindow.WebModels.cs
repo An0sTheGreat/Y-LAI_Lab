@@ -249,13 +249,13 @@ public partial class MainWindow
         return (200, new { ok = true, note, worker = worker.Item2 });
     }
 
-    // The desktop Save's data part (SaveWorkerModel): every field the tab would post (Prefill) with the phone's laid over it.
-    // purpose (optional): a Purposes id; a new one re-derives the defaults the fields fall back to, as the desktop's Purpose box.
     // the defaults a worker's fields start from under a purpose: the remote layer, or the local model's
     private static Dictionary<string, string> WebBases(WebWorkerState s, WebGgufRead gguf, string? purpose, string steps)
         => s.Remote is not null ? Purposes.Layer(purpose, new Dictionary<string, string>(), "100")
             : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, purpose, steps);
 
+    // The desktop Save's data part (SaveWorkerModel): every field the tab would post (Prefill) with the phone's laid over it.
+    // purpose (optional): a Purposes id; a new one re-derives the defaults the fields fall back to, as the desktop's Purpose box.
     private (int, object) WebSaveWorker(WebWorkerState s, Dictionary<string, string> bases, JsonElement body, WebGgufRead gguf)
     {
         if (WebFields(body) is not { } phone)
