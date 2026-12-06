@@ -81,12 +81,13 @@ internal static class Basalt
     // stops a request once free RAM stays under it for 10 s, and a model whose experts sit in RAM (Flash Next) loads until free RAM
     // sits on it, so other programs growing by a GB stop replies whatever its size; 0 turns the guard off (as Strata runs).
     // kvResident: --kv-resident, the KV cells kept on the card, the rest in RAM (Flash Next, as Strata: a long chat cannot run
-    // the card out of KV room); 0 leaves it out. No --host: Basalt then binds 127.0.0.1 and needs no key.
+    // the card out of KV room); 0 leaves it out. residentGib: --resident-budget-gib, the most GiB of experts held in RAM; with the
+    // guard off the engine otherwise plans its RAM copy from all the free RAM and a load can run out (0 leaves it out). No --host: Basalt then binds 127.0.0.1 and needs no key.
     // kv: the KV cache's type (anything else is int8). spec: the draft tokens; 0 leaves --spec out (the engine's own default: for a
     // pack with a drafter, a full block).
     public const int DefaultRamReserve = 4096;
     public static readonly int[] RamReserves = [0, 2, 4, 6, 8, 10, 12, 16]; // GB: the popover's RAM reserve list (0: Off)
-    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0)
+    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0)
     {
         var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", kv is "int8" or "fp8" or "fp16" or "nvfp4" ? kv : "int8" };
         if (kvResident > 0)
@@ -96,6 +97,8 @@ internal static class Basalt
         if (spec > 0)
             args.AddRange(["--spec", spec.ToString()]);
         args.AddRange(["--vision", vision ? "dynamic" : "off", "--ram-reserve-mib", (ramReserve >= 0 ? ramReserve : DefaultRamReserve).ToString()]);
+        if (residentGib > 0)
+            args.AddRange(["--resident-budget-gib", residentGib.ToString()]);
         return [.. args];
     }
 
@@ -150,8 +153,8 @@ internal static class Basalt
         var ram = string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 10240));
         Assert(ram.EndsWith("--ram-reserve-mib 10240") && ServeArgs("p", 1, 2, false, false, "int8", 0, 0)[^1] == "0"
             && ServeArgs("p", 1, 2, false, false, "int8", 0, -1)[^1] == "4096", "the ram reserve: " + ram);
-        var resident = string.Join(' ', ServeArgs("p", 1, 131072, false, true, "int8", 4, 0, 32768));
-        Assert(resident == "serve --model p --port 1 --max-context 131072 --kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0", "kv resident: " + resident);
+        var resident = string.Join(' ', ServeArgs("p", 1, 131072, false, true, "int8", 4, 0, 32768, 32));
+        Assert(resident == "serve --model p --port 1 --max-context 131072 --kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 32", "kv resident: " + resident);
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
 
         Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")
