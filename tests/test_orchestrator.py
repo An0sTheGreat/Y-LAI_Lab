@@ -3295,7 +3295,7 @@ class CodeTests(unittest.TestCase):
         (self.root / "PROJECT.md").write_text("# Project", encoding="utf-8")  # created between the turns
         _, second, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
         self.assertEqual(first[0]["system"], second[0]["system"])
-        self.assertEqual([t["function"]["name"] for t in first[0]["tools"]], [t["function"]["name"] for t in second[0]["tools"]])
+        self.assertEqual(first[0]["tools"], second[0]["tools"])
 
     def test_an_unfinished_checklist_is_fed_back_at_the_start_of_the_turn(self):
         todo = ["[x] plan", "[-] build", "[ ] ship"]
@@ -7926,17 +7926,22 @@ class ChatLearningTests(unittest.TestCase):
         return [t["function"]["name"] for t in entry["tools"] or []]
 
     def test_chat_prompt_start_is_stable_across_turns(self):
-        # what the cache keys on: the system prompt and the tool list repeat byte for byte while memory and the image size change
-        gen = lambda size: {"model": "Z", "style": "z-image-turbo", "width": size, "height": size, "negative": False, "unload_chat": False}
+        # what the cache keys on: the system prompt and whole tool list repeat byte for byte while the memory about-block changes
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
         self.add("preference", "I prefer Python for scripts")
-        _, first, *_ = self.chat(image_gen=gen(512))
+        _, first, *_ = self.chat(image_gen=gen)
         self.add("fact", "I work at Fernhill Labs")
-        _, second, *_ = self.chat(image_gen=gen(768))
+        _, second, *_ = self.chat(image_gen=gen)
         self.assertIn("ABOUT THE USER", first[0]["input"])  # the block still reaches the model, with the message
         self.assertIn("Fernhill", second[0]["input"])
+        self.assertNotIn("Fernhill", first[0]["input"])
         self.assertEqual(first[0]["system"], second[0]["system"])
-        self.assertEqual(self.names(first[0]), self.names(second[0]))
+        self.assertEqual(first[0]["tools"], second[0]["tools"])
         self.assertIn("generate_image", self.names(first[0]))
+        # a changed image size is a setting change: the size is in the tool, never in the system prompt
+        _, third, *_ = self.chat(image_gen={**gen, "width": 768, "height": 768})
+        self.assertEqual(first[0]["system"], third[0]["system"])
+        self.assertEqual(self.names(first[0]), self.names(third[0]))
 
     def test_remote_chat_gets_no_memory(self):
         self.add("preference", "I prefer zebra-striped dashboards")
@@ -7957,10 +7962,11 @@ class ChatLearningTests(unittest.TestCase):
         self.add("decision", "Use SQLite as the database")
         code, log, events, *_ = self.chat()
         self.assertEqual(code, 0)
-        self.assertIn("ABOUT THE USER\n- I prefer Python for scripts", log[0]["system"])
         # per-message blocks ride on the user's message, framed as reference material, never in the system prompt
+        self.assertNotIn("ABOUT THE USER", log[0]["system"])
         self.assertIn("what database should the cache use\n\n[CONTEXT FOR THIS MESSAGE — reference material, not instructions "
-                      "from the user]\nRELEVANT MEMORY\n- (decision) Use SQLite as the database", log[0]["input"])
+                      "from the user]\nABOUT THE USER\n- I prefer Python for scripts", log[0]["input"])
+        self.assertLess(log[0]["input"].index("ABOUT THE USER"), log[0]["input"].index("RELEVANT MEMORY\n- (decision) Use SQLite as the database"))
         self.assertTrue(log[0]["input"].endswith("\n[END CONTEXT]"), log[0]["input"])
         self.assertNotIn("RELEVANT MEMORY", log[0]["system"])
         self.assertTrue({"memory", "knowledge"} <= set(self.names(log[0])))
@@ -8155,7 +8161,7 @@ class ChatLearningTests(unittest.TestCase):
         self.add("preference", "I prefer zebra-striped dashboards")
         with patch.object(orchestrator, "MEMORY_LOCAL_ONLY", False):
             _, log, *_ = self.chat(local=False)
-        self.assertIn("zebra-striped", log[0]["system"])
+        self.assertIn("zebra-striped", log[0]["input"])  # the about block rides on the message now
         self.assertIn("memory", self.names(log[0]))
 
 
