@@ -1948,13 +1948,16 @@ internal static class LauncherLogic
                 skipped.Add($"{w.Title.Trim()}: {problem}");
                 continue;
             }
-            var kind = w.Kind == "reviewer" ? "reviewer" : "specialist";
+            var purpose = Purposes.Of(w.Purpose);
+            var kind = w.Kind == "reviewer" || purpose.Kind == "reviewer" ? "reviewer" : "specialist";
             var entry = new JsonObject
             {
                 ["id"] = w.Id, ["title"] = w.Title.Trim(), ["kind"] = kind,
                 ["description"] = string.IsNullOrWhiteSpace(w.Description) ? DefaultDescription(kind) : w.Description,
-                ["system_prompt"] = string.IsNullOrWhiteSpace(w.SystemPrompt) ? DefaultSystemPrompt(kind) : w.SystemPrompt,
+                ["system_prompt"] = string.IsNullOrWhiteSpace(w.SystemPrompt) ? "" : w.SystemPrompt, // "": the engine uses the Lead prompt
             };
+            if (purpose.Id.Length > 0)
+                entry["purpose"] = purpose.Id;
             if (w.Remote is { } remote) // as WriteRemoteRole writes a built-in role: a model id, no auto_load, nothing of the local Implementer's
             {
                 entry["base_url"] = remote.BaseUrl.Trim().TrimEnd('/');
@@ -1965,6 +1968,7 @@ internal static class LauncherLogic
                     entry["timeout_seconds"] = timeout;
                 entry["sampling"] = new JsonObject();
                 SetProvider(entry, remote);
+                ModelOptions.Apply(entry, Purposes.Layer(purpose.Id, new Dictionary<string, string>()), includeLoad: false); // no base: as the window shows a remote worker
                 ModelOptions.Apply(entry, ModelOptions.Effective(w), includeLoad: false);
                 array.Add(entry);
                 continue;
@@ -1985,6 +1989,8 @@ internal static class LauncherLogic
                 load.Remove("gguf_file");
             else
                 load["gguf_file"] = w.GgufFile;
+            // The purpose's values over what the worker would get without it (the window's Base()), then its own typed ones.
+            ModelOptions.Apply(entry, Purposes.Layer(purpose.Id, ModelOptions.Defaults(w.ModelSampling, true, ModelOptions.Read(entry))), includeLoad: true);
             ModelOptions.Apply(entry, ModelOptions.Effective(w), includeLoad: true); // the worker's own values; the rest stay the Implementer's
             array.Add(entry);
         }
@@ -3031,8 +3037,8 @@ internal static class LauncherLogic
             var revSampling = rev["sampling"]!;
             if (skippedTitles.Length != 2 || !skippedTitles[0].StartsWith("NoModel: no model") || !skippedTitles[1].Contains("pick the model again") || cwArray.Count != 4 || (int)cw["keep"]! != 1 || cw["roles"]!.ToJsonString() != rolesBefore)
                 throw new InvalidOperationException("Custom workers: skipping, array size or untouched keys failed.");
-            // An empty system prompt or description is written as the kind's default.
-            if ((string)cwArray[2]!["system_prompt"]! != DefaultSystemPrompt("specialist") || (string)cwArray[2]!["description"]! != "d" ||
+            // An empty description is written as the kind's default; an empty system prompt as "" (the engine uses the Lead prompt).
+            if ((string)cwArray[2]!["system_prompt"]! != "" || (string)cwArray[2]!["description"]! != "d" ||
                 (string)cwArray[3]!["description"]! != DefaultDescription("specialist") || (string)cwArray[3]!["system_prompt"]! != "p" ||
                 (string)rev["description"]! != DefaultDescription("reviewer"))
                 throw new InvalidOperationException("Custom workers: empty fields must take the kind's defaults.");
@@ -3049,6 +3055,46 @@ internal static class LauncherLogic
             if ((string)rev["kind"]! != "reviewer" || (string)rev["auto_load"]!["model_path"]! != "C:\\m\\local.gguf" || rev["auto_load"]!["gguf_variant"] is not null ||
                 (string)rev["expected_model_contains"]! != "local.gguf" || revSampling["enable_thinking"] is not null || (double)revSampling["temperature"]! != 0.4)
                 throw new InvalidOperationException("Custom workers: reviewer fields failed.");
+            // A worker saved before purposes loads as Default and writes as before (blank prompt: "").
+            var oldSaved = AppSettings.Parse("""{"Workers":[{"Id":"x1","Title":"Old","Custom":true,"Kind":"reviewer","ModelId":"m","ModelPath":"m","Temperature":"0.3"}]}""").Workers;
+            if (oldSaved[0].Purpose != "" || oldSaved[0].ModelSampling.Count != 0)
+                throw new InvalidOperationException("Custom workers: a worker without Purpose must load as Default.");
+            WriteCustomWorkers(cwConfig, oldSaved);
+            var oldExpected = JsonNode.Parse($$$"""
+                {"id":"x1","title":"Old","kind":"reviewer","description":"{{{DefaultDescription("reviewer")}}}","system_prompt":"",
+                 "base_url":"http://h/v1","api_key_env":"K","api_key":"sk","timeout_seconds":600,
+                 "auto_load":{"model_path":"m","max_seq_length":32768,"n_parallel":1},
+                 "sampling":{"temperature":0.3,"top_p":0.8,"max_tokens":8192,"extra_body":{"top_k":20,"repetition_penalty":1.05}},
+                 "expected_model_contains":"m","display_name":"m"}
+                """);
+            if (!JsonNode.DeepEquals(JsonNode.Parse(File.ReadAllText(cwConfig))!["custom_workers"]![0], oldExpected))
+                throw new InvalidOperationException("Custom workers: a Default worker must write as before.");
+            // Purposes: a layer under the typed values. Precise caps the base (the Implementer's value, else the model's,
+            // else the static default) at 0.6 / 0.95; a remote worker has no base, so it gets 0.6 / 0.95.
+            var purposeConfig = Path.Combine(testArea, "purpose.json");
+            File.WriteAllText(purposeConfig, "{\"roles\":{\"implementer\":{\"base_url\":\"http://h/v1\",\"auto_load\":{\"model_path\":\"impl\"},\"sampling\":{\"max_tokens\":4096}}}}");
+            WorkerSetting Coding(string id, string title) => new() { Id = id, Title = title, Custom = true, Purpose = "coding", ModelId = "m", ModelPath = "m" };
+            var remoteCoding = new WorkerSetting { Id = "p1", Title = "RemoteCoder", Custom = true, Purpose = "coding", Remote = new RemoteRole("https://r.example/v1", "vendor/m", "R_KEY", "30") };
+            var typed = Coding("p2", "Typed");
+            typed.ModelOptions["temperature"] = "0.9";
+            var lowModel = Coding("p3", "LowModel");
+            lowModel.ModelSampling["general.sampling.temp"] = "0.4";
+            var reviewing = new WorkerSetting { Id = "p4", Title = "Reviewing", Custom = true, Purpose = "review", Kind = "specialist", ModelId = "m", ModelPath = "m" };
+            WriteCustomWorkers(purposeConfig, [remoteCoding, typed, lowModel, reviewing]);
+            var purposeArray = JsonNode.Parse(File.ReadAllText(purposeConfig))!["custom_workers"]!.AsArray();
+            if (purposeArray.Count != 4 || (double?)purposeArray[0]!["sampling"]!["temperature"] != 0.6 || (double?)purposeArray[0]!["sampling"]!["top_p"] != 0.95 ||
+                (string?)purposeArray[0]!["purpose"] != "coding")
+                throw new InvalidOperationException("Custom workers: a remote Coding worker must write temperature 0.6 and top_p 0.95.");
+            if ((double?)purposeArray[1]!["sampling"]!["temperature"] != 0.9)
+                throw new InvalidOperationException("Custom workers: a typed temperature must win over the purpose.");
+            if (purposeArray[2]!["sampling"]!["temperature"] is not null) // the model's 0.4 is under the cap: left to the model
+                throw new InvalidOperationException("Custom workers: a model temperature under the cap must stay the model's.");
+            if ((string?)purposeArray[3]!["kind"] != "reviewer" || (string?)purposeArray[3]!["purpose"] != "review")
+                throw new InvalidOperationException("Custom workers: Code Review must write kind reviewer.");
+            File.WriteAllText(purposeConfig, "{\"roles\":{\"implementer\":{\"base_url\":\"http://h/v1\",\"auto_load\":{\"model_path\":\"impl\"},\"sampling\":{\"temperature\":0.8}}}}");
+            WriteCustomWorkers(purposeConfig, [Coding("p5", "Inheriting")]);
+            if ((double?)JsonNode.Parse(File.ReadAllText(purposeConfig))!["custom_workers"]![0]!["sampling"]!["temperature"] != 0.6)
+                throw new InvalidOperationException("Custom workers: an inherited temperature 0.8 must be capped at 0.6.");
             WriteCustomWorkers(cwConfig, cwWorkers.Take(1));
             if (JsonNode.Parse(File.ReadAllText(cwConfig))!["custom_workers"]!.AsArray().Count != 0)
                 throw new InvalidOperationException("Custom workers: rewriting must replace the previous array.");
