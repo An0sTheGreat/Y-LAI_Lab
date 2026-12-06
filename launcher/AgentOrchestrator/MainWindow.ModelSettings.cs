@@ -352,6 +352,7 @@ public partial class MainWindow
         var editors = new Dictionary<string, Control>();
         var fieldErrors = new Dictionary<string, TextBlock>();
         var hints = new Dictionary<string, TextBlock>();
+        var syncs = new List<Action>(); // each text field's hint and muted state (Hinted), re-run when the defaults change
         string Value(Control c) => c is ComboBox b ? b.SelectedItem is string s && s != "(default)" ? s : "" : ((TextBox)c).Text;
         void SetValue(Control c, string v)
         {
@@ -479,6 +480,7 @@ public partial class MainWindow
             box.TextChanged += (_, _) => Sync();
             box.Loaded += (_, _) => Sync();
             Sync();
+            syncs.Add(Sync);
             var host = new Grid { Children = { box, hint, source } };
             return host;
         }
@@ -546,6 +548,16 @@ public partial class MainWindow
             return fields;
         }
 
+        // The purpose's role text, which the engine adds to the worker's prompt: read only, above the prompt box; none for Default.
+        TextBlock PurposeLine()
+        {
+            var p = Purposes.Of(purpose);
+            var line = Muted(p.RoleText.Length > 0 ? $"Added by {p.Name}: {p.RoleText}" : "");
+            (line.Tag, line.Margin) = ("PurposeRoleText", new Thickness(0, 4, 0, 0));
+            line.Visibility = p.RoleText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            return line;
+        }
+
         // Custom workers: what the card's menu and the old Settings dialog offered.
         TextBox? nameBox = null, description = null, prompt = null;
         RadioButton[]? kinds = null;
@@ -568,7 +580,7 @@ public partial class MainWindow
             string KindOf(RadioButton r) => r.Tag as string == "reviewer" ? "reviewer" : "specialist";
             var startKind = w.Kind == "reviewer" ? "reviewer" : "specialist";
             description = Box(string.IsNullOrWhiteSpace(w.Description) ? LauncherLogic.DefaultDescription(startKind) : w.Description, "Description", 58);
-            prompt = Box(w.SystemPrompt, "SystemPrompt", 170);
+            prompt = Box(LauncherLogic.BlankSystemPrompt(w.SystemPrompt) ? "" : w.SystemPrompt, "SystemPrompt", 170); // an older window's stock prompt: blank
             foreach (var k in kinds)
                 k.Checked += (_, _) =>
                 {
@@ -583,11 +595,7 @@ public partial class MainWindow
             void PromptEmpty() => promptEmpty.Visibility = prompt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             prompt.TextChanged += (_, _) => PromptEmpty();
             PromptEmpty();
-            // The purpose's role text, added to the prompt by the engine (read only; none for Default).
-            var role0 = Purposes.Of(purpose);
-            var purposeText = Muted(role0.RoleText.Length > 0 ? $"Added by {role0.Name}: {role0.RoleText}" : "");
-            (purposeText.Tag, purposeText.Margin) = ("PurposeRoleText", new Thickness(0, 4, 0, 0));
-            purposeText.Visibility = role0.RoleText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var purposeText = PurposeLine();
             var remove = new Button { Content = "Remove worker", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0) };
             remove.Click += (_, _) =>
             {
@@ -621,6 +629,7 @@ public partial class MainWindow
             chatPrompt.FontFamily = AppFonts.Mono;
             var chat = Section("System prompt (Chat)", "Optional: added to this worker's instructions in the Chat view (roles." + card.Role + ".chat_system_prompt). Empty = none.");
             chat.Tag = card.Role == LauncherLogic.Voice ? "PromptSection" : "ChatPromptSection"; // VOICE's shows in both views
+            chat.Children.Add(PurposeLine());
             chat.Children.Add(chatPrompt);
             var workflow = Section("System prompt (workflow)", "The instructions this worker follows in Code conversations and project runs.");
             workflow.Tag = "WorkflowPromptSection";
@@ -712,6 +721,8 @@ public partial class MainWindow
                     SetValue(editors[key], auto[key] = fresh.GetValueOrDefault(key, ""));
                     changed.Add(key);
                 }
+            foreach (var sync in syncs) // a field whose text stayed: its hint and muted state follow the new defaults
+                sync();
             return changed;
         }
         // Speculative decoding offers only what the model's GGUF supports (ModelOptions.SpeculativeChoices); a saved choice it
@@ -738,7 +749,9 @@ public partial class MainWindow
         var derivation = 0;
         var derived = 0; // the derivation meta is from: meta is the shown model's once it equals derivation
         List<string?> clean = [];
-        async void Derive(JsonObject? load, bool atOpen = false)
+        var pendingRead = Task.CompletedTask; // the latest Derive's read (a Save with a model picked waits for it)
+        void Derive(JsonObject? load, bool atOpen = false) => pendingRead = DeriveAsync(load, atOpen);
+        async Task DeriveAsync(JsonObject? load, bool atOpen)
         {
             var mine = ++derivation;
             var (folder, hub, copy) = (_settings.ModelsFolder ?? "", LauncherLogic.HubCache(), load?.DeepClone().AsObject());
@@ -1586,8 +1599,14 @@ public partial class MainWindow
                     foreach (var key in primaryKeys)
                         fields[key] = current.GetValueOrDefault(key, "");
                 var edit = new WorkerEdit(nameBox!.Text, (string)kinds!.First(r => r.IsChecked == true).Tag, description!.Text, prompt!.Text);
-                // the model's sampling as this window read it (Derive), so config.json gets the defaults shown; a remote model has none
-                Dictionary<string, string>? sampling = remoteMode() ? new() : derived == derivation ? meta ?? new() : null;
+                // the model's sampling as this window read it (Derive), so config.json gets the defaults shown: a model picked
+                // whose header is still being read saves once it is read; remote: left as it is (it describes the local model)
+                if (choice is not null && !remoteMode() && derived != derivation)
+                {
+                    SaveAfterRead();
+                    return false;
+                }
+                var sampling = remoteMode() || derived != derivation ? null : meta ?? new Dictionary<string, string>();
                 if (ShowErrors(SaveWorkerModel(card, "", null, fields, choice, remoteMode() ? remoteNow : null, remoteNow, Base(), edit, "", sampling)))
                     return false;
                 SavedToast(card.Title);
@@ -1630,6 +1649,13 @@ public partial class MainWindow
                 saved();
             });
             return true;
+        }
+        async void SaveAfterRead()
+        {
+            save.IsEnabled = false;
+            try { await pendingRead; }
+            finally { save.IsEnabled = true; }
+            Save();
         }
         ModelChoice? Picked() => modelBox.SelectedItem is ComboBoxItem { Tag: ModelChoice c } && c != initial ? c : null;
         static string? StateOf(Control? c) => c switch { TextBox t => t.Text, ComboBox b => b.SelectedItem as string, RadioButton r => r.IsChecked.ToString(), _ => "" };

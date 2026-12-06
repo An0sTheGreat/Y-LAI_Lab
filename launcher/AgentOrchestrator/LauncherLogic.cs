@@ -1846,6 +1846,17 @@ internal static class LauncherLogic
         ? "A second reviewer: checks each task's changes for bugs, missed requirements and risky edits."
         : "A general implementer: writes and edits code for the task it is given.";
 
+    // The stock prompts an older Model settings window prefilled and saved as typed: such a prompt counts as blank (the Lead prompt).
+    private static readonly string[] LegacySystemPrompts =
+    [
+        "You are a code reviewer. Check the change against the task: correctness, missed requirements, broken behaviour and risky "
+            + "edits. Report concrete problems with where they are; do not ask for changes the task did not call for.",
+        "You are an implementer. Make the change the task asks for, completely and correctly, following the project's existing "
+            + "conventions. Keep the change focused, and say briefly what you changed.",
+    ];
+
+    public static bool BlankSystemPrompt(string? prompt) => string.IsNullOrWhiteSpace(prompt) || LegacySystemPrompts.Contains(prompt.Trim());
+
     // The orchestrator's acceptance rules for every worker in order (null = accepted or not a custom worker):
     // the title may not be empty, reserved, or used by an earlier accepted worker, and the project's
     // implementer needs a base_url (local custom workers copy it). Used by the writer and by the card warnings.
@@ -1950,7 +1961,7 @@ internal static class LauncherLogic
             {
                 ["id"] = w.Id, ["title"] = w.Title.Trim(), ["kind"] = kind,
                 ["description"] = string.IsNullOrWhiteSpace(w.Description) ? DefaultDescription(kind) : w.Description,
-                ["system_prompt"] = string.IsNullOrWhiteSpace(w.SystemPrompt) ? "" : w.SystemPrompt, // "": the engine uses the Lead prompt
+                ["system_prompt"] = BlankSystemPrompt(w.SystemPrompt) ? "" : w.SystemPrompt, // "": the engine uses the Lead prompt
             };
             if (purpose.Id.Length > 0)
                 entry["purpose"] = purpose.Id;
@@ -3095,6 +3106,12 @@ internal static class LauncherLogic
             WriteCustomWorkers(purposeConfig, [Coding("p5", "Inheriting")]);
             if ((double?)JsonNode.Parse(File.ReadAllText(purposeConfig))!["custom_workers"]![0]!["sampling"]!["temperature"] != 0.6)
                 throw new InvalidOperationException("Custom workers: an inherited temperature 0.8 must be capped at 0.6.");
+            // A worker an older window saved with the stock reviewer prompt: blank, the Lead prompt.
+            var legacy = Coding("p6", "Legacy");
+            legacy.SystemPrompt = "  " + LegacySystemPrompts[0] + Environment.NewLine;
+            WriteCustomWorkers(purposeConfig, [legacy]);
+            if ((string?)JsonNode.Parse(File.ReadAllText(purposeConfig))!["custom_workers"]![0]!["system_prompt"] != "")
+                throw new InvalidOperationException("Custom workers: a saved stock prompt must write system_prompt \"\" (the Lead prompt).");
             WriteCustomWorkers(cwConfig, cwWorkers.Take(1));
             if (JsonNode.Parse(File.ReadAllText(cwConfig))!["custom_workers"]!.AsArray().Count != 0)
                 throw new InvalidOperationException("Custom workers: rewriting must replace the previous array.");
