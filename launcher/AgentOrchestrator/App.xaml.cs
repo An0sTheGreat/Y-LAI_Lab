@@ -259,12 +259,22 @@ public partial class App : Application
 
         base.OnStartup(e);
         // A UI exception is logged and shown, and the app keeps running; one that ends the process is logged first.
+        var showing = false;
         DispatcherUnhandledException += (_, args) =>
         {
             var path = LogCrash(args.Exception);
             args.Handled = true;
-            MessageBox.Show($"Something went wrong: {args.Exception.Message}\n\nDetails were saved to {path}", "Agent Orchestrator",
+            // WPF's text layout re-entered (a window message arrived mid-layout); the next layout pass recovers. A dialog would
+            // pump messages inside that layout and repeat the error dozens of times, so it is only logged. One dialog at a time.
+            if (showing || args.Exception.Message.Contains("reenter Text formatting engine"))
+                return;
+            showing = true;
+            try
+            {
+                MessageBox.Show($"Something went wrong: {args.Exception.Message}\n\nDetails were saved to {path}", "Agent Orchestrator",
                 MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally { showing = false; }
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) => LogCrash(args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { LogCrash(args.Exception); args.SetObserved(); };
