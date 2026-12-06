@@ -5345,7 +5345,7 @@ def chat_pc_access(request: dict[str, Any], drops: set[str] = frozenset()) -> tu
     note = (f"\n\nPC ACCESS: you can {reach} anywhere on this PC except Windows\\System32 (relative paths start in "
             f"{folders[0]['path']}). Act only as the user asks" + (", and say what you changed. " if write else ". ")
             + ("Code you wrote earlier in this chat is in the messages above: when it is needed as a file, write it out instead of asking the user for it; " if write else "")
-            + "A generated picture is saved at the path its result gives (Saved: …).")
+            + ("a" if write else "A") + " generated picture is saved at the path its result gives (Saved: …).")  # Default's wording as before
     return tools, handlers, note
 
 
