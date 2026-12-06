@@ -4298,7 +4298,10 @@ def plain_pictures(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for m in messages:
         if m.get("role") == "tool" and str(m.get("tool_call_id") or "").startswith("picture-"):
-            out[-1] = {"role": "assistant", "content": f"(I called generate_image; its result: {m['content']})"}
+            if out[-1].get("tool_calls"):  # a batch's later results join the first one's note
+                out[-1] = {"role": "assistant", "content": f"(I called generate_image; its result: {m['content']})"}
+            else:
+                out[-1] = {**out[-1], "content": f"{out[-1]['content'][:-1]}\n{m['content']})"}
         else:
             out.append(m)
     return out
@@ -4319,12 +4322,20 @@ def fake_picture(content: str) -> bool:
 def picture_call(index: int, line: str) -> list[dict[str, Any]]:
     """A picture turn's saved reply (the details line) as the tool call it was: the model's generate_image call with its
     prompt, then the tool's result. Any text standing in for it (the bare line, or "(I called generate_image; ...)") was
-    copied by the model after a few pictures: it wrote the text and made no picture."""
-    prompt = line.rsplit("Prompt: ", 1)[1] if "Prompt: " in line else line
-    call_id = f"picture-{index}"
-    return [{"role": "assistant", "content": "", "tool_calls": [{"id": call_id, "type": "function", "function": {
-                "name": "generate_image", "arguments": json.dumps({"prompt": prompt}, ensure_ascii=False)}}]},
-            {"role": "tool", "tool_call_id": call_id, "content": line}]
+    copied by the model after a few pictures: it wrote the text and made no picture. A batch (one line per picture) is told
+    as its calls, a run of one prompt as one call with count: told as one call, the model copied that, one picture a turn."""
+    groups: list[tuple[str, list[str]]] = []
+    for one in line.splitlines():
+        prompt = one.rsplit("Prompt: ", 1)[1] if "Prompt: " in one else one
+        if groups and groups[-1][0] == prompt:
+            groups[-1][1].append(one)
+        else:
+            groups.append((prompt, [one]))
+    ids = [f"picture-{index}-{k}" for k in range(len(groups))]
+    return [{"role": "assistant", "content": "", "tool_calls": [{"id": i, "type": "function", "function": {
+                "name": "generate_image", "arguments": json.dumps({"prompt": p, **({"count": len(ls)} if len(ls) > 1 else {})},
+                                                                  ensure_ascii=False)}} for i, (p, ls) in zip(ids, groups)]},
+            *({"role": "tool", "tool_call_id": i, "content": "\n".join(ls)} for i, (_, ls) in zip(ids, groups))]
 
 
 def chat_messages(request: dict[str, Any], pictures_as_calls: bool = True) -> list[dict[str, Any]]:
@@ -5657,7 +5668,8 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
             f"words through. {IMAGE_STYLE_TIPS.get(str(gen.get('style') or ''), IMAGE_GENERIC_TIP)}"
             + (" Put what to keep out of the picture (such as blur, extra fingers, watermarks or text) in negative." if takes_negative else "")
             + " To adjust an earlier picture, call it again with the revised full prompt and the same seed. When the user asks "
-            "for several pictures, set count (one idea) or call generate_image once per picture in the same reply (different ones). "
+            "for several pictures, set count (one idea) or call generate_image once per picture in the same reply (different ones): "
+            "make every picture asked for in that one reply, since your turn ends once pictures are made. "
             + ("To start from an existing picture (such as an attachment's path, to restyle or rework it), set image to its full "
                "path and strength from 0 (keep it) to 1 (ignore it), default 0.75; the new picture then has the start picture's own "
                "size. " if exact else "")

@@ -3361,6 +3361,19 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(orchestrator.plain_pictures(history)[1], {"role": "assistant", "content": f"(I called generate_image; its result: {line})"})
         self.assertEqual([m["role"] for m in orchestrator.chat_messages({"messages": [{"role": "assistant", "content": line}]}, pictures_as_calls=False)], ["assistant"])
 
+    def test_a_past_batch_of_pictures_is_told_as_the_calls_that_made_it(self):
+        # one call per picture of the batch: told as a single call, the model copied that and made one picture per turn
+        fox = ["Image generated and shown to the user. Model: m. Size: 1x1. Seed: %d. Prompt: a fox" % n for n in (1, 2)]
+        owl = "Image generated and shown to the user. Model: m. Size: 1x1. Seed: 3. Prompt: an owl"
+        history = orchestrator.chat_messages({"messages": [{"role": "user", "content": "3 pictures"},
+                                                           {"role": "assistant", "content": "\n".join([*fox, owl])}]})
+        self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool", "tool"])
+        calls = history[1]["tool_calls"]
+        self.assertEqual([json.loads(c["function"]["arguments"]) for c in calls], [{"prompt": "a fox", "count": 2}, {"prompt": "an owl"}])
+        self.assertEqual([(m["tool_call_id"], m["content"]) for m in history[2:]], [(calls[0]["id"], "\n".join(fox)), (calls[1]["id"], owl)])
+        self.assertEqual(orchestrator.plain_pictures(history)[1:], [
+            {"role": "assistant", "content": f"(I called generate_image; its result: {chr(10).join([*fox, owl])})"}])
+
     def test_image_gen_unload_chat_stops_the_model_before_painting_and_loads_it_after(self):
         order = []
         with patch.object(orchestrator, "unload_models", lambda: order.append("unload")), \
