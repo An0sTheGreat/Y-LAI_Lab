@@ -5736,7 +5736,8 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
                "path and strength from 0 (keep it) to 1 (ignore it), default 0.75; the new picture then has the start picture's own "
                "size. " if exact else "")
             + "To use an image file that already exists (in the project, or one made earlier), use that file: do not make a new "
-            "picture unless the user asks for one. Do not paste the "
+            "picture unless the user asks for one. Each picture is saved at the path its result gives (Saved: …): copy it or "
+            "point to it from there. Do not paste the "
             "prompt as a code block unless the user asks for it.")
     return [tool], {"generate_image": generate_image}, note
 

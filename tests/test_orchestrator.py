@@ -1224,8 +1224,11 @@ class OrchestratorTests(unittest.TestCase):
         text = {n: (orchestrator.ROOT / "prompts" / f"{n}.txt").read_text(encoding="utf-8") for n in ("lead", "lead_pi", "chat", "ponytail")}
         for name, most in (("lead", 550), ("ponytail", 200), ("chat", 180)):
             self.assertLessEqual(len(text[name].split()), most, name)
-        for name, reads in (("lead", "read_file"), ("lead_pi", "read")):
-            for phrase in ("api_key.txt", ".git", reads, "init-projMD", "start-project", "Only claim what your tool results show"):
+        rules = ("Only claim what your tool results show", "Stay in the folders", "api_key.txt", ".git", "Verify before you finish",
+                 "Ask a short clarifying question only when the request cannot be done without it",
+                 "init-projMD", "start-project", "PROJECT.md goes in the project root", "Without that skill, write PROJECT.md there yourself")
+        for name, read_rule in (("lead", "read_file before editing a file"), ("lead_pi", "read a file before editing it")):
+            for phrase in (read_rule, *rules):
                 self.assertIn(phrase, text[name], (name, phrase))
         self.assertIn("never claim a tool result you did not get", text["chat"])
         self.assertIn("{level}", text["ponytail"])
