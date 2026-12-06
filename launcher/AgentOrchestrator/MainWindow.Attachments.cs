@@ -103,12 +103,9 @@ public partial class MainWindow
         }
         view.PreviewDragEnter += Over;
         view.PreviewDragOver += Over;
-        view.PreviewDragLeave += (_, e) =>
-        {
-            var at = e.GetPosition(view); // a leave from one child to another is still inside: only leaving the view hides it
-            if (at.X <= 0 || at.Y <= 0 || at.X >= view.ActualWidth || at.Y >= view.ActualHeight)
-                overlay.Visibility = Visibility.Collapsed;
-        };
+        // Every leave hides it: a drag that leaves the window may last report a point inside, which kept it up. A move from one
+        // child to another raises the next one's enter at once, which shows it again.
+        view.PreviewDragLeave += (_, _) => overlay.Visibility = Visibility.Collapsed;
         view.PreviewDrop += (_, e) =>
         {
             overlay.Visibility = Visibility.Collapsed;

@@ -4350,6 +4350,10 @@ public partial class MainWindow : Window
                 var enter = Drag(DragDrop.PreviewDragEnterEvent, files, under);
                 under.RaiseEvent(enter);
                 var shownOver = overlay?.Visibility == Visibility.Visible && enter.Handled && enter.Effects == DragDropEffects.Copy;
+                under.RaiseEvent(Drag(DragDrop.PreviewDragLeaveEvent, files, under)); // dragged out of the window without a drop, last seen inside
+                var leftHidden = overlay?.Visibility == Visibility.Collapsed;
+                under.RaiseEvent(Drag(DragDrop.PreviewDragEnterEvent, files, under));
+                shownOver &= leftHidden && overlay?.Visibility == Visibility.Visible;
                 var text = Drag(DragDrop.PreviewDragOverEvent, new DataObject(DataFormats.UnicodeText, "hello"), under);
                 under.RaiseEvent(text);
                 under.RaiseEvent(Drag(DragDrop.PreviewDropEvent, files, under));
