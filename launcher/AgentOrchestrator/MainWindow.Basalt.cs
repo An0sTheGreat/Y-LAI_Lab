@@ -1012,12 +1012,12 @@ public partial class MainWindow
                     return Fail($"14: Unload all: killed [{string.Join(",", killed)}], restore {_restoreBasalt}");
             }
             finally { Basalt.Leftovers = leftovers; }
-            // 15. A picture pushes Basalt off and it comes back with the same pack and context; with Keep both on it does not.
+            // 15. A chat's picture pushes Basalt off and it comes back with the same pack and context; after the Images page's it stays off.
             var (keepBoth, loadedStub) = (_settings.ImageKeepBoth, _modelsLoadedStub);
             try
             {
                 (_settings.ImageKeepBoth, _modelsLoadedStub) = (false, () => false);
-                foreach (var keep in new[] { false, true })
+                foreach (var chat in new[] { true, false }) // only a chat's own picture brings Basalt back, not the Images page's
                 {
                     if (await Running() is { } e15) return Fail("15: " + e15);
                     try { await StartImageServerAsync([], CancellationToken.None); }
@@ -1025,11 +1025,12 @@ public partial class MainWindow
                     if (_basaltState != "off" || !Killed(4242) || _restoreBasalt is not var (pack, _, context) || pack != two || context != 262144)
                         return Fail($"15: the picture: state {_basaltState}, restore {_restoreBasalt}");
                     lock (spawns) spawns.Clear();
-                    _settings.ImageKeepBoth = keep;
-                    await RestoreAfterImageAsync();
+                    _chatPicture = chat;
+                    try { await RestoreAfterImageAsync(); }
+                    finally { _chatPicture = false; }
                     var again = Spawns().Contains($"--model {two} ") && Spawns().Contains("--max-context 262144");
-                    if (again == keep || _restoreBasalt is not null)
-                        return Fail($"15: the restore with Keep both {keep}: spawns [{Spawns()}]");
+                    if (again != chat || _restoreBasalt is not null)
+                        return Fail($"15: the restore after a picture (chat {chat}): spawns [{Spawns()}]");
                     await BasaltStopHereAsync();
                 }
             }

@@ -1274,9 +1274,11 @@ public partial class MainWindow
     private async Task RestoreAfterImageAsync()
     {
         var (strata, basalt, shared) = (_restoreStrata, _restoreBasalt, _restoreShared);
+        (_restoreStrata, _restoreBasalt, _restoreShared) = (null, null, null);
+        if (!_chatPicture) // the Images page's or an app's picture: Strata and Basalt stay off and the image model stays loaded
+            (strata, basalt) = (null, null);
         if (strata is null && basalt is null && shared is null)
             return;
-        (_restoreStrata, _restoreBasalt, _restoreShared) = (null, null, null);
         if (_settings.ImageKeepBoth && !_chatPicture || ModelsLoaded || _strataState != "off" || _basaltState != "off" || strata is null && basalt is null && ChatModelsInUse)
             return;
         StopImageServer();

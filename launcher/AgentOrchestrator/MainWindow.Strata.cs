@@ -1091,30 +1091,32 @@ public partial class MainWindow
         }
         finally { (Strata.Leftovers, Strata.Kill) = (leftovers, kill); }
 
-        // After the last image job: Strata, which the picture pushed off the GPU, starts again with its own choices; with Keep
+        // After the last image job: Strata, which a chat's picture pushed off the GPU, starts again with its own choices; with Keep
         // both on, or a chat model loaded meanwhile, it does not.
         var (keepBoth, loadedStub) = (_settings.ImageKeepBoth, _modelsLoadedStub);
         try
         {
             var loaded = false;
             (_settings.ImageKeepBoth, _modelsLoadedStub) = (false, () => loaded);
-            foreach (var (keep, chatLoaded, want) in new[] { (false, false, true), (true, false, false), (false, true, false) })
+            // only a chat's own picture brings it back: one from the Images page (or an app) leaves it off
+            foreach (var (chat, keep, chatLoaded, want) in new[] { (true, false, false, true), (false, false, false, false), (true, false, true, false) })
             {
                 Clear();
-                (_settings.ImageKeepBoth, loaded) = (keep, chatLoaded);
+                (_settings.ImageKeepBoth, loaded, _chatPicture) = (keep, chatLoaded, chat);
                 _restoreStrata = (false, true, 196608);
-                await RestoreAfterImageAsync();
+                try { await RestoreAfterImageAsync(); }
+                finally { _chatPicture = false; }
                 if (Saw("launch --preset Best Speed --vision off" + on + " --context 196608") != want || _restoreStrata is not null)
-                    return Fail($"restore after a picture (Keep both {keep}, chat model loaded {chatLoaded}): calls [{Calls()}]");
+                    return Fail($"restore after a picture (chat {chat}, Keep both {keep}, chat model loaded {chatLoaded}): calls [{Calls()}]");
                 if (want && (await StrataStopHereAsync()) is { } stopError)
                     return Fail("restore after a picture: stop " + stopError);
             }
             // a chat's own picture on a Strata worker: the running turn does not hold Strata back
             Clear();
-            (_settings.ImageKeepBoth, loaded, _chatBusy) = (false, false, true);
+            (_settings.ImageKeepBoth, loaded, _chatBusy, _chatPicture) = (false, false, true, true);
             _restoreStrata = (false, true, 196608);
             try { await RestoreAfterImageAsync(); }
-            finally { _chatBusy = false; }
+            finally { (_chatBusy, _chatPicture) = (false, false); }
             if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
                 return Fail($"restore after a chat's picture: calls [{Calls()}]");
             await StrataStopHereAsync();
