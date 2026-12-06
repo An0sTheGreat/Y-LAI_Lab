@@ -1015,10 +1015,40 @@ def ponytail_block() -> str:
     return f"\n\n=== PONYTAIL ({level}) ===\n" + prompt_text("ponytail.txt").replace("{level}", level).strip() + "\n"
 
 
+TURN_PURPOSE: dict[str, Any] | None = None  # a Chat turn's purpose (run_chat); None in Code, whose turns always get Ponytail
+
+
+def purposes() -> list[dict[str, Any]]:
+    """prompts/purposes.json in picker order (the launcher reads the same file)."""
+    global PURPOSES
+    if not PURPOSES:
+        PURPOSES = json.loads(prompt_text("purposes.json"))
+    return PURPOSES
+
+
+PURPOSES: list[dict[str, Any]] = []
+CODE_KEEPS = {"list_files", "read_file", "search_files", "write_file", "replace_text", "todo", "run_checks", "run_command", "delegate"}
+
+
+def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The purpose of a custom worker (its `purpose`) or a built-in role (roles.<role>.purpose); Default when unset or unknown."""
+    own = worker.get("purpose") if worker else ((config.get("roles") or {}).get(role) or {}).get("purpose")
+    found = purposes()
+    return next((p for p in found if p["id"] == own), found[0])
+
+
+def purpose_tools(tools: list[dict[str, Any]], purpose: dict[str, Any], surface: str) -> list[dict[str, Any]]:
+    """`tools` without the ones the purpose drops on this surface ("chat" or "code"), in order. A purpose only filters: it never
+    adds a tool. In Code the lead always keeps its file tools, todo, run_checks, run_command and delegate."""
+    drop = set(purpose["drop_chat" if surface == "chat" else "drop_code"]) - (CODE_KEEPS if surface == "code" else set())
+    return [t for t in tools if t["function"]["name"] not in drop]
+
+
 def with_ponytail(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The messages with the Ponytail prompt after the system prompt (a system message of its own when there is none).
-    Only for the turn's own calls: a quiet call (a title, a summary) has EVENTS off and goes unchanged."""
-    if not EVENTS or not (block := ponytail_block()):
+    Only for the turn's own calls: a quiet call (a title, a summary) has EVENTS off and goes unchanged. A Chat turn whose
+    purpose has no Ponytail (TURN_PURPOSE) goes unchanged too."""
+    if not EVENTS or (TURN_PURPOSE is not None and not TURN_PURPOSE["ponytail"]) or not (block := ponytail_block()):
         return messages
     if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
         return [{**messages[0], "content": messages[0]["content"].rstrip() + block}, *messages[1:]]
@@ -1766,7 +1796,7 @@ def custom_workers(config: dict[str, Any], warn: bool = False) -> list[dict[str,
                 (not text("base_url"), "missing base_url"),
                 (not (text("model") or text("expected_model_contains") or (isinstance(auto, dict) and auto.get("model_path"))),
                  "no model (model, expected_model_contains or auto_load.model_path)"),
-                (not text("system_prompt"), "missing system_prompt"),
+                (not isinstance(item.get("system_prompt"), str), "missing system_prompt"),  # blank is fine: the Lead prompt alone
                 (item.get("kind") == "specialist" and not text("description"), "a specialist needs a description"),
                 (auto is not None and not isinstance(auto, dict), "auto_load must be an object"),
                 (not isinstance(item.get("sampling", {}), dict), "sampling must be an object"),
@@ -1806,8 +1836,9 @@ def find_specialist(task: dict[str, Any], workers: list[dict[str, Any]]) -> dict
 
 
 def role_prompt(base: str, worker: dict[str, Any]) -> str:
-    """The built-in role prompt unchanged, followed by the custom worker's own section."""
-    return f"{base.rstrip()}\n\n=== YOUR ROLE: {worker['title']} ===\n{worker['system_prompt'].strip()}\n"
+    """The built-in role prompt unchanged, followed by the custom worker's own section (none when its prompt is blank)."""
+    typed = worker["system_prompt"].strip()
+    return f"{base.rstrip()}\n\n=== YOUR ROLE: {worker['title']} ===\n{typed}\n" if typed else base.rstrip()
 
 
 def display_name(config: dict[str, Any], role: str) -> str:
@@ -4355,12 +4386,15 @@ def chat_worker(config: dict[str, Any], role: str) -> dict[str, Any] | None:
 
 def role_block(config: dict[str, Any], role: str, worker: dict[str, Any] | None = None) -> str:
     """Appended to a Chat/Code system prompt: a custom worker's prompt, else the built-in role's optional
-    roles.<role>.chat_system_prompt under the same header; "" when a built-in has none."""
+    roles.<role>.chat_system_prompt under the same header; "" when a built-in has none. The purpose's role text comes
+    first, then the typed prompt; both blank means the base (Lead) prompt alone."""
     if worker:
-        return f"\n\n=== YOUR ROLE: {worker['title']} ===\n{worker['system_prompt'].strip()}\n"
-    own = ((config.get("roles") or {}).get(role) or {}).get("chat_system_prompt")  # a same_as role may still set its own
-    extra = str(own or (role_config(config, role) or {}).get("chat_system_prompt") or "").strip()
-    return f"\n\n=== YOUR ROLE: {role.capitalize()} ===\n{extra}\n" if extra else ""
+        title, own = worker["title"], worker["system_prompt"]
+    else:
+        title, own = role.capitalize(), ((config.get("roles") or {}).get(role) or {}).get("chat_system_prompt")  # a same_as role may still set its own
+        own = own or (role_config(config, role) or {}).get("chat_system_prompt")
+    parts = [p.strip() for p in (purpose_of(config, role, worker)["role_text"], str(own or "")) if p.strip()]
+    return f"\n\n=== YOUR ROLE: {title} ===\n" + "\n\n".join(parts) + "\n" if parts else ""
 
 
 def chat_title(config: dict[str, Any], role: str, messages: list[dict[str, str]], reply: str) -> str:
@@ -4711,6 +4745,15 @@ def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, syst
 
 
 def run_chat(config: dict[str, Any], request_path: Path) -> int:
+    global TURN_PURPOSE
+    try:
+        return chat_turn(config, request_path)
+    finally:
+        TURN_PURPOSE = None  # one process runs one turn; a test process runs many
+
+
+def chat_turn(config: dict[str, Any], request_path: Path) -> int:
+    global TURN_PURPOSE
     """One chat turn on one worker (default: the planner) that may delegate deeper work. No workflow files; other tools
     only as the request switches them on (search, utilities, skills). A legacy "mode" field is ignored."""
     request = json.loads(load_text(request_path))
@@ -4748,6 +4791,8 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
     query = message_text(messages[-1]["content"])
     learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on, memory_used)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
+    TURN_PURPOSE = purpose_of(config, role, worker)
+    extras = (purpose_tools(extras[0], TURN_PURPOSE, "chat"), *extras[1:])
     system = chat +(role_block(config, role, worker) or f"\n\nYou are the {role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
@@ -6247,7 +6292,8 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     autonomous project run (start_project) only on a turn where the user invoked the start-project skill."""
     tools, handlers, note, _ = lead_setup(config, folders, request, role)
     system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}"
-    tools = CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools
+    tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools,
+                          purpose_of(config, role, next((w for w in custom_workers(config) if w["id"] == role), None)), "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
     return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers, todo=request.get("todo")))

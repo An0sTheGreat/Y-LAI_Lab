@@ -389,6 +389,54 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(body["messages"], with_system)
         self.assertEqual(with_system[0]["content"], "You are the Planner.")  # the history keeps its own prompt
 
+    def test_purposes_file_order_and_defaults(self):
+        found = orchestrator.purposes()
+        self.assertEqual([p["id"] for p in found], ["", "general", "research", "coding", "web", "program", "review"])
+        self.assertEqual((found[0]["role_text"], found[0]["drop_chat"], found[0]["drop_code"]), ("", [], []))
+        self.assertTrue(all(len(p["role_text"].split()) <= 60 for p in found))
+
+    def test_purpose_of_custom_and_builtin(self):
+        worker = {"id": "w1", "title": "T", "purpose": "coding"}
+        config = {"custom_workers": [worker], "roles": {"planner": {"purpose": "research"}, "implementer": {"purpose": "nope"}}}
+        self.assertEqual(orchestrator.purpose_of(config, "w1", worker)["id"], "coding")
+        self.assertEqual(orchestrator.purpose_of(config, "planner", None)["id"], "research")
+        self.assertEqual(orchestrator.purpose_of(config, "implementer", None)["id"], "")
+        self.assertEqual(orchestrator.purpose_of(config, "reviewer", None)["id"], "")
+        self.assertEqual(orchestrator.purpose_of(config, "w1", {**worker, "purpose": "nope"})["id"], "")
+
+    def test_purpose_tools_filters_only(self):
+        def tool(name):
+            return orchestrator.function_tool(name, "d", {}, [])
+        names = lambda tools: [t["function"]["name"] for t in tools]
+        pick = lambda pid: next(p for p in orchestrator.purposes() if p["id"] == pid)
+        tools = [tool("delegate"), tool("browser"), tool("read_file")]
+        self.assertEqual(names(orchestrator.purpose_tools(tools, pick("general"), "chat")), ["read_file"])
+        self.assertEqual(names(orchestrator.purpose_tools(tools, pick(""), "chat")), ["delegate", "browser", "read_file"])
+        guarded = ["read_file", "todo", "run_checks", "run_command", "delegate", "write_file", "replace_text", "list_files", "search_files"]
+        every = [tool(n) for n in (*guarded, "browser", "computer", "generate_image")]
+        for p in orchestrator.purposes():  # in Code the lead always keeps its working tools, whatever the purpose drops
+            self.assertEqual(names(orchestrator.purpose_tools(every, {**p, "drop_code": [*guarded, "browser", "computer", "generate_image"]}, "code")), guarded)
+        self.assertEqual(names(orchestrator.purpose_tools(every, pick("coding"), "code")), guarded)
+        # Code Review in Chat has read-only file tools
+        self.assertEqual(names(orchestrator.purpose_tools(every, pick("review"), "chat")),
+                         ["read_file", "todo", "run_checks", "list_files", "search_files"])
+
+    def test_role_block_purpose_then_typed(self):
+        coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
+        block = orchestrator.role_block({}, "w1", {"title": "T", "purpose": "coding", "system_prompt": "Be brief."})
+        self.assertIn("=== YOUR ROLE: T ===", block)
+        self.assertIn(coding["role_text"], block)
+        self.assertLess(block.index(coding["role_text"]), block.index("Be brief."))
+        self.assertEqual(orchestrator.role_block({}, "w1", {"title": "T", "purpose": "", "system_prompt": ""}), "")
+        self.assertIn("Be brief.", orchestrator.role_block({}, "w1", {"title": "T", "system_prompt": "Be brief."}))
+        built_in = orchestrator.role_block({"roles": {"planner": {"purpose": "coding"}}}, "planner")
+        self.assertIn(coding["role_text"], built_in)
+
+    def test_ponytail_code_turn_always_gets_it(self):
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "full"}), patch.object(orchestrator, "EVENTS", True), \
+                patch.object(orchestrator, "TURN_PURPOSE", None):
+            self.assertIn("=== PONYTAIL", orchestrator.with_ponytail([{"role": "system", "content": "lead"}])[0]["content"])
+
     def test_discarded_attempt_is_closed_before_retry(self):
         client = orchestrator.ApiClient({"base_url": "http://x/v1", "api_key": "k"})
         client.role = "planner"
@@ -2430,6 +2478,15 @@ class CustomWorkerTests(unittest.TestCase):
             code = orchestrator._run()
         return code, log, events
 
+    def test_custom_worker_blank_prompt_accepted(self):
+        blank = {**self.worker("s1", "Tester"), "system_prompt": ""}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            parsed = orchestrator.custom_workers(self.config([blank]), warn=True)
+        self.assertEqual([w["title"] for w in parsed], ["Tester"])
+        self.assertNotIn("system_prompt", out.getvalue())
+        self.assertEqual(orchestrator.role_prompt("BASE", parsed[0]), "BASE")  # a delegated worker's turns use the base prompt alone
+
+
     def test_custom_workers_parsing_ignores_invalid_entries_with_warning(self):
         import contextlib
         import io
@@ -2724,6 +2781,23 @@ class ChatTests(unittest.TestCase):
         return code, log, events, unloaded, files
 
     MSGS = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, {"role": "user", "content": "explain X"}]
+
+    def test_ponytail_chat_only_for_coding_purposes(self):
+        sent = {}
+
+        def spy(config, role, stage, system, messages, extras=None, steers=None):
+            sent[role] = orchestrator.with_ponytail([{"role": "system", "content": system}])[0]["content"]
+            return "ok"
+        workers = [{"id": f"{p}1", "title": p.capitalize(), "kind": "specialist", "description": "d", "system_prompt": "x", "purpose": p,
+                    "base_url": "http://x", "expected_model_contains": "m"} for p in ("general", "coding")]
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "full"}), patch.object(orchestrator, "EVENTS", True), \
+                patch.object(orchestrator, "chat_call", spy):
+            for role in ("general1", "coding1"):
+                with patch.object(orchestrator, "TURN_PURPOSE", None):
+                    self.chat({"worker": role, "messages": self.MSGS}, workers=workers)
+        self.assertNotIn("=== PONYTAIL", sent["general1"])
+        self.assertIn("=== PONYTAIL", sent["coding1"])
+
 
     def test_image_gen_tool_and_note_reach_the_chat_answer_only_when_switched_on(self):
         gen = {"model": "Z-Image Turbo", "style": "z-image-turbo", "width": 1024, "height": 1024, "negative": False, "unload_chat": True}
