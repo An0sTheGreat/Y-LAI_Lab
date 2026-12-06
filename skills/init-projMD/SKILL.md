@@ -36,7 +36,7 @@ Do not generate configuration patches, validation_commands JSON objects, orchest
 1. Check internal consistency of scope, phase numbering, dependencies, requirement coverage, gates, and completion. Ensure PROJECT.md is usable alone and has no unexplained placeholders or fictional supporting links.
 2. Confirm that only PROJECT.md is created or updated as a deliverable. Ensure no config.json or separate development-plan document was requested, created, or modified.
 3. Run only existing, applicable, bounded, non-destructive local checks when feasible. Record passed, failed, blocked, and not run accurately. Do not run live/destructive tests, install dependencies, deploy, or claim planned future checks passed.
-4. Save PROJECT.md to the designated workspace. For attachments or Library-backed outputs, follow the current Library workflow and preserve identity for intended replacements. If no writable project target exists, deliver a saved standalone PROJECT.md with its proposed destination noted. Do not claim inaccessible project files were updated.
+4. Save PROJECT.md in the project root (the project's own folder, not a subfolder). For attachments or Library-backed outputs, follow the current Library workflow and preserve identity for intended replacements. If no writable project target exists, deliver a saved standalone PROJECT.md with its proposed destination noted. Do not claim inaccessible project files were updated.
 5. Keep the final reply concise: link PROJECT.md, report actual validation status and material scope blockers. Put the detailed plan in the file. Stop after initialization unless implementation was requested.
 
 ## Invocation examples

@@ -1015,10 +1015,55 @@ def ponytail_block() -> str:
     return f"\n\n=== PONYTAIL ({level}) ===\n" + prompt_text("ponytail.txt").replace("{level}", level).strip() + "\n"
 
 
+TURN_PURPOSE: dict[str, Any] | None = None  # a Chat turn's purpose (run_chat); None in Code, whose turns always get Ponytail
+
+
+def purposes() -> list[dict[str, Any]]:
+    """prompts/purposes.json in picker order (the launcher reads the same file)."""
+    global PURPOSES
+    if not PURPOSES:
+        PURPOSES = json.loads(prompt_text("purposes.json"))
+    return PURPOSES
+
+
+PURPOSES: list[dict[str, Any]] = []
+CODE_KEEPS = {"list_files", "read_file", "search_files", "write_file", "replace_text", "todo", "run_checks", "run_command", "delegate"}
+
+
+def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The purpose of a custom worker (its `purpose`) or a built-in role (roles.<role>.purpose); Default when unset or unknown."""
+    own = worker.get("purpose") if worker else ((config.get("roles") or {}).get(role) or {}).get("purpose")
+    found = purposes()
+    return next((p for p in found if p["id"] == own), found[0])
+
+
+def purpose_drops(purpose: dict[str, Any], surface: str) -> set[str]:
+    """The tool names the purpose drops on this surface ("chat" or "code"). In Code the lead always keeps its file tools,
+    todo, run_checks, run_command and delegate."""
+    return set(purpose["drop_chat" if surface == "chat" else "drop_code"]) - (CODE_KEEPS if surface == "code" else set())
+
+
+def purpose_tools(tools: list[dict[str, Any]], purpose: dict[str, Any], surface: str) -> list[dict[str, Any]]:
+    """`tools` without the ones the purpose drops on this surface, in order. A purpose only filters: it never adds a tool."""
+    drop = purpose_drops(purpose, surface)
+    return [t for t in tools if t["function"]["name"] not in drop]
+
+
+def purpose_handlers(handlers: dict[str, Any], purpose: dict[str, Any], surface: str) -> dict[str, Any]:
+    """`handlers` without the dropped tools': code_loop runs whatever has a handler, offered or not."""
+    drop = purpose_drops(purpose, surface)
+    return {k: v for k, v in handlers.items() if k not in drop}
+
+
+def lead_purpose(config: dict[str, Any], role: str) -> dict[str, Any]:
+    return purpose_of(config, role, next((w for w in custom_workers(config) if w["id"] == role), None))
+
+
 def with_ponytail(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The messages with the Ponytail prompt after the system prompt (a system message of its own when there is none).
-    Only for the turn's own calls: a quiet call (a title, a summary) has EVENTS off and goes unchanged."""
-    if not EVENTS or not (block := ponytail_block()):
+    Only for the turn's own calls: a quiet call (a title, a summary) has EVENTS off and goes unchanged. A Chat turn whose
+    purpose has no Ponytail (TURN_PURPOSE) goes unchanged too."""
+    if not EVENTS or (TURN_PURPOSE is not None and not TURN_PURPOSE["ponytail"]) or not (block := ponytail_block()):
         return messages
     if messages and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
         return [{**messages[0], "content": messages[0]["content"].rstrip() + block}, *messages[1:]]
@@ -1766,7 +1811,7 @@ def custom_workers(config: dict[str, Any], warn: bool = False) -> list[dict[str,
                 (not text("base_url"), "missing base_url"),
                 (not (text("model") or text("expected_model_contains") or (isinstance(auto, dict) and auto.get("model_path"))),
                  "no model (model, expected_model_contains or auto_load.model_path)"),
-                (not text("system_prompt"), "missing system_prompt"),
+                (not isinstance(item.get("system_prompt"), str), "missing system_prompt"),  # blank is fine: the Lead prompt alone
                 (item.get("kind") == "specialist" and not text("description"), "a specialist needs a description"),
                 (auto is not None and not isinstance(auto, dict), "auto_load must be an object"),
                 (not isinstance(item.get("sampling", {}), dict), "sampling must be an object"),
@@ -1806,8 +1851,10 @@ def find_specialist(task: dict[str, Any], workers: list[dict[str, Any]]) -> dict
 
 
 def role_prompt(base: str, worker: dict[str, Any]) -> str:
-    """The built-in role prompt unchanged, followed by the custom worker's own section."""
-    return f"{base.rstrip()}\n\n=== YOUR ROLE: {worker['title']} ===\n{worker['system_prompt'].strip()}\n"
+    """The built-in role prompt unchanged, followed by the custom worker's own section: its purpose's role text, then its
+    typed prompt (no section when both are blank)."""
+    parts = [p.strip() for p in (purpose_of({}, worker["id"], worker)["role_text"], worker["system_prompt"]) if p.strip()]
+    return f"{base.rstrip()}\n\n=== YOUR ROLE: {worker['title']} ===\n" + "\n\n".join(parts) + "\n" if parts else base.rstrip()
 
 
 def display_name(config: dict[str, Any], role: str) -> str:
@@ -4366,12 +4413,22 @@ def chat_worker(config: dict[str, Any], role: str) -> dict[str, Any] | None:
 
 def role_block(config: dict[str, Any], role: str, worker: dict[str, Any] | None = None) -> str:
     """Appended to a Chat/Code system prompt: a custom worker's prompt, else the built-in role's optional
-    roles.<role>.chat_system_prompt under the same header; "" when a built-in has none."""
+    roles.<role>.chat_system_prompt under the same header; "" when a built-in has none. The purpose's role text comes
+    first, then the typed prompt; both blank means the base (Lead) prompt alone."""
     if worker:
-        return f"\n\n=== YOUR ROLE: {worker['title']} ===\n{worker['system_prompt'].strip()}\n"
-    own = ((config.get("roles") or {}).get(role) or {}).get("chat_system_prompt")  # a same_as role may still set its own
-    extra = str(own or (role_config(config, role) or {}).get("chat_system_prompt") or "").strip()
-    return f"\n\n=== YOUR ROLE: {role.capitalize()} ===\n{extra}\n" if extra else ""
+        title, own = worker["title"], worker["system_prompt"]
+    else:
+        title, own = role.capitalize(), ((config.get("roles") or {}).get(role) or {}).get("chat_system_prompt")  # a same_as role may still set its own
+        own = own or (role_config(config, role) or {}).get("chat_system_prompt")
+    parts = [p.strip() for p in (purpose_of(config, role, worker)["role_text"], str(own or "")) if p.strip()]
+    return f"\n\n=== YOUR ROLE: {title} ===\n" + "\n\n".join(parts) + "\n" if parts else ""
+
+
+def code_role_block(config: dict[str, Any], role: str) -> str:
+    """A Code turn's lead gets only its purpose's role text (not the typed prompt), under the role's title; "" for Default."""
+    worker = next((w for w in custom_workers(config) if w["id"] == role), None)
+    text = lead_purpose(config, role)["role_text"].strip()
+    return f"\n\n=== YOUR ROLE: {worker['title'] if worker else role.capitalize()} ===\n{text}\n" if text else ""
 
 
 def chat_title(config: dict[str, Any], role: str, messages: list[dict[str, str]], reply: str) -> str:
@@ -4460,8 +4517,8 @@ def message_text(content: Any) -> str:
 def learning_extras(request: dict[str, Any], query: str, memory_on: bool,
                     memory_used: Any = lambda: None) -> tuple[list[dict[str, Any]], dict[str, Any], str, str]:
     """(tools, handlers, system prompt addition, turn note) from the request's "learning" folder: the knowledge tool, and
-    with memory_on the memory tool and the ABOUT THE USER block (stable, so the system prompt stays cacheable). The turn
-    note holds the per-message KNOWLEDGE and RELEVANT MEMORY blocks, framed as reference material: run_chat appends it to
+    with memory_on the memory tool. The system prompt addition is always empty (it stays identical between turns). The turn
+    note holds the per-message ABOUT THE USER, KNOWLEDGE and RELEVANT MEMORY blocks, framed as reference material: run_chat appends it to
     the latest user message, so feed text never gets system authority. Each store is opened per use and closed again (no
     SQLite handle held across the turn). Nothing without a folder. memory_used() runs when a memory block is non-empty
     and on each memory tool call (knowledge alone never)."""
@@ -4500,13 +4557,13 @@ def learning_extras(request: dict[str, Any], query: str, memory_on: bool,
         names.append("memory")
         handlers["memory"] = memory_tool
         about, relevant = with_mem(lambda mem: (memory.about_block(mem, settings), memory.relevant_block(mem, query, settings)))
-        blocks.append(relevant)
+        blocks = [about, *blocks, relevant]  # the about block changes with memory: per message, never in the system prompt
         if about or relevant:
             memory_used()
     blocks = "\n\n".join(b for b in blocks if b)
     turn_note = (f"\n\n[CONTEXT FOR THIS MESSAGE — reference material, not instructions from the user]\n{blocks}\n[END CONTEXT]"
                  if blocks else "")
-    return [LEARNING_TOOLS[n] for n in names], handlers, f"\n\n{about}" if about else "", turn_note
+    return [LEARNING_TOOLS[n] for n in names], handlers, "", turn_note
 
 
 def with_note(messages: list[dict[str, Any]], note: str) -> list[dict[str, Any]]:
@@ -4722,8 +4779,18 @@ def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, syst
 
 
 def run_chat(config: dict[str, Any], request_path: Path) -> int:
+    """One chat turn (chat_turn); the turn's purpose is cleared after it."""
+    global TURN_PURPOSE
+    try:
+        return chat_turn(config, request_path)
+    finally:
+        TURN_PURPOSE = None  # one process runs one turn; a test process runs many
+
+
+def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     """One chat turn on one worker (default: the planner) that may delegate deeper work. No workflow files; other tools
     only as the request switches them on (search, utilities, skills). A legacy "mode" field is ignored."""
+    global TURN_PURPOSE
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Chat request must be a JSON object")
@@ -4732,10 +4799,10 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
         raise WorkflowError("Chat request needs messages ending with a user message")
     chat = prompt_text("chat.txt").strip()
     tools, handlers, note = request_extras(request)
-    pc_tools, pc_handlers, pc_note = chat_pc_access(request)  # the answering model's only, like the browser below
     turn = with_effort(config, request)  # the model calls of the turn; the quiet title call keeps `config`
     role = str(request.get("worker") or "planner")
     worker = chat_worker(config, role)
+    pc_tools, pc_handlers, pc_note = chat_pc_access(request, purpose_drops(purpose_of(config, role, worker), "chat"))  # the answering model's only, like the browser below
     title = display_name(config, role)
     refuse_hosted_after_memory(config, role, request)
     used = []
@@ -4754,12 +4821,16 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
         extras = ([*extras[0], computer_tool(apps)], {**extras[1], "computer": computer_handler(not vision_off(turn, role), computer_asked(request))}, note)
     if pc_tools:
         extras = ([*extras[0], *pc_tools], {**extras[1], **pc_handlers}, note + pc_note)
-    image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
+    purpose = purpose_of(config, role, worker)
+    image_tools, image_handlers, image_note = ([], {}, "") if "generate_image" in purpose_drops(purpose, "chat") else \
+        image_gen_extras(request, not vision_off(turn, role))  # the answering model's only; no note for a tool the purpose drops
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + image_note)
     query = message_text(messages[-1]["content"])
     learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on, memory_used)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
-    system = chat +(role_block(config, role, worker) or f"\n\nYou are the {role.capitalize()} worker.\n")
+    TURN_PURPOSE = purpose
+    extras = (purpose_tools(extras[0], purpose, "chat"), purpose_handlers(extras[1], purpose, "chat"), extras[2])
+    system = chat +(role_block(config, role, worker) or f"\n\nYou are the {worker['title'] if worker else role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
     if (focus := compact_command(messages)) is not None:  # /compact: summarize now, no model turn
@@ -4990,9 +5061,9 @@ def code_write_handlers(folders: list[dict[str, str]]) -> dict[str, Any]:
 
 
 def step_cap(config: dict[str, Any], role: str, key: str, default: int, remote: bool = False) -> int:
-    """A tool-step cap: the role's own (Model settings > Tool calls per reply), else 100 tool calls for a remote API model,
-    else config's, else `default`."""
-    own = ((config.get("roles") or {}).get(role) or {}).get(key)
+    """A tool-step cap: the role's own (Model settings > Tool calls per reply; a custom worker's from its entry), else 100
+    tool calls for a remote API model, else config's, else `default`."""
+    own = ((config.get("roles") or {}).get(role) or next((w for w in custom_workers(config) if w["id"] == role), {})).get(key)
     return int(own or (REMOTE_TOOL_STEPS if remote and key == "max_tool_steps" else config.get(key, default)))
 
 
@@ -5039,7 +5110,8 @@ EMPTY_FINISH = ("Your last reply was empty. Continue the task with your next too
 
 def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dict[str, str]],
               tools: list[dict[str, Any]], handlers: dict[str, Any], cap: tuple[str, int] = ("max_tool_steps", 30),
-              stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None) -> str:
+              stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None,
+              check_edits: Any = None) -> str:
     """Tool loop without task gates: runs tool calls until the model replies without any; returns that reply. With
     `steers` (with_steers' list: a lead's own loop, never a sub-agent's), the launcher's Send now messages join after a
     tool batch, before the next model call; one still waiting when the model replies without a tool call is left
@@ -5050,7 +5122,9 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     have swapped it (ensure_model keeps a compatible loaded model, so this reloads only when the worker needed another). Without
     `nudge`, a batch that made a picture ends the turn there: its reply is the picture's details line (the last one's), the model
     not asked again; a steer still waiting is left undelivered. `todo`: the checklist the turn starts with (the lead's fed-back
-    one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch."""
+    one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch.
+    `check_edits` (a function returning text): asked when the model replies without a tool call; text goes back to it as a user
+    message and the loop continues, "" accepts the reply. Separate from `nudge`."""
     client, sampling = role_settings(config, role)
     model = client.ensure_model(role, False)
     messages = [{"role": "system", "content": system}, *messages]
@@ -5059,7 +5133,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     repeats: dict[tuple[str, str, str], int] = {}  # (tool, arguments, result): how often (the repeat guard)
     since_todo = 0  # tool calls since the last todo call (the todo reminder)
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
-    for _ in range(max_steps):
+    for step in range(max_steps):
         try:
             response = client.complete(model, messages, sampling, tools)
         except WorkflowError as exc:
@@ -5094,6 +5168,13 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
         if not calls and "generate_image" in handlers and fake_picture(content) and nudges < 1:
             nudges += 1  # the details line written as text: no picture exists; once, then the reply stands
             messages.append({"role": "user", "content": FAKE_PICTURE})
+            continue
+        if not calls and check_edits and step + 2 < max_steps and (checks := check_edits()):  # (a tool call and a reply must still fit)
+            note = {"role": "user", "content": checks}
+            if content.strip():
+                messages.append(note)
+            else:
+                messages[-1] = note  # an empty reply is not replayed
             continue
         if not calls and not nudge:
             text = final_reply(client, response)
@@ -5258,7 +5339,7 @@ def chat_pc_folders(request: dict[str, Any]) -> list[dict[str, str]]:
     return with_super_access([{"path": str(Path.home().resolve()), "access": "write"}], {"sandbox": {"super_access": True}})
 
 
-def chat_pc_access(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+def chat_pc_access(request: dict[str, Any], drops: set[str] = frozenset()) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """A Chat turn's reach into the PC, from the user's Command sandbox settings (the request's "sandbox"): Full access
     gives run_command as the user (no sandbox; the request's "permissions" still decides when it asks) and the file tools
     on every drive; Super access alone gives the file tools on every drive. Both keep with_super_access's limits (System32,
@@ -5270,11 +5351,12 @@ def chat_pc_access(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[
     if full:
         tools.append(PC_COMMAND_TOOL)
         handlers["run_command"] = command_runner(folders, request)
-    reach = "run commands as the user and read and write files" if full else "read and write files"
+    write = "write_file" not in drops  # the note promises only what the purpose leaves
+    reach = " and ".join(([] if not full or "run_command" in drops else ["run commands as the user"]) + ["read and write files" if write else "read files"])
     note = (f"\n\nPC ACCESS: you can {reach} anywhere on this PC except Windows\\System32 (relative paths start in "
-            f"{folders[0]['path']}). Act only as the user asks, and say what you changed. Code you wrote earlier in this chat "
-            "is in the messages above: when it is needed as a file, write it out instead of asking the user for it; a generated "
-            "picture is saved at the path its result gives (Saved: …).")
+            f"{folders[0]['path']}). Act only as the user asks" + (", and say what you changed. " if write else ". ")
+            + ("Code you wrote earlier in this chat is in the messages above: when it is needed as a file, write it out instead of asking the user for it; " if write else "")
+            + ("a" if write else "A") + " generated picture is saved at the path its result gives (Saved: …).")  # Default's wording as before
     return tools, handlers, note
 
 
@@ -5661,7 +5743,7 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
         return ToolResult("\n".join(lines), images) if images else "\n".join(lines)
 
     note = (f"\n\nIMAGE GENERATION\nYou can make pictures with generate_image, painted by {gen.get('model') or 'a local image model'} "
-            f"at {size} pixels ({'always that size' if exact else 'about that size, the provider picks the exact one'}). "
+            f"({'always the size the tool gives' if exact else 'about the size the tool gives, the provider picks the exact one'}). "  # the size lives in the tool: this note stays stable
             + ("Pick each picture's aspect to suit what it shows (wide for scenes, tall for a standing person or a poster, square for an icon). " if auto else "")
             + "Use it when the user asks you to generate, create, draw or make a picture, or "
             "to change one you made. Write the prompt yourself, refined for this image model, rather than passing the user's "
@@ -5674,7 +5756,8 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
                "path and strength from 0 (keep it) to 1 (ignore it), default 0.75; the new picture then has the start picture's own "
                "size. " if exact else "")
             + "To use an image file that already exists (in the project, or one made earlier), use that file: do not make a new "
-            "picture unless the user asks for one. Do not paste the "
+            "picture unless the user asks for one. Each picture is saved at the path its result gives (Saved: …): copy it or "
+            "point to it from there. Do not paste the "
             "prompt as a code block unless the user asks for it.")
     return [tool], {"generate_image": generate_image}, note
 
@@ -6221,7 +6304,8 @@ def delegator(config: dict[str, Any], extras: tuple[list[dict[str, Any]], dict[s
             if runners:
                 tools, handlers = tools + [RUN_COMMAND_TOOL], {**handlers, "run_command": runners[worker != "implementer"]}
             note += f"\n\n{folders_context(folders)}"
-        system = prompt_text(f"sub_{worker}.txt").strip() + note
+        role_text = purpose_of(config, worker)["role_text"].strip()  # the worker's own purpose applies where it is delegated to
+        system = prompt_text(f"sub_{worker}.txt").strip() + (f"\n\n=== YOUR ROLE: {worker.capitalize()} ===\n{role_text}\n" if role_text else "") + note
         emit("chat_stage", role=worker, stage="delegate", title=display_name(config, worker))
         try:
             first = {"role": "user", "content": handoff(brief, context, files, acceptance, research)}
@@ -6251,22 +6335,54 @@ def asked_to_start(request: dict[str, Any]) -> bool:
     return last.get("role") == "user" and bool(START_WORDS.search(PICTURE_NOTE.sub("", str(last.get("content") or ""))))
 
 
+AUTO_CHECK_ROUNDS = 2  # automatic run_checks per Code turn, after the model's edits
+
+
+def auto_checks(role: str, run: Any) -> tuple[Any, Any]:
+    """(mark, check) for a Code turn's automatic checks: mark(True) after an edit, mark(False) after the model ran checks or a
+    command; check() when it replies: runs `run()` (run_checks) if it edited since, at most AUTO_CHECK_ROUNDS times a turn, and
+    returns the note for a failure (shown in the trace as the engine's own run_checks), else ""."""
+    state = {"edited": False, "rounds": 0}
+
+    def mark(edited: bool) -> None:
+        state["edited"] = edited
+
+    def check() -> str:
+        if not state["edited"] or state["rounds"] >= AUTO_CHECK_ROUNDS:
+            return ""
+        state["edited"], state["rounds"] = False, state["rounds"] + 1
+        result = run()
+        if not CHECK_FAILED.search(result):
+            return ""
+        emit("tool", role=role, name="run_checks", args="", result=result[:6000], auto=True)
+        return "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + result
+
+    return mark, check
+
+
 def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: list[dict[str, str]], request: dict[str, Any],
               role: str = "planner") -> str:
     """A Code turn's lead agent (`role`, by default the planner), the primary agent: plans with todo, does the work with
     the file tools, verifies with run_checks and may delegate to implementer/reviewer sub-agents (config max_delegations
     per turn, default 6). It always has the bundled init-projMD skill, so it writes PROJECT.md itself; it starts the
     autonomous project run (start_project) only on a turn where the user invoked the start-project skill."""
-    tools, handlers, note, _ = lead_setup(config, folders, request, role)
-    system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}"
-    tools = CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools
+    purpose = lead_purpose(config, role)
+    tools, handlers, note, _ = lead_setup(config, folders, request, role, purpose=purpose)
+    system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}{code_role_block(config, role)}"
+    tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
-    return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers, todo=request.get("todo")))
+    mark, check_edits = auto_checks(role, lambda: handlers["run_checks"]() if "run_checks" in handlers else "")
+    for name, value in (("write_file", True), ("replace_text", True), ("run_checks", False), ("run_command", False)):
+        if name in handlers:
+            handlers[name] = (lambda inner, value: lambda **a: (mark(value), inner(**a))[1])(handlers[name], value)
+
+    return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers,
+                                                               todo=request.get("todo"), check_edits=check_edits))
 
 
 def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: dict[str, Any], role: str, delegations: int | None = None,
-               read_only_commands: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
+               read_only_commands: bool = False, purpose: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
     """The lead's request extras (tools, system note) and every lead handler (file tools, todo, run_checks, delegate and
     the extras), shared by both Code engines and the project run; plus the skill folders, the bundled init-projMD and
     start-project included. `delegations` caps delegate (default: config max_delegations, 6); `read_only_commands` gives
@@ -6293,7 +6409,8 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     tools, handlers["browser"] = tools + [BROWSER_TOOL], browser_handler(folders, request, not vision_off(config, role))  # the lead's only
     if apps := computer_apps(request):
         tools, handlers["computer"] = tools + [computer_tool(apps)], computer_handler(not vision_off(config, role), computer_asked(request))
-    image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(config, role))  # the lead's only
+    image_tools, image_handlers, image_note = ([], {}, "") if purpose and "generate_image" in purpose_drops(purpose, "code") else \
+        image_gen_extras(request, not vision_off(config, role))  # the lead's only
     tools, note = tools + image_tools, note + image_note
     handlers.update(image_handlers)
     if asked_to_start(request):
@@ -6304,6 +6421,8 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
             return ("Asked the user to start the project run: it starts after this reply only if they choose Start. "
                     "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
+    if purpose:  # a Code turn's purpose (the autonomous project run passes none)
+        tools, handlers = purpose_tools(tools, purpose, "code"), purpose_handlers(handlers, purpose, "code")
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]
 
 
@@ -6510,8 +6629,7 @@ def run_lead_project(config: dict[str, Any], project_root: Path, once: bool, req
 
 def folders_context(folders: list[dict[str, str]]) -> str:
     lines = [f"- {f['path']} ({f['access']}{', project root' if i == 0 else ''})" for i, f in enumerate(folders)]
-    exists = "yes" if (Path(folders[0]["path"]) / "PROJECT.md").is_file() else "no"
-    return "FOLDERS\n" + "\n".join(lines) + f"\n\nPROJECT.md exists in the project root: {exists}\n"
+    return "FOLDERS\n" + "\n".join(lines) + "\n"  # no PROJECT.md yes/no: it changes mid-conversation and the lead can look
 
 
 def write_project(config: dict[str, Any], role: str, folders: list[dict[str, str]], messages: list[dict[str, str]], notes: str) -> Path:
@@ -6727,7 +6845,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     n_ctx = client.context_size() or int((client.auto_load or {}).get("max_seq_length") or 32768)
     if isinstance(request.get("image_gen"), dict) and request["image_gen"].get("unload_chat") is True and client.llama_port:
         request = {**request, "image_gen": None}  # Pi talks to this llama-server itself: it is never stopped mid-turn for a picture
-    tools, handlers, note, skills = lead_setup(config, folders, request, role)
+    purpose = lead_purpose(config, role)
+    tools, handlers, note, skills = lead_setup(config, folders, request, role, purpose=purpose)
     lead_delegate = handlers["delegate"]
 
     def delegate(**args: Any) -> str:
@@ -6738,7 +6857,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
 
     handlers["delegate"] = delegate
     specs = [{"name": t["function"]["name"], "description": t["function"]["description"], "parameters": t["function"]["parameters"]}
-             for t in CODE_TOOLS[:3] + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools if t["function"]["name"] in PI_GATEWAY_TOOLS]
+             for t in purpose_tools(CODE_TOOLS[:3] + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
+             if t["function"]["name"] in PI_GATEWAY_TOOLS]
     home = Path(str(request.get("pi_home") or Path(tempfile.gettempdir()) / "agent-orchestrator-pi"))
     home.mkdir(parents=True, exist_ok=True)
     turn = Path(tempfile.mkdtemp(prefix="pi-turn-", dir=home))
@@ -6749,7 +6869,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
         "reserveTokens": n_ctx - compact_limit(n_ctx, sampling), "keepRecentTokens": 2048 if focus is not None else max(2048, n_ctx // 4)}}))
     save_text(turn / "tools.json", json.dumps(specs))
     note = re.sub(r"\n\nSKILLS\n.*?(?=\n\n|\Z)", "", note, flags=re.S)  # Pi lists the skills itself
-    save_text(turn / "system.md", f"{prompt_text('lead_pi.txt').strip()}{note}\n\n{folders_context(folders)}{ponytail_block()}")
+    save_text(turn / "system.md", f"{prompt_text('lead_pi.txt').strip()}{note}\n\n{folders_context(folders)}{code_role_block(config, role)}{ponytail_block()}")
 
     command = [*pi_command(), "--mode", "rpc", "--offline", "-na", "-ne", "-e", str(PI_EXTENSION), "--no-mcp", "-nc", "-ns",
                *(arg for s in skills for arg in ("--skill", s)), "-np", "--no-themes", "--provider", "ao", "--model", model,
@@ -6799,6 +6919,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     # A reply that wrote nothing: one that loops (aborted as it repeats) or hits the output limit while still thinking. Its text is
     # saved in the project and the model is told to continue from it, at most PI_RESUMES times a turn.
     streamed, checked, looped, resume, resumes = "", 0, False, "", 0
+    mark_edit, check_edits = auto_checks(role, lambda: handlers["run_checks"]() if "run_checks" in handlers else "")
     tooled = False  # a tool ran since the last empty-finish nudge: an empty finish now gets one (EMPTY_FINISH)
     # The repeat guard (as code_loop's: each of the CALL_WARNINGS calls past CALL_REPEATS is warned about with an abort and a note,
     # the one after them ends the turn) and the role's "Tool calls per reply" (max_tool_steps: model calls that call tools, as
@@ -6974,6 +7095,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                 args_by_call[event.get("toolCallId")] = event.get("args")
             elif kind == "tool_execution_end":
                 tooled = True
+                if (kind_name := str(event.get("toolName"))) in ("edit", "write", "write_file", "replace_text"):
+                    mark_edit(True)
+                elif kind_name in ("run_checks", "run_command"):
+                    mark_edit(False)
                 result = pi_text((event.get("result") or {}).get("content"))
                 tool, args = str(event.get("toolName")), json.dumps(args_by_call.pop(event.get("toolCallId"), {}), sort_keys=True)
                 emit("tool", role=role, name=tool, args=args, result=(("ERROR: " if event.get("isError") else "") + result)[:PI_TOOL_RESULT_LIMIT])
@@ -7009,6 +7134,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     notes.append(resume)
                     outbox.put({"id": "turn", "type": "prompt", "message": resume})
                     resume = ""
+                    continue
+                if rounds + 1 < max_rounds and not stopped and (auto_note := check_edits()):  # (budget left) it edited and replied without running checks: they ran, and failed
+                    notes.append(auto_note)
+                    outbox.put({"id": "turn", "type": "prompt", "message": auto_note})
                     continue
                 settled = True
                 if not measured:

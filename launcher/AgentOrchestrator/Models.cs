@@ -527,6 +527,10 @@ internal sealed class WorkerSetting
     public string Kind { get; set; } = "specialist"; // "specialist" | "reviewer"
     public string Description { get; set; } = "";
     public string SystemPrompt { get; set; } = "";
+    public string Purpose { get; set; } = ""; // a Purposes id; "" = Default (also when absent in older settings.json)
+    // The model's GGUF header sampling values, keys as in the header ("general.sampling.temp" ...), so config.json can be
+    // written without reopening the GGUF. Set when the model is assigned.
+    public Dictionary<string, string> ModelSampling { get; set; } = new();
     // Same text form as the built-in Settings dialog; "" = inherit the Implementer's value.
     public string Temperature { get; set; } = "";
     public string MaxTokens { get; set; } = "";
@@ -545,6 +549,7 @@ internal sealed class WorkerSetting
     {
         var copy = (WorkerSetting)MemberwiseClone();
         copy.ModelOptions = new Dictionary<string, string>(ModelOptions);
+        copy.ModelSampling = new Dictionary<string, string>(ModelSampling);
         return copy;
     }
 

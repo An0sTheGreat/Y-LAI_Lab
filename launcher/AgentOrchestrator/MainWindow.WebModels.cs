@@ -78,8 +78,9 @@ public partial class MainWindow
         }
         if (s is null)
             return WebNotFound;
+        var steps = await Dispatcher.InvokeAsync(AppToolSteps);
         var gguf = await WebGguf(s);
-        var bases = s.Remote is not null ? new Dictionary<string, string>() : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited);
+        var bases = WebBases(s, gguf, s.Card.Config.Purpose, steps);
         return await Dispatcher.InvokeAsync(() => act(s, bases, gguf));
     }
 
@@ -95,6 +96,7 @@ public partial class MainWindow
     private (int, object) WebWorkers() => (200, new
     {
         busy = ModelsWorking,
+        purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }), // Add worker's sheet, in the desktop picker's order
         workers = _cards.Select(c =>
         {
             LauncherLogic.RemoteRole? remote;
@@ -108,7 +110,11 @@ public partial class MainWindow
         }).ToList(),
     });
 
-    private (int, object) WebAddWorker() => ModelsWorking ? (409, new { error = WebBusyText }) : (200, new { role = AddCustomWorker(select: false).Role });
+    // purpose: the phone's purpose sheet's answer (a Purposes id, "" Default); absent or unknown is refused, so no worker skips the choice.
+    private (int, object) WebAddWorker(JsonElement body) => ModelsWorking ? (409, new { error = WebBusyText })
+        : body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("purpose", out _) || Purposes.All.All(p => p.Id != WebField(body, "purpose"))
+            ? (400, new { error = "Pick what the worker is for" })
+        : (200, new { role = AddCustomWorker(WebField(body, "purpose"), select: false).Role });
 
     // GET /api/worker/{role}: options as the worker tab's editors show them (value: ModelOptions.Prefill; default: Base).
     private async Task<(int, object)> WebWorker(string role)
@@ -145,6 +151,8 @@ public partial class MainWindow
             }).ToList(),
             custom = card.IsCustom ? new { kind = card.Config.Kind, description = card.Config.Description, systemPrompt = card.Config.SystemPrompt } : null,
             presets = WebPresetsBody(s, shown, shared),
+            purpose = Purposes.Of(card.Config.Purpose).Id, // the Purpose select: these items, as the desktop header's
+            purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }),
         };
     }
 
@@ -166,7 +174,7 @@ public partial class MainWindow
             "preset/apply" or "preset/save" or "preset/delete" => await WebPreset(role, action["preset/".Length..], body),
             "remove" or "rename" or "shown" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
                 : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : WebShowWorker(card, body)),
-            "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, _) => WebSaveWorker(s, bases, body))),
+            "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
             "vram" => await WebWithWorker(role, (s, bases, gguf) => WebVram(s, bases, gguf, body)),
             "model" => await WebPickModel(role, WebField(body, "label")),
             "local" => await WebSaved(role, await WebWithWorker(role, (s, _, _) => WebToLocal(s))),
@@ -241,11 +249,26 @@ public partial class MainWindow
         return (200, new { ok = true, note, worker = worker.Item2 });
     }
 
+    // the defaults a worker's fields start from under a purpose: the remote layer, or the local model's
+    private static Dictionary<string, string> WebBases(WebWorkerState s, WebGgufRead gguf, string? purpose, string steps)
+        => s.Remote is not null ? Purposes.Layer(purpose, new Dictionary<string, string>(), "100")
+            : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, purpose, steps);
+
     // The desktop Save's data part (SaveWorkerModel): every field the tab would post (Prefill) with the phone's laid over it.
-    private (int, object) WebSaveWorker(WebWorkerState s, Dictionary<string, string> bases, JsonElement body)
+    // purpose (optional): a Purposes id; a new one re-derives the defaults the fields fall back to, as the desktop's Purpose box.
+    private (int, object) WebSaveWorker(WebWorkerState s, Dictionary<string, string> bases, JsonElement body, WebGgufRead gguf)
     {
         if (WebFields(body) is not { } phone)
             return (400, new { error = "fields must be an object" });
+        string? purpose = null;
+        if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("purpose", out _))
+        {
+            if (Purposes.All.All(p => p.Id != WebField(body, "purpose")))
+                return (400, new { errors = new Dictionary<string, string> { ["Purpose"] = "Unknown purpose" } });
+            purpose = WebField(body, "purpose");
+            if (purpose != Purposes.Of(s.Card.Config.Purpose).Id)
+                bases = WebBases(s, gguf, purpose, AppToolSteps());
+        }
         if (phone.Keys.FirstOrDefault(k => ModelOptions.All.All(o => o.Key != k)) is { } unknown)
             return (400, new { errors = new Dictionary<string, string> { [unknown] = "Unknown option" } });
         var (card, w) = (s.Card, s.Card.Config);
@@ -268,13 +291,13 @@ public partial class MainWindow
                 return (400, new { errors = new Dictionary<string, string> { ["Kind"] = "Kind is specialist or reviewer" } });
         }
         // VOICE on MAIN's model keeps following it until a value of its own is saved
-        else if (s.FollowsMain && fields.All(p => shown[p.Key] == p.Value))
+        else if (s.FollowsMain && (purpose ?? s.Card.Config.Purpose) == s.Card.Config.Purpose && fields.All(p => shown[p.Key] == p.Value))
             return (200, ModelsWorking ? WebLoadNote : "");
         Dictionary<string, string> errors;
         try
         {
             errors = SaveWorkerModel(card, s.Path, s.Role, fields, null, s.Remote, s.Remote, bases, edit,
-                card.IsCustom || s.FollowsMain ? "" : s.Role!["chat_system_prompt"]?.ToString() ?? "");
+                card.IsCustom || s.FollowsMain ? "" : s.Role!["chat_system_prompt"]?.ToString() ?? "", card.IsCustom && s.Remote is null ? gguf.Meta : null, purpose);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
         {
@@ -311,6 +334,10 @@ public partial class MainWindow
     private async Task<(int, object)> WebPickModel(string role, string label)
     {
         var entry = (await WebLocalEntries()).FirstOrDefault(e => e.Choice.Label == label);
+        // a custom worker keeps the model's sampling values (AssignModel): its GGUF header, read here off the UI thread
+        var (folder, hub) = await Dispatcher.InvokeAsync(() => (_settings.ModelsFolder ?? "", LauncherLogic.HubCache()));
+        var meta = entry?.Choice is { } c ? await Task.Run(() => LauncherLogic.ReadGgufMetadata(LauncherLogic.ResolveGguf(
+            new JsonObject { ["model_path"] = c.LoadPath, ["gguf_variant"] = c.Variant, ["gguf_file"] = c.File }, folder, hub))) : null;
         return await WebSaved(role, await WebWithWorker(role, (s, _, _) =>
         {
             if (ModelsWorking)
@@ -321,7 +348,7 @@ public partial class MainWindow
                 return (400, new { error = "An image model can't run as a worker" });
             if (s.Card.IsCustom)
             {
-                if (AssignModel(s.Card, entry.Choice) is { } refused) // locked while the model list was read
+                if (AssignModel(s.Card, entry.Choice, meta) is { } refused) // locked while the model list was read
                     return (423, new { error = refused });
                 WebRefreshTab(s.Card);
                 return (200, "");
@@ -590,9 +617,9 @@ public partial class MainWindow
                 return (400, new { errors = new Dictionary<string, string> { [unknown] = "Unknown option" } });
             foreach (var (key, value) in phone)
                 shown[key] = value;
-            // as the desktop's ShownOptions / ShownPrompt: the options shown but the quantization, the prompt unless it is the default
+            // as the desktop's ShownOptions / ShownPrompt: the options shown but the quantization, the prompt when set
             var options = shown.Where(p => p.Key != "gguf_variant" && p.Value.Trim().Length > 0).ToDictionary(p => p.Key, p => p.Value);
-            var prompt = card.IsCustom ? (w.SystemPrompt.Trim().Length > 0 && w.SystemPrompt != LauncherLogic.DefaultSystemPrompt(w.Kind) ? w.SystemPrompt : "")
+            var prompt = card.IsCustom ? (w.SystemPrompt.Trim().Length > 0 ? w.SystemPrompt : "")
                 : s.FollowsMain ? "" : s.Role?["chat_system_prompt"]?.ToString() ?? "";
             if (shared is not null)
                 return (200, ModelShare.PresetChangeJson("save", name, model, options, prompt));
@@ -664,7 +691,7 @@ public partial class MainWindow
             if ((await Send("/api/primary/models")).Status != 404)
                 return Fail("primary models with no primary PC were not 404");
 
-            custom = (await Send("/api/workers/add", "{}")).Body?["role"]?.ToString();
+            custom = (await Send("/api/workers/add", """{"purpose":""}""")).Body?["role"]?.ToString();
             var w = "/api/worker/" + custom;
             // the key variable is never the phone's: a new custom address is refused, the same one keeps the worker's
             var fresh = await Send(w + "/remote", """{"service":"custom","baseUrl":"http://127.0.0.1:9/v1","model":"stub-model","keyEnv":"SMOKE_PHONE_KEY"}""");
@@ -772,7 +799,16 @@ public partial class MainWindow
                 await Send("/api/worker/voice") is not { Status: 200, Body: { } voiceWorker } || voiceWorker["options"] is not JsonArray)
                 return Fail($"voice in the list: {string.Join(",", roles)}");
 
-            var a = await Send("/api/workers/add", "{}");
+            // Add worker's purpose sheet: the purposes in the picker's order; Cancel posts nothing, and a post without a known purpose adds none
+            var count = _cards.Count;
+            if (list.Body["purposes"]?.AsArray().Select(p => p?["id"]?.ToString()).SequenceEqual(Purposes.All.Select(p => p.Id)) != true ||
+                (await Send("/api/workers/add", "{}")).Status != 400 || (await Send("/api/workers/add", """{"purpose":"nope"}""")).Status != 400 || _cards.Count != count)
+                return Fail($"the purposes, or an add without one: {list.Body["purposes"]?.ToJsonString()} {_cards.Count - count}");
+            var reviewer = (await Send("/api/workers/add", """{"purpose":"review"}""")).Body?["role"]?.ToString();
+            if (CardFor(reviewer ?? "") is not { Config: { Purpose: "review", Kind: "reviewer" } } rv)
+                return Fail($"a review worker from the phone: {reviewer}");
+            RemoveWorkerNow(rv);
+            var a = await Send("/api/workers/add", """{"purpose":""}""");
             custom = a.Body?["role"]?.ToString();
             if (a.Status != 200 || custom is null || (await Workers()).FirstOrDefault(w => w!["role"]!.ToString() == custom) is not { } added || added["custom"]?.GetValue<bool>() != true)
                 return Fail($"add: {a.Status} {a.Body}");
@@ -803,6 +839,12 @@ public partial class MainWindow
             if (cs.Status != 200 || saved?.ModelOptions.GetValueOrDefault("temperature") != "0.37" || saved.Kind != "reviewer" || saved.SystemPrompt != "Be brief." ||
                 Option(cs.Body?["worker"], "temperature")?["value"]?.ToString() != "0.37" || cs.Body?["worker"]?["custom"]?["description"]?.ToString() != "From the phone.")
                 return Fail($"save custom: {cs.Status} {cs.Body}");
+            // the Purpose select: its items the desktop's, a pick saved and read back, an unknown one 400
+            var ps0 = await Send(w + "/save", """{"fields":{},"purpose":"research"}""");
+            var pr = await Send(w);
+            if (ps0.Status != 200 || AppSettings.Load().Workers.First(x => x.Id == custom).Purpose != "research" || pr.Body?["purpose"]?.ToString() != "research" ||
+                pr.Body["purposes"]?.AsArray().Any(p => p?["id"]?.ToString() == "research") != true || (await Send(w + "/save", """{"fields":{},"purpose":"nope"}""")).Status != 400)
+                return Fail($"the purpose: {ps0.Status} {ps0.Body} / {pr.Body?["purpose"]}");
             var bad = await Send("/api/worker/planner/save", """{"fields":{"temperature":"hot"}}""");
             if (bad.Status != 400 || bad.Body?["errors"]?["temperature"] is null)
                 return Fail($"a bad value: {bad.Status} {bad.Body}");
@@ -844,7 +886,7 @@ public partial class MainWindow
             _chatBusy = true;
             try
             {
-                var busy = await Send("/api/workers/add", "{}");
+                var busy = await Send("/api/workers/add", """{"purpose":""}""");
                 if (busy.Status != 409 || busy.Body?["error"]?.ToString() != WebBusyText || (await Send(w + "/remove", "{}")).Status != 409)
                     return Fail($"add or remove while busy: {busy.Status} {busy.Body}");
             }

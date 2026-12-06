@@ -68,6 +68,7 @@ public partial class App : Application
             ImageMetadata.SelfTest();
             ModelShare.SelfTest();
             WorkerSetting.SelfTest();
+            Purposes.SelfTest();
             Tailscale.SelfTest();
             AgentOrchestrator.MainWindow.TerminalSelfTest();
             ImageShare.SelfTest();

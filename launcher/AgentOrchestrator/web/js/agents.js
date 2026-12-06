@@ -80,9 +80,11 @@ if (typeof document !== 'undefined') {
   const sizeText = s => typeof s === 'number' ? gb(s) : s || '';
 
   /* ----- Settings > Agents: the workers ----- */
+  let purposes = []; // GET /api/workers's, for Add worker's sheet
   async function loadWorkers() {
     let r;
     try { r = await api.get('/api/workers'); } catch (err) { fail(err); return; }
+    purposes = r.purposes || [];
     $('#workerlist').replaceChildren(h('p', { class: 'secthead' }, 'WORKERS'),
       h('div', { class: 'list' }, (r.workers || []).map(w => h('div', { class: 'rowline skillrow' },
         h('button', { class: 'item-text', onclick: () => go('agent', { role: w.role }) }, h('b', {}, w.title),
@@ -95,17 +97,23 @@ if (typeof document !== 'undefined') {
       h('p', { class: 'hintline' }, 'The switch shows a worker in Chat.'),
       h('div', { class: 'pad' }, h('button', { class: 'btn ghost', onclick: addWorker }, 'Add worker')));
   }
-  async function addWorker() {
+  // Add worker: what it is for first (the PC's picker, as a sheet); a row adds it, Cancel (the sheet's) posts nothing.
+  function addWorker() {
+    $('#purposelist').replaceChildren(...purposes.map(p => h('div', { class: 'rowline' },
+      h('button', { class: 'item-text', onclick: () => { closeOverlays(); add(p.id); } }, h('b', {}, p.name), p.description && h('small', {}, p.description)))));
+    openSheet('sheet-purpose');
+  }
+  async function add(purpose) {
     let r;
-    try { r = await api.post('/api/workers/add'); } catch (err) { fail(err); return; }
+    try { r = await api.post('/api/workers/add', { purpose }); } catch (err) { fail(err); return; }
     go('agent', { role: r.role });
   }
   document.addEventListener('ao:agents', loadWorkers); // settings.js shows the Agents page
 
   /* ----- a worker's page ----- */
-  let role = null, w = null, values = {}, advanced = false, primary = null, models = null, errorEls = {}, custom = null; // primary: true, 'offline' or false
+  let role = null, w = null, values = {}, advanced = false, primary = null, models = null, errorEls = {}, custom = null, purpose = ''; // primary: true, 'offline' or false
   // The custom worker card's values: set when the worker loads or is saved, never on a redraw (typed text survives it).
-  const setCustom = () => { custom = w.custom ? { title: w.title, kind: w.custom.kind || 'specialist', description: w.custom.description || '', systemPrompt: w.custom.systemPrompt || '' } : null; };
+  const setCustom = () => { purpose = w.purpose || ''; custom = w.custom ? { title: w.title, kind: w.custom.kind || 'specialist', description: w.custom.description || '', systemPrompt: w.custom.systemPrompt || '' } : null; };
   const isApi = () => w?.source === 'api';
 
   async function loadWorker() {
@@ -122,7 +130,7 @@ if (typeof document !== 'undefined') {
     $('#agentmore').hidden = !w.custom;
     errorEls = {};
     const { context, groups } = formModel(w.options, isApi());
-    view.querySelector('.vbody').replaceChildren(modelCard(), context ? contextCard(context) : null, vramCard(),
+    view.querySelector('.vbody').replaceChildren(modelCard(), purposeCard(), context ? contextCard(context) : null, vramCard(),
       ...groups.map(g => h('div', { class: 'optgroup' + (g.advanced ? ' adv' : ''), hidden: g.advanced && !advanced },
         h('p', { class: 'secthead' }, g.name), h('div', { class: 'fields' }, g.options.map(field)))),
       custom && customCard(),
@@ -204,6 +212,16 @@ if (typeof document !== 'undefined') {
     return h('label', { class: wide ? 'span field' : null, title: tip }, o.label, input, errorEl(o.key));
   }
 
+  // The Purpose select (the desktop header's items): Save sends it; a custom worker's kind follows the purpose chosen.
+  function purposeCard() {
+    const pick = h('select', { 'aria-label': 'Purpose', onchange: e => { purpose = e.target.value; pick.title = desc(); if (custom) { custom.kind = purpose === 'review' ? 'reviewer' : 'specialist'; draw(); } } },
+      (w.purposes || []).map(p => h('option', { value: p.id, title: p.description || null }, p.name)));
+    const desc = () => (w.purposes || []).find(p => p.id === purpose)?.description || '';
+    pick.value = purpose;
+    pick.title = desc();
+    return h('div', { class: 'card' }, h('label', { class: 'field' }, h('span', {}, 'Purpose'), pick));
+  }
+
   function customCard() {
     const desc = h('input', { value: custom.description, oninput: e => { custom.description = e.target.value; } });
     const prompt = h('textarea', { rows: 8, spellcheck: 'false', oninput: e => { custom.systemPrompt = e.target.value; } }, custom.systemPrompt);
@@ -218,7 +236,7 @@ if (typeof document !== 'undefined') {
   async function save() {
     Object.values(errorEls).forEach(el => { el.hidden = true; });
     let r;
-    try { r = await api.post(at(role) + '/save', { fields: changedFields(w.options, values), ...(w.custom && custom ? { custom } : {}) }); }
+    try { r = await api.post(at(role) + '/save', { fields: changedFields(w.options, values), purpose, ...(w.custom && custom ? { custom } : {}) }); }
     catch (err) {
       const errors = err.status === 400 && err.body?.errors;
       if (!errors) { fail(err); return; }

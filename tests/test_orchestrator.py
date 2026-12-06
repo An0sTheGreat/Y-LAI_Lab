@@ -389,6 +389,69 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(body["messages"], with_system)
         self.assertEqual(with_system[0]["content"], "You are the Planner.")  # the history keeps its own prompt
 
+    def test_purposes_file_order_and_defaults(self):
+        found = orchestrator.purposes()
+        self.assertEqual([p["id"] for p in found], ["", "general", "research", "coding", "web", "program", "review"])
+        self.assertEqual((found[0]["role_text"], found[0]["drop_chat"], found[0]["drop_code"]), ("", [], []))
+        self.assertTrue(all(len(p["role_text"].split()) <= 60 for p in found))
+
+    def test_purpose_of_custom_and_builtin(self):
+        worker = {"id": "w1", "title": "T", "purpose": "coding"}
+        config = {"custom_workers": [worker], "roles": {"planner": {"purpose": "research"}, "implementer": {"purpose": "nope"}}}
+        self.assertEqual(orchestrator.purpose_of(config, "w1", worker)["id"], "coding")
+        self.assertEqual(orchestrator.purpose_of(config, "planner", None)["id"], "research")
+        self.assertEqual(orchestrator.purpose_of(config, "implementer", None)["id"], "")
+        self.assertEqual(orchestrator.purpose_of(config, "reviewer", None)["id"], "")
+        self.assertEqual(orchestrator.purpose_of(config, "w1", {**worker, "purpose": "nope"})["id"], "")
+
+    def test_purpose_tools_filters_only(self):
+        def tool(name):
+            return orchestrator.function_tool(name, "d", {}, [])
+        names = lambda tools: [t["function"]["name"] for t in tools]
+        pick = lambda pid: next(p for p in orchestrator.purposes() if p["id"] == pid)
+        tools = [tool("delegate"), tool("browser"), tool("read_file")]
+        self.assertEqual(names(orchestrator.purpose_tools(tools, pick("general"), "chat")), ["read_file"])
+        self.assertEqual(names(orchestrator.purpose_tools(tools, pick(""), "chat")), ["delegate", "browser", "read_file"])
+        guarded = ["read_file", "todo", "run_checks", "run_command", "delegate", "write_file", "replace_text", "list_files", "search_files"]
+        every = [tool(n) for n in (*guarded, "browser", "computer", "generate_image")]
+        for p in orchestrator.purposes():  # in Code the lead always keeps its working tools, whatever the purpose drops
+            self.assertEqual(names(orchestrator.purpose_tools(every, {**p, "drop_code": [*guarded, "browser", "computer", "generate_image"]}, "code")), guarded)
+        self.assertEqual(names(orchestrator.purpose_tools(every, pick("coding"), "code")), guarded)
+        # Code Review in Chat has read-only file tools
+        self.assertEqual(names(orchestrator.purpose_tools(every, pick("review"), "chat")),
+                         ["read_file", "todo", "run_checks", "list_files", "search_files"])
+
+    def test_purpose_code_lead_drops_tools_and_handlers(self):
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
+        with tempfile.TemporaryDirectory() as folder:
+            folders = [{"path": folder, "access": "write"}]
+            config = {"roles": {"planner": {"purpose": "coding", "base_url": "http://x", "api_key": "k", "expected_model_contains": "m"}}}
+            purpose = orchestrator.lead_purpose(config, "planner")
+            tools, handlers, note, _ = orchestrator.lead_setup(config, folders, {"image_gen": gen}, "planner", purpose=purpose)
+            plain_tools, plain_handlers, plain_note, _ = orchestrator.lead_setup(config, folders, {"image_gen": gen}, "planner")
+        gone = {"generate_image", "computer", "browser"}
+        self.assertTrue({"generate_image", "browser"} <= (set(plain_handlers) | {t["function"]["name"] for t in plain_tools}))  # the unfiltered run has them
+        self.assertTrue(gone.isdisjoint(set(handlers) | {t["function"]["name"] for t in tools}))
+        self.assertTrue({"read_file", "write_file", "run_checks", "run_command", "delegate", "todo"} <= set(handlers))
+        self.assertIn("IMAGE GENERATION", plain_note)
+        self.assertNotIn("IMAGE GENERATION", note)
+
+    def test_role_block_purpose_then_typed(self):
+        coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
+        block = orchestrator.role_block({}, "w1", {"title": "T", "purpose": "coding", "system_prompt": "Be brief."})
+        self.assertIn("=== YOUR ROLE: T ===", block)
+        self.assertIn(coding["role_text"], block)
+        self.assertLess(block.index(coding["role_text"]), block.index("Be brief."))
+        self.assertEqual(orchestrator.role_block({}, "w1", {"title": "T", "purpose": "", "system_prompt": ""}), "")
+        self.assertIn("Be brief.", orchestrator.role_block({}, "w1", {"title": "T", "system_prompt": "Be brief."}))
+        built_in = orchestrator.role_block({"roles": {"planner": {"purpose": "coding"}}}, "planner")
+        self.assertIn(coding["role_text"], built_in)
+
+    def test_ponytail_code_turn_always_gets_it(self):
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "full"}), patch.object(orchestrator, "EVENTS", True), \
+                patch.object(orchestrator, "TURN_PURPOSE", None):
+            self.assertIn("=== PONYTAIL", orchestrator.with_ponytail([{"role": "system", "content": "lead"}])[0]["content"])
+
     def test_discarded_attempt_is_closed_before_retry(self):
         client = orchestrator.ApiClient({"base_url": "http://x/v1", "api_key": "k"})
         client.role = "planner"
@@ -1154,6 +1217,22 @@ class OrchestratorTests(unittest.TestCase):
         self.assertTrue(bundled.startswith("You are the Compactor."))
         for task in (orchestrator.COMPACT_PROMPT, orchestrator.CONVERSATION_PROMPT):
             self.assertEqual(orchestrator.summary_system(task), bundled + "\n\n" + task)
+
+    def test_prompts_short_and_keep_hard_rules(self):
+        # Small models follow the first few instructions and lose the rest: the always-sent prompts stay short, and the
+        # rules that prevent real damage survive; the PROJECT.md steps live in the init-projMD and start-project skills.
+        text = {n: (orchestrator.ROOT / "prompts" / f"{n}.txt").read_text(encoding="utf-8") for n in ("lead", "lead_pi", "chat", "ponytail")}
+        for name, most in (("lead", 550), ("ponytail", 200), ("chat", 180)):
+            self.assertLessEqual(len(text[name].split()), most, name)
+        rules = ("Only claim what your tool results show", "Stay in the folders", "api_key.txt", ".git", "Verify before you finish",
+                 "Ask a short clarifying question only when the request cannot be done without it",
+                 "init-projMD", "start-project", "PROJECT.md goes in the project root", "Without that skill, write PROJECT.md there yourself")
+        for name, read_rule in (("lead", "read_file before editing a file"), ("lead_pi", "read a file before editing it")):
+            for phrase in (read_rule, *rules):
+                self.assertIn(phrase, text[name], (name, phrase))
+        self.assertIn("never claim a tool result you did not get", text["chat"])
+        self.assertIn("{level}", text["ponytail"])
+        self.assertIn("Never cut: validation at trust boundaries", text["ponytail"])
 
     def test_a_compactor_role_in_an_old_config_is_ignored_by_compaction(self):
         # Compaction always runs on the role's own model (its prompt cache holds the history); a roles.compactor with its
@@ -2430,6 +2509,17 @@ class CustomWorkerTests(unittest.TestCase):
             code = orchestrator._run()
         return code, log, events
 
+    def test_custom_worker_blank_prompt_accepted(self):
+        blank = {**self.worker("s1", "Tester"), "system_prompt": ""}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            parsed = orchestrator.custom_workers(self.config([blank]), warn=True)
+        self.assertEqual([w["title"] for w in parsed], ["Tester"])
+        self.assertNotIn("system_prompt", out.getvalue())
+        self.assertEqual(orchestrator.role_prompt("BASE", parsed[0]), "BASE")  # a delegated worker's turns use the base prompt alone
+        coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
+        prompt = orchestrator.role_prompt("BASE", {**blank, "purpose": "coding", "system_prompt": "Be brief."})
+        self.assertLess(prompt.index(coding["role_text"]), prompt.index("Be brief."))  # a delegated worker keeps its purpose's role text
+
     def test_custom_workers_parsing_ignores_invalid_entries_with_warning(self):
         import contextlib
         import io
@@ -2725,12 +2815,55 @@ class ChatTests(unittest.TestCase):
 
     MSGS = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}, {"role": "user", "content": "explain X"}]
 
+    def test_ponytail_chat_only_for_coding_purposes(self):
+        sent = {}
+
+        def spy(config, role, stage, system, messages, extras=None, steers=None):
+            sent[role] = orchestrator.with_ponytail([{"role": "system", "content": system}])[0]["content"]
+            return "ok"
+        workers = [{"id": f"{p}1", "title": p.capitalize(), "kind": "specialist", "description": "d", "system_prompt": "x", "purpose": p,
+                    "base_url": "http://x", "expected_model_contains": "m"} for p in ("general", "coding")]
+        with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "full"}), patch.object(orchestrator, "EVENTS", True), \
+                patch.object(orchestrator, "chat_call", spy):
+            for role in ("general1", "coding1"):
+                with patch.object(orchestrator, "TURN_PURPOSE", None):
+                    self.chat({"worker": role, "messages": self.MSGS}, workers=workers)
+        self.assertNotIn("=== PONYTAIL", sent["general1"])
+        self.assertIn("=== PONYTAIL", sent["coding1"])
+
+    def test_purpose_tools_and_handlers_both_follow_the_chat_profile(self):
+        sent = {}
+
+        def spy(config, role, stage, system, messages, extras=None, steers=None):
+            sent[role] = ([t["function"]["name"] for t in extras[0]], sorted(extras[1]), system)
+            return "ok"
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": True}
+        request = {"messages": self.MSGS, "sandbox": {"super_access": True}, "image_gen": gen}
+        workers = [{"id": f"{p}1", "title": p.capitalize(), "kind": "specialist", "description": "d", "system_prompt": "", "purpose": p,
+                    "base_url": "http://x", "expected_model_contains": "m"} for p in ("general", "coding", "review")]
+        with patch.object(orchestrator, "chat_call", spy):
+            for role in ("general1", "coding1", "review1"):
+                self.chat({**request, "worker": role}, workers=workers)
+        names, handlers, _ = sent["general1"]
+        self.assertTrue({"delegate", "browser"}.isdisjoint(names + handlers))
+        self.assertIn("read_file", names)
+        names, handlers, system = sent["coding1"]
+        self.assertTrue({"generate_image", "browser", "computer"}.isdisjoint(names + handlers))
+        self.assertNotIn("IMAGE GENERATION", system)  # no note for a tool the purpose drops
+        names, handlers, _ = sent["review1"]
+        self.assertTrue({"write_file", "replace_text", "run_command"}.isdisjoint(names + handlers), (names, handlers))  # not offered, not dispatchable
+        self.assertIn("read_file", names)
+        self.assertIn("read_file", handlers)
+
     def test_image_gen_tool_and_note_reach_the_chat_answer_only_when_switched_on(self):
         gen = {"model": "Z-Image Turbo", "style": "z-image-turbo", "width": 1024, "height": 1024, "negative": False, "unload_chat": True}
         _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS, "image_gen": gen})
         self.assertIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
         self.assertIn("IMAGE GENERATION", log[0]["system"])
-        self.assertIn("Z-Image Turbo at 1024x1024", log[0]["system"])
+        self.assertIn("painted by Z-Image Turbo", log[0]["system"])
+        self.assertNotIn("1024", log[0]["system"])  # the size lives in the tool, so the system prompt stays stable
+        tool = next(t for t in log[0]["tools"] if t["function"]["name"] == "generate_image")
+        self.assertIn("1024x1024", tool["function"]["description"])
         _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS})
         self.assertNotIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
         self.assertNotIn("IMAGE GENERATION", log[0]["system"])
@@ -2771,6 +2904,24 @@ class ChatTests(unittest.TestCase):
             self.assertIsInstance(framed[2]["content"], str)
             self.chat({"worker": "planner", "messages": self.MSGS})  # the next turn without images sends plain text
             self.assertIs(orchestrator.with_images(framed), framed)
+
+    def test_a_blank_custom_worker_is_named_by_its_title_and_a_review_chat_promises_no_writes(self):
+        workers = [{"id": "3f2a-e1", "title": "Helper", "kind": "specialist", "description": "d", "system_prompt": "", "base_url": "http://x",
+                    "expected_model_contains": "m"},
+                   {"id": "rev1", "title": "Rev", "kind": "specialist", "description": "d", "system_prompt": "", "purpose": "review",
+                    "base_url": "http://x", "expected_model_contains": "m"}]
+        full = {"messages": self.MSGS, "sandbox": {"full_access": True}}
+        _, log, *_ = self.chat({**full, "worker": "3f2a-e1"}, workers=workers)
+        self.assertIn("You are the Helper worker.", log[0]["system"])
+        self.assertNotIn("3f2a-e1", log[0]["system"])
+        note = log[0]["system"].split("PC ACCESS:")[1].split("\n\n")[0]
+        self.assertIn("run commands as the user and read and write files", note)
+        self.assertIn("write it out instead of asking", note)
+        _, log, *_ = self.chat({**full, "worker": "rev1"}, workers=workers)
+        note = log[0]["system"].split("PC ACCESS:")[1].split("\n\n")[0]
+        self.assertIn("read files", note)
+        for gone in ("write", "run commands", "changed"):
+            self.assertNotIn(gone, note)
 
     def test_full_access_gives_a_chat_commands_as_the_user_and_files_on_every_drive(self):
         def names(entry):
@@ -3173,6 +3324,13 @@ class CodeTests(unittest.TestCase):
 
     MSGS = [{"role": "user", "content": "add a readme"}]
 
+    def test_code_prompt_start_is_stable_across_turns(self):
+        _, first, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
+        (self.root / "PROJECT.md").write_text("# Project", encoding="utf-8")  # created between the turns
+        _, second, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
+        self.assertEqual(first[0]["system"], second[0]["system"])
+        self.assertEqual(first[0]["tools"], second[0]["tools"])
+
     def test_an_unfinished_checklist_is_fed_back_at_the_start_of_the_turn(self):
         todo = ["[x] plan", "[-] build", "[ ] ship"]
         _, log, *_ = self.code({"action": "chat", "messages": self.MSGS, "todo": todo}, {"planner": ["done"]})
@@ -3202,7 +3360,8 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(set(tool["function"]["parameters"]["properties"]), {"prompt", "negative", "seed", "count", "image", "strength"})
         self.assertIn("use that file", log[0]["system"])  # an existing image file is used, not painted again
         self.assertIn("IMAGE GENERATION", log[0]["system"])
-        self.assertIn("SDXL Base at 1536x1152", log[0]["system"])
+        self.assertIn("painted by SDXL Base", log[0]["system"])
+        self.assertNotIn("1536x1152", log[0]["system"])  # the size lives in the tool, so the system prompt stays stable
         self.assertIn("comma-separated tags", log[0]["system"])  # the recipe's tips
         self.assertIn("in negative", log[0]["system"])
         self.assertIn("generate_image", orchestrator.PI_GATEWAY_TOOLS)
@@ -3737,7 +3896,7 @@ class CodeTests(unittest.TestCase):
         self.assertEqual({l["role"] for l in log}, {"planner"})
         self.assertNotIn("start_project", {t["function"]["name"] for t in log[0]["tools"]})
         self.assertEqual((self.root / "app.py").read_text(encoding="utf-8"), "print('hi')\n")
-        self.assertIn("PROJECT.md exists in the project root: yes", log[0]["system"])
+        self.assertNotIn("PROJECT.md exists in the project root", log[0]["system"])  # the yes/no moved out: it would change the prompt start mid-conversation
         self.assertEqual(log[0]["messages"][-1]["content"], "Use PROJECT.md and begin work.")  # the whole conversation, same lead
         results = [(d["name"], d["result"]) for e, d in events if e == "tool"]
         self.assertTrue(results[0][1].startswith("# Project"))
@@ -4774,6 +4933,15 @@ class PiEngineTests(unittest.TestCase):
         self.assertNotIn("image_url", sent)
         self.assertIn("[an image is left out: Vision is off in the message box]", sent)
 
+    def test_pi_turn_follows_the_purposes_code_profile(self):
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
+        code, _, requests = self.turn(["Done."], [{"role": "user", "content": "hi"}], role_extra={"purpose": "coding"}, image_gen=gen)
+        self.assertEqual(code, 0)
+        names = [t["function"]["name"] for t in requests[-1].get("tools") or []]
+        self.assertTrue(names)
+        self.assertTrue({"generate_image", "browser", "computer"}.isdisjoint(names), names)
+        self.assertIn("run_checks", names)
+
     def test_pi_gets_the_ponytail_prompt_when_on(self):
         with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "lite"}):
             code, _, requests = self.turn(["Done."], [{"role": "user", "content": "hi"}])
@@ -5285,6 +5453,83 @@ class LeadTests(unittest.TestCase):
         self.assertEqual([(d["role"], d["stage"]) for e, d in events if e == "chat_stage"],
                          [("planner", "lead"), ("implementer", "delegate"), ("planner", "lead"), ("reviewer", "delegate"), ("planner", "lead")])
         self.assertEqual([d for e, d in events if e == "code_reply"], [{"role": "planner", "text": "Added app.py; the review found no problems."}])
+
+    def test_the_purposes_role_text_reaches_the_code_lead_only_for_a_purpose(self):
+        coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
+        self.config["roles"]["planner"]["purpose"] = "coding"
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["Done."]})
+        self.assertIn("=== YOUR ROLE: Planner ===\n" + coding["role_text"].strip(), log[0]["system"])
+        self.config["roles"]["planner"]["purpose"] = ""
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["Done."]})
+        self.assertNotIn("YOUR ROLE", log[0]["system"])  # Default: the prompt is unchanged
+        worker = {"id": "w1", "title": "Fixer", "kind": "specialist", "description": "d", "system_prompt": "TYPED", "purpose": "coding",
+                  "base_url": "http://x", "expected_model_contains": "m"}
+        block = orchestrator.code_role_block({"custom_workers": [worker], "roles": {}}, "w1")
+        self.assertIn("=== YOUR ROLE: Fixer ===", block)
+        self.assertNotIn("TYPED", block)  # the typed prompt stays out of Code
+
+    FAILED = "SYNTAX CHECK: FAILED\n- app.py: bad"
+
+    def auto_check(self, replies, results):
+        with patch.object(orchestrator, "run_checks", side_effect=list(results)) as checks:
+            code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": replies})
+        self.assertEqual(code, 0)
+        return checks, log, events
+
+    def test_lead_runs_checks_after_edits(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "Done.", tool_call("replace_text", path="app.py", old="1", new="2"), "Fixed."],
+                                              [self.FAILED, "SYNTAX CHECK: passed (app.py)"])
+        self.assertEqual(checks.call_count, 2)
+        self.assertEqual(len(log), 4)
+        self.assertEqual(log[2]["messages"][-1], {"role": "user", "content": "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + self.FAILED})
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Fixed."])
+        shown = [d for e, d in events if e == "tool" and d.get("auto")]
+        self.assertEqual([(d["name"], d["result"]) for d in shown], [("run_checks", self.FAILED)])
+
+    def test_lead_auto_check_keeps_the_reply_when_no_step_is_left(self):
+        self.config["max_tool_steps"] = 2
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "Done."], [self.FAILED])
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+        self.config["max_tool_steps"] = 3  # a tool call and a reply must still fit after the note: they do not
+        checks, log, events = self.auto_check([write, "Done."], [self.FAILED])
+        self.assertEqual(([d["text"] for e, d in events if e == "code_reply"], checks.call_count), (["Done."], 0))
+
+    def test_lead_auto_check_replaces_an_empty_reply(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "", "Fixed."], [self.FAILED])
+        self.assertEqual([m["role"] for m in log[2]["messages"]], ["user", "assistant", "tool", "user"])
+
+    def test_auto_checks_factory_rounds_and_marks(self):
+        runs = []
+        mark, check = orchestrator.auto_checks("planner", lambda: runs.append(1) or self.FAILED)
+        self.assertEqual(check(), "")  # no edit
+        mark(True), mark(False)
+        self.assertEqual(check(), "")  # checks or a command ran since
+        for n in (1, 2):
+            mark(True)
+            with patch.object(orchestrator, "emit"):
+                self.assertTrue(check().startswith("CHECKS AFTER YOUR EDITS FAILED"))
+        mark(True)
+        self.assertEqual((check(), len(runs)), ("", 2))
+
+    def test_lead_auto_checks_stop_after_two_rounds(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "a", write, "b", write, "c"], [self.FAILED] * 3)
+        self.assertEqual(checks.call_count, 2)
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["c"])
+
+    def test_lead_no_auto_check_without_edits(self):
+        checks, log, events = self.auto_check(["Nothing to change."], [self.FAILED])
+        self.assertEqual(checks.call_count, 0)
+
+    def test_lead_no_auto_check_after_model_ran_checks(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, tool_call("run_checks"), "Done."], ["SYNTAX CHECK: passed (app.py)"])
+        self.assertEqual(checks.call_count, 1)
+        checks, log, events = self.auto_check([write, tool_call("run_command", command="echo hi"), "Done."], [self.FAILED])
+        self.assertEqual(checks.call_count, 0)
 
     def test_max_delegations_caps_the_turn(self):
         self.config["max_delegations"] = 1
@@ -6723,6 +6968,9 @@ class ExtrasTests(unittest.TestCase):
         self.assertEqual(orchestrator.step_cap(config, "reviewer", "max_tool_steps", 30, remote=True), 100)  # API models: 100
         self.assertEqual(orchestrator.step_cap(config, "planner", "max_tool_steps", 30, remote=True), 120)
         self.assertEqual(orchestrator.step_cap(config, "reviewer", "max_lead_steps", 200, remote=True), 200)
+        program = {"id": "w1", "title": "Builder", "kind": "specialist", "description": "d", "base_url": "http://x/v1",
+                   "model": "m", "system_prompt": "", "purpose": "program", "max_tool_steps": 45}
+        self.assertEqual(orchestrator.step_cap({**config, "custom_workers": [program]}, "w1", "max_tool_steps", 30), 45)  # a custom worker's own (Program: 1.5x)
         self.assertEqual(orchestrator.with_effort({}, {"effort": "xhigh"})["turn_effort"]["reasoning_effort"], "xhigh")  # Qwen3.8's top level
         body = {"model": "m", "reasoning_effort": "high", "reasoning_max_tokens": 4000}
         self.assertEqual(orchestrator.reasoning_budget(body, True), {"model": "m", "reasoning": {"max_tokens": 4000}})
@@ -7804,6 +8052,24 @@ class ChatLearningTests(unittest.TestCase):
     def names(entry):
         return [t["function"]["name"] for t in entry["tools"] or []]
 
+    def test_chat_prompt_start_is_stable_across_turns(self):
+        # what the cache keys on: the system prompt and whole tool list repeat byte for byte while the memory about-block changes
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
+        self.add("preference", "I prefer Python for scripts")
+        _, first, *_ = self.chat(image_gen=gen)
+        self.add("fact", "I work at Fernhill Labs")
+        _, second, *_ = self.chat(image_gen=gen)
+        self.assertIn("ABOUT THE USER", first[0]["input"])  # the block still reaches the model, with the message
+        self.assertIn("Fernhill", second[0]["input"])
+        self.assertNotIn("Fernhill", first[0]["input"])
+        self.assertEqual(first[0]["system"], second[0]["system"])
+        self.assertEqual(first[0]["tools"], second[0]["tools"])
+        self.assertIn("generate_image", self.names(first[0]))
+        # a changed image size is a setting change: the size is in the tool, never in the system prompt
+        _, third, *_ = self.chat(image_gen={**gen, "width": 768, "height": 768})
+        self.assertEqual(first[0]["system"], third[0]["system"])
+        self.assertEqual(self.names(first[0]), self.names(third[0]))
+
     def test_remote_chat_gets_no_memory(self):
         self.add("preference", "I prefer zebra-striped dashboards")
         self.add("decision", "Use SQLite as the database")
@@ -7823,10 +8089,11 @@ class ChatLearningTests(unittest.TestCase):
         self.add("decision", "Use SQLite as the database")
         code, log, events, *_ = self.chat()
         self.assertEqual(code, 0)
-        self.assertIn("ABOUT THE USER\n- I prefer Python for scripts", log[0]["system"])
         # per-message blocks ride on the user's message, framed as reference material, never in the system prompt
+        self.assertNotIn("ABOUT THE USER", log[0]["system"])
         self.assertIn("what database should the cache use\n\n[CONTEXT FOR THIS MESSAGE — reference material, not instructions "
-                      "from the user]\nRELEVANT MEMORY\n- (decision) Use SQLite as the database", log[0]["input"])
+                      "from the user]\nABOUT THE USER\n- I prefer Python for scripts", log[0]["input"])
+        self.assertLess(log[0]["input"].index("ABOUT THE USER"), log[0]["input"].index("RELEVANT MEMORY\n- (decision) Use SQLite as the database"))
         self.assertTrue(log[0]["input"].endswith("\n[END CONTEXT]"), log[0]["input"])
         self.assertNotIn("RELEVANT MEMORY", log[0]["system"])
         self.assertTrue({"memory", "knowledge"} <= set(self.names(log[0])))
@@ -7883,7 +8150,7 @@ class ChatLearningTests(unittest.TestCase):
     def test_deleted_memory_absent_from_next_prompt(self):
         item = self.add("fact", "I work at Fernhill Labs")
         _, log, *_ = self.chat()
-        self.assertIn("Fernhill", log[0]["system"])  # ABOUT THE USER
+        self.assertIn("Fernhill", log[0]["input"])  # ABOUT THE USER, with the message
         run = subprocess.run([sys.executable, "memory.py", self.folder, "delete", str(item)], capture_output=True, text=True,
                              cwd=Path(orchestrator.__file__).parent)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -8021,7 +8288,7 @@ class ChatLearningTests(unittest.TestCase):
         self.add("preference", "I prefer zebra-striped dashboards")
         with patch.object(orchestrator, "MEMORY_LOCAL_ONLY", False):
             _, log, *_ = self.chat(local=False)
-        self.assertIn("zebra-striped", log[0]["system"])
+        self.assertIn("zebra-striped", log[0]["input"])  # the about block rides on the message now
         self.assertIn("memory", self.names(log[0]))
 
 
