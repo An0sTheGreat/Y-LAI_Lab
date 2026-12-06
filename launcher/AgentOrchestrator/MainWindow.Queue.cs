@@ -134,10 +134,25 @@ public partial class MainWindow
             var dock = new DockPanel { Children = { remove, edit } };
             if (c == _turn && _chatBusy && _turnSteers && !IsCommand(item.Text)) // a command is a turn of its own, not a message
             {
-                var now = new Button { Content = "Send now", Padding = new Thickness(6, 0, 6, 0), FontSize = 11, IsEnabled = !steering,
-                    ToolTip = "Send into the running reply: the model reads it after its current step", Tag = "SteerQueued" };
+                var now = new Button { Content = "Send now", Padding = new Thickness(6, 0, 6, 0), FontSize = 11,
+                    ToolTip = steering ? "Stop the reply and send this now, as Enter does; the reply carries on with it"
+                        : "Send into the running reply: the model reads it after its current step", Tag = "SteerQueued" };
                 now.SetResourceReference(StyleProperty, "GhostButton");
-                now.Click += (_, _) => Steer(item);
+                now.Click += (_, _) =>
+                {
+                    if (!steering)
+                    {
+                        Steer(item);
+                        return;
+                    }
+                    // A steer still waiting for the model's step: interrupt with it instead. Its key leaves _steering, so a
+                    // "steered" event that still comes for it is ignored and it shows once, as the next turn's message.
+                    foreach (var key in _steering.Where(s => s.Value.Item == item).Select(s => s.Key).ToList())
+                        _steering.Remove(key);
+                    QueueOf(c).Remove(item);
+                    RefreshQueue(c);
+                    InterruptWith(c, item);
+                };
                 DockPanel.SetDock(now, Dock.Right);
                 dock.Children.Add(now);
             }

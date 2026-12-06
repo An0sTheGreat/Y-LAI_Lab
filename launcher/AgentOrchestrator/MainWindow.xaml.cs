@@ -4932,7 +4932,7 @@ public partial class MainWindow : Window
     // --ui-smoke, steering: while a Pi Code turn runs, a queued Code message's Send now writes it to the turn's stdin (a real
     // child process stands in for orchestrator.py) and its row shows Steering…; the "steered" event takes it out of the queue
     // into the conversation (user, assistant, user, assistant in the history); one never delivered is queued again at the end.
-    // A command (/compact) has no Send now.
+    // A command (/compact) has no Send now. Send now on a row still steering interrupts with it instead.
     private async Task<bool> SteerSmoke()
     {
         static bool Fail([CallerLineNumber] int line = 0) { Console.Error.WriteLine($"ui-smoke: check failed at MainWindow.xaml.cs:{line}"); return false; }
@@ -4966,7 +4966,7 @@ public partial class MainWindow : Window
             now.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             var line = await Written();
             var key = line is null ? "" : JsonNode.Parse(line)!["key"]?.GetValue<string>() ?? "";
-            if (line is null || TypedText((string)JsonNode.Parse(line)!["steer"]!) != "Also this" || JsonNode.Parse(line)!["images"]!.AsArray().Count != 1 || key.Length == 0 || Label(0) != "Steering…" || SendNow(0)!.IsEnabled)
+            if (line is null || TypedText((string)JsonNode.Parse(line)!["steer"]!) != "Also this" || JsonNode.Parse(line)!["images"]!.AsArray().Count != 1 || key.Length == 0 || Label(0) != "Steering…" || SendNow(0) is not { IsEnabled: true })
                 return Fail();
             string Ev(string json) => LauncherLogic.EventPrefix + json;
             _lines.Enqueue(Ev($$"""{"e":"steered","role":"planner","key":"{{key}}"}"""));
@@ -4981,18 +4981,24 @@ public partial class MainWindow : Window
             SendNow(0)!.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); // the engine never delivers this one
             if (await Written() is null || Label(0) != "Steering…")
                 return Fail();
+            // Send now on a row still steering interrupts with it, as Enter does: the turn stops and it goes next, once
+            SendNow(0)!.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            if (!_chatStopRequested || _interruption?.Text != "And that" || _steering.Count != 0 || _codeQueue.Any(q => q.Text == "And that"))
+                return Fail();
             FinishChatTurn(0, false, null);
             if (_code.History.Select(m => (m.Role, Content: TypedText(m.Content))).SequenceEqual([("user", "Fix it"), ("assistant", SteeredReply), ("user", "Also this"),
-                    ("assistant", "Both done")]) is false || _codeQueue.Count != 2 || Label(0) != "Queued" || SendNow(0) is not null ||
+                    ("assistant", "Both done")]) is false || _codeQueue.Count != 1 || Label(0) != "Queued" || SendNow(0) is not null ||
                 !(_code.History[2].Images?.SequenceEqual([photo]) ?? false))
                 return Fail();
         }
         finally
         {
             _chatProcess = turn;
+            _interruption = null;
             if (_chatBusy)
                 SetChatBusy(false);
-            child.StandardInput.Close();
+            if (!child.HasExited)
+                child.StandardInput.Close();
             if (!child.WaitForExit(5000))
                 child.Kill();
             child.Dispose();
