@@ -939,7 +939,11 @@ def blind_images(config: dict[str, Any], role: str, messages: list[dict[str, Any
     return [*messages[:-1], {**messages[-1], "content": str(messages[-1].get("content") or "") + note}]
 
 
-KEEP_TOOL_ROUNDS, STUB_OVER = 6, 600  # pi/agent_orchestrator.ts's "context" handler uses the same two values
+KEEP_TOOL_ROUNDS, STUB_OVER = 6, 600  # pi/agent_orchestrator.ts's "context" handler uses the same values (and SLIM_STEP)
+# Older results become notes SLIM_STEP rounds at a time, so the history sent changes once per SLIM_STEP rounds, not every
+# round: a server that reuses a prompt only from checkpoints (a hybrid model such as Qwen3.8-Flash-Next on Basalt) re-reads
+# the whole conversation each time an earlier message changes.
+SLIM_STEP = 8
 SHOT_NOTE = "The screenshot the tool took:"  # the user message code_loop puts a tool's screenshot in
 PICTURE_REPLY = ""  # the picture line a code_loop turn ended on (the turn's reply): a reviewed turn that ends so is not reviewed
 STEERED: list[dict[str, Any]] = []  # the Send now messages code_loop delivered this turn: a review's fix round starts from the original messages
@@ -947,7 +951,8 @@ SLIM_AT = 0.5  # share of the window the history must pass before older results 
 
 
 def slim_tool_results(messages: list[dict[str, Any]], n_ctx: int | None = None) -> list[dict[str, Any]]:
-    """The messages to send: tool results older than the last KEEP_TOOL_ROUNDS assistant messages, when longer than
+    """The messages to send: tool results older than the last KEEP_TOOL_ROUNDS assistant messages (up to SLIM_STEP - 1
+    more, so the notes come SLIM_STEP rounds at a time), when longer than
     STUB_OVER characters, become a one-line note (the model acted on them already, and can call the tool again). Native
     "tool" messages and text-mode "TOOL RESULTS" user messages both count. The history itself keeps every result.
     With `n_ctx`, only once the history passes SLIM_AT of it: until then each request starts like the one before, so
@@ -955,7 +960,7 @@ def slim_tool_results(messages: list[dict[str, Any]], n_ctx: int | None = None) 
     rounds = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
     if len(rounds) <= KEEP_TOOL_ROUNDS or (n_ctx and estimate_tokens(messages) <= SLIM_AT * n_ctx):
         return messages
-    keep_from = rounds[-KEEP_TOOL_ROUNDS]
+    keep_from = rounds[-(KEEP_TOOL_ROUNDS + (len(rounds) - KEEP_TOOL_ROUNDS) % SLIM_STEP)]
     calls = {c.get("id"): c.get("function") or {} for m in messages[:keep_from] for c in (m.get("tool_calls") or [])}
     sent = []
     for i, m in enumerate(messages):

@@ -67,7 +67,7 @@ export default function (pi: ExtensionAPI) {
 	// orchestrator.py's slim_tool_results for Pi: once the conversation passes AO_SLIM_CHARS (estimated as the engine does:
 	// its text, and 2,500 tokens an image), a tool result older than the last KEEP_TOOL_ROUNDS assistant messages and
 	// longer than STUB_OVER characters becomes a one-line note in each request. Pi's session keeps the full result.
-	const KEEP_TOOL_ROUNDS = 6, STUB_OVER = 600, slimChars = Number(process.env.AO_SLIM_CHARS) || 0;
+	const KEEP_TOOL_ROUNDS = 6, STUB_OVER = 600, SLIM_STEP = 8, slimChars = Number(process.env.AO_SLIM_CHARS) || 0;
 	const size = (content: unknown): number =>
 		typeof content === "string" ? content.length : Array.isArray(content)
 			? content.reduce((n: number, c: { type?: string; text?: string; thinking?: string; arguments?: unknown }) =>
@@ -123,7 +123,8 @@ export default function (pi: ExtensionAPI) {
 			noteSlim(0, [], []);
 			return changed ? { messages: event.messages } : undefined;
 		}
-		const keepFrom = rounds[rounds.length - KEEP_TOOL_ROUNDS];
+		// SLIM_STEP rounds at a time (orchestrator.SLIM_STEP): the request changes once per SLIM_STEP rounds, not every round
+		const keepFrom = rounds[rounds.length - KEEP_TOOL_ROUNDS - (rounds.length - KEEP_TOOL_ROUNDS) % SLIM_STEP];
 		const calls = new Map<string, string>();
 		for (const m of event.messages.slice(0, keepFrom))
 			if (m.role === "assistant")

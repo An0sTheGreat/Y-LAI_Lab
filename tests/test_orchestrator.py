@@ -343,6 +343,7 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIs(bodies[2]["enable_thinking"], False)
 
     @patch.object(orchestrator, "KEEP_TOOL_ROUNDS", 2)
+    @patch.object(orchestrator, "SLIM_STEP", 1)
     def test_older_tool_results_go_to_the_model_as_a_note(self):
         client = orchestrator.ApiClient({"base_url": "http://x/v1", "api_key": "k"})
         client._stream_chat, bodies = self._fake_stream([self._reply("stop", content="ok")] * 2)
@@ -3505,6 +3506,7 @@ class CodeTests(unittest.TestCase):
         self.assertLess(len(result), 400)
 
     @patch.object(orchestrator, "KEEP_TOOL_ROUNDS", 2)
+    @patch.object(orchestrator, "SLIM_STEP", 1)
     def test_older_tool_results_are_sent_as_a_note(self):
         big = "x = 1\n" * 200
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
@@ -3522,6 +3524,21 @@ class CodeTests(unittest.TestCase):
         self.assertTrue(sent[4]["content"].startswith("[older tool results of read_file, list_files ("), sent[4]["content"])
         short = messages[:5]  # one assistant message: nothing is old yet
         self.assertIs(orchestrator.slim_tool_results(short), short)
+
+    @patch.object(orchestrator, "KEEP_TOOL_ROUNDS", 2)
+    @patch.object(orchestrator, "SLIM_STEP", 3)
+    def test_older_tool_results_become_notes_a_step_at_a_time(self):
+        # each request starts as the one before until a whole step of rounds is old: a checkpoint-only prompt cache
+        # (a hybrid model on Basalt) then re-reads the conversation once per SLIM_STEP rounds, not every round
+        big = "x = 1\n" * 200
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "task"}]
+        notes = []
+        for i in range(9):
+            messages += [{"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"c{i}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": f"c{i}", "content": big}]
+            notes.append(sum(m["content"].startswith("[older") for m in orchestrator.slim_tool_results(messages) if m["role"] == "tool"))
+        self.assertEqual(notes, [0, 0, 0, 0, 3, 3, 3, 6, 6])
 
     def test_slimming_is_announced_when_it_starts(self):
         events = []
@@ -3840,6 +3857,7 @@ class CodeTests(unittest.TestCase):
         self.assertIn("script", orchestrator.BROWSER_TOOL["function"]["parameters"]["properties"]["action"]["enum"])
 
     @patch.object(orchestrator, "KEEP_TOOL_ROUNDS", 2)
+    @patch.object(orchestrator, "SLIM_STEP", 1)
     def test_a_browser_screenshot_goes_to_the_model_as_an_image(self):
         asked, image = [], "data:image/jpeg;base64,/9j/AAAA"
         answer = lambda event, **d: asked.append(d) or {"result": "TAB: 1 of 1\nSCREENSHOT: scrolled to the first \"Screens\"", "image": image}
