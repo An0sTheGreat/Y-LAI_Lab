@@ -5115,7 +5115,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     repeats: dict[tuple[str, str, str], int] = {}  # (tool, arguments, result): how often (the repeat guard)
     since_todo = 0  # tool calls since the last todo call (the todo reminder)
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
-    for _ in range(max_steps):
+    for step in range(max_steps):
         try:
             response = client.complete(model, messages, sampling, tools)
         except WorkflowError as exc:
@@ -5151,8 +5151,12 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             nudges += 1  # the details line written as text: no picture exists; once, then the reply stands
             messages.append({"role": "user", "content": FAKE_PICTURE})
             continue
-        if not calls and check_edits and (checks := check_edits()):
-            messages.append({"role": "user", "content": checks})
+        if not calls and check_edits and step + 1 < max_steps and (checks := check_edits()):  # (a step must remain to act on it)
+            note = {"role": "user", "content": checks}
+            if content.strip():
+                messages.append(note)
+            else:
+                messages[-1] = note  # an empty reply is not replayed
             continue
         if not calls and not nudge:
             text = final_reply(client, response)
@@ -6313,6 +6317,28 @@ def asked_to_start(request: dict[str, Any]) -> bool:
 AUTO_CHECK_ROUNDS = 2  # automatic run_checks per Code turn, after the model's edits
 
 
+def auto_checks(role: str, run: Any) -> tuple[Any, Any]:
+    """(mark, check) for a Code turn's automatic checks: mark(True) after an edit, mark(False) after the model ran checks or a
+    command; check() when it replies: runs `run()` (run_checks) if it edited since, at most AUTO_CHECK_ROUNDS times a turn, and
+    returns the note for a failure (shown in the trace as the engine's own run_checks), else ""."""
+    state = {"edited": False, "rounds": 0}
+
+    def mark(edited: bool) -> None:
+        state["edited"] = edited
+
+    def check() -> str:
+        if not state["edited"] or state["rounds"] >= AUTO_CHECK_ROUNDS:
+            return ""
+        state["edited"], state["rounds"] = False, state["rounds"] + 1
+        result = run()
+        if not CHECK_FAILED.search(result):
+            return ""
+        emit("tool", role=role, name="run_checks", args="", result=result[:6000], auto=True)
+        return "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + result
+
+    return mark, check
+
+
 def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: list[dict[str, str]], request: dict[str, Any],
               role: str = "planner") -> str:
     """A Code turn's lead agent (`role`, by default the planner), the primary agent: plans with todo, does the work with
@@ -6325,27 +6351,10 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
-    edited, rounds = [False], [0]  # edited since the last check; automatic runs this turn
-
-    def marking(name: str, value: bool) -> None:
+    mark, check_edits = auto_checks(role, lambda: handlers["run_checks"]() if "run_checks" in handlers else "")
+    for name, value in (("write_file", True), ("replace_text", True), ("run_checks", False), ("run_command", False)):
         if name in handlers:
-            inner = handlers[name]
-            handlers[name] = lambda **a: (edited.__setitem__(0, value), inner(**a))[1]
-
-    for name in ("write_file", "replace_text"):
-        marking(name, True)
-    for name in ("run_checks", "run_command"):
-        marking(name, False)
-
-    def check_edits() -> str:
-        """The model replied after editing without running checks: run them (AUTO_CHECK_ROUNDS times a turn); failures go back."""
-        if not edited[0] or rounds[0] >= AUTO_CHECK_ROUNDS or "run_checks" not in handlers:
-            return ""
-        rounds[0], result = rounds[0] + 1, handlers["run_checks"]()  # (the wrapped handler also clears `edited`)
-        if not CHECK_FAILED.search(result):
-            return ""
-        emit("tool", role=role, name="run_checks", args="", result=result[:6000], auto=True)  # the failure shown like a model-called run
-        return "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + result
+            handlers[name] = (lambda inner, value: lambda **a: (mark(value), inner(**a))[1])(handlers[name], value)
 
     return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers,
                                                                todo=request.get("todo"), check_edits=check_edits))
@@ -6889,6 +6898,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     # A reply that wrote nothing: one that loops (aborted as it repeats) or hits the output limit while still thinking. Its text is
     # saved in the project and the model is told to continue from it, at most PI_RESUMES times a turn.
     streamed, checked, looped, resume, resumes = "", 0, False, "", 0
+    mark_edit, check_edits = auto_checks(role, lambda: handlers["run_checks"]() if "run_checks" in handlers else "")
     tooled = False  # a tool ran since the last empty-finish nudge: an empty finish now gets one (EMPTY_FINISH)
     # The repeat guard (as code_loop's: each of the CALL_WARNINGS calls past CALL_REPEATS is warned about with an abort and a note,
     # the one after them ends the turn) and the role's "Tool calls per reply" (max_tool_steps: model calls that call tools, as
@@ -7064,6 +7074,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                 args_by_call[event.get("toolCallId")] = event.get("args")
             elif kind == "tool_execution_end":
                 tooled = True
+                if (kind_name := str(event.get("toolName"))) in ("edit", "write", "write_file", "replace_text"):
+                    mark_edit(True)
+                elif kind_name in ("run_checks", "run_command"):
+                    mark_edit(False)
                 result = pi_text((event.get("result") or {}).get("content"))
                 tool, args = str(event.get("toolName")), json.dumps(args_by_call.pop(event.get("toolCallId"), {}), sort_keys=True)
                 emit("tool", role=role, name=tool, args=args, result=(("ERROR: " if event.get("isError") else "") + result)[:PI_TOOL_RESULT_LIMIT])
@@ -7099,6 +7113,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     notes.append(resume)
                     outbox.put({"id": "turn", "type": "prompt", "message": resume})
                     resume = ""
+                    continue
+                if auto_note := check_edits():  # it edited and replied without running checks: they ran, and failed
+                    notes.append(auto_note)
+                    outbox.put({"id": "turn", "type": "prompt", "message": auto_note})
                     continue
                 settled = True
                 if not measured:

@@ -5424,7 +5424,31 @@ class LeadTests(unittest.TestCase):
         self.assertEqual(log[2]["messages"][-1], {"role": "user", "content": "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + self.FAILED})
         self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Fixed."])
         shown = [d for e, d in events if e == "tool" and d.get("auto")]
-        self.assertEqual([(d["name"], d["result"]) for d in shown][0], ("run_checks", self.FAILED))
+        self.assertEqual([(d["name"], d["result"]) for d in shown], [("run_checks", self.FAILED)])
+
+    def test_lead_auto_check_keeps_the_reply_when_no_step_is_left(self):
+        self.config["max_tool_steps"] = 2
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "Done."], [self.FAILED])
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+
+    def test_lead_auto_check_replaces_an_empty_reply(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "", "Fixed."], [self.FAILED])
+        self.assertEqual([m["role"] for m in log[2]["messages"]], ["user", "assistant", "tool", "user"])
+
+    def test_auto_checks_factory_rounds_and_marks(self):
+        runs = []
+        mark, check = orchestrator.auto_checks("planner", lambda: runs.append(1) or self.FAILED)
+        self.assertEqual(check(), "")  # no edit
+        mark(True), mark(False)
+        self.assertEqual(check(), "")  # checks or a command ran since
+        for n in (1, 2):
+            mark(True)
+            with patch.object(orchestrator, "emit"):
+                self.assertTrue(check().startswith("CHECKS AFTER YOUR EDITS FAILED"))
+        mark(True)
+        self.assertEqual((check(), len(runs)), ("", 2))
 
     def test_lead_auto_checks_stop_after_two_rounds(self):
         write = tool_call("write_file", path="app.py", content="x = 1")
