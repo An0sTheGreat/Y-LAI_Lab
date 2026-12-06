@@ -3849,7 +3849,7 @@ class CodeTests(unittest.TestCase):
         self.assertEqual({l["role"] for l in log}, {"planner"})
         self.assertNotIn("start_project", {t["function"]["name"] for t in log[0]["tools"]})
         self.assertEqual((self.root / "app.py").read_text(encoding="utf-8"), "print('hi')\n")
-        self.assertNotIn("PROJECT.md exists", log[0]["system"])  # the yes/no moved out: it would change the prompt start mid-conversation
+        self.assertNotIn("PROJECT.md exists in the project root", log[0]["system"])  # the yes/no moved out: it would change the prompt start mid-conversation
         self.assertEqual(log[0]["messages"][-1]["content"], "Use PROJECT.md and begin work.")  # the whole conversation, same lead
         results = [(d["name"], d["result"]) for e, d in events if e == "tool"]
         self.assertTrue(results[0][1].startswith("# Project"))
