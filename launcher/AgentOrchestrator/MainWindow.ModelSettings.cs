@@ -1240,13 +1240,9 @@ public partial class MainWindow
         var presetLabel = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var presets = new Button
         {
-            Tag = "ModelPresets", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 8, 0), Height = 30,
-            VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1), ToolTip = "Save these options as a preset, or fill them from one",
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = "Preset  ", VerticalAlignment = VerticalAlignment.Center }, presetLabel,
-                new TextBlock { Text = "  ▾", VerticalAlignment = VerticalAlignment.Center } } },
+            Tag = "ModelPresets", Style = (Style)FindResource("DropdownButton"), Margin = new Thickness(0, 0, 8, 0), MinWidth = 110,
+            VerticalAlignment = VerticalAlignment.Center, ToolTip = "Save these options as a preset, or fill them from one", Content = presetLabel,
         };
-        presets.SetResourceReference(Control.BackgroundProperty, "Card");
-        presets.SetResourceReference(Control.BorderBrushProperty, "ControlBorder");
         // The Purpose dropdown: the purposes, each one's description its tip. A pick re-derives the fields still showing defaults,
         // the role text above the prompt box and a custom worker's kind; Save writes it (part of the dirty state until then).
         var purposeBox = new ComboBox { Tag = "Purpose", Margin = new Thickness(0, 0, 12, 0), MinWidth = 150, VerticalAlignment = VerticalAlignment.Center };
@@ -1497,23 +1493,33 @@ public partial class MainWindow
             Text = "MODEL PRESETS", Style = (Style)FindResource("SectionHeader"), VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 12, 0), ToolTip = $"Presets, Revert and Save for {ChatName(card, card.Role)}'s model settings only",
         };
-        var badgeText = new TextBlock { Text = ShownModel(), FontSize = 11, FontFamily = AppFonts.Mono, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260 };
+        var badgeText = new TextBlock { Text = ShownModel(), FontSize = 11, FontFamily = AppFonts.Mono, TextTrimming = TextTrimming.CharacterEllipsis };
         badgeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         badgeText.VerticalAlignment = VerticalAlignment.Center;
         var badge = new Border { Child = badgeText, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Height = 30,
-            Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Tag = "ModelBadge" };
+            Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Tag = "ModelBadge", MaxWidth = 272 };
         badge.SetResourceReference(Border.BackgroundProperty, "Hover");
         badge.SetResourceReference(Border.BorderBrushProperty, "Border");
         modelBox.SelectionChanged += (_, _) => badgeText.Text = ShownModel();
         (cancel.Height, save.Height, cancel.Padding, save.Padding) = (30, 30, new Thickness(12, 0, 12, 0), new Thickness(16, 0, 16, 0));
         var barRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { cancel, save } };
         DockPanel.SetDock(barRight, Dock.Right);
-        // One row, never wrapping: what does not fit is clipped at the right (the chip and the preset label trim first).
+        // One row, never wrapping. Space short: the chip trims first (its MaxWidth follows what the other controls leave), then
+        // the preset label; Revert, Save and the padlock stay at the right.
         presetLabel.MaxWidth = 160;
         var purposeLabel = new TextBlock { Text = "Purpose", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontSize = 12 };
         purposeLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var presetsCaption = new TextBlock { Text = "Preset", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontSize = 12 };
+        presetsCaption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var barLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true,
-            Children = { barLabel, badge, purposeLabel, purposeBox, presets } };
+            Children = { barLabel, badge, purposeLabel, purposeBox, presetsCaption, presets } };
+        void FitChip()
+        {
+            var others = barLeft.Children.Cast<UIElement>().Where(c => c != badge).Sum(c => c.DesiredSize.Width);
+            badge.MaxWidth = Math.Clamp(barLeft.ActualWidth - others - badge.Margin.Right, 40, 272);
+        }
+        barLeft.SizeChanged += (_, _) => FitChip();
+        presets.SizeChanged += (_, _) => FitChip();
         // The padlock, rightmost in the band and outside what it disables: a locked worker's settings stay shown but greyed,
         // and every write refuses (SaveWorkerModel); the worker still runs. A click toggles it and saves at once.
         var lockGlyph = new TextBlock { Style = (Style)FindResource("RailGlyph"), FontSize = 13 };
@@ -2996,12 +3002,28 @@ public partial class MainWindow
             if (Purpose() is not { Parent: StackPanel { Orientation: Orientation.Horizontal, Parent: DockPanel { Parent: Border band } } } purposeBox || InWrap(purposeBox) ||
                 row.Any(e => e is null) || row.Select(e => e!.ActualHeight).Distinct().Count() != 1)
                 return Fail("the header in one row: " + string.Join(", ", row.Select(e => $"{e?.Tag ?? (e as Button)?.Content}={e?.ActualHeight:0.##}")));
+            // Narrow: the chip trims (a long name forced) and the Preset button stays whole inside the band
+            var chipText = (TextBlock)((Border)Tagged("ModelBadge")!).Child;
+            var chipWas = chipText.Text;
+            chipText.Text = new string('m', 80);
+            WorkerSettingsHost.Width = 700;
+            WorkerSettingsHost.UpdateLayout();
+            var presetBtn = Tagged("ModelPresets")!;
+            var presetBox = presetBtn.TransformToAncestor(band).TransformBounds(new Rect(0, 0, presetBtn.ActualWidth, presetBtn.ActualHeight));
+            chipText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var narrowOk = presetBox.Right <= band.ActualWidth + 0.5 && presetBox.Left >= 0 && chipText.ActualWidth < chipText.DesiredSize.Width - 1;
+            var narrowInfo = $"preset {presetBox.Left:0}-{presetBox.Right:0} of band {band.ActualWidth:0}, chip {chipText.ActualWidth:0} of {chipText.DesiredSize.Width:0}";
+            WorkerSettingsHost.ClearValue(FrameworkElement.WidthProperty);
+            chipText.Text = chipWas;
+            WorkerSettingsHost.UpdateLayout();
+            if (!narrowOk)
+                return Fail("the header at a narrow width: " + narrowInfo);
             purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "coding");
             if (SmokeField("temperature").Text != "0.6" || !FromCoding("temperature") || !_workerDirty() || coding.Config.Purpose != "")
                 return Fail($"a Coding pick in the Purpose box: {SmokeField("temperature").Text} {FromCoding("temperature")} dirty {_workerDirty()}");
             _settings.ModelPresets.Add(new ModelPreset { Name = "smoke-before" });
             Rows().First(r => r.Tag as string == "smoke-before").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            var presetLabel = ((StackPanel)((Button)Tagged("ModelPresets")!).Content).Children[1] as TextBlock;
+            var presetLabel = ((Button)Tagged("ModelPresets")!).Content as TextBlock;
             if (presetLabel?.Text != "smoke-before" || Rows().FirstOrDefault()?.Header as string != "Save to “smoke-before”")
                 return Fail($"the Preset button: '{presetLabel?.Text}', first '{Rows().FirstOrDefault()?.Header}'");
             band.UpdateLayout();

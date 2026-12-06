@@ -80,8 +80,7 @@ public partial class MainWindow
             return WebNotFound;
         var steps = await Dispatcher.InvokeAsync(AppToolSteps);
         var gguf = await WebGguf(s);
-        var bases = s.Remote is not null ? Purposes.Layer(s.Card.Config.Purpose, new Dictionary<string, string>(), "100")
-            : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, s.Card.Config.Purpose, steps);
+        var bases = WebBases(s, gguf, s.Card.Config.Purpose, steps);
         return await Dispatcher.InvokeAsync(() => act(s, bases, gguf));
     }
 
@@ -252,6 +251,11 @@ public partial class MainWindow
 
     // The desktop Save's data part (SaveWorkerModel): every field the tab would post (Prefill) with the phone's laid over it.
     // purpose (optional): a Purposes id; a new one re-derives the defaults the fields fall back to, as the desktop's Purpose box.
+    // the defaults a worker's fields start from under a purpose: the remote layer, or the local model's
+    private static Dictionary<string, string> WebBases(WebWorkerState s, WebGgufRead gguf, string? purpose, string steps)
+        => s.Remote is not null ? Purposes.Layer(purpose, new Dictionary<string, string>(), "100")
+            : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, purpose, steps);
+
     private (int, object) WebSaveWorker(WebWorkerState s, Dictionary<string, string> bases, JsonElement body, WebGgufRead gguf)
     {
         if (WebFields(body) is not { } phone)
@@ -263,8 +267,7 @@ public partial class MainWindow
                 return (400, new { errors = new Dictionary<string, string> { ["Purpose"] = "Unknown purpose" } });
             purpose = WebField(body, "purpose");
             if (purpose != Purposes.Of(s.Card.Config.Purpose).Id)
-                bases = s.Remote is not null ? Purposes.Layer(purpose, new Dictionary<string, string>(), "100")
-                    : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, purpose, AppToolSteps());
+                bases = WebBases(s, gguf, purpose, AppToolSteps());
         }
         if (phone.Keys.FirstOrDefault(k => ModelOptions.All.All(o => o.Key != k)) is { } unknown)
             return (400, new { errors = new Dictionary<string, string> { [unknown] = "Unknown option" } });
