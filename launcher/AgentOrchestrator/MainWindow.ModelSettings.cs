@@ -2301,7 +2301,7 @@ public partial class MainWindow
         WorkerPreset? restore = null;
         try
         {
-            if (Planner().Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
+            if (Planner().Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("Purpose") || !Live("temperature") || !SaveLive())
                 return Fail("unlocked at the start");
             var temperature = SmokeField("temperature").Text;
             SmokeField("temperature").Text = "0.43";
@@ -2315,7 +2315,7 @@ public partial class MainWindow
                 return Fail("an unsaved edit, the padlock: Discard drops the edit, then locks");
             if (_settings.Workers.FirstOrDefault(w => w.Id == "planner") is not { Locked: true })
                 return Fail("the lock is saved with the worker");
-            if (Padlock() is not { IsEnabled: true } || Live("ModelPresets") || Live("temperature") || SaveLive())
+            if (Padlock() is not { IsEnabled: true } || Live("ModelPresets") || Live("Purpose") || Live("temperature") || SaveLive())
                 return Fail("locked: the settings greyed, the padlock live");
             var config = File.ReadAllBytes(path);
             var (status, _) = await WebWorkerPost("planner/save", JsonDocument.Parse("""{"fields":{"temperature":"0.11"}}""").RootElement);
@@ -2324,9 +2324,9 @@ public partial class MainWindow
             if (SaveWorkerModel(Planner(), path, Roles()["planner"]!.AsObject(), new() { ["temperature"] = "0.11" }, null, null, null, new(), null, "")
                     .GetValueOrDefault("") != WorkerSetting.LockedText || !File.ReadAllBytes(path).SequenceEqual(config))
                 return Fail("SaveWorkerModel of a locked worker refuses");
-            var model = (Planner().ModelId, Planner().Config.ModelPath);
+            var model = (Planner().ModelId, Planner().Config.ModelPath, Planner().Config.Purpose);
             if (AssignModel(Planner(), new ModelChoice("smoke", "smoke/lock", "smoke/lock", null, "lock")) != WorkerSetting.LockedText ||
-                (Planner().ModelId, Planner().Config.ModelPath) != model)
+                (Planner().ModelId, Planner().Config.ModelPath, Planner().Config.Purpose) != model)
                 return Fail("AssignModel of a locked worker refuses");
 
             SavePreset("smoke-lock");
@@ -2354,7 +2354,7 @@ public partial class MainWindow
                 return Fail("a preset applied changes the unlocked IMPLEMENTER (settings and roles.implementer), unlocked");
 
             SmokeClick(Padlock()!);
-            if (Planner().Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("temperature") || !SaveLive())
+            if (Planner().Config.Locked || Padlock() is not { IsEnabled: true } || !Live("ModelPresets") || !Live("Purpose") || !Live("temperature") || !SaveLive())
                 return Fail("unlocked again: the settings live");
             return true;
         }
@@ -2659,13 +2659,14 @@ public partial class MainWindow
         Directory.CreateDirectory(models);
         File.WriteAllText(fake, "");
         File.WriteAllText(heretic, "");
-        var topP = Path.Combine(models, "TopP-Model-Q4_K_M.gguf"); // a real header: general.sampling.top_p 0.8
+        var topP = Path.Combine(models, "TopP-Model-Q4_K_M.gguf"); // a real header: general.sampling.top_p 0.8 and temp 0.8
         using (var w = new BinaryWriter(File.Create(topP), System.Text.Encoding.UTF8))
         {
             void S(string v) { w.Write((ulong)System.Text.Encoding.UTF8.GetByteCount(v)); w.Write(System.Text.Encoding.UTF8.GetBytes(v)); }
-            w.Write(0x46554747u); w.Write(3u); w.Write(0UL); w.Write(2UL);
+            w.Write(0x46554747u); w.Write(3u); w.Write(0UL); w.Write(3UL);
             S("tokenizer.ggml.model"); w.Write(8u); S("gpt2"); // a text model (the picker lists a header without a tokenizer as an image model)
             S("general.sampling.top_p"); w.Write(6u); w.Write(0.8f);
+            S("general.sampling.temp"); w.Write(6u); w.Write(0.8f);
         }
         var ask = _codeChoice;
         _settings.ModelsFolder = models;
@@ -2972,6 +2973,49 @@ public partial class MainWindow
             await Idle();
             if (coding.Config.ModelSampling.GetValueOrDefault("general.sampling.top_p") != "0.8" || coding.Config.Purpose != "coding" || coding.Config.GgufFile != topP)
                 return Fail($"the assigned model's sampling: {string.Join(",", coding.Config.ModelSampling)} {coding.Config.Purpose}");
+
+            // The MODEL PRESETS header, one row: on this worker as Default with the model's temperature 0.8, a Coding pick in the
+            // Purpose box re-derives it to 0.6 and makes the tab dirty; a preset applied names the Preset button and heads its
+            // menu; Revert puts the saved purpose back. (%TEMP%\ao-model-presets-header.png: the band, Coding and a preset.)
+            coding.Config.Purpose = "";
+            coding.Config.ModelOptions.Remove("temperature");
+            RefreshWorkerTab(force: true);
+            if (!await Until(() => SmokeField("temperature").Text == "0.8"))
+                return Fail($"the model's temperature 0.8: {SmokeField("temperature").Text}");
+            WorkerSettingsHost.UpdateLayout();
+            ComboBox Purpose() => SmokeFind<ComboBox>(WorkerSettingsHost, c => c.Tag as string == "Purpose")!;
+            FrameworkElement? Tagged(string tag) => SmokeFind<FrameworkElement>(WorkerSettingsHost, e => e.Tag as string == tag);
+            bool InWrap(DependencyObject? d)
+            {
+                for (; d is not null && d != WorkerSettingsHost; d = VisualTreeHelper.GetParent(d))
+                    if (d is WrapPanel)
+                        return true;
+                return false;
+            }
+            var row = new FrameworkElement?[] { Tagged("ModelBadge"), Purpose(), Tagged("ModelPresets"), SmokeButton("Revert"), SmokeButton("Save"), Tagged("WorkerLock") };
+            if (Purpose() is not { Parent: StackPanel { Orientation: Orientation.Horizontal, Parent: DockPanel { Parent: Border band } } } purposeBox || InWrap(purposeBox) ||
+                row.Any(e => e is null) || row.Select(e => e!.ActualHeight).Distinct().Count() != 1)
+                return Fail("the header in one row: " + string.Join(", ", row.Select(e => $"{e?.Tag ?? (e as Button)?.Content}={e?.ActualHeight:0.##}")));
+            purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "coding");
+            if (SmokeField("temperature").Text != "0.6" || !FromCoding("temperature") || !_workerDirty() || coding.Config.Purpose != "")
+                return Fail($"a Coding pick in the Purpose box: {SmokeField("temperature").Text} {FromCoding("temperature")} dirty {_workerDirty()}");
+            _settings.ModelPresets.Add(new ModelPreset { Name = "smoke-before" });
+            Rows().First(r => r.Tag as string == "smoke-before").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var presetLabel = ((StackPanel)((Button)Tagged("ModelPresets")!).Content).Children[1] as TextBlock;
+            if (presetLabel?.Text != "smoke-before" || Rows().FirstOrDefault()?.Header as string != "Save to “smoke-before”")
+                return Fail($"the Preset button: '{presetLabel?.Text}', first '{Rows().FirstOrDefault()?.Header}'");
+            band.UpdateLayout();
+            var shot = new System.Windows.Media.Imaging.RenderTargetBitmap((int)band.ActualWidth, (int)band.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var drawn = new DrawingVisual();
+            using (var dc = drawn.RenderOpen()) // through a brush: the band alone, not its offset in the page
+                dc.DrawRectangle(new VisualBrush(band), null, new Rect(0, 0, band.ActualWidth, band.ActualHeight));
+            shot.Render(drawn);
+            SavePicture(shot, Path.Combine(Path.GetTempPath(), "ao-model-presets-header.png"));
+            SmokeClick(SmokeButton("Revert"));
+            if (!await Until(() => SmokeField("temperature").Text == "0.8") || Purpose().SelectedItem is not ComboBoxItem { Tag: "" } || _workerDirty())
+                return Fail($"Revert of a Purpose pick: {SmokeField("temperature").Text} {(Purpose().SelectedItem as ComboBoxItem)?.Tag} dirty {_workerDirty()}");
+            _settings.ModelPresets.RemoveAll(p => p.Name == "smoke-before");
+            _settings.ActiveModelPresets.Remove(coding.Role);
             RemoveWorker(coding);
             foreach (var (target, snapshot) in configsBefore)
                 File.WriteAllBytes(target, snapshot);

@@ -836,6 +836,12 @@ public partial class MainWindow
             if (cs.Status != 200 || saved?.ModelOptions.GetValueOrDefault("temperature") != "0.37" || saved.Kind != "reviewer" || saved.SystemPrompt != "Be brief." ||
                 Option(cs.Body?["worker"], "temperature")?["value"]?.ToString() != "0.37" || cs.Body?["worker"]?["custom"]?["description"]?.ToString() != "From the phone.")
                 return Fail($"save custom: {cs.Status} {cs.Body}");
+            // the Purpose select: its items the desktop's, a pick saved and read back, an unknown one 400
+            var ps0 = await Send(w + "/save", """{"fields":{},"purpose":"research"}""");
+            var pr = await Send(w);
+            if (ps0.Status != 200 || AppSettings.Load().Workers.First(x => x.Id == custom).Purpose != "research" || pr.Body?["purpose"]?.ToString() != "research" ||
+                pr.Body["purposes"]?.AsArray().Any(p => p?["id"]?.ToString() == "research") != true || (await Send(w + "/save", """{"fields":{},"purpose":"nope"}""")).Status != 400)
+                return Fail($"the purpose: {ps0.Status} {ps0.Body} / {pr.Body?["purpose"]}");
             var bad = await Send("/api/worker/planner/save", """{"fields":{"temperature":"hot"}}""");
             if (bad.Status != 400 || bad.Body?["errors"]?["temperature"] is null)
                 return Fail($"a bad value: {bad.Status} {bad.Body}");
