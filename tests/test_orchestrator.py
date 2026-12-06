@@ -5407,6 +5407,42 @@ class LeadTests(unittest.TestCase):
                          [("planner", "lead"), ("implementer", "delegate"), ("planner", "lead"), ("reviewer", "delegate"), ("planner", "lead")])
         self.assertEqual([d for e, d in events if e == "code_reply"], [{"role": "planner", "text": "Added app.py; the review found no problems."}])
 
+    FAILED = "SYNTAX CHECK: FAILED\n- app.py: bad"
+
+    def auto_check(self, replies, results):
+        with patch.object(orchestrator, "run_checks", side_effect=list(results)) as checks:
+            code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": replies})
+        self.assertEqual(code, 0)
+        return checks, log, events
+
+    def test_lead_runs_checks_after_edits(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "Done.", tool_call("replace_text", path="app.py", old="1", new="2"), "Fixed."],
+                                              [self.FAILED, "SYNTAX CHECK: passed (app.py)"])
+        self.assertEqual(checks.call_count, 2)
+        self.assertEqual(len(log), 4)
+        self.assertEqual(log[2]["messages"][-1], {"role": "user", "content": "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + self.FAILED})
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Fixed."])
+        shown = [d for e, d in events if e == "tool" and d.get("auto")]
+        self.assertEqual([(d["name"], d["result"]) for d in shown][0], ("run_checks", self.FAILED))
+
+    def test_lead_auto_checks_stop_after_two_rounds(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, "a", write, "b", write, "c"], [self.FAILED] * 3)
+        self.assertEqual(checks.call_count, 2)
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["c"])
+
+    def test_lead_no_auto_check_without_edits(self):
+        checks, log, events = self.auto_check(["Nothing to change."], [self.FAILED])
+        self.assertEqual(checks.call_count, 0)
+
+    def test_lead_no_auto_check_after_model_ran_checks(self):
+        write = tool_call("write_file", path="app.py", content="x = 1")
+        checks, log, events = self.auto_check([write, tool_call("run_checks"), "Done."], ["SYNTAX CHECK: passed (app.py)"])
+        self.assertEqual(checks.call_count, 1)
+        checks, log, events = self.auto_check([write, tool_call("run_command", command="echo hi"), "Done."], [self.FAILED])
+        self.assertEqual(checks.call_count, 0)
+
     def test_max_delegations_caps_the_turn(self):
         self.config["max_delegations"] = 1
         replies = {"planner": [tool_call("delegate", worker="implementer", brief="a"), tool_call("delegate", worker="implementer", brief="b"), "FINAL"],

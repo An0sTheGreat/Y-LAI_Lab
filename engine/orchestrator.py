@@ -5092,7 +5092,8 @@ EMPTY_FINISH = ("Your last reply was empty. Continue the task with your next too
 
 def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dict[str, str]],
               tools: list[dict[str, Any]], handlers: dict[str, Any], cap: tuple[str, int] = ("max_tool_steps", 30),
-              stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None) -> str:
+              stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None,
+              check_edits: Any = None) -> str:
     """Tool loop without task gates: runs tool calls until the model replies without any; returns that reply. With
     `steers` (with_steers' list: a lead's own loop, never a sub-agent's), the launcher's Send now messages join after a
     tool batch, before the next model call; one still waiting when the model replies without a tool call is left
@@ -5103,7 +5104,9 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     have swapped it (ensure_model keeps a compatible loaded model, so this reloads only when the worker needed another). Without
     `nudge`, a batch that made a picture ends the turn there: its reply is the picture's details line (the last one's), the model
     not asked again; a steer still waiting is left undelivered. `todo`: the checklist the turn starts with (the lead's fed-back
-    one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch."""
+    one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch.
+    `check_edits` (a function returning text): asked when the model replies without a tool call; text goes back to it as a user
+    message and the loop continues, "" accepts the reply. Separate from `nudge`."""
     client, sampling = role_settings(config, role)
     model = client.ensure_model(role, False)
     messages = [{"role": "system", "content": system}, *messages]
@@ -5147,6 +5150,9 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
         if not calls and "generate_image" in handlers and fake_picture(content) and nudges < 1:
             nudges += 1  # the details line written as text: no picture exists; once, then the reply stands
             messages.append({"role": "user", "content": FAKE_PICTURE})
+            continue
+        if not calls and check_edits and (checks := check_edits()):
+            messages.append({"role": "user", "content": checks})
             continue
         if not calls and not nudge:
             text = final_reply(client, response)
@@ -6304,6 +6310,9 @@ def asked_to_start(request: dict[str, Any]) -> bool:
     return last.get("role") == "user" and bool(START_WORDS.search(PICTURE_NOTE.sub("", str(last.get("content") or ""))))
 
 
+AUTO_CHECK_ROUNDS = 2  # automatic run_checks per Code turn, after the model's edits
+
+
 def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: list[dict[str, str]], request: dict[str, Any],
               role: str = "planner") -> str:
     """A Code turn's lead agent (`role`, by default the planner), the primary agent: plans with todo, does the work with
@@ -6316,7 +6325,30 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
-    return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers, todo=request.get("todo")))
+    edited, rounds = [False], [0]  # edited since the last check; automatic runs this turn
+
+    def marking(name: str, value: bool) -> None:
+        if name in handlers:
+            inner = handlers[name]
+            handlers[name] = lambda **a: (edited.__setitem__(0, value), inner(**a))[1]
+
+    for name in ("write_file", "replace_text"):
+        marking(name, True)
+    for name in ("run_checks", "run_command"):
+        marking(name, False)
+
+    def check_edits() -> str:
+        """The model replied after editing without running checks: run them (AUTO_CHECK_ROUNDS times a turn); failures go back."""
+        if not edited[0] or rounds[0] >= AUTO_CHECK_ROUNDS or "run_checks" not in handlers:
+            return ""
+        rounds[0], result = rounds[0] + 1, handlers["run_checks"]()  # (the wrapped handler also clears `edited`)
+        if not CHECK_FAILED.search(result):
+            return ""
+        emit("tool", role=role, name="run_checks", args="", result=result[:6000], auto=True)  # the failure shown like a model-called run
+        return "CHECKS AFTER YOUR EDITS FAILED — fix them, then reply:\n" + result
+
+    return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers,
+                                                               todo=request.get("todo"), check_edits=check_edits))
 
 
 def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: dict[str, Any], role: str, delegations: int | None = None,
