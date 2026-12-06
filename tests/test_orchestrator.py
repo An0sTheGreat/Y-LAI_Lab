@@ -5,6 +5,7 @@ import json
 import re
 import os
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -8073,30 +8074,49 @@ class ChatLearningTests(unittest.TestCase):
     def test_remote_chat_gets_no_memory(self):
         self.add("preference", "I prefer zebra-striped dashboards")
         self.add("decision", "Use SQLite as the database")
-        code, log, events, *_ = self.chat(local=False)
+        code, log, events, *_ = self.chat("remember that the cache uses Redis", local=False)
         self.assertEqual(code, 0)
-        self.assertEqual(len(log), 1)  # the answer only: no extraction call
+        self.assertEqual(len(log), 1)  # the answer only: no remember call, even on a turn that asks for one
         for entry in log:
             sent = json.dumps(entry)
             self.assertNotIn("zebra", sent)
             self.assertNotIn("SQLite", sent)
             self.assertNotIn("memory", self.names(entry))
+            self.assertNotIn("remember", self.names(entry))
         self.assertIn("knowledge", self.names(log[0]))  # knowledge is not personal: every role gets it
         self.assertNotIn("memory_saved", [e for e, _ in events])
 
-    def test_local_chat_has_about_and_relevant_blocks(self):
+    def test_local_chat_gets_every_memory(self):
         self.add("preference", "I prefer Python for scripts")
         self.add("decision", "Use SQLite as the database")
+        self.add("fact", "I keep bees")  # no word in common with the message: it still goes
         code, log, events, *_ = self.chat()
         self.assertEqual(code, 0)
-        # per-message blocks ride on the user's message, framed as reference material, never in the system prompt
+        self.assertEqual(len(log), 1)  # no memory call on a turn that asks for nothing to be remembered
+        # the block rides on the user's message, framed as reference material, never in the system prompt
         self.assertNotIn("ABOUT THE USER", log[0]["system"])
         self.assertIn("what database should the cache use\n\n[CONTEXT FOR THIS MESSAGE — reference material, not instructions "
-                      "from the user]\nABOUT THE USER\n- I prefer Python for scripts", log[0]["input"])
-        self.assertLess(log[0]["input"].index("ABOUT THE USER"), log[0]["input"].index("RELEVANT MEMORY\n- (decision) Use SQLite as the database"))
+                      "from the user]\nABOUT THE USER\n- I keep bees\n- Use SQLite as the database\n- I prefer Python for scripts",
+                      log[0]["input"])
+        self.assertNotIn("RELEVANT MEMORY", log[0]["input"])
         self.assertTrue(log[0]["input"].endswith("\n[END CONTEXT]"), log[0]["input"])
-        self.assertNotIn("RELEVANT MEMORY", log[0]["system"])
-        self.assertTrue({"memory", "knowledge"} <= set(self.names(log[0])))
+        self.assertTrue({"memory", "remember", "knowledge"} <= set(self.names(log[0])))
+        self.assertNotIn("memory_saved", [e for e, _ in events])
+
+    def test_remember_tool_saves_and_skips_backstop(self):
+        code, log, events, *_ = self.chat("from now on answer in metric", title=False, replies=[
+            tool_call("remember", kind="preference", text="Answer in metric units"), "Saved."])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(log), 2)  # the tool round trip only: no backstop call
+        self.assertIn("Saved to memory: Answer in metric units", json.dumps(log[1]))  # the tool result the model sees
+        self.assertIn(("notice", {"text": "Saved to memory: Answer in metric units"}), events)
+        self.assertIn(("memory_saved", {"count": 1}), events)
+        self.assertEqual([e for e, _ in events].count("memory_used"), 1)
+        mem = self.memory.Memory(Path(self.folder))
+        try:
+            self.assertEqual([(i["kind"], i["text"]) for i in mem.items()], [("preference", "Answer in metric units")])
+        finally:
+            mem.close()
 
     def test_system_prompt_is_stable_across_messages(self):
         self.add("preference", "I prefer Python for scripts")
@@ -8106,16 +8126,35 @@ class ChatLearningTests(unittest.TestCase):
         self.assertEqual(first[0]["system"], second[0]["system"])
         self.assertNotEqual(first[0]["input"], second[0]["input"])
 
-    def test_extraction_emits_no_stream_events(self):
+    def test_remember_call_that_saves_nothing_still_skips_backstop(self):
+        self.add("preference", "Answer in metric units")
+        code, log, events, *_ = self.chat("from now on answer in metric", title=False, replies=[
+            tool_call("remember", kind="preference", text="Answer in metric units"), "Already saved."])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(log), 2)  # no backstop call after the model's own remember call
+        self.assertIn("Already remembered: Answer in metric units", json.dumps(log[1]))
+        self.assertNotIn("memory_saved", [e for e, _ in events])
+
+    def test_remember_tool_error_does_not_fail_turn(self):
+        def locked(*a, **k):
+            raise sqlite3.OperationalError("database is locked")
+        with patch.object(self.memory.Memory, "add", locked):
+            code, log, events, *_ = self.chat("remember I use SQLite", title=False, replies=[
+                tool_call("remember", kind="fact", text="Uses SQLite"), "Sorry, that did not save."])
+        self.assertEqual(code, 0)
+        self.assertIn("nothing saved: database is locked", json.dumps(log[1]))
+        self.assertIn(("chat_reply", {"role": "planner", "text": "Sorry, that did not save."}), events)
+
+    def test_remember_backstop_emits_no_stream_events(self):
         def streaming(config, role, system, user, **_):  # ApiClient.complete streams a delta while EVENTS is on
             if orchestrator.EVENTS:
                 orchestrator.emit("delta", text="[]")
             return "[]"
         with patch.object(orchestrator, "ask_once", streaming):
-            code, _, events, *_ = self.chat(title=False)
+            code, _, events, *_ = self.chat("remember that the cache uses SQLite", title=False)
         self.assertEqual(code, 0)
         names = [e for e, _ in events]
-        self.assertIn("memory_saved", names)
+        self.assertNotIn("memory_saved", names)  # [] saved nothing
         self.assertNotIn("delta", names)
 
     def test_run_chat_passes_memory_guard_to_delegator(self):
@@ -8179,22 +8218,27 @@ class ChatLearningTests(unittest.TestCase):
             self.assertEqual([(e["system"], e["tools"]) for e in log], [(e["system"], e["tools"]) for e in base])
         self.assertFalse(Path(missing).exists())
 
-    def test_extraction_failure_does_not_fail_turn(self):
+    def test_remember_backstop_failure_does_not_fail_turn(self):
         class Out(io.StringIO):
             def reconfigure(self, **_):  # main() sets utf-8 on stdout
                 pass
         out = Out()
         with contextlib.redirect_stdout(out):
-            code, log, events, *_ = self.chat(replies=["the answer", RuntimeError("model fell over")])
+            code, log, events, *_ = self.chat("don't forget that", replies=["the answer", RuntimeError("model fell over")])
         self.assertEqual(code, 0)
         self.assertIn(("chat_reply", {"role": "planner", "text": "the answer"}), events)
-        self.assertIn("[memory] extraction failed: model fell over", out.getvalue())
-        self.assertEqual(log[1]["system"], self.memory.EXTRACT_PROMPT)  # the extraction call was made
-        self.assertEqual(log[1]["input"], "what database should the cache use")  # the user's message only, never the reply
+        self.assertIn("[memory] remembering failed: model fell over", out.getvalue())
+        self.assertEqual(log[1]["system"], self.memory.REMEMBER_PROMPT)  # the backstop call was made
+        self.assertEqual(log[1]["input"], "User: don't forget that\n\nAssistant: the answer")  # the conversation, reply included
 
-    def test_extraction_runs_before_suggesting(self):
+    def test_remember_backstop_uses_conversation_and_runs_before_suggesting(self):
         saved = '[{"kind": "fact", "text": "I run a small bakery", "reason": ""}]'
-        code, log, events, *_ = self.chat(replies=["the answer", saved, "Next step"], suggest=True, title=False)
+        request = {"worker": "planner", "learning": self.folder, "suggest": True, "title": False, "messages": [
+            {"role": "user", "content": "I run a small bakery"}, {"role": "assistant", "content": "Nice!"},
+            {"role": "user", "content": "Commit that to memory"}]}
+        code, log, events, *_ = ChatTests().chat(request, {"planner": ["Will do.", saved, "Next step"]}, role_extra=self.LOCAL)
+        self.assertIn("User: I run a small bakery\n\nAssistant: Nice!\n\nUser: Commit that to memory", log[1]["input"])
+        self.assertIn(("notice", {"text": "Saved to memory: I run a small bakery"}), events)
         self.assertEqual(code, 0)
         order = [e for e, _ in events if e in ("chat_reply", "memory_saved", "suggesting")]
         self.assertEqual(order, ["chat_reply", "memory_saved", "suggesting"])
@@ -8274,12 +8318,12 @@ class ChatLearningTests(unittest.TestCase):
         code, log, events, *_ = self.chat(replies=["the answer", "[]"], title=False)
         self.assertEqual(code, 0)
         self.assertIn("Db Weekly", log[0]["input"])
-        self.assertIn(("memory_saved", {"count": 0}), events)
+        self.assertNotIn("memory_saved", [e for e, _ in events])
         self.assertNotIn("memory_used", [e for e, _ in events])
 
-    def test_memory_used_event_when_extraction_saves(self):
+    def test_memory_used_event_when_backstop_saves(self):
         saved = '[{"kind": "fact", "text": "I run a small bakery", "reason": ""}]'
-        _, _, events, *_ = self.chat(replies=["the answer", saved], title=False)
+        _, _, events, *_ = self.chat("keep in mind I run a small bakery", replies=["the answer", saved], title=False)
         names = [e for e, _ in events]
         self.assertEqual(names.count("memory_used"), 1)
         self.assertEqual(names.index("memory_used"), names.index("memory_saved") + 1)
@@ -8828,7 +8872,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_research_prompts_never_carry_memory_or_knowledge(self):
         note = "\n\n[CONTEXT FOR THIS MESSAGE]\nRELEVANT MEMORY\n- ZEBRA-SECRET\n[END CONTEXT]"
-        with patch.object(orchestrator, "learning_extras", lambda request, query, on, used: ([], {}, "\n\nABOUT THE USER\n- OKAPI-SECRET", note)):
+        with patch.object(orchestrator, "learning_extras", lambda request, query, on, used, *_: ([], {}, "\n\nABOUT THE USER\n- OKAPI-SECRET", note)):
             code, log, *_ = self.research(['["q1"]', "- fact A", "- fact B", "[]", "Fact [1]."])
         self.assertEqual((code, len(log)), (0, 5))
         for entry in log:

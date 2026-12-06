@@ -94,14 +94,22 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(memory.about_block(mem, self.settings), "")
         for n in range(40):
             mem.add("fact", f"Numbered fact {n} item{n} " + "x" * n)
-        mem.add("decision", "Decisions are not in the about block")
-        settings = {**self.settings, "memory_block_chars": 200}
+        mem.add("decision", "Decisions are in the about block too")
+        settings = {**self.settings, "memory_recall_chars": 200}
         block = memory.about_block(mem, settings)
-        self.assertTrue(block.startswith("ABOUT THE USER"))
+        self.assertTrue(block.startswith("ABOUT THE USER\n- Decisions are in the about block too"))  # newest first, every kind
         self.assertLessEqual(len(block), 200)
         self.assertIn("item39", block)
         self.assertNotIn("item0 ", block)
-        self.assertNotIn("Decisions", block)
+
+    def test_wants_remembered(self):
+        for asks in ("Remember this for later", "please commit that to memory", "Don't forget my sister's birthday",
+                     "keep in mind I use Linux", "Note that the server is in Leeds", "save this", "From now on, answer in metric",
+                     "dont let me forget the meeting", "make a note of it", "for future reference, I'm vegetarian",
+                     "Don’t forget my birthday", "save it to memory", "note it down", "please store this"):
+            self.assertTrue(memory.wants_remembered(asks), asks)
+        for plain in ("what database should the cache use", "the notebook is on the desk", "I saved the file", ""):
+            self.assertFalse(memory.wants_remembered(plain), plain)
 
     def test_extractor_garbage_saves_nothing(self):
         mem = self.memory()

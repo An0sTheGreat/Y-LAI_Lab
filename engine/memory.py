@@ -10,6 +10,7 @@ CLI: python memory.py <folder> list | add <kind> <text> | edit <id> <text> | del
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 import time
@@ -21,16 +22,25 @@ from learning import _jaccard, _words
 
 KINDS = ("fact", "preference", "decision", "wording")
 
-EXTRACT_PROMPT = """You keep a long-term memory about the user. Below is the user's last message. Pick out only durable things worth remembering in later conversations:
-- fact: something true about the user (who they are, what they have, where they work, what they work on).
-- preference: how the user likes things done.
-- decision: a choice the user made; keep the reason the user gave, in their words.
-- wording: a short verbatim sample of how the user writes (their phrasing, copied exactly).
-Nothing transient (today's mood, the current question, one-off tasks) and nothing about the assistant.
+# Memory is saved only when the user asks: the chat model's remember tool, or (when it did not call it) one quiet call with
+# REMEMBER_PROMPT on a turn whose message matches TRIGGER.
+TRIGGER = re.compile(r"\b(remember|memori[sz]e|commit (this |that |it )?to memory|(don[’']?t|do not|never) (let me )?forget|"
+                     r"keep (this |that |it )?in mind|bear (this |that |it )?in mind|make a note|take note|note (that|this|it|down)|"
+                     r"(save|store) (this|that|it)|for future reference|from now on|going forward|in (the )?future,? (always|never))\b", re.I)
+
+REMEMBER_PROMPT = """You keep a long-term memory about the user. The conversation below ends with the user asking you to remember something.
+Write what they asked you to remember, using the conversation to fill in what "this", "that" or "it" refers to.
+Each memory is one short standalone sentence that makes sense months later without the conversation; keep the user's own words where you can.
+Kinds: fact (true about the user), preference (how they want things done), decision (a choice they made, with their reason), wording (a verbatim sample of how they write).
 Reply with ONLY a JSON array, no other text:
 [{"kind": "fact|preference|decision|wording", "text": "...", "reason": "..."}]
-Reply [] when there is nothing durable. The user's message follows.
+Reply [] when the user did not actually ask you to remember anything. The conversation follows.
 """
+
+
+def wants_remembered(text: str) -> bool:
+    """Whether the user's message asks for something to be remembered (TRIGGER)."""
+    return bool(TRIGGER.search(text or ""))
 
 
 class Memory:
@@ -191,19 +201,20 @@ class Memory:
 
 
 def about_block(mem: Memory, settings: dict) -> str:
-    """ABOUT THE USER: the newest preference and fact items, at most memory_block_chars in all; "" when none."""
+    """ABOUT THE USER: every item the user asked to be remembered, newest first, at most memory_recall_chars in all; ""
+    when none."""
     block = ""
-    for item in sorted((i for i in mem.items() if i["kind"] in ("preference", "fact")),
+    for item in sorted(mem.items(),
                        key=lambda i: (i["updated"], i["id"]), reverse=True):
         longer = (block or "ABOUT THE USER") + "\n- " + item["text"]
-        if len(longer) > settings["memory_block_chars"]:
+        if len(longer) > settings["memory_recall_chars"]:
             break
         block = longer
     return block
 
 
 def relevant_block(mem: Memory, query: str, settings: dict) -> str:
-    """RELEVANT MEMORY: the top memory_lookup items matching query; "" when none."""
+    """RELEVANT MEMORY (the memory search tool): the top memory_lookup items matching query; "" when none."""
     found = mem.search(query, settings["memory_lookup"])
     lines = [f"- ({i['kind']}) {i['text']}" + (f" (reason: {i['reason']})" if i["reason"] else "") for i in found]
     return "\n".join(["RELEVANT MEMORY", *lines]) if lines else ""

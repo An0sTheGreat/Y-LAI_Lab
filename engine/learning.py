@@ -40,9 +40,8 @@ DEFAULTS = {
     "incident_cap": 3,
     "student_timeout_seconds": 600,
     # phase 2: memory and knowledge
-    "memory_block_chars": 1500,
+    "memory_recall_chars": 3000,  # every memory goes to the model each turn, up to this
     "memory_lookup": 5,
-    "memory_extract": True,
     "memory_dup_jaccard": 0.8,
     "claim_max_chars": 1000,
     "feed_max_items": 50,
