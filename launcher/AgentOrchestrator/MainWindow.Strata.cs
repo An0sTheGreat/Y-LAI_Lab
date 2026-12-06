@@ -1129,6 +1129,35 @@ public partial class MainWindow
             if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
                 return Fail($"restore after a chat's picture with Keep both on: calls [{Calls()}]");
             await StrataStopHereAsync();
+            // a turn's pictures in a row: Strata comes back RestoreDelay after the last one, not between them; a message sent
+            // meanwhile brings it back at once
+            var delay = RestoreDelay;
+            try
+            {
+                RestoreDelay = TimeSpan.FromMilliseconds(400);
+                (_settings.ImageKeepBoth, loaded) = (false, false);
+                Clear();
+                _restoreStrata = (false, true, 196608);
+                RestoreLater();
+                await Task.Delay(250);
+                RestoreLater(); // the next picture ended: the wait starts again
+                await Task.Delay(250);
+                if (Saw("launch --preset Best Speed") || _restoreStrata is null || _restoreTimer is not { IsEnabled: true })
+                    return Fail($"Strata came back between a turn's pictures: calls [{Calls()}]");
+                for (var i = 0; i < 50 && !Saw("launch --preset Best Speed"); i++) // the wait ends, then the start runs
+                    await Task.Delay(100);
+                if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
+                    return Fail($"Strata did not come back after a turn's pictures: calls [{Calls()}]");
+                await StrataStopHereAsync();
+                Clear();
+                _restoreStrata = (false, true, 196608);
+                RestoreLater();
+                await RestoreNowAsync();
+                if (!Saw("launch --preset Best Speed --vision off" + on + " --context 196608"))
+                    return Fail($"a message during the wait did not bring Strata back: calls [{Calls()}]");
+                await StrataStopHereAsync();
+            }
+            finally { (RestoreDelay, _restoreStrata) = (delay, null); _restoreTimer?.Stop(); }
         }
         finally { (_settings.ImageKeepBoth, _modelsLoadedStub) = (keepBoth, loadedStub); }
 

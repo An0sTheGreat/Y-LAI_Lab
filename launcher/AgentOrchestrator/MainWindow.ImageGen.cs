@@ -1267,19 +1267,53 @@ public partial class MainWindow
     private (bool Vision, bool Projection, int Context)? _restoreStrata;
     private string? _restoreShared;
     private bool _chatPicture; // a chat's own picture is being made (PaintForChatAsync): Keep both does not keep its model
+    private bool _chatTurnPicture; // ...for the running chat/Code turn, which ends with its pictures: the restore waits (RestoreLater)
+
+    // A turn's pictures come in a row (count, or several generate_image calls), and the turn ends on them: the image model stays
+    // loaded between them and the text model it displaced comes back RestoreDelay after the last one (each new one restarts the
+    // wait). A chat message sent meanwhile brings it back at once (RestoreNowAsync, before the turn's readiness check).
+    internal static TimeSpan RestoreDelay = TimeSpan.FromSeconds(10); // --strata-smoke shortens it
+    private System.Windows.Threading.DispatcherTimer? _restoreTimer;
+
+    private void RestoreLater()
+    {
+        if (_restoreTimer is null)
+        {
+            _restoreTimer = new System.Windows.Threading.DispatcherTimer();
+            _restoreTimer.Tick += async (_, _) => await RestoreNowAsync();
+        }
+        _restoreTimer.Stop();
+        _restoreTimer.Interval = RestoreDelay;
+        _restoreTimer.Start();
+    }
+
+    // The wait is over (or a message needs the model now): the displaced model starts again and the image model leaves; a picture
+    // still running waits for its own end to start the wait again. Nothing when no wait is pending.
+    private async Task RestoreNowAsync()
+    {
+        if (_restoreTimer is not { IsEnabled: true } timer)
+            return;
+        timer.Stop();
+        if (ImageBusy)
+            return;
+        await RestoreAfterImageAsync(chat: true);
+        if (!ImageBusy) // a chat's picture is not kept, even with Keep both on: the GPU back for the chat model
+            StopImageServer();
+    }
 
     // After the last image job: unless Keep both is on, or something else holds the GPU by now (a local chat model, Strata or
     // Basalt started meanwhile), the image model stops and the text model it displaced starts again. A running turn does not hold
     // it back: the chat's own picture (generate_image, /image) on a Strata (Basalt) worker needs it back; a shared model waits for no turn.
-    private async Task RestoreAfterImageAsync()
+    private async Task RestoreAfterImageAsync(bool? chat = null)
     {
+        var forChat = chat ?? _chatPicture;
         var (strata, basalt, shared) = (_restoreStrata, _restoreBasalt, _restoreShared);
         (_restoreStrata, _restoreBasalt, _restoreShared) = (null, null, null);
-        if (!_chatPicture) // the Images page's or an app's picture: Strata and Basalt stay off and the image model stays loaded
+        if (!forChat) // the Images page's or an app's picture: Strata and Basalt stay off and the image model stays loaded
             (strata, basalt) = (null, null);
         if (strata is null && basalt is null && shared is null)
             return;
-        if (_settings.ImageKeepBoth && !_chatPicture || ModelsLoaded || _strataState != "off" || _basaltState != "off" || strata is null && basalt is null && ChatModelsInUse)
+        if (_settings.ImageKeepBoth && !forChat || ModelsLoaded || _strataState != "off" || _basaltState != "off" || strata is null && basalt is null && ChatModelsInUse)
             return;
         StopImageServer();
         if (strata is var (vision, projection, context))
@@ -1651,6 +1685,8 @@ public partial class MainWindow
             RefreshImageRecipes();
             if (_imgQueue.Count > 0) // queued behind this job: their turn now
                 _ = Dispatcher.BeginInvoke(async () => await RunImageJob(RunQueueAsync));
+            else if (_chatTurnPicture)
+                RestoreLater(); // more of the turn's pictures may follow
             else
                 Forget(RestoreAfterImageAsync());
         }
@@ -1915,6 +1951,7 @@ public partial class MainWindow
         var cancelled = false; // Stop or Cancel ended the job
         ShowPendingPicture(run.Width, run.Height); // until the picture (or the failure) replaces it
         _chatPicture = true; // Keep both does not hold for it (RestoreAfterImageAsync reads it as the job ends)
+        var later = _chatTurnPicture = asker is null ? _chatBusy : asker == _chatProcess; // the turn ends on its pictures: the restore waits
         try
         {
         await RunImageJob(async ct =>
@@ -1952,8 +1989,8 @@ public partial class MainWindow
                 _imgStatusTap = null;
             }
         });
-        _chatPicture = false;
-        if (local && !ImageBusy) // a chat's picture: not kept, even with Keep both on
+        (_chatPicture, _chatTurnPicture) = (false, false);
+        if (local && !ImageBusy && !later) // a chat's picture: not kept, even with Keep both on (a turn's: RestoreNowAsync stops it)
             StopImageServer(); // the GPU back for the chat model, which the engine loads again
         if (file is null) // RunImageJob showed a failure as "Failed: …"; no failure and no cancel: the run made no file
             return (cancelled ? "ERROR: the picture was cancelled" : "ERROR: " + (_imgStatus.Text.StartsWith("Failed: ") ? "the picture failed: " + _imgStatus.Text[8..] : "the image generator returned no picture"), null, cancelled);

@@ -973,6 +973,7 @@ public partial class MainWindow
             c.Input.Clear();
         try
         {
+            await RestoreNowAsync(); // pictures' wait still running: the model they displaced starts now
             if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync() : null) is { } notReady)
                 throw new InvalidOperationException(notReady);
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
