@@ -238,13 +238,7 @@ public partial class MainWindow
             }
         }
         var current = role is null ? ModelOptions.Effective(card.Config) : ModelOptions.Read(role);
-        string appSteps = "30"; // config.json's max_tool_steps: what an empty Tool calls field means for a local model
-        try
-        {
-            if (JsonNode.Parse(File.ReadAllText(ActiveConfigPath()))?["max_tool_steps"]?.GetValue<long>() is long steps and > 0)
-                appSteps = steps.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException) { }
+        var appSteps = AppToolSteps(); // what an empty Tool calls field means for a local model
         // Absent keys show their default (ModelOptions.Defaults): the model's own (its GGUF header, read off the UI thread by
         // Derive) or the static one; for a custom worker the Implementer's value first; for a remote role none. auto: the
         // fields showing a default, with that value; while one still shows it, a new model read, model pick or mode switch
@@ -268,7 +262,13 @@ public partial class MainWindow
         var usePrimary = onPrimary; // the Run on the primary PC switch: the picker lists its models, Presets its presets
         Dictionary<string, string>? primaryLoad = null;
         var primaryKeys = ModelOptions.All.Where(o => o.Target == "auto_load" && o.Key != "gguf_variant").Select(o => o.Key).ToList();
-        Dictionary<string, string> Base() => remoteMode() ? new() : ModelOptions.Defaults(meta, hasModel, inherited);
+        // The worker's purpose (Purposes) layers its values over those defaults (layered false: without it, to tell what it
+        // changed); a remote model's base is the purpose's layer alone, with 100 tool steps for an empty field.
+        var purpose = card.Config.Purpose;
+        Dictionary<string, string> Base(bool layered = true) => remoteMode() ? Purposes.Layer(layered ? purpose : null, new Dictionary<string, string>(), "100")
+            : ModelOptions.Defaults(meta, hasModel, inherited, layered ? purpose : null, appSteps);
+        // The purpose's name when the default the field shows for key came from it, else null.
+        string? FromPurpose(string key) => purpose is { Length: > 0 } && Base().GetValueOrDefault(key) != Base(false).GetValueOrDefault(key) ? Purposes.Of(purpose).Name : null;
         var shownAtStart = ModelOptions.Prefill(current, Base());
         var auto = ModelOptions.All.Where(o => current.GetValueOrDefault(o.Key, "").Trim().Length == 0).ToDictionary(o => o.Key, o => shownAtStart[o.Key]);
         var red = new SolidColorBrush(Color.FromRgb(0xFF, 0x66, 0x7A));
@@ -455,20 +455,31 @@ public partial class MainWindow
                 Margin = new Thickness(box.Margin.Left + box.Padding.Left + 2, box.Margin.Top + (wide ? box.Padding.Top + 1 : 0), box.Padding.Right + 2, 0),
             };
             hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            // "from <purpose>" at the right while the field shows (or, empty, means) a default its purpose changed
+            var source = new TextBlock
+            {
+                IsHitTestVisible = false, FontSize = box.FontSize - 1, Tag = o.Key + "_purpose", HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = hint.VerticalAlignment, Margin = new Thickness(0, hint.Margin.Top, box.Padding.Right + 2, 0),
+            };
+            source.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             void Sync()
             {
                 var means = EmptyMeans(o);
                 hint.Text = means;
                 hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                if (box.Text.Length > 0 && box.Text == Base().GetValueOrDefault(o.Key))
+                var atDefault = box.Text.Length > 0 && box.Text == Base().GetValueOrDefault(o.Key);
+                if (atDefault)
                     box.SetResourceReference(Control.ForegroundProperty, "Muted");
                 else
                     box.ClearValue(Control.ForegroundProperty);
+                var from = atDefault || box.Text.Length == 0 ? FromPurpose(o.Key) : null;
+                source.Text = from is null ? "" : "from " + from;
+                source.Visibility = from is null ? Visibility.Collapsed : Visibility.Visible;
             }
             box.TextChanged += (_, _) => Sync();
             box.Loaded += (_, _) => Sync();
             Sync();
-            var host = new Grid { Children = { box, hint } };
+            var host = new Grid { Children = { box, hint, source } };
             return host;
         }
         StackPanel Fields(string group)
@@ -503,7 +514,8 @@ public partial class MainWindow
                 string Tip()
                 {
                     var shown = Base().GetValueOrDefault(o.Key, "") is { Length: > 0 } d ? d : o.Default ?? "";
-                    return $"{ModelOptions.Descriptions.GetValueOrDefault(o.Key, o.Help)}\n\nDefault: {(shown.Length > 0 ? shown : "none (the server or model decides)")}\n{o.Help}  ·  {o.Key}";
+                    var from = FromPurpose(o.Key) is { } name ? $" (from {name})" : "";
+                    return $"{ModelOptions.Descriptions.GetValueOrDefault(o.Key, o.Help)}\n\nDefault: {(shown.Length > 0 ? shown + from : "none (the server or model decides)")}\n{o.Help}  ·  {o.Key}";
                 }
                 TextBlock TipBlock() => new() { Text = Tip(), MaxWidth = 340, TextWrapping = TextWrapping.Wrap };
                 hints[o.Key] = Muted(o.Help);
@@ -551,21 +563,31 @@ public partial class MainWindow
             void Explain() => kindHelp.Text = kinds[0].IsChecked == true
                 ? "Specialist: the Planner can assign it tasks, and it edits files like the Implementer."
                 : "Extra reviewer: reviews every task alongside the Reviewer; its FAIL sends the task back.";
-            // Empty fields show the kind's defaults; switching kind swaps a default (or empty) field for the other kind's.
+            // An empty description shows the kind's default; switching kind swaps a default (or empty) one for the other kind's.
+            // An empty system prompt means the Lead prompt (the engine's), so the box starts with only the worker's own text.
             string KindOf(RadioButton r) => r.Tag as string == "reviewer" ? "reviewer" : "specialist";
             var startKind = w.Kind == "reviewer" ? "reviewer" : "specialist";
             description = Box(string.IsNullOrWhiteSpace(w.Description) ? LauncherLogic.DefaultDescription(startKind) : w.Description, "Description", 58);
-            prompt = Box(string.IsNullOrWhiteSpace(w.SystemPrompt) ? LauncherLogic.DefaultSystemPrompt(startKind) : w.SystemPrompt, "SystemPrompt", 170);
+            prompt = Box(w.SystemPrompt, "SystemPrompt", 170);
             foreach (var k in kinds)
                 k.Checked += (_, _) =>
                 {
                     Explain();
-                    foreach (var (box, of) in new (TextBox, Func<string, string>)[] { (description, LauncherLogic.DefaultDescription), (prompt, LauncherLogic.DefaultSystemPrompt) })
-                        if (string.IsNullOrWhiteSpace(box.Text) || kinds.Any(r => box.Text == of(KindOf(r))))
-                            box.Text = of(KindOf(k));
+                    if (string.IsNullOrWhiteSpace(description.Text) || kinds.Any(r => description.Text == LauncherLogic.DefaultDescription(KindOf(r))))
+                        description.Text = LauncherLogic.DefaultDescription(KindOf(k));
                 };
             Explain();
             prompt.FontFamily = AppFonts.Mono;
+            var promptEmpty = Muted("Empty = the Lead prompt");
+            (promptEmpty.IsHitTestVisible, promptEmpty.Margin) = (false, new Thickness(prompt.Padding.Left + 2, prompt.Margin.Top + prompt.Padding.Top + 1, 0, 0));
+            void PromptEmpty() => promptEmpty.Visibility = prompt.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            prompt.TextChanged += (_, _) => PromptEmpty();
+            PromptEmpty();
+            // The purpose's role text, added to the prompt by the engine (read only; none for Default).
+            var role0 = Purposes.Of(purpose);
+            var purposeText = Muted(role0.RoleText.Length > 0 ? $"Added by {role0.Name}: {role0.RoleText}" : "");
+            (purposeText.Tag, purposeText.Margin) = ("PurposeRoleText", new Thickness(0, 4, 0, 0));
+            purposeText.Visibility = role0.RoleText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             var remove = new Button { Content = "Remove worker", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0) };
             remove.Click += (_, _) =>
             {
@@ -583,7 +605,7 @@ public partial class MainWindow
                          new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { Label("Name"), nameBox, (fieldErrors["Name"] = ErrorLine()) } },
                          new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { Label("Kind"), new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = { kinds[0], kinds[1] } }, kindHelp } },
                          new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { Label("Description"), Muted("Shown to the Planner: it assigns Specialist tasks based on this, so say what the worker is for."), description, (fieldErrors["Description"] = ErrorLine()) } },
-                         new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { Label("System prompt"), Muted("The worker's standing instructions."), prompt, (fieldErrors["SystemPrompt"] = ErrorLine()) } },
+                         new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { Label("System prompt"), Muted("The worker's standing instructions."), purposeText, new Grid { Children = { prompt, promptEmpty } }, (fieldErrors["SystemPrompt"] = ErrorLine()) } },
                          remove,
                      })
                 panel.Children.Add(part);
@@ -714,6 +736,7 @@ public partial class MainWindow
         // Reads the model's GGUF header off the UI thread, then rederives; only the latest read applies. The values derived at
         // open are part of the clean state, not changes.
         var derivation = 0;
+        var derived = 0; // the derivation meta is from: meta is the shown model's once it equals derivation
         List<string?> clean = [];
         async void Derive(JsonObject? load, bool atOpen = false)
         {
@@ -722,7 +745,7 @@ public partial class MainWindow
             var (read, sizes, head) = await Task.Run(() => VramEstimate.Read(LauncherLogic.ResolveGguf(copy, folder, hub)));
             if (mine != derivation)
                 return;
-            (meta, mtpHeadBytes) = (read, head);
+            (meta, mtpHeadBytes, derived) = (read, head, mine);
             files = sizes;
             var keys = editors.Keys.ToList();
             foreach (var key in Rederive().Concat(SpeculativeFits()))
@@ -1189,10 +1212,9 @@ public partial class MainWindow
         error.Margin = new Thickness(0, 0, 0, 8);
         var save = new Button { Content = "Save", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(16, 4, 16, 4) };
         var cancel = new Button { Content = closeLabel, Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
-        // Option presets: the option fields (not the model or its quantization) and the system prompt when it is set and not
-        // the worker kind's default, global across workers. Applying one only fills the fields; Save still writes them.
+        // Option presets: the option fields (not the model or its quantization) and the system prompt when it is set, global
+        // across workers. Applying one only fills the fields; Save still writes them.
         var promptBox = prompt ?? chatPrompt!;
-        string DefaultPrompt() => kinds is null ? "" : LauncherLogic.DefaultSystemPrompt(kinds[1].IsChecked == true ? "reviewer" : "specialist");
         var presets = new Button
         {
             Content = "Presets  ▾", Tag = "ModelPresets", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0),
@@ -1225,9 +1247,9 @@ public partial class MainWindow
             SetActiveModelPreset(card.Role, name);
             SyncSaveTo();
         }
-        // what a preset saves: the options shown (not the quantization field) and the system prompt unless it is the default
+        // what a preset saves: the options shown (not the quantization field) and the system prompt when set
         Dictionary<string, string> ShownOptions() => editors.Where(p => p.Key != "gguf_variant" && Value(p.Value).Trim().Length > 0).ToDictionary(p => p.Key, p => Value(p.Value));
-        string ShownPrompt() => promptBox.Text.Trim().Length > 0 && promptBox.Text != DefaultPrompt() ? promptBox.Text : "";
+        string ShownPrompt() => promptBox.Text.Trim().Length > 0 ? promptBox.Text : "";
         // With Run on the primary PC its presets are the ones used and changed (ModelShare.ApplyPresetChange): true when done there
         async Task<bool> ChangePrimaryPreset(string action, string name, string model)
         {
@@ -1564,7 +1586,9 @@ public partial class MainWindow
                     foreach (var key in primaryKeys)
                         fields[key] = current.GetValueOrDefault(key, "");
                 var edit = new WorkerEdit(nameBox!.Text, (string)kinds!.First(r => r.IsChecked == true).Tag, description!.Text, prompt!.Text);
-                if (ShowErrors(SaveWorkerModel(card, "", null, fields, choice, remoteMode() ? remoteNow : null, remoteNow, Base(), edit, "")))
+                // the model's sampling as this window read it (Derive), so config.json gets the defaults shown; a remote model has none
+                Dictionary<string, string>? sampling = remoteMode() ? new() : derived == derivation ? meta ?? new() : null;
+                if (ShowErrors(SaveWorkerModel(card, "", null, fields, choice, remoteMode() ? remoteNow : null, remoteNow, Base(), edit, "", sampling)))
                     return false;
                 SavedToast(card.Title);
                 saved();
@@ -1694,11 +1718,14 @@ public partial class MainWindow
     // VOICE on MAIN's model gets its own copy first) and a custom worker to its WorkerSetting and config.json, and the card
     // updated. role: the built-in role's roles.<role> as read from path; remote: the API the worker stays on (null: local, a
     // switch to Local when remoteNow is set); inherits: what an empty field means (a custom worker stores only the values
-    // that differ); custom: a custom worker's own fields; chatPrompt: a built-in role's Chat system prompt ("" removes it).
+    // that differ); custom: a custom worker's own fields; chatPrompt: a built-in role's Chat system prompt ("" removes it);
+    // meta: a custom worker's model's GGUF header as read off the UI thread (its sampling values become ModelSampling; null:
+    // not known, ModelSampling stays). Built-in roles write their purpose (roles.<role>.purpose, none for Default).
     // Returns the problems (key -> message, "" for the whole), empty when saved; a config.json that cannot be read or
     // written throws, as WriteConfigs does for its first target. The toasts and the tab's refresh are the caller's.
     private Dictionary<string, string> SaveWorkerModel(RoleCard card, string path, JsonObject? role, Dictionary<string, string> fields, ModelChoice? choice,
-        LauncherLogic.RemoteRole? remote, LauncherLogic.RemoteRole? remoteNow, Dictionary<string, string> inherits, WorkerEdit? custom, string chatPrompt)
+        LauncherLogic.RemoteRole? remote, LauncherLogic.RemoteRole? remoteNow, Dictionary<string, string> inherits, WorkerEdit? custom, string chatPrompt,
+        IReadOnlyDictionary<string, string>? meta = null)
     {
         if (card.Config.Locked)
             return new() { [""] = WorkerSetting.LockedText };
@@ -1722,7 +1749,9 @@ public partial class MainWindow
                 card.SetModel(card.ModelId is { } local ? LauncherLogic.DescribeModel(local, card.ModelVariant) : new("Not loaded", "—", "—"));
             }
             if (choice is not null)
-                AssignModel(card, choice);
+                AssignModel(card, choice, meta);
+            else if (meta is not null)
+                w.ModelSampling = SamplingOf(meta);
             w.Kind = custom.Kind;
             w.Description = custom.Description.Trim();
             w.SystemPrompt = custom.SystemPrompt;
@@ -1761,6 +1790,10 @@ public partial class MainWindow
                 settings["chat_system_prompt"] = chatPrompt;
             else
                 settings.Remove("chat_system_prompt");
+            if (Purposes.Of(card.Config.Purpose).Id is { Length: > 0 } purpose)
+                settings["purpose"] = purpose;
+            else
+                settings.Remove("purpose");
             WriteJson(target, root);
             return null;
         });
@@ -1771,8 +1804,8 @@ public partial class MainWindow
             card.ModelId = choice.Display;
             card.ModelVariant = choice.Variant;
             card.SetModel(LauncherLogic.DescribeModel(choice.Display, choice.Variant));
-            SaveWorkers();
         }
+        SaveWorkers(); // the model and the purpose (card.Config.Purpose)
         if (remote is null)
             ContextLengthSaved(card.Role, fields.GetValueOrDefault("max_seq_length"));
         Log($"{card.Title}: model settings saved{(remote is null ? "" : $" (remote API {remote.BaseUrl.Trim()}, model {remote.Model.Trim()})")}");
@@ -2563,6 +2596,14 @@ public partial class MainWindow
         Directory.CreateDirectory(models);
         File.WriteAllText(fake, "");
         File.WriteAllText(heretic, "");
+        var topP = Path.Combine(models, "TopP-Model-Q4_K_M.gguf"); // a real header: general.sampling.top_p 0.8
+        using (var w = new BinaryWriter(File.Create(topP), System.Text.Encoding.UTF8))
+        {
+            void S(string v) { w.Write((ulong)System.Text.Encoding.UTF8.GetByteCount(v)); w.Write(System.Text.Encoding.UTF8.GetBytes(v)); }
+            w.Write(0x46554747u); w.Write(3u); w.Write(0UL); w.Write(2UL);
+            S("tokenizer.ggml.model"); w.Write(8u); S("gpt2"); // a text model (the picker lists a header without a tokenizer as an image model)
+            S("general.sampling.top_p"); w.Write(6u); w.Write(0.8f);
+        }
         var ask = _codeChoice;
         _settings.ModelsFolder = models;
         var asked = 0;
@@ -2838,6 +2879,39 @@ public partial class MainWindow
             if (planner.ModelName != "X-9B-heretic" || NotMine() is { } saved)
                 return Fail($"the saved model's presets: {planner.ModelName}, {NotMine()}");
             _settings.ModelPresets.RemoveAll(p => p.Name.StartsWith("Heretic "));
+
+            // A Coding worker: its purpose's values sit under what was typed and the model's own lower ones (min rule), and
+            // "from Coding" shows only where the purpose changed the default; the Save keeps the model's sampling, not the purpose.
+            // Its sync also writes the role fallbacks (a reviewer on the planner's model and options), which the later checks
+            // don't expect: the configs are put back once it is removed.
+            var configsBefore = WorkerConfigTargets().ToDictionary(t => t, File.ReadAllBytes);
+            var coding = AddCustomWorker(select: false);
+            coding.Config.Purpose = "coding";
+            if (!SelectWorker(coding))
+                return Fail("the Coding worker's tab");
+            await Idle();
+            bool FromCoding(string key) => SmokeFind<TextBlock>(WorkerSettingsHost, t => t.Tag as string == key + "_purpose") is { Visibility: Visibility.Visible, Text: "from Coding" };
+            await Task.Delay(450); // past JustClosed
+            if (await FakeItem() is not { } emptyMeta)
+                return Fail("the Coding worker's picker");
+            _modelPickerTest!.Choose(emptyMeta);
+            if (!await Until(() => SmokeField("max_seq_length").Text == "32768") || SmokeField("temperature").Text != "0.6" || !FromCoding("temperature") ||
+                SmokeField("top_p").Text != "0.95" || FromCoding("top_p"))
+                return Fail($"a Coding worker's defaults: {SmokeField("temperature").Text} {FromCoding("temperature")} {SmokeField("top_p").Text} {FromCoding("top_p")}");
+            SmokeField("temperature").Text = "0.9";
+            await Task.Delay(450);
+            if (await FakeItem(topP) is not { } topPItem)
+                return Fail("the top_p model file");
+            _modelPickerTest!.Choose(topPItem);
+            if (!await Until(() => SmokeField("top_p").Text == "0.8") || SmokeField("temperature").Text != "0.9" || FromCoding("temperature") || FromCoding("top_p"))
+                return Fail($"a Coding worker on a model with top_p 0.8: {SmokeField("temperature").Text} {SmokeField("top_p").Text} {FromCoding("temperature")} {FromCoding("top_p")}");
+            SmokeClick(SmokeButton("Save"));
+            await Idle();
+            if (coding.Config.ModelSampling.GetValueOrDefault("general.sampling.top_p") != "0.8" || coding.Config.Purpose != "coding" || coding.Config.GgufFile != topP)
+                return Fail($"the assigned model's sampling: {string.Join(",", coding.Config.ModelSampling)} {coding.Config.Purpose}");
+            RemoveWorker(coding);
+            foreach (var (target, snapshot) in configsBefore)
+                File.WriteAllBytes(target, snapshot);
             return asked == 0 || Fail("asked");
         }
         finally

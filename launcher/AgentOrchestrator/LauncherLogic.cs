@@ -1846,12 +1846,6 @@ internal static class LauncherLogic
         ? "A second reviewer: checks each task's changes for bugs, missed requirements and risky edits."
         : "A general implementer: writes and edits code for the task it is given.";
 
-    public static string DefaultSystemPrompt(string kind) => kind == "reviewer"
-        ? "You are a code reviewer. Check the change against the task: correctness, missed requirements, broken behaviour and risky "
-          + "edits. Report concrete problems with where they are; do not ask for changes the task did not call for."
-        : "You are an implementer. Make the change the task asks for, completely and correctly, following the project's existing "
-          + "conventions. Keep the change focused, and say briefly what you changed.";
-
     // The orchestrator's acceptance rules for every worker in order (null = accepted or not a custom worker):
     // the title may not be empty, reserved, or used by an earlier accepted worker, and the project's
     // implementer needs a base_url (local custom workers copy it). Used by the writer and by the card warnings.

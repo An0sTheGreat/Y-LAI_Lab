@@ -78,8 +78,10 @@ public partial class MainWindow
         }
         if (s is null)
             return WebNotFound;
+        var steps = await Dispatcher.InvokeAsync(AppToolSteps);
         var gguf = await WebGguf(s);
-        var bases = s.Remote is not null ? new Dictionary<string, string>() : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited);
+        var bases = s.Remote is not null ? Purposes.Layer(s.Card.Config.Purpose, new Dictionary<string, string>(), "100")
+            : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, s.Card.Config.Purpose, steps);
         return await Dispatcher.InvokeAsync(() => act(s, bases, gguf));
     }
 
@@ -311,6 +313,10 @@ public partial class MainWindow
     private async Task<(int, object)> WebPickModel(string role, string label)
     {
         var entry = (await WebLocalEntries()).FirstOrDefault(e => e.Choice.Label == label);
+        // a custom worker keeps the model's sampling values (AssignModel): its GGUF header, read here off the UI thread
+        var (folder, hub) = await Dispatcher.InvokeAsync(() => (_settings.ModelsFolder ?? "", LauncherLogic.HubCache()));
+        var meta = entry?.Choice is { } c ? await Task.Run(() => LauncherLogic.ReadGgufMetadata(LauncherLogic.ResolveGguf(
+            new JsonObject { ["model_path"] = c.LoadPath, ["gguf_variant"] = c.Variant, ["gguf_file"] = c.File }, folder, hub))) : null;
         return await WebSaved(role, await WebWithWorker(role, (s, _, _) =>
         {
             if (ModelsWorking)
@@ -321,7 +327,7 @@ public partial class MainWindow
                 return (400, new { error = "An image model can't run as a worker" });
             if (s.Card.IsCustom)
             {
-                if (AssignModel(s.Card, entry.Choice) is { } refused) // locked while the model list was read
+                if (AssignModel(s.Card, entry.Choice, meta) is { } refused) // locked while the model list was read
                     return (423, new { error = refused });
                 WebRefreshTab(s.Card);
                 return (200, "");
@@ -590,9 +596,9 @@ public partial class MainWindow
                 return (400, new { errors = new Dictionary<string, string> { [unknown] = "Unknown option" } });
             foreach (var (key, value) in phone)
                 shown[key] = value;
-            // as the desktop's ShownOptions / ShownPrompt: the options shown but the quantization, the prompt unless it is the default
+            // as the desktop's ShownOptions / ShownPrompt: the options shown but the quantization, the prompt when set
             var options = shown.Where(p => p.Key != "gguf_variant" && p.Value.Trim().Length > 0).ToDictionary(p => p.Key, p => p.Value);
-            var prompt = card.IsCustom ? (w.SystemPrompt.Trim().Length > 0 && w.SystemPrompt != LauncherLogic.DefaultSystemPrompt(w.Kind) ? w.SystemPrompt : "")
+            var prompt = card.IsCustom ? (w.SystemPrompt.Trim().Length > 0 ? w.SystemPrompt : "")
                 : s.FollowsMain ? "" : s.Role?["chat_system_prompt"]?.ToString() ?? "";
             if (shared is not null)
                 return (200, ModelShare.PresetChangeJson("save", name, model, options, prompt));

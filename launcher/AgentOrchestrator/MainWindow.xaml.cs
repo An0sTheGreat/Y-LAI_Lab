@@ -1771,12 +1771,13 @@ public partial class MainWindow : Window
             tester.ModelId = tester.Config.ModelPath = "org/M-GGUF";
             tester.Config.ModelExpected = "M-GGUF";
             tester.Config.Kind = "reviewer";
-            // No system prompt or description: nothing is missing; config.json gets the kind's defaults, the dialog shows them
-            // prefilled, and Save keeps them (switching kind swaps in the other kind's defaults).
+            // No system prompt or description: nothing is missing; config.json gets the kind's description and an empty prompt
+            // (the Lead prompt), the dialog shows the description prefilled and the prompt empty, and Save keeps them (switching
+            // kind swaps in the other kind's description; the prompt stays empty).
             SyncCustomWorkers();
             var synced = JsonNode.Parse(File.ReadAllText(presetConfig))!["custom_workers"]!.AsArray();
             if (tester.HasSetupProblem || synced.Count != 1 || (string)synced[0]!["title"]! != "Docs" || (string)synced[0]!["kind"]! != "reviewer" ||
-                (string)synced[0]!["system_prompt"]! != LauncherLogic.DefaultSystemPrompt("reviewer"))
+                (string)synced[0]!["system_prompt"]! != "")
                 return Fail();
             SelectWorker(tester); // its tab
             await Settle();
@@ -1786,16 +1787,17 @@ public partial class MainWindow : Window
             var promptBox = FindIn<TextBox>(prefilled, t => t.Tag as string == "SystemPrompt");
             var specialist = FindIn<RadioButton>(prefilled, r => r.Tag as string == "specialist");
             var reviewerKind = FindIn<RadioButton>(prefilled, r => r.Tag as string == "reviewer");
-            if (promptBox?.Text != LauncherLogic.DefaultSystemPrompt("reviewer") || specialist is null || reviewerKind is null)
+            var descriptionBox = FindIn<TextBox>(prefilled, t => t.Tag as string == "Description");
+            if (promptBox?.Text != "" || descriptionBox?.Text != LauncherLogic.DefaultDescription("reviewer") || specialist is null || reviewerKind is null)
                 return Fail();
             specialist.IsChecked = true;
-            var swapped = promptBox.Text == LauncherLogic.DefaultSystemPrompt("specialist");
+            var swapped = promptBox.Text == "" && descriptionBox.Text == LauncherLogic.DefaultDescription("specialist");
             reviewerKind.IsChecked = true;
             // Its options show what it inherits (the Implementer's temperature); Save keeps only what differs, so it still inherits.
             var inheritedTemperature = FindIn<TextBox>(prefilled, t => t.Tag as string == "temperature")?.Text;
             FindIn<TextBox>(prefilled, t => t.Tag as string == "top_k")!.Text = "12";
             FindIn<Button>(WorkerSettingsHost, b => b.Content as string == "Save")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            if (!swapped || tester.Config.SystemPrompt != LauncherLogic.DefaultSystemPrompt("reviewer") || tester.Config.Description != LauncherLogic.DefaultDescription("reviewer") ||
+            if (!swapped || tester.Config.SystemPrompt != "" || tester.Config.Description != LauncherLogic.DefaultDescription("reviewer") ||
                 inheritedTemperature != "0.33" || string.Join(",", tester.Config.ModelOptions.Select(p => $"{p.Key}={p.Value}")) != "top_k=12")
                 return Fail();
             await Settle();
@@ -6182,11 +6184,14 @@ public partial class MainWindow : Window
     private sealed record ModelChoice(string Label, string Display, string LoadPath, string? Variant, string Expected, string? File = null);
 
     // A custom worker's model (kept in the launcher's settings); built-in roles write theirs in ModelSettingsBody's Save.
-    // Returns the refusal for a locked worker, else null.
-    private string? AssignModel(RoleCard card, ModelChoice choice)
+    // Returns the refusal for a locked worker, else null. meta: the new model's GGUF header, read off the UI thread by the
+    // caller (null: unreadable or not read); its general.sampling.* values become ModelSampling, the base config.json's
+    // purpose layer sits on. The purpose and the typed options stay.
+    private string? AssignModel(RoleCard card, ModelChoice choice, IReadOnlyDictionary<string, string>? meta = null)
     {
         if (card.Config.Locked)
             return WorkerSetting.LockedText;
+        card.Config.ModelSampling = SamplingOf(meta);
         card.ModelId = choice.Display;
         card.ModelVariant = choice.Variant;
         card.SetModel(LauncherLogic.DescribeModel(choice.Display, choice.Variant));
@@ -6201,6 +6206,22 @@ public partial class MainWindow : Window
         SyncCustomWorkers();
         RefreshEffort();
         return null;
+    }
+
+    // A GGUF header's sampling values (the raw header keys and text), as WorkerSetting.ModelSampling keeps them.
+    private static Dictionary<string, string> SamplingOf(IReadOnlyDictionary<string, string>? meta) =>
+        meta?.Where(p => p.Key.StartsWith("general.sampling.", StringComparison.Ordinal)).ToDictionary() ?? new();
+
+    // What an empty max_tool_steps means for a local model: config.json's, else 30 (as WriteCustomWorkers reads it).
+    private string AppToolSteps()
+    {
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(ActiveConfigPath()))?["max_tool_steps"]?.GetValue<long>() is long steps and > 0)
+                return steps.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException) { }
+        return "30";
     }
 
     private static void SetRoleModel(JsonObject settings, ModelChoice choice)
