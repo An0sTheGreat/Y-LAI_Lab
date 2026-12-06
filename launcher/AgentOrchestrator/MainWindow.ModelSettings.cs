@@ -270,7 +270,10 @@ public partial class MainWindow
         // The purpose's name when the default the field shows for key came from it, else null.
         string? FromPurpose(string key) => purpose is { Length: > 0 } && Base().GetValueOrDefault(key) != Base(false).GetValueOrDefault(key) ? Purposes.Of(purpose).Name : null;
         var shownAtStart = ModelOptions.Prefill(current, Base());
-        var auto = ModelOptions.All.Where(o => current.GetValueOrDefault(o.Key, "").Trim().Length == 0).ToDictionary(o => o.Key, o => shownAtStart[o.Key]);
+        // A built-in role's Save writes every shown value, so one equal to the default its purpose changed was the purpose's,
+        // not typed: it stays a default, so a model or purpose change re-derives it.
+        var auto = ModelOptions.All.Where(o => current.GetValueOrDefault(o.Key, "").Trim() is var v && (v.Length == 0 ||
+            role is not null && FromPurpose(o.Key) is not null && v == Base().GetValueOrDefault(o.Key))).ToDictionary(o => o.Key, o => shownAtStart[o.Key]);
         var red = new SolidColorBrush(Color.FromRgb(0xFF, 0x66, 0x7A));
         var emptyMeans = card.IsCustom ? "Empty = the Implementer's value." : "Empty = the default (the key is removed).";
 
@@ -568,6 +571,12 @@ public partial class MainWindow
         // Custom workers: what the card's menu and the old Settings dialog offered.
         TextBox? nameBox = null, description = null, prompt = null;
         RadioButton[]? kinds = null;
+        // Code Review workers are reviewers: Specialist is off while that is the purpose (Save writes "reviewer" for it)
+        void KindFollows(string id)
+        {
+            kinds![0].IsEnabled = id != "review";
+            kinds[0].ToolTip = id == "review" ? "Code Review workers are reviewers" : null;
+        }
         if (card.IsCustom)
         {
             var w = card.Config;
@@ -596,6 +605,8 @@ public partial class MainWindow
                         description.Text = LauncherLogic.DefaultDescription(KindOf(k));
                 };
             Explain();
+            ToolTipService.SetShowOnDisabled(kinds[0], true);
+            KindFollows(Purposes.Of(purpose).Id);
             prompt.FontFamily = AppFonts.Mono;
             var promptEmpty = Muted("Empty = the Lead prompt");
             (promptEmpty.IsHitTestVisible, promptEmpty.Margin) = (false, new Thickness(prompt.Padding.Left + 2, prompt.Margin.Top + prompt.Padding.Top + 1, 0, 0));
@@ -1260,7 +1271,10 @@ public partial class MainWindow
             Rederive();
             SyncPurposeLine();
             if (kinds is not null) // the kind follows a chosen purpose: Code Review a reviewer, any other a specialist
+            {
                 kinds[id == "review" ? 1 : 0].IsChecked = true;
+                KindFollows(id);
+            }
             Vram();
         };
         // Presets are the model's: the menu (built on each click) lists those of the model in the picker now
@@ -2963,6 +2977,42 @@ public partial class MainWindow
                 return Fail($"the saved model's presets: {planner.ModelName}, {NotMine()}");
             _settings.ModelPresets.RemoveAll(p => p.Name.StartsWith("Heretic "));
 
+            // A built-in role's purpose values stay defaults: its Save writes every shown value, so the planner on Coding stores
+            // 0.6; reopened, the box shows it "from Coding", and a Default pick re-derives it, so the next Save writes the
+            // default again (not 0.6). The config is put back after.
+            var plannerBefore = File.ReadAllBytes(config);
+            var withoutSampling = JsonNode.Parse(plannerBefore)!;
+            withoutSampling["roles"]!["planner"]!["sampling"]?.AsObject().Remove("temperature");
+            withoutSampling["roles"]!["planner"]!["sampling"]?.AsObject().Remove("top_p");
+            File.WriteAllText(config, withoutSampling.ToJsonString());
+            void PickPurpose(string id)
+            {
+                var box = SmokeFind<ComboBox>(WorkerSettingsHost, c => c.Tag as string == "Purpose")!;
+                box.SelectedItem = box.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == id);
+            }
+            RefreshWorkerTab(force: true);
+            if (!await Until(() => SmokeField("temperature").Text == "0.8"))
+                return Fail($"the planner's default temperature: {SmokeField("temperature").Text}");
+            PickPurpose("coding");
+            SmokeClick(SmokeButton("Save"));
+            await Idle();
+            if ((double?)Role()["sampling"]?["temperature"] != 0.6 || (string?)Role()["purpose"] != "coding")
+                return Fail($"the planner saved as Coding: {Role()["sampling"]?.ToJsonString()} {Role()["purpose"]}");
+            RefreshWorkerTab(force: true);
+            await Idle();
+            if (SmokeField("temperature").Text != "0.6" || !FromCoding("temperature"))
+                return Fail($"the planner reopened as Coding: {SmokeField("temperature").Text} {FromCoding("temperature")}");
+            PickPurpose("");
+            if (!await Until(() => SmokeField("temperature").Text == "0.8"))
+                return Fail($"a Default pick re-derives the planner's saved Coding temperature: {SmokeField("temperature").Text}");
+            SmokeClick(SmokeButton("Save"));
+            await Idle();
+            if ((double?)Role()["sampling"]?["temperature"] != 0.8 || (double?)Role()["sampling"]?["top_p"] != 0.95 || Role()["purpose"] is not null)
+                return Fail($"the planner saved back as Default: {Role()["sampling"]?.ToJsonString()} {Role()["purpose"]}");
+            File.WriteAllBytes(config, plannerBefore);
+            RefreshWorkerTab(force: true);
+            await Idle();
+
             // A Coding worker: its purpose's values sit under what was typed and the model's own lower ones (min rule), and
             // "from Coding" shows only where the purpose changed the default; the Save keeps the model's sampling, not the purpose.
             // Its sync also writes the role fallbacks (a reviewer on the planner's model and options), which the later checks
@@ -3043,6 +3093,13 @@ public partial class MainWindow
             purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "coding");
             if (SmokeField("temperature").Text != "0.6" || !FromCoding("temperature") || !_workerDirty() || coding.Config.Purpose != "")
                 return Fail($"a Coding pick in the Purpose box: {SmokeField("temperature").Text} {FromCoding("temperature")} dirty {_workerDirty()}");
+            // Code Review workers are reviewers: Specialist is off while that is the purpose, back on after another pick
+            var specialist = SmokeFind<RadioButton>(WorkerSettingsHost, r => r.Tag as string == "specialist");
+            purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "review");
+            var offForReview = specialist is { IsEnabled: false, IsChecked: false, ToolTip: "Code Review workers are reviewers" };
+            purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => i.Tag as string == "coding");
+            if (!offForReview || specialist is not { IsEnabled: true, IsChecked: true })
+                return Fail($"Specialist while the purpose is Code Review: off {offForReview}, after Coding {specialist?.IsEnabled} {specialist?.IsChecked}");
             _settings.ModelPresets.Add(new ModelPreset { Name = "smoke-before" });
             Rows().First(r => r.Tag as string == "smoke-before").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var presetLabel = ((Button)Tagged("ModelPresets")!).Content as TextBlock;
