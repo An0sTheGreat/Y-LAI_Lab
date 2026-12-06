@@ -2844,7 +2844,10 @@ class ChatTests(unittest.TestCase):
         _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS, "image_gen": gen})
         self.assertIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
         self.assertIn("IMAGE GENERATION", log[0]["system"])
-        self.assertIn("Z-Image Turbo at 1024x1024", log[0]["system"])
+        self.assertIn("painted by Z-Image Turbo", log[0]["system"])
+        self.assertNotIn("1024", log[0]["system"])  # the size lives in the tool, so the system prompt stays stable
+        tool = next(t for t in log[0]["tools"] if t["function"]["name"] == "generate_image")
+        self.assertIn("1024x1024", tool["function"]["description"])
         _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS})
         self.assertNotIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
         self.assertNotIn("IMAGE GENERATION", log[0]["system"])
@@ -3287,6 +3290,13 @@ class CodeTests(unittest.TestCase):
 
     MSGS = [{"role": "user", "content": "add a readme"}]
 
+    def test_code_prompt_start_is_stable_across_turns(self):
+        _, first, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
+        (self.root / "PROJECT.md").write_text("# Project", encoding="utf-8")  # created between the turns
+        _, second, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
+        self.assertEqual(first[0]["system"], second[0]["system"])
+        self.assertEqual([t["function"]["name"] for t in first[0]["tools"]], [t["function"]["name"] for t in second[0]["tools"]])
+
     def test_an_unfinished_checklist_is_fed_back_at_the_start_of_the_turn(self):
         todo = ["[x] plan", "[-] build", "[ ] ship"]
         _, log, *_ = self.code({"action": "chat", "messages": self.MSGS, "todo": todo}, {"planner": ["done"]})
@@ -3316,7 +3326,8 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(set(tool["function"]["parameters"]["properties"]), {"prompt", "negative", "seed", "count", "image", "strength"})
         self.assertIn("use that file", log[0]["system"])  # an existing image file is used, not painted again
         self.assertIn("IMAGE GENERATION", log[0]["system"])
-        self.assertIn("SDXL Base at 1536x1152", log[0]["system"])
+        self.assertIn("painted by SDXL Base", log[0]["system"])
+        self.assertNotIn("1536x1152", log[0]["system"])  # the size lives in the tool, so the system prompt stays stable
         self.assertIn("comma-separated tags", log[0]["system"])  # the recipe's tips
         self.assertIn("in negative", log[0]["system"])
         self.assertIn("generate_image", orchestrator.PI_GATEWAY_TOOLS)
@@ -3838,7 +3849,7 @@ class CodeTests(unittest.TestCase):
         self.assertEqual({l["role"] for l in log}, {"planner"})
         self.assertNotIn("start_project", {t["function"]["name"] for t in log[0]["tools"]})
         self.assertEqual((self.root / "app.py").read_text(encoding="utf-8"), "print('hi')\n")
-        self.assertIn("PROJECT.md exists in the project root: yes", log[0]["system"])
+        self.assertNotIn("PROJECT.md exists", log[0]["system"])  # the yes/no moved out: it would change the prompt start mid-conversation
         self.assertEqual(log[0]["messages"][-1]["content"], "Use PROJECT.md and begin work.")  # the whole conversation, same lead
         results = [(d["name"], d["result"]) for e, d in events if e == "tool"]
         self.assertTrue(results[0][1].startswith("# Project"))
@@ -7914,6 +7925,19 @@ class ChatLearningTests(unittest.TestCase):
     def names(entry):
         return [t["function"]["name"] for t in entry["tools"] or []]
 
+    def test_chat_prompt_start_is_stable_across_turns(self):
+        # what the cache keys on: the system prompt and the tool list repeat byte for byte while memory and the image size change
+        gen = lambda size: {"model": "Z", "style": "z-image-turbo", "width": size, "height": size, "negative": False, "unload_chat": False}
+        self.add("preference", "I prefer Python for scripts")
+        _, first, *_ = self.chat(image_gen=gen(512))
+        self.add("fact", "I work at Fernhill Labs")
+        _, second, *_ = self.chat(image_gen=gen(768))
+        self.assertIn("ABOUT THE USER", first[0]["input"])  # the block still reaches the model, with the message
+        self.assertIn("Fernhill", second[0]["input"])
+        self.assertEqual(first[0]["system"], second[0]["system"])
+        self.assertEqual(self.names(first[0]), self.names(second[0]))
+        self.assertIn("generate_image", self.names(first[0]))
+
     def test_remote_chat_gets_no_memory(self):
         self.add("preference", "I prefer zebra-striped dashboards")
         self.add("decision", "Use SQLite as the database")
@@ -7993,7 +8017,7 @@ class ChatLearningTests(unittest.TestCase):
     def test_deleted_memory_absent_from_next_prompt(self):
         item = self.add("fact", "I work at Fernhill Labs")
         _, log, *_ = self.chat()
-        self.assertIn("Fernhill", log[0]["system"])  # ABOUT THE USER
+        self.assertIn("Fernhill", log[0]["input"])  # ABOUT THE USER, with the message
         run = subprocess.run([sys.executable, "memory.py", self.folder, "delete", str(item)], capture_output=True, text=True,
                              cwd=Path(orchestrator.__file__).parent)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
