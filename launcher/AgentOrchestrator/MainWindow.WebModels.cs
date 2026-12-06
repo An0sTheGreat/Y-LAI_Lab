@@ -152,6 +152,8 @@ public partial class MainWindow
             }).ToList(),
             custom = card.IsCustom ? new { kind = card.Config.Kind, description = card.Config.Description, systemPrompt = card.Config.SystemPrompt } : null,
             presets = WebPresetsBody(s, shown, shared),
+            purpose = Purposes.Of(card.Config.Purpose).Id, // the Purpose select: these items, as the desktop header's
+            purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }),
         };
     }
 
@@ -173,7 +175,7 @@ public partial class MainWindow
             "preset/apply" or "preset/save" or "preset/delete" => await WebPreset(role, action["preset/".Length..], body),
             "remove" or "rename" or "shown" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
                 : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : WebShowWorker(card, body)),
-            "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, _) => WebSaveWorker(s, bases, body))),
+            "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
             "vram" => await WebWithWorker(role, (s, bases, gguf) => WebVram(s, bases, gguf, body)),
             "model" => await WebPickModel(role, WebField(body, "label")),
             "local" => await WebSaved(role, await WebWithWorker(role, (s, _, _) => WebToLocal(s))),
@@ -249,10 +251,21 @@ public partial class MainWindow
     }
 
     // The desktop Save's data part (SaveWorkerModel): every field the tab would post (Prefill) with the phone's laid over it.
-    private (int, object) WebSaveWorker(WebWorkerState s, Dictionary<string, string> bases, JsonElement body)
+    // purpose (optional): a Purposes id; a new one re-derives the defaults the fields fall back to, as the desktop's Purpose box.
+    private (int, object) WebSaveWorker(WebWorkerState s, Dictionary<string, string> bases, JsonElement body, WebGgufRead gguf)
     {
         if (WebFields(body) is not { } phone)
             return (400, new { error = "fields must be an object" });
+        string? purpose = null;
+        if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("purpose", out _))
+        {
+            if (Purposes.All.All(p => p.Id != WebField(body, "purpose")))
+                return (400, new { errors = new Dictionary<string, string> { ["Purpose"] = "Unknown purpose" } });
+            purpose = WebField(body, "purpose");
+            if (purpose != Purposes.Of(s.Card.Config.Purpose).Id)
+                bases = s.Remote is not null ? Purposes.Layer(purpose, new Dictionary<string, string>(), "100")
+                    : ModelOptions.Defaults(gguf.Meta, s.Load?["model_path"] is not null, s.Inherited, purpose, AppToolSteps());
+        }
         if (phone.Keys.FirstOrDefault(k => ModelOptions.All.All(o => o.Key != k)) is { } unknown)
             return (400, new { errors = new Dictionary<string, string> { [unknown] = "Unknown option" } });
         var (card, w) = (s.Card, s.Card.Config);
@@ -275,13 +288,13 @@ public partial class MainWindow
                 return (400, new { errors = new Dictionary<string, string> { ["Kind"] = "Kind is specialist or reviewer" } });
         }
         // VOICE on MAIN's model keeps following it until a value of its own is saved
-        else if (s.FollowsMain && fields.All(p => shown[p.Key] == p.Value))
+        else if (s.FollowsMain && (purpose ?? s.Card.Config.Purpose) == s.Card.Config.Purpose && fields.All(p => shown[p.Key] == p.Value))
             return (200, ModelsWorking ? WebLoadNote : "");
         Dictionary<string, string> errors;
         try
         {
             errors = SaveWorkerModel(card, s.Path, s.Role, fields, null, s.Remote, s.Remote, bases, edit,
-                card.IsCustom || s.FollowsMain ? "" : s.Role!["chat_system_prompt"]?.ToString() ?? "");
+                card.IsCustom || s.FollowsMain ? "" : s.Role!["chat_system_prompt"]?.ToString() ?? "", card.IsCustom && s.Remote is null ? gguf.Meta : null, purpose);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
         {

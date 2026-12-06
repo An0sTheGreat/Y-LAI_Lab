@@ -549,13 +549,20 @@ public partial class MainWindow
         }
 
         // The purpose's role text, which the engine adds to the worker's prompt: read only, above the prompt box; none for Default.
-        TextBlock PurposeLine()
+        // The header's Purpose box re-syncs it (SyncPurposeLine) when the purpose changes.
+        TextBlock? purposeLine = null;
+        void SyncPurposeLine()
         {
             var p = Purposes.Of(purpose);
-            var line = Muted(p.RoleText.Length > 0 ? $"Added by {p.Name}: {p.RoleText}" : "");
-            (line.Tag, line.Margin) = ("PurposeRoleText", new Thickness(0, 4, 0, 0));
-            line.Visibility = p.RoleText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            return line;
+            purposeLine!.Text = p.RoleText.Length > 0 ? $"Added by {p.Name}: {p.RoleText}" : "";
+            purposeLine.Visibility = p.RoleText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        TextBlock PurposeLine()
+        {
+            purposeLine = Muted("");
+            (purposeLine.Tag, purposeLine.Margin) = ("PurposeRoleText", new Thickness(0, 4, 0, 0));
+            SyncPurposeLine();
+            return purposeLine;
         }
 
         // Custom workers: what the card's menu and the old Settings dialog offered.
@@ -1228,13 +1235,38 @@ public partial class MainWindow
         // Option presets: the option fields (not the model or its quantization) and the system prompt when it is set, global
         // across workers. Applying one only fills the fields; Save still writes them.
         var promptBox = prompt ?? chatPrompt!;
+        // The Preset dropdown: its label the preset this worker last applied or saved (for the model in the picker), else None;
+        // its menu (built on each click) offers Save to that preset first. Styled and sized as the header's ComboBox.
+        var presetLabel = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var presets = new Button
         {
-            Content = "Presets  ▾", Tag = "ModelPresets", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0),
-            ToolTip = "Save these options as a preset, or fill them from one",
+            Tag = "ModelPresets", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 8, 0), Height = 30,
+            VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1), ToolTip = "Save these options as a preset, or fill them from one",
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { new TextBlock { Text = "Preset  ", VerticalAlignment = VerticalAlignment.Center }, presetLabel,
+                new TextBlock { Text = "  ▾", VerticalAlignment = VerticalAlignment.Center } } },
         };
-        // Overwrites the preset this worker last applied or saved (shown only while there is one for the model in the picker)
-        var saveTo = new Button { Tag = "ModelPresetSaveTo", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 0) };
+        presets.SetResourceReference(Control.BackgroundProperty, "Card");
+        presets.SetResourceReference(Control.BorderBrushProperty, "ControlBorder");
+        // The Purpose dropdown: the purposes, each one's description its tip. A pick re-derives the fields still showing defaults,
+        // the role text above the prompt box and a custom worker's kind; Save writes it (part of the dirty state until then).
+        var purposeBox = new ComboBox { Tag = "Purpose", Margin = new Thickness(0, 0, 12, 0), MinWidth = 150, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var p in Purposes.All)
+            purposeBox.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p.Id, ToolTip = p.Description.Length > 0 ? p.Description : null });
+        purposeBox.SelectedItem = purposeBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == Purposes.Of(purpose).Id);
+        void SyncPurposeTip() => purposeBox.ToolTip = Purposes.Of(purpose).Description is { Length: > 0 } d ? d : "What this worker is for";
+        SyncPurposeTip();
+        purposeBox.SelectionChanged += (_, _) =>
+        {
+            if (purposeBox.SelectedItem is not ComboBoxItem { Tag: string id } || id == Purposes.Of(purpose).Id)
+                return;
+            purpose = id;
+            SyncPurposeTip();
+            Rederive();
+            SyncPurposeLine();
+            if (kinds is not null) // the kind follows a chosen purpose: Code Review a reviewer, any other a specialist
+                kinds[id == "review" ? 1 : 0].IsChecked = true;
+            Vram();
+        };
         // Presets are the model's: the menu (built on each click) lists those of the model in the picker now
         // A remote worker's is its remote model id (as the Remote API lists it; the card's name can be a run's reported id), until a local pick
         string ShownModel() => remoteMode() && modelBox.SelectedItem is not ComboBoxItem { Tag: ModelChoice } ? remoteNow!.Model.Trim()
@@ -1249,11 +1281,8 @@ public partial class MainWindow
         void SyncSaveTo()
         {
             var active = Active();
-            saveTo.Visibility = active is null ? Visibility.Collapsed : Visibility.Visible;
-            if (active is null)
-                return;
-            saveTo.Content = $"Save to “{(active.Name.Length > 18 ? active.Name[..17] + "…" : active.Name)}”";
-            saveTo.ToolTip = $"Overwrite the model preset \"{active.Name}\" with these options";
+            presetLabel.Text = active is null ? "None" : active.Name.Length > 18 ? active.Name[..17] + "…" : active.Name;
+            presets.ToolTip = active is null ? "Save these options as a preset, or fill them from one" : $"Preset: {active.Name}\nSave to it, save a new one, or fill the options from another";
         }
         void MakeActive(string name)
         {
@@ -1295,7 +1324,6 @@ public partial class MainWindow
             if (Active() is { } active)
                 WritePreset(active.Name, _settings.ModelPresets.IndexOf(active), active.Model);
         }
-        saveTo.Click += (_, _) => SaveToActive();
         modelBox.SelectionChanged += (_, _) => SyncSaveTo();
         SyncSaveTo();
         presets.Click += async (_, _) =>
@@ -1319,6 +1347,9 @@ public partial class MainWindow
                 item.Click += (_, _) => act();
                 return item;
             }
+            // the preset this worker last applied or saved, first: overwritten with the options shown now
+            if (shared is null && Active() is { } current)
+                menu.Items.Add(Item($"Save to “{current.Name}”", SaveToActive));
             if (shared is null)
             menu.Items.Add(Item("Save as preset…", () =>
             {
@@ -1329,9 +1360,6 @@ public partial class MainWindow
                     return;
                 WritePreset(name, same, ShownModel());
             }));
-            // the preset this worker last applied or saved: overwritten with the options shown now (as the bar's Save to button)
-            if (shared is null && Active() is { } current)
-                menu.Items.Add(Item($"Save to “{current.Name}”", SaveToActive));
             // This model's presets (and those for any model), the same model's in other quantizations, then the other models'
             // presets: picking one of those puts its model in the box first, so one Save keeps the model and its options.
             var mine = (shared ?? _settings.ModelPresets).Where(Mine).ToList();
@@ -1471,20 +1499,27 @@ public partial class MainWindow
         };
         var badgeText = new TextBlock { Text = ShownModel(), FontSize = 11, FontFamily = AppFonts.Mono, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260 };
         badgeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var badge = new Border { Child = badgeText, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
+        badgeText.VerticalAlignment = VerticalAlignment.Center;
+        var badge = new Border { Child = badgeText, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Height = 30,
             Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Tag = "ModelBadge" };
         badge.SetResourceReference(Border.BackgroundProperty, "Hover");
         badge.SetResourceReference(Border.BorderBrushProperty, "Border");
         modelBox.SelectionChanged += (_, _) => badgeText.Text = ShownModel();
+        (cancel.Height, save.Height, cancel.Padding, save.Padding) = (30, 30, new Thickness(12, 0, 12, 0), new Thickness(16, 0, 16, 0));
         var barRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { cancel, save } };
         DockPanel.SetDock(barRight, Dock.Right);
-        var barLeft = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { barLabel, badge, presets, saveTo } };
+        // One row, never wrapping: what does not fit is clipped at the right (the chip and the preset label trim first).
+        presetLabel.MaxWidth = 160;
+        var purposeLabel = new TextBlock { Text = "Purpose", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontSize = 12 };
+        purposeLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var barLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true,
+            Children = { barLabel, badge, purposeLabel, purposeBox, presets } };
         // The padlock, rightmost in the band and outside what it disables: a locked worker's settings stay shown but greyed,
         // and every write refuses (SaveWorkerModel); the worker still runs. A click toggles it and saves at once.
         var lockGlyph = new TextBlock { Style = (Style)FindResource("RailGlyph"), FontSize = 13 };
         var lockButton = new Button
         {
-            Content = lockGlyph, Tag = "WorkerLock", Style = (Style)FindResource("GhostButton"), Width = 28, Height = 28, Padding = new Thickness(0),
+            Content = lockGlyph, Tag = "WorkerLock", Style = (Style)FindResource("GhostButton"), Width = 30, Height = 30, Padding = new Thickness(0),
             Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
         };
         DockPanel.SetDock(lockButton, Dock.Right);
@@ -1607,7 +1642,7 @@ public partial class MainWindow
                     return false;
                 }
                 var sampling = remoteMode() || derived != derivation ? null : meta ?? new Dictionary<string, string>();
-                if (ShowErrors(SaveWorkerModel(card, "", null, fields, choice, remoteMode() ? remoteNow : null, remoteNow, Base(), edit, "", sampling)))
+                if (ShowErrors(SaveWorkerModel(card, "", null, fields, choice, remoteMode() ? remoteNow : null, remoteNow, Base(), edit, "", sampling, purpose)))
                     return false;
                 SavedToast(card.Title);
                 saved();
@@ -1620,7 +1655,7 @@ public partial class MainWindow
                 return false;
             }
             // VOICE on MAIN's model keeps following it until a model or option of its own is saved.
-            if (followsMain && choice is null && !toLocal && editors.Values.Select(StateOf).SequenceEqual(clean.Take(editors.Count)))
+            if (followsMain && choice is null && !toLocal && purpose == card.Config.Purpose && editors.Values.Select(StateOf).SequenceEqual(clean.Take(editors.Count)))
             {
                 SavedToast(card.Title);
                 HoldWorkerTab(saved);
@@ -1629,7 +1664,7 @@ public partial class MainWindow
             var remote = remoteMode() ? remoteNow : null; // its remote keys stay as the Remote API page wrote them
             try
             {
-                if (ShowErrors(SaveWorkerModel(card, path, role, fields, choice, remote, remoteNow, Base(), null, chatPrompt!.Text)))
+                if (ShowErrors(SaveWorkerModel(card, path, role, fields, choice, remote, remoteNow, Base(), null, chatPrompt!.Text, purpose: purpose)))
                     return false;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
@@ -1661,7 +1696,7 @@ public partial class MainWindow
         static string? StateOf(Control? c) => c switch { TextBox t => t.Text, ComboBox b => b.SelectedItem as string, RadioButton r => r.IsChecked.ToString(), _ => "" };
         List<string?> State() => editors.Values.Concat(new Control?[] { nameBox, description, prompt, chatPrompt }).Concat(kinds ?? [])
             .Concat(promptEdits.Select(p => p.Box))
-            .Select(StateOf).Append((Picked() is not null).ToString()).Append(toLocal.ToString()).ToList();
+            .Select(StateOf).Append((Picked() is not null).ToString()).Append(toLocal.ToString()).Append(purpose).ToList();
         clean = State();
         foreach (var editor in editors.Values)
             if (editor is TextBox box)
@@ -1746,15 +1781,16 @@ public partial class MainWindow
     // switch to Local when remoteNow is set); inherits: what an empty field means (a custom worker stores only the values
     // that differ); custom: a custom worker's own fields; chatPrompt: a built-in role's Chat system prompt ("" removes it);
     // meta: a custom worker's model's GGUF header as read off the UI thread (its sampling values become ModelSampling; null:
-    // not known, ModelSampling stays). Built-in roles write their purpose (roles.<role>.purpose, none for Default).
+    // not known, ModelSampling stays); purpose: the purpose to save (null: the worker's own). Built-in roles write it to roles.<role>.purpose (none for Default).
     // Returns the problems (key -> message, "" for the whole), empty when saved; a config.json that cannot be read or
     // written throws, as WriteConfigs does for its first target. The toasts and the tab's refresh are the caller's.
     private Dictionary<string, string> SaveWorkerModel(RoleCard card, string path, JsonObject? role, Dictionary<string, string> fields, ModelChoice? choice,
         LauncherLogic.RemoteRole? remote, LauncherLogic.RemoteRole? remoteNow, Dictionary<string, string> inherits, WorkerEdit? custom, string chatPrompt,
-        IReadOnlyDictionary<string, string>? meta = null)
+        IReadOnlyDictionary<string, string>? meta = null, string? purpose = null)
     {
         if (card.Config.Locked)
             return new() { [""] = WorkerSetting.LockedText };
+        purpose = Purposes.Of(purpose ?? card.Config.Purpose).Id; // the purpose to save (null: the one it has)
         if (card.IsCustom)
         {
             var w = card.Config;
@@ -1778,7 +1814,7 @@ public partial class MainWindow
                 AssignModel(card, choice, meta);
             else if (meta is not null)
                 w.ModelSampling = SamplingOf(meta);
-            w.Kind = custom.Kind;
+            (w.Kind, w.Purpose) = (custom.Kind, purpose);
             w.Description = custom.Description.Trim();
             w.SystemPrompt = custom.SystemPrompt;
             // a value equal to what it would inherit is not stored, so the Implementer's changes still reach it
@@ -1816,7 +1852,7 @@ public partial class MainWindow
                 settings["chat_system_prompt"] = chatPrompt;
             else
                 settings.Remove("chat_system_prompt");
-            if (Purposes.Of(card.Config.Purpose).Id is { Length: > 0 } purpose)
+            if (purpose.Length > 0)
                 settings["purpose"] = purpose;
             else
                 settings.Remove("purpose");
@@ -1831,6 +1867,7 @@ public partial class MainWindow
             card.ModelVariant = choice.Variant;
             card.SetModel(LauncherLogic.DescribeModel(choice.Display, choice.Variant));
         }
+        card.Config.Purpose = purpose;
         SaveWorkers(); // the model and the purpose (card.Config.Purpose)
         if (remote is null)
             ContextLengthSaved(card.Role, fields.GetValueOrDefault("max_seq_length"));
