@@ -5151,7 +5151,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             nudges += 1  # the details line written as text: no picture exists; once, then the reply stands
             messages.append({"role": "user", "content": FAKE_PICTURE})
             continue
-        if not calls and check_edits and step + 1 < max_steps and (checks := check_edits()):  # (a step must remain to act on it)
+        if not calls and check_edits and step + 2 < max_steps and (checks := check_edits()):  # (a tool call and a reply must still fit)
             note = {"role": "user", "content": checks}
             if content.strip():
                 messages.append(note)
@@ -7114,7 +7114,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     outbox.put({"id": "turn", "type": "prompt", "message": resume})
                     resume = ""
                     continue
-                if auto_note := check_edits():  # it edited and replied without running checks: they ran, and failed
+                if rounds < max_rounds and not stopped and (auto_note := check_edits()):  # (budget left) it edited and replied without running checks: they ran, and failed
                     notes.append(auto_note)
                     outbox.put({"id": "turn", "type": "prompt", "message": auto_note})
                     continue

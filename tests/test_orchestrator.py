@@ -5431,6 +5431,9 @@ class LeadTests(unittest.TestCase):
         write = tool_call("write_file", path="app.py", content="x = 1")
         checks, log, events = self.auto_check([write, "Done."], [self.FAILED])
         self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+        self.config["max_tool_steps"] = 3  # a tool call and a reply must still fit after the note: they do not
+        checks, log, events = self.auto_check([write, "Done."], [self.FAILED])
+        self.assertEqual(([d["text"] for e, d in events if e == "code_reply"], checks.call_count), (["Done."], 0))
 
     def test_lead_auto_check_replaces_an_empty_reply(self):
         write = tool_call("write_file", path="app.py", content="x = 1")
