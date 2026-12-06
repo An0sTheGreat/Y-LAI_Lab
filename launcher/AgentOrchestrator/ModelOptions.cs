@@ -211,9 +211,9 @@ internal static class ModelOptions
     // else the option's static default. Context length: the model's, capped at ContextCap. load false (no model to load):
     // the load options stay empty, as Apply would refuse them. inherited (a custom worker: what it inherits from the
     // Implementer, LauncherLogic.InheritedOptions) wins over both. Thinking is never filled: a template with a thinking
-    // switch does not say which way the model defaults. purpose (a Purposes id) layers its values on top of all that.
+    // switch does not say which way the model defaults. purpose (a Purposes id) layers its values on top of all that (appSteps: see Purposes.Layer).
     public static Dictionary<string, string> Defaults(IReadOnlyDictionary<string, string>? meta, bool load, IReadOnlyDictionary<string, string>? inherited = null,
-        string? purpose = null)
+        string? purpose = null, string appSteps = "30")
     {
         var defaults = All.Where(o => o.Default is not null && (load || o.Target != "auto_load")).ToDictionary(o => o.Key, o => o.Default!);
         if (load && ModelContext(meta) is { } context)
@@ -224,7 +224,7 @@ internal static class ModelOptions
         foreach (var o in All)
             if (inherited?.GetValueOrDefault(o.Key) is { Length: > 0 } value && (load || o.Target != "auto_load"))
                 defaults[o.Key] = value;
-        foreach (var (key, value) in Purposes.Layer(purpose, defaults))
+        foreach (var (key, value) in Purposes.Layer(purpose, defaults, appSteps))
             defaults[key] = value;
         return defaults;
     }
