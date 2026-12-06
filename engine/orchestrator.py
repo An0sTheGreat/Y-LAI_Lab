@@ -4413,6 +4413,13 @@ def role_block(config: dict[str, Any], role: str, worker: dict[str, Any] | None 
     return f"\n\n=== YOUR ROLE: {title} ===\n" + "\n\n".join(parts) + "\n" if parts else ""
 
 
+def code_role_block(config: dict[str, Any], role: str) -> str:
+    """A Code turn's lead gets only its purpose's role text (not the typed prompt), under the role's title; "" for Default."""
+    worker = next((w for w in custom_workers(config) if w["id"] == role), None)
+    text = lead_purpose(config, role)["role_text"].strip()
+    return f"\n\n=== YOUR ROLE: {worker['title'] if worker else role.capitalize()} ===\n{text}\n" if text else ""
+
+
 def chat_title(config: dict[str, Any], role: str, messages: list[dict[str, str]], reply: str) -> str:
     """A short title for a new conversation, from its first exchange, written by the role that answered (its model is
     loaded). Quiet: no events stream into the reply. "" when the model fails or returns nothing usable."""
@@ -4781,10 +4788,10 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
         raise WorkflowError("Chat request needs messages ending with a user message")
     chat = prompt_text("chat.txt").strip()
     tools, handlers, note = request_extras(request)
-    pc_tools, pc_handlers, pc_note = chat_pc_access(request)  # the answering model's only, like the browser below
     turn = with_effort(config, request)  # the model calls of the turn; the quiet title call keeps `config`
     role = str(request.get("worker") or "planner")
     worker = chat_worker(config, role)
+    pc_tools, pc_handlers, pc_note = chat_pc_access(request, purpose_drops(purpose_of(config, role, worker), "chat"))  # the answering model's only, like the browser below
     title = display_name(config, role)
     refuse_hosted_after_memory(config, role, request)
     used = []
@@ -4812,7 +4819,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
     TURN_PURPOSE = purpose
     extras = (purpose_tools(extras[0], purpose, "chat"), purpose_handlers(extras[1], purpose, "chat"), extras[2])
-    system = chat +(role_block(config, role, worker) or f"\n\nYou are the {role.capitalize()} worker.\n")
+    system = chat +(role_block(config, role, worker) or f"\n\nYou are the {worker['title'] if worker else role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
     if (focus := compact_command(messages)) is not None:  # /compact: summarize now, no model turn
@@ -5321,7 +5328,7 @@ def chat_pc_folders(request: dict[str, Any]) -> list[dict[str, str]]:
     return with_super_access([{"path": str(Path.home().resolve()), "access": "write"}], {"sandbox": {"super_access": True}})
 
 
-def chat_pc_access(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+def chat_pc_access(request: dict[str, Any], drops: set[str] = frozenset()) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """A Chat turn's reach into the PC, from the user's Command sandbox settings (the request's "sandbox"): Full access
     gives run_command as the user (no sandbox; the request's "permissions" still decides when it asks) and the file tools
     on every drive; Super access alone gives the file tools on every drive. Both keep with_super_access's limits (System32,
@@ -5333,11 +5340,12 @@ def chat_pc_access(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[
     if full:
         tools.append(PC_COMMAND_TOOL)
         handlers["run_command"] = command_runner(folders, request)
-    reach = "run commands as the user and read and write files" if full else "read and write files"
+    write = "write_file" not in drops  # the note promises only what the purpose leaves
+    reach = " and ".join(([] if not full or "run_command" in drops else ["run commands as the user"]) + ["read and write files" if write else "read files"])
     note = (f"\n\nPC ACCESS: you can {reach} anywhere on this PC except Windows\\System32 (relative paths start in "
-            f"{folders[0]['path']}). Act only as the user asks, and say what you changed. Code you wrote earlier in this chat "
-            "is in the messages above: when it is needed as a file, write it out instead of asking the user for it; a generated "
-            "picture is saved at the path its result gives (Saved: …).")
+            f"{folders[0]['path']}). Act only as the user asks" + (", and say what you changed. " if write else ". ")
+            + ("Code you wrote earlier in this chat is in the messages above: when it is needed as a file, write it out instead of asking the user for it; " if write else "")
+            + "A generated picture is saved at the path its result gives (Saved: …).")
     return tools, handlers, note
 
 
@@ -6348,7 +6356,7 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     autonomous project run (start_project) only on a turn where the user invoked the start-project skill."""
     purpose = lead_purpose(config, role)
     tools, handlers, note, _ = lead_setup(config, folders, request, role, purpose=purpose)
-    system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}"
+    system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}{code_role_block(config, role)}"
     tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
@@ -6849,7 +6857,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
         "reserveTokens": n_ctx - compact_limit(n_ctx, sampling), "keepRecentTokens": 2048 if focus is not None else max(2048, n_ctx // 4)}}))
     save_text(turn / "tools.json", json.dumps(specs))
     note = re.sub(r"\n\nSKILLS\n.*?(?=\n\n|\Z)", "", note, flags=re.S)  # Pi lists the skills itself
-    save_text(turn / "system.md", f"{prompt_text('lead_pi.txt').strip()}{note}\n\n{folders_context(folders)}{ponytail_block()}")
+    save_text(turn / "system.md", f"{prompt_text('lead_pi.txt').strip()}{note}\n\n{folders_context(folders)}{code_role_block(config, role)}{ponytail_block()}")
 
     command = [*pi_command(), "--mode", "rpc", "--offline", "-na", "-ne", "-e", str(PI_EXTENSION), "--no-mcp", "-nc", "-ns",
                *(arg for s in skills for arg in ("--skill", s)), "-np", "--no-themes", "--provider", "ao", "--model", model,
@@ -7115,7 +7123,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     outbox.put({"id": "turn", "type": "prompt", "message": resume})
                     resume = ""
                     continue
-                if rounds < max_rounds and not stopped and (auto_note := check_edits()):  # (budget left) it edited and replied without running checks: they ran, and failed
+                if rounds + 1 < max_rounds and not stopped and (auto_note := check_edits()):  # (budget left) it edited and replied without running checks: they ran, and failed
                     notes.append(auto_note)
                     outbox.put({"id": "turn", "type": "prompt", "message": auto_note})
                     continue

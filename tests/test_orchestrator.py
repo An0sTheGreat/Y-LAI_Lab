@@ -2905,6 +2905,24 @@ class ChatTests(unittest.TestCase):
             self.chat({"worker": "planner", "messages": self.MSGS})  # the next turn without images sends plain text
             self.assertIs(orchestrator.with_images(framed), framed)
 
+    def test_a_blank_custom_worker_is_named_by_its_title_and_a_review_chat_promises_no_writes(self):
+        workers = [{"id": "3f2a-e1", "title": "Helper", "kind": "specialist", "description": "d", "system_prompt": "", "base_url": "http://x",
+                    "expected_model_contains": "m"},
+                   {"id": "rev1", "title": "Rev", "kind": "specialist", "description": "d", "system_prompt": "", "purpose": "review",
+                    "base_url": "http://x", "expected_model_contains": "m"}]
+        full = {"messages": self.MSGS, "sandbox": {"full_access": True}}
+        _, log, *_ = self.chat({**full, "worker": "3f2a-e1"}, workers=workers)
+        self.assertIn("You are the Helper worker.", log[0]["system"])
+        self.assertNotIn("3f2a-e1", log[0]["system"])
+        note = log[0]["system"].split("PC ACCESS:")[1].split("\n\n")[0]
+        self.assertIn("run commands as the user and read and write files", note)
+        self.assertIn("write it out instead of asking", note)
+        _, log, *_ = self.chat({**full, "worker": "rev1"}, workers=workers)
+        note = log[0]["system"].split("PC ACCESS:")[1].split("\n\n")[0]
+        self.assertIn("read files", note)
+        for gone in ("write", "run commands", "changed"):
+            self.assertNotIn(gone, note)
+
     def test_full_access_gives_a_chat_commands_as_the_user_and_files_on_every_drive(self):
         def names(entry):
             return {t["function"]["name"] for t in entry["tools"] or []}
@@ -5422,6 +5440,20 @@ class LeadTests(unittest.TestCase):
         self.assertEqual([(d["role"], d["stage"]) for e, d in events if e == "chat_stage"],
                          [("planner", "lead"), ("implementer", "delegate"), ("planner", "lead"), ("reviewer", "delegate"), ("planner", "lead")])
         self.assertEqual([d for e, d in events if e == "code_reply"], [{"role": "planner", "text": "Added app.py; the review found no problems."}])
+
+    def test_the_purposes_role_text_reaches_the_code_lead_only_for_a_purpose(self):
+        coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
+        self.config["roles"]["planner"]["purpose"] = "coding"
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["Done."]})
+        self.assertIn("=== YOUR ROLE: Planner ===\n" + coding["role_text"].strip(), log[0]["system"])
+        self.config["roles"]["planner"]["purpose"] = ""
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["Done."]})
+        self.assertNotIn("YOUR ROLE", log[0]["system"])  # Default: the prompt is unchanged
+        worker = {"id": "w1", "title": "Fixer", "kind": "specialist", "description": "d", "system_prompt": "TYPED", "purpose": "coding",
+                  "base_url": "http://x", "expected_model_contains": "m"}
+        block = orchestrator.code_role_block({"custom_workers": [worker], "roles": {}}, "w1")
+        self.assertIn("=== YOUR ROLE: Fixer ===", block)
+        self.assertNotIn("TYPED", block)  # the typed prompt stays out of Code
 
     FAILED = "SYNTAX CHECK: FAILED\n- app.py: bad"
 
