@@ -1218,6 +1218,19 @@ class OrchestratorTests(unittest.TestCase):
         for task in (orchestrator.COMPACT_PROMPT, orchestrator.CONVERSATION_PROMPT):
             self.assertEqual(orchestrator.summary_system(task), bundled + "\n\n" + task)
 
+    def test_prompts_short_and_keep_hard_rules(self):
+        # Small models follow the first few instructions and lose the rest: the always-sent prompts stay short, and the
+        # rules that prevent real damage survive; the PROJECT.md steps live in the init-projMD and start-project skills.
+        text = {n: (orchestrator.ROOT / "prompts" / f"{n}.txt").read_text(encoding="utf-8") for n in ("lead", "lead_pi", "chat", "ponytail")}
+        for name, most in (("lead", 550), ("ponytail", 200), ("chat", 180)):
+            self.assertLessEqual(len(text[name].split()), most, name)
+        for name, reads in (("lead", "read_file"), ("lead_pi", "read")):
+            for phrase in ("api_key.txt", ".git", reads, "init-projMD", "start-project", "Only claim what your tool results show"):
+                self.assertIn(phrase, text[name], (name, phrase))
+        self.assertIn("never claim a tool result you did not get", text["chat"])
+        self.assertIn("{level}", text["ponytail"])
+        self.assertIn("Never cut: validation at trust boundaries", text["ponytail"])
+
     def test_a_compactor_role_in_an_old_config_is_ignored_by_compaction(self):
         # Compaction always runs on the role's own model (its prompt cache holds the history); a roles.compactor with its
         # own model, left in an older config.json, loads nothing and summarizes nothing.
