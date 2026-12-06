@@ -97,6 +97,7 @@ public partial class MainWindow
     private (int, object) WebWorkers() => (200, new
     {
         busy = ModelsWorking,
+        purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }), // Add worker's sheet, in the desktop picker's order
         workers = _cards.Select(c =>
         {
             LauncherLogic.RemoteRole? remote;
@@ -110,7 +111,11 @@ public partial class MainWindow
         }).ToList(),
     });
 
-    private (int, object) WebAddWorker() => ModelsWorking ? (409, new { error = WebBusyText }) : (200, new { role = AddCustomWorker(select: false).Role });
+    // purpose: the phone's purpose sheet's answer (a Purposes id, "" Default); absent or unknown is refused, so no worker skips the choice.
+    private (int, object) WebAddWorker(JsonElement body) => ModelsWorking ? (409, new { error = WebBusyText })
+        : body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("purpose", out _) || Purposes.All.All(p => p.Id != WebField(body, "purpose"))
+            ? (400, new { error = "Pick what the worker is for" })
+        : (200, new { role = AddCustomWorker(WebField(body, "purpose"), select: false).Role });
 
     // GET /api/worker/{role}: options as the worker tab's editors show them (value: ModelOptions.Prefill; default: Base).
     private async Task<(int, object)> WebWorker(string role)
@@ -670,7 +675,7 @@ public partial class MainWindow
             if ((await Send("/api/primary/models")).Status != 404)
                 return Fail("primary models with no primary PC were not 404");
 
-            custom = (await Send("/api/workers/add", "{}")).Body?["role"]?.ToString();
+            custom = (await Send("/api/workers/add", """{"purpose":""}""")).Body?["role"]?.ToString();
             var w = "/api/worker/" + custom;
             // the key variable is never the phone's: a new custom address is refused, the same one keeps the worker's
             var fresh = await Send(w + "/remote", """{"service":"custom","baseUrl":"http://127.0.0.1:9/v1","model":"stub-model","keyEnv":"SMOKE_PHONE_KEY"}""");
@@ -778,7 +783,16 @@ public partial class MainWindow
                 await Send("/api/worker/voice") is not { Status: 200, Body: { } voiceWorker } || voiceWorker["options"] is not JsonArray)
                 return Fail($"voice in the list: {string.Join(",", roles)}");
 
-            var a = await Send("/api/workers/add", "{}");
+            // Add worker's purpose sheet: the purposes in the picker's order; Cancel posts nothing, and a post without a known purpose adds none
+            var count = _cards.Count;
+            if (list.Body["purposes"]?.AsArray().Select(p => p?["id"]?.ToString()).SequenceEqual(Purposes.All.Select(p => p.Id)) != true ||
+                (await Send("/api/workers/add", "{}")).Status != 400 || (await Send("/api/workers/add", """{"purpose":"nope"}""")).Status != 400 || _cards.Count != count)
+                return Fail($"the purposes, or an add without one: {list.Body["purposes"]?.ToJsonString()} {_cards.Count - count}");
+            var reviewer = (await Send("/api/workers/add", """{"purpose":"review"}""")).Body?["role"]?.ToString();
+            if (CardFor(reviewer ?? "") is not { Config: { Purpose: "review", Kind: "reviewer" } } rv)
+                return Fail($"a review worker from the phone: {reviewer}");
+            RemoveWorkerNow(rv);
+            var a = await Send("/api/workers/add", """{"purpose":""}""");
             custom = a.Body?["role"]?.ToString();
             if (a.Status != 200 || custom is null || (await Workers()).FirstOrDefault(w => w!["role"]!.ToString() == custom) is not { } added || added["custom"]?.GetValue<bool>() != true)
                 return Fail($"add: {a.Status} {a.Body}");
@@ -850,7 +864,7 @@ public partial class MainWindow
             _chatBusy = true;
             try
             {
-                var busy = await Send("/api/workers/add", "{}");
+                var busy = await Send("/api/workers/add", """{"purpose":""}""");
                 if (busy.Status != 409 || busy.Body?["error"]?.ToString() != WebBusyText || (await Send(w + "/remove", "{}")).Status != 409)
                     return Fail($"add or remove while busy: {busy.Status} {busy.Body}");
             }

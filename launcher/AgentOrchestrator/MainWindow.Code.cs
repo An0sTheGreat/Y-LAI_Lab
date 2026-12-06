@@ -558,9 +558,12 @@ public partial class MainWindow
     // `remote`: the conversation the remote page shows it in and may answer it from (only the sandbox's approvals pass one);
     // null: the PC only, and an open remote one stays hidden while this is on top of it.
     private UIElement? _choiceBody; // the next Choose shows this in place of its message (the remote page still gets the message)
+    private bool _choiceBodyAnswers; // the next Choose's _choiceBody holds the options itself (ChoosePurpose's rows): only Cancel below it
 
     private string? Choose(string? remote, string title, string message, params (string Label, string Value)[] options)
     {
+        var bodyAnswers = _choiceBodyAnswers;
+        _choiceBodyAnswers = false;
         if (_codeChoice is { } answer)
         {
             _choiceBody = null;
@@ -573,7 +576,7 @@ public partial class MainWindow
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
         cancel.Click += (_, _) => dialog!.Close();
         buttons.Children.Add(cancel);
-        foreach (var (label, value) in options.Reverse())
+        foreach (var (label, value) in bodyAnswers ? [] : options.Reverse())
         {
             var button = new Button { Content = label, Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), IsDefault = value == options[0].Value };
             if (button.IsDefault)

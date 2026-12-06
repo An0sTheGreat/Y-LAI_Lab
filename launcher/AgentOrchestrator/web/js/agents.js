@@ -80,9 +80,11 @@ if (typeof document !== 'undefined') {
   const sizeText = s => typeof s === 'number' ? gb(s) : s || '';
 
   /* ----- Settings > Agents: the workers ----- */
+  let purposes = []; // GET /api/workers's, for Add worker's sheet
   async function loadWorkers() {
     let r;
     try { r = await api.get('/api/workers'); } catch (err) { fail(err); return; }
+    purposes = r.purposes || [];
     $('#workerlist').replaceChildren(h('p', { class: 'secthead' }, 'WORKERS'),
       h('div', { class: 'list' }, (r.workers || []).map(w => h('div', { class: 'rowline skillrow' },
         h('button', { class: 'item-text', onclick: () => go('agent', { role: w.role }) }, h('b', {}, w.title),
@@ -95,9 +97,15 @@ if (typeof document !== 'undefined') {
       h('p', { class: 'hintline' }, 'The switch shows a worker in Chat.'),
       h('div', { class: 'pad' }, h('button', { class: 'btn ghost', onclick: addWorker }, 'Add worker')));
   }
-  async function addWorker() {
+  // Add worker: what it is for first (the PC's picker, as a sheet); a row adds it, Cancel (the sheet's) posts nothing.
+  function addWorker() {
+    $('#purposelist').replaceChildren(...purposes.map(p => h('div', { class: 'rowline' },
+      h('button', { class: 'item-text', onclick: () => { closeOverlays(); add(p.id); } }, h('b', {}, p.name), p.description && h('small', {}, p.description)))));
+    openSheet('sheet-purpose');
+  }
+  async function add(purpose) {
     let r;
-    try { r = await api.post('/api/workers/add'); } catch (err) { fail(err); return; }
+    try { r = await api.post('/api/workers/add', { purpose }); } catch (err) { fail(err); return; }
     go('agent', { role: r.role });
   }
   document.addEventListener('ao:agents', loadWorkers); // settings.js shows the Agents page

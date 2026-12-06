@@ -1665,6 +1665,8 @@ public partial class MainWindow : Window
                 return Fail();
             if (!await WorkerTabSmoke(presetConfig, Snap))
                 return Fail();
+            if (!await PurposePickerSmoke())
+                return Fail();
             if (!await WorkerLockSmoke())
                 return Fail();
             Console.Error.WriteLine("ui-smoke: worker lock ok");
@@ -6086,7 +6088,7 @@ public partial class MainWindow : Window
             menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
         }
         var custom = new MenuItem { Header = "Custom worker…", ToolTip = "Add a worker with a custom title and model", Tag = "custom" };
-        custom.Click += (_, _) => AddCustomWorker();
+        custom.Click += (_, _) => NewCustomWorker();
         menu.Items.Add(custom);
         return menu;
     }
@@ -6104,13 +6106,15 @@ public partial class MainWindow : Window
             SelectWorker(card);
     }
 
+    // purpose: a Purposes id ("" Default); "review" makes a reviewer, any other a specialist.
     // select false: the phone's Add worker, which leaves the desktop's tab as it is.
-    private RoleCard AddCustomWorker(bool select = true)
+    private RoleCard AddCustomWorker(string purpose = "", bool select = true)
     {
         var n = 1;
         while (_cards.Any(c => string.Equals(c.Title, $"WORKER {n}", StringComparison.OrdinalIgnoreCase)))
             n++;
         var card = new RoleCard(Guid.NewGuid().ToString("N"), $"WORKER {n}", custom: true);
+        (card.Config.Purpose, card.Config.Kind) = (purpose, purpose == "review" ? "reviewer" : "specialist");
         _cards.Add(card);
         if (ChatShown) // added in Chat: shown there
             _settings.ChatCards.Add(card.Role);

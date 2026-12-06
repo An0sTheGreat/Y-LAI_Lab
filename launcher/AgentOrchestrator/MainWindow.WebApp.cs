@@ -377,7 +377,7 @@ public partial class MainWindow
             ("POST", _) when path.StartsWith("/api/browser/") => await await Dispatcher.InvokeAsync(() => WebBrowserAct(path["/api/browser/".Length..], WebBody(body))),
             _ when path.StartsWith("/api/code/") => await Dispatcher.InvokeAsync(() => WebCode(method, path["/api/code/".Length..], query, WebBody(body))),
             ("GET", "/api/workers") => await Dispatcher.InvokeAsync(WebWorkers),
-            ("POST", "/api/workers/add") => await Dispatcher.InvokeAsync(WebAddWorker),
+            ("POST", "/api/workers/add") => await Dispatcher.InvokeAsync(() => WebAddWorker(WebBody(body))),
             ("GET", _) when path.StartsWith(worker) => await WebWorker(path[worker.Length..]),
             ("POST", _) when path.StartsWith(worker) => await WebWorkerPost(path[worker.Length..], WebBody(body)),
             ("GET", "/api/models/local") => await WebLocalModels(),
@@ -1446,6 +1446,41 @@ public partial class MainWindow
             if (await PostJson("/api/answer", new { id, choice = "write", nonce = idleNonce }) is not (200, _) ||
                 await Task.WhenAny(noTurn.Task, Task.Delay(5000)) != noTurn.Task || noTurn.Result != "write")
                 return Fail("the phone's answer did not resolve the popup outside a turn");
+
+            // the desktop's "Custom worker…" purpose picker, mirrored: values the purpose ids, labels the names; the phone's answer adds
+            // that worker; Cancel adds none; a row clicked at the PC answers it, with Cancel the dialog's only button
+            async Task<List<RoleCard>?> Picker(Func<RemotePrompt, Task> answer)
+            {
+                var before = _cards.ToList();
+                var op = Dispatcher.InvokeAsync(NewCustomWorker);
+                if (!await Until(() => _remotePrompt is not null))
+                    return null;
+                await answer(_remotePrompt!);
+                return await Task.WhenAny(op.Task, Task.Delay(5000)) == op.Task ? _cards.Except(before).ToList() : null;
+            }
+            JsonNode? picker = null;
+            var fromPhone = await Picker(async p =>
+            {
+                picker = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/conversation/{id}"))?["prompt"];
+                await PostJson("/api/answer", new { id, choice = "coding", nonce = p.Nonce });
+            });
+            if (picker?["choices"]?.AsArray() is not { } choices || !choices.Select(c => c?["value"]?.ToString()).SequenceEqual(Purposes.All.Select(p => p.Id)) ||
+                !choices.Select(c => c?["label"]?.ToString()).SequenceEqual(Purposes.All.Select(p => p.Name)) ||
+                fromPhone is not [{ Config: { Purpose: "coding", Kind: "specialist" } } coded])
+                return Fail($"the mirrored purpose picker: {picker?.ToJsonString()} {fromPhone?.Count}");
+            RemoveWorkerNow(coded);
+            if (await Picker(p => { p.Dialog.Close(); return Task.CompletedTask; }) is not [])
+                return Fail("Cancel on the purpose picker added a worker");
+            var buttons = "";
+            if (await Picker(p =>
+                {
+                    var all = SmokeVisuals(p.Dialog).OfType<System.Windows.Controls.Button>().ToList();
+                    buttons = string.Join("|", all.Where(b => b != ((DialogShell)p.Dialog).CloseX && b.Tag is not string).Select(b => b.Content));
+                    SmokeClick(all.First(b => b.Tag as string == "review"));
+                    return Task.CompletedTask;
+                }) is not [{ Config.Kind: "reviewer" } rowPick] || buttons != "Cancel")
+                return Fail($"a purpose row clicked at the PC: {buttons}");
+            RemoveWorkerNow(rowPick);
 
             // a popup tied to the conversation (as the sandbox's command approval): send and stop still wait for it
             var bound = Dispatcher.InvokeAsync(() => Choose(remote: id, "Run this command?", "git status", ("Allow", "allow"), ("Deny", "deny")));
