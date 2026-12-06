@@ -421,6 +421,21 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(names(orchestrator.purpose_tools(every, pick("review"), "chat")),
                          ["read_file", "todo", "run_checks", "list_files", "search_files"])
 
+    def test_purpose_code_lead_drops_tools_and_handlers(self):
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
+        with tempfile.TemporaryDirectory() as folder:
+            folders = [{"path": folder, "access": "write"}]
+            config = {"roles": {"planner": {"purpose": "coding", "base_url": "http://x", "api_key": "k", "expected_model_contains": "m"}}}
+            purpose = orchestrator.lead_purpose(config, "planner")
+            tools, handlers, note, _ = orchestrator.lead_setup(config, folders, {"image_gen": gen}, "planner", purpose=purpose)
+            plain_tools, plain_handlers, plain_note, _ = orchestrator.lead_setup(config, folders, {"image_gen": gen}, "planner")
+        gone = {"generate_image", "computer", "browser"}
+        self.assertTrue({"generate_image", "browser"} <= (set(plain_handlers) | {t["function"]["name"] for t in plain_tools}))  # the unfiltered run has them
+        self.assertTrue(gone.isdisjoint(set(handlers) | {t["function"]["name"] for t in tools}))
+        self.assertTrue({"read_file", "write_file", "run_checks", "run_command", "delegate", "todo"} <= set(handlers))
+        self.assertIn("IMAGE GENERATION", plain_note)
+        self.assertNotIn("IMAGE GENERATION", note)
+
     def test_role_block_purpose_then_typed(self):
         coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
         block = orchestrator.role_block({}, "w1", {"title": "T", "purpose": "coding", "system_prompt": "Be brief."})
@@ -2485,7 +2500,9 @@ class CustomWorkerTests(unittest.TestCase):
         self.assertEqual([w["title"] for w in parsed], ["Tester"])
         self.assertNotIn("system_prompt", out.getvalue())
         self.assertEqual(orchestrator.role_prompt("BASE", parsed[0]), "BASE")  # a delegated worker's turns use the base prompt alone
-
+        coding = next(p for p in orchestrator.purposes() if p["id"] == "coding")
+        prompt = orchestrator.role_prompt("BASE", {**blank, "purpose": "coding", "system_prompt": "Be brief."})
+        self.assertLess(prompt.index(coding["role_text"]), prompt.index("Be brief."))  # a delegated worker keeps its purpose's role text
 
     def test_custom_workers_parsing_ignores_invalid_entries_with_warning(self):
         import contextlib
@@ -2798,6 +2815,29 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("=== PONYTAIL", sent["general1"])
         self.assertIn("=== PONYTAIL", sent["coding1"])
 
+    def test_purpose_tools_and_handlers_both_follow_the_chat_profile(self):
+        sent = {}
+
+        def spy(config, role, stage, system, messages, extras=None, steers=None):
+            sent[role] = ([t["function"]["name"] for t in extras[0]], sorted(extras[1]), system)
+            return "ok"
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": True}
+        request = {"messages": self.MSGS, "sandbox": {"super_access": True}, "image_gen": gen}
+        workers = [{"id": f"{p}1", "title": p.capitalize(), "kind": "specialist", "description": "d", "system_prompt": "", "purpose": p,
+                    "base_url": "http://x", "expected_model_contains": "m"} for p in ("general", "coding", "review")]
+        with patch.object(orchestrator, "chat_call", spy):
+            for role in ("general1", "coding1", "review1"):
+                self.chat({**request, "worker": role}, workers=workers)
+        names, handlers, _ = sent["general1"]
+        self.assertTrue({"delegate", "browser"}.isdisjoint(names + handlers))
+        self.assertIn("read_file", names)
+        names, handlers, system = sent["coding1"]
+        self.assertTrue({"generate_image", "browser", "computer"}.isdisjoint(names + handlers))
+        self.assertNotIn("IMAGE GENERATION", system)  # no note for a tool the purpose drops
+        names, handlers, _ = sent["review1"]
+        self.assertTrue({"write_file", "replace_text", "run_command"}.isdisjoint(names + handlers), (names, handlers))  # not offered, not dispatchable
+        self.assertIn("read_file", names)
+        self.assertIn("read_file", handlers)
 
     def test_image_gen_tool_and_note_reach_the_chat_answer_only_when_switched_on(self):
         gen = {"model": "Z-Image Turbo", "style": "z-image-turbo", "width": 1024, "height": 1024, "negative": False, "unload_chat": True}
@@ -4834,6 +4874,15 @@ class PiEngineTests(unittest.TestCase):
         sent = json.dumps(requests[-1]["messages"])
         self.assertNotIn("image_url", sent)
         self.assertIn("[an image is left out: Vision is off in the message box]", sent)
+
+    def test_pi_turn_follows_the_purposes_code_profile(self):
+        gen = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
+        code, _, requests = self.turn(["Done."], [{"role": "user", "content": "hi"}], role_extra={"purpose": "coding"}, image_gen=gen)
+        self.assertEqual(code, 0)
+        names = [t["function"]["name"] for t in requests[-1].get("tools") or []]
+        self.assertTrue(names)
+        self.assertTrue({"generate_image", "browser", "computer"}.isdisjoint(names), names)
+        self.assertIn("run_checks", names)
 
     def test_pi_gets_the_ponytail_prompt_when_on(self):
         with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "lite"}):

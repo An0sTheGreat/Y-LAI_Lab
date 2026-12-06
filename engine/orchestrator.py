@@ -1037,11 +1037,26 @@ def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None 
     return next((p for p in found if p["id"] == own), found[0])
 
 
+def purpose_drops(purpose: dict[str, Any], surface: str) -> set[str]:
+    """The tool names the purpose drops on this surface ("chat" or "code"). In Code the lead always keeps its file tools,
+    todo, run_checks, run_command and delegate."""
+    return set(purpose["drop_chat" if surface == "chat" else "drop_code"]) - (CODE_KEEPS if surface == "code" else set())
+
+
 def purpose_tools(tools: list[dict[str, Any]], purpose: dict[str, Any], surface: str) -> list[dict[str, Any]]:
-    """`tools` without the ones the purpose drops on this surface ("chat" or "code"), in order. A purpose only filters: it never
-    adds a tool. In Code the lead always keeps its file tools, todo, run_checks, run_command and delegate."""
-    drop = set(purpose["drop_chat" if surface == "chat" else "drop_code"]) - (CODE_KEEPS if surface == "code" else set())
+    """`tools` without the ones the purpose drops on this surface, in order. A purpose only filters: it never adds a tool."""
+    drop = purpose_drops(purpose, surface)
     return [t for t in tools if t["function"]["name"] not in drop]
+
+
+def purpose_handlers(handlers: dict[str, Any], purpose: dict[str, Any], surface: str) -> dict[str, Any]:
+    """`handlers` without the dropped tools': code_loop runs whatever has a handler, offered or not."""
+    drop = purpose_drops(purpose, surface)
+    return {k: v for k, v in handlers.items() if k not in drop}
+
+
+def lead_purpose(config: dict[str, Any], role: str) -> dict[str, Any]:
+    return purpose_of(config, role, next((w for w in custom_workers(config) if w["id"] == role), None))
 
 
 def with_ponytail(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1836,9 +1851,10 @@ def find_specialist(task: dict[str, Any], workers: list[dict[str, Any]]) -> dict
 
 
 def role_prompt(base: str, worker: dict[str, Any]) -> str:
-    """The built-in role prompt unchanged, followed by the custom worker's own section (none when its prompt is blank)."""
-    typed = worker["system_prompt"].strip()
-    return f"{base.rstrip()}\n\n=== YOUR ROLE: {worker['title']} ===\n{typed}\n" if typed else base.rstrip()
+    """The built-in role prompt unchanged, followed by the custom worker's own section: its purpose's role text, then its
+    typed prompt (no section when both are blank)."""
+    parts = [p.strip() for p in (purpose_of({}, worker["id"], worker)["role_text"], worker["system_prompt"]) if p.strip()]
+    return f"{base.rstrip()}\n\n=== YOUR ROLE: {worker['title']} ===\n" + "\n\n".join(parts) + "\n" if parts else base.rstrip()
 
 
 def display_name(config: dict[str, Any], role: str) -> str:
@@ -4745,6 +4761,7 @@ def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, syst
 
 
 def run_chat(config: dict[str, Any], request_path: Path) -> int:
+    """One chat turn (chat_turn); the turn's purpose is cleared after it."""
     global TURN_PURPOSE
     try:
         return chat_turn(config, request_path)
@@ -4753,9 +4770,9 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
 
 
 def chat_turn(config: dict[str, Any], request_path: Path) -> int:
-    global TURN_PURPOSE
     """One chat turn on one worker (default: the planner) that may delegate deeper work. No workflow files; other tools
     only as the request switches them on (search, utilities, skills). A legacy "mode" field is ignored."""
+    global TURN_PURPOSE
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Chat request must be a JSON object")
@@ -4786,13 +4803,15 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
         extras = ([*extras[0], computer_tool(apps)], {**extras[1], "computer": computer_handler(not vision_off(turn, role), computer_asked(request))}, note)
     if pc_tools:
         extras = ([*extras[0], *pc_tools], {**extras[1], **pc_handlers}, note + pc_note)
-    image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
+    purpose = purpose_of(config, role, worker)
+    image_tools, image_handlers, image_note = ([], {}, "") if "generate_image" in purpose_drops(purpose, "chat") else \
+        image_gen_extras(request, not vision_off(turn, role))  # the answering model's only; no note for a tool the purpose drops
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + image_note)
     query = message_text(messages[-1]["content"])
     learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on, memory_used)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
-    TURN_PURPOSE = purpose_of(config, role, worker)
-    extras = (purpose_tools(extras[0], TURN_PURPOSE, "chat"), *extras[1:])
+    TURN_PURPOSE = purpose
+    extras = (purpose_tools(extras[0], purpose, "chat"), purpose_handlers(extras[1], purpose, "chat"), extras[2])
     system = chat +(role_block(config, role, worker) or f"\n\nYou are the {role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
@@ -6254,7 +6273,8 @@ def delegator(config: dict[str, Any], extras: tuple[list[dict[str, Any]], dict[s
             if runners:
                 tools, handlers = tools + [RUN_COMMAND_TOOL], {**handlers, "run_command": runners[worker != "implementer"]}
             note += f"\n\n{folders_context(folders)}"
-        system = prompt_text(f"sub_{worker}.txt").strip() + note
+        role_text = purpose_of(config, worker)["role_text"].strip()  # the worker's own purpose applies where it is delegated to
+        system = prompt_text(f"sub_{worker}.txt").strip() + (f"\n\n=== YOUR ROLE: {worker.capitalize()} ===\n{role_text}\n" if role_text else "") + note
         emit("chat_stage", role=worker, stage="delegate", title=display_name(config, worker))
         try:
             first = {"role": "user", "content": handoff(brief, context, files, acceptance, research)}
@@ -6290,17 +6310,17 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     the file tools, verifies with run_checks and may delegate to implementer/reviewer sub-agents (config max_delegations
     per turn, default 6). It always has the bundled init-projMD skill, so it writes PROJECT.md itself; it starts the
     autonomous project run (start_project) only on a turn where the user invoked the start-project skill."""
-    tools, handlers, note, _ = lead_setup(config, folders, request, role)
+    purpose = lead_purpose(config, role)
+    tools, handlers, note, _ = lead_setup(config, folders, request, role, purpose=purpose)
     system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}"
-    tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools,
-                          purpose_of(config, role, next((w for w in custom_workers(config) if w["id"] == role), None)), "code")
+    tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
     return with_steers(config, role, lambda steers: code_loop(config, role, system, messages, tools, handlers, steers=steers, todo=request.get("todo")))
 
 
 def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: dict[str, Any], role: str, delegations: int | None = None,
-               read_only_commands: bool = False) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
+               read_only_commands: bool = False, purpose: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
     """The lead's request extras (tools, system note) and every lead handler (file tools, todo, run_checks, delegate and
     the extras), shared by both Code engines and the project run; plus the skill folders, the bundled init-projMD and
     start-project included. `delegations` caps delegate (default: config max_delegations, 6); `read_only_commands` gives
@@ -6327,7 +6347,8 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     tools, handlers["browser"] = tools + [BROWSER_TOOL], browser_handler(folders, request, not vision_off(config, role))  # the lead's only
     if apps := computer_apps(request):
         tools, handlers["computer"] = tools + [computer_tool(apps)], computer_handler(not vision_off(config, role), computer_asked(request))
-    image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(config, role))  # the lead's only
+    image_tools, image_handlers, image_note = ([], {}, "") if purpose and "generate_image" in purpose_drops(purpose, "code") else \
+        image_gen_extras(request, not vision_off(config, role))  # the lead's only
     tools, note = tools + image_tools, note + image_note
     handlers.update(image_handlers)
     if asked_to_start(request):
@@ -6338,6 +6359,8 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
             return ("Asked the user to start the project run: it starts after this reply only if they choose Start. "
                     "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
+    if purpose:  # a Code turn's purpose (the autonomous project run passes none)
+        tools, handlers = purpose_tools(tools, purpose, "code"), purpose_handlers(handlers, purpose, "code")
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]
 
 
@@ -6761,7 +6784,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     n_ctx = client.context_size() or int((client.auto_load or {}).get("max_seq_length") or 32768)
     if isinstance(request.get("image_gen"), dict) and request["image_gen"].get("unload_chat") is True and client.llama_port:
         request = {**request, "image_gen": None}  # Pi talks to this llama-server itself: it is never stopped mid-turn for a picture
-    tools, handlers, note, skills = lead_setup(config, folders, request, role)
+    purpose = lead_purpose(config, role)
+    tools, handlers, note, skills = lead_setup(config, folders, request, role, purpose=purpose)
     lead_delegate = handlers["delegate"]
 
     def delegate(**args: Any) -> str:
@@ -6772,7 +6796,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
 
     handlers["delegate"] = delegate
     specs = [{"name": t["function"]["name"], "description": t["function"]["description"], "parameters": t["function"]["parameters"]}
-             for t in CODE_TOOLS[:3] + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools if t["function"]["name"] in PI_GATEWAY_TOOLS]
+             for t in purpose_tools(CODE_TOOLS[:3] + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
+             if t["function"]["name"] in PI_GATEWAY_TOOLS]
     home = Path(str(request.get("pi_home") or Path(tempfile.gettempdir()) / "agent-orchestrator-pi"))
     home.mkdir(parents=True, exist_ok=True)
     turn = Path(tempfile.mkdtemp(prefix="pi-turn-", dir=home))
