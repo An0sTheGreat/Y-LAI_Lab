@@ -4,6 +4,16 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 0ada1be — 2026-12-07
+- The phone app has a new look: Geist type throughout, themed scroll bars, no line above the message box, and smooth iOS-style switches.
+- On an iPad or a computer in landscape, the phone app's sidebar is narrower and can be hidden, and the header lines meet the sidebar's as one straight line.
+- Chats and code chats on the phone share one Files, Browser and Terminal panel: a sheet in portrait, or a column beside the chat in landscape that you can widen by dragging its handle.
+- The to-do list sits above the message box in both Chat and Code and folds away with its centred bar. Code chats show the task and its times only in a project.
+- The phone's Browser fills the screen like a Safari page, shows where you tap, and keeps Keyboard and the ⋯ switches in the header in landscape. A picture opens at its own shape.
+- Settings on the phone can turn Projects on or off, as on the PC.
+- With Full access on, a chat's Files on the phone browses your home folder and every drive (never System32, .git folders or api_key.txt).
+- Fixed on the phone: the browser picture, read-aloud and dictation were blocked; the browser's ⋯ switches could not be turned on; and the panel kept polling the PC after its sheet closed.
+
 ## f78adb0 — 2026-12-07
 - Pictures a chat makes (a chart, a plot) show in the conversation where they belong, on the PC and the phone; several sit side by side with captions. A copy is kept, so it still shows if the original moves.
 - Headings and titles use the same sans font as the rest of the app, on the PC and the phone.
