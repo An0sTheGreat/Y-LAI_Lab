@@ -104,13 +104,6 @@ svg.i.sm { width: 15px; height: 15px; }
 .grab { display: block; width: 72px; margin: 0 auto; padding: 7px 0 5px; }
 .grab i { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .5; margin: 0 auto; }
 .grab:hover i { opacity: 1; }
-.grab i { transition: width .35s var(--spring), opacity .2s; }
-.grab:active i { width: 52px; }
-.todo { transform-origin: bottom center; }
-.todo.jelly { animation: jelly .7s linear; }
-.todo.jelly .grab i { animation: grabStretch .7s linear; }
-@keyframes jelly { 0% { transform: none; } 22% { transform: scale(1.025, .93); } 45% { transform: scale(.985, 1.045); } 64% { transform: scale(1.008, .985); } 82% { transform: scale(.997, 1.006); } 100% { transform: none; } }
-@keyframes grabStretch { 0% { width: 36px; } 25% { width: 56px; } 50% { width: 30px; } 72% { width: 40px; } 100% { width: 36px; } }
 .todo ol { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow: auto; }
 .todo li { display: flex; gap: 9px; align-items: flex-start; font-size: 12.5px; padding: 3px 0; color: var(--muted); }
 .todo li .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #666; flex: none; margin-top: 2px; display: grid; place-items: center; }
@@ -118,7 +111,7 @@ svg.i.sm { width: 15px; height: 15px; }
 .todo li.done .box { background: #555; border-color: #555; }
 .todo li.now { color: var(--text); }
 .todo li.now .box { border-color: var(--accent); }
-.todo li { max-height: 40px; overflow: hidden; transition: max-height .5s var(--spring), opacity .3s, padding .5s var(--spring); }
+.todo li { max-height: 40px; overflow: hidden; transition: max-height .4s var(--ios), opacity .3s var(--ios), padding .4s var(--ios); }
 .todo.folded ol li:not(.now) { max-height: 0; opacity: 0; padding: 0; }
 .todo .cnt { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--muted); white-space: nowrap; opacity: 0; max-width: 0; transition: opacity .25s, max-width .4s var(--ios); }
 .todo.folded .cnt { opacity: 1; max-width: 60px; }
@@ -231,14 +224,14 @@ svg.i.sm { width: 15px; height: 15px; }
 .row .grow { flex: 1; min-width: 0; }
 .row small { display: block; color: var(--muted); font-size: 11.5px; }
 .sw { width: 51px; height: 31px; border-radius: 16px; background: #48484a; position: relative; flex: none; transition: background .3s ease; }
-.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .45s var(--spring), width .3s var(--spring), height .3s var(--spring), top .3s var(--spring); }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .25s var(--spring), width .18s var(--spring), height .18s var(--spring), top .18s var(--spring); }
 .sw:active::after { width: 34px; height: 25px; top: 3px; } /* held: the knob stretches like a drop */
 .sw.on { background: var(--accent); }
 .sw.on::after { transform: translateX(20px); }
 .sw.on:active::after { transform: translateX(13px); }
 /* flipped: the knob pours across, stretching toward where it goes, then wobbles to a stop */
-.sw.moved.on::after { animation: dropOn .62s linear; }
-.sw.moved:not(.on)::after { animation: dropOff .62s linear; }
+.sw.moved.on::after { animation: dropOn .32s linear; }
+.sw.moved:not(.on)::after { animation: dropOff .32s linear; }
 @keyframes dropOn {
   0% { transform: translateX(0); width: 27px; height: 27px; top: 2px; }
   28% { transform: translateX(1px); width: 38px; height: 23px; top: 4px; }
@@ -279,7 +272,7 @@ svg.i.sm { width: 15px; height: 15px; }
   <li><b>To-do card:</b> just above the message box, with the PC's centred grab bar. Folded, it shows only the current item.</li>
   <li><b>Sidebar:</b> on an iPad in landscape it is pinned and can be collapsed (the button at its top; the same button in the header brings it back). Smaller screens keep today's slide-over drawer, and a phone in landscape keeps its rail.</li>
   <li><b>Browser:</b> the page fills the whole screen edge to edge, as Safari shows a site; the PC's tab is sized to match. A picture opened in it (the ANT_chart.png tab) keeps its shape and fits the screen on a dark background. On a phone in landscape and on an iPad, Keyboard, Follow the model, reload and ⋯ sit at the right of the Browser header, so the page reaches the bottom of the screen; a phone in portrait keeps them in a bar under the page. Tabs and the address share one line, tapping the page clicks there (a ring shows where), and typing and keys sit in a Keyboard tray that slides open. Follow the model and mouse-and-keyboard are in the ⋯ menu. In the workspace column and the portrait sheet it shows smaller, with a button to open it full screen.</li>
-  <li><b>Motion:</b> only buttons press in; cards and rows stay still. A switch's knob moves like liquid: held, it stretches; flipped, it pours across stretched toward where it goes and wobbles to a stop. The to-do card folds and unfolds with an elastic squash and settle, and its grab bar stretches with it. Menus pop with a spring; sheets, the drawer, the sidebar and the workspace column slide on iOS's curve.</li>
+  <li><b>Motion:</b> only buttons press in; cards and rows stay still. A switch's knob moves like liquid: held, it stretches; flipped, it pours across stretched toward where it goes and wobbles to a stop. The to-do card folds and unfolds quickly and smoothly, at the same speed as the sidebar. Menus pop with a spring; sheets, the drawer, the sidebar and the workspace column slide on iOS's curve.</li>
   <li><b>Scroll bars:</b> thin and dark everywhere, no arrows.</li>
   <li><b>To-do count:</b> hidden while the card is open; folded, "2 of 4" sits at the end of the current item's line.</li>
   <li><b>No line above the message box</b>, on every screen size. The whole app uses Geist (Geist Mono for code).</li>
@@ -505,7 +498,6 @@ document.addEventListener('click', e => {
   if (a in flips) {
     S[flips[a]] = !S[flips[a]];
     if (t.classList.contains('sw')) { document.querySelectorAll(`.sw[data-act="${a}"]`).forEach(w => { w.classList.remove('moved'); void w.offsetWidth; w.classList.add('moved'); }); }
-    if (a === 'todo') { const c = $('.todo'); c.classList.remove('jelly'); void c.offsetWidth; c.classList.add('jelly'); }
     if (a !== 'menu') S.menu = false;
     if (a !== 'bxpop' && a !== 'follow' && a !== 'mouse') S.bxPop = false;
     sync(); return;
