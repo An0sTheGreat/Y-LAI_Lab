@@ -4,6 +4,10 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 1aaaa08 — 2026-12-07
+- A picture you attach on the phone shows as a thumbnail, as on the PC, dimmed until it has uploaded.
+- On an iPad or a computer, attachments line up with the centred message box.
+
 ## 3e896f7 — 2026-12-07
 - On a phone, the camera button sits in the message box, left of the microphone and send.
 - Every dropdown in the phone app uses the dark theme, including the list that opens.
