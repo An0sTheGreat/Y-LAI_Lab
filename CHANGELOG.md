@@ -4,6 +4,9 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 49caae4 — 2026-12-07
+- Starting Strata or Basalt from the phone app picks its worker in Chat and Code, as the PC's button does.
+
 ## 9414483 — 2026-12-07
 - The phone app's Start Strata and Start Basalt sheets match the PC popovers: pick, save and delete presets, and every Engine setting (for Basalt: KV, KV resident, draft tokens, one at a time, RAM reserve, RAM for experts and VRAM reserve).
 - The phone's sheets fill as they open, so a quick tap no longer shows an empty model list.
