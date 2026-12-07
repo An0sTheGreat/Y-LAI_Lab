@@ -983,3 +983,8 @@ img.pic { background-size: cover; background-position: center; }
 
 /* a regular chat's Browser screen (tools.js mountBrowser): the pane's body fills the screen below its header */
 #browserhost { position: relative; flex: 1; min-height: 0; }
+
+/* Strata's and Basalt's sheets: the Preset picker with its delete, and the engine rows (a picker each), as the PC's popovers */
+.presetrow { display: flex; align-items: flex-end; gap: 6px; }
+.presetrow .field { flex: 1; }
+.rowline select { flex: none; max-width: 46%; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 6px 8px; font-size: 12.5px; color: var(--text); font-family: inherit; }

@@ -25,21 +25,83 @@ public partial class MainWindow
         error = _basaltError,
         model = _basaltModel,
         pack = _basaltState != "off" ? _basaltPack : _settings.BasaltPack, // off: the last choice, as the PC's popover shows it
-        packs = packs.Select(p => new { path = p, name = Basalt.PackName(p) }),
+        // kv: the formats the pack's model takes; defaults: its family's engine settings for a Custom start (the PC popover's)
+        packs = packs.Select(p => (Path: p, Arch: Basalt.PackArch(p))).Select(p => new { path = p.Path, name = Basalt.PackName(p.Path), kv = Basalt.KvFormats(p.Arch),
+            defaults = Basalt.Defaults(p.Arch, Basalt.PackName(p.Path)) is { } d ? WebBasaltEngine(d) : null }),
+        engine = _settings.ShareHost.Length == 0, // a connected PC starts the primary's Basalt with the primary's engine settings (no rows)
+        saved = WebBasaltEngine(new() { Kv = _settings.BasaltKv, KvResident = _settings.BasaltKvResident, Spec = _settings.BasaltSpec, OneAtATime = _settings.BasaltOneAtATime,
+            RamReserve = _settings.BasaltRamReserve, ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve }),
+        lists = new { kvResident = Basalt.KvResidents, spec = Basalt.Specs, ramReserve = Basalt.RamReserves.Select(gb => gb * 1024), residentGib = Basalt.ResidentGibs, vramReserve = Basalt.VramReserves, guardOffCap = Basalt.GuardOffCap },
         vision = _settings.BasaltVision,
         context = _settings.BasaltContext,
         contexts = Basalt.Contexts,
-        presets = BasaltPresetsJson(packs),
+        presets = BasaltPresetsFor(BasaltPresetList(), packs).Select(p => new { name = p.Name, pack = p.Pack, context = p.Context, vision = p.Vision, engine = WebBasaltEngine(p) }),
         preset = _basaltState != "off" ? _basaltPresetName : _settings.BasaltPreset, // off: the last chosen
         since = _basaltState == "starting" ? (int)(DateTime.Now - _basaltSince).TotalSeconds : 0, // seconds since the start
     };
+
+    private static object WebBasaltEngine(BasaltPreset p) => new { kv = p.Kv, kvResident = p.KvResident, spec = p.Spec, oneAtATime = p.OneAtATime, ramReserve = p.RamReserve, residentGib = p.ResidentGib, vramReserve = p.VramReserve };
+
+    // The engine rows of a start or a save: each a listed value (kv one the pack's model takes), a missing one the saved one; the
+    // RAM guard off with Auto for the experts gets the 35 GB cap, as the popover. null: a value not offered.
+    private BasaltPreset? WebBasaltChoice(JsonElement body, string pack)
+    {
+        int Int(string key, int saved, int[] list) => body.TryGetProperty(key, out var v) ? v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && list.Contains(n) ? n : -1 : saved;
+        var kv = WebField(body, "kv") is { Length: > 0 } k ? k : _settings.BasaltKv;
+        var p = new BasaltPreset
+        {
+            Pack = pack, Kv = kv, Vision = WebBool(body, "vision") ?? _settings.BasaltVision, OneAtATime = WebBool(body, "oneAtATime") ?? _settings.BasaltOneAtATime,
+            Context = Int("context", _settings.BasaltContext, Basalt.Contexts),
+            KvResident = Int("kvResident", _settings.BasaltKvResident, Basalt.KvResidents), Spec = Int("spec", _settings.BasaltSpec, Basalt.Specs),
+            RamReserve = Int("ramReserve", _settings.BasaltRamReserve, [.. Basalt.RamReserves.Select(gb => gb * 1024)]),
+            ResidentGib = Int("residentGib", _settings.BasaltResidentGib, Basalt.ResidentGibs), VramReserve = Int("vramReserve", _settings.BasaltVramReserve, Basalt.VramReserves),
+        };
+        if (!Basalt.KvFormats(Basalt.PackArch(pack)).Contains(kv) || new[] { p.Context, p.KvResident, p.Spec, p.RamReserve, p.ResidentGib, p.VramReserve }.Contains(-1))
+            return null;
+        if (p is { RamReserve: 0, ResidentGib: 0 })
+            p.ResidentGib = Basalt.GuardOffCap;
+        return p;
+    }
 
     // The phone names a pack by path, or a preset by name: only one of the list (this PC's, or the primary's) is started.
     private async Task<(int, object)> WebBasaltSet(JsonElement body)
     {
         var action = WebField(body, "action");
-        if (action is not ("start" or "stop"))
-            return (400, new { error = "The body is not {\"action\":\"start\"|\"stop\"}" });
+        if (action is not ("start" or "stop" or "save" or "delete"))
+            return (400, new { error = "The body is not {\"action\":\"start\"|\"stop\"|\"save\"|\"delete\"}" });
+        if (action is "save" or "delete") // the popover's Save as preset… and Delete: this PC's presets only, as the popover
+        {
+            if (_settings.ShareHost.Length > 0)
+                return (409, new { error = "The presets are the primary PC's: change them there" });
+            var name = WebField(body, "name").Trim();
+            if (name.Length == 0)
+                return (400, new { error = "The preset has no name" });
+            var at = _settings.BasaltPresets.FindIndex(p => p.Name == name);
+            if (action == "delete")
+            {
+                if (at < 0)
+                    return (404, new { error = "No preset of that name" });
+                _settings.BasaltPresets.RemoveAt(at);
+                if (_settings.BasaltPreset == name)
+                    _settings.BasaltPreset = "";
+            }
+            else
+            {
+                var packs = await BasaltPackListAsync();
+                if (!packs.Contains(WebField(body, "pack"), StringComparer.OrdinalIgnoreCase))
+                    return (400, new { error = "That model is not one of this PC's Basalt models" });
+                if (WebBasaltChoice(body, WebField(body, "pack")) is not { } saved)
+                    return (400, new { error = "A setting is not one the PC offers" });
+                saved.Name = name;
+                if (at >= 0)
+                    _settings.BasaltPresets[at] = saved;
+                else
+                    _settings.BasaltPresets.Add(saved);
+                _settings.BasaltPreset = name;
+            }
+            _settings.Save();
+            return (200, WebBasaltState(await BasaltPackListAsync()));
+        }
         if (action == "start" && _basaltState == "off")
         {
             if (_settings.ShareHost.Length > 0 && !_basaltPolling)
@@ -61,7 +123,15 @@ public partial class MainWindow
             {
                 if (body.TryGetProperty("context", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var size) && Basalt.Contexts.Contains(size))
                     _settings.BasaltContext = size; // saved with the others by BasaltStartAsync
-                await BasaltStartAsync(pack.Length > 0 ? pack : BasaltDefaultPack(packs), WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
+                pack = pack.Length > 0 ? pack : BasaltDefaultPack(packs);
+                if (_settings.ShareHost.Length == 0) // the engine rows, as the popover's Start saves them (a connected PC: the primary's)
+                {
+                    if (WebBasaltChoice(body, pack) is not { } s)
+                        return (400, new { error = "A setting is not one the PC offers" });
+                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve)
+                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve);
+                }
+                await BasaltStartAsync(pack, WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
             }
         }
         else if (action == "stop" && _basaltState != "off")
@@ -115,10 +185,33 @@ public partial class MainWindow
                 || AppSettings.Load() is not { BasaltPreset: "Web", BasaltKv: "fp16", BasaltSpec: 0 })
                 return Fail($"POST start with a preset: {preset}, spawns [{Spawns()}]");
             await api("POST", new { action = "stop" });
+
+            // The engine rows, as the popover's Start: each reaches the serve and is saved; the guard off with Auto takes 35 GB;
+            // a value not offered is refused before anything spawns. GET lists the rows and the pack's KV formats.
+            if (Json(await api("GET", null)) is var listed && (!listed.Contains("\"engine\":true") || !listed.Contains("\"kv\":[\"fp16\",\"fp8\",\"int8\"") || !listed.Contains("\"guardOffCap\":35")))
+                return Fail("GET's engine rows: " + listed);
+            lock (spawns) spawns.Clear();
+            if ((await api("POST", new { action = "start", pack, kv = "nope" })).Item1 != 400 || (await api("POST", new { action = "start", pack, spec = 3 })).Item1 != 400 || spawns.Count > 0)
+                return Fail($"a value not offered: spawns [{Spawns()}]");
+            if (Json(await api("POST", new { action = "start", pack, context = 65536, kv = "fp16", spec = 2, oneAtATime = false, kvResident = 20480, ramReserve = 0, residentGib = 0, vramReserve = 1024 })) is var custom
+                && !custom.StartsWith("200 {\"state\":\"starting\"") || !Spawns().Contains("--kv fp16 --kv-resident 20480 --spec 2") || !Spawns().Contains("--ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 1024")
+                || AppSettings.Load() is not { BasaltKv: "fp16", BasaltSpec: 2, BasaltOneAtATime: false, BasaltResidentGib: 35, BasaltVramReserve: 1024, BasaltPreset: "" })
+                return Fail($"POST start with engine rows: {custom}, spawns [{Spawns()}]");
+            await api("POST", new { action = "stop" });
+            // Save as preset… and Delete
+            if (Json(await api("POST", new { action = "save", name = "Web2", pack, context = 98304, kv = "int8", spec = 4, oneAtATime = true, kvResident = 0, ramReserve = 4096, residentGib = 0, vramReserve = 0 })) is var savedPreset
+                && !savedPreset.Contains("{\"name\":\"Web2\"") || !savedPreset.Contains("\"preset\":\"Web2\"") || AppSettings.Load().BasaltPresets.Find(p => p.Name == "Web2") is not { Context: 98304, RamReserve: 4096 })
+                return Fail("Save as preset: " + savedPreset);
+            if ((await api("POST", new { action = "save", name = "X", pack = @"C:\Windows\x.basalt" })).Item1 != 400 || (await api("POST", new { action = "delete", name = "Nope" })).Item1 != 404)
+                return Fail("a save of a foreign pack or an unknown delete was not refused");
+            if (Json(await api("POST", new { action = "delete", name = "Web2" })) is var deleted && deleted.Contains("Web2") || AppSettings.Load().BasaltPresets.Any(p => p.Name == "Web2"))
+                return Fail("Delete: " + deleted);
             var host = _settings.ShareHost;
             try
             {
                 _settings.ShareHost = "basalt-smoke.invalid"; // a connected PC whose primary never answers (.invalid never resolves)
+                if ((await api("POST", new { action = "delete", name = "Web" })).Item1 != 409)
+                    return Fail("a connected PC changed the primary's presets");
                 if (Json(await api("POST", new { action = "start" })) is var unreachable && (!unreachable.StartsWith("500") || !unreachable.Contains("Cannot reach the primary PC")))
                     return Fail("a start with the primary out of reach does not say why: " + unreachable);
             }

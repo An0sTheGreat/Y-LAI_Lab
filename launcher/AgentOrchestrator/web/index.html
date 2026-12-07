@@ -660,10 +660,14 @@
         <div class="grab"></div>
         <p class="confirm-title">Start Strata</p>
         <p class="hintline tight">On the primary PC; other models there leave the GPU.</p>
+        <div class="presetrow"><label class="field"><span>Preset</span><select id="stratapreset"></select></label><button class="iconbtn" id="stratadel" aria-label="Delete preset"><svg class="ic sm"><use href="#i-trash"/></svg></button></div>
         <div class="rowline"><div><b>Vision</b><small>On: pictures are read on the CPU. Off: text only</small></div><button class="switch" id="stratavision" aria-label="Vision"></button></div>
         <div class="rowline"><div><b>Projection</b><small>On: experimental speed projection, layers 4-44</small></div><button class="switch" id="strataprojection" aria-label="Projection"></button></div>
         <div class="rowline"><div><b>Context</b><small>How much text it remembers. More leaves less graphics memory for experts, so answers can be slower</small></div></div>
         <div class="seg wide" id="stratacontext" aria-label="Context"></div>
+        <p class="secthead">Engine</p>
+        <div id="strataengine"></div>
+        <button class="drawer-item" id="stratasave"><svg class="ic sm"><use href="#i-plus"/></svg> Save as preset…</button>
         <button class="drawer-item" id="stratago"><svg class="ic sm"><use href="#i-play"/></svg> Start</button>
         <button class="drawer-item" data-close>Cancel</button>
       </div>
@@ -673,10 +677,13 @@
         <p class="confirm-title">Start Basalt</p>
         <p class="hintline tight">On the primary PC; other models there leave the GPU.</p>
         <p class="hintline tight" id="basaltnone" hidden>No Basalt model found on the primary PC</p>
+        <div class="presetrow"><label class="field"><span>Preset</span><select id="basaltpreset"></select></label><button class="iconbtn" id="basaltdel" aria-label="Delete preset"><svg class="ic sm"><use href="#i-trash"/></svg></button></div>
         <label class="field"><span>Model</span><select id="basaltmodel"></select></label>
         <div class="rowline"><div><b>Vision</b><small>On: pictures are read. Off: text only</small></div><button class="switch" id="basaltvision" aria-label="Vision"></button></div>
         <div class="rowline"><div><b>Context</b><small>How much text it remembers</small></div></div>
         <div class="seg wide" id="basaltcontext" aria-label="Context"></div>
+        <div id="basaltengine"></div>
+        <button class="drawer-item" id="basaltsave"><svg class="ic sm"><use href="#i-plus"/></svg> Save as preset…</button>
         <button class="drawer-item" id="basaltgo"><svg class="ic sm"><use href="#i-play"/></svg> Start</button>
         <button class="drawer-item" data-close>Cancel</button>
       </div>

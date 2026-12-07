@@ -20,7 +20,9 @@ export const boxLine = (state, seconds, loading) => state === 'starting' ? start
 
 if (typeof document !== 'undefined') {
   const { api } = await import('./api.js');
-  const { fail, toast, openSheet, closeOverlays, pinned } = await import('./main.js');
+  const { fail, toast, openSheet, closeOverlays, pinned, askName, confirmSheet } = await import('./main.js');
+  const { h, pickRow } = await import('./h.js');
+  const { presetName } = await import('./util.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
   const context = document.getElementById('stratacontext');
@@ -59,18 +61,62 @@ if (typeof document !== 'undefined') {
     now = { state: s.state, seconds: s.seconds || 0, loading: s.loading || '' };
     ticks = 0;
     draw();
-    vision.classList.toggle('on', s.vision !== false);
-    projection.classList.toggle('on', s.projection !== false);
-    if (s.contexts?.length) // the PC's sizes, its saved one lit (main.js lights a tapped one and keeps data-value)
-      context.replaceChildren(...s.contexts.map(size => {
-        const b = document.createElement('button');
-        b.textContent = contextText(size);
-        b.dataset.segOn = String(size);
-        b.classList.toggle('on', size === s.context);
-        return b;
-      }));
-    context.dataset.value = String(s.context ?? '');
+    last = s;
   };
+  // The sheet from the PC's state, as its popover opens: the saved choices, or the preset `pick`'s.
+  const preset = document.getElementById('stratapreset'), del = document.getElementById('stratadel'), engine = document.getElementById('strataengine');
+  let last = null, rows = {};
+  const setSeg = v => { for (const b of context.children) b.classList.toggle('on', b.dataset.segOn === String(v)); context.dataset.value = String(v ?? ''); };
+  const apply = p => {
+    vision.classList.toggle('on', p.vision !== false);
+    projection.classList.toggle('on', p.projection !== false);
+    setSeg(p.context);
+    for (const [key, sel] of Object.entries(rows)) sel.value = p.engine?.[key] ?? '';
+  };
+  const fill = pick => {
+    const s = last;
+    if (!s) return;
+    if (s.contexts?.length) // the PC's sizes (main.js lights a tapped one and keeps data-value)
+      context.replaceChildren(...s.contexts.map(size => h('button', { dataset: { segOn: String(size) } }, contextText(size))));
+    rows = {};
+    engine.replaceChildren(...(s.engineOptions || []).map(o => {
+      const { row, sel } = pickRow(o.name, o.hint, [['', o.label], ...o.values.map(v => [v, v])], '');
+      rows[o.key] = sel;
+      return row;
+    }));
+    const presets = s.presets || [];
+    preset.replaceChildren(new Option('Custom', ''), ...presets.map(p => new Option(`${p.name}`, p.name)));
+    preset.value = presets.some(p => p.name === pick) ? pick : '';
+    const chosen = presets.find(p => p.name === preset.value);
+    apply(chosen || s);
+    del.hidden = !chosen;
+  };
+  preset.addEventListener('change', () => fill(preset.value));
+  // a choice changed by hand: Custom again, as the popover
+  document.getElementById('sheet-strata').addEventListener('change', e => { if (e.target !== preset) { preset.value = ''; del.hidden = true; } });
+  const shown = () => ({
+    vision: vision.classList.contains('on'), projection: projection.classList.contains('on'),
+    ...(Number(context.dataset.value) ? { context: Number(context.dataset.value) } : {}),
+    engine: Object.fromEntries(Object.entries(rows).filter(([, sel]) => sel.value).map(([k, sel]) => [k, sel.value])),
+  });
+  const presetPost = async (body, reopen) => {
+    try { take(await api.post('/api/strata', body)); } catch (err) { fail(err); }
+    fill(reopen);
+    openSheet('sheet-strata');
+  };
+  document.getElementById('stratasave').addEventListener('click', () => {
+    const body = shown(), size = body.context || last?.context || 131072;
+    askName('Save preset', presetName(preset.value, 'Flash Next', size), name => {
+      if (!name) return openSheet('sheet-strata');
+      const go = () => presetPost({ action: 'save', name, ...body }, name);
+      if (last?.presets?.some(p => p.name === name)) confirmSheet('Replace preset', `Replace the preset ${name}?`, go, 'Replace');
+      else go();
+    });
+  });
+  del.addEventListener('click', () => {
+    const name = preset.value;
+    confirmSheet('Delete preset', `Delete the preset ${name}?`, () => presetPost({ action: 'delete', name }, ''));
+  });
   const look = async () => { try { take(await api.get('/api/strata')); } catch { /* the next look tries again */ } };
   // Asked while the drawer shows (always when pinned) or a Chat or Code screen with its message box is open.
   const watching = () => !document.hidden && (pinned.matches || document.getElementById('drawer').classList.contains('open')
@@ -97,11 +143,10 @@ if (typeof document !== 'undefined') {
     } catch (err) { fail(err); look(); }
     finally { busy = false; btn.disabled = false; }
   };
-  btn.addEventListener('click', () => now.state === 'off' ? openSheet('sheet-strata') : send({ action: 'stop' }));
-  for (const s of [vision, projection]) s.addEventListener('click', () => s.classList.toggle('on'));
+  btn.addEventListener('click', async () => { if (now.state !== 'off') return send({ action: 'stop' }); if (!last) await look(); fill(last?.preset); openSheet('sheet-strata'); });
+  for (const s of [vision, projection]) s.addEventListener('click', () => { s.classList.toggle('on'); s.dispatchEvent(new Event('change', { bubbles: true })); });
   document.getElementById('stratago').addEventListener('click', () => {
     closeOverlays();
-    const size = Number(context.dataset.value);
-    send({ action: 'start', vision: vision.classList.contains('on'), projection: projection.classList.contains('on'), ...(size ? { context: size } : {}) });
+    send({ action: 'start', preset: preset.value, ...shown() });
   });
 }

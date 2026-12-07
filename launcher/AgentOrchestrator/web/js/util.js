@@ -81,3 +81,10 @@ export function swipeIntent({ dx, dy, ms, startedAtTop, blocked }) {
   if (startedAtTop && dy >= 80 && Math.abs(dy) > 2 * Math.abs(dx)) return 'pull';
   return null;
 }
+
+// Strata's and Basalt's sheets, as the PC's popovers: Save as preset…'s offered name (the chosen preset's part before " | ",
+// else `fallback`, then the size), the KV format kept when the model takes it (else int8, else the first), and the RAM guard
+// off (reserve 0) with Auto experts' RAM (0) taking the cap.
+export const presetName = (chosen, fallback, size) => `${chosen ? chosen.split(' | ')[0] : fallback} | ${size / 1024}K`;
+export const kvPick = (formats, want) => formats.includes(want) ? want : formats.includes('int8') ? 'int8' : formats[0];
+export const guardCap = (ramReserve, residentGib, cap) => ramReserve === 0 && residentGib === 0 ? cap : residentGib;

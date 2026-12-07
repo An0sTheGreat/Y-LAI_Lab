@@ -138,3 +138,15 @@ test('swipeIntent: a quick flat swipe right, a pull down from the top; diagonals
   assert.equal(g({ dx: 5, dy: 100, ms: 300 }), null);
   assert.equal(g({ dx: -90, dy: 0 }), null);
 });
+
+test("strata/basalt sheets: the preset name offered, the KV kept, the RAM guard's cap, as the PC's popovers", async () => {
+  const { presetName, kvPick, guardCap } = await import('../js/util.js');
+  assert.equal(presetName('Flash Next | 128K', 'x', 65536), 'Flash Next | 64K');
+  assert.equal(presetName('', 'Flash Next', 262144), 'Flash Next | 256K');
+  assert.equal(kvPick(['fp16', 'int8', 'q4_0'], 'q4_0'), 'q4_0');
+  assert.equal(kvPick(['fp16', 'int8'], 'fp8'), 'int8'); // qwen4exp takes no fp8
+  assert.equal(kvPick(['fp16', 'fp8'], 'int8'), 'fp16');
+  assert.equal(guardCap(0, 0, 35), 35);
+  assert.equal(guardCap(0, 24, 35), 24);
+  assert.equal(guardCap(4096, 0, 35), 0);
+});

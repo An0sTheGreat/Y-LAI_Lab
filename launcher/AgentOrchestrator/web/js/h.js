@@ -26,3 +26,10 @@ export function icon(name, cls = 'ic') {
   svg.append(use);
   return svg;
 }
+
+// A row of the PC popovers' kind: a name, its hint and a picker of [value, label] options, `value` chosen.
+export function pickRow(name, hint, options, value) {
+  const sel = h('select', { 'aria-label': name }, options.map(([v, l]) => h('option', { value: String(v) }, l)));
+  sel.value = String(value);
+  return { row: h('div', { class: 'rowline' }, h('div', null, h('b', null, name), h('small', null, hint)), sel), sel };
+}
