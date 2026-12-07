@@ -4,6 +4,10 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 9414483 — 2026-12-07
+- The phone app's Start Strata and Start Basalt sheets match the PC popovers: pick, save and delete presets, and every Engine setting (for Basalt: KV, KV resident, draft tokens, one at a time, RAM reserve, RAM for experts and VRAM reserve).
+- The phone's sheets fill as they open, so a quick tap no longer shows an empty model list.
+
 ## fb8b3aa — 2026-12-06
 - The app comes with a Strata worker ("Flash Next Fast") and a Basalt worker, made at start when this PC (or the primary) has the engine and no worker points at it yet.
 - Starting Strata or Basalt from its button picks its worker in the Chat and Code message boxes, and shows it in Chat's worker list.
