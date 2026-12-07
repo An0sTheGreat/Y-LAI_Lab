@@ -7,6 +7,7 @@
 @font-face { font-family: 'Geist Mono'; src: url(assets/fonts/GeistMono-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
 
 :root {
+  color-scheme: dark; /* the browser's own parts (a dropdown's list, scroll bars, date pickers) draw dark */
   /* Graphite surfaces */
   --bg: #1E1E1E;
   --nav: #262626;
@@ -1071,6 +1072,11 @@ img.pic { background-size: cover; background-position: center; }
 /* the drawer's Memory (memory.js): Edit and Delete side by side on each item */
 .mbtns { display: flex; gap: 4px; align-self: flex-start; }
 #view-memory .keyrow select { flex: none; }
+
+/* every dropdown: the theme's field look by default (the more specific rules above size it), and its list's rows dark */
+select { background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 8px 10px; font: 12.5px var(--font); color: var(--text); outline: none; }
+select:focus { border-color: #5c5c5c; }
+option { background: var(--card); color: var(--text); }
 
 /* the queue's rows (chat.js drawState): Queued / Steering…, the message, Send now */
 .queue:has(.qrow) { flex-direction: column; align-items: stretch; gap: 4px; }

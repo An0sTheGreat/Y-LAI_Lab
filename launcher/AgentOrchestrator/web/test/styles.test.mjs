@@ -56,3 +56,10 @@ test('a new chat on a large screen centres the heading and the box; phones keep 
   assert.match(readFileSync(new URL('../js/chat.js', import.meta.url), 'utf8'), /view\.classList\.toggle\('fresh', !id && !msgs\.childElementCount\)/);
   assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<h1>Start a conversation<\/h1>/);
 });
+
+test('every dropdown is themed: dark native lists, and a base look for a select no other rule styles', () => {
+  assert.match(rule(':root'), /color-scheme: dark;/);
+  assert.match(rule('select'), /background: var\(--field\); border: 1px solid var\(--border\); border-radius: var\(--r-ctl\);/);
+  assert.match(rule('select'), /color: var\(--text\);/);
+  assert.match(rule('option'), /background: var\(--card\); color: var\(--text\);/);
+});
