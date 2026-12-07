@@ -1,6 +1,6 @@
-"""Agent Orchestrator images for Claude: an MCP server (stdio) with a generate_image tool that sends the prompt to AO's
+"""Y-LAI Lab images for Claude: an MCP server (stdio) with a generate_image tool that sends the prompt to AO's
 local API (Settings > Connections > Local API for my apps) and returns the pictures themselves, so Claude shows them in
-its reply. Each picture is also saved under Pictures\\Agent Orchestrator.
+its reply. Each picture is also saved under Pictures\\Y-LAI Lab.
 
 The key and port are read from AO's own files each call (keys.json, DPAPI for this Windows user; settings.json), so
 AO's New key needs no change here. Standard library only; Pillow, when installed, makes the copy sent to Claude a JPEG
@@ -20,15 +20,21 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-DATA = Path(os.environ.get("AGENT_ORCHESTRATOR_DATA") or Path(os.environ["APPDATA"]) / "Agent Orchestrator")
-OUT = Path(os.environ.get("AO_IMAGES_DIR") or Path.home() / "Pictures" / "Agent Orchestrator")
+def _data_folder():
+    root = Path(os.environ["APPDATA"])
+    new, old = root / "Y-LAI Lab", root / "Agent Orchestrator"
+    return new if new.exists() or not old.exists() else old
+
+
+DATA = Path(os.environ.get("AGENT_ORCHESTRATOR_DATA") or _data_folder())
+OUT = Path(os.environ.get("AO_IMAGES_DIR") or Path.home() / "Pictures" / "Y-LAI Lab")
 KEY_NAME = "AO_LOCAL_API_KEY"
 SEND_LIMIT = 900_000  # bytes of picture per image in the tool result; larger ones are re-encoded smaller
 
 TOOLS = [
     {
         "name": "generate_image",
-        "description": "Generate pictures on this PC with Agent Orchestrator's local image model and show them. "
+        "description": "Generate pictures on this PC with Y-LAI Lab's local image model and show them. "
                        "Write a detailed visual prompt. Takes from seconds to a few minutes.",
         "inputSchema": {
             "type": "object",
@@ -47,7 +53,7 @@ TOOLS = [
     },
     {
         "name": "list_image_models",
-        "description": "List the image models Agent Orchestrator can generate with (ids for generate_image's model).",
+        "description": "List the image models Y-LAI Lab can generate with (ids for generate_image's model).",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -104,7 +110,7 @@ def call(method: str, path: str, body: dict | None = None, timeout: float = 60) 
             detail = exc.reason
         raise RuntimeError(f"AO answered {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"AO is not reachable at {base_url()} (is Agent Orchestrator running?): {exc.reason}") from exc
+        raise RuntimeError(f"AO is not reachable at {base_url()} (is Y-LAI Lab running?): {exc.reason}") from exc
 
 
 def for_claude(png: bytes) -> tuple[str, str]:
