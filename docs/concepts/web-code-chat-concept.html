@@ -131,9 +131,9 @@ svg.i.sm { width: 15px; height: 15px; }
 .ws.collapsed { margin-right: calc(-1px - var(--w)); }
 .ws.dragging { transition: none; user-select: none; }
 /* the resize grab bar: the to-do card's pill, turned upright, centred on the column's edge */
-.wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 64px; margin-top: -32px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }
-.wsgrip i { display: block; width: 4px; height: 36px; border-radius: 2px; background: var(--muted); opacity: .5; transition: opacity .2s, height .25s var(--ios); }
-.wsgrip:hover i, .ws.dragging .wsgrip i { opacity: 1; height: 44px; }
+.wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 96px; margin-top: -48px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }
+.wsgrip i { display: block; width: 4px; height: 54px; border-radius: 2px; background: var(--muted); opacity: .5; transition: opacity .2s, height .25s var(--ios); }
+.wsgrip:hover i, .ws.dragging .wsgrip i { opacity: 1; height: 66px; }
 .ws.collapsed .wsgrip { display: none; }
 .term { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 10px; min-height: 0; }
 .term-out { flex: 1; min-height: 140px; overflow: auto; background: #111; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: 11.5px/1.55 var(--mono); white-space: pre; color: #d6d6d6; }
@@ -272,13 +272,13 @@ svg.i.sm { width: 15px; height: 15px; }
   <h1>Phone app concept: code chat, sidebar, Geist</h1>
   <div class="seg" data-set="device"><button data-v="phone">Phone</button><button data-v="ipad">iPad</button></div>
   <div class="seg" data-set="orient"><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button></div>
-  <div class="seg" data-set="screen"><button data-v="code">Code chat</button><button data-v="project">Project</button><button data-v="browser">Browser</button><button data-v="chats">Chats</button><button data-v="settings">Settings</button></div>
+  <div class="seg" data-set="screen"><button data-v="chat">Chat</button><button data-v="code">Code chat</button><button data-v="project">Project</button><button data-v="browser">Browser</button><button data-v="chats">Chats</button><button data-v="settings">Settings</button></div>
   <p class="hint">The screen is clickable: the sidebar button, the workspace button (landscape), the to-do card's grab bar, the ⋯ menu, Settings → Projects, and the chats list.</p>
 </div>
 <div class="stage"><div class="device" id="device"><div class="app" id="app"></div></div></div>
 <ul class="notes">
   <li><b>Code chat, portrait:</b> looks like a normal chat. Files, Browser, Terminal and (in a project) Run are in the ⋯ menu and open as a sheet.</li>
-  <li><b>Code chat, landscape:</b> the same chat, with a workspace column on the right that starts collapsed. The panel button in the header opens and closes it. Drag the upright grab bar on its left edge to widen it; it never gets narrower than its first size (300 px on a phone, 330 px on an iPad). Its tabs are Files, Browser and Terminal (and Run in a project).</li>
+  <li><b>Code chat, landscape:</b> the same chat, with a workspace column on the right that starts collapsed. The panel button in the header opens and closes it. Standard chats get the same column, sheet and ⋯ items (Files, Browser, Terminal) as code chats. Drag the upright grab bar on its left edge to widen it; it never gets narrower than its first size (300 px on a phone, 330 px on an iPad). Its tabs are Files, Browser and Terminal (and Run in a project).</li>
   <li><b>Task, task time and turn time</b> show only in a project (started with + New Project while Settings → Projects is on). A plain code chat shows the folder and its state.</li>
   <li><b>Settings → Projects:</b> off hides + New Project, the Projects section and the project controls, as on the PC.</li>
   <li><b>To-do card:</b> just above the message box, with the PC's centred grab bar. Folded, it shows only the current item.</li>
@@ -387,9 +387,9 @@ function header() {
     return `<header class="vhead bxhead">${large ? lead : ''}<button class="iconbtn" data-act="back">${ic('back')}</button><div class="t"><b>Browser</b><small>The PC's browser · tap the page to click</small></div>${bxTop() ? `<div class="bx-ctl">${bxControls()}</div>` : ''}</header>`;
   if (S.screen === 'chats' || S.screen === 'settings')
     return `<header class="vhead">${lead || '<span style="width:8px"></span>'}<div class="t"><b>${S.screen === 'chats' ? 'Chats' : 'Settings'}</b></div>${S.screen === 'chats' ? `<button class="iconbtn">${ic('search')}</button><button class="iconbtn">${ic('plus')}</button>` : ''}</header>`;
-  const p = project();
+  const p = project(), plain = S.screen === 'chat';
   return `<header class="vhead">${lead || '<span style="width:8px"></span>'}
-    <div class="t"><b>${p ? 'Inventory module' : 'Inventory Python Module'}</b><small>${ic('folder', 'sm')} Downloads · ${p ? 'Item 3 of 4' : 'Ready'}</small></div>
+    <div class="t"><b>${plain ? 'NVDA: rebound past $200?' : p ? 'Inventory module' : 'Inventory Python Module'}</b><small>${plain ? 'Chat · to Basalt' : `${ic('folder', 'sm')} Downloads · ${p ? 'Item 3 of 4' : 'Ready'}`}</small></div>
     ${p ? `<button class="iconbtn" title="Stop project">${ic('play')}</button>` : ''}
     <button class="iconbtn" title="View thinking">${ic('spark')}</button>
     <div class="ring" title="Context used"><span>16%</span></div>
@@ -400,6 +400,7 @@ function header() {
 }
 
 function convo() {
+  if (S.screen === 'chat') return chatConvo();
   const items = [['done', 'Write the Item dataclass with validation'], ['done', 'Inventory: add, remove, move, restock'], ['now', 'JSON save and load with shape checks'], ['', 'argparse CLI and the test suite']];
   return `<div class="convo">
     <div class="msgs"><div class="col">
@@ -422,8 +423,27 @@ function convo() {
   </div>`;
 }
 
+function chatConvo() { // a standard chat: the same workspace (Files, Browser, Terminal) as a code chat
+  return `<div class="convo">
+    <div class="msgs"><div class="col">
+      <div class="user">Will NVDA rebound and pass $200? Chart it for me.</div>
+      <p class="who-label">BASALT</p>
+      <div class="reply">
+        <div class="tool"><span class="dot"></span> Searched the web · 6 pages</div>
+        <div class="tool"><span class="dot"></span> Ran a script · saved nvda_chart.png</div>
+        <h3>NVDA: will it rebound past $200?</h3>
+        <p><b>Short answer:</b> $200 is reachable, but it's a rebound, not a certainty. The stock is near $133 to $139 after a 7.8% drop, with a 52-week range of $124.50 to $243.37.</p>
+        <ul><li><b>For:</b> mean analyst target near $242; raised 2026 and 2027 sales estimates</li><li><b>Against:</b> down 14% in a week; AI spending worries hit chip stocks</li></ul>
+      </div>
+      <p class="meta">3 min ago · Basalt · 212 tok/s</p>
+    </div></div>
+    <footer class="composer"><div class="inputwrap"><div class="ph">Enter to send, Shift+Enter for a new line</div>
+      <div class="chips"><button class="chip">${ic('plus', 'sm')}</button><span class="chip">Basalt</span><span class="chip">Effort: Medium</span><button class="mic">${ic('mic', 'sm')}</button><button class="send">${ic('send', 'sm')}</button></div></div></footer>
+  </div>`;
+}
+
 function chats() {
-  const rows = [['code', 'Inventory Python Module', 'Code · Downloads', 'code'], ['chat', 'Bitcoin 5-Year Review', 'Chat · Basalt', 'code'], ...(S.projects ? [['folder', 'Inventory module', 'Project · Item 3 of 4', 'project']] : []), ['chat', 'NVDA rebound', 'Chat · Basalt', 'code']];
+  const rows = [['code', 'Inventory Python Module', 'Code · Downloads', 'code'], ['chat', 'Bitcoin 5-Year Review', 'Chat · Basalt', 'chat'], ...(S.projects ? [['folder', 'Inventory module', 'Project · Item 3 of 4', 'project']] : []), ['chat', 'NVDA rebound', 'Chat · Basalt', 'chat']];
   return `<div class="page"><div class="col">
     ${S.projects ? `<p class="secthead">PROJECTS</p><div class="card"><button class="row" data-go="project">${ic('folder')}<span class="grow">Inventory module<small>Downloads · Item 3 of 4</small></span></button></div>` : ''}
     <p class="secthead">RECENTS</p><div class="card">${rows.filter(r => r[3] !== 'project').map(([i, t, s, go]) => `<button class="row" data-go="${go}">${ic(i)}<span class="grow">${t}<small>${s}</small></span></button>`).join('')}</div>
@@ -464,7 +484,7 @@ function render(enter = false) {
   dev.style.transform = `scale(${fit})`; dev.parentElement.style.height = (h + 28) * fit + 60 + 'px';
   const app = $('#app');
   app.className = `app ${S.device} ${land ? 'land' : 'port'}`;
-  const large = isLarge(), screen = S.screen, isChat = screen === 'code' || screen === 'project';
+  const large = isLarge(), screen = S.screen, isChat = screen === 'chat' || screen === 'code' || screen === 'project';
   const showWs = land && isChat;
   if (!wsTabs().includes(S.wsTab)) S.wsTab = 'files';
   const ws = showWs ? `<aside class="ws ${S.ws ? '' : 'collapsed'}" style="--w:${wsWidth()}px"><button class="wsgrip" data-act="grip" aria-label="Resize the column" title="Drag to resize"><i></i></button><div class="wshead"><div class="seg">${wsTabs().map(t => `<button data-ws="${t}" class="${S.wsTab === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div><button class="iconbtn" data-act="ws" title="Hide">${ic('panel', 'sm')}</button></div><div class="list">${wsBody()}</div></aside>` : '';
