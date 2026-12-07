@@ -12,9 +12,26 @@ public partial class App : Application
             var start = new System.Diagnostics.ProcessStartInfo(forward) { UseShellExecute = false };
             foreach (var arg in e.Args)
                 start.ArgumentList.Add(arg);
-            System.Diagnostics.Process.Start(start)?.Dispose();
-            Shutdown();
-            return;
+            try
+            {
+                using var child = System.Diagnostics.Process.Start(start);
+                // a plain start (--tray, --update-failed <file>, --after <pid>) is a launch; anything else (--quit, --self-test, --*-smoke) is a command whose exit code matters
+                var command = false;
+                for (var i = 0; i < e.Args.Length; i++)
+                    if (e.Args[i].Equals("--update-failed", StringComparison.OrdinalIgnoreCase) || e.Args[i].Equals("--after", StringComparison.OrdinalIgnoreCase))
+                        i++;
+                    else if (!e.Args[i].Equals("--tray", StringComparison.OrdinalIgnoreCase))
+                        command = true;
+                if (command && child is not null)
+                {
+                    child.WaitForExit();
+                    Shutdown(child.ExitCode);
+                }
+                else
+                    Shutdown();
+                return;
+            }
+            catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { LogCrash(x); } // could not start it: carry on as this exe
         }
         // --quit: the running app (in the tray or not) closes as its tray's Quit does; exit 1 when none is running
         if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
