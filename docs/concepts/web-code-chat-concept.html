@@ -127,14 +127,25 @@ svg.i.sm { width: 15px; height: 15px; }
 .mic { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); }
 
 /* the workspace column (landscape): collapsible, starts collapsed */
-.ws { width: 330px; flex: none; border-left: 1px solid var(--border); background: #1b1b1b; display: flex; flex-direction: column; transition: margin-right .4s var(--ios); }
-.ws.collapsed { margin-right: -331px; }
-.app.phone .ws { width: 300px; }
-.app.phone .ws.collapsed { margin-right: -301px; }
+.ws { width: var(--w); flex: none; border-left: 1px solid var(--border); background: #1b1b1b; display: flex; flex-direction: column; transition: margin-right .4s var(--ios); position: relative; }
+.ws.collapsed { margin-right: calc(-1px - var(--w)); }
+.ws.dragging { transition: none; user-select: none; }
+/* the resize grab bar: the to-do card's pill, turned upright, centred on the column's edge */
+.wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 64px; margin-top: -32px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }
+.wsgrip i { display: block; width: 4px; height: 36px; border-radius: 2px; background: var(--muted); opacity: .5; transition: opacity .2s, height .25s var(--ios); }
+.wsgrip:hover i, .ws.dragging .wsgrip i { opacity: 1; height: 44px; }
+.ws.collapsed .wsgrip { display: none; }
+.term { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 10px; min-height: 0; }
+.term-out { flex: 1; min-height: 140px; overflow: auto; background: #111; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: 11.5px/1.55 var(--mono); white-space: pre; color: #d6d6d6; }
+.term-out .dim { color: #777; } .term-out .ok { color: #57c08a; }
+.term-out .caret { display: inline-block; width: 7px; height: 13px; background: #d6d6d6; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.term-in { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 7px 11px; color: #7c7c7c; font: 12px var(--mono); }
 .ws .wshead { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; }
 .ws .seg { flex: 1; }
 .ws .seg button { flex: 1; font-size: 12px; padding: 4px 6px; }
-.ws .list { flex: 1; overflow: auto; padding: 4px 8px; }
+.ws .list { flex: 1; overflow: auto; padding: 4px 8px; display: flex; flex-direction: column; }
+.ws .list > .file, .ws .list > .sect { flex: none; }
 .file { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 7px; font-size: 12.5px; }
 .file:hover { background: #262626; }
 .file small { margin-left: auto; color: var(--muted); font-size: 11px; }
@@ -266,8 +277,8 @@ svg.i.sm { width: 15px; height: 15px; }
 </div>
 <div class="stage"><div class="device" id="device"><div class="app" id="app"></div></div></div>
 <ul class="notes">
-  <li><b>Code chat, portrait:</b> looks like a normal chat. Files, Browser and Run are in the ⋯ menu and open as a sheet.</li>
-  <li><b>Code chat, landscape:</b> the same chat, with a workspace column on the right that starts collapsed. The panel button in the header opens and closes it.</li>
+  <li><b>Code chat, portrait:</b> looks like a normal chat. Files, Browser, Terminal and (in a project) Run are in the ⋯ menu and open as a sheet.</li>
+  <li><b>Code chat, landscape:</b> the same chat, with a workspace column on the right that starts collapsed. The panel button in the header opens and closes it. Drag the upright grab bar on its left edge to widen it; it never gets narrower than its first size (300 px on a phone, 330 px on an iPad). Its tabs are Files, Browser and Terminal (and Run in a project).</li>
   <li><b>Task, task time and turn time</b> show only in a project (started with + New Project while Settings → Projects is on). A plain code chat shows the folder and its state.</li>
   <li><b>Settings → Projects:</b> off hides + New Project, the Projects section and the project controls, as on the PC.</li>
   <li><b>To-do card:</b> just above the message box, with the PC's centred grab bar. Folded, it shows only the current item.</li>
@@ -304,7 +315,7 @@ svg.i.sm { width: 15px; height: 15px; }
 </svg>
 
 <script>
-const S = { device: 'phone', orient: 'portrait', screen: 'code', projects: true, nav: true, drawer: false, ws: false, wsTab: 'files', todo: true, sheet: '', menu: false, sheetTab: 'files', keys: false, bxPop: false, follow: true, mouse: true, tab: 0 };
+const S = { device: 'phone', orient: 'portrait', screen: 'code', projects: true, nav: true, drawer: false, ws: false, wsTab: 'files', todo: true, sheet: '', menu: false, sheetTab: 'files', wsW: { phone: 300, ipad: 330 }, keys: false, bxPop: false, follow: true, mouse: true, tab: 0 };
 const SIZE = { phone: [390, 844], ipad: [820, 1180] };
 const ic = (id, cls = '') => `<svg class="i ${cls}"><use href="#${id}"/></svg>`;
 const $ = s => document.querySelector(s);
@@ -315,9 +326,7 @@ const files = () => `
     .map(([i, n, s]) => `<div class="file">${ic(i, 'sm')} ${n}<small>${s}</small></div>`).join('')}
   <p class="sect">CHANGES</p>
   <div class="file">${ic('file', 'sm')} inventory.py <span class="add">+403 −0</span></div>
-  <div class="file">${ic('file', 'sm')} test_inventory.py <span class="add">+637 −0</span></div>
-  <p class="sect">TERMINAL · POWERSHELL</p>
-  <div class="file" style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">PS C:\\Users\\owner\\Downloads&gt;</div>`;
+  <div class="file">${ic('file', 'sm')} test_inventory.py <span class="add">+637 −0</span></div>`;
 const TABS = [['finance.yahoo.com', 'finance.yahoo.com/quote/ANT/chart?range=1mo'], ['localhost:5173', 'localhost:5173/inventory'], ['ANT_chart.png', 'C:/Users/owner/ANT_analysis/ANT_chart.png']];
 const browser = (compact = false) => {
   const [, url] = TABS[S.tab];
@@ -355,8 +364,19 @@ const bxControls = () => `
         <div class="row"><span class="grow">Let the model use mouse and keyboard<small>Its own pointer and keys; yours stay free.</small></span><button class="sw ${S.mouse ? 'on' : ''}" data-act="mouse"></button></div>
       </div>`;
 const run = () => `<div style="padding:8px;font-size:12.5px;color:var(--muted)"><div class="tool"><span class="dot"></span> Item 2 of 4 · tests PASS · recorded in STATE.md</div><div class="tool"><span class="dot" style="background:var(--amber)"></span> Item 3 of 4 · writing the CLI</div></div>`;
-const wsTabs = () => ['files', 'browser'].concat(project() ? ['run'] : []);
-const wsBody = () => S.wsTab === 'browser' ? browser(true) : S.wsTab === 'run' ? run() : files();
+const terminal = () => `<div class="term"><div class="term-out"><span class="dim">PowerShell · C:\Users\owner\Downloads</span>
+PS&gt; python -m unittest test_inventory -q
+<span class="ok">Ran 84 tests in 0.412s</span>
+<span class="ok">OK</span>
+PS&gt; python inventory.py --file stock.json list
+SKU    NAME     QTY  PRICE
+W-01   widget    12  40.00
+B-07   bolt     300   0.25
+PS&gt; <span class="caret"></span></div>
+  <div class="term-in">Type a command</div>
+  <div class="bx-keys">${['Ctrl+C', 'Tab', '↑', '↓', 'Esc'].map(k => `<button>${k}</button>`).join('')}</div></div>`;
+const wsTabs = () => ['files', 'browser', 'terminal'].concat(project() ? ['run'] : []);
+const wsBody = () => S.wsTab === 'browser' ? browser(true) : S.wsTab === 'terminal' ? terminal() : S.wsTab === 'run' ? run() : files();
 const project = () => S.screen === 'project' && S.projects;
 
 function header() {
@@ -430,6 +450,8 @@ function sideNav() {
     <div class="foot">${r('play', 'Start Strata')}${r('gear', 'Settings', 'settings')}</div>`;
 }
 
+const WS_MIN = { phone: 300, ipad: 330 }; // the column's narrowest: its first size
+const wsWidth = () => Math.max(WS_MIN[S.device], S.wsW[S.device]);
 const isLarge = () => S.device === 'ipad' && S.orient === 'landscape';
 
 function render(enter = false) {
@@ -445,7 +467,7 @@ function render(enter = false) {
   const large = isLarge(), screen = S.screen, isChat = screen === 'code' || screen === 'project';
   const showWs = land && isChat;
   if (!wsTabs().includes(S.wsTab)) S.wsTab = 'files';
-  const ws = showWs ? `<aside class="ws ${S.ws ? '' : 'collapsed'}"><div class="wshead"><div class="seg">${wsTabs().map(t => `<button data-ws="${t}" class="${S.wsTab === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div><button class="iconbtn" data-act="ws" title="Hide">${ic('panel', 'sm')}</button></div><div class="list">${wsBody()}</div></aside>` : '';
+  const ws = showWs ? `<aside class="ws ${S.ws ? '' : 'collapsed'}" style="--w:${wsWidth()}px"><button class="wsgrip" data-act="grip" aria-label="Resize the column" title="Drag to resize"><i></i></button><div class="wshead"><div class="seg">${wsTabs().map(t => `<button data-ws="${t}" class="${S.wsTab === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div><button class="iconbtn" data-act="ws" title="Hide">${ic('panel', 'sm')}</button></div><div class="list">${wsBody()}</div></aside>` : '';
   const bodyInner = isChat ? convo() + ws : screen === 'browser' ? browser() : screen === 'chats' ? chats() : settings();
   const phonePortTabs = S.device === 'phone' && !land && !isChat && screen !== 'browser';
   const tabs = [['chats', 'chat', 'Chats'], ['code', 'code', 'Code'], ['', 'image', 'Images'], ['settings', 'gear', 'Settings']];
@@ -457,12 +479,12 @@ function render(enter = false) {
       ${phonePortTabs ? `<nav class="tabbar">${tabs.map(([go, i, t]) => `<button class="${screen === go ? 'on' : ''}" ${go ? `data-go="${go}"` : ''}>${ic(i)}${t}</button>`).join('')}</nav>` : ''}</div>
     ${!large ? `<div class="scrim ${S.drawer || S.sheet ? 'on' : ''}" data-act="close"></div><nav class="side drawer ${S.drawer ? 'open' : ''}">${sideNav()}</nav>` : `<div class="scrim ${S.sheet ? 'on' : ''}" data-act="close"></div>`}
     <div class="menu ${S.menu ? 'open' : ''}">
-      ${!land ? `<button class="navrow" data-sheet="files">${ic('file', 'sm')} Files</button><button class="navrow" data-sheet="browser">${ic('globe', 'sm')} Browser</button>${project() ? `<button class="navrow" data-sheet="run">${ic('term', 'sm')} Run</button>` : ''}<hr>` : ''}
+      ${!land ? `<button class="navrow" data-sheet="files">${ic('file', 'sm')} Files</button><button class="navrow" data-sheet="browser">${ic('globe', 'sm')} Browser</button><button class="navrow" data-sheet="terminal">${ic('term', 'sm')} Terminal</button>${project() ? `<button class="navrow" data-sheet="run">${ic('term', 'sm')} Run</button>` : ''}<hr>` : ''}
       <button class="navrow">${ic('folder', 'sm')} Folders…</button>${project() ? `<button class="navrow">${ic('file', 'sm')} Edit PROJECT.md</button>` : ''}<button class="navrow">${ic('search', 'sm')} Rename</button>
     </div>
     <div class="sheet ${S.sheet ? 'open' : ''}"><button class="grab" data-act="close"><i></i></button>
       <div class="seg" style="margin:0 6px 8px">${wsTabs().map(t => `<button data-sheet="${t}" class="${S.sheetTab === t ? 'on' : ''}" style="flex:1">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-      <div class="list" style="display:flex;flex-direction:column;min-height:300px">${S.sheetTab === 'browser' ? browser(true) : S.sheetTab === 'run' ? run() : files()}</div></div>`;
+      <div class="list" style="display:flex;flex-direction:column;min-height:300px">${S.sheetTab === 'browser' ? browser(true) : S.sheetTab === 'terminal' ? terminal() : S.sheetTab === 'run' ? run() : files()}</div></div>`;
   app.classList.toggle('navopen', S.nav);
   if (enter) app.querySelector('.body').classList.add('enter');
   document.querySelectorAll('.bar .seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[seg.dataset.set] === b.dataset.v)));
@@ -503,6 +525,7 @@ document.addEventListener('click', e => {
     if (a !== 'bxpop' && a !== 'follow' && a !== 'mouse') S.bxPop = false;
     sync(); return;
   }
+  if (a === 'grip') return;
   if (a === 'drawer') { S.drawer = true; sync(); return; }
   if (a === 'close') { S.drawer = false; S.sheet = ''; sync(); return; }
   if (t.dataset.sheet) { // the portrait sheet: draw its content, then slide it up
@@ -518,6 +541,18 @@ document.addEventListener('click', e => {
   const go = t.dataset.go;
   if (go) { S.sheet = ''; S.drawer = false; S.screen = go === 'project' && !S.projects ? 'code' : go; }
   render(!!go || a === 'back');
+});
+// Dragging the grab bar resizes the column: no narrower than its first size, no wider than 60% of the screen.
+document.addEventListener('pointerdown', e => {
+  const grip = e.target.closest('.wsgrip');
+  if (!grip) return;
+  e.preventDefault();
+  const ws = grip.parentElement, body = ws.parentElement, k = body.getBoundingClientRect().width / body.offsetWidth;
+  const right = body.getBoundingClientRect().right;
+  ws.classList.add('dragging'); grip.setPointerCapture(e.pointerId);
+  const move = ev => { const w = Math.round((right - ev.clientX) / k); S.wsW[S.device] = Math.min(Math.round(body.offsetWidth * .6), Math.max(WS_MIN[S.device], w)); ws.style.setProperty('--w', S.wsW[S.device] + 'px'); };
+  const up = () => { ws.classList.remove('dragging'); grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); };
+  grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up);
 });
 addEventListener('resize', render);
 render();
