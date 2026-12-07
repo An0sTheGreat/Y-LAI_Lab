@@ -88,7 +88,7 @@ export let mountWs = () => {};
 
 /* ---------- the DOM part ---------- */
 if (typeof document !== 'undefined') {
-  const { fail, confirmSheet, openSheet } = await import('./main.js');
+  const { fail, confirmSheet, openSheet, pinned, landscape } = await import('./main.js');
   const $ = s => document.querySelector(s);
   let pc = 0; // bumped on a PC switch: answers from the earlier PC are dropped
   document.addEventListener('ao:pc', () => { pc++; term.stop(); term.reset(); page.stop(); });
@@ -256,6 +256,7 @@ if (typeof document !== 'undefined') {
       if (bbar.parentElement !== to) { popOpen(false); to.append(bbar); }
     };
     addEventListener('resize', () => placeBar());
+    for (const q of [pinned, landscape]) q.addEventListener('change', () => placeBar()); // after main.js has set body.pinned/.landscape: resize fires first
     placeBar();
     return { stop: poll.stop };
   })();
@@ -298,6 +299,7 @@ if (typeof document !== 'undefined') {
     if (open) { tab(open.dataset.wsopen); openSheet('sheet-ws'); }
   });
   addEventListener('resize', place);
+  for (const q of [pinned, landscape]) q.addEventListener('change', place); // a rotation: resize fires before body.pinned/.landscape change
   // Dragging the grab bar resizes the column.
   ws.querySelector('.wsgrip').addEventListener('pointerdown', e => {
     e.preventDefault();

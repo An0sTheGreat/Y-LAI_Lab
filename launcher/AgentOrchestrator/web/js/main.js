@@ -247,7 +247,7 @@ if (vv) {
 }
 
 /* ---------- landscape: a phone on its side (short and wide) gets the rail layout ---------- */
-const landscape = matchMedia('(orientation: landscape) and (max-height: 560px)');
+export const landscape = matchMedia('(orientation: landscape) and (max-height: 560px)');
 const applyLandscape = () => document.body.classList.toggle('landscape', landscape.matches);
 landscape.addEventListener('change', applyLandscape);
 applyLandscape();

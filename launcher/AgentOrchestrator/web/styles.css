@@ -969,7 +969,7 @@ html { background-color: #1E1E1E; }
 @media (min-width: 768px) and (min-height: 561px) {
   .shell { max-width: none; }
   #view-chat .msgs { max-width: 780px; width: 100%; margin: 0 auto; }
-  #view-chat .composer .inputwrap { max-width: 780px; margin-left: auto; margin-right: auto; }
+  #view-chat .composer :is(.inputwrap, .todo) { max-width: 780px; margin-left: auto; margin-right: auto; }
   .spage .vbody { padding-left: max(18px, calc((100% - 780px) / 2)); padding-right: max(18px, calc((100% - 780px) / 2)); }
   #view-chats .vbody { padding-left: max(18px, calc((100% - 1040px) / 2)); padding-right: max(18px, calc((100% - 1040px) / 2)); }
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; }
