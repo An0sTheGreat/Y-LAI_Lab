@@ -35,7 +35,7 @@ public partial class MainWindow
         tray.BalloonTipClicked += (_, _) => ShowFromTray();
         Closed += (_, _) => tray.Dispose(); // the tray icon goes with the app
         SourceInitialized += (_, _) => HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(TrayCloseHook);
-        // "Agent Orchestrator.exe --quit" sets this event: the real close, as Quit (a hidden window has no main window to close)
+        // "Y-LAI Lab.exe --quit" sets this event: the real close, as Quit (a hidden window has no main window to close)
         var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEvent);
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(Quit), null, Timeout.Infinite, executeOnlyOnce: false);
         Closed += (_, _) => quit.Dispose();
