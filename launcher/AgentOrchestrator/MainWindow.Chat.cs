@@ -317,7 +317,7 @@ public partial class MainWindow
         return menu;
     }
 
-    // Picking a worker makes it Chat's target, or the open Code conversation's (saved with it; a new one starts on the lead).
+    // Picking a worker makes it Chat's target, or the open Code conversation's (saved with it; a new one starts on the last pick).
     private void PickWorker(Conversation c, string role)
     {
         if (c.IsCode)
@@ -326,6 +326,8 @@ public partial class MainWindow
                 return;
             conv.Worker = role;
             StoreDo(() => _store.Save(conv));
+            _settings.CodeTalkWorker = role; // the next new Code conversation starts on it too
+            _settings.Save();
         }
         else
         {

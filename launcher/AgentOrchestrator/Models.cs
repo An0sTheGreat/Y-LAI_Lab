@@ -268,9 +268,11 @@ internal sealed class AppSettings
     public string ProfileName { get; set; } = "";
     public string ProfilePicture { get; set; } = "";
     public DateTime ProfileChanged { get; set; } // UTC, when the name or picture was last edited here or taken from another PC
-    // The Chat view's target worker id (it may delegate to the others). The Code view always talks to the Planner, the lead.
-    // Older settings files' ChatMode / CodeMode / CodeWorker are ignored on load.
+    // The Chat view's target worker id (it may delegate to the others). Older settings files' ChatMode / CodeMode / CodeWorker are
+    // ignored on load.
     public string ChatWorker { get; set; } = "planner";
+    // The worker last picked in Code's chip: a new Code conversation starts on it (each conversation keeps its own afterwards).
+    public string CodeTalkWorker { get; set; } = "planner";
     // Thinking effort sent with Chat and Code messages: "" (the model's default), off, low, medium, high or max.
     public string ChatEffort { get; set; } = "";
     public string ActivePreset { get; set; } = "";     // the Code preset last applied or saved: "Save to current preset" overwrites it

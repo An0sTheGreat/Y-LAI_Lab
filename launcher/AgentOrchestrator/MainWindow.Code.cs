@@ -17,7 +17,7 @@ public partial class MainWindow
 
     // The conversation's worker: the lead (it does the work and may delegate to the other workers), or the worker a chat
     // talked to before it worked in a folder (a Remote API model, say), while it is set up.
-    private RoleCard? CodeTarget() => TalkTarget(_codeConv?.Worker);
+    private RoleCard? CodeTarget() => TalkTarget(_codeConv?.Worker ?? _settings.CodeTalkWorker); // no conversation yet: the last pick
 
     // A project run or a Code reply keeps working while the user opens another Code conversation: its view and state are parked
     // off screen and keep collecting its output; opening that conversation again brings them back (as ParkChatTurn does for Chat).
@@ -626,7 +626,14 @@ public partial class MainWindow
     {
         if (_codeConv is not null)
             return true;
-        if (!StoreDo(() => _codeConv = _store.Create(project)) || _codeConv is null)
+        if (!StoreDo(() =>
+            {
+                if ((_codeConv = _store.Create(project)) is { } made)
+                {
+                    made.Worker = TalkTarget(_settings.CodeTalkWorker)?.Role ?? "planner"; // the last pick, not always the lead
+                    _store.Save(made);
+                }
+            }) || _codeConv is null)
             return false;
         _settings.LastConversation = _codeConv.Id;
         _settings.Save();
