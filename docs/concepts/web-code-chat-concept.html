@@ -129,6 +129,38 @@ svg.i.sm { width: 15px; height: 15px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 8px; padding: 3px 9px; font-size: 12px; color: #cfcfcf; }
 .send { margin-left: auto; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; color: #fff; }
 .mic { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); }
+/* the message box's controls: an iPad keeps every control on one line with the mic and send; a phone puts the camera,
+   mic and send beside the text and the four controls on the line under it (Research moves into the options sheet) */
+.mic + .send, .cam + .mic { margin-left: 0; }
+.cam { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); }
+.phrow { display: flex; align-items: center; gap: 2px; }
+.phrow .ph { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
+.phrow + .chips { margin-top: 6px; gap: 4px; }
+.chip.on { border-color: var(--accent); color: #cfe0ff; }
+.chip.sq { padding: 3px 6px; }
+.chips .chip { white-space: nowrap; }
+.opts .chips { flex-wrap: wrap; margin: 0 4px 4px; }
+.opts .chip { padding: 7px 12px; font-size: 13px; }
+.opts .secthead { margin-top: 10px; }
+/* the PC switcher: the name is the dropdown; open, each PC has a pencil to rename it (on this phone or iPad only) */
+.pcsw { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: 13.5px; font-weight: 600; text-align: left; padding: 4px 6px; margin-left: -6px; border-radius: 8px; }
+.side-top:has(.pcsw) { padding-right: 8px; gap: 4px; }
+.pcsw:hover { background: #2f2f2f; }
+.pcsw b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcsw .chev { flex: none; color: var(--muted); transition: transform .3s var(--ios); }
+.pcsw.open .chev { transform: rotate(180deg); }
+.pclist { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .35s var(--ios); border-bottom: 1px solid transparent; }
+.pclist > div { overflow: hidden; }
+.pclist.open { grid-template-rows: 1fr; border-bottom-color: var(--border); }
+.pcrow { display: flex; align-items: center; gap: 7px; padding: 7px 8px 7px 16px; font-size: 12.5px; }
+.pcrow .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcrow .nm small { display: block; color: var(--muted); font-size: 10.5px; font-weight: 400; }
+.pcrow .ok { color: var(--text); font-size: 12px; }
+.pcrow .live { width: 7px; height: 7px; border-radius: 50%; background: #5a5a5a; flex: none; }
+.pcrow .live.up { background: var(--accent); }
+.pcrow .iconbtn { width: 28px; height: 28px; }
+.pcrow input { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--accent); border-radius: 7px; padding: 5px 8px; font: inherit; color: var(--text); outline: none; }
+.pcrow.new { color: var(--muted); padding-top: 9px; padding-bottom: 10px; }
 
 /* the workspace column (landscape): collapsible, starts collapsed */
 .ws { width: var(--w); flex: none; border-left: 1px solid var(--border); background: #1b1b1b; display: flex; flex-direction: column; transition: margin-right .4s var(--ios); position: relative; }
@@ -286,6 +318,10 @@ svg.i.sm { width: 15px; height: 15px; }
   <li><b>Task, task time and turn time</b> show only in a project (started with + New Project while Settings → Projects is on). A plain code chat shows the folder and its state.</li>
   <li><b>Settings → Projects:</b> off hides + New Project, the Projects section and the project controls, as on the PC.</li>
   <li><b>To-do card:</b> just above the message box, with the PC's centred grab bar. Folded, it shows only the current item.</li>
+  <li><b>Message box, iPad:</b> the options button, the model picker, Vision, Research and Effort sit on one line with the mic and send, so the box is two lines tall: the text, then the controls.</li>
+  <li><b>Message box, phone:</b> the camera, mic and send sit at the end of the text line; the options button, the model picker, Vision and Effort share the line under it. Research is a switch in the options sheet only.</li>
+  <li><b>Options button:</b> sliders instead of +, since it opens a whole set of options (attachments, Web search, Research, Vision, image settings), not only files. Tap it to see the sheet.</li>
+  <li><b>PC switcher:</b> the sidebar's top is the PC's name with its chevron (★ marks the primary), with no "primary" label, so the name has room. Open, each PC has a pencil: rename it here (Enter keeps it, Escape cancels, blank goes back to its own name). The new name shows on this device only, with the PC's own name under it.</li>
   <li><b>Sidebar:</b> on an iPad in landscape it is pinned and can be collapsed (the button at its top; the same button in the header brings it back). Smaller screens keep today's slide-over drawer, and a phone in landscape keeps its rail.</li>
   <li><b>Browser:</b> the page fills the whole screen edge to edge, as Safari shows a site; the PC's tab is sized to match. A picture opened in it (the ANT_chart.png tab) keeps its shape and fits the screen on a dark background. On a phone in landscape and on an iPad, Keyboard, Follow the model, reload and ⋯ sit at the right of the Browser header, so the page reaches the bottom of the screen; a phone in portrait keeps them in a bar under the page. Tabs and the address share one line, tapping the page clicks there (a ring shows where), and typing and keys sit in a Keyboard tray that slides open. Follow the model and mouse-and-keyboard are in the ⋯ menu. In the workspace column and the portrait sheet it shows smaller, with a button to open it full screen.</li>
   <li><b>Motion:</b> only buttons press in; cards and rows stay still. A switch's knob moves like liquid: held, it stretches; flipped, it pours across stretched toward where it goes and wobbles to a stop. The to-do card folds and unfolds quickly and smoothly, at the same speed as the sidebar. Menus pop with a spring; sheets, the drawer, the sidebar and the workspace column slide on iOS's curve.</li>
@@ -301,6 +337,14 @@ svg.i.sm { width: 15px; height: 15px; }
   <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></symbol>
   <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1116 0"/><path d="M12 17l4-5"/></symbol>
+  <symbol id="orb" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="pencil" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></symbol>
+  <symbol id="clip" viewBox="0 0 24 24"><path d="M20 11l-8 8a5 5 0 01-7-7l8-8a3.5 3.5 0 015 5l-8 8a2 2 0 01-3-3l7-7"/></symbol>
   <symbol id="send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
@@ -319,7 +363,8 @@ svg.i.sm { width: 15px; height: 15px; }
 </svg>
 
 <script>
-const S = { device: 'phone', orient: 'portrait', screen: 'code', projects: true, nav: true, drawer: false, ws: false, wsTab: 'files', todo: true, sheet: '', menu: false, sheetTab: 'files', wsW: { phone: 300, ipad: 330 }, keys: false, bxPop: false, follow: true, mouse: true, tab: 0 };
+const S = { device: 'phone', orient: 'portrait', screen: 'code', projects: true, nav: true, drawer: false, ws: false, wsTab: 'files', todo: true, sheet: '', menu: false, sheetTab: 'files', wsW: { phone: 300, ipad: 330 }, keys: false, bxPop: false, follow: true, mouse: true, tab: 0, vision: true, research: false, search: true, pcs: false, renaming: -1 };
+const PCS = [{ name: 'MY-RIG', alias: '', primary: true, up: true }, { name: 'DESKTOP-VIA1O9G', alias: '', primary: false, up: false }];
 const SIZE = { phone: [390, 844], ipad: [820, 1180] };
 const ic = (id, cls = '') => `<svg class="i ${cls}"><use href="#${id}"/></svg>`;
 const $ = s => document.querySelector(s);
@@ -422,8 +467,7 @@ function convo() {
     </div></div>
     <div class="todo ${S.todo ? '' : 'folded'}"><button class="grab" data-act="todo" title="${S.todo ? 'Fold' : 'Unfold'} the to-do list"><i></i></button>
       <ol>${items.map(([c, t]) => `<li class="${c}"><span class="box">${c === 'done' ? '✓' : ''}</span><span>${t}</span>${c === 'now' ? '<span class="cnt">2 of 4</span>' : ''}</li>`).join('')}</ol></div>
-    <footer class="composer"><div class="inputwrap"><div class="ph">Enter to send, Shift+Enter for a new line</div>
-      <div class="chips"><button class="chip">${ic('plus', 'sm')}</button><span class="chip">Effort: Medium</span><button class="mic">${ic('mic', 'sm')}</button><button class="send">${ic('send', 'sm')}</button></div></div></footer>
+    ${composer('Lead')}
   </div>`;
 }
 
@@ -441,9 +485,35 @@ function chatConvo() { // a standard chat: the same workspace (Files, Browser, T
       </div>
       <p class="meta">3 min ago · Basalt · 212 tok/s</p>
     </div></div>
-    <footer class="composer"><div class="inputwrap"><div class="ph">Enter to send, Shift+Enter for a new line</div>
-      <div class="chips"><button class="chip">${ic('plus', 'sm')}</button><span class="chip">Basalt</span><span class="chip">Effort: Medium</span><button class="mic">${ic('mic', 'sm')}</button><button class="send">${ic('send', 'sm')}</button></div></div></footer>
+    ${composer('Basalt')}
   </div>`;
+}
+
+// The message box. The options button (sliders: it holds attachments, Web search, Research, Tools, Vision and image
+// settings, not only files) opens the options sheet.
+function composer(model) {
+  const opts = `<button class="chip sq" data-sheet="opts" title="Options">${ic('tune', 'sm')}</button>`;
+  const pick = `<button class="chip">${ic('orb', 'sm')} ${model} ${ic('down', 'sm')}</button>`;
+  const vision = `<button class="chip ${S.vision ? 'on' : ''}" data-act="vision">${ic('eye', 'sm')} Vision</button>`;
+  const effort = `<button class="chip">${ic('gauge', 'sm')} Effort: High</button>`;
+  const mic = `<button class="mic">${ic('mic', 'sm')}</button><button class="send">${ic('send', 'sm')}</button>`;
+  const ph = '<div class="ph">Enter to send, Shift+Enter for a new line</div>';
+  if (S.device === 'ipad') return `<footer class="composer"><div class="inputwrap">${ph}
+      <div class="chips">${opts}${pick}${vision}<button class="chip ${S.research ? 'on' : ''}" data-act="research">${ic('search', 'sm')} Research</button>${effort}${mic}</div></div></footer>`;
+  return `<footer class="composer"><div class="inputwrap"><div class="phrow">${ph}<button class="cam">${ic('camera', 'sm')}</button>${mic}</div>
+      <div class="chips">${opts}${pick}${vision}${effort}</div></div></footer>`;
+}
+
+// The options sheet: on a phone Research lives here only; Camera sits in the box on a phone, here on an iPad.
+function optsSheet() {
+  const sw = (act, t, sub) => `<div class="row"><span class="grow">${t}<small>${sub}</small></span><button class="sw ${S[act] ? 'on' : ''}" data-act="${act}" aria-label="${t}"></button></div>`;
+  return `<div class="opts"><p class="secthead">ATTACH</p>
+    <div class="chips"><button class="chip">${ic('clip', 'sm')} Photos</button>${S.device === 'ipad' ? `<button class="chip">${ic('camera', 'sm')} Camera</button>` : ''}</div>
+    <p class="secthead">EXTRAS</p><div class="card">
+      ${sw('search', 'Web search', 'web_search · fetch_page')}
+      ${sw('research', 'Research', 'Plans, searches and reads many pages, then a report with sources')}
+      ${sw('vision', 'Vision', 'Send photos to the model')}</div>
+    <p class="secthead">IMAGE GEN</p><div class="card"><div class="row"><span class="grow">Model<small>Qwen-Image</small></span>${ic('down', 'sm')}</div></div></div>`;
 }
 
 function chats() {
@@ -466,8 +536,13 @@ function settings() {
 
 function sideNav() {
   const r = (i, t, go = '') => `<button class="navrow" ${go ? `data-go="${go}"` : ''}>${ic(i)} ${t}</button>`;
-  return `<div class="side-top"><div class="avatar">R</div><div class="who">you@example.com<small>tail0000.ts.net</small></div>
+  const nm = pc => (pc.primary ? '★ ' : '') + (pc.alias || pc.name);
+  const pcRow = (pc, k) => S.renaming === k
+    ? `<div class="pcrow"><input data-rename value="${pc.alias || pc.name}" placeholder="${pc.name}"><button class="iconbtn" data-act="renamed" title="Save">✓</button></div>`
+    : `<div class="pcrow"><span class="nm">${nm(pc)}${pc.alias ? `<small>${pc.name}</small>` : ''}</span>${k === 0 ? '<span class="ok">✓</span>' : ''}<span class="live ${pc.up ? 'up' : ''}"></span><button class="iconbtn" data-rename="${k}" title="Rename on this device">${ic('pencil', 'sm')}</button></div>`;
+  return `<div class="side-top"><button class="pcsw ${S.pcs ? 'open' : ''}" data-act="pcs"><b>${nm(PCS[0])}</b><span class="chev">${ic('down', 'sm')}</span></button>
       ${isLarge() ? `<button class="iconbtn" data-act="nav" title="Collapse the sidebar">${ic('sidebar')}</button>` : ''}</div>
+    <div class="pclist ${S.pcs ? 'open' : ''}"><div>${PCS.map(pcRow).join('')}<div class="pcrow new">${ic('plus', 'sm')} New</div></div></div>
     <div class="grow">${r('plus', 'New chat', 'code')}${S.projects ? r('folder', 'New Project', 'project') : ''}
       <p class="navhead">CHATS</p>${r('chat', 'Chats', 'chats')}${r('code', 'Code', 'code')}${r('image', 'Images')}
       <p class="navhead">PCS</p>${r('pulse', 'System monitoring')}${r('brain', 'Memory')}${r('globe', 'Knowledge')}</div>
@@ -507,8 +582,8 @@ function render(enter = false) {
       <button class="navrow">${ic('folder', 'sm')} Folders…</button>${project() ? `<button class="navrow">${ic('file', 'sm')} Edit PROJECT.md</button>` : ''}<button class="navrow">${ic('search', 'sm')} Rename</button>
     </div>
     <div class="sheet ${S.sheet ? 'open' : ''}"><button class="grab" data-act="close"><i></i></button>
-      <div class="seg" style="margin:0 6px 8px">${wsTabs().map(t => `<button data-sheet="${t}" class="${S.sheetTab === t ? 'on' : ''}" style="flex:1">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-      <div class="list" style="display:flex;flex-direction:column;min-height:300px">${S.sheetTab === 'browser' ? browser(true) : S.sheetTab === 'terminal' ? terminal() : S.sheetTab === 'run' ? run() : files()}</div></div>`;
+      ${S.sheetTab === 'opts' ? optsSheet() : `<div class="seg" style="margin:0 6px 8px">${wsTabs().map(t => `<button data-sheet="${t}" class="${S.sheetTab === t ? 'on' : ''}" style="flex:1">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
+      <div class="list" style="display:flex;flex-direction:column;min-height:300px">${S.sheetTab === 'browser' ? browser(true) : S.sheetTab === 'terminal' ? terminal() : S.sheetTab === 'run' ? run() : files()}</div>`}</div>`;
   app.classList.toggle('navopen', S.nav);
   if (enter) app.querySelector('.body').classList.add('enter');
   document.querySelectorAll('.bar .seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[seg.dataset.set] === b.dataset.v)));
@@ -529,9 +604,18 @@ function sync() {
   all('.bx-tray', el => el.classList.toggle('open', S.keys));
   all('.bx-model', el => el.classList.toggle('off', !S.follow));
   all('.vhead [data-act="ws"]', el => el.classList.toggle('on', S.ws));
-  for (const [act, on] of [['keys', S.keys], ['follow', S.follow], ['mouse', S.mouse], ['projects', S.projects]])
+  all('.pcsw', el => el.classList.toggle('open', S.pcs));
+  all('.pclist', el => el.classList.toggle('open', S.pcs));
+  for (const [act, on] of [['keys', S.keys], ['follow', S.follow], ['mouse', S.mouse], ['projects', S.projects], ['vision', S.vision], ['research', S.research], ['search', S.search]])
     all(`[data-act="${act}"]`, el => el.classList.toggle('on', on));
 }
+// Renaming a PC: Enter or ✓ keeps the name (blank goes back to the PC's own), Escape leaves it as it was.
+function rename(keep = true) {
+  const i = document.querySelector('input[data-rename]');
+  if (keep && i) { const v = i.value.trim(); PCS[S.renaming].alias = v === PCS[S.renaming].name ? '' : v; }
+  S.renaming = -1; render();
+}
+document.addEventListener('keydown', e => { if (e.target.matches('input[data-rename]') && (e.key === 'Enter' || e.key === 'Escape')) rename(e.key === 'Enter'); });
 const later = f => requestAnimationFrame(() => requestAnimationFrame(f)); // after the new markup has painted, so the change animates
 
 document.addEventListener('click', e => {
@@ -541,7 +625,7 @@ document.addEventListener('click', e => {
   if (!t) { if (S.menu || S.bxPop) { S.menu = S.bxPop = false; sync(); } return; }
   const set = t.closest('.bar .seg');
   if (set) { S[set.dataset.set] = t.dataset.v; S.drawer = S.menu = S.bxPop = false; S.sheet = ''; render(true); return; }
-  const a = t.dataset.act, flips = { nav: 'nav', ws: 'ws', todo: 'todo', keys: 'keys', follow: 'follow', mouse: 'mouse', projects: 'projects', menu: 'menu', bxpop: 'bxPop' };
+  const a = t.dataset.act, flips = { nav: 'nav', ws: 'ws', todo: 'todo', keys: 'keys', follow: 'follow', mouse: 'mouse', projects: 'projects', menu: 'menu', bxpop: 'bxPop', vision: 'vision', research: 'research', search: 'search', pcs: 'pcs' };
   if (a in flips) {
     S[flips[a]] = !S[flips[a]];
     if (t.classList.contains('sw')) { document.querySelectorAll(`.sw[data-act="${a}"]`).forEach(w => { w.classList.remove('moved'); void w.offsetWidth; w.classList.add('moved'); }); }
@@ -550,6 +634,8 @@ document.addEventListener('click', e => {
     sync(); return;
   }
   if (a === 'grip') return;
+  if (t.dataset.rename) { S.renaming = +t.dataset.rename; render(); const i = document.querySelector('input[data-rename]'); i.focus(); i.select(); return; }
+  if (a === 'renamed') { rename(); return; }
   if (a === 'drawer') { S.drawer = true; sync(); return; }
   if (a === 'close') { S.drawer = false; S.sheet = ''; sync(); return; }
   if (t.dataset.sheet) { // the portrait sheet: draw its content, then slide it up
