@@ -163,11 +163,14 @@ document.addEventListener('click', e => {
 });
 
 /* ---------- composer: a resting pill until tapped, grows with its text (composer.js: send, the + sheet, / completion) ---------- */
+// An iPad or a computer in landscape: always the full box, as on the PC; a phone keeps the pill.
+const wideBox = matchMedia('(orientation: landscape) and (min-width: 768px) and (min-height: 561px)');
 $$('.composer').forEach(footer => {
   const box = footer.querySelector('textarea'), wrap = footer.querySelector('.inputwrap');
   if (!box || !wrap) return;
-  const collapse = () => { if (document.activeElement !== box && !box.value.trim()) footer.classList.add('collapsed'); };
-  footer.classList.add('collapsed');
+  const collapse = () => { if (!wideBox.matches && document.activeElement !== box && !box.value.trim()) footer.classList.add('collapsed'); };
+  collapse();
+  wideBox.addEventListener('change', () => wideBox.matches ? footer.classList.remove('collapsed') : collapse());
   wrap.addEventListener('click', () => { if (footer.classList.contains('collapsed')) { footer.classList.remove('collapsed'); box.focus(); } });
   box.addEventListener('focus', () => footer.classList.remove('collapsed'));
   box.addEventListener('blur', () => setTimeout(collapse, 120));
