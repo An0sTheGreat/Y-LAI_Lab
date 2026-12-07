@@ -4,6 +4,14 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## c4c36ee — 2026-12-07
+- The phone app's chats and code chats live in the left panel, as on the PC, grouped and foldable, with your lifetime tokens at its foot. The app opens to a new empty chat.
+- On an iPad or a computer in landscape, a new chat shows "Start a conversation" with the message box centred; phones and portrait keep the box at the bottom.
+- The phone's PC switcher marks the primary PC with a ★.
+- A Camera button beside Photos takes a picture with the phone's camera and attaches it to the chat.
+- The phone's back gesture on an open chat opens the panel and keeps the chat, as the header's back arrow does.
+- A picture from an earlier message can still be opened by the model later in the chat: its path stays in the message and the model opens it when needed.
+
 ## 0ada1be — 2026-12-07
 - The phone app has a new look: Geist type throughout, themed scroll bars, no line above the message box, and smooth iOS-style switches.
 - On an iPad or a computer in landscape, the phone app's sidebar is narrower and can be hidden, and the header lines meet the sidebar's as one straight line.
