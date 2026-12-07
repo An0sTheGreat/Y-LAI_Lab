@@ -53,13 +53,14 @@ function tabTo(name) { router.reset([{ name: name.replace(/^view-/, ''), params:
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-open],[data-go],[data-back],[data-drawer],[data-sheet],[data-close],[data-newchat],[data-retry]');
+  const el = e.target.closest('[data-open],[data-go],[data-back],[data-drawer],[data-nav],[data-sheet],[data-close],[data-newchat],[data-retry]');
   if (!el) return;
   if (el.dataset.go) go(el.dataset.go);
   else if (el.classList.contains('tab')) tabTo(el.dataset.open);
   else if (el.dataset.open) go(el.dataset.open);
   else if (el.hasAttribute('data-back')) back();
   else if (el.hasAttribute('data-drawer')) toggleDrawer();
+  else if (el.hasAttribute('data-nav')) toggleNav();
   else if (el.hasAttribute('data-newchat')) { router.reset([{ name: 'chats', params: {} }, { name: 'chat', params: { id: null } }]); render(); }
   else if (el.dataset.sheet) openSheet(el.dataset.sheet);
   else if (el.hasAttribute('data-close')) closeOverlays();
@@ -252,10 +253,25 @@ landscape.addEventListener('change', applyLandscape);
 applyLandscape();
 // A tablet wide enough (an iPad in landscape, a 13" in portrait): the drawer stays pinned on the left as a sidebar.
 export const pinned = matchMedia('(min-width: 1000px) and (min-height: 561px)');
+// Its header's sidebar button slides it away, the same button in every screen's header brings it back; remembered on this device.
+const NAV = 'sidebarHidden';
+try { document.body.classList.toggle('navhidden', localStorage.getItem(NAV) === '1'); } catch {}
+const syncSidebar = () => {
+  const away = !pinned.matches || document.body.classList.contains('navhidden');
+  $('#drawer').setAttribute('aria-hidden', String(away));
+  $('#drawer').inert = pinned.matches && away; // slid away: out of the tab order too
+};
+function toggleNav() {
+  const hidden = document.body.classList.toggle('navhidden');
+  document.body.classList.add('navslide'); // animates only from these buttons
+  try { localStorage.setItem(NAV, hidden ? '1' : '0'); } catch {}
+  syncSidebar();
+}
 const applyPinned = () => {
   document.body.classList.toggle('pinned', pinned.matches);
+  document.body.classList.remove('navslide');
   if (pinned.matches) closeOverlays();
-  $('#drawer').setAttribute('aria-hidden', String(!pinned.matches));
+  syncSidebar();
 };
 pinned.addEventListener('change', applyPinned);
 applyPinned();

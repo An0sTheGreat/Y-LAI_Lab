@@ -35,3 +35,14 @@ test('switches are the iOS switch with the liquid flip on .moved', () => {
   assert.match(css, /@keyframes dropOn \{/);
   assert.match(css, /@keyframes dropOff \{/);
 });
+
+test('the pinned sidebar is 216 px, slides away on body.navhidden, and its header ends on the screens\' header line', () => {
+  assert.match(css, /body\.pinned \.drawer \{ width: 216px;/);
+  assert.match(css, /body\.pinned \.shell > [^{]+\{ margin-left: 216px; \}/);
+  assert.match(css, /body\.pinned\.navhidden \.drawer \{ transform: translateX\(-101%\); \}/);
+  assert.match(css, /body\.pinned\.navslide \.drawer \{ transition: transform \.4s var\(--ios\); \}/);
+  assert.match(css, /body\.pinned \{ --head: 61px;/);
+  assert.match(css, /body\.pinned \.drawer-top \{ height: calc\(var\(--top\) \+ var\(--head\)\);/);
+  assert.match(css, /body\.pinned \.vhead \{ height: var\(--head\); min-height: var\(--head\); max-height: var\(--head\);/);
+  assert.match(css, /body\.pinned #view-code \.vhead \{ flex-wrap: nowrap; \}/);
+});

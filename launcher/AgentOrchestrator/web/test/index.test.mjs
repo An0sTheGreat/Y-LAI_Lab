@@ -48,3 +48,15 @@ test("a regular chat's header has the Browser button just left of the thinking t
   assert.match(html, /<section class="view immersive" id="view-browser">[\s\S]*id="browserhost"/);
   assert.match(section('view-code'), /id="pane-browser">\s*<div class="vbody nopad" id="browserbody">/);
 });
+
+test("every screen's header starts with the Show the sidebar button, and the sidebar's header has the one that collapses it", () => {
+  const views = html.match(/<section class="view[^"]*" id="view-[^"]+"/g);
+  assert.equal(views.length, 20);
+  for (const v of views) {
+    const id = v.match(/id="([^"]+)"/)[1], s = section(id);
+    assert.match(s, /<header class="vhead">\s*<button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"\/>/, id);
+  }
+  const top = html.slice(html.indexOf('class="drawer-top"'), html.indexOf('class="drawer-body"'));
+  assert.match(top, /<button class="iconbtn sm navhide" data-nav aria-label="Collapse the sidebar">/);
+  assert.match(html, /<symbol id="i-sidebar" viewBox="0 0 24 24">/);
+});

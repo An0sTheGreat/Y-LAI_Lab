@@ -734,6 +734,8 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .drawer-top small { color: var(--muted); font-size: 11px; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--card); border: 1px solid var(--border); display: grid; place-items: center; font-weight: 600; font-size: 13px; flex: none; }
 .drawer-top .iconbtn { margin-left: auto; }
+.drawer-top > div { flex: 1; min-width: 0; } /* a long account name or tailnet ends in an ellipsis */
+.drawer-top > div b, .drawer-top > div small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 12px 10px; }
 .drawer-body .secthead { margin: 16px 6px 6px; }
 .drawer-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--text); }
@@ -945,11 +947,26 @@ html { background-color: #1E1E1E; }
   .sheet .grab { display: none; }
   .toast { bottom: 84px; }
 }
-/* pinned (1000 px and wider): the drawer is a sidebar beside the screens and the tab bar; no menu buttons */
-body.pinned .shell > :not(.drawer):not(.scrim):not(.sheet):not(.toast) { margin-left: 290px; }
-body.pinned .drawer { width: 290px; transform: none; transition: none; z-index: 1; }
-body.pinned .drawer-top { padding-top: calc(env(safe-area-inset-top) + 14px); } /* below the iPad's status bar, as the screens beside it */
-@media (display-mode: standalone) { body.pinned .drawer-top { padding-top: calc(env(safe-area-inset-top) + 26px); } }
+/* pinned (1000 px and wider): the drawer is a sidebar beside the screens and the tab bar; no menu buttons. The sidebar button at
+   the right of its header slides it away (body.navhidden, remembered by main.js) and the same button at the left of every
+   screen's header brings it back; it slides only on those buttons (body.navslide), never on load or a resize. */
+body.pinned .shell > :not(.drawer):not(.scrim):not(.sheet):not(.toast) { margin-left: 216px; }
+body.pinned .drawer { width: 216px; transform: none; transition: none; z-index: 1; }
+body.pinned.navhidden .shell > :not(.drawer):not(.scrim):not(.sheet):not(.toast) { margin-left: 0; }
+body.pinned.navhidden .drawer { transform: translateX(-101%); }
+body.pinned.navslide .shell > :not(.drawer):not(.scrim):not(.sheet):not(.toast) { transition: margin-left .4s var(--ios); }
+body.pinned.navslide .drawer { transition: transform .4s var(--ios); }
+.navshow, .navhide { display: none; }
+body.pinned .navhide, body.pinned.navhidden .navshow { display: grid; }
+/* the header cross: the sidebar's header and every screen's header end on one line. The sidebar starts at the shell's top (under
+   the status bar strip), the screens below the shell's top padding (--top), so the sidebar's header is that much taller. */
+body.pinned { --head: 61px; --top: env(safe-area-inset-top, 0px); }
+@media (display-mode: standalone) { body.pinned { --top: calc(env(safe-area-inset-top, 0px) + 12px); } }
+body.pinned .drawer-top { height: calc(var(--top) + var(--head)); padding-top: var(--top); padding-bottom: 0; }
+body.pinned .vhead { height: var(--head); min-height: var(--head); max-height: var(--head); padding-top: 0; padding-bottom: 0; }
+/* the code screen's run strip goes into its title bar (one line), as on a phone on its side */
+body.pinned #view-code .vhead { flex-wrap: nowrap; }
+body.pinned #view-code .vhead .runstrip { order: 0; flex: 0 1 auto; width: auto; margin: 0 4px 0 0; padding: 0; background: none; border: 0; }
 body.pinned [data-drawer] { display: none; }
 body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
 
