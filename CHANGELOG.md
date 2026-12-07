@@ -4,6 +4,12 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 0b8d806 — 2026-12-07
+- The phone app's message box is shorter: on an iPad or a computer every control sits on one line with the mic and send; on a phone the camera, mic and send sit beside the text, and Research moves into the options sheet.
+- The message box's + is now a sliders button, since it opens all the options, not only attachments.
+- The phone app's PC switcher is the PC's name (★ for the primary). Each PC has a pencil to rename it on that phone or iPad.
+- Settings has a cog icon on the phone, and the panel's foot shows your profile name and picture from the PC.
+
 ## 1aaaa08 — 2026-12-07
 - A picture you attach on the phone shows as a thumbnail, as on the PC, dimmed until it has uploaded.
 - On an iPad or a computer, attachments line up with the centred message box.
