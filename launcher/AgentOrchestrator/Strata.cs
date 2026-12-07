@@ -193,9 +193,33 @@ internal static class Strata
     public static readonly int[] Contexts = [32768, 65536, 98304, 131072, 163840, 196608, 262144];
     public const int DefaultContext = 131072;
 
+    // The popover's Engine rows: key, name, hint, the label of "" (the launch preset's own: nothing passed; Best Speed's value
+    // where it has one) and the values offered. Direct: a `launch` flag (--key value), else --set key=value for this start only.
+    public static readonly (string Key, string Name, bool Direct, string Hint, string Default, string[] Values)[] EngineOptions =
+    [
+        ("kv", "KV", true, "The conversation memory's format: int8 is the usual; q4_0 half of it", "Preset default", ["int8", "q4_0", "k8v4", "fp16"]),
+        ("drafting", "Drafting", true, "Which drafter guesses words ahead", "Preset (dflash2)", ["auto", "mtp", "dflash2", "off"]),
+        ("mtp", "MTP", true, "The draft layer; off saves about 1 GB of VRAM but answers slower", "Preset default", ["on", "off", "auto"]),
+        ("parallel", "Parallel", true, "Requests answered at once", "Preset (1)", ["1", "2", "4", "8", "16"]),
+        ("kv-resident", "KV resident", false, "Conversation memory cells kept in VRAM, the rest in RAM; 0 all in VRAM", "Preset default", ["0", "20480", "32768", "65536", "131072"]),
+        ("vram-reserve-mib", "VRAM reserve", false, "MiB of VRAM kept free for other programs", "Preset default", ["512", "700", "1024", "2048", "4096"]),
+        ("spec", "Spec", false, "Words the MTP guesses per check (setup: 4)", "Preset default", ["2", "3", "4", "5", "6", "8"]),
+        ("draft-conf", "Draft confidence", false, "DFlash2: how sure its guesses must be", "Preset default", ["0.2", "0.25", "0.3", "0.35", "0.4", "0.5"]),
+        ("spec-min-p", "MTP confidence", false, "MTP: how sure its guesses must be (setup: 0.5)", "Preset default", ["0.3", "0.4", "0.5", "0.6", "0.7"]),
+        ("expert-cache", "Expert cache", false, "Experts kept in VRAM; auto: as many as fit", "Preset default", ["auto", "1024", "2048", "4096", "8192"]),
+        ("prefill", "Prefill", false, "Prompt tokens read in one go", "Preset default", ["auto", "2048", "4096", "8192", "16384"]),
+        ("pcie-frac", "PCIe share", false, "How much of the card's link moves experts", "Preset default", ["0.25", "0.5", "0.75", "1"]),
+        ("adapt-every", "Adapt every", false, "How often the experts in VRAM are re-chosen; 0 never", "Preset default", ["0", "16", "32", "64", "128"]),
+        ("suffix-draft", "Suffix draft", false, "Guess from repeats of the last N words; 0 off (engine: 3)", "Preset default", ["0", "2", "3", "4", "6"]),
+        ("pool-workers", "Threads", false, "CPU expert workers (engine: a physical core each, less one)", "Preset default", ["4", "6", "8", "12", "16"]),
+        ("prompt-cache-spread", "Cache spread", false, "Prompt checkpoints spread back from the end, for clients that rewrite history", "Preset default", ["on", "off"]),
+    ];
+
     // projectionFile (AppSettings.StrataProjectionFile): another projection vector, e.g. a refusal direction; used when it exists,
-    // else the install's own.
-    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0, string projectionFile = "")
+    // else the install's own. engine: the Engine rows' choices by key; only a listed key with a listed value is passed (a
+    // connected PC sends them too).
+    public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0, string projectionFile = "",
+        IReadOnlyDictionary<string, string>? engine = null)
     {
         var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
         var file = projectionFile.Trim() is { Length: > 0 } own && File.Exists(own) ? own
@@ -208,6 +232,9 @@ internal static class Strata
         args.AddRange(["--restart", "--no-tui"]);
         if (context > 0)
             args.AddRange(["--context", context.ToString()]);
+        foreach (var o in EngineOptions)
+            if (engine?.GetValueOrDefault(o.Key) is { } v && o.Values.Contains(v))
+                args.AddRange(o.Direct ? ["--" + o.Key, v] : ["--set", $"{o.Key}={v}"]);
         return [.. args];
     }
 
@@ -321,6 +348,10 @@ internal static class Strata
             Assert(got == "launch --preset Best Speed --vision " + want + tail, $"the launch for vision {vision}, projection {projection}: {got}");
         }
         Assert(LaunchArgs(cmd, "Best Speed", true, true)[2] == "Best Speed", "the preset is one argument");
+        // Engine rows: unset ones pass nothing; a direct flag as a flag, the rest as --set; a value not listed is never passed.
+        Assert(string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, "", new Dictionary<string, string>())) == "launch --preset Best Speed --vision off" + off + tail, "no engine rows set");
+        var engine = string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, "", new Dictionary<string, string> { ["prefill"] = "auto", ["kv"] = "q4_0", ["spec"] = "9 & x", ["bogus"] = "1" }));
+        Assert(engine == "launch --preset Best Speed --vision off" + off + tail + " --kv q4_0 --set prefill=auto", "the engine rows: " + engine);
         // A projection file of its own replaces the install's while it exists; a missing one falls back to the install's.
         var own = Path.GetTempFileName();
         try
