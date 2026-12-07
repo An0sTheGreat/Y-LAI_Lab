@@ -89,6 +89,19 @@ internal static class Basalt
     public const int DefaultRamReserve = 4096;
     public static readonly int[] RamReserves = [0, 2, 4, 6, 8, 10, 12, 16]; // GB: the popover's RAM reserve list (0: Off)
     public static readonly int[] KvResidents = [0, 20480, 32768, 65536, 98304, 131072]; // the popover's KV resident list (0: Off)
+    public static readonly int[] Specs = [0, 2, 4, 6, 8, 12, 16]; // the popover's Spec list (0: Off)
+    public static readonly int[] ResidentGibs = [0, 16, 24, 32, 35, 40, 48]; // GB: the popover's RAM for experts list (0: Auto)
+    public static readonly int[] VramReserves = [0, 1024, 1536, 2048, 3072]; // MiB: the popover's VRAM reserve list (0: Default)
+    public const int GuardOffCap = 35; // GB of experts' RAM when the RAM guard is off and none is set: all free RAM is unsafe
+
+    // A Custom start's engine settings for a pack's family (its architecture and name); null: no family known.
+    public static BasaltPreset? Defaults(string? arch, string name) => arch switch
+    {
+        "qwen4exp" when name.Contains("Flash-Next", StringComparison.OrdinalIgnoreCase) => new() { Kv = "int8", KvResident = 32768, RamReserve = 0, ResidentGib = GuardOffCap, Spec = 4, OneAtATime = true },
+        "qwen4exp" => new() { Kv = "int8", KvResident = 32768, RamReserve = DefaultRamReserve, Spec = 12, OneAtATime = true },
+        "inkling2" => new() { Kv = "fp8", Spec = 4, Vision = true },
+        _ => null,
+    };
 
     // The --kv formats each architecture's adapter takes (src/models/*: the rest are refused at the flags); an unknown or
     // unreadable pack is offered them all.
@@ -240,6 +253,9 @@ internal static class Basalt
         Assert(string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 0, 0, 0, 1536)).EndsWith("--vram-reserve-mib 1536") && !string.Join(' ', ServeArgs("p", 1, 2, false, false)).Contains("vram"), "the vram reserve");
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
 
+        Assert(Defaults("qwen4exp", "Qwen3.8-Flash-Next-IQ3") is { Kv: "int8", KvResident: 32768, RamReserve: 0, ResidentGib: 35, Spec: 4, OneAtATime: true }
+            && Defaults("qwen4exp", "Qwen4-35B") is { Kv: "int8", KvResident: 32768, RamReserve: 4096, ResidentGib: 0, Spec: 12, OneAtATime: true }
+            && Defaults("inkling2", "Inkling") is { Kv: "fp8", Spec: 4, Vision: true } && Defaults(null, "x") is null && Defaults("gemma4", "g") is null, "the family defaults");
         Assert(ServeArgs("p", 1, 2, false, false, "k8v5")[8] == "k8v5" && ServeArgs("p", 1, 2, false, false, "q4_0")[8] == "q4_0", "the 4- and 5-bit kv formats pass");
 
         Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")

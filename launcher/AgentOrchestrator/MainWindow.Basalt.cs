@@ -360,6 +360,8 @@ public partial class MainWindow
         if (preset is not null)
             (pack, vision, context) = (preset.Pack, preset.Vision, preset.Context);
         var (kv, spec, oneAtATime, ram, resident, budget, vramReserve) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve, preset.KvResident, preset.ResidentGib, preset.VramReserve) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve);
+        if (ram == 0 && budget == 0) // the RAM guard off plans from all free RAM: capped
+            budget = Basalt.GuardOffCap;
         var dir = BasaltModelsDir;
         var packs = Basalt.FindPacks(dir);
         if (packs.Count == 0)
@@ -602,7 +604,8 @@ public partial class MainWindow
             }
             var vision = PopoverToggle(body, "Vision", "On: pictures are read when sent", "Off: text only", _settings.BasaltVision);
             var context = PopoverContext(body, _settings.BasaltContext, Basalt.Contexts);
-            ComboBox? ram = null, kv = null, kvResident = null; // a connected PC starts the primary's Basalt with the primary's reserve and KV
+            ComboBox? ram = null, kv = null, kvResident = null, spec = null, budget = null, vramReserve = null; // a connected PC starts the primary's Basalt with the primary's engine settings
+            ToggleButton? oneAtATime = null;
             string? Arch() => model?.SelectedItem is ComboBoxItem { Tag: string pack } ? Basalt.PackArch(pack) : null;
             // The formats the chosen pack's model takes, `want` selected when one of them, else int8, else the first.
             void FillKv(string want)
@@ -613,45 +616,83 @@ public partial class MainWindow
                 var items = kv.Items.OfType<ComboBoxItem>().ToList();
                 kv.SelectedItem = items.Find(i => (string)i.Tag == want) ?? items.Find(i => (string)i.Tag == "int8") ?? items[0];
             }
+            // A row of numbered choices, the one nearest `selected` chosen.
+            (ComboBox Box, TextBlock Hint) Pick(string name, string hint, int[] values, Func<int, string> label, int selected)
+            {
+                var box = new ComboBox { Tag = name, MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                AutomationProperties.SetName(box, name);
+                foreach (var v in values)
+                    box.Items.Add(new ComboBoxItem { Content = label(v), Tag = v });
+                SelectRam(box, selected);
+                return (box, PopoverRow(body, box, name, hint));
+            }
             if (_settings.ShareHost.Length == 0)
             {
+                var engineFrom = body.Children.Count;
                 kv = new ComboBox { Tag = "KV", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(kv, "KV");
                 FillKv(_settings.BasaltKv);
                 if (model is not null)
                     model.SelectionChanged += (_, _) => FillKv((string)((ComboBoxItem)kv.SelectedItem).Tag);
                 PopoverRow(body, kv, "KV", "The conversation memory's format: int8 is the usual; fp16 is exact but twice the size");
-                kvResident = new ComboBox { Tag = "KV resident", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-                AutomationProperties.SetName(kvResident, "KV resident");
-                foreach (var cells in Basalt.KvResidents)
-                    kvResident.Items.Add(new ComboBoxItem { Content = cells == 0 ? "Off" : $"{cells / 1024}K", Tag = cells });
-                SelectRam(kvResident, _settings.BasaltKvResident == 0 && Arch() == "qwen4exp" ? 32768 : _settings.BasaltKvResident); // Flash Next and Qwen4 default to 32K
-                PopoverRow(body, kvResident, "KV resident", "Conversation memory kept on the graphics card; the rest waits in RAM. Off lets it grow into the experts' room, which long chats can run out of");
-                ram = new ComboBox { Tag = "RAM reserve", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-                AutomationProperties.SetName(ram, "RAM reserve");
-                foreach (var gb in Basalt.RamReserves)
-                    ram.Items.Add(new ComboBoxItem { Content = gb == 0 ? "Off" : $"{gb} GB", Tag = gb * 1024 });
-                SelectRam(ram, _settings.BasaltRamReserve);
-                PopoverRow(body, ram, "RAM reserve", "RAM kept free for other programs; replies stop when free RAM stays under it. Off: never stopped, as Strata");
+                kvResident = Pick("KV resident", "Conversation memory kept on the graphics card; the rest waits in RAM. Off lets it grow into the experts' room, which long chats can run out of",
+                    Basalt.KvResidents, c => c == 0 ? "Off" : $"{c / 1024}K", _settings.BasaltKvResident == 0 && Arch() == "qwen4exp" ? 32768 : _settings.BasaltKvResident).Box; // Flash Next and Qwen4 default to 32K
+                spec = Pick("Spec", "Words drafted ahead each step; Off leaves it to the engine", Basalt.Specs, n => n == 0 ? "Off" : $"{n}", _settings.BasaltSpec).Box;
+                oneAtATime = PopoverToggle(body, "One at a time", "On: one reply at a time, a little faster; others wait", "Off: the phone and other PCs are answered alongside", _settings.BasaltOneAtATime);
+                ram = Pick("RAM reserve", "RAM kept free for other programs; replies stop when free RAM stays under it. Off: never stopped, as Strata",
+                    [.. Basalt.RamReserves.Select(gb => gb * 1024)], m => m == 0 ? "Off" : $"{m / 1024} GB", _settings.BasaltRamReserve).Box;
+                const string budgetSays = "The most RAM the experts' copy takes. Auto: the engine plans it from the free RAM";
+                (budget, var budgetHint) = Pick("RAM for experts", budgetSays, Basalt.ResidentGibs, g => g == 0 ? "Auto" : $"{g} GB", _settings.BasaltResidentGib);
+                vramReserve = Pick("VRAM reserve", "VRAM kept free beside the model for the desktop to grow into. Default: the engine's 700 MiB",
+                    Basalt.VramReserves, m => m == 0 ? "Default" : $"{m} MiB", _settings.BasaltVramReserve).Box;
+                // The RAM guard off needs a cap on the experts' RAM: Auto is not offered then, 35 GB taken in its place.
+                void Guard()
+                {
+                    var off = (int)((ComboBoxItem)ram.SelectedItem).Tag == 0;
+                    budgetHint.Text = off ? "With the RAM guard off, Basalt needs a cap on the RAM it takes for experts" : budgetSays;
+                    if (off && (int)((ComboBoxItem)budget.SelectedItem).Tag == 0)
+                        SelectRam(budget, Basalt.GuardOffCap);
+                }
+                ram.SelectionChanged += (_, _) => Guard();
+                budget.SelectionChanged += (_, _) => Guard();
+                Guard();
+                foreach (var line in body.Children.Cast<UIElement>().Skip(engineFrom).OfType<Border>().Where(b => b.Height == 1))
+                    line.Margin = new Thickness(-18, 6, -18, 6); // the engine rows tighter
             }
-            BasaltPreset? last = null; // the preset last applied: one saved from here keeps its speed settings
+            // The family's engine settings (Basalt.Defaults), for a Custom start on another model.
+            void Defaults()
+            {
+                if (model?.SelectedItem is not ComboBoxItem { Tag: string pack } || ram is null || Basalt.Defaults(Basalt.PackArch(pack), Basalt.PackName(pack)) is not { } d)
+                    return;
+                FillKv(d.Kv);
+                SelectRam(kvResident!, d.KvResident);
+                SelectRam(spec!, d.Spec);
+                oneAtATime!.IsChecked = d.OneAtATime;
+                SelectRam(ram, d.RamReserve);
+                SelectRam(budget!, d.ResidentGib);
+                SelectRam(vramReserve!, d.VramReserve);
+                if (Basalt.PackArch(pack) == "inkling2")
+                    vision.IsChecked = d.Vision;
+            }
             if (model is not null)
             {
-                // A preset sets Model, Vision, Context, the RAM reserve, KV and KV resident; any of them changed by hand afterwards is
-                // Custom again. A connected PC lists the primary's and can't change them.
+                // A preset sets Model, Vision, Context and every engine row; any of them changed by hand afterwards is Custom again.
+                // A connected PC lists the primary's and can't change them.
                 (chosen, var byHand) = PopoverPresets(presetRows, BasaltPresetsFor(BasaltPresetList(), _basaltPacks), p => p.Name, p => p.Context, _settings.BasaltPreset,
                     "Saved choices, speed settings included", p =>
                     {
-                        last = p;
                         model.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
                         vision.IsChecked = p.Vision;
                         context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
                         if (ram is not null)
-                            SelectRam(ram, p.RamReserve);
-                        if (kvResident is not null)
                         {
                             FillKv(p.Kv);
-                            SelectRam(kvResident, p.KvResident);
+                            SelectRam(kvResident!, p.KvResident);
+                            SelectRam(spec!, p.Spec);
+                            oneAtATime!.IsChecked = p.OneAtATime;
+                            SelectRam(ram, p.RamReserve);
+                            SelectRam(budget!, p.ResidentGib);
+                            SelectRam(vramReserve!, p.VramReserve);
                         }
                     }, connected ? null : p =>
                     {
@@ -665,27 +706,36 @@ public partial class MainWindow
                         FillBasaltPopover();
                     }, g => string.Join("\n", g.Select(p => p.Pack).Distinct()));
                 model.SelectionChanged += (_, _) => byHand();
+                model.SelectionChanged += (_, _) => { if (chosen() is null) Defaults(); }; // Custom (a preset applying picks its own)
                 context.SelectionChanged += (_, _) => byHand();
-                foreach (var box in new[] { ram, kv, kvResident })
+                foreach (var box in new[] { ram, kv, kvResident, spec, budget, vramReserve })
                     if (box is not null)
                         box.SelectionChanged += (_, _) => byHand();
-                vision.Checked += (_, _) => byHand();
-                vision.Unchecked += (_, _) => byHand();
+                foreach (var toggle in new[] { vision, oneAtATime })
+                    if (toggle is not null)
+                    {
+                        toggle.Checked += (_, _) => byHand();
+                        toggle.Unchecked += (_, _) => byHand();
+                    }
             }
+            // What the controls show, as a preset: Save as preset… stores it, Start saves it as the next start's choices.
+            BasaltPreset Shown(string name) => new()
+            {
+                Name = name, Pack = (string)((ComboBoxItem)model!.SelectedItem).Tag, Vision = vision.IsChecked == true, Context = (int)((ComboBoxItem)context.SelectedItem).Tag,
+                Kv = (string)((ComboBoxItem)kv!.SelectedItem).Tag, KvResident = (int)((ComboBoxItem)kvResident!.SelectedItem).Tag, Spec = (int)((ComboBoxItem)spec!.SelectedItem).Tag,
+                OneAtATime = oneAtATime!.IsChecked == true, RamReserve = (int)((ComboBoxItem)ram!.SelectedItem).Tag, ResidentGib = (int)((ComboBoxItem)budget!.SelectedItem).Tag,
+                VramReserve = (int)((ComboBoxItem)vramReserve!.SelectedItem).Tag,
+            };
             var start = Action("Start", "Start Basalt", primary: true);
             (start.IsDefault, start.IsEnabled) = (true, model is not null);
             if (model is not null && ram is not null) // ram: not on a connected PC
                 PopoverSaveBeside(start).Click += (_, _) =>
                 {
-                    // the controls' Model, Vision, Context, RAM reserve, KV and KV resident; the speed settings of the preset last
-                    // applied, else the saved ones
+                    // every row as shown
                     var (pack, size) = ((string)((ComboBoxItem)model.SelectedItem).Tag, (int)((ComboBoxItem)context.SelectedItem).Tag);
                     if (PopoverPresetName(_basaltPopover!, $"{(chosen!() is { } c ? PresetGroup(c.Name) : Basalt.PackName(pack))} | {size / 1024}K", _settings.BasaltPresets.Select(p => p.Name)) is not { } name)
                         return;
-                    var from = last ?? new BasaltPreset { Kv = _settings.BasaltKv, Spec = _settings.BasaltSpec, OneAtATime = _settings.BasaltOneAtATime,
-                        KvResident = _settings.BasaltKvResident, ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve };
-                    var saved = new BasaltPreset { Name = name, Pack = pack, Vision = vision.IsChecked == true, Context = size, RamReserve = (int)((ComboBoxItem)ram.SelectedItem).Tag,
-                        Kv = (string)((ComboBoxItem)kv!.SelectedItem).Tag, Spec = from.Spec, OneAtATime = from.OneAtATime, KvResident = (int)((ComboBoxItem)kvResident!.SelectedItem).Tag, ResidentGib = from.ResidentGib, VramReserve = from.VramReserve };
+                    var saved = Shown(name);
                     var at = _settings.BasaltPresets.FindIndex(p => p.Name == name);
                     if (at >= 0)
                         _settings.BasaltPresets[at] = saved;
@@ -699,8 +749,9 @@ public partial class MainWindow
             start.Click += (_, _) =>
             {
                 _settings.BasaltContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the others by BasaltStartAsync
-                if (ram is not null)
-                    (_settings.BasaltRamReserve, _settings.BasaltKv, _settings.BasaltKvResident) = ((int)((ComboBoxItem)ram.SelectedItem).Tag, (string)((ComboBoxItem)kv!.SelectedItem).Tag, (int)((ComboBoxItem)kvResident!.SelectedItem).Tag);
+                if (ram is not null && Shown("") is var s)
+                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve)
+                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve);
                 var answer = _basaltChoice;
                 _basaltChoice = null;
                 answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, chosen?.Invoke()?.Name ?? ""));
@@ -720,7 +771,7 @@ public partial class MainWindow
                 await BasaltActAsync(null);
             };
         }
-        ((Border)_basaltPopover!.Child).Child = body;
+        ((Border)_basaltPopover!.Child).Child = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(240, ActualHeight - 90) }; // long: it scrolls within the window
     }
 
     // Starting: the clock; running: the pack, context, VRAM and the last reply's speed.
@@ -1369,9 +1420,9 @@ public partial class MainWindow
                 return Fail("27: Context by hand did not go back to Custom with the slider hidden");
             _basaltPopover.IsOpen = false;
 
-            // 28. Save as preset…: the controls' Model, Vision, Context, RAM reserve, KV and KV resident, the speed settings of the
-            // preset last applied (A | 128K, then changed by hand); the popover then shows it chosen. Delete removes it.
-            _settings.BasaltPresets = [new() { Name = "A | 128K", Pack = two, Context = 131072, Spec = 2, KvResident = 32768, VramReserve = 900 }];
+            // 28. Save as preset…: every row as shown (A | 128K applied, then changed by hand); the popover then shows it chosen.
+            // Delete removes it.
+            _settings.BasaltPresets = [new() { Name = "A | 128K", Pack = two, Context = 131072, Spec = 2, KvResident = 32768, VramReserve = 1536 }];
             _settings.BasaltPreset = "A | 128K";
             SmokeClick(BasaltPill);
             if (_basaltPopover is not { IsOpen: true, Child: var card28 } || SmokeFind<ComboBox>(card28, c => "Preset".Equals(c.Tag)) is not { SelectedIndex: 1 }
@@ -1390,11 +1441,11 @@ public partial class MainWindow
             var ask = _codeChoice;
             _codeChoice = _ => "B | 64K"; // the name, and yes
             SmokeClick(SmokeFind<Button>(card28, b => b.Content as string == "Save as preset…")!);
-            if (_settings.BasaltPresets.Find(p => p.Name == "B | 64K") is not { Context: 65536, Vision: false, RamReserve: 6144, Kv: "fp16", KvResident: 98304, Spec: 2, VramReserve: 900 } b28 || b28.Pack != one
+            if (_settings.BasaltPresets.Find(p => p.Name == "B | 64K") is not { Context: 65536, Vision: false, RamReserve: 6144, Kv: "fp16", KvResident: 98304, Spec: 2, VramReserve: 1536 } b28 || b28.Pack != one
                 || AppSettings.Load() is not { BasaltPreset: "B | 64K", BasaltPresets.Count: 2 }
                 || _basaltPopover is not { IsOpen: true, Child: var card28b } || SmokeFind<ComboBox>(card28b, c => "Preset".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "B" } }
                 || SmokeFind<ComboBox>(card28b, c => "Context".Equals(c.Tag))?.SelectedItem is not ComboBoxItem { Tag: 65536 })
-                return Fail("28: Save as preset did not add B | 64K with the controls' values and A's speed settings, chosen");
+                return Fail("28: Save as preset did not add B | 64K with the controls' values, chosen");
             SmokeClick(SmokeFind<Button>(card28b, b => "Delete preset".Equals(b.Tag))!);
             _codeChoice = ask;
             if (_settings.BasaltPresets.Any(p => p.Name == "B | 64K") || AppSettings.Load() is not { BasaltPreset: "", BasaltPresets.Count: 1 } || _basaltPopover is not { Child: var card28c }
@@ -1432,6 +1483,42 @@ public partial class MainWindow
                     return Fail($"29: {box.Tag} by hand left the preset chosen");
             }
             _basaltPopover.IsOpen = false;
+
+            // 30. Every engine row: a preset applied and saved unchanged is the same preset, field by field; Model switched on
+            // Custom takes the family's defaults; the RAM guard Off with Auto takes 35 GB; a Custom start sends every row.
+            var fn = Path.Combine(tmp, "Qwen3.8-Flash-Next.basalt");
+            Basalt.WriteTestPack(fn, "qwen4exp");
+            var f30 = new BasaltPreset { Name = "F | 128K", Pack = fn, Context = 131072, Kv = "int8", Spec = 4, Vision = false, OneAtATime = true, RamReserve = 0, KvResident = 32768, ResidentGib = 35, VramReserve = 1536 };
+            (_settings.BasaltPresets, _settings.BasaltPreset) = ([f30], f30.Name);
+            var json30 = JsonSerializer.Serialize(f30);
+            SmokeClick(BasaltPill);
+            ask = _codeChoice;
+            _codeChoice = _ => "F | 128K"; // the name, and yes to replacing it
+            if (_basaltPopover is not { IsOpen: true, Child: var card30 })
+                return Fail("30: the popover did not open on F | 128K");
+            SmokeClick(SmokeFind<Button>(card30, b => b.Content as string == "Save as preset…")!);
+            _codeChoice = ask;
+            if (_settings.BasaltPresets is not [var f30b] || JsonSerializer.Serialize(f30b) != json30)
+                return Fail($"30: F | 128K saved unchanged is not identical: {JsonSerializer.Serialize(_settings.BasaltPresets)}");
+            ComboBox Box30(string tag) => SmokeFind<ComboBox>(_basaltPopover!.Child, c => tag.Equals(c.Tag))!;
+            int At30(string tag) => (int)((ComboBoxItem)Box30(tag).SelectedItem).Tag;
+            Box30("Preset").SelectedIndex = 0;
+            Box30("Model").SelectedItem = Box30("Model").Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == q);
+            if ((At30("Spec"), At30("RAM reserve"), At30("KV resident"), At30("RAM for experts")) != (12, 4096, 32768, 0))
+                return Fail($"30: Qwen4 on Custom: spec {At30("Spec")}, ram {At30("RAM reserve")}, resident {At30("KV resident")}, experts {At30("RAM for experts")}");
+            Box30("Model").SelectedItem = Box30("Model").Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == fn);
+            if ((At30("Spec"), At30("RAM reserve"), At30("RAM for experts")) != (4, 0, 35))
+                return Fail($"30: Flash Next on Custom: spec {At30("Spec")}, ram {At30("RAM reserve")}, experts {At30("RAM for experts")}");
+            Box30("RAM for experts").SelectedIndex = 0; // Auto, with the guard Off
+            if (At30("RAM for experts") != 35 || SmokeFind<TextBlock>(_basaltPopover!.Child, t => t.Text.StartsWith("With the RAM guard off")) is null)
+                return Fail($"30: Off with Auto: experts {At30("RAM for experts")}");
+            Box30("VRAM reserve").SelectedItem = Box30("VRAM reserve").Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == 2048);
+            lock (spawns) spawns.Clear();
+            SmokeClick(SmokeFind<Button>(_basaltPopover!.Child, b => b.Content as string == "Start")!);
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 2048")
+                || AppSettings.Load() is not { BasaltPreset: "", BasaltSpec: 4, BasaltOneAtATime: true, BasaltRamReserve: 0, BasaltResidentGib: 35, BasaltVramReserve: 2048, BasaltKvResident: 32768 })
+                return Fail($"30: the Custom start: spawns [{Spawns()}]");
+            await BasaltStopHereAsync();
             return true;
         }
         finally
