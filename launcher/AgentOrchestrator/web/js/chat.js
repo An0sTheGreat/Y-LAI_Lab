@@ -503,7 +503,7 @@ if (typeof document !== 'undefined') {
     drawState();
     drawContext();
     if (stick) msgs.scrollTop = msgs.scrollHeight;
-    if (view.id === 'view-chat') view.classList.toggle('fresh', !msgs.childElementCount); // a new chat: centred on a large screen
+    if (view.id === 'view-chat') view.classList.toggle('fresh', !id && !msgs.childElementCount); // a new chat: centred on a large screen
   }
   const drawSoon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => draw(false)); };
 

@@ -28,3 +28,4 @@ async function draw() {
 
 // Fresh online states each time the drawer opens or the panel's PC switcher unfolds.
 document.addEventListener('click', e => { if (e.target.closest('[data-drawer],[data-disclose="pcList"]')) draw(); });
+document.addEventListener('ao:hello', draw); // after a switch: the new PC ticked, the first one a tap away again

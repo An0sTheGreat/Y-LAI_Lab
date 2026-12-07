@@ -2,7 +2,8 @@
 
 // The screen stack ({name, params} each, a new chat at the bottom), kept in the tab's `history` so the phone's back gesture and the
 // Back button go back one screen. Each entry's state is the stack it shows. Under them sits the anchor (state null): landing
-// there is a back at the root, which shows a new chat and pushes it again, so the gesture never leaves the app. start() makes the
+// there is a back at the root, which keeps the screen shown and pushes it again (pop says true: main.js opens the panel, as
+// the header's Back does), so the gesture never leaves the app nor drops the open chat. start() makes the
 // page's own entry the anchor, so a load or reload starts clean at a new chat. A tab switch or new chat replaces the entry
 // (back from it goes to the screen before, or a new chat); pop(state) is popstate's.
 export function makeRouter(history) {
@@ -14,7 +15,7 @@ export function makeRouter(history) {
     start() { history.replaceState(null, ''); set(root(), 'pushState'); },
     go(screen) { set([...stack, screen], 'pushState'); },
     reset(s) { set(s, 'replaceState'); },
-    pop(state) { if (state?.stack) set(state.stack); else set(root(), 'pushState'); },
+    pop(state) { if (state?.stack) { set(state.stack); return false; } set(stack, 'pushState'); return true; },
   };
 }
 

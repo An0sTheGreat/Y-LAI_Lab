@@ -49,12 +49,9 @@ export function resetScroll(view) { for (let e = view; e; e = e.parentElement) e
 export function go(name, params = {}) { router.go({ name: name.replace(/^view-/, ''), params }); render(); }
 // With no screen to go back to (the root: a new chat, one opened from the panel, a tab's own screen), Back opens the panel: the
 // drawer on a phone, the slid-away sidebar on a large screen.
-export function back() {
-  if (router.stack.length > 1) history.back();
-  else if (!pinned.matches) toggleDrawer();
-  else if (document.body.classList.contains('navhidden')) toggleNav();
-}
-addEventListener('popstate', e => { router.pop(e.state); render(); });
+const openPanel = () => { if (!pinned.matches) toggleDrawer(); else if (document.body.classList.contains('navhidden')) toggleNav(); };
+export function back() { if (router.stack.length > 1) history.back(); else openPanel(); }
+addEventListener('popstate', e => { if (router.pop(e.state)) openPanel(); else render(); }); // at the anchor: the panel, as Back
 // Replaces the top screen (its history entry too) and shows it.
 export function replace(name, params = {}) { router.reset([...router.stack.slice(0, -1), { name, params }]); render(); }
 // A screen as the only one (the panel's conversations, New chat): Back from it opens the panel.

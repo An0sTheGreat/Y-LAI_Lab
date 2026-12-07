@@ -49,8 +49,10 @@ test('the pinned sidebar is 216 px, slides away on body.navhidden, and its heade
 
 test('a new chat on a large screen centres the heading and the box; phones keep the box at the bottom', () => {
   assert.match(css, /^#view-chat > \.hero \{ display: none; \}/m);
-  assert.match(css, /^body\.pinned #view-chat\.fresh > \.hero \{ display: block;/m);
-  assert.match(css, /^body\.pinned #view-chat\.fresh\.on \{ grid-template-rows: auto minmax\(0, 1fr\) auto minmax\(0, 1fr\); \}/m);
-  assert.match(readFileSync(new URL('../js/chat.js', import.meta.url), 'utf8'), /view\.classList\.toggle\('fresh', !msgs\.childElementCount\)/);
+  // only in landscape: an iPad or a tall window in portrait keeps the box at the bottom
+  assert.match(css, /^@media \(orientation: landscape\) \{\n  body\.pinned #view-chat\.fresh\.on \{ grid-template-rows: auto minmax\(0, 1fr\) auto minmax\(0, 1fr\); \}\n  body\.pinned #view-chat\.fresh > \.msgs \{ display: none; \}\n  body\.pinned #view-chat\.fresh > \.hero \{ display: block;/m);
+  assert.doesNotMatch(css, /^body\.pinned #view-chat\.fresh/m);
+  // a new chat only: an opened chat never flashes the heading while its messages load, nor hides "not on this PC"
+  assert.match(readFileSync(new URL('../js/chat.js', import.meta.url), 'utf8'), /view\.classList\.toggle\('fresh', !id && !msgs\.childElementCount\)/);
   assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<h1>Start a conversation<\/h1>/);
 });

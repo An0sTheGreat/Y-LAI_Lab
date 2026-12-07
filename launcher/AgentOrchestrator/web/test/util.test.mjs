@@ -158,3 +158,14 @@ test('todoRows: the current item (doing, else the first open; all done: the last
   assert.deepEqual(todoRows([{ text: 'a', state: 'done' }, { text: 'b', state: 'done' }]).map(r => [r.cur, r.cnt]), [[false, ''], [true, 'All done']]);
   assert.deepEqual(todoRows(null), []);
 });
+
+test('a chat opened from the panel, then the system back: that chat stays (main.js opens the panel), and again', () => {
+  const [r, h] = app();
+  r.reset([scr('chat', { id: 'x' })]);
+  h.back();
+  assert.deepEqual(r.stack, [scr('chat', { id: 'x' })]);
+  h.back();
+  assert.deepEqual([r.stack[0].params.id, h.left], ['x', false]);
+  assert.equal(r.pop(null), true); // the anchor: main.js opens the panel instead of drawing
+  assert.equal(r.pop({ stack: [scr('chat', { id: null })] }), false);
+});

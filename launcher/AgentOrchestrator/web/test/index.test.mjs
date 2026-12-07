@@ -91,3 +91,7 @@ test('the attach sheet has Camera beside Photos: a file input that opens the cam
   assert.match(composer, /\$\('#camerabtn'\)\.addEventListener\('click'/);
   assert.match(composer, /camera\.addEventListener\('change', \(\) => \{ upload\(\[\.\.\.camera\.files\]\)/);
 });
+
+test('the PC switcher redraws on every hello: after a switch the new PC is ticked and the first one can be picked again', () => {
+  assert.match(readFileSync(new URL('../js/pcs.js', import.meta.url), 'utf8'), /document\.addEventListener\('ao:hello', draw\);/);
+});

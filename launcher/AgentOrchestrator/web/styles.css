@@ -153,9 +153,11 @@ body.landscape :is(#view-chat, #view-code).on, body.pinned :is(#view-chat, #view
 /* a new chat on a large screen: the heading and the full box centred; phones and portrait keep the box at the bottom */
 #view-chat > .hero { display: none; }
 body.pinned.atroot [data-back] { display: none; } /* the list is beside it: Back would lead nowhere */
-body.pinned #view-chat.fresh.on { grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); }
-body.pinned #view-chat.fresh > .msgs { display: none; }
-body.pinned #view-chat.fresh > .hero { display: block; grid-row: 2; align-self: end; text-align: center; padding: 0 24px 22px; }
+@media (orientation: landscape) {
+  body.pinned #view-chat.fresh.on { grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); }
+  body.pinned #view-chat.fresh > .msgs { display: none; }
+  body.pinned #view-chat.fresh > .hero { display: block; grid-row: 2; align-self: end; text-align: center; padding: 0 24px 22px; }
+}
 .hero h1 { font-size: 28px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px; }
 .hero p { color: var(--muted); font-size: 14.5px; margin: 0; }
 #view-code > #codeempty, #view-code > .panes { grid-row: 2 / 4; }
