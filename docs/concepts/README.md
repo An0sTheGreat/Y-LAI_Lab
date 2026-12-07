@@ -4,7 +4,7 @@ Clickable design concepts for Agent Orchestrator. Open the HTML files in a brows
 
 - `tts-tab-concept.html`: the Text to Speech tab, in the newest style, approved by the user. The other concepts follow its look.
 - `desktop/`: the full desktop concept, one page per tab. To open it, open `desktop/index.html` in a browser (routes are `#chat`, `#tts`, `#settings`, and so on; the six theme swatches are in the top bar).
-- `web-code-chat-concept.html`: the phone app's code chat (plain in portrait, a collapsible workspace column in landscape), the collapsible iPad sidebar, the Projects setting, the to-do card over the message box, the reworked Browser and Geist, on a phone and an iPad in both orientations. For review, not built yet.
+- `web-code-chat-concept.html`: **approved by the user on 2026-12-07** as the phone app's reference look (phone and iPad, both orientations): plain code and chat screens in portrait, a collapsible and resizable Files / Browser / Terminal column in landscape, the collapsible 216 px iPad sidebar whose header line meets every page's header line, the Projects setting, the to-do card over the message box, the full-screen Browser, Geist, themed scroll bars, iOS-style liquid switches and motion. Later phone app screens follow it.
 - `ylai-icons/`: the Y-LAI Lab icon explorations and the chosen icon (`ylai-icon.ico` and its sizes).
 - `../../launcher/AgentOrchestrator/web/`: the live phone web app, built from the user's original `web-app-concept`.
 - `../superpowers/specs/2026-11-25-mobile-web-app-design.md`: says the web app was "built so it could one day replace the desktop's", and records that the user then chose a separate web app over one web UI for both.
