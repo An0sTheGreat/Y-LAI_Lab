@@ -1572,8 +1572,8 @@ public partial class MainWindow
                 // Before its first output the model reads the whole prompt (conversation, files, images): nothing to show yet
                 SetChatStatus($"{name} is reading the conversation (no output yet)…");
                 break;
-            case "chat_reply" or "code_reply":
-                SetChatFinal(Str(ev, "text"));
+            case "chat_reply" or "code_reply": // the pictures it names shown and kept (ChatPictures.cs), so this is what shows and is saved
+                SetChatFinal(ChatPictures.Keep(Str(ev, "text"), ChatPictures.Folder, ChatPictures.OwnFolders.Select(f => Path.Combine(AppSettings.DataRoot, f))));
                 break;
             case "status": // Research mode's steps (orchestrator.research_reply): "Searching 3 of 6: …", "Writing the report…"
                 SetChatStatus(Str(ev, "text"));

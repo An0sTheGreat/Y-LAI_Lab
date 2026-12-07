@@ -48,7 +48,14 @@ public partial class MainWindow
                 ? (res.Type, System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(res.Body), System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames[0].PixelWidth) : ("", 0);
             if (Served(WebFile(big, 640)) is not ("image/jpeg", 640) || Served(WebFile(big)) is not ("image/png", 1600) || Served(WebFile(big, 2048)) is not ("image/png", 1600))
                 return $"the chat's smaller picture: {Served(WebFile(big, 640))}, {Served(WebFile(big))}, {Served(WebFile(big, 2048))}";
-            File.Delete(big);
+            // a picture a reply named outside the app's folders: kept in chatpictures, which the phone loads; the original it can't
+            var outside = Path.Combine(Path.GetTempPath(), $"ao-smoke-chart-{Guid.NewGuid():N}.png");
+            File.Move(big, outside);
+            var keptChart = System.Text.RegularExpressions.Regex.Match(ChatPictures.Keep($"Chart saved: `{outside}`", ChatPictures.Folder, ChatPictures.OwnFolders.Select(f => Path.Combine(AppSettings.DataRoot, f))), @"\]\((.+)\)$").Groups[1].Value;
+            if (Served(WebFile(outside)).Width != 0 || !keptChart.StartsWith(ChatPictures.Folder) || Served(WebFile(keptChart)) is not ("image/png", 1600))
+                return $"a reply's kept picture: [{keptChart}] served {Served(WebFile(keptChart))}";
+            File.Delete(outside);
+            File.Delete(keptChart);
             // Research: on turns Search on too, as the PC's chip
             var (research, search) = (_settings.UseResearch, _settings.UseSearch);
             await Call("POST", "/api/composer", new { search = false, research = false });

@@ -682,7 +682,7 @@ public partial class MainWindow
     // viewer still asks for the file itself).
     private static (int, object) WebFile(string? path, int width = 0)
     {
-        if (WebPicturePath(path, ["images", "pasted", "screenshots"]) is not { } full)
+        if (WebPicturePath(path, ChatPictures.OwnFolders) is not { } full) // chatpictures: the pictures a reply named (ChatPictures.cs)
             return WebNotFound;
         try
         {
@@ -772,6 +772,8 @@ public partial class MainWindow
     internal async Task<bool> WebAppSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: {what}"); return false; }
+        if (ChatPictures.Smoke() is { } pictures)
+            return Fail("a reply's pictures: " + pictures);
         static async Task<bool> Until(Func<bool> done)
         {
             for (var waited = 0; waited < 5000 && !done(); waited += 50)
