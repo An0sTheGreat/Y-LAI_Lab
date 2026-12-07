@@ -395,7 +395,7 @@ internal static class LauncherLogic
             worker,
             memory_used = memoryUsed, // memory touched the conversation: the engine refuses a hosted model for it
             voice, // a spoken call: plain spoken sentences, no search, tools, skills or delegation
-            messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content }),
+            messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content, images = m.Role == "user" && m.Images is { Count: > 0 } ? m.Images : null }), // a photo goes with its message every turn
             search = extras is { Search: true } or { Research: true },
             research = extras?.Research ?? false, // Research mode (orchestrator.research_reply): plan, search, read, cited report
             tools = extras?.Tools ?? false,
@@ -503,7 +503,7 @@ internal static class LauncherLogic
             session, // the conversation id: the Pi engine keeps one Pi session per conversation
             pi_home = piHome,
             worker,
-            messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content }),
+            messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content, images = m.Role == "user" && m.Images is { Count: > 0 } ? m.Images : null }), // a photo goes with its message every turn
             summary,
             summary_covers = summary.Length > 0 ? summaryCovers : 0,
             folders = extraFolders.Select(f => new { path = f.Path, access = f.Access == "write" ? "write" : "read" })
@@ -2387,6 +2387,9 @@ internal static class LauncherLogic
             (string)sm[0]!["role"]! != "user" || (string)sm[0]!["content"]! != "hi \"there\"\nline2 é" || (string)sm[1]!["role"]! != "assistant" ||
             (string)sm[2]!["content"]! != "again" || (string)custom["worker"]! != customId || custom["messages"]!.AsArray().Count != 1)
             throw new InvalidOperationException("Chat request failed.");
+        var pictured = JsonNode.Parse(BuildChatRequest("implementer", [new("user", "look", Images: [@"C:\p.jpg"]), new("assistant", "made", Images: [@"C:\g.png"]), new("user", "continue")]))!["messages"]!.AsArray();
+        if (pictured[0]!["images"]?.AsArray().Select(i => (string?)i).SequenceEqual([@"C:\p.jpg"]) != true || pictured[1]!["images"] is not null || pictured[2]!["images"] is not null || sm[0]!["images"] is not null)
+            throw new InvalidOperationException("An earlier message's photo does not go with it: " + pictured.ToJsonString());
 
         var codeInfo = BuildCodeStartInfo("python.exe", root, @"Y:\Example Project", @"Y:\code.json");
         var codeArgs = codeInfo.ArgumentList;

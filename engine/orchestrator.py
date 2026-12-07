@@ -929,10 +929,14 @@ def blind_images(config: dict[str, Any], role: str, messages: list[dict[str, Any
     """The turn's messages. When the role's model will not see the turn's images (vision_problem), they are left out and
     the latest message says so, instead of a server error for the whole turn."""
     global TURN_IMAGES
-    if not TURN_IMAGES[1] or not (reason := vision_problem(config, role)):
+    earlier = sum(len(m.get("images") or []) for m in messages)
+    if not (TURN_IMAGES[1] or earlier) or not (reason := vision_problem(config, role)):
         return messages
+    messages = [{k: v for k, v in m.items() if k != "images"} for m in messages]  # earlier messages' photos: their paths stay in the text
     count = len(TURN_IMAGES[1])
     TURN_IMAGES = ("", [])
+    if not count:
+        return messages
     print(f"[images] {count} not sent to {display_name(config, role)}: {reason}")
     note = (f"\n\n[{count} attached image{'s' if count != 1 else ''} not shown to you: {reason}. "
             "If the request depends on seeing them, say so.]")
@@ -1091,8 +1095,8 @@ COMPACT_PROMPT = ("You compact an AI agent's working history so it can keep work
 CONVERSATION_PROMPT = ("Summarize the earlier part of a conversation between a user and an assistant, so the assistant can "
                        "continue it without the full text. Write tersely, under these headings: What the user asked for "
                        "(over time); What was answered or decided (one line per earlier reply; never reproduce long outputs "
-                       "such as essays or code, only what they covered); User preferences and constraints; Open questions. "
-                       "Reply with the summary only.")
+                       "such as essays or code, only what they covered); User preferences and constraints; Attachments (the full path of "
+                       "every file and image the user attached, and what each showed); Open questions. Reply with the summary only.")
 SUMMARY_PREFIX = "Earlier in this conversation (summary):\n"
 
 
@@ -4396,8 +4400,9 @@ def chat_messages(request: dict[str, Any], pictures_as_calls: bool = True) -> li
         if m["role"] == "assistant" and content.startswith(PICTURE_LINE):
             out += picture_call(len(out), content) if pictures_as_calls else [
                 {"role": "assistant", "content": f"(I called generate_image; its result: {content})"}]
-        else:
-            out.append({"role": m["role"], "content": content})
+        else:  # an earlier message's photos go with it every turn, so "continue" still sees them (data URLs; with_images sends them)
+            urls = image_urls(m.get("images")) if m["role"] == "user" else []
+            out.append({"role": m["role"], "content": content, **({"images": urls} if urls else {})})
     return out
 
 
@@ -4956,7 +4961,7 @@ CODE_TOOLS = [
     function_tool("list_files", "List files and folders under a folder, recursively (default: the project root).",
                   {"path": {"type": "string"}}, []),
     function_tool("read_file", f"Read one UTF-8 text file: {CODE_READ_LINES} lines from `offset` by default; the reply says "
-                  "where to read on.", {"path": {"type": "string"}, "offset": {"type": "integer", "description": "First line, from 1"},
+                  "where to read on. An image file (png, jpg, gif, webp, bmp) is shown to you instead.", {"path": {"type": "string"}, "offset": {"type": "integer", "description": "First line, from 1"},
                                        "limit": {"type": "integer", "description": f"Lines to read (default {CODE_READ_LINES})"}}, ["path"]),
     function_tool("search_files", "Search text files for a Python regular expression; returns file:line: text hits.",
                   {"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
@@ -5062,6 +5067,10 @@ def code_handlers(folders: list[dict[str, str]]) -> dict[str, Any]:
         target = code_path(path, folders)
         if not target.is_file():
             raise WorkflowError(f"file does not exist: {path}")
+        if target.suffix.lower() in IMAGE_TYPES:  # a picture: shown to the model (code_loop leaves it out for one that cannot see)
+            if not (urls := image_urls([str(target)])):
+                raise WorkflowError(f"the image could not be read (over {IMAGE_MAX_BYTES // 1_000_000} MB, or locked): {path}")
+            return ToolResult(f"The image {shown(target)} is shown to you below.", urls)
         text = target.read_bytes().decode("utf-8", errors="replace")
         lines = text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")  # a final newline ends the last line
         start, count = max(int(offset or 1), 1), max(int(limit or CODE_READ_LINES), 1)
@@ -5278,6 +5287,8 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 todo = items
             if tool == "generate_image" and not result.startswith("ERROR"):
                 picture = f"{picture}\n{result}" if picture else str(result)  # several in one reply: each picture's line
+            if getattr(result, "images", None) and (blind := vision_problem(config, role)):
+                result = f"{result} (Left out: {blind}.)"
             images += getattr(result, "images", [])
             if native:
                 messages.append({"role": "tool", "tool_call_id": call.get("id", "tool"), "content": str(result)})
@@ -6943,7 +6954,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     def pi_images(urls: list[str]) -> list[dict[str, str]]:
         return [{"type": "image", "mimeType": url[5:url.index(";")], "data": url.split(",", 1)[1]} for url in urls]
 
-    images = pi_images(TURN_IMAGES[1])
+    earlier = [] if session and seeded.is_file() else [u for m in messages[:-1] for u in m.get("images") or []]  # a seeded session has them
+    images = pi_images(earlier + TURN_IMAGES[1])
 
     gateway = PiGateway(handlers, folders + [{"path": s, "access": "read"} for s in skills], n_ctx)  # Pi reads SKILL.md itself
     env = {**os.environ, "PI_CODING_AGENT_DIR": str(turn), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0",
