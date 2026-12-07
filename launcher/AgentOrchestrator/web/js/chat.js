@@ -640,7 +640,7 @@ if (typeof document !== 'undefined') {
       $('#chatcopy').addEventListener('click', copyReply);
       $('#chatdelete').addEventListener('click', () => id ? askDeleteChat(id, view.querySelector('.vtitle').textContent) : closeOverlays());
     },
-    show: params => { use($('#view-chat')); return show(params); },
+    show: params => { use($('#view-chat')); import('./tools.js').then(t => t.mountWs($('#view-chat'), 'chat')); return show(params); },
   });
   showIn = (v, params) => { use(v); return show(params); };
 }

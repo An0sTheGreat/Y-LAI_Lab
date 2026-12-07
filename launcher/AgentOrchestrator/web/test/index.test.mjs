@@ -60,3 +60,18 @@ test("every screen's header starts with the Show the sidebar button, and the sid
   assert.match(top, /<button class="iconbtn sm navhide" data-nav aria-label="Collapse the sidebar">/);
   assert.match(html, /<symbol id="i-sidebar" viewBox="0 0 24 24">/);
 });
+
+test('Chat and Code have no segment bar; their menus open Files, Browser and Terminal (Run only in Code) in the workspace', () => {
+  for (const id of ['view-chat', 'view-code']) {
+    assert.doesNotMatch(section(id), /class="segbar"/, id);
+    assert.match(section(id), /<button class="iconbtn wsbtn" data-ws /, id);
+  }
+  const menu = id => html.slice(html.indexOf(`id="${id}"`), html.indexOf('class="sheet"', html.indexOf(`id="${id}"`)));
+  const tabs = id => [...menu(id).matchAll(/data-wsopen="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(tabs('sheet-chatmenu'), ['files', 'browser', 'terminal']);
+  assert.deepEqual(tabs('sheet-project'), ['files', 'browser', 'terminal', 'run']);
+  const ws = section('view-code').slice(section('view-code').indexOf('id="ws"'));
+  for (const p of ['pane-files', 'pane-browser', 'pane-terminal', 'pane-run']) assert.match(ws, new RegExp(`id="${p}"`));
+  assert.match(ws.slice(ws.indexOf('id="pane-terminal"')), /^[^]*?id="termcard"/);
+  assert.match(html, /<div class="sheet" id="sheet-ws"/);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, barUrl, typedUrl } from '../js/tools.js';
+import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, barUrl, typedUrl, wsClamp, WS_MIN } from '../js/tools.js';
 
 const feed = (...chunks) => termText(chunks.reduce(termFeed, termEmpty()));
 
@@ -53,4 +53,14 @@ test('barUrl shows the address without https:// or a bare host\'s /; typedUrl se
   assert.equal(barUrl('http://localhost:5173/'), 'http://localhost:5173');
   assert.equal(barUrl(null), '');
   assert.equal(typedUrl('  weather in london '), 'weather in london');
+});
+
+test('the workspace column: no narrower than its first size, no wider than 60% of the screen, first size when unread', () => {
+  assert.deepEqual(WS_MIN, { phone: 300, ipad: 330 });
+  assert.equal(wsClamp(null, 330, 1180), 330);
+  assert.equal(wsClamp('abc', 300, 844), 300);
+  assert.equal(wsClamp(120, 300, 844), 300);
+  assert.equal(wsClamp('450', 330, 1180), 450);
+  assert.equal(wsClamp(900, 330, 1180), 708);
+  assert.equal(wsClamp(400, 300, 400), 300); // a screen too small for 60%: the first size wins
 });

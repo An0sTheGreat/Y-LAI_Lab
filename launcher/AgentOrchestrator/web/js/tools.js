@@ -66,9 +66,18 @@ export function mountBrowser(host) {
   if (body && host && body.parentElement !== host) host.append(body);
 }
 
+// The workspace column's width: no narrower than its first size (`min`), no wider than 60% of the screen (`room`) unless
+// that is narrower still; a missing or unreadable width is the first size.
+export const WS_MIN = { phone: 300, ipad: 330 };
+export const wsClamp = (w, min, room) => Math.round(Math.max(min, Math.min(room * .6, Number(w) || min)));
+
+// Chat and Code share one workspace (#ws): mountWs(view, 'chat'|'code') puts it beside that view's conversation (landscape, iPad)
+// or into the portrait sheet; set by the DOM part.
+export let mountWs = () => {};
+
 /* ---------- the DOM part ---------- */
 if (typeof document !== 'undefined') {
-  const { fail, confirmSheet } = await import('./main.js');
+  const { fail, confirmSheet, openSheet } = await import('./main.js');
   const $ = s => document.querySelector(s);
   let pc = 0; // bumped on a PC switch: answers from the earlier PC are dropped
   document.addEventListener('ao:pc', () => { pc++; term.stop(); term.reset(); page.stop(); });
@@ -216,4 +225,58 @@ if (typeof document !== 'undefined') {
     }
     return { stop: poll.stop };
   })();
+
+  /* the workspace: a column beside the open chat (landscape, iPad; starts collapsed, resizable, width kept per device) or a sheet */
+  const ws = $('#ws'), body = document.body;
+  const device = () => body.classList.contains('pinned') ? 'ipad' : 'phone';
+  const key = () => 'ao.wsWidth.' + device();
+  let host = null;
+  const size = w => {
+    let saved = null;
+    try { saved = localStorage.getItem(key()); } catch {}
+    const v = wsClamp(w ?? saved, WS_MIN[device()], host?.clientWidth || innerWidth);
+    ws.style.setProperty('--w', v + 'px');
+    return v;
+  };
+  const sync = () => document.querySelectorAll('.wsbtn').forEach(b => b.classList.toggle('on', ws.parentElement === host && !ws.classList.contains('collapsed')));
+  const place = () => {
+    if (!host?.classList.contains('on')) return;
+    const to = body.matches('.landscape, .pinned') ? host : $('#sheet-ws');
+    if (ws.parentElement !== to) { ws.classList.add('collapsed'); to.append(ws); }
+    size(); sync();
+  };
+  const tab = name => $(`#wsseg [data-wstab="${name}"]`).click();
+  mountWs = (view, kind) => {
+    if (host !== view) ws.classList.add('collapsed');
+    host = view;
+    ws.dataset.kind = kind;
+    if (kind === 'chat' && $('#pane-run').classList.contains('on')) tab('files');
+    mountBrowser($('#pane-browser')); // back from the Browser screen
+    place();
+  };
+  $('#wsseg').addEventListener('change', () => {
+    const on = 'pane-' + $('#wsseg button.on').dataset.wstab;
+    ws.querySelectorAll('.wsbody > .pane').forEach(p => p.classList.toggle('on', p.id === on));
+  });
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-ws]')) { ws.classList.toggle('collapsed'); sync(); }
+    const open = e.target.closest('[data-wsopen]');
+    if (open) { tab(open.dataset.wsopen); openSheet('sheet-ws'); }
+  });
+  addEventListener('resize', place);
+  // Dragging the grab bar resizes the column.
+  ws.querySelector('.wsgrip').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const grip = e.currentTarget, right = host.getBoundingClientRect().right;
+    let w = 0;
+    ws.classList.add('dragging');
+    grip.setPointerCapture(e.pointerId);
+    const move = ev => { w = size(right - ev.clientX); };
+    const up = () => {
+      ws.classList.remove('dragging');
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      if (w) try { localStorage.setItem(key(), w); } catch {}
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+  });
 }

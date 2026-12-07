@@ -86,7 +86,7 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet, openSheet, closeOverlays, replace } = await import('./main.js');
   const chat = await import('./chat.js');
   const { renderMarkdown } = await import('./markdown.js');
-  const { mountBrowser } = await import('./tools.js'); // the terminal card and the Browser pane: each polls while it is on screen
+  const { mountWs } = await import('./tools.js'); // the workspace: the terminal card and the Browser pane each poll while on screen
   const $ = s => document.querySelector(s);
   const view = $('#view-code');
   let id = null, snap = null, at = 0, gen = 0, poll = 0, timer = 0, dir = '', browse = null;
@@ -120,7 +120,8 @@ if (typeof document !== 'undefined') {
     $('#onceswitch').classList.toggle('on', v.once);
     $('#sheet-project .secthead').textContent = v.folderName.toUpperCase();
     $('#pmdtemplate').hidden = !v.project || v.hasProjectMd;
-    for (const el of [$('#starthead'), $('#runbtn'), $('#pmdedit'), $('#onceswitch').closest('.rowline')]) el.hidden = !v.project;
+    for (const el of [$('#starthead'), $('#runbtn'), $('#pmdedit'), $('#onceswitch').closest('.rowline'), $('#wsseg [data-wstab="run"]'), $('#sheet-project [data-wsopen="run"]')]) el.hidden = !v.project;
+    if (!v.project && $('#pane-run').classList.contains('on')) $('#wsseg [data-wstab="files"]').click();
     drawClocks();
   }
 
@@ -273,14 +274,9 @@ if (typeof document !== 'undefined') {
     await refresh(); drawFolders(); toast('Folder added');
   });
 
-  function showPane(name) {
-    view.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === name));
-    if (name === 'pane-files') showFiles();
-    if (name === 'pane-browser') mountBrowser($('#pane-browser')); // back from a chat's Browser screen
-  }
 
   async function show(params) {
-    mountBrowser($('#pane-browser')); // back from a chat's Browser screen (landscape shows the pane beside the chat)
+    mountWs(view, 'code');
     const mine = ++gen;
     clearInterval(poll); clearInterval(timer);
     id = params?.id ?? null;
@@ -305,14 +301,14 @@ if (typeof document !== 'undefined') {
     await refresh(mine);
     if (mine !== gen || !snap) return;
     if (snap.activity) $('#runstream').append(h('p', { class: 'note' }, 'RUN OUTPUT'), codeBlock(snap.activity));
-    if (view.querySelector('#pane-files.on')) showFiles();
+    if ($('#pane-files').classList.contains('on')) showFiles();
     poll = setInterval(() => { if (shown() && !document.hidden) refresh(mine); else if (!shown()) clearInterval(poll); }, 5000);
     timer = setInterval(() => { if (shown()) drawClocks(); else clearInterval(timer); }, 1000);
   }
 
   registerScreen('code', {
     mount() {
-      view.querySelector('.seg[data-pane-group]').addEventListener('change', e => showPane(e.currentTarget.querySelector('button.on').dataset.paneOn));
+      $('#wsseg').addEventListener('change', () => { if (shown() && $('#pane-files').classList.contains('on')) showFiles(); });
       $('#starthead').addEventListener('click', () => start());
       $('#runbtn').addEventListener('click', () => start());
       $('#runstop').addEventListener('click', () => api.post('/api/stop', { id }).then(() => refresh(), fail));

@@ -146,16 +146,24 @@ body.landscape #view-chat .msgs { max-width: 720px; width: 100%; margin: 0 auto;
 body.landscape #view-chat .composer { padding: 6px 18px 10px; }
 body.landscape #view-chat .composer .inputwrap { max-width: 720px; margin: 0 auto; }
 
-/* code: conversation (left) beside files or the browser (right) */
-body.pinned #view-code .panes, body.landscape #view-code .panes { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: minmax(0, 1fr); }
-body.pinned #view-code .pane, body.landscape #view-code .pane { position: static; display: none; grid-row: 1; min-width: 0; min-height: 0; }
-body.pinned #view-code .pane.on, body.landscape #view-code .pane.on { display: flex; grid-column: 1; }
-body.pinned #view-code #pane-files.on, body.landscape #view-code #pane-files.on,
-body.pinned #view-code #pane-browser.on, body.landscape #view-code #pane-browser.on { grid-column: 2; border-left: 1px solid var(--border); }
-body.pinned #view-code .panes:not(:has(#pane-files.on)):not(:has(#pane-browser.on)) #pane-files,
-body.landscape #view-code .panes:not(:has(#pane-files.on)):not(:has(#pane-browser.on)) #pane-files {
-  display: flex; grid-column: 2; grid-row: 1; border-left: 1px solid var(--border);
+/* Chat and Code: the conversation, and the workspace column on the right (tools.js mountWs moves #ws here); it starts collapsed,
+   the header's panel button opens it, its grab bar resizes it (300 px phone / 330 px iPad up to 60% of the screen) */
+body.landscape :is(#view-chat, #view-code).on, body.pinned :is(#view-chat, #view-code).on {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden;
 }
+:is(#view-chat, #view-code) > * { grid-column: 1; min-width: 0; min-height: 0; }
+:is(#view-chat, #view-code) > .vhead { grid-row: 1; grid-column: 1 / -1; }
+#view-chat > .msgs { grid-row: 2; }
+#view-chat > .composer { grid-row: 3; }
+#view-code > #codeempty, #view-code > .panes { grid-row: 2 / 4; }
+.view > .ws { grid-column: 2; grid-row: 2 / 4; width: var(--w); border-left: 1px solid var(--border); transition: margin-right .4s var(--ios); }
+.view > .ws.collapsed { margin-right: calc(-1px - var(--w)); }
+.view > .ws.dragging { transition: none; user-select: none; }
+.view > .ws .wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 96px; margin-top: -48px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }
+.wsgrip i { display: block; width: 4px; height: 54px; border-radius: 2px; background: var(--muted); opacity: .5; transition: opacity .2s, height .25s var(--ios); }
+.wsgrip:hover i, .ws.dragging .wsgrip i { opacity: 1; height: 66px; }
+.view > .ws.collapsed .wsgrip { display: none; }
+.view > .ws .wshide { display: grid; }
 
 /* settings and the other pages: two columns of sections */
 body.landscape .spage .vbody { column-count: 2; column-gap: 26px; column-rule: 1px solid rgba(255, 255, 255, .07); padding-right: 6px; }
@@ -968,7 +976,6 @@ body.pinned .vhead { height: var(--head); min-height: var(--head); max-height: v
 body.pinned #view-code .vhead { flex-wrap: nowrap; }
 body.pinned #view-code .vhead .runstrip { order: 0; flex: 0 1 auto; width: auto; margin: 0 4px 0 0; padding: 0; background: none; border: 0; }
 body.pinned [data-drawer] { display: none; }
-body.pinned #view-code .panes { grid-template-columns: minmax(0, 1fr) 380px; }
 
 /* ---------- a message's Copy and Read aloud: small icon buttons under its time line ---------- */
 .msgacts { display: flex; gap: 2px; margin: 1px 0 0 -5px; }
@@ -1041,3 +1048,18 @@ img.pic { background-size: cover; background-position: center; }
 .picrow figure { margin: 0; min-width: 0; }
 .picrow figure img { width: 100%; height: auto; display: block; }
 .picrow figcaption { font-size: 11.5px; color: var(--muted, #9a9a9a); margin-top: 3px; text-align: center; }
+
+/* the workspace (tools.js): Files | Browser | Terminal (| Run in a project); a sheet in portrait, opened from the header's menu */
+.ws { --w: 300px; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--nav); }
+.wshead { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; flex: none; }
+.wshead .seg { flex: 1; display: flex; min-width: 0; }
+.wshead .seg button { flex: 1; font-size: 12px; padding: 4px 6px; }
+.wsbody { position: relative; flex: 1; min-height: 0; }
+.wsgrip, .wshide, .wsbtn { display: none; }
+body.landscape .wsbtn, body.pinned .wsbtn { display: grid; }
+body.landscape .wsitem, body.pinned .wsitem { display: none; }
+.wsbtn.on { background: var(--card); color: var(--text); }
+#sheet-ws { overflow: hidden; }
+#sheet-ws .ws { height: min(72vh, 640px); background: none; }
+#sheet-ws .wshead { padding: 0 0 8px; }
+#ws[data-kind="chat"] [data-wstab="run"], #ws[data-kind="chat"] #pane-files .vbody > :not(#wsnofolder), #ws:not([data-kind="chat"]) #wsnofolder { display: none; }
