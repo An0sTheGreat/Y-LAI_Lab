@@ -329,7 +329,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    var reply = await StrataShareAsync(HttpMethod.Post, stop ? (object)new { action = "stop" } : new { action = "start", vision = choice.Vision, projection = choice.Projection, context = _settings.StrataContext });
+                    var reply = await StrataShareAsync(HttpMethod.Post, stop ? (object)new { action = "stop" } : new { action = "start", vision = choice.Vision, projection = choice.Projection, context = _settings.StrataContext, engine = _settings.StrataEngine });
                     _strataGen++;
                     StrataFromPrimary(reply);
                     if (!stop)
@@ -437,13 +437,41 @@ public partial class MainWindow
             var presetRows = new StackPanel(); // the Preset rows, above the choices they set
             body.Children.Add(presetRows);
             var (vision, projection, context) = StrataChoices(body);
-            // A preset sets Vision, Projection and Context; any of them changed by hand afterwards is Custom again. This PC's presets,
-            // connected too: they only fill the controls.
+            // The Engine rows (Strata.EngineOptions), "" (the launch preset's own) first; a connected PC sends them with its start.
+            PopoverSection(body, "Engine");
+            var engineFrom = body.Children.Count;
+            var engine = new Dictionary<string, ComboBox>();
+            foreach (var o in Strata.EngineOptions)
+            {
+                var box = engine[o.Key] = new ComboBox { Tag = o.Name, MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                AutomationProperties.SetName(box, o.Name);
+                box.Items.Add(new ComboBoxItem { Content = o.Default, Tag = "" });
+                foreach (var v in o.Values)
+                    box.Items.Add(new ComboBoxItem { Content = v, Tag = v });
+                PopoverRow(body, box, o.Name, o.Hint);
+            }
+            foreach (var line in body.Children.Cast<UIElement>().Skip(engineFrom).OfType<Border>().Where(b => b.Height == 1))
+                line.Margin = new Thickness(-18, 6, -18, 6); // the engine rows tighter, as Basalt's
+            void SetEngine(Dictionary<string, string> values)
+            {
+                foreach (var (key, box) in engine)
+                    box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == values.GetValueOrDefault(key, "")) ?? box.Items[0];
+            }
+            SetEngine(_settings.StrataEngine);
+            // What the controls show, as a preset: Save as preset… stores it, Start saves its engine rows as the next start's.
+            StrataUserPreset Shown(string name) => new()
+            {
+                Name = name, Vision = vision.IsChecked == true, Projection = projection.IsChecked == true, Context = (int)((ComboBoxItem)context.SelectedItem).Tag,
+                Engine = engine.Select(e => (e.Key, Value: (string)((ComboBoxItem)e.Value.SelectedItem).Tag)).Where(e => e.Value.Length > 0).ToDictionary(e => e.Key, e => e.Value),
+            };
+            // A preset sets Vision, Projection, Context and every engine row; any of them changed by hand afterwards is Custom again.
+            // This PC's presets, connected too: they only fill the controls.
             var (chosen, byHand) = PopoverPresets(presetRows, _settings.StrataPresets, p => p.Name, p => p.Context, _settings.StrataUserPreset, "Saved choices", p =>
             {
                 vision.IsChecked = p.Vision;
                 projection.IsChecked = p.Projection;
                 context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
+                SetEngine(p.Engine);
             }, p =>
             {
                 if (PopoverAsk(_strataPopover!, "Delete preset", $"Delete the preset {p.Name}?", "Delete") is null)
@@ -460,7 +488,8 @@ public partial class MainWindow
                 toggle.Checked += (_, _) => byHand();
                 toggle.Unchecked += (_, _) => byHand();
             }
-            context.SelectionChanged += (_, _) => byHand();
+            foreach (var box in engine.Values.Prepend(context))
+                box.SelectionChanged += (_, _) => byHand();
             var start = Action("Start", "Start Strata", primary: true);
             start.IsDefault = true;
             PopoverSaveBeside(start).Click += (_, _) =>
@@ -468,7 +497,7 @@ public partial class MainWindow
                 var size = (int)((ComboBoxItem)context.SelectedItem).Tag;
                 if (PopoverPresetName(_strataPopover!, $"{(chosen() is { } c ? PresetGroup(c.Name) : "Flash Next")} | {size / 1024}K", _settings.StrataPresets.Select(p => p.Name)) is not { } name)
                     return;
-                var saved = new StrataUserPreset { Name = name, Vision = vision.IsChecked == true, Projection = projection.IsChecked == true, Context = size };
+                var saved = Shown(name); // every row as shown
                 var at = _settings.StrataPresets.FindIndex(p => p.Name == name);
                 if (at >= 0)
                     _settings.StrataPresets[at] = saved;
@@ -482,7 +511,7 @@ public partial class MainWindow
             start.Click += (_, _) =>
             {
                 _settings.StrataUserPreset = chosen()?.Name ?? "";
-                _settings.StrataContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the toggles by StrataStartAsync
+                (_settings.StrataContext, _settings.StrataEngine) = (Shown("").Context, Shown("").Engine); // saved with the toggles by StrataStartAsync
                 var answer = _strataChoice;
                 _strataChoice = null;
                 answer?.TrySetResult((vision.IsChecked == true, projection.IsChecked == true));
@@ -502,7 +531,7 @@ public partial class MainWindow
                 await StrataActAsync(null);
             };
         }
-        ((Border)_strataPopover!.Child).Child = body;
+        ((Border)_strataPopover!.Child).Child = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = Math.Max(240, ActualHeight - 90) }; // long: it scrolls within the window
     }
 
     // Starting: the clock; running: context, VRAM (the primary only: a connected PC's GPU is not Strata's) and the last reply's speed.
@@ -596,6 +625,13 @@ public partial class MainWindow
             Children = { control, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { PopoverHeadline(name), hintText } } },
         });
         return hintText;
+    }
+
+    // A sub-header over the rows after it (the popovers' Engine), a line above it.
+    private void PopoverSection(StackPanel rows, string name)
+    {
+        rows.Children.Add(PopoverLine());
+        rows.Children.Add(PopoverHeadline(name));
     }
 
     // A toggle row whose hint says what on and off mean.
@@ -740,7 +776,7 @@ public partial class MainWindow
 
     // The primary PC: the other models leave the GPU (as Unload all), then Strata starts as dist/Strata.bat starts it (headless);
     // it polls until ready. The error or null.
-    private async Task<string?> StrataStartHereAsync(bool vision, bool projection, int? context = null)
+    private async Task<string?> StrataStartHereAsync(bool vision, bool projection, int? context = null, IReadOnlyDictionary<string, string>? engine = null)
     {
         if (_strataState != "off")
             return null;
@@ -756,7 +792,7 @@ public partial class MainWindow
         if (gen != _strataGen)
             return null; // stopped meanwhile
         var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.StrataContext; // a connected PC's choice, else this PC's
-        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size, _settings.StrataProjectionFile));
+        var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size, _settings.StrataProjectionFile, engine ?? _settings.StrataEngine));
         (_strataLaunch, _strataContextSize) = (Strata.Launch, size); // before the StartTimeout wait: the polls meanwhile know a launch is at work
         (code, output) = await launch;
         if (gen != _strataGen)
@@ -850,17 +886,19 @@ public partial class MainWindow
         string? action = null;
         bool? vision = null, projection = null; // the connected PC's choices; missing = this PC's last ones
         int? context = null;
+        Dictionary<string, string>? engine = null; // its engine rows (Strata.LaunchArgs passes only listed values)
         try
         {
             var body = JsonNode.Parse(Encoding.UTF8.GetString(request.Body));
             (action, vision, projection, context) = ((string?)body?["action"], (bool?)body?["vision"], (bool?)body?["projection"], (int?)body?["context"]);
+            engine = (body?["engine"] as JsonObject)?.ToDictionary(e => e.Key, e => (string?)e.Value ?? "");
         }
         catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { action = null; }
         if (action is not ("start" or "stop"))
             return ImageShare.Error(400, "The body is not {\"action\":\"start\"|\"stop\"}");
         return await await Dispatcher.InvokeAsync(async () =>
         {
-            var error = action == "start" ? await StrataStartHereAsync(vision ?? _settings.StrataVision, projection ?? _settings.StrataProjection, context) : await StrataStopHereAsync();
+            var error = action == "start" ? await StrataStartHereAsync(vision ?? _settings.StrataVision, projection ?? _settings.StrataProjection, context, engine) : await StrataStopHereAsync();
             if (error is not null)
             {
                 StrataFailed(error);
@@ -1245,7 +1283,7 @@ public partial class MainWindow
             _settings.ShareHost = "127.0.0.1"; // the fake primary on loopback:ModelShare.ImagePort (a real share binds the Tailscale address)
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "smoke-key");
             Clear();
-            if (await PressStart(true, false, true) is null || asked.FirstOrDefault() is not { } first || first != "POST /share/strata {\"action\":\"start\",\"vision\":false,\"projection\":true,\"context\":262144}"
+            if (await PressStart(true, false, true) is null || asked.FirstOrDefault() is not { } first || first != "POST /share/strata {\"action\":\"start\",\"vision\":false,\"projection\":true,\"context\":262144,\"engine\":{}}"
                 || Saw("launch") || Saw("runtime"))
                 return Fail($"the connected PC asked [{string.Join("|", asked)}], ran [{Calls()}]");
             if (ownFlash.Config.Remote is not { Model: "smoke-model", KeyEnv: ModelShare.KeyEnv } r || r.BaseUrl != $"http://127.0.0.1:{ModelShare.ImagePort}/strata/v1")
@@ -1392,7 +1430,8 @@ public partial class MainWindow
 
         // Presets: a group's slider (by context) applies Vision, Projection and Context; a toggle by hand is Custom again; Save as
         // preset… keeps the controls' values and shows it chosen; Delete removes it.
-        _settings.StrataPresets = [new() { Name = "Flash Next | 256K", Vision = true, Projection = false, Context = 262144 }, new() { Name = "Flash Next | 64K", Vision = false, Projection = true, Context = 65536 }];
+        _settings.StrataPresets = [new() { Name = "Flash Next | 256K", Vision = true, Projection = false, Context = 262144,
+            Engine = new() { ["kv"] = "k8v4", ["drafting"] = "mtp", ["spec"] = "6", ["prompt-cache-spread"] = "on" } }, new() { Name = "Flash Next | 64K", Vision = false, Projection = true, Context = 65536 }];
         (_settings.StrataUserPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext) = ("", true, true, 131072);
         SmokeClick(StrataPill);
         if (_strataPopover is not { IsOpen: true, Child: var presetCard } || SmokeFind<ComboBox>(presetCard, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2, SelectedIndex: 0 } presetBox
@@ -1419,7 +1458,26 @@ public partial class MainWindow
         if (_settings.StrataPresets.Count != 2 || AppSettings.Load() is not { StrataUserPreset: "", StrataPresets.Count: 2 } || _strataPopover is not { Child: var deletedCard }
             || SmokeFind<ComboBox>(deletedCard, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2, SelectedIndex: 0 })
             return Fail("presets: Delete did not remove Mine | 256K");
-        _strataPopover.IsOpen = false;
+        // Engine rows: a preset with them, applied and saved unchanged, is the same JSON; one changed by hand is Custom; a Custom
+        // start passes them (flags and --set) and saves them.
+        var same = JsonSerializer.Serialize(_settings.StrataPresets[0]).Replace("Flash Next | 256K", "Same | 256K");
+        SmokeFind<ComboBox>(deletedCard, c => "Preset".Equals(c.Tag))!.SelectedIndex = 1;
+        SmokeFind<Slider>(deletedCard, s => "Context Preset".Equals(s.Tag))!.Value = 1;
+        _codeChoice = _ => "Same | 256K";
+        SmokeClick(SmokeFind<Button>(deletedCard, b => b.Content as string == "Save as preset…")!);
+        _codeChoice = ask;
+        if (JsonSerializer.Serialize(_settings.StrataPresets.Find(p => p.Name == "Same | 256K")) is var resaved && resaved != same)
+            return Fail($"presets: a preset with engine rows, applied and saved unchanged: {resaved}, not {same}");
+        SmokeFind<ComboBox>(deletedCard, c => "Prefill".Equals(c.Tag))!.SelectedIndex = 1; // auto
+        if (SmokeFind<ComboBox>(deletedCard, c => "Preset".Equals(c.Tag)) is not { SelectedIndex: 0 })
+            return Fail("presets: Prefill by hand did not go back to Custom");
+        Clear();
+        SmokeClick(SmokeFind<Button>(deletedCard, b => b.Content as string == "Start")!);
+        if (!await Until(() => Saw("launch --preset")) || !Calls().Contains(" --kv k8v4 --drafting mtp --set spec=6 --set prefill=auto --set prompt-cache-spread=on")
+            || AppSettings.Load().StrataEngine is not { Count: 5 } savedEngine || savedEngine.GetValueOrDefault("prefill") != "auto")
+            return Fail($"presets: the Custom start: calls [{Calls()}], saved {JsonSerializer.Serialize(AppSettings.Load().StrataEngine)}");
+        await StrataActAsync(null);
+        _settings.StrataEngine = [];
         return true;
     }
 }

@@ -628,6 +628,7 @@ public partial class MainWindow
             }
             if (_settings.ShareHost.Length == 0)
             {
+                PopoverSection(body, "Engine");
                 var engineFrom = body.Children.Count;
                 kv = new ComboBox { Tag = "KV", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(kv, "KV");
