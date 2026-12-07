@@ -78,7 +78,7 @@
               <div class="inputwrap">
                 <textarea id="chatbox" rows="1" placeholder="Enter to send, Shift+Enter for a new line"></textarea>
                 <div class="chips" data-chips>
-                  <button class="chip square" data-sheet="sheet-tools" aria-label="More options"><svg class="ic"><use href="#i-plus"/></svg></button>
+                  <button class="chip square" data-sheet="sheet-tools" aria-label="Options"><svg class="ic"><use href="#i-tune"/></svg></button>
                   <button class="chip" id="workerchip" aria-label="Agent" aria-haspopup="menu"><svg class="ic sm"><use href="#i-orb"/></svg> <span>Lead</span> <svg class="ic sm"><use href="#i-down"/></svg></button>
                   <button class="chip" id="visionchip"><svg class="ic sm"><use href="#i-eye"/></svg> Vision</button>
                   <button class="chip" id="researchchip" aria-label="Research: a cited report from many web searches"><svg class="ic sm"><use href="#i-search"/></svg> Research</button>
@@ -127,7 +127,7 @@
                   <div class="inputwrap">
                     <textarea id="codebox" rows="1" placeholder="Enter to send, Shift+Enter for a new line"></textarea>
                     <div class="chips">
-                      <button class="chip square" data-sheet="sheet-tools" aria-label="More options"><svg class="ic"><use href="#i-plus"/></svg></button>
+                      <button class="chip square" data-sheet="sheet-tools" aria-label="Options"><svg class="ic"><use href="#i-tune"/></svg></button>
                     </div>
                     <div class="sendrow">
                       
@@ -554,7 +554,7 @@
       <!-- drawer -->
       <div class="drawer" id="drawer" aria-hidden="true">
         <div class="drawer-top"><!-- the PC switcher (pcs.js fills #pcList as it unfolds) and, pinned, the collapse arrow -->
-          <button class="pcswitch" data-disclose="pcList" aria-label="Switch PC"><svg class="ic sm"><use href="#i-terminal"/></svg> <b><span data-pc-star hidden>★ </span><span data-pc-name>This PC</span></b> <small data-pc-primary hidden>· primary</small> <svg class="ic sm"><use href="#i-down"/></svg></button>
+          <button class="pcswitch" data-disclose="pcList" aria-label="Switch PC"><b><span data-pc-star hidden>★ </span><span data-pc-name>This PC</span></b> <svg class="ic sm"><use href="#i-down"/></svg></button>
           <button class="iconbtn sm navhide" data-nav aria-label="Collapse the sidebar"><svg class="ic sm"><use href="#i-sidebar"/></svg></button>
         </div>
         <div class="drawer-body"><!-- chats.js: the conversation lists and the folding headings -->
@@ -833,7 +833,7 @@
 
 <!-- templates the renderers clone (text goes in with textContent) -->
 <template id="tpl-pc">
-<button class="drawer-item pc"><svg class="ic sm"><use href="#i-terminal"/></svg> <span class="pc-name"></span><svg class="ic sm pc-self" hidden><use href="#i-check"/></svg><span class="dot off"></span></button>
+<div class="pcrow"><button class="drawer-item pc"><svg class="ic sm"><use href="#i-terminal"/></svg> <span class="pc-name"></span><svg class="ic sm pc-self" hidden><use href="#i-check"/></svg><span class="dot off"></span></button><button class="iconbtn sm pc-edit" aria-label="Rename"><svg class="ic sm"><use href="#i-pencil"/></svg></button></div>
 </template>
 <template id="tpl-msg-user">
               <div class="msg right">
@@ -888,6 +888,7 @@
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h11"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
@@ -895,7 +896,7 @@
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 4H4v12h4v4l5-4h7z"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></symbol>
-  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3.6v2.2M12 18.2v2.2M3.6 12h2.2M18.2 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M18 6l-1.6 1.6M7.6 16.4L6 18"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7h6l2 2.5h10V19H3z"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v2.5"/></symbol>

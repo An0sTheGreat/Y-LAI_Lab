@@ -99,3 +99,32 @@ test('the attach sheet has Camera beside Photos: a file input that opens the cam
 test('the PC switcher redraws on every hello: after a switch the new PC is ticked and the first one can be picked again', () => {
   assert.match(readFileSync(new URL('../js/pcs.js', import.meta.url), 'utf8'), /document\.addEventListener\('ao:hello', draw\);/);
 });
+
+test('the options button is sliders (a whole set of options, not only files), in both boxes', () => {
+  assert.equal(html.match(/data-sheet="sheet-tools" aria-label="Options"><svg class="ic"><use href="#i-tune"\/>/g).length, 2);
+  assert.match(html, /<symbol id="i-tune"/);
+});
+
+test('the PC switcher: the name is the dropdown (no icon, no "primary" label); a PC row has a rename pencil, saved on this device', () => {
+  assert.match(html, /<button class="pcswitch" data-disclose="pcList" aria-label="Switch PC"><b><span data-pc-star hidden>★ <\/span><span data-pc-name>This PC<\/span><\/b> <svg class="ic sm"><use href="#i-down"\/><\/svg><\/button>/);
+  assert.match(html, /<div class="pcrow"><button class="drawer-item pc">.*<\/button><button class="iconbtn sm pc-edit" aria-label="Rename"><svg class="ic sm"><use href="#i-pencil"\/><\/svg><\/button><\/div>/);
+  const pcs = readFileSync(new URL('../js/pcs.js', import.meta.url), 'utf8'), main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(pcs, /setPcAlias\(pc\.dnsName, v === pc\.pc \? '' : v\)/); // blank, or its own name: back to the PC's name
+  assert.match(pcs, /if \(e\.key === 'Enter'\) finish\(true\); else if \(e\.key === 'Escape'\) finish\(false\);/);
+  assert.match(main, /export const pcAlias = dns => aliases\(\)\[aliasKey\(dns\)\] \|\| '';/);
+  assert.match(main, /showPcName\(me\.pc, me\.dnsName\);/);
+  assert.match(main, /showPcName\(name, dnsName\);/);
+});
+
+test('Settings is a toothed cog, not a sun (rays read as a light/dark toggle)', () => {
+  const gear = html.match(/<symbol id="i-gear"[^]*?<\/symbol>/)[0];
+  assert.match(gear, /<path d="M12\.22 2h-\.44a2 2 0 0 0-2 2v\.18/);
+  assert.doesNotMatch(gear, /M12 3\.6v2\.2/);
+});
+
+test("the panel's foot shows the PC's profile (name and picture, the same on every PC of the account), not the Tailscale login", () => {
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(main, /\$\('#meName'\)\.textContent = me\.profile \|\| me\.user \|\| 'Tailscale';/);
+  assert.match(main, /me\.picture \? h\('img', \{ src: `\$\{api\.base\}\/api\/profile\/picture\?v=\$\{me\.picture\}`, alt: '' \}\)/);
+  assert.match(readFileSync(new URL('../styles.css', import.meta.url), 'utf8'), /\.avatar img \{ width: 100%; height: 100%; border-radius: 50%; object-fit: cover; \}/);
+});

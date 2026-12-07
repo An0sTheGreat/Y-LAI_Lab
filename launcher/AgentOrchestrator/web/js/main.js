@@ -322,10 +322,11 @@ async function connect() {
   retryTimer = 0;
   retryWait = 1000;
   $('#bannerLost').classList.remove('on');
-  $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = me.pc; });
-  $$('[data-pc-star], [data-pc-primary]').forEach(el => { el.hidden = !me.primary; }); // "★ NAME · primary", as the desktop shows it
-  $('#meName').textContent = me.user || 'Tailscale';
-  $('#meAvatar').textContent = (me.user || '?')[0].toUpperCase();
+  showPcName(me.pc, me.dnsName);
+  $$('[data-pc-star]').forEach(el => { el.hidden = !me.primary; }); // "★ NAME": the primary PC
+  // the profile set on the PC (synced across the account's PCs): its name, and its picture or the name's initial
+  $('#meName').textContent = me.profile || me.user || 'Tailscale';
+  $('#meAvatar').replaceChildren(me.picture ? h('img', { src: `${api.base}/api/profile/picture?v=${me.picture}`, alt: '' }) : (me.profile || me.user || '?')[0].toUpperCase());
   $('#meName').title = tailnetOf(me.dnsName);
   api.get('/api/pcs').then(rememberPcs, () => {});
   document.dispatchEvent(new Event('ao:hello')); // connected (again): settings.js applies the PC's accent
@@ -353,11 +354,27 @@ export const rememberPcs = pcs => {
 
 // Talks to another PC in place, no navigation: its API, then a new chat and the panel's list, the titles and the drawer's ticks come from it; an open
 // chat's stream closes (chat.js, on 'ao:pc'). Remembered for the next start.
+// A PC's name on this device: the one given it here (pcs.js's pencil), else its own. Kept per device, by its DNS name.
+const ALIASES = 'ao.pcAliases';
+const aliases = () => { try { return JSON.parse(localStorage.getItem(ALIASES)) || {}; } catch { return {}; } };
+const aliasKey = dns => (dns || '').replace(/\.$/, '').toLowerCase();
+export const pcAlias = dns => aliases()[aliasKey(dns)] || '';
+export function setPcAlias(dns, name) {
+  const all = aliases();
+  if (name) all[aliasKey(dns)] = name; else delete all[aliasKey(dns)];
+  localStorage.setItem(ALIASES, JSON.stringify(all));
+}
+let shown = { pc: '', dns: '' };
+export function showPcName(pc = shown.pc, dns = shown.dns) {
+  shown = { pc, dns };
+  $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = pcAlias(dns) || pc; });
+}
+
 export function usePc(dnsName, name) {
   localStorage.setItem(LAST_PC, dnsName.replace(/\.$/, ''));
   api.base = baseOf(dnsName, location.host);
   document.dispatchEvent(new Event('ao:pc'));
-  $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = name; });
+  showPcName(name, dnsName);
   openRoot('chat', { id: null });
   connect();
 }

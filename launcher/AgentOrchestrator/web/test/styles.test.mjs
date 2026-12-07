@@ -73,3 +73,18 @@ test('an attached picture shows as a thumbnail, and the row lines up with the bo
   assert.match(css, /#view-chat \.composer :is\(\.inputwrap, \.todo, \.attachrow, \.queue\) \{ max-width: 780px;/);
   assert.match(css, /body\.landscape #view-chat \.composer :is\(\.attachrow, \.queue\) \{ max-width: 720px; margin-left: auto; margin-right: auto; \}/);
 });
+
+test('the box: one line of controls on a pinned screen; on a phone the camera, mic and send beside the text, Research in the sheet', () => {
+  assert.match(css, /\.composer:not\(\.collapsed\) \.inputwrap \{ display: flex; flex-wrap: wrap;/);
+  assert.match(css, /\.composer:not\(\.collapsed\) :is\(\.chips, \.sendrow\) \{ display: contents; \}/);
+  assert.match(css, /\.composer:not\(\.collapsed\) \.inputwrap::after \{ content: ''; order: 2; flex-basis: 100%; \}/);
+  assert.match(css, /body\.pinned \.composer:not\(\.collapsed\) \.inputwrap > textarea \{ flex-basis: 100%; \}/);
+  assert.match(css, /body\.pinned \.composer:not\(\.collapsed\) \.sendrow > :not\(#effortchip\) \{ order: 4;/);
+  assert.match(css, /body:not\(\.pinned\) #researchchip \{ display: none; \}/);
+  assert.match(css, /body:not\(\.pinned\) \.composer:not\(\.collapsed\) \.inputwrap > textarea:placeholder-shown \{ max-height: 23px; padding-bottom: 0; \}/);
+});
+
+test('the PC switcher is the name with its chevron; each PC in the list has a pencil to rename it', () => {
+  assert.match(rule('.pcrow'), /display: flex;/);
+  assert.match(rule('.pc-rename'), /border: 1px solid var\(--accent\);/);
+});

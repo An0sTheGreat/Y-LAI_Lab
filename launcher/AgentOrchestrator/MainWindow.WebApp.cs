@@ -324,6 +324,7 @@ public partial class MainWindow
         return (method, path) switch
         {
             ("GET", "/api/hello") => (200, WebHello()),
+            ("GET", "/api/profile/picture") => await Dispatcher.InvokeAsync(WebProfilePicture),
             ("GET", "/api/pcs") => (200, await WebPcs()),
             ("GET", "/api/conversations") => await Dispatcher.InvokeAsync(WebConversations),
             ("GET", one + "events") => WebNotFound, // no id: the events route below would slice past it
@@ -594,7 +595,13 @@ public partial class MainWindow
         pc = Environment.MachineName, dnsName = _webTailnet?.DnsName ?? "", user = _webTailnet?.Login ?? "",
         version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "", shell = WebServer.Shell,
         primary = _settings.ShareModels, // the primary PC (shares its models): ★ in the phone's PC switcher
+        profile = ProfileName, // the profile (synced across the account's PCs): the phone's panel foot shows its name and picture
+        picture = _settings.ProfilePicture.Length > 0 && File.Exists(_settings.ProfilePicture) ? ProfileStamp.Ticks.ToString() : "",
     };
+
+    // GET /api/profile/picture: the profile's picture as the PC's sidebar shows it (160 px wide, PNG); none: 404 (the phone shows the initial).
+    private (int, object) WebProfilePicture() => OwnProfile().Png is { Length: > 0 } png
+        ? (200, new WebServer.Response(200, "image/png", Convert.FromBase64String(png))) : WebNotFound;
 
     // This PC first, then the owner's other PCs on the tailnet, each asked for its /api/hello at once: one that answers is online.
     // ponytail: the peers are those of the last status read (at start and every 5 minutes); a PC added since shows up at the next.
@@ -1588,8 +1595,12 @@ public partial class MainWindow
             catch (OperationCanceledException) { return Fail("a non-owner's body was read before the identity check"); }
 
             if (await Json("/api/hello") is not { } hello || $"{hello["pc"]}|{hello["dnsName"]}|{hello["user"]}" != $"{Environment.MachineName}|home.tail0000.ts.net|smoke@example.com" ||
-                hello["version"] is null || $"{hello["shell"]}" != WebServer.Shell || $"{hello["shell"]}" == $"{hello["version"]}" || $"{hello["primary"]}" != (_settings.ShareModels ? "true" : "false"))
+                hello["version"] is null || $"{hello["shell"]}" != WebServer.Shell || $"{hello["shell"]}" == $"{hello["version"]}" || $"{hello["primary"]}" != (_settings.ShareModels ? "true" : "false") || $"{hello["profile"]}" != ProfileName)
                 return Fail($"hello: {await Json("/api/hello")}");
+            // the profile's picture: a PNG when hello names one, else 404 (the phone shows the initial)
+            var face = await Fetch("/api/profile/picture");
+            if ($"{hello["picture"]}" == "" ? face.Status != 404 : face is not { Status: 200, Type: "image/png" })
+                return Fail($"profile picture: {face.Status} {face.Type} for picture '{hello["picture"]}'");
 
             // the owner's two other PCs are asked at once (neither answers before both were asked); another account's never
             var probed = new System.Collections.Concurrent.ConcurrentQueue<string>();
