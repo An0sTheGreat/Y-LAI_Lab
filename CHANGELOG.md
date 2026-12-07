@@ -4,6 +4,12 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## f78adb0 — 2026-12-07
+- Pictures a chat makes (a chart, a plot) show in the conversation where they belong, on the PC and the phone; several sit side by side with captions. A copy is kept, so it still shows if the original moves.
+- Headings and titles use the same sans font as the rest of the app, on the PC and the phone.
+- On an iPad or a computer in landscape, the phone app always shows the full chat box.
+- Strata, Basalt and models on your own PCs now get your memory (they were treated as hosted models).
+
 ## 49caae4 — 2026-12-07
 - Starting Strata or Basalt from the phone app picks its worker in Chat and Code, as the PC's button does.
 
