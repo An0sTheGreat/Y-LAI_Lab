@@ -4,6 +4,12 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## c294879 — 2026-12-07
+- A photo taken with the phone held upright shows the right way up in the chat, on the PC and to the model.
+- Your sent message on the phone shows only what you typed, with the photo underneath; tap the photo for full screen.
+- While a model works, the phone stays responsive: Stop, the message box and the header's buttons take a tap at once.
+- Reopening the phone app mid-reply shows all the thinking and work so far, instead of only the latest part.
+
 ## 13fa582 — 2026-12-07
 - On an iPad or a computer, the phone app's Images page is laid out like the desktop's: the settings on the left with the prompt filling the height and sliders for Steps and Guidance, the picture large on the right with 100%, Fit and Full size, and the gallery as a strip underneath. Held upright, the picture, the gallery and the settings stack. Phones are unchanged.
 
