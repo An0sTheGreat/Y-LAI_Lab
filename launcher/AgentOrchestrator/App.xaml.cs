@@ -315,6 +315,7 @@ public partial class App : Application
         main.StartWebAppAtLaunch();
         main.InitTray(hidden: main.UpdateFailedFile is null && e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
         main.InitUpdates();
+        try { main.MigrateRunValue(); } catch (Exception x) when (x is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException) { }
         MainWindow = main;
         main.Show();
     }

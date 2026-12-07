@@ -100,7 +100,18 @@ public partial class MainWindow
     // ---- Start with Windows: the current user's Run key holds "<exe>" --tray while it is on (the key is the truth, not a setting)
 
     internal string _runKey = @"Software\Microsoft\Windows\CurrentVersion\Run"; // --ui-smoke points it elsewhere
-    private const string RunValue = "Agent Orchestrator";
+    private const string RunValue = AppRename.NewName;
+
+    // The rename: a Run value under the old name moves to the new name, pointing at this exe (nothing is written when there is none).
+    internal void MigrateRunValue()
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(_runKey);
+        if (key.GetValue(AppRename.OldName) is null)
+            return;
+        key.DeleteValue(AppRename.OldName, throwOnMissingValue: false);
+        key.SetValue(RunValue, $"\"{Environment.ProcessPath}\" --tray");
+        StartupToggle.IsChecked = StartsWithWindows();
+    }
 
     private bool StartsWithWindows()
     {
@@ -176,6 +187,20 @@ public partial class MainWindow
             using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
                 if (key?.GetValue(RunValue) is not null || StartupToggle.IsChecked != false)
                     return Fail("Start with Windows off left the Run value");
+            // the rename: the old name's Run value moves to the new name, pointing at this exe; with none, nothing is written
+            using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
+                key.SetValue(AppRename.OldName, "\"C:\\old\\Agent Orchestrator.exe\" --tray");
+            MigrateRunValue();
+            using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
+                if (key?.GetValue(AppRename.OldName) is not null || key?.GetValue(AppRename.NewName) is not string moved || moved != $"\"{Environment.ProcessPath}\" --tray")
+                    return Fail("the old Run value did not move to the new name");
+            StartupToggle.IsChecked = false;
+            Startup_Click(StartupToggle, new RoutedEventArgs());
+            MigrateRunValue();
+            using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
+                if (key?.GetValue(AppRename.NewName) is not null || key?.GetValue(AppRename.OldName) is not null)
+                    return Fail("migrating with no old Run value wrote one");
+            Console.Error.WriteLine("ui-smoke: Start with Windows rename ok");
             return true;
         }
         finally
