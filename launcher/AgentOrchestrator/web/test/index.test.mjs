@@ -75,3 +75,12 @@ test('Chat and Code have no segment bar; their menus open Files, Browser and Ter
   assert.match(ws.slice(ws.indexOf('id="pane-terminal"')), /^[^]*?id="termcard"/);
   assert.match(html, /<div class="sheet" id="sheet-ws"/);
 });
+
+test('the attach sheet has Camera beside Photos: a file input that opens the camera (falls back to a file picker on a computer)', () => {
+  assert.match(html, /<button class="chip" id="camerabtn">/);
+  assert.match(html, /<input type="file" id="camerainput" accept="image\/\*" capture="environment" hidden>/);
+  assert.match(html, /<symbol id="i-camera"/);
+  const composer = readFileSync(new URL('../js/composer.js', import.meta.url), 'utf8');
+  assert.match(composer, /\$\('#camerabtn'\)\.addEventListener\('click'/);
+  assert.match(composer, /camera\.addEventListener\('change', \(\) => \{ upload\(\[\.\.\.camera\.files\]\)/);
+});

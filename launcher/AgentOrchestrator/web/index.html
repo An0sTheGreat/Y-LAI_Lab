@@ -121,6 +121,7 @@
               <div class="attachrow hidden" id="attachrow"></div>
               <button class="suggest hidden" data-suggest></button>
               <input type="file" id="photoinput" accept="image/*" multiple hidden>
+              <input type="file" id="camerainput" accept="image/*" capture="environment" hidden>
               <div class="todo" hidden><button class="grab" aria-label="Fold the to-do list"><i></i></button><ol></ol></div><!-- chat.js: the model's last todo list, joined to the box -->
               <div class="inputwrap">
                 <textarea id="chatbox" rows="1" placeholder="Enter to send, Shift+Enter for a new line"></textarea>
@@ -632,6 +633,7 @@
         <p class="secthead inline">ATTACH</p>
         <div class="chips wrap">
           <button class="chip" id="photobtn"><svg class="ic sm"><use href="#i-clip"/></svg> Photos</button>
+          <button class="chip" id="camerabtn"><svg class="ic sm"><use href="#i-camera"/></svg> Camera</button>
         </div>
         <p class="secthead">EXTRAS</p>
         <div class="rowline"><div><b>Web search</b><small>web_search · fetch_page</small></div><button class="switch" data-opt="search" aria-label="Web search"></button></div>
@@ -940,6 +942,7 @@
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3.4 3 13.6 0 17M12 3.5c-3 3.4-3 13.6 0 17"/></symbol>
   <symbol id="i-tools" viewBox="0 0 24 24"><path d="M14 5.5a4 4 0 105 5l-8 8-3.5-3.5z"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 13l8 4 8-4"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l5-5 4 4 2-2 3 3"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1116 0"/><path d="M12 13l4-3"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19c1.5-3.4 4-5 7-5s5.5 1.6 7 5"/></symbol>
