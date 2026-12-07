@@ -4,6 +4,12 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## d30a419 — 2026-12-06
+- Start Basalt shows every engine setting a preset carries: KV, KV resident, draft tokens, one at a time, RAM reserve, RAM for experts and VRAM reserve. Saving a preset keeps exactly what is shown, and each model starts from its own defaults on Custom.
+- With the RAM reserve off, Basalt always gets a cap on the RAM it takes for experts (35 GB unless you pick one).
+- Start Strata has an Engine section: KV, drafting, MTP, parallel, KV resident, VRAM reserve, draft tokens and confidence, expert cache, prefill, PCIe share, threads, prompt-cache spread and more, each "Preset default" until you set it. Presets save them all.
+- Load models lists only workers with a model of their own, and the chat's worker picker has a Load button beside each worker.
+
 ## 84e3b5d — 2026-12-06
 - Start Basalt has KV and KV resident rows: KV lists only the formats the chosen model accepts (no fp8 for Flash Next or Qwen4, which refused it), and KV resident defaults to 32K for them so long chats keep room.
 - q4_0, k8v4 and k8v5 KV formats now reach Basalt instead of turning into int8.
