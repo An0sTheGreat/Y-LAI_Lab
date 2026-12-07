@@ -4,6 +4,10 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## a45d2ff — 2026-12-07
+- A new worker purpose, Images: the worker makes and edits pictures with your image model (an attached photo included) instead of trying to install software or download models.
+- The phone app's options menu (the sliders button) has a Purpose row: change what the chat's worker is for without opening its settings.
+
 ## c294879 — 2026-12-07
 - A photo taken with the phone held upright shows the right way up in the chat, on the PC and to the model.
 - Your sent message on the phone shows only what you typed, with the photo underneath; tap the photo for full screen.
