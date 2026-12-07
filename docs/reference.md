@@ -124,18 +124,21 @@ The phone app (see [Phone app](phone-app.md)) talks to the PC's local server, wh
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/hello` | This PC's name, tailnet address, signed-in user, app version and web shell version. Other PCs' pages call it too. |
-| GET | `/api/pcs` | This PC first, then your other PCs on the tailnet, each with whether it answers. |
+| GET | `/api/hello` | This PC's name, tailnet address, signed-in user, app version and web shell version, whether it is the primary PC, and the profile (`profile`: its name; `picture`: a stamp when it has a picture, else empty). Other PCs' pages call it too. |
+| GET | `/api/pcs` | This PC first, then your other PCs on the tailnet, each with whether it answers and whether it is the primary. |
+| GET | `/api/profile/picture` | The profile's picture as a PNG (160 px wide, as the PC's sidebar shows it); 404 when there is none. |
 | GET | `/api/conversations` | The conversation list. |
-| GET | `/api/conversation/{id}` | One conversation: title, kind, messages, whether it is busy, the queue, any pending prompt and the reply in progress. |
+| GET | `/api/conversation/{id}` | One conversation: title, kind, messages, whether it is busy, the queue, any pending prompt and the reply in progress. A user message's text is what was typed (its attachments are named, its photos are in `images`). |
 | GET | `/api/conversation/{id}/events` | The live event stream (Server-Sent Events); 404 for an unknown conversation. |
 | POST | `/api/send` | Send a message (`id`, `text`, optional `attachments`); 409 `DialogOpen` while a popup is open on the PC. |
 | POST | `/api/stop` | Stop the running reply; 409 `DialogOpen` as above. |
 | POST | `/api/answer` | Answer a pending request popup. |
-| POST | `/api/upload` | Save a photo or file from the phone (the body is the file, its name is in the `X-File-Name` header, up to 25 MB); answers its path for `/api/send`'s `attachments`. |
+| POST | `/api/upload` | Save a photo or file from the phone (the body is the file, its name is in the `X-File-Name` header, up to 25 MB); answers its path for `/api/send`'s `attachments`. A JPEG with an EXIF orientation is turned upright as it is saved. |
 | GET | `/api/composer` | The composer's choices, such as Search, Research, Tools and Vision. |
 | POST | `/api/composer` | Change them. |
-| GET | `/api/file?path=` | A picture (PNG, JPEG, WebP, GIF) from the app's `images`, `pasted` or `screenshots` folders. |
+| GET | `/api/file?path=` | A picture (PNG, JPEG, WebP, GIF) from the app's `images`, `pasted` or `screenshots` folders. `&w=` (320 to 2048) answers a smaller JPEG copy, turned upright, when the picture is wider. |
+| GET | `/api/pc/files?dir=` | With **Full access** on, a folder on the PC (it opens at your home folder) and the roots: home and each local drive. 403 `FullAccessOff` when it is off; refuses System32, `.git`, `api_key.txt`, network paths and `..`. |
+| GET | `/api/pc/file?path=` | A text file on the PC, under the same rules. |
 | POST | `/api/conversation/{id}/rename` | Rename a conversation. |
 | POST | `/api/conversation/{id}/archive` | Archive or restore it. |
 | POST | `/api/conversation/{id}/move` | Move it into a project or back out. |
@@ -158,6 +161,7 @@ The phone app (see [Phone app](phone-app.md)) talks to the PC's local server, wh
 | GET | `/api/skills` | The skills and whether each is on. |
 | GET | `/api/skill?key=` | One skill's text; 404 if unknown. |
 | POST | `/api/skills/set` | Switch a skill on or off (`key`, `on`). |
+| POST | `/api/skills/favorite` | Star or unstar a skill for the composer's Show Favorites (`key`, `on`); 404 for an unknown skill. |
 | POST | `/api/skills/new` | New skill (`name`, `description`); 400 for a bad name, 409 if it exists. |
 | POST | `/api/skills/save` | Save a skill's text; 403 for a built-in skill, 413 when too long. |
 | GET | `/api/usage` | Usage and tokens. |

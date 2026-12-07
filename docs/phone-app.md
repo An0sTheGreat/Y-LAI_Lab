@@ -19,7 +19,9 @@ Open the address in the phone's browser, then use the browser's menu: **Add to H
 
 ## Switch PCs
 
-Open the drawer (the button at the top left of a page, or swipe right on Chats). It lists your PCs that have the app on, with a dot for online. Pick one to switch to it in place. The phone picks which PC to talk to. Whether that PC is Local or Synced is set on the PC itself.
+The PC's name at the top of the left panel is the switcher, with ★ for the primary PC. Tap it to list your PCs that have the app on, with a dot for online, and pick one to switch to it in place. The phone picks which PC to talk to. Whether that PC is Local or Synced is set on the PC itself.
+
+The pencil beside a PC renames it on this phone or iPad only. Enter (or tapping away) keeps the name, Escape cancels, and a blank name goes back to the PC's own. A renamed PC shows its own name in small type under the new one.
 
 ## Offline
 
@@ -38,20 +40,22 @@ The desktop follows the phone: opening a conversation or sending a message on th
 
 ## What it has
 
-- **Chats**: rename, move, archive, projects, and long-press to delete.
-- **Chat**: tools per message (Web search, Research, Tools, Vision), effort, which worker to send to, skills for the turn, and pictures in replies. Type while a reply runs and the message steers it; **Send now** on a queued message interrupts with it. The globe beside the thinking toggle opens the model's Browser.
+- **Left panel**, laid out like the desktop's sidebar: the PC switcher, New chat and Search, the menu sections, then your conversations under **Chat**, **Code** and **Projects** (each section folds, and a dot marks a chat that is replying). The foot shows the profile set on the PC (its name and picture, the same on every PC of your account), your lifetime tokens and the Settings cog. The app opens to a new, empty chat. Long-press a conversation to delete it; the ⋯ menu in an open chat renames, moves or archives it.
+- **Chat**: tools per message (Web search, Research, Tools, Vision), effort, which worker to send to, skills for the turn, and pictures in replies (tap any picture for full screen). Type while a reply runs and the message steers it; **Send now** on a queued message interrupts with it. The globe beside the thinking toggle opens the model's Browser. Close and reopen the app mid-reply and it shows all the thinking and work so far.
+- **Message box**: on a phone the camera, mic and send sit beside the text, and the options button (sliders), the worker, Vision and Effort sit under it. On an iPad or a computer every control sits on one line with the mic and send, and a new chat's box is centred in landscape. The options button opens attachments (Photos, plus Camera on an iPad), Web search, Research, Tools, Vision and the image settings; on a phone, Research is only there. Attached photos show as thumbnails, and a photo taken with the phone upright stays upright. Your sent message shows only what you typed, with its photos underneath.
+- **Files, Browser and Terminal** for chats as well as Code: in the ⋯ menu as a sheet, or a column beside the chat in landscape. With **Full access** on, a chat's Files browses your home folder and every drive (never System32, `.git` folders or `api_key.txt`).
 - **Code**: the run strip, TODO, the live run, files and diffs, PROJECT.md, extra folders, the terminal and the model's browser.
-- **Images**: with Auto Aspect, steps and a Turbo LoRA switch.
+- **Images**: with Auto Aspect, steps and a Turbo LoRA switch. On an iPad or a computer it is laid out like the desktop's page: the settings on the left (the prompt fills the height, and Steps and Guidance have sliders), the picture large on the right with **100%**, **Fit** and **Full size**, and the gallery as a strip underneath. Upright, the picture, the gallery and the settings stack.
 - **Skills**.
-- **Drawer**: New chat, your PCs, System monitoring (this PC and your others), **Memory** (add, edit, delete), **Knowledge** (feeds, Fetch now, claims), **Unload all models**, **Start/Stop Strata**, **Start/Stop Basalt** and Settings.
+- **Menu sections** in the left panel: Model Settings, Remote API, **Unload all models**, **Start/Stop Strata** and **Start/Stop Basalt**; Images; Skills, **Memory** (add, edit, delete), **Knowledge** (feeds, Fetch now, claims) and System Monitoring (this PC and your others).
 - **Strata and Basalt sheets**: the same as the PC's popovers. Pick, save and delete presets, set Context and every Engine setting. Starting either picks its worker in Chat and Code. Both start on the primary PC. On a PC connected to a primary, saving or deleting a preset is refused: the presets are the primary's, so change them there.
 - **Settings**: General, Appearance, Models, Agents (each worker's model settings, presets and the GPU estimate), Remote API, Plugins, Voice, Usage & tokens and About.
 
 ## Gestures
 
-- Swipe right goes back. On Chats it opens the drawer. It does nothing in a sheet, the viewer, the message box or anything that scrolls sideways.
+- Swipe right goes back. On the first screen (a new chat, or a chat opened from the panel) it opens the left panel and keeps the chat. It does nothing in a sheet, the viewer, the message box or anything that scrolls sideways.
 - Pull down from the top to refresh.
-- On an iPad the app uses the full width, with the drawer pinned as a sidebar.
+- On an iPad the app uses the full width, with the left panel pinned as a sidebar that can be hidden.
 
 ## Limits
 
