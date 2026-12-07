@@ -435,6 +435,7 @@ internal sealed class AppSettings
     public int BasaltRamReserve { get; set; } = Basalt.DefaultRamReserve;
     public int BasaltKvResident { get; set; }
     public int BasaltResidentGib { get; set; }
+    public int BasaltVramReserve { get; set; }
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public string BasaltPreset { get; set; } = "";
 
@@ -595,6 +596,7 @@ internal sealed class BasaltPreset
     public int RamReserve { get; set; } = Basalt.DefaultRamReserve; // --ram-reserve-mib (0: the guard off)
     public int KvResident { get; set; } // --kv-resident (0: left out)
     public int ResidentGib { get; set; } // --resident-budget-gib (0: left out)
+    public int VramReserve { get; set; } // --vram-reserve-mib: VRAM kept free beside the model (0: left out, the engine's 700)
 }
 
 // A named snapshot of the worker cards plus each built-in role's roles.<role> object from the project's config.json.
