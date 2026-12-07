@@ -23,6 +23,7 @@ function render() {
   const view = document.getElementById('view-' + name);
   if (!view) return;
   $$('.view').forEach(v => v.classList.toggle('on', v === view));
+  document.body.classList.toggle('atroot', stack.length === 1); // nothing to go back to: a pinned screen hides Back
   $('#app').dataset.tabs = IMMERSIVE.includes(name) ? 'off' : 'on';
   const tabs = $$('.tab'), names = tabs.map(t => t.dataset.open.replace(/^view-/, ''));
   const lit = names.includes(name) ? name : stack[0].name;
@@ -325,6 +326,7 @@ async function connect() {
   retryWait = 1000;
   $('#bannerLost').classList.remove('on');
   $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = me.pc; });
+  $$('[data-pc-star], [data-pc-primary]').forEach(el => { el.hidden = !me.primary; }); // "★ NAME · primary", as the desktop shows it
   $('#meName').textContent = me.user || 'Tailscale';
   $('#meAvatar').textContent = (me.user || '?')[0].toUpperCase();
   $('#meName').title = tailnetOf(me.dnsName);

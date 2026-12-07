@@ -41,7 +41,7 @@
         <div class="views" id="views">
 
           <!-- ============================= CHAT ============================= -->
-          <section class="view immersive on" id="view-chat">
+          <section class="view immersive on fresh" id="view-chat">
             <header class="vhead">
               <button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
               <button class="iconbtn" data-back aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
@@ -57,6 +57,10 @@
             </header>
 
             <div class="vbody msgs">
+            </div>
+            <div class="hero"><!-- a new chat on a large screen (styles.css: body.pinned #view-chat.fresh) -->
+              <h1>Start a conversation</h1>
+              <p>Ask anything; the model can hand parts off to other workers when needed.</p>
             </div>
 
             <footer class="composer">
@@ -549,7 +553,7 @@
       <!-- drawer -->
       <div class="drawer" id="drawer" aria-hidden="true">
         <div class="drawer-top"><!-- the PC switcher (pcs.js fills #pcList as it unfolds) and, pinned, the collapse arrow -->
-          <button class="pcswitch" data-disclose="pcList" aria-label="Switch PC"><svg class="ic sm"><use href="#i-terminal"/></svg> <b data-pc-name>This PC</b> <svg class="ic sm"><use href="#i-down"/></svg></button>
+          <button class="pcswitch" data-disclose="pcList" aria-label="Switch PC"><svg class="ic sm"><use href="#i-terminal"/></svg> <b><span data-pc-star hidden>★ </span><span data-pc-name>This PC</span></b> <small data-pc-primary hidden>· primary</small> <svg class="ic sm"><use href="#i-down"/></svg></button>
           <button class="iconbtn sm navhide" data-nav aria-label="Collapse the sidebar"><svg class="ic sm"><use href="#i-sidebar"/></svg></button>
         </div>
         <div class="drawer-body"><!-- chats.js: the conversation lists and the folding headings -->

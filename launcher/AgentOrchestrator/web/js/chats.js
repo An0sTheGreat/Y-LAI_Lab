@@ -1,6 +1,9 @@
 // The left panel's conversations (the desktop sidebar's lists): CHAT and CODE (each kind's groups, then its chats in no group),
 // PROJECTS, ARCHIVED, the search sheet, the group menu, the foldable section headings and the foot's lifetime tokens.
 
+// The foot's lifetime tokens, short (1.1B, 12.3K). Pure: Node tests it.
+export const lifetimeTokens = n => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+
 // /api/conversations' groups and recents split by kind: a group shows in the section of its kind or of any chat it holds (only
 // that kind's chats under it); an empty group with no kind shows in both. Pure: Node tests it.
 export function sections({ projects = [], recents = [] } = {}) {
@@ -105,7 +108,7 @@ if (typeof document !== 'undefined') {
   }
   // The foot's lifetime tokens: all the owner's PCs, as the Usage page's LIFETIME.
   const tokens = () => api.get('/api/usage').then(u => {
-    $('#meTokens').textContent = `${(u.combined ?? u.lifetime ?? 0).toLocaleString('en-US')} tokens`;
+    $('#meTokens').textContent = `${lifetimeTokens(u.combined ?? u.lifetime ?? 0)} lifetime tokens`; // the desktop's "1.1B lifetime tokens"
   }, () => {});
 
   // The section headings fold (each kept on this device).
@@ -130,6 +133,8 @@ if (typeof document !== 'undefined') {
   // Reloads on every screen change (a chat opened, made, renamed, moved, archived or deleted: main.js chatsChanged), when the
   // page is shown again and after a (re)connect.
   document.addEventListener('ao:chats', load);
-  document.addEventListener('ao:hello', tokens);
+  document.addEventListener('ao:hello', () => { load(); tokens(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); tokens(); } });
+  load(); // main.js may have shown the first screen (and said hello) before this module ran
+  tokens();
 }

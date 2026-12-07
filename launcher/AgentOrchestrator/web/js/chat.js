@@ -503,6 +503,7 @@ if (typeof document !== 'undefined') {
     drawState();
     drawContext();
     if (stick) msgs.scrollTop = msgs.scrollHeight;
+    if (view.id === 'view-chat') view.classList.toggle('fresh', !msgs.childElementCount); // a new chat: centred on a large screen
   }
   const drawSoon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => draw(false)); };
 
@@ -545,7 +546,9 @@ if (typeof document !== 'undefined') {
 
   function onEvent(mine, ev) {
     if (mine !== gen) return;
+    const wasBusy = live.busy;
     live = applyEvent(live, ev);
+    if (live.busy !== wasBusy) chatsChanged(); // the panel's replying dot comes and goes with the reply
     todo = todoFromTool(ev) || todo;
     tap?.(ev, live);
     if (ev.e === 'context') context = live.context;

@@ -39,7 +39,7 @@ test("the panel, top to bottom, as the desktop sidebar: PC switcher, New, Search
   const at = order.map(s => drawer.indexOf(s));
   order.forEach((s, i) => assert.ok(at[i] > (at[i - 1] ?? -1), s));
   assert.doesNotMatch(html, /data-seg="kind"|<span>Chats<\/span>/); // the Chats page (19 screens now), its tab and its filter are gone
-  assert.match(html, /<section class="view immersive on" id="view-chat">/); // the app opens to a new chat
+  assert.match(html, /<section class="view immersive on fresh" id="view-chat">/); // the app opens to a new chat
 });
 
 test("the drawer's Memory comes right above Knowledge, and opens #view-memory", () => {

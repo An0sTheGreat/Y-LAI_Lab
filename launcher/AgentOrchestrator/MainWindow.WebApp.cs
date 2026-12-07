@@ -593,6 +593,7 @@ public partial class MainWindow
     {
         pc = Environment.MachineName, dnsName = _webTailnet?.DnsName ?? "", user = _webTailnet?.Login ?? "",
         version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "", shell = WebServer.Shell,
+        primary = _settings.ShareModels, // the primary PC (shares its models): ★ in the phone's PC switcher
     };
 
     // This PC first, then the owner's other PCs on the tailnet, each asked for its /api/hello at once: one that answers is online.
@@ -602,8 +603,9 @@ public partial class MainWindow
         var (tailnet, probe) = (_webTailnet, _webProbe);
         var peers = tailnet?.MyWindowsPcs.Where(p => p.DnsName.Length > 0).ToList() ?? [];
         var answers = await Task.WhenAll(peers.Select(p => probe(p.DnsName, CancellationToken.None)));
-        return peers.Select((p, i) => new { pc = (answers[i] as JsonObject)?["pc"]?.ToString() ?? p.Name, dnsName = p.DnsName, online = answers[i] is JsonObject, self = false })
-            .Prepend(new { pc = Environment.MachineName, dnsName = tailnet?.DnsName ?? "", online = true, self = true }).ToList();
+        return peers.Select((p, i) => new { pc = (answers[i] as JsonObject)?["pc"]?.ToString() ?? p.Name, dnsName = p.DnsName, online = answers[i] is JsonObject, self = false,
+                primary = (answers[i] as JsonObject)?["primary"]?.GetValueKind() == System.Text.Json.JsonValueKind.True })
+            .Prepend(new { pc = Environment.MachineName, dnsName = tailnet?.DnsName ?? "", online = true, self = true, primary = _settings.ShareModels }).ToList();
     }
 
     private (int, object) WebConversations()
@@ -1586,7 +1588,7 @@ public partial class MainWindow
             catch (OperationCanceledException) { return Fail("a non-owner's body was read before the identity check"); }
 
             if (await Json("/api/hello") is not { } hello || $"{hello["pc"]}|{hello["dnsName"]}|{hello["user"]}" != $"{Environment.MachineName}|home.tail0000.ts.net|smoke@example.com" ||
-                hello["version"] is null || $"{hello["shell"]}" != WebServer.Shell || $"{hello["shell"]}" == $"{hello["version"]}")
+                hello["version"] is null || $"{hello["shell"]}" != WebServer.Shell || $"{hello["shell"]}" == $"{hello["version"]}" || $"{hello["primary"]}" != (_settings.ShareModels ? "true" : "false"))
                 return Fail($"hello: {await Json("/api/hello")}");
 
             // the owner's two other PCs are asked at once (neither answers before both were asked); another account's never
@@ -1597,10 +1599,11 @@ public partial class MainWindow
                 probed.Enqueue(dns);
                 if (probed.Count == 2)
                     bothAsked.TrySetResult();
-                return await Task.WhenAny(bothAsked.Task, Task.Delay(3000)) == bothAsked.Task && dns == "laptop.tail0000.ts.net" ? JsonNode.Parse("""{"pc":"LAPTOP"}""") : null;
+                return await Task.WhenAny(bothAsked.Task, Task.Delay(3000)) == bothAsked.Task && dns == "laptop.tail0000.ts.net" ? JsonNode.Parse("""{"pc":"LAPTOP","primary":true}""") : null;
             };
-            var pcs = string.Join(",", (await Json("/api/pcs"))?.AsArray().Select(n => $"{n?["pc"]}|{n?["dnsName"]}|{n?["online"]}|{n?["self"]}") ?? []);
-            if (pcs != $"{Environment.MachineName}|home.tail0000.ts.net|true|true,LAPTOP|laptop.tail0000.ts.net|true|false,desk|desk.tail0000.ts.net|false|false" || probed.Count != 2)
+            var pcs = string.Join(",", (await Json("/api/pcs"))?.AsArray().Select(n => $"{n?["pc"]}|{n?["dnsName"]}|{n?["online"]}|{n?["self"]}|{n?["primary"]}") ?? []);
+            var selfPrimary = _settings.ShareModels ? "true" : "false"; // the primary's ★ in the phone's PC switcher
+            if (pcs != $"{Environment.MachineName}|home.tail0000.ts.net|true|true|{selfPrimary},LAPTOP|laptop.tail0000.ts.net|true|false|true,desk|desk.tail0000.ts.net|false|false|false" || probed.Count != 2)
                 return Fail($"pcs: {pcs}, probed [{string.Join(",", probed)}]");
 
             var listed = (await Json("/api/conversations"))?["recents"]?.AsArray().FirstOrDefault(c => c?["id"]?.ToString() == chat.Id);

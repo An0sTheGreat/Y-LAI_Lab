@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sections } from '../js/chats.js';
+import { sections, lifetimeTokens } from '../js/chats.js';
 
 const c = (id, kind) => ({ id, kind, title: id });
 
@@ -24,4 +24,11 @@ test("the panel's CHAT and CODE sections: each kind's groups (only that kind's c
 
 test('no list yet: both sections empty', () => {
   assert.deepEqual(sections({}), { chat: { groups: [], loose: [] }, code: { groups: [], loose: [] } });
+});
+
+test('lifetimeTokens: short, as the desktop foot shows it', () => {
+  assert.equal(lifetimeTokens(0), '0');
+  assert.equal(lifetimeTokens(950), '950');
+  assert.equal(lifetimeTokens(12345), '12.3K');
+  assert.equal(lifetimeTokens(1_100_000_000), '1.1B');
 });

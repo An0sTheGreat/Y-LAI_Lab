@@ -150,8 +150,16 @@ body.landscape :is(#view-chat, #view-code).on, body.pinned :is(#view-chat, #view
 :is(#view-chat, #view-code) > .vhead { grid-row: 1; grid-column: 1 / -1; }
 #view-chat > .msgs { grid-row: 2; }
 #view-chat > .composer { grid-row: 3; }
+/* a new chat on a large screen: the heading and the full box centred; phones and portrait keep the box at the bottom */
+#view-chat > .hero { display: none; }
+body.pinned.atroot [data-back] { display: none; } /* the list is beside it: Back would lead nowhere */
+body.pinned #view-chat.fresh.on { grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); }
+body.pinned #view-chat.fresh > .msgs { display: none; }
+body.pinned #view-chat.fresh > .hero { display: block; grid-row: 2; align-self: end; text-align: center; padding: 0 24px 22px; }
+.hero h1 { font-size: 28px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px; }
+.hero p { color: var(--muted); font-size: 14.5px; margin: 0; }
 #view-code > #codeempty, #view-code > .panes { grid-row: 2 / 4; }
-:is(#view-chat, #view-code) > .ws { grid-column: 2; grid-row: 2 / 4; width: var(--w); border-left: 1px solid var(--border); transition: margin-right .4s var(--ios); }
+:is(#view-chat, #view-code) > .ws { grid-column: 2; grid-row: 2 / -1; width: var(--w); border-left: 1px solid var(--border); transition: margin-right .4s var(--ios); }
 :is(#view-chat, #view-code) > .ws.collapsed { margin-right: calc(-1px - var(--w)); }
 :is(#view-chat, #view-code) > .ws.dragging { transition: none; user-select: none; }
 :is(#view-chat, #view-code) > .ws .wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 96px; margin-top: -48px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }

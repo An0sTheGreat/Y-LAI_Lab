@@ -17,7 +17,7 @@ async function draw() {
   const tpl = document.getElementById('tpl-pc').content.firstElementChild;
   document.getElementById('pcList').replaceChildren(...pcs.sort((a, b) => b.self - a.self).map(pc => {
     const el = tpl.cloneNode(true);
-    el.querySelector('.pc-name').textContent = pc.pc;
+    el.querySelector('.pc-name').textContent = (pc.primary ? '★ ' : '') + pc.pc;
     el.querySelector('.pc-self').toggleAttribute('hidden', !pc.self); // an <svg>: no .hidden property
     el.querySelector('.dot').classList.toggle('off', !pc.online);
     el.setAttribute('aria-label', `${pc.pc}, ${pc.self ? 'this PC' : pc.online ? 'online' : 'offline'}`);

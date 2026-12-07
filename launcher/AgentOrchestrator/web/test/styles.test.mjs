@@ -46,3 +46,11 @@ test('the pinned sidebar is 216 px, slides away on body.navhidden, and its heade
   assert.match(css, /body\.pinned \.vhead \{ height: var\(--head\); min-height: var\(--head\); max-height: var\(--head\);/);
   assert.match(css, /body\.pinned #view-code \.vhead \{ flex-wrap: nowrap; \}/);
 });
+
+test('a new chat on a large screen centres the heading and the box; phones keep the box at the bottom', () => {
+  assert.match(css, /^#view-chat > \.hero \{ display: none; \}/m);
+  assert.match(css, /^body\.pinned #view-chat\.fresh > \.hero \{ display: block;/m);
+  assert.match(css, /^body\.pinned #view-chat\.fresh\.on \{ grid-template-rows: auto minmax\(0, 1fr\) auto minmax\(0, 1fr\); \}/m);
+  assert.match(readFileSync(new URL('../js/chat.js', import.meta.url), 'utf8'), /view\.classList\.toggle\('fresh', !msgs\.childElementCount\)/);
+  assert.match(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<h1>Start a conversation<\/h1>/);
+});
