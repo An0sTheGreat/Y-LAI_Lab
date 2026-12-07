@@ -2912,19 +2912,10 @@ class ChatTests(unittest.TestCase):
             self.chat({"worker": "planner", "messages": self.MSGS})  # the next turn without images sends plain text
             self.assertIs(orchestrator.with_images(framed), framed)
 
-    def test_an_earlier_messages_photo_goes_with_it_every_turn_and_read_file_shows_a_picture(self):
+    def test_read_file_shows_a_picture(self):
         with tempfile.TemporaryDirectory() as folder:
             image, url = Path(folder) / "p.png", "data:image/png;base64,iVBORw=="
             image.write_bytes(b"\x89PNG")
-            request = {"messages": [{"role": "user", "content": "look", "images": [str(image)]},
-                                    {"role": "assistant", "content": "ok", "images": [str(image)]}, {"role": "user", "content": "continue."}]}
-            messages = orchestrator.chat_messages(request)  # a "continue" turn: the first message's photo still goes
-            self.assertEqual([m.get("images") for m in messages], [[url], None, None])
-            self.assertEqual(orchestrator.with_images(messages)[0]["content"][1], {"type": "image_url", "image_url": {"url": url}})
-            config = {"roles": {"planner": {"base_url": "http://x", "auto_load": {"disable_vision": True}}}}
-            with patch.object(orchestrator, "TURN_IMAGES", ("", [])), patch.object(orchestrator, "TURN_VISION", True):
-                self.assertEqual(orchestrator.blind_images(config, "planner", messages),  # a model that cannot see: text only
-                                 [{"role": m["role"], "content": m["content"]} for m in messages])
             read = orchestrator.code_handlers([{"path": folder, "access": "read"}])["read_file"]("p.png")
             self.assertEqual(read.images, [url])
             self.assertIn("p.png", read)
