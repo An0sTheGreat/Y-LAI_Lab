@@ -70,6 +70,7 @@ public partial class MainWindow
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
+        CloseProfile();
         _learningPage = page;
         LearningView.Children.Clear();
         Reveal(CodeView, false);

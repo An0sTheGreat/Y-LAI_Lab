@@ -20,7 +20,9 @@ public partial class MainWindow
 {
     private readonly UsageStats _stats = UsageStats.Load();
     private readonly Stopwatch _statsTask = new(); // the chat turn or project run in progress, for Longest task
-    private Popup? _profilePopup;
+    private bool _profileOpen; // the Profile page shows
+    private TextBox? _profileName; // its name box
+    private DispatcherTimer? _creditTimer;
 
     private string ProfileName => _settings.ProfileName.Trim() is { Length: > 0 } n ? n : Environment.UserName;
 
@@ -30,7 +32,7 @@ public partial class MainWindow
         _stats.Add(tokens, DateTime.Now);
         _stats.Save();
         RefreshProfile();
-        RefreshCredit(); // the call may have spent OpenRouter credit (nothing while the card is closed)
+        RefreshCredit(); // the call may have spent OpenRouter credit (nothing while the page is closed)
     }
 
     // busy: a chat turn or project run starts; otherwise one ends and its time may be the new longest.
@@ -101,57 +103,95 @@ public partial class MainWindow
 
     private async void Profile_Click(object sender, RoutedEventArgs e)
     {
-        _tailnet = await Tailscale.StatusAsync(); // the card's Tailscale part as it is now (well under a second)
+        _tailnet = await Tailscale.StatusAsync(); // the page's Tailscale part as it is now (well under a second)
         SyncStatsListener();
-        _profilePopup = ProfilePopup((FrameworkElement)sender);
-        _profilePopup.IsOpen = true;
+        OpenProfile();
     }
 
-    private Popup ProfilePopup(FrameworkElement anchor)
+    // The Profile page, built afresh on each open so its stats are current; the credit refreshes every 30 s while it shows.
+    private void OpenProfile()
     {
+        CloseRemoteApi();
+        CloseModelHub();
+        CloseModelSettings();
+        CloseSkills();
+        CloseLearning();
+        CloseImages();
+        CloseTts();
+        CloseSystemMonitor();
+        Reveal(CodeView, false);
+        Reveal(ChatView, false);
+        Reveal(ProfileView, true);
+        BuildProfilePage();
+        _profileOpen = true;
+        if (_creditTimer is null)
+        {
+            _creditTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+            _creditTimer.Tick += (_, _) => RefreshCredit();
+        }
+        _creditTimer.Start();
+        RefreshCredit();
+    }
+
+    private void CloseProfile()
+    {
+        SaveProfileName();
+        _profileName = null; // a name synced later is not overwritten by this box's
+        _profileOpen = false;
+        _creditTimer?.Stop();
+        Reveal(ProfileView, false, released: ProfileView.Children.Clear);
+    }
+
+    private void BuildProfilePage()
+    {
+        SaveProfileName(); // built again while open: the old box's edit first
         TextBlock Text(string text, string brush = "TextPrimary", double size = 12, FontWeight? weight = null)
         {
             var t = new TextBlock { Text = text, FontSize = size, FontWeight = weight ?? FontWeights.Normal, TextAlignment = TextAlignment.Center };
             t.SetResourceReference(TextBlock.ForegroundProperty, brush);
             return t;
         }
-        var popup = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Top, VerticalOffset = -6, StaysOpen = false,
-            AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade };
-        var panel = new StackPanel { Width = 300 };
+        TextBlock Header(string name) => new() { Text = name.ToUpperInvariant(), Style = (Style)FindResource("SectionHeader"), Margin = new Thickness(0, 0, 0, 10) };
+        // A line across the card between its sections.
+        Border Line()
+        {
+            var line = new Border { Height = 1, Margin = new Thickness(-24, 20, -24, 20) };
+            line.SetResourceReference(Border.BackgroundProperty, "Border");
+            return line;
+        }
+        var body = new StackPanel { Margin = new Thickness(24) };
 
-        var avatar = Avatar(64);
+        var avatar = Avatar(96);
         avatar.HorizontalAlignment = HorizontalAlignment.Center;
-        panel.Children.Add(avatar);
+        body.Children.Add(avatar);
         var pictureRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 8) };
         Button Link(string label, Action click)
         {
             var b = new Button { Content = label, Padding = new Thickness(8, 3, 8, 3), FontSize = 11, Margin = new Thickness(2, 0, 2, 0) };
             b.SetResourceReference(StyleProperty, "GhostButton");
-            b.Click += (_, _) => { popup.IsOpen = false; click(); };
+            b.Click += (_, _) => { click(); BuildProfilePage(); };
             return b;
         }
         pictureRow.Children.Add(Link("Change picture…", ChoosePicture));
         if (_settings.ProfilePicture.Length > 0)
             pictureRow.Children.Add(Link("Remove", () => SetPicture(null)));
-        panel.Children.Add(pictureRow);
+        body.Children.Add(pictureRow);
 
-        var name = new TextBox { Text = ProfileName, FontSize = 15, FontWeight = FontWeights.SemiBold,
-            HorizontalContentAlignment = HorizontalAlignment.Center, Margin = new Thickness(40, 0, 40, 12), ToolTip = "Your name (empty: the Windows user name)" };
-        AutomationProperties.SetName(name, "Profile name");
-        panel.Children.Add(name);
-        _creditLine = Text(RemoteCatalog.CreditText(OpenRouterKey, _credit) ?? "", "Muted", 11);
+        _profileName = new TextBox { Text = ProfileName, FontSize = 18, FontWeight = FontWeights.SemiBold, Width = 280, HorizontalContentAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 4), ToolTip = "Your name (empty: the Windows user name)" };
+        AutomationProperties.SetName(_profileName, "Profile name");
+        _profileName.LostFocus += (_, _) => SaveProfileName();
+        _profileName.KeyDown += (_, k) => { if (k.Key == Key.Enter) SaveProfileName(); };
+        body.Children.Add(_profileName);
+        _creditLine = Text(RemoteCatalog.CreditText(OpenRouterKey, _credit) ?? "", "Muted", 12);
         if (OpenRouterKey is null)
             _creditLine.Visibility = Visibility.Collapsed;
-        else
-            (name.Margin, _creditLine.Margin) = (new Thickness(40, 0, 40, 4), new Thickness(0, 0, 0, 12));
-        panel.Children.Add(_creditLine);
-        var creditTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        creditTimer.Tick += (_, _) => RefreshCredit();
-        popup.Opened += (_, _) => { creditTimer.Start(); RefreshCredit(); };
-        popup.Closed += (_, _) => creditTimer.Stop();
+        body.Children.Add(_creditLine);
 
+        body.Children.Add(Line());
+        body.Children.Add(Header("Usage"));
         var stats = _stats.Combined(); // every connected PC's
-        var tiles = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 4) };
+        var tiles = new UniformGrid { Columns = 6 };
         foreach (var (value, label) in new[]
         {
             (UsageStats.Short(stats.Lifetime), "Lifetime tokens"), (UsageStats.Short(stats.Peak), "Peak tokens"),
@@ -159,54 +199,58 @@ public partial class MainWindow
             (Days(stats.CurrentStreak(DateTime.Today)), "Current streak"), (stats.Daily.Count(d => d.Value > 0).ToString(), "Active days"),
         })
         {
-            var tile = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
-            tile.Children.Add(Text(value, size: 15, weight: FontWeights.SemiBold));
-            tile.Children.Add(Text(label, "Muted", 11));
-            tiles.Children.Add(tile);
+            var big = Text(value, size: 22, weight: FontWeights.SemiBold);
+            big.FontFamily = (FontFamily)FindResource("DisplayFont");
+            tiles.Children.Add(new StackPanel { Margin = new Thickness(4, 6, 4, 6), Children = { big, Text(label, "Muted", 11) } });
         }
-        var tilesCard = new Border { Child = tiles, BorderThickness = new Thickness(1), Padding = new Thickness(4) };
-        tilesCard.SetResourceReference(Border.BorderBrushProperty, "Border");
-        tilesCard.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
-        panel.Children.Add(tilesCard);
+        body.SizeChanged += (_, s) => tiles.Columns = s.NewSize.Width < 640 ? 3 : 6; // 3x2 when narrow
+        body.Children.Add(tiles);
 
-        var activity = Text(_stats.Others.Count > 0 ? $"Token activity · last 26 weeks · {_stats.Others.Count + 1} PCs" : "Token activity · last 26 weeks", "Muted", 11);
-        activity.TextAlignment = TextAlignment.Left;
-        activity.Margin = new Thickness(2, 12, 0, 6);
-        panel.Children.Add(activity);
-        panel.Children.Add(Heatmap(stats, 26));
-        panel.Children.Add(TailnetSection(() => popup.IsOpen = false));
+        body.Children.Add(Line());
+        body.Children.Add(Header(_stats.Others.Count > 0 ? $"Token activity · last 52 weeks · {_stats.Others.Count + 1} PCs" : "Token activity · last 52 weeks"));
+        body.Children.Add(new Viewbox { Child = Heatmap(stats, 52), StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left });
 
-        var card = new Border { Child = panel, Padding = new Thickness(16, 16, 16, 14), BorderThickness = new Thickness(1) };
-        card.SetResourceReference(Border.BackgroundProperty, "Card");
+        body.Children.Add(Line());
+        body.Children.Add(Header("PCs"));
+        var tailnet = TailnetSection(() => { });
+        tailnet.Margin = new Thickness(0);
+        body.Children.Add(tailnet);
+
+        // As the Model Settings card: the panel colour with the large radius.
+        var card = new Border { Child = body, BorderThickness = new Thickness(1), Margin = new Thickness(0, 18, 0, 0) };
+        card.SetResourceReference(Border.BackgroundProperty, "Panel");
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
-        card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
-        popup.Child = card;
-        popup.Closed += (_, _) =>
-        {
-            if (name.Text.Trim() == ProfileName)
-                return;
-            _settings.ProfileName = name.Text.Trim();
-            _settings.ProfileChanged = DateTime.UtcNow;
-            _settings.Save();
-            RefreshProfile();
-            RecordProfile(); // MainWindow.SyncApply.cs
-        };
-        name.KeyDown += (_, k) => { if (k.Key is Key.Enter or Key.Escape) popup.IsOpen = false; };
-        return popup;
+        card.SetResourceReference(Border.CornerRadiusProperty, "CardRadius");
+        var page = LearningPage("Profile", "Your account, usage and PCs.");
+        page.Children.Add(card);
+        ProfileView.Children.Clear();
+        ProfileView.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Tag = "ProfilePage" });
     }
 
-    private TextBlock? _creditLine; // the open (or last) profile card's OpenRouter credit line
+    // The page's name box as the profile name: on Enter, on leaving the box and on leaving the page.
+    private void SaveProfileName()
+    {
+        if (_profileName is not { } box || box.Text.Trim() == ProfileName)
+            return;
+        _settings.ProfileName = box.Text.Trim();
+        _settings.ProfileChanged = DateTime.UtcNow;
+        _settings.Save();
+        RefreshProfile();
+        RecordProfile(); // MainWindow.SyncApply.cs
+    }
+
+    private TextBlock? _creditLine; // the Profile page's OpenRouter credit line
     private decimal? _credit; // the last figure, kept through failures
     private bool _creditBusy, _creditAgain, _creditViaKey;
 
     private static string? OpenRouterKey => Environment.GetEnvironmentVariable(ImageKeyEnv) is { Length: > 0 } key ? key : null;
 
-    // The OpenRouter credit under the name, only while the card is open: on opening, every 30 s, and after each model call or OpenRouter
+    // The OpenRouter credit under the name, only while the page is open: on opening, every 30 s, and after each model call or OpenRouter
     // picture. One request at a time (one asked for meanwhile runs after it); a failure keeps the last figure, dimmed, the reason its tooltip.
     // /credits gives the account's credit but takes only a management key; on its 403 the session uses /key, the key's own limit left.
     private async void RefreshCredit()
     {
-        if (_profilePopup?.IsOpen != true || OpenRouterKey is not { } key)
+        if (!_profileOpen || OpenRouterKey is not { } key)
             return;
         if (_creditBusy)
         {

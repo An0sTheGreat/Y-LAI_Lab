@@ -20,6 +20,7 @@ public partial class MainWindow
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
+        CloseProfile();
         CloseLearning();
         RenderSkillsPage();
         _ = SyncSkillsAsync(); // a connected PC's skills and the primary's (MainWindow.SkillSync.cs): redrawn after

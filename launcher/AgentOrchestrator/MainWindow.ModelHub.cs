@@ -245,6 +245,7 @@ public partial class MainWindow
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
+        CloseProfile();
         if (!HubLogic.Sorts.Any(s => s.Id == _settings.HubSort))
             _settings.HubSort = "trending";
         _hubMachine = HubReadMachineAsync();
