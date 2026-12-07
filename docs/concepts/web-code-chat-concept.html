@@ -15,15 +15,15 @@
 }
 * { box-sizing: border-box; }
 /* every scroll bar themed: thin, dark, no arrows */
-* { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; } }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-button { display: none; }
 /* motion: iOS's own curve for things that move, a spring for things that pop */
 :root { --ios: cubic-bezier(.32, .72, 0, 1); --spring: cubic-bezier(.34, 1.36, .64, 1); }
-.iconbtn, .chip, .row, .navrow, .bx-tab, .send, .bx-keys button { transition: transform .18s var(--ios), background .2s, color .2s, border-color .2s; }
-.iconbtn:active, .chip:active, .row:active, .navrow:active, .bx-tab:active, .send:active, .bx-keys button:active { transform: scale(.94); }
+.iconbtn, .chip, .bx-tab, .send, .bx-keys button { transition: transform .18s var(--ios), background .2s, color .2s, border-color .2s; }
+.iconbtn:active, .chip:active, .bx-tab:active, .send:active, .bx-keys button:active { transform: scale(.94); }
 .body.enter { animation: enter .38s var(--ios); }
 @keyframes enter { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 body { margin: 0; min-height: 100vh; background: #0d0d0d; color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
@@ -104,6 +104,13 @@ svg.i.sm { width: 15px; height: 15px; }
 .grab { display: block; width: 72px; margin: 0 auto; padding: 7px 0 5px; }
 .grab i { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .5; margin: 0 auto; }
 .grab:hover i { opacity: 1; }
+.grab i { transition: width .35s var(--spring), opacity .2s; }
+.grab:active i { width: 52px; }
+.todo { transform-origin: bottom center; }
+.todo.jelly { animation: jelly .7s linear; }
+.todo.jelly .grab i { animation: grabStretch .7s linear; }
+@keyframes jelly { 0% { transform: none; } 22% { transform: scale(1.025, .93); } 45% { transform: scale(.985, 1.045); } 64% { transform: scale(1.008, .985); } 82% { transform: scale(.997, 1.006); } 100% { transform: none; } }
+@keyframes grabStretch { 0% { width: 36px; } 25% { width: 56px; } 50% { width: 30px; } 72% { width: 40px; } 100% { width: 36px; } }
 .todo ol { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow: auto; }
 .todo li { display: flex; gap: 9px; align-items: flex-start; font-size: 12.5px; padding: 3px 0; color: var(--muted); }
 .todo li .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #666; flex: none; margin-top: 2px; display: grid; place-items: center; }
@@ -111,7 +118,7 @@ svg.i.sm { width: 15px; height: 15px; }
 .todo li.done .box { background: #555; border-color: #555; }
 .todo li.now { color: var(--text); }
 .todo li.now .box { border-color: var(--accent); }
-.todo li { max-height: 40px; overflow: hidden; transition: max-height .4s var(--ios), opacity .25s, padding .4s var(--ios); }
+.todo li { max-height: 40px; overflow: hidden; transition: max-height .5s var(--spring), opacity .3s, padding .5s var(--spring); }
 .todo.folded ol li:not(.now) { max-height: 0; opacity: 0; padding: 0; }
 .todo .cnt { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--muted); white-space: nowrap; opacity: 0; max-width: 0; transition: opacity .25s, max-width .4s var(--ios); }
 .todo.folded .cnt { opacity: 1; max-width: 60px; }
@@ -149,7 +156,8 @@ svg.i.sm { width: 15px; height: 15px; }
 .app.port .bx-top, .ws .bx-top, .sheet .bx-top { flex-wrap: wrap; }
 .app.port .bx-tabs, .ws .bx-tabs, .sheet .bx-tabs { max-width: 100%; flex-basis: 100%; }
 .bx-top { display: flex; align-items: center; gap: 4px; padding: 6px 8px; flex: none; }
-.bx-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: none; max-width: 45%; }
+.bx-tabs::-webkit-scrollbar { display: none; }
+.bx-tabs { display: flex; gap: 4px; overflow-x: auto; flex: none; max-width: 45%; }
 .bx-tab { display: flex; align-items: center; gap: 6px; background: #262626; border: 1px solid var(--border); border-radius: 8px; padding: 3px 6px 3px 9px; font-size: 11.5px; white-space: nowrap; max-width: 150px; }
 .bx-tab.on { background: var(--card); border-color: #555; }
 .bx-tab span { overflow: hidden; text-overflow: ellipsis; }
@@ -178,7 +186,10 @@ svg.i.sm { width: 15px; height: 15px; }
 .bx-model.off { opacity: 0; transform: translate(-50%, 8px); }
 .bx-model i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .bx-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px 12px; }
-.bx-bar .chip.on { border-color: var(--accent); color: #cfe0ff; }
+.bx-bar .chip.on, .bx-ctl .chip.on { border-color: var(--accent); color: #cfe0ff; }
+.bxhead { position: relative; }
+.bx-ctl { display: flex; align-items: center; gap: 6px; flex: none; }
+.bx-pop.top { top: calc(100% + 6px); bottom: auto; transform-origin: top right; }
 .bx-tray { flex: none; display: grid; grid-template-rows: 0fr; transition: grid-template-rows .4s var(--ios), opacity .3s; opacity: 0; }
 .bx-tray > div { overflow: hidden; padding: 0 10px; }
 .bx-tray.open { grid-template-rows: 1fr; opacity: 1; }
@@ -220,11 +231,30 @@ svg.i.sm { width: 15px; height: 15px; }
 .row .grow { flex: 1; min-width: 0; }
 .row small { display: block; color: var(--muted); font-size: 11.5px; }
 .sw { width: 51px; height: 31px; border-radius: 16px; background: #48484a; position: relative; flex: none; transition: background .3s ease; }
-.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .42s var(--spring), width .22s var(--ios); }
-.sw:active::after { width: 33px; } /* the knob stretches while it is held, as on iOS */
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .45s var(--spring), width .3s var(--spring), height .3s var(--spring), top .3s var(--spring); }
+.sw:active::after { width: 34px; height: 25px; top: 3px; } /* held: the knob stretches like a drop */
 .sw.on { background: var(--accent); }
 .sw.on::after { transform: translateX(20px); }
-.sw.on:active::after { transform: translateX(14px); }
+.sw.on:active::after { transform: translateX(13px); }
+/* flipped: the knob pours across, stretching toward where it goes, then wobbles to a stop */
+.sw.moved.on::after { animation: dropOn .62s linear; }
+.sw.moved:not(.on)::after { animation: dropOff .62s linear; }
+@keyframes dropOn {
+  0% { transform: translateX(0); width: 27px; height: 27px; top: 2px; }
+  28% { transform: translateX(1px); width: 38px; height: 23px; top: 4px; }
+  55% { transform: translateX(17px); width: 31px; height: 25px; top: 3px; }
+  74% { transform: translateX(22px); width: 24px; height: 29px; top: 1px; }
+  88% { transform: translateX(19.5px); width: 28px; height: 26px; top: 2.5px; }
+  100% { transform: translateX(20px); width: 27px; height: 27px; top: 2px; }
+}
+@keyframes dropOff {
+  0% { transform: translateX(20px); width: 27px; height: 27px; top: 2px; }
+  28% { transform: translateX(8px); width: 38px; height: 23px; top: 4px; }
+  55% { transform: translateX(2px); width: 31px; height: 25px; top: 3px; }
+  74% { transform: translateX(-1px); width: 24px; height: 29px; top: 1px; }
+  88% { transform: translateX(.5px); width: 28px; height: 26px; top: 2.5px; }
+  100% { transform: translateX(0); width: 27px; height: 27px; top: 2px; }
+}
 .secthead { font-size: 11px; letter-spacing: .09em; color: var(--muted); margin: 18px 4px 8px; }
 .hintline { color: var(--muted); font-size: 12px; margin: 8px 4px 0; }
 .tag { font-size: 10px; border: 1px solid var(--border); border-radius: 6px; padding: 0 6px; color: var(--muted); margin-left: 6px; }
@@ -248,8 +278,8 @@ svg.i.sm { width: 15px; height: 15px; }
   <li><b>Settings → Projects:</b> off hides + New Project, the Projects section and the project controls, as on the PC.</li>
   <li><b>To-do card:</b> just above the message box, with the PC's centred grab bar. Folded, it shows only the current item.</li>
   <li><b>Sidebar:</b> on an iPad in landscape it is pinned and can be collapsed (the button at its top; the same button in the header brings it back). Smaller screens keep today's slide-over drawer, and a phone in landscape keeps its rail.</li>
-  <li><b>Browser:</b> the page fills the whole screen edge to edge, as Safari shows a site; the PC's tab is sized to match. A picture opened in it (the ANT_chart.png tab) keeps its shape and fits the screen on a dark background. Tabs and the address share one line, tapping the page clicks there (a ring shows where), and typing and keys sit in a Keyboard tray that slides open. Follow the model and mouse-and-keyboard are in the ⋯ menu. In the workspace column and the portrait sheet it shows smaller, with a button to open it full screen.</li>
-  <li><b>Motion:</b> switches are iOS-style (the knob stretches while held and springs across), menus pop with a spring, sheets, the drawer, the sidebar and the workspace column slide on iOS's curve, the to-do card folds smoothly, buttons press in, and a new screen slides in.</li>
+  <li><b>Browser:</b> the page fills the whole screen edge to edge, as Safari shows a site; the PC's tab is sized to match. A picture opened in it (the ANT_chart.png tab) keeps its shape and fits the screen on a dark background. On a phone in landscape and on an iPad, Keyboard, Follow the model, reload and ⋯ sit at the right of the Browser header, so the page reaches the bottom of the screen; a phone in portrait keeps them in a bar under the page. Tabs and the address share one line, tapping the page clicks there (a ring shows where), and typing and keys sit in a Keyboard tray that slides open. Follow the model and mouse-and-keyboard are in the ⋯ menu. In the workspace column and the portrait sheet it shows smaller, with a button to open it full screen.</li>
+  <li><b>Motion:</b> only buttons press in; cards and rows stay still. A switch's knob moves like liquid: held, it stretches; flipped, it pours across stretched toward where it goes and wobbles to a stop. The to-do card folds and unfolds with an elastic squash and settle, and its grab bar stretches with it. Menus pop with a spring; sheets, the drawer, the sidebar and the workspace column slide on iOS's curve.</li>
   <li><b>Scroll bars:</b> thin and dark everywhere, no arrows.</li>
   <li><b>To-do count:</b> hidden while the card is open; folded, "2 of 4" sits at the end of the current item's line.</li>
   <li><b>No line above the message box</b>, on every screen size. The whole app uses Geist (Geist Mono for code).</li>
@@ -315,19 +345,21 @@ const browser = (compact = false) => {
     ${compact ? '' : `
     <div class="bx-tray ${S.keys ? 'open' : ''}"><div class="bx-type"><div>Type into the page</div><button>Type</button></div>
       <div class="bx-keys">${['Enter', '⌫', 'Tab', 'Esc', '←', '↑', '↓', '→'].map(k => `<button>${k}</button>`).join('')}</div></div>
-    <div class="bx-bar">
+    ${bxTop() ? '' : `<div class="bx-bar">${bxControls()}</div>`}`}
+  </div>`;
+};
+// Phone in landscape and iPad: the browser's controls sit at the right of its header, so the page reaches the bottom.
+const bxTop = () => S.orient === 'landscape' || S.device === 'ipad';
+const bxControls = () => `
       <button class="chip ${S.keys ? 'on' : ''}" data-act="keys">⌨ Keyboard</button>
       <button class="chip ${S.follow ? 'on' : ''}" data-act="follow">Follow the model</button>
       <span style="flex:1"></span>
       <button class="iconbtn" title="Reload">↻</button>
       <button class="iconbtn ${S.bxPop ? 'on' : ''}" data-act="bxpop">${ic('more')}</button>
-    </div>
-    <div class="bx-pop ${S.bxPop ? 'open' : ''}">
-      <div class="row"><span class="grow">Follow the model<small>Each page the model reads opens here.</small></span><button class="sw ${S.follow ? 'on' : ''}" data-act="follow"></button></div>
-      <div class="row"><span class="grow">Let the model use mouse and keyboard<small>Its own pointer and keys; yours stay free.</small></span><button class="sw ${S.mouse ? 'on' : ''}" data-act="mouse"></button></div>
-    </div>`}
-  </div>`;
-};
+      <div class="bx-pop ${bxTop() ? 'top' : ''} ${S.bxPop ? 'open' : ''}">
+        <div class="row"><span class="grow">Follow the model<small>Each page the model reads opens here.</small></span><button class="sw ${S.follow ? 'on' : ''}" data-act="follow"></button></div>
+        <div class="row"><span class="grow">Let the model use mouse and keyboard<small>Its own pointer and keys; yours stay free.</small></span><button class="sw ${S.mouse ? 'on' : ''}" data-act="mouse"></button></div>
+      </div>`;
 const run = () => `<div style="padding:8px;font-size:12.5px;color:var(--muted)"><div class="tool"><span class="dot"></span> Item 2 of 4 · tests PASS · recorded in STATE.md</div><div class="tool"><span class="dot" style="background:var(--amber)"></span> Item 3 of 4 · writing the CLI</div></div>`;
 const wsTabs = () => ['files', 'browser'].concat(project() ? ['run'] : []);
 const wsBody = () => S.wsTab === 'browser' ? browser(true) : S.wsTab === 'run' ? run() : files();
@@ -338,7 +370,7 @@ function header() {
   const lead = large ? `<button class="iconbtn navshow" data-act="nav" title="Show the sidebar">${ic('sidebar')}</button>`
     : (S.device === 'phone' && land ? '' : `<button class="iconbtn" data-act="${S.screen === 'chats' || S.screen === 'settings' ? 'drawer' : 'back'}">${ic(S.screen === 'chats' || S.screen === 'settings' ? 'menu' : 'back')}</button>`);
   if (S.screen === 'browser')
-    return `<header class="vhead">${large ? lead : ''}<button class="iconbtn" data-act="back">${ic('back')}</button><div class="t"><b>Browser</b><small>The PC's browser · tap the page to click</small></div></header>`;
+    return `<header class="vhead bxhead">${large ? lead : ''}<button class="iconbtn" data-act="back">${ic('back')}</button><div class="t"><b>Browser</b><small>The PC's browser · tap the page to click</small></div>${bxTop() ? `<div class="bx-ctl">${bxControls()}</div>` : ''}</header>`;
   if (S.screen === 'chats' || S.screen === 'settings')
     return `<header class="vhead">${lead || '<span style="width:8px"></span>'}<div class="t"><b>${S.screen === 'chats' ? 'Chats' : 'Settings'}</b></div>${S.screen === 'chats' ? `<button class="iconbtn">${ic('search')}</button><button class="iconbtn">${ic('plus')}</button>` : ''}</header>`;
   const p = project();
@@ -472,6 +504,8 @@ document.addEventListener('click', e => {
   const a = t.dataset.act, flips = { nav: 'nav', ws: 'ws', todo: 'todo', keys: 'keys', follow: 'follow', mouse: 'mouse', projects: 'projects', menu: 'menu', bxpop: 'bxPop' };
   if (a in flips) {
     S[flips[a]] = !S[flips[a]];
+    if (t.classList.contains('sw')) { document.querySelectorAll(`.sw[data-act="${a}"]`).forEach(w => { w.classList.remove('moved'); void w.offsetWidth; w.classList.add('moved'); }); }
+    if (a === 'todo') { const c = $('.todo'); c.classList.remove('jelly'); void c.offsetWidth; c.classList.add('jelly'); }
     if (a !== 'menu') S.menu = false;
     if (a !== 'bxpop' && a !== 'follow' && a !== 'mouse') S.bxPop = false;
     sync(); return;
