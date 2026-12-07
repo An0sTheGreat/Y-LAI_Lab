@@ -74,6 +74,7 @@ export function rows(page, s) {
     case 'general': return [
       head('Startup'), sw('startWithWindows', g.startWithWindows, 'Start with Windows', 'Opens in the system tray when you sign in to Windows.'),
       head('Notifications'), sw('notifyWhenDone', g.notifyWhenDone, 'Notify when done', 'A desktop notification when a reply or run finishes, while the app is not in front.'),
+      head('Projects'), sw('projects', g.projects, 'Projects', 'New Project, the Projects section and the project controls (PROJECT.md, Start project). Off: just Chat and Code; your projects are kept and come back when it is on.'),
       head('Links'), seg('linkOpen', g.linkOpen, 'Open links in', [['', 'Ask me'], ['app', 'In-app browser'], ['default', 'Default browser']], true),
       { type: 'slider', key: 'followTabs', value: g.followTabs, min: 3, max: 11, label: 'Tabs the model may open' },
       head('Computer use'), sw('computerUse', g.computerUse, 'Let the model use applications', 'One window per reply, your real mouse; Esc stops it.'),

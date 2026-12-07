@@ -121,6 +121,7 @@
               <div class="attachrow hidden" id="attachrow"></div>
               <button class="suggest hidden" data-suggest></button>
               <input type="file" id="photoinput" accept="image/*" multiple hidden>
+              <div class="todo" hidden><button class="grab" aria-label="Fold the to-do list"><i></i></button><ol></ol></div><!-- chat.js: the model's last todo list, joined to the box -->
               <div class="inputwrap">
                 <textarea id="chatbox" rows="1" placeholder="Enter to send, Shift+Enter for a new line"></textarea>
                 <div class="chips" data-chips>
@@ -163,12 +164,12 @@
             <div class="vbody" id="codeempty" hidden><div class="card empty"><p class="cardline"><svg class="ic sm"><use href="#i-folder"/></svg> <b>Pick a folder</b></p><p class="muted">A code chat works in a folder on the PC.</p><div class="pad"><button class="btn" id="codepick">Pick a folder</button></div></div></div>
             <div class="panes">
               <div class="pane on" id="pane-chat">
-                <div class="todo" id="codetodo" hidden style="margin:10px 14px 0"><p class="secthead inline">TODO</p><ol class="todolist"></ol></div>
                 <div class="vbody msgs">
                 </div>
 
                 <footer class="composer">
                   <div class="queue hidden"></div>
+                  <div class="todo" hidden><button class="grab" aria-label="Fold the to-do list"><i></i></button><ol></ol></div><!-- chat.js: the model's last todo list, joined to the box -->
                   <div class="inputwrap">
                     <textarea id="codebox" rows="1" placeholder="Enter to send, Shift+Enter for a new line"></textarea>
                     <div class="chips">

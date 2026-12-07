@@ -534,14 +534,25 @@ body.landscape .drawer { padding-top: 0; }
 .pane { position: absolute; inset: 0; display: none; flex-direction: column; min-height: 0; }
 .pane.on { display: flex; }
 
-.todo { border: 1px solid var(--border); border-radius: var(--r-card); background: var(--card); padding: 11px 13px; margin-bottom: 16px; }
-.todolist { list-style: none; margin: 0; padding: 0; }
-.todolist li { position: relative; padding-left: 22px; font-size: 12.5px; line-height: 1.5; margin-bottom: 5px; color: var(--text); }
-.todolist li::before { content: "○"; position: absolute; left: 2px; color: var(--muted); font-size: 12px; }
-.todolist li.done { color: var(--muted); text-decoration: line-through; text-decoration-color: #555; }
-.todolist li.done::before { content: "✓"; color: #6FE39F; }
-.todolist li.doing::before { content: "◐"; color: var(--accent); }
-.todolist code { font-size: 11.5px; background: rgba(255, 255, 255, .08); padding: 1px 4px; border-radius: 4px; }
+/* the to-do card (chat.js), inside the composer right above the box and joined to it, with the desktop's centred grab bar */
+.composer .todo { max-width: 720px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-bottom: 0; border-radius: 12px 12px 0 0; padding: 0 14px 6px; }
+.composer .todo:not([hidden]) + .inputwrap { border-start-start-radius: 0; border-start-end-radius: 0; }
+.todo .grab { display: block; width: 72px; margin: 0 auto; padding: 7px 0 5px; background: none; border: 0; cursor: pointer; }
+.todo .grab i { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .5; margin: 0 auto; }
+.todo .grab:hover i { opacity: 1; }
+.todo ol { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow: auto; }
+.todo li { display: flex; gap: 9px; align-items: flex-start; font-size: 12.5px; padding: 3px 0; color: var(--muted); max-height: 40px; overflow: hidden;
+  transition: max-height .4s var(--ios), opacity .3s var(--ios), padding .4s var(--ios); }
+.todo li .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #666; flex: none; margin-top: 2px; display: grid; place-items: center; font-size: 10px; color: var(--bg); }
+.todo li .txt { min-width: 0; }
+.todo li.done { color: #6c6c6c; }
+.todo li.done .txt { text-decoration: line-through; }
+.todo li.done .box { background: #555; border-color: #555; }
+.todo li.doing { color: var(--text); }
+.todo li.doing .box { border-color: var(--accent); }
+.todo.folded ol li:not(.cur) { max-height: 0; opacity: 0; padding: 0; }
+.todo .cnt { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--muted); white-space: nowrap; opacity: 0; max-width: 0; transition: opacity .25s, max-width .4s var(--ios); }
+.todo.folded .cnt { opacity: 1; max-width: 60px; }
 
 .runlog { border: 1px solid var(--border); border-radius: var(--r-card); background: rgba(255, 255, 255, .02); padding: 4px 12px 10px; }
 .runlog.tall { max-height: none; }

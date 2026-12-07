@@ -637,6 +637,7 @@ public partial class MainWindow
         return (200, new
         {
             id, title = ConversationStore.TitleOf(saved), kind = Kind(saved.Kind), worker = WebWorker(saved), busy, queued, queue = WebQueue(id), prompt, reply,
+            todo = saved.Todo, // the model's last todo list (KeepWebTodo), chat or code: the phone's to-do card over the message box
             context = context is { } c ? new { nCtx = c.NCtx, used = c.Used, fraction = c.Fraction, parts = c.Parts } : null,
             messages = messages.Select(m => new
             {
@@ -1562,6 +1563,7 @@ public partial class MainWindow
             chat.Messages.AddRange([new("user", "Paint a fox", DateTimeOffset.Now), new("assistant", "Here it is", DateTimeOffset.Now, [picture], "12 tok/s"),
                 new("assistant", "Done", DateTimeOffset.Now, null, "Lead · 81.1 tok/s · 5 generated"), new("assistant", "Again", DateTimeOffset.Now, null, "5 generated · 7 prompt")]);
             chat.Worker = "planner";
+            chat.Todo = [new("Sketch the fox", "done"), new("Paint it", "")];
             chat.Context = new ContextSnapshot { NCtx = 1000, Prompt = 200, Completion = 50, Parts = new() { ["system"] = 100 } };
             _store.Save(chat);
 
@@ -1610,7 +1612,8 @@ public partial class MainWindow
                 $"{messages[0]?["role"]}|{messages[0]?["text"]}" != "user|Paint a fox" ||
                 $"{messages[1]?["role"]}|{messages[1]?["text"]}|{messages[1]?["stats"]}" != "assistant|Here it is|12 tok/s" || messages[1]?["time"] is null ||
                 messages[1]?["images"]?.AsArray().Select(i => i?.ToString()).SequenceEqual([File(picture)]) != true ||
-                $"{one["context"]?["nCtx"]}|{one["context"]?["used"]}|{one["context"]?["fraction"]}|{one["context"]?["parts"]?["system"]}" != "1000|250|0.25|100")
+                $"{one["context"]?["nCtx"]}|{one["context"]?["used"]}|{one["context"]?["fraction"]}|{one["context"]?["parts"]?["system"]}" != "1000|250|0.25|100" ||
+                string.Join(",", one["todo"]?.AsArray().Select(t => $"{t?["text"]}|{t?["state"]}") ?? []) != "Sketch the fox|done,Paint it|")
                 return Fail($"conversation: {one}");
             if ((await Fetch("/api/conversation/none")).Status != 404)
                 return Fail("an unknown conversation was not 404");

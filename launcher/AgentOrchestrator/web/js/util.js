@@ -88,3 +88,34 @@ export function swipeIntent({ dx, dy, ms, startedAtTop, blocked }) {
 export const presetName = (chosen, fallback, size) => `${chosen ? chosen.split(' | ')[0] : fallback} | ${size / 1024}K`;
 export const kvPick = (formats, want) => formats.includes(want) ? want : formats.includes('int8') ? 'int8' : formats[0];
 export const guardCap = (ramReserve, residentGib, cap) => ramReserve === 0 && residentGib === 0 ? cap : residentGib;
+
+// The TODO items of a `tool` event for the model's todo tool (its whole list, each call); null for any other event.
+const STATES = { done: 'done', completed: 'done', complete: 'done', doing: 'doing', in_progress: 'doing', active: 'doing', current: 'doing' };
+export function todoFromTool(ev) {
+  if (ev?.e !== 'tool' || ev.name !== 'todo') return null;
+  let a = ev.args;
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return null; } }
+  const items = Array.isArray(a) ? a : a?.items || a?.todos;
+  if (!Array.isArray(items)) return null;
+  // The engine's items are strings with a marker, like the server's KeepWebTodo reads them: [x] done, [-] [~] [>] doing, else none.
+  const marked = s => { const m = /^\s*\[(.)\]\s*([\s\S]*)$/.exec(s); return m ? { text: m[2].trim(), state: { x: 'done', '-': 'doing', '~': 'doing', '>': 'doing' }[m[1].toLowerCase()] || '' } : { text: s.trim(), state: '' }; };
+  return items.map(i => typeof i === 'string' ? marked(i)
+    : { text: String(i.text ?? i.content ?? i.title ?? ''), state: STATES[String(i.state ?? i.status ?? '').toLowerCase()] || (i.done ? 'done' : '') });
+}
+
+// The items as the card shows them: while the reply runs (busy) and the model marked none '[-]', the first open one spins.
+export function todoShown(items, busy) {
+  const at = busy && items && !items.some(i => i.state === 'doing') ? items.findIndex(i => i.state !== 'done') : -1;
+  return at < 0 ? items : items.map((i, n) => n === at ? { ...i, state: 'doing' } : i);
+}
+
+// The card's rows: each item, and the current one (doing, else the first open; all done: the last) marked `cur` with its place
+// ("2 of 4"; all done: "All done"), which the card shows only folded, on that line.
+export function todoRows(items) {
+  const list = items || [], n = list.length;
+  let at = list.findIndex(i => i.state === 'doing');
+  if (at < 0) at = list.findIndex(i => i.state !== 'done');
+  const all = n > 0 && at < 0;
+  if (all) at = n - 1;
+  return list.map((i, k) => ({ ...i, cur: k === at, cnt: k !== at ? '' : all ? 'All done' : `${at + 1} of ${n}` }));
+}

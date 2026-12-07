@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { h, icon } from './h.js';
 import { renderMarkdown } from './markdown.js';
-import { ago, longPress } from './util.js';
+import { ago, longPress, todoFromTool, todoShown, todoRows } from './util.js';
 import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 
 /* ---------- the live reply: pure ---------- */
@@ -201,6 +201,7 @@ if (typeof document !== 'undefined') {
   let view = $('#view-chat'), msgs = view.querySelector('.msgs');
   const pop = $('#ctxpop'), use = v => { view = v; msgs = v.querySelector('.msgs'); };
   let outbox = null; // a message just sent from here: shown until a load's messages hold it ({message, after: messages then})
+  let todo = null; // the model's last todo list: the load's conv.todo, then each `todo` tool event
   let id = null, live = emptyLive(), saved = [], liveEls = [], context = null, stopEvents = () => {}, gen = 0, frame = 0, loadSeq = 0, applied = 0, answered = null;
 
   const fmt = n => n.toLocaleString('en-US');
@@ -438,8 +439,31 @@ if (typeof document !== 'undefined') {
     if (text && chip.textContent !== text) chip.textContent = text;
   }
 
+  // The to-do card over the box: rebuilt only when its rows change (a redraw mid-slide would cut the slide); folded (the grab bar,
+  // remembered on this phone) it shows the current item alone with its place.
+  const folded = () => localStorage.getItem('todoFolded') === '1';
+  function drawTodo() {
+    const card = view.querySelector('.composer .todo'), rows = todoRows(todoShown(todo, live.busy)), key = JSON.stringify(rows);
+    card.hidden = !rows.length;
+    card.classList.toggle('folded', folded());
+    card.querySelector('.grab').ariaLabel = folded() ? 'Unfold the to-do list' : 'Fold the to-do list';
+    if (card.dataset.key === key) return;
+    card.dataset.key = key;
+    card.querySelector('ol').replaceChildren(...rows.map(r => h('li', { class: [r.state, r.cur && 'cur'].filter(Boolean).join(' ') || null },
+      h('span', { class: 'box' }, r.state === 'done' ? '\u2713' : ''), h('span', { class: 'txt' }, r.text), r.cnt && h('span', { class: 'cnt' }, r.cnt))));
+  }
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.todo .grab')) return;
+    localStorage.setItem('todoFolded', folded() ? '0' : '1');
+    for (const card of document.querySelectorAll('.composer .todo')) {
+      card.classList.toggle('folded', folded());
+      card.querySelector('.grab').ariaLabel = folded() ? 'Unfold the to-do list' : 'Fold the to-do list';
+    }
+  });
+
   function drawState() {
     drawSuggestion();
+    drawTodo();
     view.querySelector('[data-stop]').classList.toggle('hidden', !live.busy);
     const n = live.queued, queue = view.querySelector('.queue');
     queue.classList.toggle('hidden', !n);
@@ -498,6 +522,7 @@ if (typeof document !== 'undefined') {
       saved = r.messages;
       if (outbox && saved.length > outbox.after) outbox = null; // the PC has it now
       context = r.context;
+      todo = conv.todo || null;
       view.querySelector('.vtitle').textContent = r.title;
       if (view.id === 'view-chat') view.querySelector('.vsub').textContent = r.sub; // the Code screen's shows the folder
     }
@@ -521,6 +546,7 @@ if (typeof document !== 'undefined') {
   function onEvent(mine, ev) {
     if (mine !== gen) return;
     live = applyEvent(live, ev);
+    todo = todoFromTool(ev) || todo;
     tap?.(ev, live);
     if (ev.e === 'context') context = live.context;
     if (live.refetch) { live = { ...live, refetch: false }; load(mine, cutOf(live, ev), true); }
@@ -537,6 +563,7 @@ if (typeof document !== 'undefined') {
     stopEvents = () => {};
     chatId = id = params?.id ?? null;
     live = emptyLive();
+    todo = null;
     autoThink = null; // another conversation's keys can repeat this one's
     answered = null;
     outbox = null;

@@ -25,6 +25,7 @@ public partial class MainWindow
             startWithWindows = StartsWithWindows(), notifyWhenDone = _settings.NotifyWhenDone, linkOpen = _settings.LinkOpen,
             followTabs = _settings.FollowTabs is >= 3 and <= 10 ? _settings.FollowTabs : 11, computerUse = _settings.ComputerUse,
             computerApps = _settings.ComputerApps, stats = StatsSummary.Text, phoneApp = new { on = _settings.WebAppOn, address = WebAppAddress ?? "" },
+            projects = _settings.Projects,
         },
         appearance = new
         {
@@ -82,6 +83,7 @@ public partial class MainWindow
                     return refused;
                 return StartupToggle.IsChecked == flag ? Ok() : (409, new { error = "Could not change Start with Windows" });
             case "notifyWhenDone": return Press(NotifyToggle);
+            case "projects": return Press(ProjectsToggle); // SetProjects: the sidebar and the open project's controls follow
             case "linkOpen": return Choose(["", "app", "default"], t => SelectTagged(LinkOpenBox, t));
             case "followTabs":
                 if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var tabs) || tabs is < 3 or > 11)
@@ -157,6 +159,12 @@ public partial class MainWindow
         if (n.Status != 200 || n.Body?["ok"]?.GetValue<bool>() != true ||
             n.Body["settings"]?["general"]?["notifyWhenDone"]?.GetValue<bool>() != notify || AppSettings.Load().NotifyWhenDone != notify || NotifyToggle.IsChecked != notify)
             return Fail($"notifyWhenDone: {n.Body}");
+        var projects = !_settings.Projects;
+        var pr = await Set("projects", projects ? "true" : "false");
+        if (pr.Status != 200 || pr.Body?["settings"]?["general"]?["projects"]?.GetValue<bool>() != projects || AppSettings.Load().Projects != projects || ProjectsToggle.IsChecked != projects)
+            return Fail($"projects: {pr.Body}");
+        if ((await Set("projects", projects ? "false" : "true")).Status != 200 || _settings.Projects == projects) // back as it was: the Code smoke needs its projects
+            return Fail("projects: not set back");
         var e = await Set("emoji", "\"more\"");
         if (e.Status != 200 || e.Body?["settings"]?["appearance"]?["emoji"]?.ToString() != "more" ||
             AppSettings.Load().Emoji != "more" || (EmojiBox.SelectedItem as ComboBoxItem)?.Tag as string != "more")

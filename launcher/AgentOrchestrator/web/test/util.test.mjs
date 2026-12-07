@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions } from '../js/util.js';
+import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions, todoRows } from '../js/util.js';
 
 test('keyboardBox: the visual viewport while the keyboard is up, null while it is down or missing', () => {
   assert.deepEqual(keyboardBox({ height: 420, offsetTop: 250 }, 844), { height: 420, top: 250 });
@@ -149,4 +149,12 @@ test("strata/basalt sheets: the preset name offered, the KV kept, the RAM guard'
   assert.equal(guardCap(0, 0, 35), 35);
   assert.equal(guardCap(0, 24, 35), 24);
   assert.equal(guardCap(4096, 0, 35), 0);
+});
+
+test('todoRows: the current item (doing, else the first open; all done: the last) carries its place, shown only folded', () => {
+  const rows = todoRows([{ text: 'a', state: 'done' }, { text: 'b', state: '' }, { text: 'c', state: 'doing' }, { text: 'd', state: '' }]);
+  assert.deepEqual(rows.map(r => [r.cur, r.cnt]), [[false, ''], [false, ''], [true, '3 of 4'], [false, '']]);
+  assert.deepEqual(todoRows([{ text: 'a', state: 'done' }, { text: 'b', state: '' }]).map(r => r.cnt), ['', '2 of 2']);
+  assert.deepEqual(todoRows([{ text: 'a', state: 'done' }, { text: 'b', state: 'done' }]).map(r => [r.cur, r.cnt]), [[false, ''], [true, 'All done']]);
+  assert.deepEqual(todoRows(null), []);
 });

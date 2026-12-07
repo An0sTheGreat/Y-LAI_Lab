@@ -23,25 +23,7 @@ export function fmtClock(sec) {
   return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
 }
 
-// The TODO items of a `tool` event for the model's todo tool (its whole list, each call); null for any other event.
-const STATES = { done: 'done', completed: 'done', complete: 'done', doing: 'doing', in_progress: 'doing', active: 'doing', current: 'doing' };
-export function todoFromTool(ev) {
-  if (ev?.e !== 'tool' || ev.name !== 'todo') return null;
-  let a = ev.args;
-  if (typeof a === 'string') { try { a = JSON.parse(a); } catch { return null; } }
-  const items = Array.isArray(a) ? a : a?.items || a?.todos;
-  if (!Array.isArray(items)) return null;
-  // The engine's items are strings with a marker, like the server's KeepWebTodo reads them: [x] done, [-] [~] [>] doing, else none.
-  const marked = s => { const m = /^\s*\[(.)\]\s*([\s\S]*)$/.exec(s); return m ? { text: m[2].trim(), state: { x: 'done', '-': 'doing', '~': 'doing', '>': 'doing' }[m[1].toLowerCase()] || '' } : { text: s.trim(), state: '' }; };
-  return items.map(i => typeof i === 'string' ? marked(i)
-    : { text: String(i.text ?? i.content ?? i.title ?? ''), state: STATES[String(i.state ?? i.status ?? '').toLowerCase()] || (i.done ? 'done' : '') });
-}
-
-// The items as the card shows them: while the reply runs (busy) and the model marked none '[-]', the first open one spins.
-export function todoShown(items, busy) {
-  const at = busy && items && !items.some(i => i.state === 'doing') ? items.findIndex(i => i.state !== 'done') : -1;
-  return at < 0 ? items : items.map((i, n) => n === at ? { ...i, state: 'doing' } : i);
-}
+export { todoFromTool, todoShown } from './util.js'; // the to-do card's helpers (chat.js draws it, in Chat and Code)
 
 // A run-stream line for an engine event: {kind: 'head'|'note'|'line'|'verdict'|'record'|'complete', tag?, text, pass?}; null = not shown.
 const first = t => String(t || '').trim().split('\n')[0].slice(0, 200);
@@ -90,7 +72,6 @@ if (typeof document !== 'undefined') {
   const $ = s => document.querySelector(s);
   const view = $('#view-code');
   let id = null, snap = null, at = 0, gen = 0, poll = 0, timer = 0, dir = '', browse = null;
-  let busy = null; // the stream's live busy (chat.js applyEvent): newer than the last refresh's snap.busy; null until an event
   const url = (verb, q = '') => '/api/code/' + encodeURIComponent(id) + (verb ? '/' + verb : '') + q;
   const shown = () => view.classList.contains('on');
 
@@ -99,13 +80,6 @@ if (typeof document !== 'undefined') {
     const now = Date.now();
     $('#taskclock').textContent = fmtClock(tick(snap.taskTime, at, now));
     $('#turnline').textContent = fmtClock(tick(snap.turnTime, at, now));
-  }
-
-  function drawTodo(items) {
-    const box = $('#codetodo');
-    box.hidden = !items?.length;
-    items = todoShown(items, busy ?? snap?.busy);
-    box.querySelector('ol').replaceChildren(...(items || []).map(i => h('li', { class: i.state || null }, i.text)));
   }
 
   function drawHead() {
@@ -120,7 +94,7 @@ if (typeof document !== 'undefined') {
     $('#onceswitch').classList.toggle('on', v.once);
     $('#sheet-project .secthead').textContent = v.folderName.toUpperCase();
     $('#pmdtemplate').hidden = !v.project || v.hasProjectMd;
-    for (const el of [$('#starthead'), $('#runbtn'), $('#pmdedit'), $('#onceswitch').closest('.rowline'), $('#wsseg [data-wstab="run"]'), $('#sheet-project [data-wsopen="run"]')]) el.hidden = !v.project;
+    for (const el of [$('#starthead'), $('#runbtn'), $('#pmdedit'), $('#onceswitch').closest('.rowline'), $('#wsseg [data-wstab="run"]'), $('#sheet-project [data-wsopen="run"]'), view.querySelector('.runstrip')]) el.hidden = !v.project; // a plain code chat: the folder and state only
     if (!v.project && $('#pane-run').classList.contains('on')) $('#wsseg [data-wstab="files"]').click();
     drawClocks();
   }
@@ -131,7 +105,6 @@ if (typeof document !== 'undefined') {
     if (mine !== gen) return;
     snap = s; at = Date.now();
     drawHead();
-    drawTodo(s.todo); // saved with the conversation: null when it has none
   }
 
   function addRunLine(ev) {
@@ -150,9 +123,6 @@ if (typeof document !== 'undefined') {
   // Events of the open conversation, from chat.js's stream.
   chat.tapEvents((ev, live) => {
     if (!shown() || !id) return;
-    busy = live.busy;
-    const todo = todoFromTool(ev);
-    if (todo) drawTodo(todo);
     addRunLine(ev);
     if (['task_start', 'task_end', 'state', 'saved'].includes(ev.e)) refresh();
   });
@@ -280,8 +250,7 @@ if (typeof document !== 'undefined') {
     const mine = ++gen;
     clearInterval(poll); clearInterval(timer);
     id = params?.id ?? null;
-    snap = null; dir = ''; busy = null;
-    drawTodo(null);
+    snap = null; dir = '';
     $('#runstream').replaceChildren();
     view.querySelector('.panes').hidden = !id;
     $('#codeempty').hidden = !!id;

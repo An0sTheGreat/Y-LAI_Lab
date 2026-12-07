@@ -4,7 +4,7 @@ import { normalize, rows, accentTokens, confirmFor, tabsText, appName, currentAc
 
 // GET /api/settings, as the plan's contract.
 const GET = {
-  general: { startWithWindows: false, notifyWhenDone: true, linkOpen: 'app', followTabs: 0, computerUse: false,
+  general: { startWithWindows: false, notifyWhenDone: true, linkOpen: 'app', followTabs: 0, computerUse: false, projects: true,
     computerApps: ['C:\\Program Files\\Paint\\mspaint.exe'], stats: '1,284,930 lifetime tokens', phoneApp: { on: true, address: 'https://pc.tail0000.ts.net' } },
   appearance: { theme: 'Graphite', themes: [{ key: 'Flat', name: 'Flat' }, { key: 'Graphite', name: 'Graphite' }], accent: 'clay',
     accents: [{ key: 'gray', name: 'Light gray', color: '#C0C0C0' }, { key: 'clay', name: 'Clay', color: '#C15F3C' }],
@@ -33,9 +33,11 @@ test('normalize: followTabs 0 or 11+ is Unlimited (11), others kept to 3..10; mi
 test('every writable key of the contract has exactly one row, on the page of its section, holding the GET value', () => {
   const keys = ['general', 'appearance', 'models', 'agents', 'plugins'].flatMap(p => writable(p).map(r => r.key));
   assert.deepEqual(keys.sort(), ['accent', 'centerChat', 'codeEngine', 'computerUse', 'contextPercent', 'emoji', 'followTabs', 'fullAccess',
-    'keepLoaded', 'linkOpen', 'multiModel', 'notifyWhenDone', 'ponytail', 'readingSize', 'sandboxNetwork', 'share.on',
+    'keepLoaded', 'linkOpen', 'multiModel', 'notifyWhenDone', 'ponytail', 'projects', 'readingSize', 'sandboxNetwork', 'share.on',
     'startWithWindows', 'suggestNext', 'theme', 'workflow'].sort());
   assert.equal(byKey('general', 'linkOpen').value, 'app');
+  assert.equal(byKey('general', 'projects').value, true);
+  assert.equal(byKey('general', 'projects').hint, 'New Project, the Projects section and the project controls (PROJECT.md, Start project). Off: just Chat and Code; your projects are kept and come back when it is on.'); // the desktop's wording
   assert.equal(byKey('general', 'followTabs').value, 11);
   assert.equal(byKey('agents', 'fullAccess').value, true);
   assert.equal(byKey('plugins', 'ponytail').value, 'full');
