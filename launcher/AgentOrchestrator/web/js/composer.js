@@ -51,7 +51,8 @@ if (typeof document !== 'undefined') {
   const chat = await import('./chat.js');
   const $ = s => document.querySelector(s);
   const box = $('#chatbox'), pop = $('#skillpop'), picker = $('#photoinput'), strip = $('#attachrow'), sendBtn = $('#sendbtn');
-  let opts = null, photos = [], sending = false; // photos: {name, path} (path null while uploading)
+  let opts = null, photos = [], sending = false; // photos: {name, path, url} (path null while uploading; url: a picture's local preview)
+  const drop = list => list.forEach(p => p.url && URL.revokeObjectURL(p.url)); // frees the previews
 
   const refresh = () => api.get('/api/composer').then(draw, () => {}); // quiet: the screens show the PC's own errors
   const set = body => api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
@@ -130,16 +131,18 @@ if (typeof document !== 'undefined') {
 
   function drawStrip() {
     strip.classList.toggle('hidden', !photos.length);
-    strip.replaceChildren(...photos.map(p => h('span', { class: 'chip' }, icon('image', 'ic sm'), p.path ? ' ' + p.name : ` Uploading ${p.name}…`,
-      h('button', { class: 'x', 'aria-label': 'Remove ' + p.name, onclick: () => { photos = photos.filter(x => x !== p); drawStrip(); } }, '×'))));
+    const x = p => h('button', { class: 'x', 'aria-label': 'Remove ' + p.name, onclick: () => { drop([p]); photos = photos.filter(y => y !== p); drawStrip(); } }, '×');
+    strip.replaceChildren(...photos.map(p => p.url // a picture: its thumbnail, dimmed while it uploads (as on the PC)
+      ? h('span', { class: 'thumb' + (p.path ? '' : ' busy'), title: p.name }, h('img', { src: p.url, alt: p.name }), x(p))
+      : h('span', { class: 'chip' }, icon('image', 'ic sm'), p.path ? ' ' + p.name : ` Uploading ${p.name}…`, x(p))));
   }
 
   function upload(files) {
     for (const f of files) {
       if (f.size > 25 * 1024 * 1024) { toast('That file is over 25 MB'); continue; }
-      const p = { name: f.name || 'photo', path: null };
+      const p = { name: f.name || 'photo', path: null, url: f.type?.startsWith('image/') ? URL.createObjectURL(f) : null };
       photos.push(p);
-      api.upload(f).then(path => { p.path = path; }, err => { photos = photos.filter(x => x !== p); fail(err); }).finally(drawStrip);
+      api.upload(f).then(path => { p.path = path; }, err => { drop([p]); photos = photos.filter(x => x !== p); fail(err); }).finally(drawStrip);
     }
     drawStrip();
   }
@@ -178,7 +181,7 @@ if (typeof document !== 'undefined') {
       ok = true;
       box.value = '';
       box.dispatchEvent(new Event('input'));
-      if (own) { photos = []; drawStrip(); }
+      if (own) { drop(photos); photos = []; drawStrip(); }
       if (!body.id && r?.id) chat.follow(r.id);
     } catch (err) { fail(err); } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued); }
   }
@@ -216,6 +219,6 @@ if (typeof document !== 'undefined') {
   document.querySelectorAll('[data-camera]').forEach(b => b.addEventListener('click', () => { closeOverlays(); camera.click(); }));
   camera.addEventListener('change', () => { upload([...camera.files]); camera.value = ''; });
   // A PC switch (main.js usePc): the options and the uploaded photos belong to the old PC.
-  document.addEventListener('ao:pc', () => { opts = null; photos = []; drawStrip(); });
+  document.addEventListener('ao:pc', () => { opts = null; drop(photos); photos = []; drawStrip(); });
   refresh();
 }

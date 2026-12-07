@@ -141,6 +141,7 @@ body.landscape .cols .col { min-width: 0; }
 body.landscape #view-chat .msgs { max-width: 720px; width: 100%; margin: 0 auto; }
 body.landscape #view-chat .composer { padding: 6px 18px 10px; }
 body.landscape #view-chat .composer :is(.inputwrap, .todo) { max-width: 720px; margin: 0 auto; }
+body.landscape #view-chat .composer :is(.attachrow, .queue) { max-width: 720px; margin-left: auto; margin-right: auto; }
 
 /* Chat and Code: the conversation, and the workspace column on the right (tools.js mountWs moves #ws here); it starts collapsed,
    the header's panel button opens it, its grab bar resizes it (300 px phone / 330 px iPad up to 60% of the screen) */
@@ -503,6 +504,11 @@ body.pinned .sendrow .cam, body:not(.pinned) #sheet-tools [data-camera] { displa
   font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .attachrow .x { margin-left: 2px; padding: 0 2px; color: var(--muted); font-size: 13px; line-height: 1; }
+/* an attached picture (composer.js drawStrip): a thumbnail with its × in the corner, dimmed while it uploads */
+.attachrow .thumb { position: relative; width: 56px; height: 56px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--field); flex: none; }
+.attachrow .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .2s; }
+.attachrow .thumb.busy img { opacity: .45; }
+.attachrow .thumb .x { position: absolute; top: 3px; right: 3px; margin: 0; width: 18px; height: 18px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12px; }
 .skillpop { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-panel); padding: 7px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); z-index: 5; max-height: 45vh; overflow-y: auto; transform-origin: bottom center; animation: popfade .2s, popin .3s var(--spring); }
 .skillpop-head { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin: 4px 6px 6px; }
 .skillpop button { display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: 8px; }
@@ -988,7 +994,7 @@ html { background-color: #1E1E1E; }
 @media (min-width: 768px) and (min-height: 561px) {
   .shell { max-width: none; }
   #view-chat .msgs { max-width: 780px; width: 100%; margin: 0 auto; }
-  #view-chat .composer :is(.inputwrap, .todo) { max-width: 780px; margin-left: auto; margin-right: auto; }
+  #view-chat .composer :is(.inputwrap, .todo, .attachrow, .queue) { max-width: 780px; margin-left: auto; margin-right: auto; }
   .spage .vbody { padding-left: max(18px, calc((100% - 780px) / 2)); padding-right: max(18px, calc((100% - 780px) / 2)); }
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; }
   .cols .col { min-width: 0; }

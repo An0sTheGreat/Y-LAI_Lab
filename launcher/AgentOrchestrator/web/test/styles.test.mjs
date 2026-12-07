@@ -63,3 +63,13 @@ test('every dropdown is themed: dark native lists, and a base look for a select 
   assert.match(rule('select'), /color: var\(--text\);/);
   assert.match(rule('option'), /background: var\(--card\); color: var\(--text\);/);
 });
+
+test('an attached picture shows as a thumbnail, and the row lines up with the box on a large screen', () => {
+  const js = readFileSync(new URL('../js/composer.js', import.meta.url), 'utf8');
+  assert.match(js, /url: f\.type\?\.startsWith\('image\/'\) \? URL\.createObjectURL\(f\) : null/);
+  assert.match(js, /h\('span', \{ class: 'thumb' \+ \(p\.path \? '' : ' busy'\), title: p\.name \}, h\('img', \{ src: p\.url, alt: p\.name \}\)/);
+  assert.match(js, /const drop = list => list\.forEach\(p => p\.url && URL\.revokeObjectURL\(p\.url\)\);/);
+  assert.match(rule('.attachrow .thumb'), /width: 56px; height: 56px;/);
+  assert.match(css, /#view-chat \.composer :is\(\.inputwrap, \.todo, \.attachrow, \.queue\) \{ max-width: 780px;/);
+  assert.match(css, /body\.landscape #view-chat \.composer :is\(\.attachrow, \.queue\) \{ max-width: 720px; margin-left: auto; margin-right: auto; \}/);
+});
