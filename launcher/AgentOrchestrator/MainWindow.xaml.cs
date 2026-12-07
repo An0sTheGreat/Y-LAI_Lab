@@ -4643,17 +4643,28 @@ public partial class MainWindow : Window
                 return Fail();
             }
         }
-        // The profile: usage adds to the lifetime count shown under the name, and the card opens from the sidebar with the stats.
+        // The profile: usage adds to the lifetime count shown under the name, and the page opens from the sidebar with the stats and
+        // the heatmap; an edited name is saved on leaving the page, which another view closes.
         var lifetime = _stats.Lifetime;
         RecordUsage(1234);
         if (_stats.Lifetime != lifetime + 1234 || !ProfileTokensText.Text.EndsWith("lifetime tokens") || !File.Exists(Path.Combine(AppSettings.DataRoot, "stats.json")))
             return Fail();
         ProfileButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         await Settle();
-        if (_profilePopup is not { IsOpen: true, Child: FrameworkElement profileCard })
+        if (ProfileView.Visibility != Visibility.Visible || !ProfileView.IsHitTestVisible || !_profileOpen
+            || new[] { "Lifetime tokens", "Peak tokens", "Longest task", "Longest streak", "Current streak", "Active days" }
+                .Any(label => SmokeFind<TextBlock>(ProfileView, t => t.Text == label) is null)
+            || SmokeFind<Border>(ProfileView, b => b.Tag as string == "Heatmap") is null
+            || SmokeFind<TextBox>(ProfileView, b => System.Windows.Automation.AutomationProperties.GetName(b) == "Profile name") is not { } nameBox)
             return Fail();
-        Snap("28-profile-card", profileCard);
-        _profilePopup.IsOpen = false;
+        Snap("28-profile-page");
+        var oldName = _settings.ProfileName;
+        nameBox.Text = "Smoke Name";
+        ShowView(chat: NavChat.IsChecked == true);
+        if (ProfileView.IsHitTestVisible || _profileOpen || _settings.ProfileName != "Smoke Name" || ProfileNameText.Text != "Smoke Name")
+            return Fail();
+        _settings.ProfileName = oldName;
+        RefreshProfile();
         if (!await QueueSmoke(Snap))
             return false;
         if (!await SteerSmoke())
@@ -6292,6 +6303,7 @@ public partial class MainWindow : Window
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
+        CloseProfile();
         NavCode.IsChecked = code;
         NavChat.IsChecked = chat;
         RefreshCardVisibility(); // the run output skips RefreshChatTarget below

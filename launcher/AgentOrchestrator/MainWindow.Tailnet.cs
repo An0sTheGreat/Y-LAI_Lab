@@ -150,7 +150,7 @@ public partial class MainWindow
         return new(200, Tailscale.PairJson(key, own!.Self!.Name));
     }
 
-    // The profile card's Tailscale part, from the last status read.
+    // The Profile page's Tailscale part, from the last status read.
     private FrameworkElement TailnetSection(Action close)
     {
         TextBlock Text(string text, string brush = "Muted", double size = 11)

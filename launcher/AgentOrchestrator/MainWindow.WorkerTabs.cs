@@ -38,6 +38,7 @@ public partial class MainWindow
         CloseImages();
         CloseTts();
         CloseSystemMonitor();
+        CloseProfile();
         var showing = RevealWanted.TryGetValue(ModelSettingsView, out var wanted) ? wanted.Value : ModelSettingsView.Visibility == Visibility.Visible;
         Reveal(CodeView, false);
         Reveal(ChatView, false);
