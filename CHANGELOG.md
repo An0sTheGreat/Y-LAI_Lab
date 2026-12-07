@@ -4,6 +4,11 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 95d8361 — 2026-12-06
+- Start Basalt: the Preset dropdown lists each model once; pick one and a Context Preset slider snaps between its saved contexts.
+- The Strata and Basalt popovers have the Model Settings look: small-capitals headers, lines between rows, large values.
+- Profile opens as a full page: picture, name, credit, usage stats, a year of token activity and your PCs.
+
 ## 50fd35e — 2026-12-06
 - Send now on a message that is still "Steering…" stops the reply and sends it next, as Enter does mid-reply.
 - In Code, the model crunches images and data with a Python script instead of slow PowerShell loops, and sets a timeout on long commands.
