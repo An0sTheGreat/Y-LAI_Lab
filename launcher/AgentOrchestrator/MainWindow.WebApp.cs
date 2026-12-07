@@ -430,10 +430,61 @@ public partial class MainWindow
         Directory.CreateDirectory(WebPasted);
         var path = Path.Combine(WebPasted, $"{Guid.NewGuid():N}-{name}");
         File.WriteAllBytes(path, body);
+        WebUpright(path);
         if (AttachRefusal([], path) is not { } why)
             return (200, new { path });
         File.Delete(path);
         return (400, new { error = why });
+    }
+
+    // A phone photo shot upright is stored on its side with an EXIF orientation (6, or 8, 3...) that browsers follow but the PC's
+    // pictures, its smaller copies and the model don't: an upload's pixels are turned upright once, here (a JPEG, quality 92).
+    private static void WebUpright(string path)
+    {
+        try
+        {
+            BitmapFrame frame;
+            int orientation;
+            using (var file = File.OpenRead(path))
+            {
+                if (BitmapDecoder.Create(file, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad) is not JpegBitmapDecoder jpeg)
+                    return;
+                frame = jpeg.Frames[0];
+                orientation = ExifOrientation(frame);
+            }
+            if (orientation is < 2 or > 8)
+                return;
+            var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
+            encoder.Frames.Add(BitmapFrame.Create(Upright(frame, orientation)));
+            using var output = File.Create(path);
+            encoder.Save(output);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException or InvalidOperationException or ArgumentException) { }
+    }
+
+    // A picture's EXIF orientation (1: upright; a phone writes 6 for a portrait shot), or 1 without one.
+    internal static int ExifOrientation(BitmapFrame frame)
+    {
+        try { return frame.Metadata is BitmapMetadata m && m.ContainsQuery("/app1/ifd/{ushort=274}") && m.GetQuery("/app1/ifd/{ushort=274}") is ushort o ? o : 1; }
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException) { return 1; }
+    }
+
+    // The pixels turned as EXIF's orientation says (2-8: mirrors and quarter turns; WPF turns clockwise).
+    internal static BitmapSource Upright(BitmapSource pixels, int orientation)
+    {
+        System.Windows.Media.Transform Turn(double angle, bool mirror) => mirror
+            ? new System.Windows.Media.TransformGroup { Children = { new System.Windows.Media.ScaleTransform(-1, 1), new System.Windows.Media.RotateTransform(angle) } }
+            : new System.Windows.Media.RotateTransform(angle);
+        var turn = orientation switch
+        {
+            2 => Turn(0, true), 3 => Turn(180, false), 4 => Turn(180, true), 5 => Turn(270, true),
+            6 => Turn(90, false), 7 => Turn(90, true), 8 => Turn(270, false), _ => null,
+        };
+        if (turn is null)
+            return pixels;
+        var upright = new TransformedBitmap(pixels, turn);
+        upright.Freeze();
+        return upright;
     }
 
     // RemoteSend with the phone's uploads: an attachment that is not a file in pasted\ is refused, never read off the PC.
@@ -652,7 +703,7 @@ public partial class MainWindow
             context = context is { } c ? new { nCtx = c.NCtx, used = c.Used, fraction = c.Fraction, parts = c.Parts } : null,
             messages = messages.Select(m => new
             {
-                role = m.Role, text = m.Content, time = m.Time, stats = m.Stats, worker = m.Role == "assistant" ? StatsWorker(m.Stats) : null,
+                role = m.Role, text = m.Role == "user" ? BubbleText(m.Content, m.Images?.Where(File.Exists)) : m.Content, time = m.Time, stats = m.Stats, worker = m.Role == "assistant" ? StatsWorker(m.Stats) : null,
                 images = (m.Images ?? []).Select(i => "/api/file?path=" + Uri.EscapeDataString(i)).ToList(),
             }).ToList(),
         });
@@ -716,8 +767,10 @@ public partial class MainWindow
         try
         {
             var bytes = File.ReadAllBytes(full);
-            if (BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0].PixelWidth <= width)
-                return null; // not wider: the file itself
+            var first = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            if (first.PixelWidth <= width)
+                return null; // not wider: the file itself (a browser turns it by its orientation)
+            var orientation = ExifOrientation(first);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.StreamSource = new MemoryStream(bytes);
@@ -726,7 +779,7 @@ public partial class MainWindow
             bitmap.EndInit();
             bitmap.Freeze();
             var jpeg = new JpegBitmapEncoder { QualityLevel = 85 };
-            jpeg.Frames.Add(BitmapFrame.Create(bitmap));
+            jpeg.Frames.Add(BitmapFrame.Create(Upright(bitmap, orientation))); // the copy has no orientation: turned upright here
             using var output = new MemoryStream();
             jpeg.Save(output);
             var small = output.ToArray();
@@ -1326,6 +1379,22 @@ public partial class MainWindow
             if (up is not (200, { } u) || u["path"]?.ToString() is not { } photo || Path.GetDirectoryName(photo) != pasted || !Path.GetFileName(photo).EndsWith("-phone dot.png") ||
                 !File.ReadAllBytes(photo).SequenceEqual(png))
                 return Fail($"upload: {up.Status} {up.Body?.ToJsonString()}");
+            var sideways = new JpegBitmapEncoder();
+            var exif = new BitmapMetadata("jpg");
+            exif.SetQuery("/app1/ifd/{ushort=274}", (ushort)6); // a phone held upright: the pixels lie on their side
+            sideways.Frames.Add(BitmapFrame.Create(BitmapSource.Create(40, 20, 96, 96, System.Windows.Media.PixelFormats.Bgr32, null, new byte[40 * 20 * 4], 40 * 4), null, exif, null));
+            using var shot = new MemoryStream();
+            sideways.Save(shot);
+            var turned = await Post("/api/upload", new ByteArrayContent(shot.ToArray()), "portrait.jpg");
+            BitmapFrame? stored = null;
+            if (turned is (200, { } tb) && tb["path"]?.ToString() is { } upright)
+            {
+                using (var file = File.OpenRead(upright))
+                    stored = BitmapDecoder.Create(file, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+                File.Delete(upright);
+            }
+            if (stored is not { PixelWidth: 20, PixelHeight: 40 } || ExifOrientation(stored) != 1)
+                return Fail($"a photo shot upright was stored {stored?.PixelWidth}x{stored?.PixelHeight}, orientation {(stored is null ? 0 : ExifOrientation(stored))}");
             var sent = await PostJson("/api/send", new { id = "", text = "describe this", attachments = new[] { photo } });
             if (sent is not (200, { } s) || s["id"]?.ToString() is not { Length: > 0 } id || _store.Get(id) is null)
                 return Fail($"send with the photo: {sent.Status} {sent.Body?.ToJsonString()}");
@@ -1343,6 +1412,9 @@ public partial class MainWindow
             if (!await Until(() => !_chatBusy) || _store.Get(id)?.Messages is not { Count: 2 } saved || saved[0].Role != "user" || !saved[0].Content.StartsWith("describe this") ||
                 saved[0].Images?.SequenceEqual([photo]) != true || saved[1].Content != "A red dot")
                 return Fail($"the saved turn: {JsonSerializer.Serialize(_store.Get(id)?.Messages)}");
+            if (JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/conversation/{id}"))?["messages"]?[0] is not { } mine ||
+                mine["text"]?.ToString() != "describe this" || mine["images"]?.AsArray().Count != 1)
+                return Fail($"the phone's copy of the message: {JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/conversation/{id}"))?["messages"]?[0]?.ToJsonString()}");
             if (IsVisible)
                 return Fail("a send showed the hidden window");
 
