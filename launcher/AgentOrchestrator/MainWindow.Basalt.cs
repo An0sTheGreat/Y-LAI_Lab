@@ -543,6 +543,7 @@ public partial class MainWindow
         }
         _basaltPopoverState = null;
         FillBasaltPopover();
+        _basaltPopover.VerticalOffset = BelowTitleBar(BasaltPill);
         _basaltPopover.IsOpen = true;
     }
 

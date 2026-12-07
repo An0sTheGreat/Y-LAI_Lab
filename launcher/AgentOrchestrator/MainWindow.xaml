@@ -1479,7 +1479,6 @@
             <!-- The System Monitoring page (the sidebar's System Monitoring), built by MainWindow.SystemMonitorPage.cs; in place of Code and Chat while open -->
             <Grid x:Name="SystemMonitorView" Grid.Column="1" Visibility="Collapsed" />
             <!-- The Profile page (the sidebar's profile button), built by MainWindow.Profile.cs; in place of Code and Chat while open -->
-            <Grid x:Name="ProfileView" Grid.Column="1" Visibility="Collapsed" />
             <!-- The Model Settings page (the sidebar's Model Settings, the rail's gear): presets, the Connection and Target agent header and the selected
                  worker's settings (MainWindow.WorkerTabs.cs); in place of Code and Chat while open -->
             <Grid x:Name="ModelSettingsView" Grid.Column="1" Visibility="Collapsed">

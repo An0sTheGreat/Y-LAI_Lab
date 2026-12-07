@@ -20,7 +20,9 @@ public partial class MainWindow
 {
     private readonly UsageStats _stats = UsageStats.Load();
     private readonly Stopwatch _statsTask = new(); // the chat turn or project run in progress, for Longest task
-    private bool _profileOpen; // the Profile page shows
+    private bool _profileOpen; // the Profile window shows
+    private DialogShell? _profileWindow;
+    private Action<DialogShell>? _profileShow; // --ui-smoke: shows it without blocking (ShowDialog otherwise)
     private TextBox? _profileName; // its name box
     private DispatcherTimer? _creditTimer;
 
@@ -108,20 +110,17 @@ public partial class MainWindow
         OpenProfile();
     }
 
-    // The Profile page, built afresh on each open so its stats are current; the credit refreshes every 30 s while it shows.
+    // The Profile window (as Settings: a large pop-up over the app), built afresh on each open so its stats are current; the credit
+    // refreshes every 30 s while it shows.
     private void OpenProfile()
     {
-        CloseRemoteApi();
-        CloseModelHub();
-        CloseModelSettings();
-        CloseSkills();
-        CloseLearning();
-        CloseImages();
-        CloseTts();
-        CloseSystemMonitor();
-        Reveal(CodeView, false);
-        Reveal(ChatView, false);
-        Reveal(ProfileView, true);
+        if (_profileWindow is { } open)
+        {
+            open.Activate();
+            return;
+        }
+        var host = new Border();
+        var window = _profileWindow = new DialogShell(this, null, host, large: true) { Tag = host };
         BuildProfilePage();
         _profileOpen = true;
         if (_creditTimer is null)
@@ -131,16 +130,22 @@ public partial class MainWindow
         }
         _creditTimer.Start();
         RefreshCredit();
+        window.Closed += (_, _) =>
+        {
+            SaveProfileName();
+            _profileName = null; // a name synced later is not overwritten by this box's
+            _profileOpen = false;
+            _profileWindow = null;
+            _creditTimer?.Stop();
+        };
+        if (_profileShow is { } show)
+            show(window);
+        else
+            window.ShowDialog();
     }
 
-    private void CloseProfile()
-    {
-        SaveProfileName();
-        _profileName = null; // a name synced later is not overwritten by this box's
-        _profileOpen = false;
-        _creditTimer?.Stop();
-        Reveal(ProfileView, false, released: ProfileView.Children.Clear);
-    }
+    // Another page or view opening: the window goes (its Closed saves the name).
+    private void CloseProfile() => _profileWindow?.Close();
 
     private void BuildProfilePage()
     {
@@ -155,11 +160,14 @@ public partial class MainWindow
         // A line across the card between its sections.
         Border Line()
         {
-            var line = new Border { Height = 1, Margin = new Thickness(-24, 20, -24, 20) };
+            var line = new Border { Height = 1, Margin = new Thickness(0, 20, 0, 20) };
             line.SetResourceReference(Border.BackgroundProperty, "Border");
             return line;
         }
-        var body = new StackPanel { Margin = new Thickness(24) };
+        var body = new StackPanel { Margin = new Thickness(36, 28, 36, 28) };
+        var title = new TextBlock { Text = "Profile", FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16) };
+        title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        body.Children.Add(title);
 
         var avatar = Avatar(96);
         avatar.HorizontalAlignment = HorizontalAlignment.Center;
@@ -216,18 +224,11 @@ public partial class MainWindow
         tailnet.Margin = new Thickness(0);
         body.Children.Add(tailnet);
 
-        // As the Model Settings card: the panel colour with the large radius.
-        var card = new Border { Child = body, BorderThickness = new Thickness(1), Margin = new Thickness(0, 18, 0, 0) };
-        card.SetResourceReference(Border.BackgroundProperty, "Panel");
-        card.SetResourceReference(Border.BorderBrushProperty, "Border");
-        card.SetResourceReference(Border.CornerRadiusProperty, "CardRadius");
-        var page = LearningPage("Profile", "Your account, usage and PCs.");
-        page.Children.Add(card);
-        ProfileView.Children.Clear();
-        ProfileView.Children.Add(new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Tag = "ProfilePage" });
+        if (_profileWindow?.Tag is Border host)
+            host.Child = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Tag = "ProfilePage" };
     }
 
-    // The page's name box as the profile name: on Enter, on leaving the box and on leaving the page.
+    // The window's name box as the profile name: on Enter, on leaving the box and on closing the window.
     private void SaveProfileName()
     {
         if (_profileName is not { } box || box.Text.Trim() == ProfileName)

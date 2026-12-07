@@ -4643,25 +4643,26 @@ public partial class MainWindow : Window
                 return Fail();
             }
         }
-        // The profile: usage adds to the lifetime count shown under the name, and the page opens from the sidebar with the stats and
-        // the heatmap; an edited name is saved on leaving the page, which another view closes.
+        // The profile: usage adds to the lifetime count shown under the name, and the Profile window opens from the sidebar with the
+        // stats and the heatmap; an edited name is saved when it closes.
         var lifetime = _stats.Lifetime;
         RecordUsage(1234);
         if (_stats.Lifetime != lifetime + 1234 || !ProfileTokensText.Text.EndsWith("lifetime tokens") || !File.Exists(Path.Combine(AppSettings.DataRoot, "stats.json")))
             return Fail();
+        _profileShow = w => { (w.Left, w.Top, w.ShowActivated) = (-20000, -20000, false); w.WindowStartupLocation = WindowStartupLocation.Manual; w.Show(); };
         ProfileButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         await Settle();
-        if (ProfileView.Visibility != Visibility.Visible || !ProfileView.IsHitTestVisible || !_profileOpen
+        if (_profileWindow is not { IsVisible: true } profileWindow || !_profileOpen || CodeView.Visibility != Visibility.Visible && ChatView.Visibility != Visibility.Visible
             || new[] { "Lifetime tokens", "Peak tokens", "Longest task", "Longest streak", "Current streak", "Active days" }
-                .Any(label => SmokeFind<TextBlock>(ProfileView, t => t.Text == label) is null)
-            || SmokeFind<Border>(ProfileView, b => b.Tag as string == "Heatmap") is null
-            || SmokeFind<TextBox>(ProfileView, b => System.Windows.Automation.AutomationProperties.GetName(b) == "Profile name") is not { } nameBox)
+                .Any(label => SmokeFind<TextBlock>(profileWindow, t => t.Text == label) is null)
+            || SmokeFind<Border>(profileWindow, b => b.Tag as string == "Heatmap") is null
+            || SmokeFind<TextBox>(profileWindow, b => System.Windows.Automation.AutomationProperties.GetName(b) == "Profile name") is not { } nameBox)
             return Fail();
-        Snap("28-profile-page");
         var oldName = _settings.ProfileName;
         nameBox.Text = "Smoke Name";
-        ShowView(chat: NavChat.IsChecked == true);
-        if (ProfileView.IsHitTestVisible || _profileOpen || _settings.ProfileName != "Smoke Name" || ProfileNameText.Text != "Smoke Name")
+        profileWindow.Close();
+        _profileShow = null;
+        if (_profileWindow is not null || _profileOpen || _settings.ProfileName != "Smoke Name" || ProfileNameText.Text != "Smoke Name")
             return Fail();
         _settings.ProfileName = oldName;
         RefreshProfile();

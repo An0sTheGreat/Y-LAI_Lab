@@ -396,6 +396,7 @@ public partial class MainWindow
         }
         _strataPopoverState = null; // fresh controls, from the saved choices
         FillStrataPopover();
+        _strataPopover.VerticalOffset = BelowTitleBar(StrataPill);
         _strataPopover.IsOpen = true;
     }
 
@@ -531,6 +532,9 @@ public partial class MainWindow
         t.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
         return t;
     }
+
+    // A title-bar pill's popover offset: its top 6 px below the title bar's bottom edge, not the pill's.
+    private double BelowTitleBar(FrameworkElement pill) => TitleBar.ActualHeight - pill.TranslatePoint(new Point(0, pill.ActualHeight), TitleBar).Y + 6;
 
     // A popover row, a line above it: the name and a muted hint on the left, the control on the right.
     private TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint)
