@@ -601,7 +601,7 @@ public partial class MainWindow
                 foreach (var g in BasaltPresetsFor(BasaltPresetList(), _basaltPacks).GroupBy(p => p.Name.Split(" | ", 2)[0]))
                     preset.Items.Add(new ComboBoxItem { Content = g.Key, Tag = g.ToList(), ToolTip = string.Join("\n", g.Select(p => p.Pack).Distinct()) });
                 PopoverRow(body, preset, "Preset", "Saved choices, speed settings included");
-                sizes = new Slider { Tag = "Context Preset", Minimum = 0, TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 8, 0, 0) };
+                sizes = new Slider { Tag = "Context Preset", Minimum = 0, TickFrequency = 1, IsSnapToTickEnabled = true, TickPlacement = TickPlacement.BottomRight, Margin = new Thickness(0, 8, 0, 0) };
                 AutomationProperties.SetName(sizes, "Context Preset");
                 (sizeValue, sizeFirst, sizeLast) = (PopoverBig(""), Line(""), Line(""));
                 DockPanel.SetDock(sizeLast, Dock.Right);

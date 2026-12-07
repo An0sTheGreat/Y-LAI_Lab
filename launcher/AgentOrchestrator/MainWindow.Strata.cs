@@ -568,16 +568,38 @@ public partial class MainWindow
         return toggle;
     }
 
-    // The Context dropdown (sizes: Strata.Contexts unless given), the saved size selected.
+    // The Context row (sizes: Strata.Contexts unless given), the saved size selected: a slider locking to each size (a tick at
+    // each), the size large at the right. The returned dropdown, hidden, holds the choice: the slider moves its selection, so
+    // the start, the presets and the smokes read and set it as before.
     private ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
     {
-        var context = new ComboBox { Tag = "Context", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        sizes ??= Strata.Contexts;
+        var context = new ComboBox { Tag = "Context", Visibility = Visibility.Collapsed };
         AutomationProperties.SetName(context, "Context");
-        foreach (var size in sizes ?? Strata.Contexts)
+        foreach (var size in sizes)
             context.Items.Add(new ComboBoxItem { Content = $"{size / 1024}k", Tag = size, IsSelected = size == selected });
         if (context.SelectedIndex < 0)
             context.SelectedIndex = 0;
-        PopoverRow(rows, context, "Context", "How much text it remembers. More leaves less graphics memory for experts, so answers can be slower");
+        var slider = new Slider { Tag = "Context slider", Minimum = 0, Maximum = sizes.Length - 1, TickFrequency = 1, IsSnapToTickEnabled = true,
+            TickPlacement = TickPlacement.BottomRight, Margin = new Thickness(0, 8, 0, 0) };
+        AutomationProperties.SetName(slider, "Context");
+        slider.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new System.Windows.Data.Binding(nameof(ComboBox.SelectedIndex)) { Source = context, Mode = System.Windows.Data.BindingMode.TwoWay });
+        var value = PopoverBig("");
+        void Show() => value.Text = $"{(int)((ComboBoxItem)context.SelectedItem).Tag / 1024}K";
+        context.SelectionChanged += (_, _) => Show();
+        Show();
+        TextBlock End(string text)
+        {
+            var t = new TextBlock { Text = text, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            return t;
+        }
+        var last = End($"{sizes[^1] / 1024}K");
+        DockPanel.SetDock(last, Dock.Right);
+        var hint = End("How much text it remembers. More leaves less graphics memory for experts, so answers can be slower");
+        hint.TextWrapping = TextWrapping.Wrap;
+        rows.Children.Add(PopoverLine());
+        rows.Children.Add(new StackPanel { Children = { PopoverHeadline("Context", value), hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
         return context;
     }
 

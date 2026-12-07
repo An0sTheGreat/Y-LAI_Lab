@@ -332,7 +332,8 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- Sliders (the worker settings' context length and GPU layers): a thin track, accent fill up to a white knob. -->
+        <!-- Sliders (the worker settings' context length and GPU layers): a thin track, accent fill up to a white knob. With a
+             TickPlacement (the Strata and Basalt context sliders), a short upright mark at every position it locks to. -->
         <Style x:Key="SliderPart" TargetType="RepeatButton">
             <Setter Property="OverridesDefaultStyle" Value="True" /><Setter Property="Focusable" Value="False" /><Setter Property="IsTabStop" Value="False" />
             <Setter Property="Template">
@@ -350,6 +351,7 @@
                     <ControlTemplate TargetType="Slider">
                         <Grid Height="22" Background="Transparent">
                             <Border Height="4" CornerRadius="2" Background="{DynamicResource Hover}" VerticalAlignment="Center" />
+                            <TickBar x:Name="Ticks" Placement="Bottom" Height="12" VerticalAlignment="Center" ReservedSpace="16" Fill="{DynamicResource Muted}" />
                             <Track x:Name="PART_Track">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Style="{StaticResource SliderPart}" Background="{DynamicResource Accent}" Command="Slider.DecreaseLarge" />
@@ -366,6 +368,9 @@
                                 </Track.Thumb>
                             </Track>
                         </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="TickPlacement" Value="None"><Setter TargetName="Ticks" Property="Visibility" Value="Collapsed" /></Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
