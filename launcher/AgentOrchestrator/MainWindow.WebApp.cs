@@ -370,6 +370,8 @@ public partial class MainWindow
             ("POST", "/api/settings") => await Dispatcher.InvokeAsync(() => WebSettingsSet(WebBody(body))),
             ("POST", "/api/settings/reset-stats") => await Dispatcher.InvokeAsync(WebResetStats),
             ("GET", "/api/fs/dirs") => WebFsDirs(query.GetValueOrDefault("path")),
+            ("GET", "/api/pc/files") => await Dispatcher.InvokeAsync(() => WebPcFiles(query.GetValueOrDefault("dir") ?? "")),
+            ("GET", "/api/pc/file") => await Dispatcher.InvokeAsync(() => WebPcFile(query.GetValueOrDefault("path") ?? "")),
             ("GET", "/api/terminal") => await Dispatcher.InvokeAsync(() => WebTerminal(query.GetValueOrDefault("since"))),
             ("POST", "/api/terminal/input" or "/api/terminal/new") => await Dispatcher.InvokeAsync(() => WebTerminalPost(path["/api/terminal/".Length..], WebBody(body))),
             ("GET", "/api/browser") => await Dispatcher.InvokeAsync(WebBrowser),

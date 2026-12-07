@@ -300,6 +300,7 @@ if (typeof document !== 'undefined') {
     if (kind === 'chat' && $('#pane-run').classList.contains('on')) tab('files');
     mountBrowser($('#pane-browser')); // back from the Browser screen
     place();
+    ws.dispatchEvent(new Event('mount')); // code.js draws a chat's Files
   };
   $('#wsseg').addEventListener('change', () => {
     const on = 'pane-' + $('#wsseg button.on').dataset.wstab;

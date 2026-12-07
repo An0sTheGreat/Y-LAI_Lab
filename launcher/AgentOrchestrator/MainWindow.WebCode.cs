@@ -338,23 +338,38 @@ public partial class MainWindow
             return (403, new { error = "Outside this conversation's folders" });
         if (!Directory.Exists(full))
             return (404, new { error = "No such folder" });
-        try
-        {
-            var info = new DirectoryInfo(full);
-            var dirs = info.EnumerateDirectories().OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).Select(d => new { name = d.Name, path = d.FullName, dir = true, size = (long?)null });
-            var files = info.EnumerateFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => new { name = f.Name, path = f.FullName, dir = false, size = (long?)f.Length });
-            return (200, new { dir = full, entries = dirs.Concat(files).ToList() });
-        }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
+        return WebListing(full, hide: false);
     }
 
-    // The editor's rules (ShowEditorFile): at most 2,000,000 bytes, and a NUL in the first 8000 characters is not text.
     private (int, object) WebCodeFile(ConversationStore.Conversation conv, string path)
     {
         if (WebSandboxed(conv, path) is not { } full)
             return (403, new { error = "Outside this conversation's folders" });
         if (!File.Exists(full))
             return (404, new { error = "No such file" });
+        return WebTextFile(full);
+    }
+
+    // A folder's subfolders then files, by name; hide: leave out hidden and system ones (as the folder browser does) and those the PC routes refuse (.git, api_key.txt). Throws IOException
+    // or UnauthorizedAccessException.
+    private static List<object> WebEntries(string full, bool hide)
+    {
+        bool Shown(FileSystemInfo i) => !hide || (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && i.Name.ToLowerInvariant() is not (".git" or "api_key.txt");
+        var info = new DirectoryInfo(full);
+        var dirs = info.EnumerateDirectories().Where(Shown).OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).Select(d => new { name = d.Name, path = d.FullName, dir = true, size = (long?)null });
+        var files = info.EnumerateFiles().Where(Shown).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => new { name = f.Name, path = f.FullName, dir = false, size = (long?)f.Length });
+        return dirs.Concat(files).ToList<object>();
+    }
+
+    private static (int, object) WebListing(string full, bool hide)
+    {
+        try { return (200, new { dir = full, entries = WebEntries(full, hide) }); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
+    }
+
+    // The editor's rules (ShowEditorFile): at most 2,000,000 bytes, and a NUL in the first 8000 characters is not text.
+    private static (int, object) WebTextFile(string full)
+    {
         try
         {
             var size = new FileInfo(full).Length;
@@ -366,6 +381,58 @@ public partial class MainWindow
             return (200, new { path = full, text, language = LanguageOf(full), size });
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
+    }
+
+    /* a chat's Files (GET /api/pc/files, /api/pc/file): the whole PC, but only while Full access is on, which gives the model the same
+       reach. It opens at the home folder, with Home and every local drive as places. The model's limits hold here too
+       (orchestrator.py code_path): never System32 (nor through a link), a .git folder or api_key.txt, and never a network path. */
+    private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    private static string? WebPcPath(string path)
+    {
+        static bool Within(string inner, string root) =>
+            (Path.TrimEndingDirectorySeparator(inner) + '\\').StartsWith(Path.TrimEndingDirectorySeparator(root) + '\\', StringComparison.OrdinalIgnoreCase);
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") || path.Split('\\', '/').Contains(".."))
+            return null;
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (Exception x) when (x is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        if (full.StartsWith(@"\\") || Within(full, Environment.SystemDirectory)
+            || full.Split('\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase) || p.Equals("api_key.txt", StringComparison.OrdinalIgnoreCase)))
+            return null;
+        for (var step = full; step.Length > 0; step = Path.GetDirectoryName(step) ?? "")
+        {
+            try
+            {
+                FileSystemInfo? at = Directory.Exists(step) ? new DirectoryInfo(step) : File.Exists(step) ? new FileInfo(step) : null;
+                if (at?.LinkTarget is not null && at.ResolveLinkTarget(true) is { } target && (target.FullName.StartsWith(@"\\") || Within(target.FullName, Environment.SystemDirectory)))
+                    return null;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
+        }
+        return full;
+    }
+
+    private (int, object) WebPcFiles(string dir)
+    {
+        if (!_settings.FullAccess)
+            return (403, new { error = "FullAccessOff" });
+        if (WebPcPath(dir.Length == 0 ? Home : dir) is not { } full)
+            return (403, new { error = "Protected folder" });
+        if (!Directory.Exists(full))
+            return (404, new { error = "No such folder" });
+        var drives = DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType != DriveType.Network).Select(d => new { name = d.Name.TrimEnd('\\'), path = d.Name });
+        try { return (200, new { dir = full, entries = WebEntries(full, hide: true), roots = drives.Prepend(new { name = "Home", path = Home }).ToList() }); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
+    }
+
+    private (int, object) WebPcFile(string path)
+    {
+        if (!_settings.FullAccess)
+            return (403, new { error = "FullAccessOff" });
+        if (WebPcPath(path) is not { } full)
+            return (403, new { error = "Protected file" });
+        return File.Exists(full) ? WebTextFile(full) : (404, new { error = "No such file" });
     }
 
     // Every file a saved reply changed, newest reply first: its path as the file chips resolve it, and the reply's index.
@@ -433,7 +500,7 @@ public partial class MainWindow
         var temp = Path.Combine(Path.GetTempPath(), $"ao-webcode-{Guid.NewGuid():N}");
         string proj = Path.Combine(temp, "proj"), extra = Path.Combine(temp, "extra"), outside = Path.Combine(temp, "outside");
         string? id = null, other = null;
-        var (once, todoCollapsed) = (_settings.Once, _settings.TodoCollapsed);
+        var (once, todoCollapsed, fullAccess) = (_settings.Once, _settings.TodoCollapsed, _settings.FullAccess);
         _settings.TodoCollapsed = false; // the to-do card checks start from the whole list
         try
         {
@@ -510,6 +577,28 @@ public partial class MainWindow
                 dirs.Body["parent"]?.ToString() != Path.GetDirectoryName(temp) || (await Send("/api/fs/dirs")).Status != 200)
                 return Fail("fs/dirs");
 
+            // a chat's Files: the PC (home folder, every local drive) only with Full access on; never System32, .git, api_key.txt or a network path
+            _settings.FullAccess = false;
+            if (await Send("/api/pc/files") is not { Status: 403 } offPc || offPc.Body?["error"]?.ToString() != "FullAccessOff")
+                return Fail("pc/files with Full access off is not 403 FullAccessOff");
+            _settings.FullAccess = true;
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (await Send("/api/pc/files") is not { Status: 200, Body: { } pcHome } || pcHome["dir"]?.ToString() != home
+                || pcHome["roots"]!.AsArray() is var roots && (roots[0]?["path"]?.ToString() != home || !roots.Any(r => r?["path"]?.ToString() == Path.GetPathRoot(home))))
+                return Fail("pc/files does not open at the home folder with the drives");
+            if (await Send("/api/pc/files?dir=" + Q(proj)) is not { Status: 200, Body: { } pcProj } || !pcProj["entries"]!.AsArray().Any(e => e?["name"]?.ToString() == "a.txt")
+                || await Send("/api/pc/file?path=" + Q(Path.Combine(outside, "o.txt"))) is not { Status: 200, Body: { } pcFile } || pcFile["text"]?.ToString() != "secret")
+                return Fail("pc/files or pc/file in a folder no conversation has");
+            Directory.CreateDirectory(Path.Combine(outside, ".git"));
+            File.WriteAllText(Path.Combine(outside, ".git", "config"), "x");
+            File.WriteAllText(Path.Combine(outside, "api_key.txt"), "k");
+            foreach (var refused in new[] { Path.Combine(Environment.SystemDirectory, "drivers"), Path.Combine(outside, ".git"), @"\\localhost\c$" })
+                if ((await Send("/api/pc/files?dir=" + Q(refused))).Status != 403)
+                    return Fail($"pc/files lists {refused}");
+            foreach (var refused in new[] { Path.Combine(outside, ".git", "config"), Path.Combine(outside, "api_key.txt"), Path.Combine(Environment.SystemDirectory, "drivers", "etc", "hosts") })
+                if ((await Send("/api/pc/file?path=" + Q(refused))).Status != 403)
+                    return Fail($"pc/file reads {refused}");
+
             var conv = _store.Get(id)!;
             conv.Messages.Add(new("user", "write a.txt"));
             conv.Messages.Add(new("assistant", "Done.", Changes: new(1, [new("a.txt", 1, 0, [new("", "alpha\n")])], [proj])));
@@ -585,7 +674,7 @@ public partial class MainWindow
         }
         finally
         {
-            (_settings.Once, _settings.TodoCollapsed) = (once, todoCollapsed);
+            (_settings.Once, _settings.TodoCollapsed, _settings.FullAccess) = (once, todoCollapsed, fullAccess);
             _settings.Save();
             if (other is not null)
                 _store.Delete(other);

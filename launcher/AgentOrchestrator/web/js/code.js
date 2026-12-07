@@ -51,6 +51,12 @@ export function crumbs(root, dir) {
   return out;
 }
 
+// A chat's Files (GET /api/pc/files): the innermost place ({name, path}: Home, a drive) the folder `dir` is in; undefined when none.
+export const pcRoot = (roots, dir) => {
+  const inside = r => (String(dir).replace(/[\\/]+$/, '') + '\\').toLowerCase().startsWith((r.path.replace(/[\\/]+$/, '') + '\\').toLowerCase());
+  return (roots || []).filter(inside).sort((a, b) => b.path.length - a.path.length)[0];
+};
+
 export const diffClass = kind => kind === '+' ? 'add' : kind === '-' ? 'del' : '';
 
 // The workflow records among a folder's entries, in workflow order.
@@ -134,9 +140,9 @@ if (typeof document !== 'undefined') {
     openSheet('sheet-codeview');
   }
   const codeBlock = text => h('div', { class: 'codeblock' }, h('pre', {}, h('code', {}, text)));
-  async function openFile(path) {
+  async function openFile(path, route = url('file')) {
     let f;
-    try { f = await api.get(url('file', '?path=' + encodeURIComponent(path))); }
+    try { f = await api.get(route + '?path=' + encodeURIComponent(path)); }
     catch (err) { if (err.status === 415) toast('Not a text file'); else fail(err); return; }
     viewer(leaf(path), /\.md$/i.test(path) ? h('div', { class: 'md' }, renderMarkdown(f.text)) : codeBlock(f.text));
   }
@@ -177,6 +183,29 @@ if (typeof document !== 'undefined') {
       : [h('p', { class: 'muted' }, 'No changes from the model yet.')]));
   }
   async function showFiles() { if (!snap) return; drawFolders(); drawFiles(snap.folder); drawChanges(); }
+
+  // A chat's Files: the PC (home folder first, Home and the drives as places) while Full access is on; otherwise the no-folder note.
+  let pcDir = '';
+  async function drawPc(d = pcDir) {
+    let r;
+    try { r = await api.get('/api/pc/files?dir=' + encodeURIComponent(d)); }
+    catch (err) {
+      if (err.status === 403 && err.body?.error === 'FullAccessOff') { $('#wsnofolder').hidden = false; $('#pcfiles').hidden = true; }
+      else fail(err);
+      return;
+    }
+    $('#wsnofolder').hidden = true;
+    $('#pcfiles').hidden = false;
+    pcDir = r.dir;
+    $('#pcroots').replaceChildren(...r.roots.map(p => row('folder', p.name, p.name === 'Home' ? p.path : '', () => drawPc(p.path))));
+    const root = pcRoot(r.roots, pcDir) || { path: pcDir };
+    $('#pccrumbs').replaceChildren(...crumbs(root.path, pcDir).flatMap((c, i) => [i ? ' / ' : '', h('button', { class: 'ghosttiny', onclick: () => drawPc(c.path) }, i ? c.name : root.name || c.name)]));
+    $('#pclist').replaceChildren(...(r.entries.length ? r.entries.map(e => e.dir ? row('folder', e.name, '', () => drawPc(e.path)) : row('file', e.name, size(e.size), () => openFile(e.path, '/api/pc/file')))
+      : [h('p', { class: 'muted' }, 'This folder is empty.')]));
+  }
+  const pcShown = () => $('#ws').dataset.kind === 'chat' && $('#pane-files').classList.contains('on');
+  $('#ws').addEventListener('mount', () => { if (pcShown()) drawPc(); });
+  $('#wsseg').addEventListener('change', () => { if (pcShown()) drawPc(); });
 
   /* the folder browser (GET /api/fs/dirs): picks a directory, then calls browse(path) */
   async function drawDirs(path) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { codeView, tick, fmtClock, todoFromTool, todoShown, runLine, crumbs, diffClass, workflowRecords, latestCode } from '../js/code.js';
+import { codeView, tick, fmtClock, todoFromTool, todoShown, runLine, crumbs, diffClass, workflowRecords, latestCode, pcRoot } from '../js/code.js';
 
 test('codeView: the header and run strip from the snapshot', () => {
   const v = codeView({ title: '', folder: 'C:\\dev\\weather\\', taskId: null, startLabel: 'Resume Project — 2', canStart: true, busy: true, once: true, hasProjectMd: true });
@@ -74,4 +74,13 @@ test('the Code tab opens the latest code chat (archived ones are not listed), el
     projects: [{ items: [c('p', 'code', '2026-11-25')] }], archived: [c('x', 'code', '2026-11-27')] }), 'p');
   assert.equal(latestCode({ recents: [c('b', 'chat', '2026-11-26')], projects: [] }), null);
   assert.equal(latestCode({}), null);
+});
+
+test('pcRoot: the innermost place a folder is in (Home over its drive); none when outside them all', () => {
+  const roots = [{ name: 'Home', path: 'C:\\Users\\Jo' }, { name: 'C:', path: 'C:\\' }, { name: 'D:', path: 'D:\\' }];
+  assert.deepEqual(pcRoot(roots, 'C:\\Users\\Jo\\Documents'), roots[0]);
+  assert.deepEqual(pcRoot(roots, 'c:\\users\\jo'), roots[0]);
+  assert.deepEqual(pcRoot(roots, 'C:\\Users\\Joe'), roots[1]); // a sibling whose name starts the same is not inside Home
+  assert.deepEqual(pcRoot(roots, 'D:\\Games'), roots[2]);
+  assert.equal(pcRoot(roots, 'E:\\x'), undefined);
 });
