@@ -86,18 +86,6 @@ if (typeof document !== 'undefined') {
   const { h } = await import('./h.js');
   const { fail, toast } = await import('./main.js');
   const BARS = 28, MAX_MS = 10 * 60 * 1000; // the PC takes 10 minutes at most
-  // The recorder's tap: the microphone's samples in blocks of 2048 to the page.
-  const WORKLET = `registerProcessor('ao-tap', class extends AudioWorkletProcessor {
-    constructor() { super(); this.buf = new Float32Array(2048); this.n = 0; }
-    process(inputs) {
-      const ch = inputs[0][0];
-      if (ch) for (let i = 0; i < ch.length; i++) {
-        this.buf[this.n++] = ch[i];
-        if (this.n === this.buf.length) { this.port.postMessage(this.buf); this.buf = new Float32Array(2048); this.n = 0; }
-      }
-      return true;
-    }
-  });`;
   let cur = null; // the one dictation: { box, btn, overlay, canvas, ctx, stream, chunks (16 kHz Int16), levels, shown, gate, started, frame, watch }
 
   const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -204,8 +192,7 @@ if (typeof document !== 'undefined') {
     m.started = performance.now();
     draw();
     try {
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
-      try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      await ctx.audioWorklet.addModule('/js/dictate-worklet.js'); // a file, not a blob: URL: the CSP allows scripts from 'self' only
       m.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       if (cur !== m) { m.stream.getTracks().forEach(t => t.stop()); return; } // cancelled while asking
       await ctx.resume();

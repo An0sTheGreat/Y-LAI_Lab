@@ -5,7 +5,7 @@
 // import route(), page() and the cache names.
 
 export const SHELL = ['/', '/index.html', '/styles.css', '/manifest.webmanifest',
-  ...['agents', 'api', 'basalt', 'chat', 'chats', 'code', 'composer', 'dictate', 'h', 'images', 'knowledge', 'main', 'markdown', 'memory', 'pcs', 'remoteapi', 'settings', 'skills', 'speak', 'strata', 'system', 'tools', 'util', 'viewer'].map(n => `/js/${n}.js`),
+  ...['agents', 'api', 'basalt', 'chat', 'chats', 'code', 'composer', 'dictate', 'dictate-worklet', 'h', 'images', 'knowledge', 'main', 'markdown', 'memory', 'pcs', 'remoteapi', 'settings', 'skills', 'speak', 'strata', 'system', 'tools', 'util', 'viewer'].map(n => `/js/${n}.js`),
   ...['Geist-Variable', 'GeistMono-Variable'].map(n => `/assets/fonts/${n}.woff2`),
   ...['apple-touch-icon', 'icon-192', 'icon-512', 'icon-maskable-512'].map(n => `/icons/${n}.png`)];
 

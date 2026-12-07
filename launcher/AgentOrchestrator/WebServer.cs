@@ -258,10 +258,12 @@ internal sealed class WebServer
 
     // The page may call (connect-src) and show pictures from (img-src: another PC's /api/file) the owner's PCs, no other site;
     // blob: is the page's own object URLs (the browser pane's screenshot is fetched, then shown as one). 'self' never covers blob:.
+    // media-src: read-aloud plays each clip as a blob: URL and unlocks the player with a data: one. Scripts stay 'self' only
+    // (the dictation worklet is a file, web/js/dictate-worklet.js).
     internal static string Csp(IReadOnlyList<string> origins)
     {
         var sources = string.Join(' ', origins.Prepend("'self'"));
-        return "default-src 'self'; style-src-attr 'unsafe-inline'" + (origins.Count == 0 ? "" : $"; connect-src {sources}") + $"; img-src {sources} blob:";
+        return "default-src 'self'; style-src-attr 'unsafe-inline'" + (origins.Count == 0 ? "" : $"; connect-src {sources}") + $"; img-src {sources} blob:; media-src 'self' blob: data:";
     }
 
     // The embedded file for a request path ("/" is index.html) and its content type; null for anything not embedded.
@@ -325,9 +327,11 @@ internal sealed class WebServer
             AllowedOrigin("https://laptop.tail1234.ts.net:8443", mine) is null && AllowedOrigin("https://laptop.tail1234.ts.net", []) is null &&
             AllowedOrigin(null, mine) is null, "the owner's PCs' origins only");
         const string sources = "'self' https://pc.tail1234.ts.net https://laptop.tail1234.ts.net";
-        Check(Csp(mine).Contains("default-src 'self'") && Csp(mine).Contains("; connect-src " + sources + ";") && Csp(mine).EndsWith("; img-src " + sources + " blob:") &&
+        Check(Csp(mine).Contains("default-src 'self'") && Csp(mine).Contains("; connect-src " + sources + ";") && Csp(mine).Contains("; img-src " + sources + " blob:;") &&
             !Csp(mine).Contains('*') && Csp(mine).Contains("style-src-attr 'unsafe-inline'") && Csp([]).Contains("style-src-attr 'unsafe-inline'") &&
-            !Csp([]).Contains("connect-src") && Csp([]).EndsWith("; img-src 'self' blob:"), "content security policy: " + Csp(mine));
+            !Csp([]).Contains("connect-src") && Csp([]).Contains("; img-src 'self' blob:;") && Csp(mine).EndsWith("; media-src 'self' blob: data:") &&
+            Csp([]).EndsWith("; media-src 'self' blob: data:") && !Csp(mine).Contains("script-src") && Asset("/js/dictate-worklet.js") is (_, var worklet) &&
+            worklet.StartsWith("text/javascript"), "content security policy: " + Csp(mine));
         Check(Asset("/") is ("web/index.html", var html) && html.StartsWith("text/html") && Asset("/styles.css") is (_, var css) && css.StartsWith("text/css") &&
             Asset("/assets/fonts/Geist-Variable.woff2") is (_, "font/woff2") && Asset("/manifest.webmanifest") is (_, "application/manifest+json") &&
             Asset("/icons/icon-192.png") is (_, "image/png") && ContentType("x.json") == "application/json" &&
