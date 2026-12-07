@@ -1880,9 +1880,12 @@ public partial class MainWindow : Window
             _cards.Add(stray);
             var workerMenu = BuildWorkerMenu(ChatPlus);
             var headers = workerMenu.Items.OfType<MenuItem>().ToList();
-            var names = headers.Select(i => (string)i.Header).ToList();
-            var broken = headers.FirstOrDefault(i => ((string)i.Header).StartsWith("Smoke chat"));
-            if (new[] { "Lead", "Implementer", "Reviewer" }.Any(n => !names.Contains(n)) || broken is null || broken.IsEnabled || workerMenu.Placement != PlacementMode.Top)
+            // a worker with a model of its own has a Load button beside its name (its header a DockPanel), a broken one a plain line
+            static string HeaderText(MenuItem i) => i.Header as string ?? ((DockPanel)i.Header).Children.OfType<TextBlock>().First().Text;
+            var names = headers.Select(HeaderText).ToList();
+            var broken = headers.FirstOrDefault(i => HeaderText(i).StartsWith("Smoke chat"));
+            if (new[] { "Lead", "Implementer", "Reviewer" }.Any(n => !names.Contains(n)) || broken is null || broken.IsEnabled || workerMenu.Placement != PlacementMode.Top
+                || headers.First(i => HeaderText(i) == "Lead").Header is not DockPanel { Children: var leadParts } || leadParts.OfType<Button>().SingleOrDefault() is not { Content: "⤓ Load" })
                 return Fail();
             workerMenu.IsOpen = true;
             await Settle();

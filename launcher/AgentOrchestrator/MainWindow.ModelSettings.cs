@@ -1952,7 +1952,7 @@ public partial class MainWindow
             SmokeClick(chip);
             var items = chip.ContextMenu.Items.OfType<MenuItem>().ToList();
             chip.ContextMenu.IsOpen = false;
-            return items.Select(i => (string)i.Header + (i.IsChecked ? "*" : "")).ToList();
+            return items.Select(i => (i.Header as string ?? ((DockPanel)i.Header).Children.OfType<TextBlock>().First().Text) + (i.IsChecked ? "*" : "")).ToList(); // a Load button beside a name: its text
         }
         // Options…: the worker whose tab the Model Settings page then shows (back to the view after).
         async Task<RoleCard?> Open(Button chip)

@@ -302,9 +302,26 @@ public partial class MainWindow
         {
             var name = ChatName(card, card.Role);
             var broken = card.IsCustom ? card.SetupProblem : null;
+            object header = broken is null ? name : $"{name}  —  {broken}";
+            if (broken is null && !(LauncherLogic.FollowerRoles.Contains(card.Role) && card.FollowsMain)) // a follower on the Lead's model has none of its own
+            {
+                // Load: this worker's model now, before the first message (as the title bar's Load models), without picking it
+                var load = new Button { Content = "⤓ Load", FontSize = 11, Padding = new Thickness(7, 1, 7, 1), Margin = new Thickness(14, 0, 0, 0),
+                    ToolTip = $"Load {name}'s model now, so the first reply doesn't wait for it", IsEnabled = !_chatBusy && _loadingRole is null && _process is null };
+                load.SetResourceReference(StyleProperty, "GhostButton");
+                System.Windows.Automation.AutomationProperties.SetName(load, "Load " + name);
+                load.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    menu.IsOpen = false;
+                    Forget(LoadRoleAsync(card.Role, card.Title));
+                };
+                DockPanel.SetDock(load, Dock.Right);
+                header = new DockPanel { LastChildFill = true, Children = { load, new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center } } };
+            }
             var item = new MenuItem
             {
-                Header = broken is null ? name : $"{name}  —  {broken}",
+                Header = header,
                 IsChecked = card.Role == TargetOf(c)?.Role,
                 IsEnabled = broken is null,
                 InputGestureText = broken is null ? card.ModelName : "", // the chip names only the worker: its model shows here
@@ -500,9 +517,10 @@ public partial class MainWindow
         foreach (var role in Roles)
         {
             var card = CardFor(role);
-            // a worker not set up (its tab hidden) or VOICE on the Lead's model has nothing of its own to load
-            var shared = role != "planner" && (card is null || card.Hidden || LauncherLogic.FollowerRoles.Contains(role) && card.FollowsMain);
-            var item = new MenuItem { Header = $"Load {card?.Title ?? role.ToUpperInvariant()}" + (shared ? " (uses the Lead's model)" : ""), IsEnabled = !shared };
+            // a worker not set up (its tab hidden) or VOICE on the Lead's model has nothing of its own to load: not listed
+            if (role != "planner" && (card is null || card.Hidden || LauncherLogic.FollowerRoles.Contains(role) && card.FollowsMain))
+                continue;
+            var item = new MenuItem { Header = $"Load {card?.Title ?? role.ToUpperInvariant()}" };
             item.Click += (_, _) => Forget(LoadRoleAsync(role, card?.Title ?? role.ToUpperInvariant()));
             menu.Items.Add(item);
         }
