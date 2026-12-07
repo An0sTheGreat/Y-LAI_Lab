@@ -7,8 +7,6 @@
 @font-face { font-family: Inter; src: url(assets/fonts/Inter-Medium.ttf); font-weight: 500; font-display: swap; }
 @font-face { font-family: Inter; src: url(assets/fonts/Inter-SemiBold.ttf); font-weight: 600 700; font-display: swap; }
 @font-face { font-family: 'JetBrains Mono'; src: url(assets/fonts/JetBrainsMono-Regular.ttf); font-display: swap; }
-@font-face { font-family: Newsreader; src: url(assets/fonts/Newsreader16pt-Regular.ttf); font-weight: 400 600; font-display: swap; }
-@font-face { font-family: Newsreader; src: url(assets/fonts/Newsreader16pt-Italic.ttf); font-style: italic; font-display: swap; }
 
 :root {
   /* Graphite surfaces */
@@ -35,7 +33,7 @@
   --r-ctl: 8px; --r-card: 14px; --r-panel: 14px; --r-small: 10px;
 
   --font: Inter, "Segoe UI", system-ui, sans-serif;
-  --display: Newsreader, Georgia, serif;
+  --display: var(--font); /* headings and titles in the sans too */
   --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
 }
 

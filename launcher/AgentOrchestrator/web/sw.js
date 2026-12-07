@@ -6,7 +6,7 @@
 
 export const SHELL = ['/', '/index.html', '/styles.css', '/manifest.webmanifest',
   ...['agents', 'api', 'basalt', 'chat', 'chats', 'code', 'composer', 'dictate', 'h', 'images', 'knowledge', 'main', 'markdown', 'memory', 'pcs', 'remoteapi', 'settings', 'skills', 'speak', 'strata', 'system', 'tools', 'util', 'viewer'].map(n => `/js/${n}.js`),
-  ...['Inter-Medium', 'Inter-Regular', 'Inter-SemiBold', 'JetBrainsMono-Regular', 'Newsreader16pt-Italic', 'Newsreader16pt-Regular']
+  ...['Inter-Medium', 'Inter-Regular', 'Inter-SemiBold', 'JetBrainsMono-Regular']
     .map(n => `/assets/fonts/${n}.ttf`),
   ...['apple-touch-icon', 'icon-192', 'icon-512', 'icon-maskable-512'].map(n => `/icons/${n}.png`)];
 
