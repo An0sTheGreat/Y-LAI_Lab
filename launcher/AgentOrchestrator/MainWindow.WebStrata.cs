@@ -80,6 +80,7 @@ public partial class MainWindow
                 _settings.StrataEngine = engine; // as the popover's Start: the next start's rows
             if (body.TryGetProperty("preset", out var pr) && pr.ValueKind == JsonValueKind.String)
                 _settings.StrataUserPreset = _settings.StrataPresets.Any(p => p.Name == pr.GetString()) ? pr.GetString()! : ""; // "": Custom
+            SelectEngineWorker(EnsureStrataWorker()); // as the pill's start: Chat and Code talk to Strata
             await StrataStartAsync(WebBool(body, "vision") ?? _settings.StrataVision, WebBool(body, "projection") ?? _settings.StrataProjection); // no popover on the PC
         }
         else if (action == "stop" && _strataState != "off")
@@ -123,8 +124,12 @@ public partial class MainWindow
 
         if (Json(await api("GET", null)) is var off && !off.StartsWith("200 {\"state\":\"off\""))
             return Fail("GET before a start: " + off);
+        (_settings.ChatWorker, _settings.CodeTalkWorker) = ("", ""); // the pill's start (StrataSmoke) picked it already
+        _settings.Save();
         if (Json(await api("POST", new { action = "start" })) is var started && !started.StartsWith("200 {\"state\":\"starting\"") || !StrataText.Text.StartsWith("Strata 0:"))
             return Fail($"POST start: {started}, the pill shows \"{StrataText.Text}\"");
+        if (EnsureStrataWorker().Role is var sw && (AppSettings.Load() is not { } picked || picked.ChatWorker != sw || picked.CodeTalkWorker != sw || !picked.ChatCards.Contains(sw)))
+            return Fail("the phone's start did not pick the Strata worker");
         await api("POST", new { action = "start" }); // already starting: no second press (it would stop Strata)
         if (_strataState != "starting")
             return Fail("a second start stopped Strata: " + _strataState);

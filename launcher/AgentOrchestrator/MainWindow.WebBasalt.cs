@@ -117,7 +117,9 @@ public partial class MainWindow
             if (_basaltState == "off" && preset is not null)
             {
                 _settings.BasaltContext = preset.Context; // saved with the others by BasaltStartAsync
-                await BasaltStartAsync(preset.Pack, preset.Vision, preset.Name);
+                var start = BasaltStartAsync(preset.Pack, preset.Vision, preset.Name); // saves the pack before its first await
+                SelectEngineWorker(EnsureBasaltWorker()); // as the pill's start: Chat and Code talk to Basalt
+                await start;
             }
             else if (_basaltState == "off") // still off after the look at the primary: the start goes ahead
             {
@@ -131,7 +133,9 @@ public partial class MainWindow
                     (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve)
                         = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve);
                 }
-                await BasaltStartAsync(pack, WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
+                var start = BasaltStartAsync(pack, WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
+                SelectEngineWorker(EnsureBasaltWorker());
+                await start;
             }
         }
         else if (action == "stop" && _basaltState != "off")
@@ -165,9 +169,13 @@ public partial class MainWindow
                 return Fail("GET before a start: " + off);
             if (Json(await api("POST", new { action = "start", pack = @"C:\Windows\x.basalt" })) is var foreign && !foreign.StartsWith("400") || Spawns().Length > 0 || _basaltState != "off")
                 return Fail($"a foreign pack: {foreign}, spawns [{Spawns()}]");
+            (_settings.ChatWorker, _settings.CodeTalkWorker) = ("", ""); // the pill's start (BasaltSmoke) picked it already
+            _settings.Save();
             if (Json(await api("POST", new { action = "start", pack, context = 262144 })) is var started && !started.StartsWith("200 {\"state\":\"starting\"")
                 || !Spawns().Contains($"--model {pack} ") || !Spawns().Contains("--max-context 262144") || AppSettings.Load() is not { BasaltContext: 262144 } saved || saved.BasaltPack != pack)
                 return Fail($"POST start: {started}, spawns [{Spawns()}]");
+            if (EnsureBasaltWorker().Role is var bw && (AppSettings.Load() is not { } picked || picked.ChatWorker != bw || picked.CodeTalkWorker != bw || !picked.ChatCards.Contains(bw)))
+                return Fail("the phone's start did not pick the Basalt worker");
             await api("POST", new { action = "start", pack }); // already starting: no second press (it would stop Basalt)
             if (_basaltState != "starting" || spawns.Count != 1)
                 return Fail($"a second start: state {_basaltState}, spawns [{Spawns()}]");
