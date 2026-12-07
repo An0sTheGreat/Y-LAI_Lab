@@ -10,7 +10,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const IMMERSIVE = ['chat', 'code', 'agent', 'remoteapi', 'browser']; // no tab bar in portrait
 const screens = new Map(); // name -> {mount, show, mounted}
 // Every go is a browser history entry, so the phone's back gesture goes back one screen (popstate) and the Back button goes
-// through history too, keeping the two in step; at Chats a back gesture stays in the app (util.js makeRouter).
+// through history too, keeping the two in step; at the root a back gesture stays in the app (util.js makeRouter).
 const router = makeRouter(history);
 router.start();
 
@@ -29,7 +29,12 @@ function render() {
   tabs.forEach((t, i) => t.classList.toggle('on', names[i] === lit));
   closeOverlays();
   showScreen(name, params, view);
+  chatsChanged();
 }
+// The panel's conversation list reloads (chats.js): on every screen change, and after a chat is renamed, moved or archived.
+export const chatsChanged = () => document.dispatchEvent(new Event('ao:chats'));
+// The screen on top (the panel lights its conversation).
+export const current = () => router.stack[router.stack.length - 1];
 
 function showScreen(name, params, view) {
   const s = screens.get(name);
@@ -41,13 +46,20 @@ function showScreen(name, params, view) {
 // A page opened scrolled down (its list, or an ancestor a focus scrolled) starts at the top.
 export function resetScroll(view) { for (let e = view; e; e = e.parentElement) e.scrollTop = 0; }
 export function go(name, params = {}) { router.go({ name: name.replace(/^view-/, ''), params }); render(); }
-// With no screen to go back to (a tab's own screen, e.g. Code, which has no tab bar), Back goes to Chats.
-export function back() { if (router.stack.length > 1) history.back(); else if (router.stack[0].name !== 'chats') tabTo('chats'); else render(); }
+// With no screen to go back to (the root: a new chat, one opened from the panel, a tab's own screen), Back opens the panel: the
+// drawer on a phone, the slid-away sidebar on a large screen.
+export function back() {
+  if (router.stack.length > 1) history.back();
+  else if (!pinned.matches) toggleDrawer();
+  else if (document.body.classList.contains('navhidden')) toggleNav();
+}
 addEventListener('popstate', e => { router.pop(e.state); render(); });
 // Replaces the top screen (its history entry too) and shows it.
 export function replace(name, params = {}) { router.reset([...router.stack.slice(0, -1), { name, params }]); render(); }
+// A screen as the only one (the panel's conversations, New chat): Back from it opens the panel.
+export function openRoot(name, params = {}) { router.reset([{ name, params }]); render(); }
 // A tab's screen, told it came from the tab bar (Code then opens the latest code chat instead of asking for a folder).
-function tabTo(name) { router.reset([{ name: name.replace(/^view-/, ''), params: { tab: true } }]); render(); }
+const tabTo = name => openRoot(name.replace(/^view-/, ''), { tab: true });
 
 // iOS Safari ignores user-scalable=no: a pinch is cancelled here, so the app never zooms (touch-action covers double-tap).
 document.addEventListener('gesturestart', e => e.preventDefault());
@@ -61,7 +73,7 @@ document.addEventListener('click', e => {
   else if (el.hasAttribute('data-back')) back();
   else if (el.hasAttribute('data-drawer')) toggleDrawer();
   else if (el.hasAttribute('data-nav')) toggleNav();
-  else if (el.hasAttribute('data-newchat')) { router.reset([{ name: 'chats', params: {} }, { name: 'chat', params: { id: null } }]); render(); }
+  else if (el.hasAttribute('data-newchat')) openRoot('chat', { id: null });
   else if (el.dataset.sheet) openSheet(el.dataset.sheet);
   else if (el.hasAttribute('data-close')) closeOverlays();
   else if (el.hasAttribute('data-retry')) connect();
@@ -100,11 +112,12 @@ export function confirmSheet(title, text, onYes, yes = 'Delete') {
 }
 $('#confirmyes').addEventListener('click', () => { const yes = onConfirm; onConfirm = null; closeOverlays(); yes?.(); });
 
-// Deletes a chat on the PC once confirmed, then shows Chats again (its list reloads); a refusal (409) is the server's toast.
+// Deletes a chat on the PC once confirmed: the open one gives way to a new chat, else the panel's list reloads; a refusal (409) is
+// the server's toast.
 export function askDeleteChat(id, title) {
   confirmSheet('Delete chat', `Delete "${title}"? This can't be undone.`, async () => {
     try { await api.post('/api/conversation/' + encodeURIComponent(id) + '/delete'); } catch (err) { fail(err); return; }
-    tabTo('chats');
+    if (current().params?.id === id) openRoot('chat', { id: null }); else chatsChanged();
   });
 }
 
@@ -314,7 +327,7 @@ async function connect() {
   $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = me.pc; });
   $('#meName').textContent = me.user || 'Tailscale';
   $('#meAvatar').textContent = (me.user || '?')[0].toUpperCase();
-  $('#meTailnet').textContent = tailnetOf(me.dnsName);
+  $('#meName').title = tailnetOf(me.dnsName);
   api.get('/api/pcs').then(rememberPcs, () => {});
   document.dispatchEvent(new Event('ao:hello')); // connected (again): settings.js applies the PC's accent
   if (!connected) { connected = true; render(); return; }
@@ -339,15 +352,14 @@ export const rememberPcs = pcs => {
   return pcs;
 };
 
-// Talks to another PC in place, no navigation: its API, then Chats, the titles and the drawer's ticks come from it; an open
+// Talks to another PC in place, no navigation: its API, then a new chat and the panel's list, the titles and the drawer's ticks come from it; an open
 // chat's stream closes (chat.js, on 'ao:pc'). Remembered for the next start.
 export function usePc(dnsName, name) {
   localStorage.setItem(LAST_PC, dnsName.replace(/\.$/, ''));
   api.base = baseOf(dnsName, location.host);
   document.dispatchEvent(new Event('ao:pc'));
   $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = name; });
-  router.reset([{ name: 'chats', params: {} }]);
-  render();
+  openRoot('chat', { id: null });
   connect();
 }
 
@@ -383,7 +395,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   registerWorker();
 });
 
-/* ---------- gestures: a swipe right goes back (on Chats it opens the drawer), a pull down from the top reloads the app ---------- */
+/* ---------- gestures: a swipe right goes back (at the root it opens the drawer), a pull down from the top reloads the app ---------- */
 // Never where a swipe is the page's own: a sheet, the drawer, the viewer, the composer, a field, or anything scrolling sideways
 // (a wide table, a code block, the chips). Off while the drawer is pinned. In Safari (not the installed app) a touch from the
 // very left edge is Safari's own back swipe.
@@ -423,10 +435,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const intent = swipeIntent({ dx: t.clientX - start.x, dy: t.clientY - start.y, ms: Date.now() - start.at, startedAtTop: start.startedAtTop, blocked: start.blocked });
     start = null;
     reset();
-    const name = router.stack[router.stack.length - 1].name;
     if (intent === 'pull') location.reload();
-    else if (intent === 'right' && name === 'chats') toggleDrawer();
-    else if (intent === 'right' && (router.stack.length > 1 || name !== 'chats')) back();
+    else if (intent === 'right') back();
   }, { passive: true });
   document.addEventListener('touchcancel', () => { start = null; reset(); }, { passive: true });
 }

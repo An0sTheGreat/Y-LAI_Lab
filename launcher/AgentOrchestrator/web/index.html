@@ -40,60 +40,8 @@
       <div class="app" id="app">
         <div class="views" id="views">
 
-          <!-- ============================= CHATS ============================= -->
-          <section class="view on" id="view-chats">
-            <header class="vhead">
-              <button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
-              <button class="iconbtn" data-drawer aria-label="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
-              <div class="vhead-main">
-                <h2 class="vtitle">Chats</h2>
-                <p class="vsub" data-pc-subtitle>Connecting…</p>
-              </div>
-              <button class="iconbtn" data-sheet="sheet-search" aria-label="Search"><svg class="ic"><use href="#i-search"/></svg></button>
-              <button class="iconbtn" data-newchat aria-label="New chat"><svg class="ic"><use href="#i-plus"/></svg></button>
-            </header>
-
-            <div class="vbody nopad">
-              <div class="cols">
-              <div class="col">
-              <div class="segbar">
-                <div class="seg" data-seg="kind">
-                  <button class="on" data-seg-on="all">All</button>
-                  <button data-seg-on="chat">Chat</button>
-                  <button data-seg-on="code">Code</button>
-                </div>
-              </div>
-
-              <p class="secthead">GROUPS</p>
-              <div class="list" id="projects">
-              </div>
-              </div><!-- /col -->
-
-              <div class="col">
-              <p class="secthead">RECENTS</p>
-              <div class="list" id="recents">
-              </div>
-
-              <p class="secthead" hidden>PROJECTS</p>
-              <div class="list" id="projectchats">
-              </div>
-
-              <button class="archive-row" data-disclose="archived">
-                <svg class="ic sm"><use href="#i-chevron"/></svg> Archived <span class="count">0</span>
-              </button>
-              <div class="list hidden" id="archived">
-              </div>
-
-              </div><!-- /col -->
-              </div><!-- /cols -->
-            </div>
-            <div class="fabs"><!-- bottom right, above the tab bar -->
-              <button class="fab" data-newchat><svg class="ic sm"><use href="#i-plus"/></svg> New chat</button>
-            </div>
-          </section>
-
           <!-- ============================= CHAT ============================= -->
-          <section class="view immersive" id="view-chat">
+          <section class="view immersive on" id="view-chat">
             <header class="vhead">
               <button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
               <button class="iconbtn" data-back aria-label="Back"><svg class="ic"><use href="#i-back"/></svg></button>
@@ -590,7 +538,7 @@
         </div>
 
         <nav class="tabbar" id="tabbar">
-          <button class="tab on" data-open="view-chats"><svg class="ic"><use href="#i-chat"/></svg><span>Chats</span></button>
+          <button class="tab on" data-open="view-chat"><svg class="ic"><use href="#i-chat"/></svg><span>Chat</span></button>
           <button class="tab" data-open="view-code"><svg class="ic"><use href="#i-code"/></svg><span>Code</span></button>
           <button class="tab" data-open="view-images"><svg class="ic"><use href="#i-image"/></svg><span>Images</span></button>
           <button class="tab" data-open="view-skills"><svg class="ic"><use href="#i-spark"/></svg><span>Skills</span></button>
@@ -600,25 +548,60 @@
 
       <!-- drawer -->
       <div class="drawer" id="drawer" aria-hidden="true">
-        <div class="drawer-top">
-          <span class="avatar" id="meAvatar">·</span>
-          <div><b id="meName">Tailscale</b><small id="meTailnet"></small></div>
-          <button class="iconbtn sm" data-open="view-settings" aria-label="Settings"><svg class="ic sm"><use href="#i-gear"/></svg></button>
+        <div class="drawer-top"><!-- the PC switcher (pcs.js fills #pcList as it unfolds) and, pinned, the collapse arrow -->
+          <button class="pcswitch" data-disclose="pcList" aria-label="Switch PC"><svg class="ic sm"><use href="#i-terminal"/></svg> <b data-pc-name>This PC</b> <svg class="ic sm"><use href="#i-down"/></svg></button>
           <button class="iconbtn sm navhide" data-nav aria-label="Collapse the sidebar"><svg class="ic sm"><use href="#i-sidebar"/></svg></button>
         </div>
-        <div class="drawer-body">
-          <button class="drawer-item" data-newchat><svg class="ic sm"><use href="#i-plus"/></svg> New chat</button>
-          <p class="secthead">PCS</p>
-          <div id="pcList"></div>
-          <button class="drawer-item" data-open="view-system"><svg class="ic sm"><use href="#i-gauge"/></svg> System monitoring</button>
-          <button class="drawer-item" data-open="view-memory"><svg class="ic sm"><use href="#i-spark"/></svg> Memory</button>
-          <button class="drawer-item" data-open="view-knowledge"><svg class="ic sm"><use href="#i-globe"/></svg> Knowledge</button>
+        <div class="drawer-body"><!-- chats.js: the conversation lists and the folding headings -->
+          <div class="list hidden" id="pcList"></div>
+          <button class="drawer-item" data-newchat><svg class="ic sm"><use href="#i-pencil"/></svg> New</button>
+          <button class="drawer-item" data-sheet="sheet-search"><svg class="ic sm"><use href="#i-search"/></svg> Search</button>
+          <div class="navsec" data-sec="model">
+            <div class="navhead"><button data-fold>Model control <svg class="ic sm"><use href="#i-down"/></svg></button></div>
+            <div class="navrows">
+              <button class="drawer-item" data-open="view-models"><svg class="ic sm"><use href="#i-layers"/></svg> Model Settings</button>
+              <button class="drawer-item" data-open="view-remoteapi"><svg class="ic sm"><use href="#i-key"/></svg> Remote API</button>
+              <button class="drawer-item" id="unloadall"><svg class="ic sm"><use href="#i-eject"/></svg> Unload all models</button>
+              <button class="drawer-item" id="strata" aria-label="Start Strata on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="stratatext">Start Strata</span></button>
+              <button class="drawer-item" id="basalt" aria-label="Start Basalt on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="basalttext">Start Basalt</span></button>
+            </div>
+          </div>
+          <div class="navsec" data-sec="creator">
+            <div class="navhead"><button data-fold>Creator suite <svg class="ic sm"><use href="#i-down"/></svg></button></div>
+            <div class="navrows">
+              <button class="drawer-item" data-open="view-images"><svg class="ic sm"><use href="#i-image"/></svg> Images</button>
+            </div>
+          </div>
+          <div class="navsec" data-sec="lab">
+            <div class="navhead"><button data-fold>Intelligence lab <svg class="ic sm"><use href="#i-down"/></svg></button></div>
+            <div class="navrows">
+              <button class="drawer-item" data-open="view-skills"><svg class="ic sm"><use href="#i-spark"/></svg> Skills</button>
+              <button class="drawer-item" data-open="view-memory"><svg class="ic sm"><use href="#i-spark"/></svg> Memory</button>
+              <button class="drawer-item" data-open="view-knowledge"><svg class="ic sm"><use href="#i-globe"/></svg> Knowledge</button>
+              <button class="drawer-item" data-open="view-system"><svg class="ic sm"><use href="#i-gauge"/></svg> System Monitoring</button>
+            </div>
+          </div>
+          <div class="navsec" data-sec="chat">
+            <div class="navhead"><button data-fold>Chat <svg class="ic sm"><use href="#i-down"/></svg></button><button class="iconbtn sm" data-newchat aria-label="New chat"><svg class="ic sm"><use href="#i-plus"/></svg></button></div>
+            <div class="navrows" id="chatlist"></div>
+          </div>
+          <div class="navsec" data-sec="code">
+            <div class="navhead"><button data-fold>Code <svg class="ic sm"><use href="#i-down"/></svg></button><button class="iconbtn sm" data-newcode aria-label="New code chat"><svg class="ic sm"><use href="#i-plus"/></svg></button></div>
+            <div class="navrows" id="codelist"></div>
+          </div>
+          <div class="navsec" data-sec="projects" id="projectsec">
+            <div class="navhead"><button data-fold>Projects <svg class="ic sm"><use href="#i-down"/></svg></button></div>
+            <div class="navrows" id="projectchats"></div>
+          </div>
+          <button class="archive-row" data-disclose="archived" hidden>
+            <svg class="ic sm"><use href="#i-chevron"/></svg> Archived <span class="count">0</span>
+          </button>
+          <div class="navrows hidden" id="archived"></div>
         </div>
         <div class="drawer-foot">
-          <button class="drawer-item" id="unloadall"><svg class="ic sm"><use href="#i-eject"/></svg> Unload all models</button>
-          <button class="drawer-item" id="strata" aria-label="Start Strata on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="stratatext">Start Strata</span></button>
-          <button class="drawer-item" id="basalt" aria-label="Start Basalt on the primary PC"><svg class="ic sm"><use href="#i-play"/></svg> <span id="basalttext">Start Basalt</span></button>
-          <button class="drawer-item" data-open="view-settings"><svg class="ic sm"><use href="#i-gear"/></svg> Settings</button>
+          <span class="avatar" id="meAvatar">·</span>
+          <div><b id="meName">Tailscale</b><small id="meTokens"></small></div>
+          <button class="iconbtn sm" data-open="view-settings" aria-label="Settings"><svg class="ic sm"><use href="#i-gear"/></svg></button>
         </div>
       </div>
       <div class="viewer" id="viewer" hidden><!-- viewer.js: the Images tab's and the chats' pictures, full screen -->
@@ -844,31 +827,6 @@
 </div><!-- /shell -->
 
 <!-- templates the renderers clone (text goes in with textContent) -->
-<template id="tpl-project">
-                <div class="item">
-                  <button class="item-main">
-                    <span class="item-ic"><svg class="ic"><use href="#i-folder"/></svg></span>
-                    <span class="item-text"><b></b><small></small></span>
-                  </button>
-                  <button class="iconbtn sm" aria-label="New chat in project" data-newchat><svg class="ic"><use href="#i-plus"/></svg></button>
-                </div>
-</template>
-<template id="tpl-project-chat">
-                <div class="item indent" data-kind="chat">
-                  <button class="item-main">
-                    <span class="item-ic"><svg class="ic"><use href="#i-chat"/></svg></span>
-                    <span class="item-text"><b></b><small></small></span>
-                  </button>
-                </div>
-</template>
-<template id="tpl-chat">
-                <div class="item" data-kind="chat">
-                  <button class="item-main">
-                    <span class="item-ic"><svg class="ic"><use href="#i-chat"/></svg></span>
-                    <span class="item-text"><b></b><small></small></span>
-                  </button>
-                </div>
-</template>
 <template id="tpl-pc">
 <button class="drawer-item pc"><svg class="ic sm"><use href="#i-terminal"/></svg> <span class="pc-name"></span><svg class="ic sm pc-self" hidden><use href="#i-check"/></svg><span class="dot off"></span></button>
 </template>

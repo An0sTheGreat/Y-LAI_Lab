@@ -1,12 +1,12 @@
 // Pure helpers the screens share (Node-testable: no DOM).
 
-// The screen stack ({name, params} each, Chats at the bottom), kept in the tab's `history` so the phone's back gesture and the
+// The screen stack ({name, params} each, a new chat at the bottom), kept in the tab's `history` so the phone's back gesture and the
 // Back button go back one screen. Each entry's state is the stack it shows. Under them sits the anchor (state null): landing
-// there is a back at the root, which shows Chats and pushes it again, so the gesture never leaves the app. start() makes the
-// page's own entry the anchor, so a load or reload starts clean at Chats. A tab switch or new chat replaces the entry
-// (back from it goes to the screen before, or Chats); pop(state) is popstate's.
+// there is a back at the root, which shows a new chat and pushes it again, so the gesture never leaves the app. start() makes the
+// page's own entry the anchor, so a load or reload starts clean at a new chat. A tab switch or new chat replaces the entry
+// (back from it goes to the screen before, or a new chat); pop(state) is popstate's.
 export function makeRouter(history) {
-  const root = () => [{ name: 'chats', params: {} }];
+  const root = () => [{ name: 'chat', params: { id: null } }];
   let stack;
   const set = (s, how) => { stack = s; if (how) history[how]({ stack }, ''); };
   return {
@@ -72,7 +72,7 @@ export function aspectOptions(aspects, current) {
   });
 }
 
-// A finger's gesture as the shell reads it (main.js): 'right', a quick flat swipe right (back, or the drawer on Chats);
+// A finger's gesture as the shell reads it (main.js): 'right', a quick flat swipe right (back, or the drawer at the root);
 // 'pull', a pull down that began with the page at its top (refresh); else null. blocked: it began where a swipe is the
 // page's own (a sheet, the viewer, the composer, a sideways scroller).
 export function swipeIntent({ dx, dy, ms, startedAtTop, blocked }) {

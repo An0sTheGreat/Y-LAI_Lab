@@ -28,11 +28,18 @@ test('#sheet-basalt has the Model picker and the Start button basalt.js wires', 
   for (const id of ['sheet-basalt', 'basaltmodel', 'basaltgo', 'basaltpreset', 'basaltdel', 'basaltengine', 'basaltsave']) assert.match(s, new RegExp(`id="${id}"`));
 });
 
-test("Chats' bottom-right has one New chat button (no New project / New code chat)", () => {
-  const v = section('view-chats'), fabs = v.slice(v.indexOf('class="fabs"'), v.indexOf('</div>', v.indexOf('class="fabs"')));
-  assert.equal((fabs.match(/class="fab"/g) || []).length, 1);
-  assert.match(fabs, /<button class="fab" data-newchat>[\s\S]*New chat<\/button>/);
-  assert.doesNotMatch(v, /id="newproject"|data-open="view-code"/);
+test("the panel, top to bottom, as the desktop sidebar: PC switcher, New, Search, the folding sections, Archived, then the foot", () => {
+  const drawer = html.slice(html.indexOf('id="drawer"'), html.indexOf('id="viewer"'));
+  const order = ['data-disclose="pcList"', 'data-nav', 'id="pcList"', 'data-newchat', 'data-sheet="sheet-search"',
+    'data-sec="model"', 'data-open="view-models"', 'data-open="view-remoteapi"', 'id="unloadall"', 'id="strata"', 'id="basalt"',
+    'data-sec="creator"', 'data-open="view-images"',
+    'data-sec="lab"', 'data-open="view-skills"', 'data-open="view-memory"', 'data-open="view-knowledge"', 'data-open="view-system"',
+    'data-sec="chat"', 'id="chatlist"', 'data-sec="code"', 'data-newcode', 'id="codelist"', 'data-sec="projects"', 'id="projectchats"',
+    'data-disclose="archived"', 'id="archived"', 'class="drawer-foot"', 'id="meAvatar"', 'id="meName"', 'id="meTokens"', 'data-open="view-settings"'];
+  const at = order.map(s => drawer.indexOf(s));
+  order.forEach((s, i) => assert.ok(at[i] > (at[i - 1] ?? -1), s));
+  assert.doesNotMatch(html, /data-seg="kind"|<span>Chats<\/span>/); // the Chats page (19 screens now), its tab and its filter are gone
+  assert.match(html, /<section class="view immersive on" id="view-chat">/); // the app opens to a new chat
 });
 
 test("the drawer's Memory comes right above Knowledge, and opens #view-memory", () => {
@@ -51,7 +58,7 @@ test("a regular chat's header has the Browser button just left of the thinking t
 
 test("every screen's header starts with the Show the sidebar button, and the sidebar's header has the one that collapses it", () => {
   const views = html.match(/<section class="view[^"]*" id="view-[^"]+"/g);
-  assert.equal(views.length, 20);
+  assert.equal(views.length, 19);
   for (const v of views) {
     const id = v.match(/id="([^"]+)"/)[1], s = section(id);
     assert.match(s, /<header class="vhead">\s*<button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"\/>/, id);

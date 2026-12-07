@@ -1,4 +1,4 @@
-// The drawer's PC list: this PC first and ticked, then the owner's other PCs with their online state; tap one to switch.
+// The panel's PC list: this PC first and ticked, then the owner's other PCs with their online state; tap one to switch.
 import { api } from './api.js';
 import { fail, toast, closeOverlays, usePc, rememberPcs } from './main.js';
 
@@ -26,5 +26,5 @@ async function draw() {
   }));
 }
 
-// Fresh online states each time the drawer opens.
-document.addEventListener('click', e => { if (e.target.closest('[data-drawer]')) draw(); });
+// Fresh online states each time the drawer opens or the panel's PC switcher unfolds.
+document.addEventListener('click', e => { if (e.target.closest('[data-drawer],[data-disclose="pcList"]')) draw(); });

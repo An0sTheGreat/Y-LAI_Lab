@@ -193,7 +193,7 @@ export let showIn = () => {};
 export let outgoing = () => {}, sent = () => {};
 
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, replace, confirmSheet, askDeleteChat, closeOverlays, askName, openSheet } = await import('./main.js');
+  const { registerScreen, fail, toast, replace, confirmSheet, askDeleteChat, closeOverlays, askName, openSheet, chatsChanged } = await import('./main.js');
   const { openViewer, viewerRemove } = await import('./viewer.js');
   replaceScreen = replace;
   const $ = s => document.querySelector(s);
@@ -611,11 +611,13 @@ if (typeof document !== 'undefined') {
   const rename = act(() => { const was = view.querySelector('.vtitle').textContent; askName('RENAME CHAT', was, async title => {
     if (title === was) return; // unchanged: a derived title stays derived, as on the desktop
     try { await post('rename', { title }); } catch (err) { fail(err); return; }
+    chatsChanged();
     load(gen, null, true);
   }); });
   const moveTo = async (project, name) => {
     closeOverlays();
     try { await post('move', { project }); } catch (err) { fail(err); return; }
+    chatsChanged();
     toast(project ? 'Moved to ' + name : 'Removed from the project');
   };
   const move = act(async () => {
@@ -638,6 +640,7 @@ if (typeof document !== 'undefined') {
     closeOverlays();
     if (!m) return;
     try { await post('archive', { archived: !m.archived }); } catch (err) { fail(err); return; }
+    chatsChanged();
     menu = null;
     toast(m.archived ? 'Unarchived' : 'Archived');
   });

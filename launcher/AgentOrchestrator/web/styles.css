@@ -115,10 +115,6 @@ body.landscape #view-code .vhead .runstrip {
 body.landscape #view-code .vhead { flex-wrap: nowrap; }
 body.landscape #view-code .vhead .runstrip b { font-size: 9.5px; }
 body.landscape .vbody { padding: 12px 18px; }
-/* the segment bar is half height too */
-body.landscape .segbar { padding: 6px 0 4px; }
-body.landscape .segbar .seg { padding: 1px; border-radius: 8px; }
-body.landscape .segbar .seg button { padding: 2px 10px; font-size: 10.5px; border-radius: 6px; }
 body.landscape .ctxpop { top: 44px; }
 /* the estimate stays compact in landscape */
 body.landscape .vram { padding: 4px 10px 5px; }
@@ -136,10 +132,9 @@ body.landscape .vrambar .vv, .vramlegend i.vv { background: #3DDC84; }
 .vramwarn { font-size: 9.5px; margin-top: 3px; }
 body.landscape .toast { bottom: 18px; }
 
-/* chats: projects and recents side by side */
+/* two columns side by side (Model settings) */
 body.landscape .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; align-items: start; }
 body.landscape .cols .col { min-width: 0; }
-body.landscape .cols .col:first-child .segbar { padding: 10px 0 6px; }
 
 /* chat: a readable column rather than one long line */
 body.landscape #view-chat .msgs { max-width: 720px; width: 100%; margin: 0 auto; }
@@ -263,9 +258,6 @@ body.landscape .drawer { padding-top: 0; }
 .seg.full button { flex: 1; }
 .seg.wide { display: flex; width: 100%; }
 .seg.wide button { flex: 1; }
-.segbar { padding: 10px 14px 6px; flex: none; }
-.segbar .seg { display: flex; width: 100%; }
-.segbar .seg button { flex: 1; }
 
 /* switch, iOS-style. main.js adds .moved on each flip (never on first paint) for the liquid move; --swd lets a switch a screen
    redrew carry on where the one it replaced was */
@@ -302,7 +294,7 @@ body.landscape .drawer { padding-top: 0; }
 .item-main { display: flex; align-items: center; gap: 11px; padding: 9px 8px; flex: 1; min-width: 0; text-align: left; }
 .item.indent { margin-left: 14px; }
 /* a long press deletes a chat (or a generated picture): no iOS callout or text selection in the way */
-#view-chats .item, .msg .pic.del { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.navchat, .navgroup, .msg .pic.del { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .item-ic { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--muted); flex: none; }
 .item.indent .item-ic { width: 22px; height: 22px; }
 .item.indent .item-ic .ic { width: 16px; height: 16px; }
@@ -356,7 +348,7 @@ body.landscape .drawer { padding-top: 0; }
 .dot.live { animation: pulse 1.4s ease-in-out infinite; margin-left: auto; margin-right: 8px; }
 @keyframes pulse { 50% { opacity: .25; } }
 
-/* ============================== chats list ============================== */
+/* ============================== the panel's archived chats ============================== */
 .archive-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 8px; color: var(--muted); font-size: 12.5px; margin-top: 14px; }
 .archive-row .ic { transition: transform .15s; }
 .archive-row.open .ic { transform: rotate(90deg); }
@@ -769,20 +761,41 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .drawer.open { transform: none; }
 .drawer-top { display: flex; align-items: center; gap: 10px; padding: 52px 12px 12px; border-bottom: 1px solid var(--border); }
 .drawer-top b { font-size: 13.5px; display: block; }
-.drawer-top small { color: var(--muted); font-size: 11px; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--card); border: 1px solid var(--border); display: grid; place-items: center; font-weight: 600; font-size: 13px; flex: none; }
 .drawer-top .iconbtn { margin-left: auto; }
-.drawer-top > div { flex: 1; min-width: 0; } /* a long account name or tailnet ends in an ellipsis */
-.drawer-top > div b, .drawer-top > div small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 12px 10px; }
-.drawer-body .secthead { margin: 16px 6px 6px; }
 .drawer-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--text); }
 .drawer-item:hover { background: var(--card); }
 .drawer-item .ic { color: var(--muted); }
 .drawer-item.danger { color: #FF8A9B; }
 .drawer-item.danger .ic { color: #FF8A9B; }
 .drawer .seg { margin-bottom: 10px; }
-.drawer-foot { border-top: 1px solid var(--border); padding: 8px 10px 12px; }
+.drawer-foot { border-top: 1px solid var(--border); padding: 8px 10px 12px; display: flex; align-items: center; gap: 10px; }
+.drawer-foot > div { flex: 1; min-width: 0; } /* a long account name ends in an ellipsis */
+.drawer-foot b, .drawer-foot small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawer-foot b { font-size: 13px; }
+.drawer-foot small { color: var(--muted); font-size: 11px; }
+/* the panel as the desktop sidebar: the PC switcher on top, small grey headings that fold (chats.js), one-line rows */
+.pcswitch { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border-radius: var(--r-ctl); font-size: 13px; color: var(--text); }
+.pcswitch b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pcswitch .ic { color: var(--muted); flex: none; transition: transform .25s var(--ios); }
+.pcswitch.open .ic:last-child { transform: rotate(180deg); }
+#pcList { margin-bottom: 6px; }
+.navsec { margin-top: 12px; }
+.navhead { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 2px 8px; }
+.navhead [data-fold] { display: flex; align-items: center; gap: 4px; padding: 4px 0; font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.navhead [data-fold] .ic { width: 12px; height: 12px; transition: transform .25s var(--ios); }
+.navsec.folded [data-fold] .ic { transform: rotate(-90deg); }
+.navsec.folded > .navrows { display: none; }
+.navhead .iconbtn { color: var(--muted); }
+.navrows { display: flex; flex-direction: column; gap: 1px; }
+.navchat, .navgroup { padding: 7px 8px; }
+.navchat.indent { padding-left: 24px; }
+.navchat.on { background: var(--card); }
+.navtitle { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.navchat .dot.live { margin-right: 0; }
+.navgroup .iconbtn { margin: -6px -4px -6px 0; color: var(--muted); }
+.navempty { margin: 4px 8px; font-size: 12px; color: var(--muted); }
 
 .scrim {
   position: absolute; inset: 0; background: rgba(0, 0, 0, .55); z-index: 30;
@@ -954,15 +967,6 @@ html { background-color: #1E1E1E; }
 .kmeta { font-size: 10.5px; color: var(--muted); }
 .klink { display: block; margin-top: 3px; font-size: 11.5px; color: var(--accent-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---------- Chats: New project / New code chat, bottom right above the tab bar ---------- */
-#view-chats .vbody { padding-bottom: 116px; } /* the last rows scroll clear of the buttons */
-.fabs { position: absolute; right: 14px; bottom: 14px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
-.fab {
-  pointer-events: auto; display: flex; align-items: center; gap: 7px; padding: 9px 15px;
-  background: var(--card); border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: 13px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
-}
-.fab:hover { border-color: var(--accent); }
 
 /* ============================== iPad and other tablets (768 px and wider, not a phone on its side) ============================== */
 /* the whole screen, with the reading parts in comfortable columns; sheets become centred dialogs. The phone layout is unchanged. */
@@ -971,10 +975,8 @@ html { background-color: #1E1E1E; }
   #view-chat .msgs { max-width: 780px; width: 100%; margin: 0 auto; }
   #view-chat .composer :is(.inputwrap, .todo) { max-width: 780px; margin-left: auto; margin-right: auto; }
   .spage .vbody { padding-left: max(18px, calc((100% - 780px) / 2)); padding-right: max(18px, calc((100% - 780px) / 2)); }
-  #view-chats .vbody { padding-left: max(18px, calc((100% - 1040px) / 2)); padding-right: max(18px, calc((100% - 1040px) / 2)); }
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; }
   .cols .col { min-width: 0; }
-  .fabs { right: max(18px, calc((100% - 1040px) / 2)); }
   .sheet {
     left: 50%; right: auto; top: 50%; bottom: auto; width: min(580px, calc(100% - 48px)); max-height: 80%;
     border: 1px solid var(--border); border-radius: 18px; padding: 10px 18px 18px;

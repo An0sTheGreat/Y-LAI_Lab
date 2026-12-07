@@ -54,57 +54,57 @@ function app(history = tab()) {
   return [r, history];
 }
 
-test('fresh load: back at Chats stays in the app, twice', () => {
+test('fresh load: back at the new chat stays in the app, twice', () => {
   const [r, h] = app();
-  assert.equal(names(r), 'chats');
+  assert.equal(names(r), 'chat');
   h.back();
-  assert.equal(names(r), 'chats');
+  assert.equal(names(r), 'chat');
   h.back();
-  assert.equal(names(r), 'chats');
+  assert.equal(names(r), 'chat');
   assert.equal(h.left, false);
 });
 
-test('a go chain goes back one screen per back, then stays at Chats', () => {
+test('a go chain goes back one screen per back, then stays at the new chat', () => {
   const [r, h] = app();
   r.go(scr('chat', { id: 'a' }));
   r.go(scr('settings'));
   h.back();
-  assert.equal(names(r), 'chats>chat');
+  assert.equal(names(r), 'chat>chat');
   assert.deepEqual(r.stack[1].params, { id: 'a' });
   h.back();
-  assert.equal(names(r), 'chats');
+  assert.equal(names(r), 'chat');
   h.back();
-  assert.equal([names(r), h.left].join(), 'chats,false');
+  assert.equal([names(r), h.left].join(), 'chat,false');
 });
 
-test('a tab switch, then back: Chats (no dead press), and back again stays', () => {
+test('a tab switch, then back: the new chat (no dead press), and back again stays', () => {
   const [r, h] = app();
   r.go(scr('chat', { id: 'a' }));
   r.reset([scr('skills')]);
   assert.equal(names(r), 'skills');
   h.back();
-  assert.equal(names(r), 'chats');
+  assert.equal(names(r), 'chat');
   h.back();
-  assert.equal([names(r), h.left].join(), 'chats,false');
+  assert.equal([names(r), h.left].join(), 'chat,false');
 });
 
-test('new chat from Chats, then back: Chats, still in the app', () => {
+test('a new chat, then back: still in the app', () => {
   const [r, h] = app();
-  r.reset([scr('chats'), scr('chat', { id: null })]);
+  r.reset([scr('chat', { id: null })]);
   h.back();
-  assert.equal(names(r), 'chats');
+  assert.equal(names(r), 'chat');
   h.back();
-  assert.equal([names(r), h.left].join(), 'chats,false');
+  assert.equal([names(r), h.left].join(), 'chat,false');
 });
 
-test('a reload starts clean at Chats, and back stays there', () => {
+test('a reload starts clean at the new chat, and back stays there', () => {
   const [r, h] = app();
   r.go(scr('chat', { id: 'a' }));
   r.go(scr('settings'));
   const [r2] = app(h); // the reloaded page, same tab history
-  assert.equal(names(r2), 'chats');
+  assert.equal(names(r2), 'chat');
   h.back();
-  assert.equal([names(r2), h.left].join(), 'chats,false');
+  assert.equal([names(r2), h.left].join(), 'chat,false');
 });
 
 test('times read like the concept: min ago, yesterday, days ago, last week', () => {
