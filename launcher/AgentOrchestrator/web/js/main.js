@@ -173,9 +173,10 @@ new MutationObserver(records => {
 
 /* ---------- switches, segments, radios, chips, disclosure (visuals only) ---------- */
 // A segment bar records its choice in data-value and fires a bubbling 'change' event for the screen that owns it.
+// A switch flips in the capture phase (after the flip animation's note above), so its own click handlers read the new state.
+document.addEventListener('click', e => { e.target.closest('[data-switch]')?.classList.toggle('on'); }, true);
 document.addEventListener('click', e => {
-  const sw = e.target.closest('[data-switch]');
-  if (sw) { sw.classList.toggle('on'); return; }
+  if (e.target.closest('[data-switch]')) return;
 
   const segBtn = e.target.closest('.seg > button');
   if (segBtn) {

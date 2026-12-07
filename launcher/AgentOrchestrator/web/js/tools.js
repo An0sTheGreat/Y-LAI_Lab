@@ -88,7 +88,7 @@ export let mountWs = () => {};
 
 /* ---------- the DOM part ---------- */
 if (typeof document !== 'undefined') {
-  const { fail, confirmSheet, openSheet, pinned, landscape } = await import('./main.js');
+  const { fail, confirmSheet, openSheet, closeOverlays, pinned, landscape } = await import('./main.js');
   const $ = s => document.querySelector(s);
   let pc = 0; // bumped on a PC switch: answers from the earlier PC are dropped
   document.addEventListener('ao:pc', () => { pc++; term.stop(); term.reset(); page.stop(); });
@@ -96,7 +96,15 @@ if (typeof document !== 'undefined') {
   // A poller: `fn` now and every `ms` while `el` is on screen and the phone shows the page.
   function poller(el, ms, fn) {
     let timer = 0, seen = false;
-    const run = () => { clearTimeout(timer); if (!seen) return; if (!document.hidden) fn(); timer = setTimeout(run, ms); };
+    // The observer ignores visibility: a closed sheet (centred and hidden on an iPad in portrait) still counts as on screen, so
+    // inside one the poll only checks back (cheaply, every 300 ms) until the sheet opens.
+    const run = () => {
+      clearTimeout(timer);
+      if (!seen) return;
+      const live = !document.hidden && !el.closest('.sheet:not(.open)');
+      if (live) fn();
+      timer = setTimeout(run, live ? ms : 300);
+    };
     const io = new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; if (seen) run(); else clearTimeout(timer); });
     io.observe(el);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && seen) run(); });
@@ -277,7 +285,11 @@ if (typeof document !== 'undefined') {
   const place = () => {
     if (!host?.classList.contains('on')) return;
     const to = body.matches('.landscape, .pinned') ? host : $('#sheet-ws');
-    if (ws.parentElement !== to) { ws.classList.add('collapsed'); to.append(ws); }
+    if (ws.parentElement !== to) {
+      if ($('#sheet-ws').classList.contains('open')) closeOverlays(); // rotated with the sheet open: it would stay, empty
+      ws.classList.add('collapsed');
+      to.append(ws);
+    }
     size(); sync();
   };
   const tab = name => $(`#wsseg [data-wstab="${name}"]`).click();

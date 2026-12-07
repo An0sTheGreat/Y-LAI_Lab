@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, containRect, barUrl, typedUrl, wsClamp, WS_MIN } from '../js/tools.js';
 
 const feed = (...chunks) => termText(chunks.reduce(termFeed, termEmpty()));
@@ -75,4 +76,23 @@ test('the workspace column: no narrower than its first size, no wider than 60% o
   assert.equal(wsClamp('450', 330, 1180), 450);
   assert.equal(wsClamp(900, 330, 1180), 708);
   assert.equal(wsClamp(400, 300, 400), 300); // a screen too small for 60%: the first size wins
+});
+
+// The DOM part (IntersectionObserver, taps) has no node DOM: these pin the source of three fixes from the branch review.
+const src = f => readFileSync(new URL('../js/' + f, import.meta.url), 'utf8');
+
+test('a poller fetches nothing while its element sits in a closed sheet (the observer ignores visibility)', () => {
+  const poller = src('tools.js').match(/function poller\([\s\S]*?\r?\n  \}/)[0];
+  assert.match(poller, /closest\('\.sheet:not\(\.open\)'\)/);
+  assert.match(poller, /if \(live\) fn\(\)/);
+});
+
+test('a [data-switch] flips in the capture phase, before its own click handlers read it', () => {
+  assert.match(src('main.js'), /document\.addEventListener\('click', e => \{ e\.target\.closest\('\[data-switch\]'\)\?\.classList\.toggle\('on'\); \}, true\);/);
+  assert.doesNotMatch(src('main.js'), /if \(sw\) \{ sw\.classList\.toggle\('on'\); return; \}/);
+});
+
+test('the workspace leaving an open sheet (a rotation) closes the sheet', () => {
+  const place = src('tools.js').match(/const place = \(\) => \{[\s\S]*?\r?\n  \};/)[0];
+  assert.match(place, /closeOverlays\(\)/);
 });
