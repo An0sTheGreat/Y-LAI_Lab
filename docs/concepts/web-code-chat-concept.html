@@ -14,6 +14,18 @@
   --font: Geist, Inter, "Segoe UI", system-ui, sans-serif; --mono: "Geist Mono", "JetBrains Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
+/* every scroll bar themed: thin, dark, no arrows */
+* { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; }
+/* motion: iOS's own curve for things that move, a spring for things that pop */
+:root { --ios: cubic-bezier(.32, .72, 0, 1); --spring: cubic-bezier(.34, 1.36, .64, 1); }
+.iconbtn, .chip, .row, .navrow, .bx-tab, .send, .bx-keys button { transition: transform .18s var(--ios), background .2s, color .2s, border-color .2s; }
+.iconbtn:active, .chip:active, .row:active, .navrow:active, .bx-tab:active, .send:active, .bx-keys button:active { transform: scale(.94); }
+.body.enter { animation: enter .38s var(--ios); }
+@keyframes enter { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 body { margin: 0; min-height: 100vh; background: #0d0d0d; color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 code { font-family: var(--mono); font-size: .9em; background: #2a2a2a; border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; }
@@ -39,11 +51,12 @@ svg.i.sm { width: 15px; height: 15px; }
 .app.land.phone .main { padding-top: 0; }
 
 /* sidebar (iPad landscape: pinned, collapsible) / drawer (smaller screens: slides over) */
-.side { width: 270px; flex: none; background: var(--nav); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding-top: 26px; transition: margin-left .22s ease; }
+.side { width: 270px; flex: none; background: var(--nav); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding-top: 26px; transition: margin-left .4s var(--ios); }
 .side.collapsed { margin-left: -270px; }
-.drawer { position: absolute; top: 0; bottom: 0; left: 0; width: 82%; max-width: 300px; z-index: 6; transform: translateX(-102%); transition: transform .22s ease; }
+.app.navopen .navshow { display: none; }
+.drawer { position: absolute; top: 0; bottom: 0; left: 0; width: 82%; max-width: 300px; z-index: 6; transform: translateX(-102%); transition: transform .4s var(--ios); }
 .drawer.open { transform: none; }
-.scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 5; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 5; opacity: 0; pointer-events: none; transition: opacity .35s var(--ios); }
 .scrim.on { opacity: 1; pointer-events: auto; }
 .side-top { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 16px; border-bottom: 1px solid var(--border); }
 .avatar { width: 30px; height: 30px; border-radius: 50%; background: #3a3a3a; display: grid; place-items: center; font-weight: 600; font-size: 13px; }
@@ -98,8 +111,10 @@ svg.i.sm { width: 15px; height: 15px; }
 .todo li.done .box { background: #555; border-color: #555; }
 .todo li.now { color: var(--text); }
 .todo li.now .box { border-color: var(--accent); }
-.todo .count { font-size: 10.5px; color: var(--muted); float: right; margin-top: -21px; }
-.todo.folded ol li:not(.now) { display: none; }
+.todo li { max-height: 40px; overflow: hidden; transition: max-height .4s var(--ios), opacity .25s, padding .4s var(--ios); }
+.todo.folded ol li:not(.now) { max-height: 0; opacity: 0; padding: 0; }
+.todo .cnt { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--muted); white-space: nowrap; opacity: 0; max-width: 0; transition: opacity .25s, max-width .4s var(--ios); }
+.todo.folded .cnt { opacity: 1; max-width: 60px; }
 
 /* the message box: no line above it */
 .composer { flex: none; padding: 0 14px 14px; }
@@ -112,7 +127,7 @@ svg.i.sm { width: 15px; height: 15px; }
 .mic { width: 30px; height: 30px; display: grid; place-items: center; color: var(--muted); }
 
 /* the workspace column (landscape): collapsible, starts collapsed */
-.ws { width: 330px; flex: none; border-left: 1px solid var(--border); background: #1b1b1b; display: flex; flex-direction: column; transition: margin-right .22s ease; }
+.ws { width: 330px; flex: none; border-left: 1px solid var(--border); background: #1b1b1b; display: flex; flex-direction: column; transition: margin-right .4s var(--ios); }
 .ws.collapsed { margin-right: -331px; }
 .app.phone .ws { width: 300px; }
 .app.phone .ws.collapsed { margin-right: -301px; }
@@ -142,43 +157,49 @@ svg.i.sm { width: 15px; height: 15px; }
 .bx-url { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; background: #262626; border: 1px solid var(--border); border-radius: 18px; padding: 5px 12px; font-size: 12px; color: #ddd; white-space: nowrap; overflow: hidden; }
 .bx-url span { overflow: hidden; text-overflow: ellipsis; }
 .bx-url .lock { color: var(--green); }
-.bx-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 4px 8px; position: relative; }
-.bx-page { aspect-ratio: 16 / 10; max-width: 100%; max-height: 100%; width: 100%; background: #f5f6f8; color: #1d2330; border-radius: 10px; overflow: hidden; position: relative; cursor: crosshair; box-shadow: 0 0 0 1px #333; font-family: Arial, sans-serif; }
-.app.port .bx-page { width: 100%; height: auto; }
-.app.land .bx > .bx-stage .bx-page { width: auto; height: 100%; } /* landscape: the height sets the size, the whole page shows */
-.ws .bx-stage .bx-page, .sheet .bx-stage .bx-page { width: 100%; height: auto; }
-.bx-page .site { height: 9%; background: #5f01d1; color: #fff; display: flex; align-items: center; padding: 0 3%; font-weight: 700; font-size: clamp(8px, 1.6cqw, 14px); }
-.bx-page { container-type: inline-size; }
-.bx-page .body2 { padding: 3% 4%; }
-.bx-page .tick { font-size: clamp(9px, 3cqw, 26px); font-weight: 700; }
-.bx-page .px { font-size: clamp(8px, 2cqw, 16px); color: #0a8f4e; }
-.bx-page svg { width: 100%; height: 52cqw; max-height: 60%; }
+.bx-stage { flex: 1; min-height: 0; display: flex; position: relative; }
+.bx-page { flex: 1; min-width: 0; background: #f5f6f8; color: #1d2330; overflow: auto; position: relative; cursor: crosshair; font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; display: flex; flex-direction: column; }
+.bx-page .site { flex: none; height: 46px; background: #5f01d1; color: #fff; display: flex; align-items: center; gap: 14px; padding: 0 16px; font-weight: 700; font-size: 15px; }
+.bx-page .site small { font-weight: 400; opacity: .8; font-size: 12px; }
+.bx-page .body2 { padding: 16px; flex: 1; display: flex; flex-direction: column; }
+.bx-page .tick { font-size: 22px; font-weight: 700; }
+.bx-page .px { font-size: 15px; color: #0a8f4e; margin-bottom: 8px; }
+.bx-page .chart { flex: 1; min-height: 160px; }
+.bx-page .chart svg { width: 100%; height: 100%; display: block; }
+.bx-page .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin-top: 12px; font-size: 12px; }
+.bx-page .stats div { background: #fff; border: 1px solid #e3e5ea; border-radius: 8px; padding: 8px 10px; }
+.bx-page .stats b { display: block; font-size: 14px; }
+.bx-img { flex: 1; background: #0e0e0e; display: grid; place-items: center; container-type: size; cursor: default; }
+.bx-img .pic { width: min(100cqw, 150cqh); aspect-ratio: 3 / 2; background: #fff; display: grid; place-items: center; }
+.bx-img .pic svg { width: 92%; height: 85%; }
 .ripple { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; animation: rip .6s ease-out forwards; }
 @keyframes rip { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
-.bx-model { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgba(20,20,20,.85); border: 1px solid var(--border); border-radius: 14px; padding: 3px 10px; font-size: 11px; color: #ddd; display: flex; align-items: center; gap: 6px; }
+.bx-model { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); transition: opacity .3s, transform .4s var(--spring); background: rgba(20,20,20,.85); border: 1px solid var(--border); border-radius: 14px; padding: 3px 10px; font-size: 11px; color: #ddd; display: flex; align-items: center; gap: 6px; }
+.bx-model.off { opacity: 0; transform: translate(-50%, 8px); }
 .bx-model i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .bx-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px 12px; }
 .bx-bar .chip.on { border-color: var(--accent); color: #cfe0ff; }
-.bx-tray { flex: none; padding: 0 10px 10px; display: none; }
-.bx-tray.open { display: block; }
+.bx-tray { flex: none; display: grid; grid-template-rows: 0fr; transition: grid-template-rows .4s var(--ios), opacity .3s; opacity: 0; }
+.bx-tray > div { overflow: hidden; padding: 0 10px; }
+.bx-tray.open { grid-template-rows: 1fr; opacity: 1; }
+.bx-tray.open > div { padding-bottom: 10px; }
 .bx-type { display: flex; gap: 6px; margin-bottom: 6px; }
 .bx-type div { flex: 1; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 7px 11px; color: #7c7c7c; font-size: 13px; }
 .bx-type button { background: var(--accent); color: #fff; border-radius: 10px; padding: 0 14px; font-size: 13px; font-weight: 600; }
 .bx-keys { display: flex; gap: 5px; flex-wrap: wrap; }
 .bx-keys button { min-width: 38px; border: 1px solid var(--border); background: #262626; border-radius: 8px; padding: 5px 8px; font-size: 12px; color: #ddd; }
-.bx-pop { position: absolute; right: 10px; bottom: 54px; width: 270px; background: #2b2b2b; border: 1px solid var(--border); border-radius: 12px; padding: 4px 0; z-index: 7; display: none; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
-.bx-pop.open { display: block; }
+.bx-pop { position: absolute; right: 10px; bottom: 54px; width: 270px; background: #2b2b2b; border: 1px solid var(--border); border-radius: 12px; padding: 4px 0; z-index: 7; box-shadow: 0 16px 40px rgba(0,0,0,.5); opacity: 0; transform: scale(.92); transform-origin: bottom right; pointer-events: none; transition: opacity .2s, transform .3s var(--spring); }
+.bx-pop.open { opacity: 1; transform: none; pointer-events: auto; }
 .bx-pop .row { border-color: #3a3a3a; padding: 10px 12px; font-size: 13px; }
-.ws .bx-stage { padding: 4px; }
 .ws .bx-top { flex-wrap: wrap; }
 .ws .bx-tabs { max-width: 100%; }
 /* sheets (portrait): Files / Browser / Run, the workspace that landscape keeps in its column */
-.sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; background: var(--nav); border-top: 1px solid var(--border); border-radius: 18px 18px 0 0; padding: 6px 10px 18px; transform: translateY(102%); transition: transform .22s ease; max-height: 72%; display: flex; flex-direction: column; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 7; background: var(--nav); border-top: 1px solid var(--border); border-radius: 18px 18px 0 0; padding: 6px 10px 18px; transform: translateY(102%); transition: transform .45s var(--ios); max-height: 72%; display: flex; flex-direction: column; }
 .sheet.open { transform: none; }
 .sheet .grab { padding-bottom: 8px; }
 .sheet .list { overflow: auto; }
-.menu { position: absolute; right: 10px; top: 70px; z-index: 7; background: #2b2b2b; border: 1px solid var(--border); border-radius: 12px; padding: 5px; width: 230px; display: none; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
-.menu.open { display: block; }
+.menu { position: absolute; right: 10px; top: 70px; z-index: 7; background: #2b2b2b; border: 1px solid var(--border); border-radius: 12px; padding: 5px; width: 230px; box-shadow: 0 16px 40px rgba(0,0,0,.5); opacity: 0; transform: scale(.92); transform-origin: top right; pointer-events: none; transition: opacity .2s, transform .3s var(--spring); }
+.menu.open { opacity: 1; transform: none; pointer-events: auto; }
 .menu .navrow { padding: 8px 10px; font-size: 13px; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 
@@ -198,10 +219,12 @@ svg.i.sm { width: 15px; height: 15px; }
 .row:last-child { border-bottom: 0; }
 .row .grow { flex: 1; min-width: 0; }
 .row small { display: block; color: var(--muted); font-size: 11.5px; }
-.sw { width: 40px; height: 23px; border-radius: 12px; background: #444; position: relative; flex: none; transition: background .15s; }
-.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%; background: #ddd; transition: transform .15s; }
+.sw { width: 51px; height: 31px; border-radius: 16px; background: #48484a; position: relative; flex: none; transition: background .3s ease; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .42s var(--spring), width .22s var(--ios); }
+.sw:active::after { width: 33px; } /* the knob stretches while it is held, as on iOS */
 .sw.on { background: var(--accent); }
-.sw.on::after { transform: translateX(17px); }
+.sw.on::after { transform: translateX(20px); }
+.sw.on:active::after { transform: translateX(14px); }
 .secthead { font-size: 11px; letter-spacing: .09em; color: var(--muted); margin: 18px 4px 8px; }
 .hintline { color: var(--muted); font-size: 12px; margin: 8px 4px 0; }
 .tag { font-size: 10px; border: 1px solid var(--border); border-radius: 6px; padding: 0 6px; color: var(--muted); margin-left: 6px; }
@@ -225,7 +248,10 @@ svg.i.sm { width: 15px; height: 15px; }
   <li><b>Settings → Projects:</b> off hides + New Project, the Projects section and the project controls, as on the PC.</li>
   <li><b>To-do card:</b> just above the message box, with the PC's centred grab bar. Folded, it shows only the current item.</li>
   <li><b>Sidebar:</b> on an iPad in landscape it is pinned and can be collapsed (the button at its top; the same button in the header brings it back). Smaller screens keep today's slide-over drawer, and a phone in landscape keeps its rail.</li>
-  <li><b>Browser:</b> the PC's page fills the screen at the tab's own shape (no stretched or broken image), tabs and address share one line, tapping the page clicks there (a ring shows where), and typing and keys sit in a Keyboard tray that opens on demand. Follow the model and mouse-and-keyboard move into the ⋯ menu. In the workspace column and the portrait sheet it shows compact, with a button to open it full screen.</li>
+  <li><b>Browser:</b> the page fills the whole screen edge to edge, as Safari shows a site; the PC's tab is sized to match. A picture opened in it (the ANT_chart.png tab) keeps its shape and fits the screen on a dark background. Tabs and the address share one line, tapping the page clicks there (a ring shows where), and typing and keys sit in a Keyboard tray that slides open. Follow the model and mouse-and-keyboard are in the ⋯ menu. In the workspace column and the portrait sheet it shows smaller, with a button to open it full screen.</li>
+  <li><b>Motion:</b> switches are iOS-style (the knob stretches while held and springs across), menus pop with a spring, sheets, the drawer, the sidebar and the workspace column slide on iOS's curve, the to-do card folds smoothly, buttons press in, and a new screen slides in.</li>
+  <li><b>Scroll bars:</b> thin and dark everywhere, no arrows.</li>
+  <li><b>To-do count:</b> hidden while the card is open; folded, "2 of 4" sits at the end of the current item's line.</li>
   <li><b>No line above the message box</b>, on every screen size. The whole app uses Geist (Geist Mono for code).</li>
 </ul>
 
@@ -254,7 +280,7 @@ svg.i.sm { width: 15px; height: 15px; }
 </svg>
 
 <script>
-const S = { device: 'phone', orient: 'portrait', screen: 'code', projects: true, nav: true, drawer: false, ws: false, wsTab: 'files', todo: true, sheet: '', menu: false, keys: false, bxPop: false, follow: true, mouse: true, tab: 0 };
+const S = { device: 'phone', orient: 'portrait', screen: 'code', projects: true, nav: true, drawer: false, ws: false, wsTab: 'files', todo: true, sheet: '', menu: false, sheetTab: 'files', keys: false, bxPop: false, follow: true, mouse: true, tab: 0 };
 const SIZE = { phone: [390, 844], ipad: [820, 1180] };
 const ic = (id, cls = '') => `<svg class="i ${cls}"><use href="#${id}"/></svg>`;
 const $ = s => document.querySelector(s);
@@ -268,7 +294,7 @@ const files = () => `
   <div class="file">${ic('file', 'sm')} test_inventory.py <span class="add">+637 −0</span></div>
   <p class="sect">TERMINAL · POWERSHELL</p>
   <div class="file" style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">PS C:\\Users\\owner\\Downloads&gt;</div>`;
-const TABS = [['finance.yahoo.com', 'finance.yahoo.com/quote/ANT/chart?range=1mo'], ['localhost:5173', 'localhost:5173/inventory']];
+const TABS = [['finance.yahoo.com', 'finance.yahoo.com/quote/ANT/chart?range=1mo'], ['localhost:5173', 'localhost:5173/inventory'], ['ANT_chart.png', 'C:/Users/owner/ANT_analysis/ANT_chart.png']];
 const browser = (compact = false) => {
   const [, url] = TABS[S.tab];
   return `<div class="bx">
@@ -279,11 +305,13 @@ const browser = (compact = false) => {
       ${compact ? `<button class="iconbtn" data-go="browser" title="Open full screen">${ic('panel', 'sm')}</button>` : ''}
     </div>
     <div class="bx-stage"><div class="bx-page" data-act="tap">${S.tab === 0 ? `
-      <div class="site">yahoo!finance</div>
-      <div class="body2"><div class="tick">Anthropic, PBC (ANT)</div><div class="px">126.00 +4.10%</div>
-      <svg viewBox="0 0 300 120" preserveAspectRatio="none"><polyline fill="none" stroke="#0a8f4e" stroke-width="2" points="0,60 30,75 60,95 90,92 120,40 150,35 180,22 210,28 240,14 270,18 300,8"/><line x1="0" y1="70" x2="300" y2="70" stroke="#c9ccd3" stroke-dasharray="4 4"/></svg></div>`
-      : `<div class="site" style="background:#222">Inventory</div><div class="body2"><div class="tick">3 items · $1,204.50</div><div class="px" style="color:#555">widget · bolt · gear</div></div>`}
-      ${S.follow ? '<div class="bx-model"><i></i> Following the model</div>' : ''}</div></div>
+      <div class="site">yahoo!finance <small>Markets · News · Quotes</small></div>
+      <div class="body2"><div class="tick">Anthropic, PBC (ANT)</div><div class="px">126.00 +4.10% · Dec 4, 2026</div>
+      <div class="chart"><svg viewBox="0 0 300 120" preserveAspectRatio="none"><polyline fill="none" stroke="#0a8f4e" stroke-width="2" vector-effect="non-scaling-stroke" points="0,60 30,75 60,95 90,92 120,40 150,35 180,22 210,28 240,14 270,18 300,8"/><line x1="0" y1="70" x2="300" y2="70" stroke="#c9ccd3" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="stats"><div>Open<b>121.40</b></div><div>Day high<b>128.27</b></div><div>Volume<b>48.2M</b></div><div>IPO<b>83.00</b></div></div></div>`
+      : S.tab === 1 ? `<div class="site" style="background:#222">Inventory</div><div class="body2"><div class="tick">3 items · $1,204.50</div><div class="px" style="color:#555">widget · bolt · gear</div><div class="stats"><div>widget<b>12 × $40.00</b></div><div>bolt<b>300 × $0.25</b></div><div>gear<b>45 × $14.10</b></div></div></div>`
+      : `<div class="bx-img"><div class="pic"><svg viewBox="0 0 300 200"><text x="12" y="20" font-size="12" font-family="Arial">ANT daily closes</text><polyline fill="none" stroke="#2f6fe0" stroke-width="2.5" points="10,150 50,165 90,185 130,182 170,90 210,80 250,52 290,30"/><line x1="10" y1="120" x2="290" y2="120" stroke="#e05555" stroke-dasharray="5 4"/><text x="230" y="114" font-size="9" fill="#e05555" font-family="Arial">cost $98</text></svg></div></div>`}
+      <div class="bx-model ${S.follow ? '' : 'off'}"><i></i> Following the model</div></div></div>
     ${compact ? '' : `
     <div class="bx-tray ${S.keys ? 'open' : ''}"><div class="bx-type"><div>Type into the page</div><button>Type</button></div>
       <div class="bx-keys">${['Enter', '⌫', 'Tab', 'Esc', '←', '↑', '↓', '→'].map(k => `<button>${k}</button>`).join('')}</div></div>
@@ -307,10 +335,10 @@ const project = () => S.screen === 'project' && S.projects;
 
 function header() {
   const large = isLarge(), land = S.orient === 'landscape';
-  const lead = large ? (S.nav ? '' : `<button class="iconbtn" data-act="nav" title="Show the sidebar">${ic('sidebar')}</button>`)
+  const lead = large ? `<button class="iconbtn navshow" data-act="nav" title="Show the sidebar">${ic('sidebar')}</button>`
     : (S.device === 'phone' && land ? '' : `<button class="iconbtn" data-act="${S.screen === 'chats' || S.screen === 'settings' ? 'drawer' : 'back'}">${ic(S.screen === 'chats' || S.screen === 'settings' ? 'menu' : 'back')}</button>`);
   if (S.screen === 'browser')
-    return `<header class="vhead"><button class="iconbtn" data-act="back">${ic('back')}</button><div class="t"><b>Browser</b><small>The PC's browser · tap the page to click</small></div></header>`;
+    return `<header class="vhead">${large ? lead : ''}<button class="iconbtn" data-act="back">${ic('back')}</button><div class="t"><b>Browser</b><small>The PC's browser · tap the page to click</small></div></header>`;
   if (S.screen === 'chats' || S.screen === 'settings')
     return `<header class="vhead">${lead || '<span style="width:8px"></span>'}<div class="t"><b>${S.screen === 'chats' ? 'Chats' : 'Settings'}</b></div>${S.screen === 'chats' ? `<button class="iconbtn">${ic('search')}</button><button class="iconbtn">${ic('plus')}</button>` : ''}</header>`;
   const p = project();
@@ -341,8 +369,8 @@ function convo() {
       </div>
       <p class="meta">3 h ago · Basalt · 238 tok/s · 1m 32s</p>
     </div></div>
-    <div class="todo ${S.todo ? '' : 'folded'}"><button class="grab" data-act="todo" title="${S.todo ? 'Fold' : 'Unfold'} the to-do list"><i></i></button><span class="count">2 of 4</span>
-      <ol>${items.map(([c, t]) => `<li class="${c}"><span class="box">${c === 'done' ? '✓' : ''}</span>${t}</li>`).join('')}</ol></div>
+    <div class="todo ${S.todo ? '' : 'folded'}"><button class="grab" data-act="todo" title="${S.todo ? 'Fold' : 'Unfold'} the to-do list"><i></i></button>
+      <ol>${items.map(([c, t]) => `<li class="${c}"><span class="box">${c === 'done' ? '✓' : ''}</span><span>${t}</span>${c === 'now' ? '<span class="cnt">2 of 4</span>' : ''}</li>`).join('')}</ol></div>
     <footer class="composer"><div class="inputwrap"><div class="ph">Enter to send, Shift+Enter for a new line</div>
       <div class="chips"><button class="chip">${ic('plus', 'sm')}</button><span class="chip">Effort: Medium</span><button class="mic">${ic('mic', 'sm')}</button><button class="send">${ic('send', 'sm')}</button></div></div></footer>
   </div>`;
@@ -378,7 +406,7 @@ function sideNav() {
 
 const isLarge = () => S.device === 'ipad' && S.orient === 'landscape';
 
-function render() {
+function render(enter = false) {
   const [w0, h0] = SIZE[S.device], land = S.orient === 'landscape';
   const [w, h] = land ? [h0, w0] : [w0, h0];
   const dev = $('#device');
@@ -407,39 +435,62 @@ function render() {
       <button class="navrow">${ic('folder', 'sm')} Folders…</button>${project() ? `<button class="navrow">${ic('file', 'sm')} Edit PROJECT.md</button>` : ''}<button class="navrow">${ic('search', 'sm')} Rename</button>
     </div>
     <div class="sheet ${S.sheet ? 'open' : ''}"><button class="grab" data-act="close"><i></i></button>
-      <div class="seg" style="margin:0 6px 8px">${wsTabs().map(t => `<button data-sheet="${t}" class="${S.sheet === t ? 'on' : ''}" style="flex:1">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-      <div class="list" style="display:flex;flex-direction:column;min-height:300px">${S.sheet === 'browser' ? browser(true) : S.sheet === 'run' ? run() : files()}</div></div>`;
+      <div class="seg" style="margin:0 6px 8px">${wsTabs().map(t => `<button data-sheet="${t}" class="${S.sheetTab === t ? 'on' : ''}" style="flex:1">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
+      <div class="list" style="display:flex;flex-direction:column;min-height:300px">${S.sheetTab === 'browser' ? browser(true) : S.sheetTab === 'run' ? run() : files()}</div></div>`;
+  app.classList.toggle('navopen', S.nav);
+  if (enter) app.querySelector('.body').classList.add('enter');
   document.querySelectorAll('.bar .seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[seg.dataset.set] === b.dataset.v)));
 }
 
+// What only opens, closes or flips changes classes in place, so it animates; a new screen is drawn again.
+function sync() {
+  const app = $('#app'), all = (q, f) => app.querySelectorAll(q).forEach(f);
+  app.classList.toggle('navopen', S.nav);
+  app.querySelector('.side:not(.drawer)')?.classList.toggle('collapsed', !S.nav);
+  app.querySelector('.drawer')?.classList.toggle('open', S.drawer);
+  app.querySelector('.scrim')?.classList.toggle('on', S.drawer || !!S.sheet);
+  app.querySelector('.ws')?.classList.toggle('collapsed', !S.ws);
+  app.querySelector('.todo')?.classList.toggle('folded', !S.todo);
+  app.querySelector('.menu')?.classList.toggle('open', S.menu);
+  app.querySelector('.sheet')?.classList.toggle('open', !!S.sheet);
+  all('.bx-pop', el => el.classList.toggle('open', S.bxPop));
+  all('.bx-tray', el => el.classList.toggle('open', S.keys));
+  all('.bx-model', el => el.classList.toggle('off', !S.follow));
+  all('.vhead [data-act="ws"]', el => el.classList.toggle('on', S.ws));
+  for (const [act, on] of [['keys', S.keys], ['follow', S.follow], ['mouse', S.mouse], ['projects', S.projects]])
+    all(`[data-act="${act}"]`, el => el.classList.toggle('on', on));
+}
+const later = f => requestAnimationFrame(() => requestAnimationFrame(f)); // after the new markup has painted, so the change animates
+
 document.addEventListener('click', e => {
   const pg = e.target.closest('.bx-page');
-  if (pg && !e.target.closest('button')) { const b = pg.getBoundingClientRect(), k = b.width / pg.offsetWidth; const d = document.createElement('div'); d.className = 'ripple'; d.style.left = (e.clientX - b.left) / k + 'px'; d.style.top = (e.clientY - b.top) / k + 'px'; pg.append(d); setTimeout(() => d.remove(), 700); return; }
+  if (pg && !pg.querySelector('.bx-img') && !e.target.closest('button')) { const b = pg.getBoundingClientRect(), k = b.width / pg.offsetWidth; const d = document.createElement('div'); d.className = 'ripple'; d.style.left = (e.clientX - b.left) / k + 'px'; d.style.top = (e.clientY - b.top + pg.scrollTop * k) / k + 'px'; pg.append(d); setTimeout(() => d.remove(), 700); return; }
   const t = e.target.closest('button, .scrim');
-  if (!t) { if (S.menu) { S.menu = false; render(); } return; }
+  if (!t) { if (S.menu || S.bxPop) { S.menu = S.bxPop = false; sync(); } return; }
   const set = t.closest('.bar .seg');
-  if (set) { S[set.dataset.set] = t.dataset.v; S.drawer = S.menu = false; S.sheet = ''; render(); return; }
-  const a = t.dataset.act;
-  if (a === 'tap') return;
-  if (a === 'nav') S.nav = !S.nav;
-  else if (a === 'drawer') S.drawer = true;
-  else if (a === 'back') { S.screen = S.screen === 'browser' ? 'code' : 'chats'; }
-  else if (a === 'ws') S.ws = !S.ws;
-  else if (a === 'todo') S.todo = !S.todo;
-  else if (a === 'menu') { S.menu = !S.menu; render(); return; }
-  else if (a === 'close') { S.drawer = false; S.sheet = ''; }
-  else if (a === 'projects') { S.projects = !S.projects; }
-  else if (a === 'keys') S.keys = !S.keys;
-  else if (a === 'follow') S.follow = !S.follow;
-  else if (a === 'mouse') S.mouse = !S.mouse;
-  else if (a === 'bxpop') { S.bxPop = !S.bxPop; render(); return; }
+  if (set) { S[set.dataset.set] = t.dataset.v; S.drawer = S.menu = S.bxPop = false; S.sheet = ''; render(true); return; }
+  const a = t.dataset.act, flips = { nav: 'nav', ws: 'ws', todo: 'todo', keys: 'keys', follow: 'follow', mouse: 'mouse', projects: 'projects', menu: 'menu', bxpop: 'bxPop' };
+  if (a in flips) {
+    S[flips[a]] = !S[flips[a]];
+    if (a !== 'menu') S.menu = false;
+    if (a !== 'bxpop' && a !== 'follow' && a !== 'mouse') S.bxPop = false;
+    sync(); return;
+  }
+  if (a === 'drawer') { S.drawer = true; sync(); return; }
+  if (a === 'close') { S.drawer = false; S.sheet = ''; sync(); return; }
+  if (t.dataset.sheet) { // the portrait sheet: draw its content, then slide it up
+    const opening = !S.sheet;
+    S.sheetTab = t.dataset.sheet; S.menu = false;
+    if (opening) { render(); S.sheet = S.sheetTab; later(sync); } else { S.sheet = S.sheetTab; render(); }
+    return;
+  }
+  S.menu = S.bxPop = false;
+  if (a === 'back') S.screen = S.screen === 'browser' ? 'code' : 'chats';
   if (t.dataset.tab) S.tab = +t.dataset.tab;
-  if (a !== 'follow' && a !== 'mouse') S.bxPop = false;
-  if (t.dataset.go) { S.sheet = ''; S.screen = t.dataset.go === 'project' && !S.projects ? 'code' : t.dataset.go; S.drawer = false; }
   if (t.dataset.ws) S.wsTab = t.dataset.ws;
-  if (t.dataset.sheet) S.sheet = t.dataset.sheet;
-  S.menu = false;
-  render();
+  const go = t.dataset.go;
+  if (go) { S.sheet = ''; S.drawer = false; S.screen = go === 'project' && !S.projects ? 'code' : go; }
+  render(!!go || a === 'back');
 });
 addEventListener('resize', render);
 render();
