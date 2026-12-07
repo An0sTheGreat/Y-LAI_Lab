@@ -443,10 +443,10 @@ internal sealed class AppSettings
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public string BasaltPreset { get; set; } = "";
 
-    // The launcher's data folder (settings, conversations, worker config): %APPDATA%\Y-LAI Lab, or the old Agent Orchestrator
-    // folder until it has moved (AppRename). AGENT_ORCHESTRATOR_DATA redirects it (used by UI tests so real data stays untouched).
-    public static string DataRoot => AppRename.DataFolder(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"), Directory.Exists);
+    // The launcher's data folder (settings, conversations, worker config). AGENT_ORCHESTRATOR_DATA redirects it (used by
+    // UI tests so real data stays untouched).
+    public static string DataRoot => Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Agent Orchestrator");
 
     // One conversation view: a chat until it works in a folder (then a Code conversation), and the sidebar's Chat and Code sections.
     public const bool Unified = true;

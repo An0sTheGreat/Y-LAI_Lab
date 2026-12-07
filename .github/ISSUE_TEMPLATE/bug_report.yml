@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Y-LAI Lab doesn't work as expected
+description: Something in Agent Orchestrator doesn't work as expected
 labels: [bug]
 body:
   - type: textarea
@@ -34,4 +34,4 @@ body:
     id: logs
     attributes:
       label: Log or screenshot
-      description: Project > Copy run log, or crash.log from %APPDATA%\Y-LAI Lab. Remove anything private first.
+      description: Project > Copy run log, or crash.log from %APPDATA%\Agent Orchestrator. Remove anything private first.

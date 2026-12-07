@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
@@ -23,9 +22,9 @@ public partial class MainWindow
     // Called by App for a normal start; hidden: --tray (Start with Windows).
     internal void InitTray(bool hidden)
     {
-        var tray = _tray = _notifier = new System.Windows.Forms.NotifyIcon { Icon = AppIcon(), Text = "Y-LAI Lab", Visible = true };
+        var tray = _tray = _notifier = new System.Windows.Forms.NotifyIcon { Icon = AppIcon(), Text = "Agent Orchestrator", Visible = true };
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("Open Y-LAI Lab", null, (_, _) => ShowFromTray());
+        menu.Items.Add("Open Agent Orchestrator", null, (_, _) => ShowFromTray());
         menu.Items.Add("Quit", null, (_, _) => Quit());
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) =>
@@ -36,7 +35,7 @@ public partial class MainWindow
         tray.BalloonTipClicked += (_, _) => ShowFromTray();
         Closed += (_, _) => tray.Dispose(); // the tray icon goes with the app
         SourceInitialized += (_, _) => HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(TrayCloseHook);
-        // "Y-LAI Lab.exe --quit" sets this event: the real close, as Quit (a hidden window has no main window to close)
+        // "Agent Orchestrator.exe --quit" sets this event: the real close, as Quit (a hidden window has no main window to close)
         var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEvent);
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(Quit), null, Timeout.Infinite, executeOnlyOnce: false);
         Closed += (_, _) => quit.Dispose();
@@ -75,7 +74,7 @@ public partial class MainWindow
         _systemMonitor?.Stop(); // no polling from the tray; ShowFromTray starts it again if the page is open
         Hide();
         if (!quiet && !_trayTold)
-            _tray.ShowBalloonTip(4000, "Y-LAI Lab is still running", "It keeps working in the tray. Click its icon to open it, or right-click it to quit.",
+            _tray.ShowBalloonTip(4000, "Agent Orchestrator is still running", "It keeps working in the tray. Click its icon to open it, or right-click it to quit.",
                 System.Windows.Forms.ToolTipIcon.None);
         _trayTold = true;
     }
@@ -101,23 +100,7 @@ public partial class MainWindow
     // ---- Start with Windows: the current user's Run key holds "<exe>" --tray while it is on (the key is the truth, not a setting)
 
     internal string _runKey = @"Software\Microsoft\Windows\CurrentVersion\Run"; // --ui-smoke points it elsewhere
-    private const string RunValue = AppRename.NewName;
-
-    // The rename: a Run value under the old name moves to the new name, pointing at the Y-LAI Lab.exe beside the old command's exe
-    // (the published one) when it exists, else at this exe (nothing is written when there is no old value).
-    internal void MigrateRunValue()
-    {
-        using var key = Registry.CurrentUser.CreateSubKey(_runKey);
-        if (key.GetValue(AppRename.OldName) is not object old)
-            return;
-        key.DeleteValue(AppRename.OldName, throwOnMissingValue: false);
-        var exe = Environment.ProcessPath;
-        var quoted = old.ToString() is { Length: > 1 } text && text[0] == '"' ? text[1..].Split('"')[0] : "";
-        if (Path.GetDirectoryName(quoted) is { Length: > 0 } dir && File.Exists(Path.Combine(dir, AppRename.NewName + ".exe")))
-            exe = Path.Combine(dir, AppRename.NewName + ".exe");
-        key.SetValue(RunValue, $"\"{exe}\" --tray");
-        StartupToggle.IsChecked = StartsWithWindows();
-    }
+    private const string RunValue = "Agent Orchestrator";
 
     private bool StartsWithWindows()
     {
@@ -193,37 +176,6 @@ public partial class MainWindow
             using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
                 if (key?.GetValue(RunValue) is not null || StartupToggle.IsChecked != false)
                     return Fail("Start with Windows off left the Run value");
-            // the rename: the old command's folder holds the published Y-LAI Lab.exe: the new value points at it, keeping --tray
-            var published = Path.Combine(Path.GetTempPath(), $"RunValue-smoke-{Guid.NewGuid():N}");
-            try
-            {
-                Directory.CreateDirectory(published);
-                File.WriteAllText(Path.Combine(published, AppRename.NewName + ".exe"), "");
-                using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
-                    key.SetValue(AppRename.OldName, $"\"{Path.Combine(published, AppRename.OldName + ".exe")}\" --tray");
-                MigrateRunValue();
-                using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
-                    if (key?.GetValue(AppRename.OldName) is not null || key?.GetValue(AppRename.NewName) is not string kept || kept != $"\"{Path.Combine(published, AppRename.NewName + ".exe")}\" --tray")
-                        return Fail("the Run value did not follow the published Y-LAI Lab.exe");
-                Console.Error.WriteLine("ui-smoke: Run value follows the published exe ok");
-            }
-            finally { Directory.Delete(published, recursive: true); }
-            using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
-                key.DeleteValue(AppRename.NewName, throwOnMissingValue: false);
-            // no Y-LAI Lab.exe beside the old command: the old name's Run value moves to the new name, pointing at this exe; with none, nothing is written
-            using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
-                key.SetValue(AppRename.OldName, "\"C:\\old\\Agent Orchestrator.exe\" --tray");
-            MigrateRunValue();
-            using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
-                if (key?.GetValue(AppRename.OldName) is not null || key?.GetValue(AppRename.NewName) is not string moved || moved != $"\"{Environment.ProcessPath}\" --tray")
-                    return Fail("the old Run value did not move to the new name");
-            StartupToggle.IsChecked = false;
-            Startup_Click(StartupToggle, new RoutedEventArgs());
-            MigrateRunValue();
-            using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
-                if (key?.GetValue(AppRename.NewName) is not null || key?.GetValue(AppRename.OldName) is not null)
-                    return Fail("migrating with no old Run value wrote one");
-            Console.Error.WriteLine("ui-smoke: Start with Windows rename ok");
             return true;
         }
         finally

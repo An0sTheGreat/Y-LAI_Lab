@@ -1220,7 +1220,7 @@ public partial class MainWindow
             _hubWeights.Child = HubImageCard(recipe, v, selector);
         else if (_hubSelected is { } image && HubLogic.KindOf(image) == HubKind.Image)
         {
-            var unknown = RemoteMuted("Y-LAI Lab doesn't know this model's family, so it can't tell which extra files it needs. Only the model file downloads.");
+            var unknown = RemoteMuted("AO doesn't know this model's family, so it can't tell which extra files it needs. Only the model file downloads.");
             (unknown.Tag, unknown.TextWrapping, unknown.Margin) = ("HubImageUnknown", TextWrapping.Wrap, new Thickness(12, 8, 12, 4));
             _hubWeights.Child = new StackPanel { Children = { new DockPanel { Children = { _hubDlSlot, selector } }, unknown } };
         }
@@ -2344,7 +2344,7 @@ public partial class MainWindow
             var outsideKept = File.Exists(outsideFile);
             deleteDialog!.Close();
             File.Delete(outsideFile);
-            if (recycled.Count != 0 || !outsideKept || refused is not { Visibility: Visibility.Visible } || !refused.Text.StartsWith("Y-LAI Lab only deletes files inside the model folders", StringComparison.Ordinal))
+            if (recycled.Count != 0 || !outsideKept || refused is not { Visibility: Visibility.Visible } || !refused.Text.StartsWith("AO only deletes files inside the model folders", StringComparison.Ordinal))
                 return Fail($"outside the model folders: recycled [{string.Join(", ", recycled)}], kept {outsideKept}, \"{refused?.Text}\"");
             // a junction in a model folder leading out of them: its files are refused too, and stay
             var (away, link) = (Path.Combine(Path.GetTempPath(), $"ao-hub-away-{Environment.ProcessId}"), Path.Combine(imagesDir, "linked"));

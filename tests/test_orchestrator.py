@@ -3779,7 +3779,7 @@ class CodeTests(unittest.TestCase):
             ({**good, "folders": [{"path": "relative/dir", "access": "write"}]}, "Folder 1 is not an existing absolute"),
             ({**good, "folders": [{"path": str(self.root / "missing"), "access": "write"}]}, "Folder 1 is not an existing absolute"),
             ({**good, "folders": [self.folders[0], {"path": str(self.shared), "access": "all"}]}, "Folder 2 access"),
-            ({**good, "folders": [{"path": str(orchestrator.ROOT), "access": "write"}]}, "Folder 1 overlaps the Y-LAI Lab folder"),
+            ({**good, "folders": [{"path": str(orchestrator.ROOT), "access": "write"}]}, "Folder 1 overlaps the Agent Orchestrator"),
             ({**good, "folders": [self.folders[0], {"path": str(orchestrator.ROOT / "prompts"), "access": "write"}]}, "Folder 2 overlaps"),
             ({**good, "folders": [self.folders[0], {"path": str(orchestrator.ROOT.parent), "access": "write"}]}, "Folder 2 overlaps"),
         ]
@@ -5981,7 +5981,7 @@ class LeadRunTests(unittest.TestCase):
             self.assertNotIn("## Done", self.text("STATE.md"))
 
     def test_refuses_to_write_the_orchestrator_folder(self):
-        with self.assertRaisesRegex(orchestrator.WorkflowError, "overlaps the Y-LAI Lab folder"):
+        with self.assertRaisesRegex(orchestrator.WorkflowError, "overlaps the Agent Orchestrator folder"):
             orchestrator.run_lead_project(self.config, orchestrator.ROOT, False)
 
     def test_delegation_inside_the_run(self):

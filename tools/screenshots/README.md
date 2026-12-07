@@ -4,7 +4,7 @@ The phone and iPad pictures in `docs/images/` (`phone-*.png`, `ipad-*.png`) come
 (set `EDGE` to its path if it is not in the default place). Run from the repository root:
 
     dotnet build launcher/AgentOrchestrator
-    node tools/screenshots/shoot.mjs "launcher/AgentOrchestrator/bin/Debug/net8.0-windows10.0.17763.0/Y-LAI Lab.exe" .scratch/raw
+    node tools/screenshots/shoot.mjs "launcher/AgentOrchestrator/bin/Debug/net8.0-windows10.0.17763.0/Agent Orchestrator.exe" .scratch/raw
     node tools/screenshots/frame.mjs .scratch/raw docs/images
 
 - `shoot.mjs` starts the app with `--webapp-dev 48761` (its own sample conversations in a temp folder under `.scratch/`, never

@@ -165,7 +165,7 @@ public partial class MainWindow
         if (_chatBusy || _process is not null)
             return WebCodeError(WebBusy);
         if (_workflowRoot is null)
-            return WebCodeError("The Y-LAI Lab folder was not found");
+            return WebCodeError("The Agent Orchestrator folder was not found");
         if (folder.Length == 0 || !Directory.Exists(folder))
             return WebCodeError("Choose a folder first");
         if (LauncherLogic.OverlapsWorkflowRoot(folder, _workflowRoot))
@@ -204,7 +204,7 @@ public partial class MainWindow
         if (_chatBusy || _process is not null)
             return WebCodeError(WebBusy);
         if (_workflowRoot is null)
-            return WebCodeError("The Y-LAI Lab folder was not found");
+            return WebCodeError("The Agent Orchestrator folder was not found");
         if (folder.Length == 0 || !Directory.Exists(folder))
             return WebCodeError("Choose a folder first");
         if (LauncherLogic.OverlapsWorkflowRoot(folder, _workflowRoot))
@@ -274,7 +274,7 @@ public partial class MainWindow
         if (WebCodeFoldersOf(conv).Any(f => SamePath(f.Path, full)))
             return WebCodeError("That folder is already added");
         if (access == "write" && LauncherLogic.OverlapsWorkflowRoot(full, _workflowRoot))
-            return WebCodeError("The Y-LAI Lab folder can only be added Read only");
+            return WebCodeError("The Agent Orchestrator folder can only be added Read only");
         if (WebOpenCode(conv) is { } refused)
             return refused;
         if (!EnsureCodeConversation(project))

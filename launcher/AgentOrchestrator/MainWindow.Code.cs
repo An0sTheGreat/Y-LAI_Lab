@@ -168,7 +168,7 @@ public partial class MainWindow
         return true;
     }
 
-    private const string WorkflowRootRefusal = "Choose a project folder — the Y-LAI Lab folder itself can't be a Code project";
+    private const string WorkflowRootRefusal = "Choose a project folder — the Agent Orchestrator folder itself can't be a Code project";
 
     // A completed Code turn: its exchange is in the history. When the worker asked for the run (and the folder was not
     // changed meanwhile: the run would start in another folder) the user is asked; only Start starts it. The Start project
@@ -815,7 +815,7 @@ public partial class MainWindow
         // an added folder is one the worker may edit, without asking; the Agent Orchestrator folder only ever Read only
         var access = LauncherLogic.OverlapsWorkflowRoot(path, _workflowRoot) ? "read" : "write";
         if (access == "read")
-            Toast("The Y-LAI Lab folder is added Read only", "#F7C873");
+            Toast("The Agent Orchestrator folder is added Read only", "#F7C873");
         if (!EnsureCodeConversation(project))
             return;
         CodeExtraFolders.Add(new LauncherLogic.CodeFolder(path, access));

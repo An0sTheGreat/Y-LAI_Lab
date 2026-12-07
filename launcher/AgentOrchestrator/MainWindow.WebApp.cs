@@ -1649,7 +1649,7 @@ public partial class MainWindow
             var app = manifest is { Status: 200, Type: "application/manifest+json" } ? JsonNode.Parse(manifest.Body) : null;
             var icons = app?["icons"]?.AsArray().Select(i => $"{i?["src"]}|{i?["sizes"]}|{i?["type"]}|{i?["purpose"]}").ToList() ?? [];
             if ($"{app?["name"]}|{app?["short_name"]}|{app?["start_url"]}|{app?["scope"]}|{app?["display"]}|{app?["background_color"]}|{app?["theme_color"]}" !=
-                "Y-LAI Lab|Y-LAI Lab|/|/|standalone|#1E1E1E|#1E1E1E" ||
+                "Agent Orchestrator|Orchestrator|/|/|standalone|#1E1E1E|#1E1E1E" ||
                 string.Join(",", icons) != "/icons/icon-192.png|192x192|image/png|any,/icons/icon-512.png|512x512|image/png|any,/icons/icon-maskable-512.png|512x512|image/png|maskable")
                 return Fail($"the manifest: {manifest.Status} {manifest.Type} {System.Text.Encoding.UTF8.GetString(manifest.Body)}");
             foreach (var (icon, size) in new[] { ("/icons/icon-192.png", 192), ("/icons/icon-512.png", 512), ("/icons/icon-maskable-512.png", 512), ("/icons/apple-touch-icon.png", 180) })

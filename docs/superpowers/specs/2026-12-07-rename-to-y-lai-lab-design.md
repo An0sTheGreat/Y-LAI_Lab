@@ -52,8 +52,7 @@ then leaves a **directory junction** at the old path pointing to the new one.
 written with the new exe's path (only if Start with Windows was on).
 
 **4. Quit.** `--quit` signals a quit event named from the exe path. During the transition `publish.ps1` quits whichever
-copy is running, by its own exe. `publish.ps1` refuses while either exe runs: the owner closes it, or the publisher asks first
-and then quits it with `--quit` (the owner's "ask before closing" preference).
+copy is running, by its own exe.
 
 **5. Other PCs and the phone.** Each PC migrates itself on its first start of the new build (steps 1-3). Sharing and sync
 use ports and keys, not names: nothing to redo. Windows will ask once to let "Y-LAI Lab" through the firewall, because the

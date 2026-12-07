@@ -1750,7 +1750,7 @@ public partial class MainWindow : Window
                 var asked = false;
                 _restartRecycle = _ => throw new IOException("smoke must not recycle the template");
                 _restartConfirm = _ => { asked = true; return false; };
-                if (RestartProject(_workflowRoot!) || asked || !_log.ToString().Contains("holds the Y-LAI Lab template"))
+                if (RestartProject(_workflowRoot!) || asked || !_log.ToString().Contains("holds the Agent Orchestrator template"))
                     return Fail();
             }
             finally

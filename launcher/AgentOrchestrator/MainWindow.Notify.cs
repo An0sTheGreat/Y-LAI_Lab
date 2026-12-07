@@ -35,7 +35,7 @@ public partial class MainWindow
             return; // the user is looking at it
         if (_notifier is null)
         {
-            _notifier = new System.Windows.Forms.NotifyIcon { Icon = AppIcon(), Text = "Y-LAI Lab", Visible = true };
+            _notifier = new System.Windows.Forms.NotifyIcon { Icon = AppIcon(), Text = "Agent Orchestrator", Visible = true };
             _notifier.BalloonTipClicked += (_, _) =>
             {
                 if (WindowState == WindowState.Minimized)

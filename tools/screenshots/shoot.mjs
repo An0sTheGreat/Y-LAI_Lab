@@ -1,5 +1,5 @@
 // Raw screenshots of the phone/tablet web app, from a throwaway `--webapp-dev` app (its own temp data, never your profile).
-// Usage: node tools/screenshots/shoot.mjs <path to Y-LAI Lab.exe> <raw output folder>
+// Usage: node tools/screenshots/shoot.mjs <path to Agent Orchestrator.exe> <raw output folder>
 // The app's API answers are rewritten on the way to the page (CDP Fetch): demo PCs, a demo account and tailnet, a fake Strata
 // state (the real one is never asked or started) and this PC's name, user and home folder swapped out of every answer.
 import { spawn } from 'node:child_process';
@@ -9,7 +9,7 @@ import path from 'node:path';
 import { edge, sleep, until } from './cdp.mjs';
 
 const [exe, out] = process.argv.slice(2);
-if (!exe || !out) { console.error('usage: node shoot.mjs <Y-LAI Lab.exe> <raw output folder>'); process.exit(2); }
+if (!exe || !out) { console.error('usage: node shoot.mjs <Agent Orchestrator.exe> <raw output folder>'); process.exit(2); }
 const APP = 48761, CDP = 9333, BASE = `http://127.0.0.1:${APP}/`;
 const work = path.resolve(import.meta.dirname, '../../.scratch/screenshots'); // gitignored; deleted at the end
 fs.mkdirSync(path.join(work, 'tmp'), { recursive: true });

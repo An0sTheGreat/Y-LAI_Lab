@@ -820,7 +820,7 @@ public partial class MainWindow
             catch (Exception x) when (x is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException or UriFormatException)
             {
                 failed = x.Message.Contains("No such path") // a primary PC from before /share/estimate
-                    ? "Update Y-LAI Lab on the primary PC to see its memory estimate"
+                    ? "Update Agent Orchestrator on the primary PC to see its memory estimate"
                     : "Can't get the primary PC's memory estimate: " + x.Message;
             }
             if (mine != primaryAsk || !remoteMode())
