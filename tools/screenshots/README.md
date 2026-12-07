@@ -16,6 +16,9 @@ The phone and iPad pictures in `docs/images/` (`phone-*.png`, `ipad-*.png`) come
   same dark background, at 2x, into the output folder.
 - Look at every picture before committing it: no real PC names, accounts, tailnets or paths.
 
+`seed-desktop.py` (the same arguments) also writes a `PROJECT.md` and a sibling `landing-page` folder without one, for the Code view's
+start screens.
+
 `seed.py <data folder> <project folder> <engine folder>` seeds a sample data folder (chats, a Code project, memory, knowledge,
 skills, pictures) for the desktop app's `--screenshots <folder>` mode; it needs Pillow and imports the engine's `memory` and
 `knowledge`. Point `AGENT_ORCHESTRATOR_DATA` at the seeded folder when you run `--screenshots`.

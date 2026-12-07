@@ -9,12 +9,14 @@ trainer or llama.cpp's native trainer can replace `unsloth_sidecar.py` without c
 **Input.** Command line:
 
 ```
-<trainer_python> <sidecar> --profile <out>\profile.json --dataset <file.jsonl> --out <out> --llama-cpp <dir> --max-idle-gb <GB>
+<trainer_python> <sidecar> --profile <out>\profile.json --dataset <file.jsonl> --out <out> --llama-cpp <dir> --max-idle-gb <GB> --idle-wait-seconds <s>
 ```
 
 - `profile.json`: the student profile (`recipe` with `r`, `alpha`, `learning_rate`, `epochs`; `weights_path`, the frozen
   base in Hugging Face form; `chat_template`). `train()` writes it into `<out>`.
 - The dataset: JSONL, one `{"messages": [{"role": ..., "content": ...}, ...]}` per line. Only the replies are trained.
+- `--max-idle-gb` (the `trainer_max_idle_gb` setting, 2.0) and `--idle-wait-seconds` (`trainer_idle_wait_seconds`, 60): the sidecar waits that
+  long for video memory to drop under the limit before it refuses.
 - `<out>`: a staging folder. The working folder is `<out>` too. Nothing in it is a build until the caller makes it one.
 
 **Output** in `<out>`:
@@ -56,7 +58,10 @@ git clone https://github.com/ggml-org/llama.cpp <llama.cpp> && git -C <llama.cpp
 <venv>\Scripts\python -m pip install --no-deps -e <llama.cpp>\gguf-py
 ```
 
-Then set the learning settings `trainer_python` = `<venv>\Scripts\python.exe` and `trainer_llama_cpp` = `<llama.cpp>`.
+`install_runtime.py <learning>\trainer-env [--dry-run]` does all of this (the Learning page's **Install training runtime**
+button runs it): it also fetches llama.cpp b12686's source zip instead of cloning, and writes the two settings below.
+
+By hand, set the learning settings `trainer_python` = `<venv>\Scripts\python.exe` and `trainer_llama_cpp` = `<llama.cpp>`.
 Empty settings mean "training runtime not installed", a failed night.
 
 ### Running it by hand

@@ -77,7 +77,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <summary><b>Workers and models</b></summary>
 
 - Each worker gets its own model with its settings beside it. Save a setup as a preset and switch in one click. The padlock in Model Settings locks a worker so presets leave it alone.
-- **Purposes:** each worker has a purpose (General Communications, Research, Coding, Web Development, Program Development or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
+- **Purposes:** each worker has a purpose (General Communications, Research, Coding, Code Review, Web Development, Program Development or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
 - The chat's worker picker has a **Load** button beside each worker, so you can load its model from the message box.
 - Workflows under **Settings > Models & Agents**: **Lead + Reviewer** (the default) or **Lead + Implementer + Reviewer**.
 - **Model Hub:** browse Hugging Face models, see which fit your graphics card and memory, and download them.

@@ -1,5 +1,7 @@
 # Session handoff — 2026-10-26
 
+> This is a record as of 2026-10-26, not current. The project is now Y-LAI Lab, in a git repo with a full history. For today's state see `README.md`, `CHANGELOG.md`, `docs/reference.md` and `git log`.
+
 Everything changed in this session, in order, written so a fresh chat can continue. Project root: `C:\Programs\Agent Orchestrator` (not a git repo; no history to diff — this file is the record). Test workspace: `C:\Programs\Test Program`.
 
 ## Quick start for the next chat

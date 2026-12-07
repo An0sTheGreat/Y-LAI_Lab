@@ -1,5 +1,7 @@
 # Models Hub: findings from Unsloth Studio, and the plan
 
+> This is a record as of 2026-11-06 (research and the original plan). The Model Hub has since been built; for what it does today see `README.md`.
+
 Researched 2026-11-06 for a "Models Hub" page under Remote API in the launcher. Unsloth Studio is AGPL-3.0:
 this records behaviour and public Hugging Face API facts only. Nothing of its code is to be copied.
 

@@ -1,6 +1,6 @@
 # Phone app
 
-Use Agent Orchestrator from your phone, over Tailscale. It is a web app that opens in the phone's browser and can sit on the home screen like an app. Your chats keep running on the PC.
+Use Y-LAI Lab (formerly Agent Orchestrator) from your phone or iPad, over Tailscale. It is a web app that opens in the browser and can sit on the home screen like an app. Your chats keep running on the PC.
 
 ## What you need
 
@@ -10,7 +10,7 @@ Use Agent Orchestrator from your phone, over Tailscale. It is a web app that ope
 
 ## Turn it on
 
-1. On the PC, open **Settings > General** and switch on **Phone app over Tailscale**.
+1. On the PC, open **Settings > Connections** and switch on **Phone app over Tailscale**.
 2. The address appears (`https://<this PC>.<your tailnet>.ts.net/`) with a **Copy** button and a QR code. Open it on the phone.
 
 ## Add it to the home screen
@@ -19,7 +19,7 @@ Open the address in the phone's browser, then use the browser's menu: **Add to H
 
 ## Switch PCs
 
-Open the drawer (the button at the top left of a page). It lists your other PCs that have the app on. Pick one to switch to it in place.
+Open the drawer (the button at the top left of a page, or swipe right on Chats). It lists your PCs that have the app on, with a dot for online. Pick one to switch to it in place. The phone picks which PC to talk to. Whether that PC is Local or Synced is set on the PC itself.
 
 ## Offline
 
@@ -39,17 +39,26 @@ The desktop follows the phone: opening a conversation or sending a message on th
 ## What it has
 
 - **Chats**: rename, move, archive, projects, and long-press to delete.
-- **Chat**.
+- **Chat**: tools per message (Web search, Research, Tools, Vision), effort, which worker to send to, skills for the turn, and pictures in replies. Type while a reply runs and the message steers it; **Send now** on a queued message interrupts with it. The globe beside the thinking toggle opens the model's Browser.
 - **Code**: the run strip, TODO, the live run, files and diffs, PROJECT.md, extra folders, the terminal and the model's browser.
-- **Images**.
+- **Images**: with Auto Aspect, steps and a Turbo LoRA switch.
 - **Skills**.
-- **Settings**: General, Appearance, Models, Agents (each worker's model settings, presets and the GPU estimate), Remote API, Plugins, Usage & tokens and About.
+- **Drawer**: New chat, your PCs, System monitoring (this PC and your others), **Memory** (add, edit, delete), **Knowledge** (feeds, Fetch now, claims), **Unload all models**, **Start/Stop Strata**, **Start/Stop Basalt** and Settings.
+- **Strata and Basalt sheets**: the same as the PC's popovers. Pick, save and delete presets, set Context and every Engine setting. Starting either picks its worker in Chat and Code. Both start on the primary PC. On a PC connected to a primary, saving or deleting a preset is refused: the presets are the primary's, so change them there.
+- **Settings**: General, Appearance, Models, Agents (each worker's model settings, presets and the GPU estimate), Remote API, Plugins, Voice, Usage & tokens and About.
+
+## Gestures
+
+- Swipe right goes back. On Chats it opens the drawer. It does nothing in a sheet, the viewer, the message box or anything that scrolls sideways.
+- Pull down from the top to refresh.
+- On an iPad the app uses the full width, with the drawer pinned as a sidebar.
 
 ## Limits
 
 These stay on the PC:
 
-- The Models Hub (downloads and the models folder).
+- The Model Hub (downloads and the models folder).
+- Switching a PC between Local and Synced. Do it on the PC.
 - Folder and file pickers on the PC. The phone has its own folder browser for Code.
 - Entering, renaming or removing API keys, and setting up a new custom Remote API server.
 - Sandbox setup.
