@@ -417,6 +417,9 @@ internal sealed class AppSettings
     public bool StrataVision { get; set; } = true;
     public bool StrataProjection { get; set; } = true;
     public int StrataContext { get; set; } = Strata.DefaultContext; // tokens; Strata's own default, 128k
+    // The popover's saved choices (each PC its own: they only fill the controls) and the last picked one's name ("" = Custom).
+    public List<StrataUserPreset> StrataPresets { get; set; } = [];
+    public string StrataUserPreset { get; set; } = "";
     public List<string> FavoriteSkills { get; set; } = []; // skill names starred on the Skills page (any case)
     public bool SlashFavoritesOnly { get; set; } // the "/" list's Show Favorites: only starred skills (commands always show)
     public string StrataProjectionFile { get; set; } = ""; // Projection on: this vector (.gguf) in place of the install's, while it exists; "" = the install's
@@ -597,6 +600,15 @@ internal sealed class BasaltPreset
     public int KvResident { get; set; } // --kv-resident (0: left out)
     public int ResidentGib { get; set; } // --resident-budget-gib (0: left out)
     public int VramReserve { get; set; } // --vram-reserve-mib: VRAM kept free beside the model (0: left out, the engine's 700)
+}
+
+// A named Strata start (the popover's Preset): the toggles and the context. Not StrataPreset, the `strata launch` preset.
+internal sealed class StrataUserPreset
+{
+    public string Name { get; set; } = "";
+    public bool Vision { get; set; } = true;
+    public bool Projection { get; set; } = true;
+    public int Context { get; set; } = Strata.DefaultContext;
 }
 
 // A named snapshot of the worker cards plus each built-in role's roles.<role> object from the project's config.json.

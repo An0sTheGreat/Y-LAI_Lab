@@ -434,11 +434,54 @@ public partial class MainWindow
         if (_strataState == "off")
         {
             body.Children.Add(PopoverHeadline(connected ? "Start Strata on the primary PC" : "Start Strata"));
+            var presetRows = new StackPanel(); // the Preset rows, above the choices they set
+            body.Children.Add(presetRows);
             var (vision, projection, context) = StrataChoices(body);
+            // A preset sets Vision, Projection and Context; any of them changed by hand afterwards is Custom again. This PC's presets,
+            // connected too: they only fill the controls.
+            var (chosen, byHand) = PopoverPresets(presetRows, _settings.StrataPresets, p => p.Name, p => p.Context, _settings.StrataUserPreset, "Saved choices", p =>
+            {
+                vision.IsChecked = p.Vision;
+                projection.IsChecked = p.Projection;
+                context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
+            }, p =>
+            {
+                if (PopoverAsk(_strataPopover!, "Delete preset", $"Delete the preset {p.Name}?", "Delete") is null)
+                    return;
+                _settings.StrataPresets.Remove(p);
+                if (_settings.StrataUserPreset == p.Name)
+                    _settings.StrataUserPreset = "";
+                _settings.Save();
+                _strataPopoverState = null;
+                FillStrataPopover();
+            });
+            foreach (var toggle in new[] { vision, projection })
+            {
+                toggle.Checked += (_, _) => byHand();
+                toggle.Unchecked += (_, _) => byHand();
+            }
+            context.SelectionChanged += (_, _) => byHand();
             var start = Action("Start", "Start Strata", primary: true);
             start.IsDefault = true;
+            PopoverSaveBeside(start).Click += (_, _) =>
+            {
+                var size = (int)((ComboBoxItem)context.SelectedItem).Tag;
+                if (PopoverPresetName(_strataPopover!, $"{(chosen() is { } c ? PresetGroup(c.Name) : "Flash Next")} | {size / 1024}K", _settings.StrataPresets.Select(p => p.Name)) is not { } name)
+                    return;
+                var saved = new StrataUserPreset { Name = name, Vision = vision.IsChecked == true, Projection = projection.IsChecked == true, Context = size };
+                var at = _settings.StrataPresets.FindIndex(p => p.Name == name);
+                if (at >= 0)
+                    _settings.StrataPresets[at] = saved;
+                else
+                    _settings.StrataPresets.Add(saved);
+                _settings.StrataUserPreset = name;
+                _settings.Save();
+                _strataPopoverState = null;
+                FillStrataPopover();
+            };
             start.Click += (_, _) =>
             {
+                _settings.StrataUserPreset = chosen()?.Name ?? "";
                 _settings.StrataContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the toggles by StrataStartAsync
                 var answer = _strataChoice;
                 _strataChoice = null;
@@ -601,6 +644,98 @@ public partial class MainWindow
         rows.Children.Add(PopoverLine());
         rows.Children.Add(new StackPanel { Children = { PopoverHeadline("Context", value), hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
         return context;
+    }
+
+    // A preset's group: its name's part before " | ", or all of it.
+    private static string PresetGroup(string name) => name.Split(" | ", 2)[0];
+
+    // The Preset row ("Custom", then one entry per group) and under it, while a group is picked, the Context Preset slider over
+    // its presets by context, its end sizes below. Moving it applies that preset (apply); the named one is picked to start with.
+    // ByHand, wired to the controls a preset sets, goes back to Custom. delete: a Delete under the slider (null: none).
+    private (Func<T?> Chosen, Action ByHand) PopoverPresets<T>(StackPanel rows, IEnumerable<T> presets, Func<T, string> nameOf, Func<T, int> contextOf,
+        string selected, string hint, Action<T> apply, Action<T>? delete, Func<IEnumerable<T>, string>? tip = null) where T : class
+    {
+        string SizeOf(T p) => nameOf(p).Split(" | ", 2) is [_, var size] ? size : $"{contextOf(p) / 1024}K";
+        TextBlock End()
+        {
+            var t = new TextBlock { FontSize = 11.5 };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            return t;
+        }
+        var box = new ComboBox { Tag = "Preset", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        AutomationProperties.SetName(box, "Preset");
+        box.Items.Add(new ComboBoxItem { Content = "Custom" });
+        foreach (var g in presets.GroupBy(p => PresetGroup(nameOf(p))))
+            box.Items.Add(new ComboBoxItem { Content = g.Key, Tag = g.OrderBy(contextOf).ToList(), ToolTip = tip?.Invoke(g) });
+        PopoverRow(rows, box, "Preset", hint);
+        var sizes = new Slider { Tag = "Context Preset", Minimum = 0, TickFrequency = 1, IsSnapToTickEnabled = true, TickPlacement = TickPlacement.BottomRight, Margin = new Thickness(0, 8, 0, 0) };
+        AutomationProperties.SetName(sizes, "Context Preset");
+        var (value, first, last) = (PopoverBig(""), End(), End());
+        DockPanel.SetDock(last, Dock.Right);
+        var sizeRow = new StackPanel { Visibility = Visibility.Collapsed, Children = { PopoverLine(), PopoverHeadline("Context Preset", value), sizes, new DockPanel { Children = { last, first } } } };
+        rows.Children.Add(sizeRow);
+        T? Chosen() => (box.SelectedItem as ComboBoxItem)?.Tag is List<T> g ? g[(int)sizes.Value] : null;
+        if (delete is not null)
+        {
+            var remove = new Button { Content = "Delete", Tag = "Delete preset", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(10, 3, 10, 3),
+                HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
+            AutomationProperties.SetName(remove, "Delete preset");
+            remove.Click += (_, _) => { if (Chosen() is { } p) delete(p); };
+            sizeRow.Children.Add(remove);
+        }
+        var applying = false;
+        void Apply()
+        {
+            if (Chosen() is not { } p)
+                return;
+            value.Text = SizeOf(p);
+            applying = true;
+            apply(p);
+            applying = false;
+        }
+        // A group picked: its sizes on the slider, at the named preset when it is one of them.
+        box.SelectionChanged += (_, _) =>
+        {
+            var g = (box.SelectedItem as ComboBoxItem)?.Tag as List<T>;
+            sizeRow.Visibility = g is null ? Visibility.Collapsed : Visibility.Visible;
+            if (g is null)
+                return;
+            sizes.Maximum = g.Count - 1;
+            sizes.IsEnabled = g.Count > 1;
+            (first.Text, last.Text) = (SizeOf(g[0]), g.Count > 1 ? SizeOf(g[^1]) : "");
+            sizes.Value = Math.Max(0, g.FindIndex(p => nameOf(p) == selected));
+            Apply();
+        };
+        sizes.ValueChanged += (_, _) => Apply();
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is List<T> g && g.Any(p => nameOf(p) == selected)) ?? box.Items[0];
+        return (Chosen, () => { if (!applying) box.SelectedIndex = 0; });
+    }
+
+    // "Save as preset…" left of the popover's Start, on its row.
+    private Button PopoverSaveBeside(Button start)
+    {
+        var save = new Button { Content = "Save as preset…", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0) };
+        AutomationProperties.SetName(save, "Save as preset");
+        var rows = (Panel)start.Parent;
+        rows.Children.Remove(start);
+        rows.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { save, start } });
+        return save;
+    }
+
+    // Save as preset…'s name, def offered; a name taken is replaced only when that is confirmed. null: cancelled.
+    private string? PopoverPresetName(Popup popover, string def, IEnumerable<string> taken)
+    {
+        if (PopoverAsk(popover, "Save preset", "Name this preset. Names sharing the part before \" | \" are one Preset entry, their sizes on its slider.", "Save", def)?.Trim() is not { Length: > 0 } name)
+            return null;
+        return !taken.Contains(name) || PopoverAsk(popover, "Replace preset", $"Replace the preset {name}?", "Replace") is not null ? name : null;
+    }
+
+    // A question over an open popover: it stays open meanwhile (the dialog taking the focus would close it, dismissing its start).
+    private string? PopoverAsk(Popup popover, string title, string message, string ok, string? input = null)
+    {
+        popover.StaysOpen = true;
+        try { return SidebarAsk(title, message, ok, input); }
+        finally { popover.StaysOpen = false; }
     }
 
     // The primary PC: the other models leave the GPU (as Unload all), then Strata starts as dist/Strata.bat starts it (headless);
@@ -1254,6 +1389,37 @@ public partial class MainWindow
         if (loadShown is not (Visibility.Visible, "Loading Coder…") || turnShown.Visibility != Visibility.Visible || !turnShown.Text.StartsWith("Loading the Lead model…")
             || ChatStrataSpin.Visibility == Visibility.Visible)
             return Fail($"a model loading: Load models {loadShown}, a turn's load {turnShown}, after {ChatStrataSpin.Visibility}");
+
+        // Presets: a group's slider (by context) applies Vision, Projection and Context; a toggle by hand is Custom again; Save as
+        // preset… keeps the controls' values and shows it chosen; Delete removes it.
+        _settings.StrataPresets = [new() { Name = "Flash Next | 256K", Vision = true, Projection = false, Context = 262144 }, new() { Name = "Flash Next | 64K", Vision = false, Projection = true, Context = 65536 }];
+        (_settings.StrataUserPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext) = ("", true, true, 131072);
+        SmokeClick(StrataPill);
+        if (_strataPopover is not { IsOpen: true, Child: var presetCard } || SmokeFind<ComboBox>(presetCard, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2, SelectedIndex: 0 } presetBox
+            || SmokeFind<Slider>(presetCard, s => "Context Preset".Equals(s.Tag)) is not { } presetSlider || SmokeFind<ComboBox>(presetCard, c => "Context".Equals(c.Tag)) is not { } presetContext
+            || SmokeFind<ToggleButton>(presetCard, t => "Vision".Equals(t.Tag)) is not { } presetVision || SmokeFind<ToggleButton>(presetCard, t => "Projection".Equals(t.Tag)) is not { } presetProjection)
+            return Fail("presets: the popover does not show Preset (Custom, Flash Next) and the Context Preset slider");
+        presetBox.SelectedIndex = 1;
+        if (presetSlider.Value != 0 || (presetVision.IsChecked, presetProjection.IsChecked) != (false, true) || (presetContext.SelectedItem as ComboBoxItem)?.Tag is not 65536)
+            return Fail("presets: Flash Next did not apply its 64K preset first");
+        presetSlider.Value = 1;
+        if ((presetVision.IsChecked, presetProjection.IsChecked) != (true, false) || (presetContext.SelectedItem as ComboBoxItem)?.Tag is not 262144 || presetBox.SelectedIndex != 1)
+            return Fail("presets: the slider at 1 did not apply the 256K preset");
+        presetProjection.IsChecked = true;
+        if (presetBox.SelectedIndex != 0)
+            return Fail("presets: Projection by hand did not go back to Custom");
+        var ask = _codeChoice;
+        _codeChoice = _ => "Mine | 256K"; // the name, and yes
+        SmokeClick(SmokeFind<Button>(presetCard, b => b.Content as string == "Save as preset…")!);
+        if (_settings.StrataPresets.Find(p => p.Name == "Mine | 256K") is not { Vision: true, Projection: true, Context: 262144 } || AppSettings.Load() is not { StrataUserPreset: "Mine | 256K", StrataPresets.Count: 3 }
+            || _strataPopover is not { IsOpen: true, Child: var savedCard } || SmokeFind<ComboBox>(savedCard, c => "Preset".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "Mine" } })
+            return Fail("presets: Save as preset did not add Mine | 256K with the controls' values, chosen");
+        SmokeClick(SmokeFind<Button>(savedCard, b => "Delete preset".Equals(b.Tag))!);
+        _codeChoice = ask;
+        if (_settings.StrataPresets.Count != 2 || AppSettings.Load() is not { StrataUserPreset: "", StrataPresets.Count: 2 } || _strataPopover is not { Child: var deletedCard }
+            || SmokeFind<ComboBox>(deletedCard, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2, SelectedIndex: 0 })
+            return Fail("presets: Delete did not remove Mine | 256K");
+        _strataPopover.IsOpen = false;
         return true;
     }
 }

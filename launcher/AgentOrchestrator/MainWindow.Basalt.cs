@@ -584,29 +584,14 @@ public partial class MainWindow
             var dir = connected ? "the primary PC's models folder" : BasaltModelsDir;
             if (!connected) // a connected PC lists the primary's (BasaltFromPrimary)
                 _basaltPacks = Basalt.FindPacks(dir);
-            ComboBox? model = null, preset = null;
-            // Presets named "Model | size" share one Preset entry (the part before " | "); the Context Preset slider picks the size.
-            Slider? sizes = null;
-            StackPanel? sizeRow = null;
-            TextBlock? sizeValue = null, sizeFirst = null, sizeLast = null;
-            static string SizeOf(BasaltPreset p) => p.Name.Split(" | ", 2) is [_, var size] ? size : $"{p.Context / 1024}K";
-            BasaltPreset? Chosen() => (preset?.SelectedItem as ComboBoxItem)?.Tag is List<BasaltPreset> g ? g[(int)sizes!.Value] : null;
+            ComboBox? model = null;
+            Func<BasaltPreset?>? chosen = null;
+            var presetRows = new StackPanel(); // the Preset rows, above Model; filled once the controls a preset sets exist
             if (_basaltPacks.Count == 0)
                 body.Children.Add(Line($"No Basalt model found in {dir}", top: 12));
             else
             {
-                preset = new ComboBox { Tag = "Preset", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-                AutomationProperties.SetName(preset, "Preset");
-                preset.Items.Add(new ComboBoxItem { Content = "Custom" });
-                foreach (var g in BasaltPresetsFor(BasaltPresetList(), _basaltPacks).GroupBy(p => p.Name.Split(" | ", 2)[0]))
-                    preset.Items.Add(new ComboBoxItem { Content = g.Key, Tag = g.ToList(), ToolTip = string.Join("\n", g.Select(p => p.Pack).Distinct()) });
-                PopoverRow(body, preset, "Preset", "Saved choices, speed settings included");
-                sizes = new Slider { Tag = "Context Preset", Minimum = 0, TickFrequency = 1, IsSnapToTickEnabled = true, TickPlacement = TickPlacement.BottomRight, Margin = new Thickness(0, 8, 0, 0) };
-                AutomationProperties.SetName(sizes, "Context Preset");
-                (sizeValue, sizeFirst, sizeLast) = (PopoverBig(""), Line(""), Line(""));
-                DockPanel.SetDock(sizeLast, Dock.Right);
-                sizeRow = new StackPanel { Visibility = Visibility.Collapsed, Children = { PopoverLine(), PopoverHeadline("Context Preset", sizeValue), sizes, new DockPanel { Children = { sizeLast, sizeFirst } } } };
-                body.Children.Add(sizeRow);
+                body.Children.Add(presetRows);
                 model = new ComboBox { Tag = "Model", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(model, "Model");
                 foreach (var pack in _basaltPacks)
@@ -627,48 +612,61 @@ public partial class MainWindow
                 SelectRam(ram, _settings.BasaltRamReserve);
                 PopoverRow(body, ram, "RAM reserve", "RAM kept free for other programs; replies stop when free RAM stays under it. Off: never stopped, as Strata");
             }
-            if (preset is not null)
+            BasaltPreset? last = null; // the preset last applied: one saved from here keeps its speed settings
+            if (model is not null)
             {
-                // A preset sets Model, Vision and Context; any of them changed by hand afterwards is Custom again.
-                var applying = false;
-                void Apply()
-                {
-                    if (Chosen() is not { } p)
-                        return;
-                    sizeValue!.Text = SizeOf(p);
-                    applying = true;
-                    model!.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
-                    vision.IsChecked = p.Vision;
-                    context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
-                    if (ram is not null)
-                        SelectRam(ram, p.RamReserve);
-                    applying = false;
-                }
-                // A model picked: its sizes on the slider, at the saved preset when it is one of them.
-                preset.SelectionChanged += (_, _) =>
-                {
-                    var g = (preset.SelectedItem as ComboBoxItem)?.Tag as List<BasaltPreset>;
-                    sizeRow!.Visibility = g is null ? Visibility.Collapsed : Visibility.Visible;
-                    if (g is null)
-                        return;
-                    sizes!.Maximum = g.Count - 1;
-                    sizes.IsEnabled = g.Count > 1;
-                    (sizeFirst!.Text, sizeLast!.Text) = (SizeOf(g[0]), g.Count > 1 ? SizeOf(g[^1]) : "");
-                    sizes.Value = Math.Max(0, g.FindIndex(p => p.Name == _settings.BasaltPreset));
-                    Apply();
-                };
-                sizes!.ValueChanged += (_, _) => Apply();
-                void ByHand() { if (!applying) preset.SelectedIndex = 0; }
-                model!.SelectionChanged += (_, _) => ByHand();
-                context.SelectionChanged += (_, _) => ByHand();
+                // A preset sets Model, Vision, Context and the RAM reserve; any of them changed by hand afterwards is Custom again. A
+                // connected PC lists the primary's and can't change them.
+                (chosen, var byHand) = PopoverPresets(presetRows, BasaltPresetsFor(BasaltPresetList(), _basaltPacks), p => p.Name, p => p.Context, _settings.BasaltPreset,
+                    "Saved choices, speed settings included", p =>
+                    {
+                        last = p;
+                        model.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
+                        vision.IsChecked = p.Vision;
+                        context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
+                        if (ram is not null)
+                            SelectRam(ram, p.RamReserve);
+                    }, connected ? null : p =>
+                    {
+                        if (PopoverAsk(_basaltPopover!, "Delete preset", $"Delete the preset {p.Name}?", "Delete") is null)
+                            return;
+                        _settings.BasaltPresets.Remove(p);
+                        if (_settings.BasaltPreset == p.Name)
+                            _settings.BasaltPreset = "";
+                        _settings.Save();
+                        _basaltPopoverState = null;
+                        FillBasaltPopover();
+                    }, g => string.Join("\n", g.Select(p => p.Pack).Distinct()));
+                model.SelectionChanged += (_, _) => byHand();
+                context.SelectionChanged += (_, _) => byHand();
                 if (ram is not null)
-                    ram.SelectionChanged += (_, _) => ByHand();
-                vision.Checked += (_, _) => ByHand();
-                vision.Unchecked += (_, _) => ByHand();
-                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is List<BasaltPreset> g && g.Any(p => p.Name == _settings.BasaltPreset)) ?? preset.Items[0];
+                    ram.SelectionChanged += (_, _) => byHand();
+                vision.Checked += (_, _) => byHand();
+                vision.Unchecked += (_, _) => byHand();
             }
             var start = Action("Start", "Start Basalt", primary: true);
             (start.IsDefault, start.IsEnabled) = (true, model is not null);
+            if (model is not null && ram is not null) // ram: not on a connected PC
+                PopoverSaveBeside(start).Click += (_, _) =>
+                {
+                    // the controls' Model, Vision, Context and RAM reserve; the speed settings of the preset last applied, else the saved ones
+                    var (pack, size) = ((string)((ComboBoxItem)model.SelectedItem).Tag, (int)((ComboBoxItem)context.SelectedItem).Tag);
+                    if (PopoverPresetName(_basaltPopover!, $"{(chosen!() is { } c ? PresetGroup(c.Name) : Basalt.PackName(pack))} | {size / 1024}K", _settings.BasaltPresets.Select(p => p.Name)) is not { } name)
+                        return;
+                    var from = last ?? new BasaltPreset { Kv = _settings.BasaltKv, Spec = _settings.BasaltSpec, OneAtATime = _settings.BasaltOneAtATime,
+                        KvResident = _settings.BasaltKvResident, ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve };
+                    var saved = new BasaltPreset { Name = name, Pack = pack, Vision = vision.IsChecked == true, Context = size, RamReserve = (int)((ComboBoxItem)ram.SelectedItem).Tag,
+                        Kv = from.Kv, Spec = from.Spec, OneAtATime = from.OneAtATime, KvResident = from.KvResident, ResidentGib = from.ResidentGib, VramReserve = from.VramReserve };
+                    var at = _settings.BasaltPresets.FindIndex(p => p.Name == name);
+                    if (at >= 0)
+                        _settings.BasaltPresets[at] = saved;
+                    else
+                        _settings.BasaltPresets.Add(saved);
+                    _settings.BasaltPreset = name;
+                    _settings.Save();
+                    _basaltPopoverState = null;
+                    FillBasaltPopover();
+                };
             start.Click += (_, _) =>
             {
                 _settings.BasaltContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the others by BasaltStartAsync
@@ -676,7 +674,7 @@ public partial class MainWindow
                     _settings.BasaltRamReserve = (int)((ComboBoxItem)ram.SelectedItem).Tag;
                 var answer = _basaltChoice;
                 _basaltChoice = null;
-                answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, Chosen()?.Name ?? ""));
+                answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, chosen?.Invoke()?.Name ?? ""));
                 _basaltPopover!.IsOpen = false;
             };
         }
@@ -1340,6 +1338,34 @@ public partial class MainWindow
             context27b.SelectedItem = context27b.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == 65536);
             if (preset27b.SelectedIndex != 0 || slider27b.Parent is not StackPanel { Visibility: Visibility.Collapsed })
                 return Fail("27: Context by hand did not go back to Custom with the slider hidden");
+            _basaltPopover.IsOpen = false;
+
+            // 28. Save as preset…: the controls' Model, Vision, Context and RAM reserve, the speed settings of the preset last applied
+            // (A | 128K, then changed by hand); the popover then shows it chosen. Delete removes it.
+            _settings.BasaltPresets = [new() { Name = "A | 128K", Pack = two, Context = 131072, Spec = 2, KvResident = 5, VramReserve = 900 }];
+            _settings.BasaltPreset = "A | 128K";
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card28 } || SmokeFind<ComboBox>(card28, c => "Preset".Equals(c.Tag)) is not { SelectedIndex: 1 }
+                || SmokeFind<ComboBox>(card28, c => "Context".Equals(c.Tag)) is not { } context28 || SmokeFind<ComboBox>(card28, c => "RAM reserve".Equals(c.Tag)) is not { } ram28
+                || SmokeFind<ComboBox>(card28, c => "Model".Equals(c.Tag)) is not { } model28 || SmokeFind<ToggleButton>(card28, t => "Vision".Equals(t.Tag)) is not { } vision28)
+                return Fail("28: the popover did not open on A | 128K");
+            model28.SelectedItem = model28.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "one");
+            vision28.IsChecked = false;
+            context28.SelectedItem = context28.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == 65536);
+            ram28.SelectedItem = ram28.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "6 GB");
+            var ask = _codeChoice;
+            _codeChoice = _ => "B | 64K"; // the name, and yes
+            SmokeClick(SmokeFind<Button>(card28, b => b.Content as string == "Save as preset…")!);
+            if (_settings.BasaltPresets.Find(p => p.Name == "B | 64K") is not { Context: 65536, Vision: false, RamReserve: 6144, Spec: 2, KvResident: 5, VramReserve: 900 } b28 || b28.Pack != one
+                || AppSettings.Load() is not { BasaltPreset: "B | 64K", BasaltPresets.Count: 2 }
+                || _basaltPopover is not { IsOpen: true, Child: var card28b } || SmokeFind<ComboBox>(card28b, c => "Preset".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "B" } }
+                || SmokeFind<ComboBox>(card28b, c => "Context".Equals(c.Tag))?.SelectedItem is not ComboBoxItem { Tag: 65536 })
+                return Fail("28: Save as preset did not add B | 64K with the controls' values and A's speed settings, chosen");
+            SmokeClick(SmokeFind<Button>(card28b, b => "Delete preset".Equals(b.Tag))!);
+            _codeChoice = ask;
+            if (_settings.BasaltPresets.Any(p => p.Name == "B | 64K") || AppSettings.Load() is not { BasaltPreset: "", BasaltPresets.Count: 1 } || _basaltPopover is not { Child: var card28c }
+                || SmokeFind<ComboBox>(card28c, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2, SelectedIndex: 0 })
+                return Fail("28: Delete did not remove B | 64K");
             _basaltPopover.IsOpen = false;
             return true;
         }
