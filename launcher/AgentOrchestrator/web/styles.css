@@ -572,31 +572,48 @@ body.landscape .drawer { padding-top: 0; }
 button.filerow { width: 100%; text-align: left; }
 .crumbs { font-size: 11.5px; color: var(--muted); margin: 0 0 6px; }
 
-/* browser pane */
-.browsertabs { display: flex; align-items: center; gap: 6px; padding: 8px 12px 0; background: var(--bg); }
-.btab { font-size: 11.5px; padding: 6px 10px; border-radius: 8px 8px 0 0; background: var(--field); border: 1px solid var(--border); border-bottom: 0; color: var(--muted); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.btab.on { background: var(--card); color: var(--text); }
-.browserbar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
-.url { flex: 1; font-size: 11.5px; color: var(--muted); background: var(--field); border: 1px solid var(--border); border-radius: 20px; padding: 5px 11px; }
+/* the browser (tools.js): tabs and the address on one line, the PC page edge to edge below (the shot fits, letterboxed), the
+   Keyboard tray and the bar (Keyboard, Follow the model, reload, ⋯) under it; in landscape and on the iPad the bar sits in the
+   Browser screen's header; in the workspace (#pane-browser) only the tabs, the address and the page */
+#browserbody { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.bx-top { display: flex; align-items: center; gap: 4px; padding: 6px 8px; flex: none; }
+#pane-browser .bx-top, body:not(.landscape):not(.pinned) .bx-top { flex-wrap: wrap; }
+#pane-browser .browsertabs, body:not(.landscape):not(.pinned) .browsertabs { max-width: 100%; flex-basis: 100%; }
+.browsertabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: none; max-width: 45%; }
+.browsertabs::-webkit-scrollbar { display: none; }
+.btab { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 11.5px; padding: 3px 6px 3px 9px; border-radius: 8px; background: var(--field); border: 1px solid var(--border); color: var(--muted); max-width: 150px; white-space: nowrap; }
+.btab.on { background: var(--card); color: var(--text); border-color: #555; }
+.btab button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btabx { opacity: .6; font-size: 10px; }
+.fwd svg { transform: scaleX(-1); }
+.url { flex: 1; font-size: 12px; color: var(--muted); background: var(--field); border: 1px solid var(--border); border-radius: 18px; padding: 5px 12px; }
+input.url { min-width: 0; color: var(--text); outline: none; }
+#pane-browser .bxfull, #pane-browser :is(.bx-tray, .bx-bar) { display: none; }
+.bx-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #0e0e0e; cursor: crosshair; }
+.bx-stage img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.bx-stage > .muted { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 18px; text-align: center; cursor: default; }
+.ripple { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; animation: rip .6s ease-out forwards; }
+@keyframes rip { from { transform: scale(.4); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+.bx-model { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); transition: opacity .3s, transform .4s var(--spring); background: rgba(20, 20, 20, .85); border: 1px solid var(--border); border-radius: 14px; padding: 3px 10px; font-size: 11px; color: #ddd; display: flex; align-items: center; gap: 6px; pointer-events: none; white-space: nowrap; }
+.bx-model.off { opacity: 0; transform: translate(-50%, 8px); }
+.bx-model i { width: 7px; height: 7px; border-radius: 50%; background: var(--green, #3ddc84); }
+.bx-tray { flex: none; display: grid; grid-template-rows: 0fr; transition: grid-template-rows .4s var(--ios), opacity .3s; opacity: 0; }
+.bx-tray > div { overflow: hidden; min-height: 0; padding: 0 10px; }
+.bx-tray.open { grid-template-rows: 1fr; opacity: 1; }
+.bx-tray.open > div { padding-top: 8px; padding-bottom: 10px; }
+.bx-tray .keys { margin-top: 6px; }
+.bx-bar { flex: none; position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px 12px; }
+.vhead .bx-bar { padding: 0; margin-left: auto; }
+.bx-gap { flex: 1; }
+.bx-pop { position: absolute; right: 6px; bottom: calc(100% + 2px); width: 290px; max-width: calc(100vw - 20px); background: #2b2b2b; border: 1px solid var(--border); border-radius: 12px; padding: 2px 12px 10px; z-index: 7; box-shadow: 0 16px 40px rgba(0, 0, 0, .5); opacity: 0; transform: scale(.92); transform-origin: bottom right; pointer-events: none; transition: opacity .2s, transform .3s var(--spring); }
+.vhead .bx-pop { right: 0; top: calc(100% + 6px); bottom: auto; transform-origin: top right; }
+.bx-pop.open { opacity: 1; transform: none; pointer-events: auto; }
+.bx-pop .hintline { margin-top: 4px; }
 .page { margin: 12px 14px; background: linear-gradient(180deg, #232323, #1a1a1a); border: 1px solid var(--border); border-radius: var(--r-card); padding: 18px 16px 12px; position: relative; overflow: hidden; }
 .page-city { font-family: var(--display); font-size: 17px; margin: 0; }
 .page-temp { font-family: var(--display); font-size: 44px; line-height: 1; margin: 2px 0 0; }
 .page-cond { font-size: 11.5px; color: var(--muted); margin: 4px 0 0; }
 .chart { width: 100%; height: 84px; margin-top: 10px; display: block; }
-.clickring { position: absolute; right: 84px; top: 158px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--accent); opacity: .8; }
-.btab { display: inline-flex; align-items: center; gap: 6px; flex: none; }
-.btab button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.btabx { opacity: .6; font-size: 10px; }
-.browsertabs { overflow-x: auto; scrollbar-width: none; }
-.browsertabs::-webkit-scrollbar { display: none; }
-.fwd svg { transform: scaleX(-1); }
-input.url { min-width: 0; color: var(--text); outline: none; }
-.page.live { padding: 0; min-height: 120px; }
-.page.live img { display: block; width: 100%; height: auto; }
-.page.live > .muted { padding: 18px 16px; margin: 0; }
-.page.live .clickring { right: auto; transform: translate(-50%, -50%); pointer-events: none; }
-#browserbody .pad { padding: 0 14px 14px; }
-.pad > .rowline { border-bottom: 0; }
 
 /* ============================== settings bits ============================== */
 .radiorow { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; padding: 9px 8px; border-radius: var(--r-ctl); }

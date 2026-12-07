@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, barUrl, typedUrl, wsClamp, WS_MIN } from '../js/tools.js';
+import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, containRect, barUrl, typedUrl, wsClamp, WS_MIN } from '../js/tools.js';
 
 const feed = (...chunks) => termText(chunks.reduce(termFeed, termEmpty()));
 
@@ -40,11 +40,23 @@ test('termMerge: appends since the last seq; a seq behind it starts over', () =>
   assert.deepEqual([termText(t), since], ['new', 3]);
 });
 
-test('shotPoint: a tap scaled from the drawn size to the shot\'s pixels, kept inside', () => {
+test('shotPoint: a tap scaled from the drawn size to the shot\'s pixels, kept inside; off the picture, nothing', () => {
   const rect = { left: 10, top: 100, width: 360, height: 225 };
   assert.deepEqual(shotPoint(190, 212.5, rect, 1280, 800), { x: 640, y: 400 });
   assert.deepEqual(shotPoint(10, 100, rect, 1280, 800), { x: 0, y: 0 });
-  assert.deepEqual(shotPoint(500, 400, rect, 1280, 800), { x: 1279, y: 799 });
+  assert.deepEqual(shotPoint(370, 325, rect, 1280, 800), { x: 1279, y: 799 });
+  assert.equal(shotPoint(500, 400, rect, 1280, 800), null);
+});
+
+test('containRect / shotPoint: the shot letterboxed (object-fit: contain) in a box of another shape', () => {
+  const tall = { left: 0, top: 0, width: 400, height: 400 }, wide = { left: 20, top: 10, width: 800, height: 200 };
+  assert.deepEqual(containRect(tall, 1280, 800), { left: 0, top: 75, width: 400, height: 250 });
+  assert.deepEqual(containRect(wide, 1280, 800), { left: 260, top: 10, width: 320, height: 200 });
+  assert.deepEqual(shotPoint(200, 200, tall, 1280, 800), { x: 640, y: 400 });
+  assert.deepEqual(shotPoint(0, 75, tall, 1280, 800), { x: 0, y: 0 });
+  assert.equal(shotPoint(200, 50, tall, 1280, 800), null); // the band above the picture
+  assert.equal(shotPoint(100, 100, wide, 1280, 800), null); // the band left of it
+  assert.deepEqual(shotPoint(420, 110, wide, 1280, 800), { x: 640, y: 400 });
 });
 
 test('barUrl shows the address without https:// or a bare host\'s /; typedUrl sends what was typed', () => {

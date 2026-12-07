@@ -249,31 +249,39 @@
               </div>
 
               <div class="pane" id="pane-browser">
-                <div class="vbody nopad" id="browserbody">
-                  <div class="browsertabs" id="btabs"></div>
-                  <div class="browserbar">
-                    <button class="iconbtn sm" id="bback" aria-label="Back"><svg class="ic sm"><use href="#i-back"/></svg></button>
-                    <button class="iconbtn sm fwd" id="bfwd" aria-label="Forward"><svg class="ic sm"><use href="#i-back"/></svg></button>
+                <div class="vbody nopad" id="browserbody"><!-- compact in the workspace (#pane-browser), full in #browserhost; tools.js puts #bbar in the header in landscape and on the iPad -->
+                  <div class="bx-top">
+                    <div class="browsertabs" id="btabs"></div>
+                    <button class="iconbtn sm bxfull" id="bback" aria-label="Back"><svg class="ic sm"><use href="#i-back"/></svg></button>
+                    <button class="iconbtn sm fwd bxfull" id="bfwd" aria-label="Forward"><svg class="ic sm"><use href="#i-back"/></svg></button>
                     <input class="url" id="burl" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" inputmode="url" aria-label="Address">
-                    <button class="iconbtn sm" id="breload" aria-label="Reload"><svg class="ic sm"><use href="#i-globe"/></svg></button>
                   </div>
-                  <div class="page live" id="bpage">
+                  <div class="bx-stage" id="bpage">
                     <img id="bshot" alt="The shown tab" hidden>
                     <p class="muted" id="bnone">No page to show yet.</p>
-                    <span class="clickring" hidden aria-hidden="true"></span>
+                    <span class="bx-model off" id="bmodel" aria-hidden="true"><i></i> Following the model</span>
                   </div>
-                  <div class="pad">
+                  <div class="bx-tray" id="btray"><div>
                     <div class="keyrow"><input id="btype" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type into the page" aria-label="Type into the page"><button class="btn ghost tight" id="btypesend">Type</button></div>
                     <div class="chips wrap keys" id="bkeys"></div>
-                    <div class="rowline">
-                      <div><b>Follow the model</b><small>Each search and page the model reads opens here as it reads it.</small></div>
-                      <button class="switch" id="bfollow" data-switch aria-label="Follow the model"></button>
+                  </div></div>
+                  <div class="bx-bar" id="bbar">
+                    <button class="chip" id="bkbd" aria-expanded="false">⌨ Keyboard</button>
+                    <button class="chip" id="bfollowchip">Follow the model</button>
+                    <span class="bx-gap"></span>
+                    <button class="iconbtn sm" id="breload" aria-label="Reload">↻</button>
+                    <button class="iconbtn sm" id="bmore" aria-label="Browser options" aria-expanded="false"><svg class="ic sm"><use href="#i-more"/></svg></button>
+                    <div class="bx-pop" id="bpop">
+                      <div class="rowline">
+                        <div><b>Follow the model</b><small>Each search and page the model reads opens here as it reads it.</small></div>
+                        <button class="switch" id="bfollow" data-switch aria-label="Follow the model"></button>
+                      </div>
+                      <div class="rowline">
+                        <div><b>Let the model use mouse and keyboard</b><small>Its own pointer and keys; yours stay free.</small></div>
+                        <button class="switch" id="binput" data-switch aria-label="Let the model use mouse and keyboard"></button>
+                      </div>
+                      <p class="hintline">Taps, typing and keys go to the PC's browser as your own input.</p>
                     </div>
-                    <div class="rowline">
-                      <div><b>Let the model use mouse and keyboard</b><small>Its own pointer and keys; yours stay free.</small></div>
-                      <button class="switch" id="binput" data-switch aria-label="Let the model use mouse and keyboard"></button>
-                    </div>
-                    <p class="hintline">Taps, typing and keys go to the PC's browser as your own input.</p>
                   </div>
                 </div>
               </div>

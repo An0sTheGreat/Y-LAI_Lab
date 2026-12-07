@@ -43,11 +43,20 @@ export function termMerge(t, since, r) {
   return { t: termFeed(seq < since ? termEmpty() : t, r?.text || ''), since: seq };
 }
 
-// A tap at (clientX, clientY) on the screenshot drawn in `rect` ({left, top, width, height}) → that point in the shot's own
-// pixels (w × h, the image's natural size), inside it.
-export function shotPoint(clientX, clientY, rect, w, h) {
+// Where a w × h picture shown `object-fit: contain` in `box` ({left, top, width, height}) is drawn: scaled to fit, centred,
+// the rest of the box letterboxed.
+export function containRect(box, w, h) {
+  const k = Math.min(box.width / (w || 1), box.height / (h || 1)), width = w * k, height = h * k;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+}
+
+// A tap at (clientX, clientY) on the screenshot shown `contain` in `box` → that point in the shot's own pixels (w × h, the
+// image's natural size), inside it; null on the letterbox around the picture.
+export function shotPoint(clientX, clientY, box, w, h) {
+  const r = containRect(box, w, h);
+  if (clientX < r.left || clientY < r.top || clientX > r.left + r.width || clientY > r.top + r.height) return null;
   const at = (v, from, size, n) => Math.min(n - 1, Math.max(0, Math.round((v - from) * n / (size || 1))));
-  return { x: at(clientX, rect.left, rect.width, w), y: at(clientY, rect.top, rect.height, h) };
+  return { x: at(clientX, r.left, r.width, w), y: at(clientY, r.top, r.height, h) };
 }
 
 // The URL bar: a tab's address shown without https:// (and a bare host's trailing /); what the user types goes to the PC as
@@ -64,7 +73,9 @@ export const PAGE_KEYS = [['Enter', 'Enter'], ['⌫', 'Backspace'], ['Tab', 'Tab
 export function mountBrowser(host) {
   const body = document.getElementById('browserbody');
   if (body && host && body.parentElement !== host) host.append(body);
+  placeBar();
 }
+let placeBar = () => {}; // the DOM part: the bar under the page, or in the Browser screen's header (landscape, iPad)
 
 // The workspace column's width: no narrower than its first size (`min`), no wider than 60% of the screen (`room`) unless
 // that is narrower still; a missing or unreadable width is the first size.
@@ -148,8 +159,10 @@ if (typeof document !== 'undefined') {
 
   /* the browser pane */
   const page = (() => {
-    const img = $('#bshot'), bar = $('#burl'), ring = $('#bpage .clickring');
-    let state = null, shotUrl = '', loading = false, ringTimer = 0;
+    const img = $('#bshot'), bar = $('#burl'), stage = $('#bpage'), none = $('#bnone');
+    let state = null, shotUrl = '', loading = false;
+    // The shot is shown only once it has decoded (never the broken-image icon); a missing or undecodable one shows #bnone.
+    const showShot = on => { img.hidden = !on; none.hidden = on; if (!on) img.removeAttribute('src'); };
     async function shot() {
       if (loading) return;
       loading = true;
@@ -159,13 +172,14 @@ if (typeof document !== 'undefined') {
         const res = await fetch(api.base + '/api/browser/shot', { credentials: 'omit', cache: 'no-store' });
         if (res.ok) blob = await res.blob();
       } catch { /* the state poll reports a lost PC */ }
+      let url = blob ? URL.createObjectURL(blob) : '';
+      if (url) try { const next = new Image(); next.src = url; await next.decode(); } catch { URL.revokeObjectURL(url); url = ''; }
       loading = false;
-      if (mine !== pc) return;
+      if (mine !== pc) { if (url) URL.revokeObjectURL(url); return; }
       if (shotUrl) URL.revokeObjectURL(shotUrl);
-      shotUrl = blob ? URL.createObjectURL(blob) : '';
-      img.hidden = !blob;
-      if (blob) img.src = shotUrl; else img.removeAttribute('src');
-      $('#bnone').hidden = !!blob;
+      shotUrl = url;
+      if (url) img.src = url;
+      showShot(!!url);
     }
     function draw() {
       const tabs = state.tabs || [], on = tabs.find(t => t.shown);
@@ -174,8 +188,10 @@ if (typeof document !== 'undefined') {
         h('button', { class: 'btabx', 'aria-label': 'Close tab', onclick: () => act('close', { index: t.index }) }, '✕'))),
         h('button', { class: 'iconbtn sm', 'aria-label': 'New tab', onclick: () => act('newtab') }, '+'));
       if (document.activeElement !== bar) bar.value = barUrl(on?.url);
-      $('#bnone').textContent = state.open ? 'No page to show yet.' : 'The browser pane is closed on the PC. + opens a tab.';
+      none.textContent = state.open ? 'No page to show yet.' : 'The browser pane is closed on the PC. + opens a tab.';
       $('#bfollow').classList.toggle('on', !!state.follow);
+      $('#bfollowchip').classList.toggle('on', !!state.follow);
+      $('#bmodel').classList.toggle('off', !state.follow);
       $('#binput').classList.toggle('on', !!state.input);
     }
     async function pull() {
@@ -187,7 +203,7 @@ if (typeof document !== 'undefined') {
       draw();
       shot();
     }
-    const poll = poller($('#bpage'), 3000, pull);
+    const poll = poller(stage, 3000, pull);
     async function act(verb, body) {
       try { await api.post('/api/browser/' + verb, body); } catch (err) { fail(err); return; }
       poll.now();
@@ -203,26 +219,44 @@ if (typeof document !== 'undefined') {
     $('#bback').addEventListener('click', () => act('back'));
     $('#bfwd').addEventListener('click', () => act('forward'));
     $('#breload').addEventListener('click', () => act('reload'));
+    // A tap on the picture clicks there on the PC (a ring shows where); the letterbox around it does nothing.
     img.addEventListener('click', e => {
-      const r = img.getBoundingClientRect(), box = $('#bpage').getBoundingClientRect();
+      const at = shotPoint(e.clientX, e.clientY, img.getBoundingClientRect(), img.naturalWidth, img.naturalHeight);
+      if (!at) return;
+      const box = stage.getBoundingClientRect(), ring = h('span', { class: 'ripple', 'aria-hidden': 'true' });
       ring.style.left = (e.clientX - box.left) + 'px';
       ring.style.top = (e.clientY - box.top) + 'px';
-      ring.hidden = false;
-      clearTimeout(ringTimer);
-      ringTimer = setTimeout(() => { ring.hidden = true; }, 1200);
-      act('tap', shotPoint(e.clientX, e.clientY, r, img.naturalWidth, img.naturalHeight));
+      stage.append(ring);
+      setTimeout(() => ring.remove(), 700);
+      act('tap', at);
     });
     const type = () => { const text = $('#btype').value; if (!text) return; $('#btype').value = ''; act('type', { text }); };
     $('#btypesend').addEventListener('click', type);
     $('#btype').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); type(); } });
     $('#bkeys').replaceChildren(...PAGE_KEYS.map(([label, key]) => h('button', { class: 'chip', onclick: () => act('key', { key }) }, label)));
-    // main.js has flipped the switch already; a refusal flips it back.
-    for (const [sel, name] of [['#bfollow', 'follow'], ['#binput', 'input']]) {
-      $(sel).addEventListener('click', async e => {
-        const sw = e.currentTarget, on = sw.classList.contains('on');
-        try { await api.post('/api/browser/options', { [name]: on }); } catch (err) { sw.classList.toggle('on', !on); fail(err); }
-      });
-    }
+    const options = async (name, on, undo) => {
+      try { await api.post('/api/browser/options', { [name]: on }); poll.now(); } catch (err) { undo(); fail(err); }
+    };
+    // Follow the model is the chip and the ⋯ switch (and the pill on the page); main.js has flipped a switch already; a refusal flips back.
+    const follow = on => { if (state) state.follow = on; $('#bfollowchip').classList.toggle('on', on); $('#bfollow').classList.toggle('on', on); $('#bmodel').classList.toggle('off', !on); };
+    $('#bfollow').addEventListener('click', e => { const on = e.currentTarget.classList.contains('on'); follow(on); options('follow', on, () => follow(!on)); });
+    $('#bfollowchip').addEventListener('click', e => { const on = !e.currentTarget.classList.contains('on'); follow(on); options('follow', on, () => follow(!on)); });
+    $('#binput').addEventListener('click', e => { const sw = e.currentTarget, on = sw.classList.contains('on'); options('input', on, () => sw.classList.toggle('on', !on)); });
+    // Keyboard opens the tray (slides); ⋯ opens the two switches, closed by a tap anywhere else.
+    const tray = $('#btray'), kbd = $('#bkbd'), pop = $('#bpop'), more = $('#bmore');
+    kbd.addEventListener('click', () => { const open = tray.classList.toggle('open'); kbd.classList.toggle('on', open); kbd.setAttribute('aria-expanded', open); });
+    const popOpen = open => { pop.classList.toggle('open', open); more.classList.toggle('on', open); more.setAttribute('aria-expanded', open); };
+    more.addEventListener('click', () => popOpen(!pop.classList.contains('open')));
+    document.addEventListener('click', e => { if (pop.classList.contains('open') && !e.target.closest('#bpop, #bmore')) popOpen(false); });
+    // Phone landscape and iPad: the bar sits at the right of the Browser screen's header, so the page reaches the bottom.
+    const bbar = $('#bbar'), bbody = $('#browserbody'), bhead = $('#view-browser > .vhead');
+    placeBar = () => {
+      const top = bbody.parentElement?.id === 'browserhost' && document.body.matches('.landscape, .pinned');
+      const to = top ? bhead : bbody;
+      if (bbar.parentElement !== to) { popOpen(false); to.append(bbar); }
+    };
+    addEventListener('resize', () => placeBar());
+    placeBar();
     return { stop: poll.stop };
   })();
 
