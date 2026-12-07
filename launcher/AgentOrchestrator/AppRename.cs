@@ -35,18 +35,30 @@ static class AppRename
         string newDir = Path.Combine(appData, NewName), oldDir = Path.Combine(appData, OldName);
         try
         {
-            if (Directory.Exists(newDir) || !Directory.Exists(oldDir) || new DirectoryInfo(oldDir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            var oldAttr = new DirectoryInfo(oldDir).Attributes; // -1 when nothing is at the old path at all; a junction (even a dangling one) has ReparsePoint
+            if (Directory.Exists(newDir))
+            {
+                if ((int)oldAttr == -1) // moved earlier but the junction failed: retry it
+                    MakeJunction(oldDir, newDir);
+                return;
+            }
+            if (!Directory.Exists(oldDir) || oldAttr.HasFlag(FileAttributes.ReparsePoint))
                 return;
             Directory.Move(oldDir, newDir);
-            var mklink = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var arg in new[] { "/c", "mklink", "/J", oldDir, newDir })
-                mklink.ArgumentList.Add(arg);
-            using var process = System.Diagnostics.Process.Start(mklink)!;
-            process.WaitForExit();
-            if (process.ExitCode != 0) // the data has moved whole; only the old path's junction is missing
-                throw new IOException($"mklink /J \"{oldDir}\" \"{newDir}\" exited {process.ExitCode}");
+            MakeJunction(oldDir, newDir);
         }
         catch (Exception x) { App.LogCrash(x); }
+    }
+
+    static void MakeJunction(string link, string target)
+    {
+        var mklink = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "/c", "mklink", "/J", link, target })
+            mklink.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(mklink)!;
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+            throw new IOException($"mklink /J \"{link}\" \"{target}\" exited {process.ExitCode}");
     }
 
     public static void SelfTest()
@@ -93,6 +105,29 @@ static class AppRename
             Migrate(root, Path.Combine(root, "override"));
             Check(Directory.Exists(Old) && !Directory.Exists(New) && !new DirectoryInfo(Old).Attributes.HasFlag(FileAttributes.ReparsePoint),
                 "Migrate: with an override nothing moves");
+        }
+        finally { App.DeleteSmokeData(root); }
+        // only the new folder exists (the junction failed last time): it is retried
+        root = Path.Combine(Path.GetTempPath(), $"AppRename-test-{Guid.NewGuid():N}");
+        (Old, New) = (Path.Combine(root, OldName), Path.Combine(root, NewName));
+        try
+        {
+            Directory.CreateDirectory(New);
+            File.WriteAllText(Path.Combine(New, "a.txt"), "kept");
+            Migrate(root, null);
+            Check(new DirectoryInfo(Old).Attributes.HasFlag(FileAttributes.ReparsePoint) && File.ReadAllText(Path.Combine(Old, "a.txt")) == "kept",
+                "Migrate: the missing junction is retried");
+        }
+        finally { App.DeleteSmokeData(root); }
+        // the old path is already a junction (elsewhere) and there is no new folder: nothing moves
+        root = Path.Combine(Path.GetTempPath(), $"AppRename-test-{Guid.NewGuid():N}");
+        (Old, New) = (Path.Combine(root, OldName), Path.Combine(root, NewName));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "third"));
+            MakeJunction(Old, Path.Combine(root, "third"));
+            Migrate(root, null);
+            Check(new DirectoryInfo(Old).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Directory.Exists(New), "Migrate: a junction at the old path is left alone");
         }
         finally { App.DeleteSmokeData(root); }
     }
