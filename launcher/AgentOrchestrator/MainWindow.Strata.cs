@@ -369,11 +369,7 @@ public partial class MainWindow
     {
         if (_strataPopover is null)
         {
-            var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(14, 12, 14, 14), Width = 340 };
-            card.SetResourceReference(Border.BackgroundProperty, "Card");
-            card.SetResourceReference(Border.BorderBrushProperty, "Border");
-            card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
-            AutomationProperties.SetName(card, "Strata");
+            var card = PopoverCard("Strata");
             var popup = _strataPopover = new Popup { Child = card, PlacementTarget = StrataPill, Placement = PlacementMode.Bottom, VerticalOffset = 6, AllowsTransparency = true,
                 StaysOpen = false, PopupAnimation = PopupAnimation.Fade };
             // the Context dropdown takes the mouse, and StaysOpen=false closes only while the popup holds it: a press in the window closes it (as the image chip)
@@ -425,19 +421,18 @@ public partial class MainWindow
         }
         Button Action(string label, string name, bool primary)
         {
-            var b = new Button { Content = label, Style = (Style)FindResource(primary ? "PrimaryButton" : "GhostButton"), Padding = new Thickness(14, 5, 14, 5), HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 14, 0, 0) };
+            var b = new Button { Content = label, Style = (Style)FindResource(primary ? "PrimaryButton" : "GhostButton"), Padding = new Thickness(14, 5, 14, 5), HorizontalAlignment = HorizontalAlignment.Right };
             if (!primary)
                 b.Foreground = StrataStopBrush;
             AutomationProperties.SetName(b, name);
+            body.Children.Add(PopoverLine());
             body.Children.Add(b);
             return b;
         }
         _strataPopoverLive = null;
         if (_strataState == "off")
         {
-            body.Children.Add(Line(connected ? "Start Strata on the primary PC" : "Start Strata", head: true));
-            body.Children.Add(new Border { Height = 10 });
+            body.Children.Add(PopoverHeadline(connected ? "Start Strata on the primary PC" : "Start Strata"));
             var (vision, projection, context) = StrataChoices(body);
             var start = Action("Start", "Start Strata", primary: true);
             start.IsDefault = true;
@@ -452,7 +447,9 @@ public partial class MainWindow
         }
         else
         {
-            body.Children.Add(Line(_strataState == "starting" ? "Strata is starting" : _strataModel, head: true));
+            body.Children.Add(PopoverHeadline("Strata", PopoverBig(_strataState == "starting" ? "Starting" : "Running")));
+            if (_strataState != "starting")
+                body.Children.Add(Line(_strataModel, head: true, top: 6));
             body.Children.Add(_strataPopoverLive = Line(StrataLive(since), top: 4));
             AutomationProperties.SetName(_strataPopoverLive, "Strata details");
             Action("Stop", "Stop Strata", primary: false).Click += async (_, _) =>
@@ -490,31 +487,76 @@ public partial class MainWindow
     // Vision, Projection and Context, from the saved choices, added to rows.
     private (ToggleButton Vision, ToggleButton Projection, ComboBox Context) StrataChoices(StackPanel rows)
     {
-        var vision = PopoverToggle(rows, "Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision, top: 0);
+        var vision = PopoverToggle(rows, "Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision);
         var projection = PopoverToggle(rows, "Projection", "On: experimental speed projection, layers 4-44", "Off", _settings.StrataProjection);
         return (vision, projection, PopoverContext(rows, _settings.StrataContext));
     }
 
-    // A popover row (Strata's, Basalt's): the name and a muted hint on the left, the control on the right.
-    private static TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint, double top = 12)
+    // The popovers (Strata's, Basalt's) look as the Model Settings card: the panel shade, the large radius, sections in small
+    // capitals with a line between them, dropdowns as pills on the field shade.
+    private static Border PopoverCard(string name)
     {
-        var hintText = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = hint };
+        var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(18, 14, 18, 16), Width = 340 };
+        card.SetResourceReference(Border.BackgroundProperty, "Panel");
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.CornerRadiusProperty, "CardRadius");
+        AutomationProperties.SetName(card, name);
+        return card;
+    }
+
+    // A line across the card between its sections.
+    private static Border PopoverLine()
+    {
+        var line = new Border { Height = 1, Margin = new Thickness(-18, 12, -18, 12) };
+        line.SetResourceReference(Border.BackgroundProperty, "Border");
+        return line;
+    }
+
+    // A section's name in small capitals, its figure (if any) in large type at the right.
+    private DockPanel PopoverHeadline(string name, TextBlock? value = null)
+    {
+        var row = new DockPanel();
+        if (value is not null)
+        {
+            DockPanel.SetDock(value, Dock.Right);
+            row.Children.Add(value);
+        }
+        row.Children.Add(new TextBlock { Text = name.ToUpperInvariant(), Style = (Style)FindResource("SectionHeader"), VerticalAlignment = VerticalAlignment.Center });
+        return row;
+    }
+
+    private TextBlock PopoverBig(string text)
+    {
+        var t = new TextBlock { Text = text, FontSize = 22, FontWeight = FontWeights.Bold, FontFamily = (FontFamily)FindResource("DisplayFont"), VerticalAlignment = VerticalAlignment.Center };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        return t;
+    }
+
+    // A popover row, a line above it: the name and a muted hint on the left, the control on the right.
+    private TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint)
+    {
+        var hintText = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = hint, Margin = new Thickness(0, 3, 0, 0) };
         hintText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        if (control is ComboBox)
+        {
+            control.SetResourceReference(Control.BackgroundProperty, "Field");
+            control.SetResourceReference(Control.BorderBrushProperty, "Border");
+        }
         DockPanel.SetDock(control, Dock.Right);
+        rows.Children.Add(PopoverLine());
         rows.Children.Add(new DockPanel
         {
-            Margin = new Thickness(0, top, 0, 0),
-            Children = { control, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold }, hintText } } },
+            Children = { control, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { PopoverHeadline(name), hintText } } },
         });
         return hintText;
     }
 
     // A toggle row whose hint says what on and off mean.
-    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, double top = 12)
+    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value)
     {
         var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(toggle, name);
-        var hint = PopoverRow(rows, toggle, name, "", top);
+        var hint = PopoverRow(rows, toggle, name, "");
         void Show() => hint.Text = toggle.IsChecked == true ? on : off;
         toggle.Checked += (_, _) => Show();
         toggle.Unchecked += (_, _) => Show();
@@ -523,7 +565,7 @@ public partial class MainWindow
     }
 
     // The Context dropdown (sizes: Strata.Contexts unless given), the saved size selected.
-    private static ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
+    private ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
     {
         var context = new ComboBox { Tag = "Context", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(context, "Context");

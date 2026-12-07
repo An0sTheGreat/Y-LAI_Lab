@@ -517,11 +517,7 @@ public partial class MainWindow
     {
         if (_basaltPopover is null)
         {
-            var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(14, 12, 14, 14), Width = 340 };
-            card.SetResourceReference(Border.BackgroundProperty, "Card");
-            card.SetResourceReference(Border.BorderBrushProperty, "Border");
-            card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
-            AutomationProperties.SetName(card, "Basalt");
+            var card = PopoverCard("Basalt");
             var popup = _basaltPopover = new Popup { Child = card, PlacementTarget = BasaltPill, Placement = PlacementMode.Bottom, VerticalOffset = 6, AllowsTransparency = true,
                 StaysOpen = false, PopupAnimation = PopupAnimation.Fade };
             PreviewMouseDown += (_, _) =>
@@ -571,34 +567,45 @@ public partial class MainWindow
         }
         Button Action(string label, string name, bool primary)
         {
-            var b = new Button { Content = label, Style = (Style)FindResource(primary ? "PrimaryButton" : "GhostButton"), Padding = new Thickness(14, 5, 14, 5), HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 14, 0, 0) };
+            var b = new Button { Content = label, Style = (Style)FindResource(primary ? "PrimaryButton" : "GhostButton"), Padding = new Thickness(14, 5, 14, 5), HorizontalAlignment = HorizontalAlignment.Right };
             if (!primary)
                 b.Foreground = StrataStopBrush;
             AutomationProperties.SetName(b, name);
+            body.Children.Add(PopoverLine());
             body.Children.Add(b);
             return b;
         }
         _basaltPopoverLive = null;
         if (_basaltState == "off")
         {
-            body.Children.Add(Line("Start Basalt", head: true));
-            body.Children.Add(new Border { Height = 10 });
+            body.Children.Add(PopoverHeadline("Start Basalt"));
             var connected = _settings.ShareHost.Length > 0;
             var dir = connected ? "the primary PC's models folder" : BasaltModelsDir;
             if (!connected) // a connected PC lists the primary's (BasaltFromPrimary)
                 _basaltPacks = Basalt.FindPacks(dir);
             ComboBox? model = null, preset = null;
+            // Presets named "Model | size" share one Preset entry (the part before " | "); the Context Preset slider picks the size.
+            Slider? sizes = null;
+            StackPanel? sizeRow = null;
+            TextBlock? sizeValue = null, sizeFirst = null, sizeLast = null;
+            static string SizeOf(BasaltPreset p) => p.Name.Split(" | ", 2) is [_, var size] ? size : $"{p.Context / 1024}K";
+            BasaltPreset? Chosen() => (preset?.SelectedItem as ComboBoxItem)?.Tag is List<BasaltPreset> g ? g[(int)sizes!.Value] : null;
             if (_basaltPacks.Count == 0)
-                body.Children.Add(Line($"No Basalt model found in {dir}"));
+                body.Children.Add(Line($"No Basalt model found in {dir}", top: 12));
             else
             {
                 preset = new ComboBox { Tag = "Preset", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(preset, "Preset");
                 preset.Items.Add(new ComboBoxItem { Content = "Custom" });
-                foreach (var p in BasaltPresetsFor(BasaltPresetList(), _basaltPacks))
-                    preset.Items.Add(new ComboBoxItem { Content = p.Name, Tag = p, ToolTip = p.Pack });
-                PopoverRow(body, preset, "Preset", "Saved choices, speed settings included", top: 0);
+                foreach (var g in BasaltPresetsFor(BasaltPresetList(), _basaltPacks).GroupBy(p => p.Name.Split(" | ", 2)[0]))
+                    preset.Items.Add(new ComboBoxItem { Content = g.Key, Tag = g.ToList(), ToolTip = string.Join("\n", g.Select(p => p.Pack).Distinct()) });
+                PopoverRow(body, preset, "Preset", "Saved choices, speed settings included");
+                sizes = new Slider { Tag = "Context Preset", Minimum = 0, TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(0, 8, 0, 0) };
+                AutomationProperties.SetName(sizes, "Context Preset");
+                (sizeValue, sizeFirst, sizeLast) = (PopoverBig(""), Line(""), Line(""));
+                DockPanel.SetDock(sizeLast, Dock.Right);
+                sizeRow = new StackPanel { Visibility = Visibility.Collapsed, Children = { PopoverLine(), PopoverHeadline("Context Preset", sizeValue), sizes, new DockPanel { Children = { sizeLast, sizeFirst } } } };
+                body.Children.Add(sizeRow);
                 model = new ComboBox { Tag = "Model", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
                 AutomationProperties.SetName(model, "Model");
                 foreach (var pack in _basaltPacks)
@@ -623,10 +630,11 @@ public partial class MainWindow
             {
                 // A preset sets Model, Vision and Context; any of them changed by hand afterwards is Custom again.
                 var applying = false;
-                preset.SelectionChanged += (_, _) =>
+                void Apply()
                 {
-                    if (preset.SelectedItem is not ComboBoxItem { Tag: BasaltPreset p })
+                    if (Chosen() is not { } p)
                         return;
+                    sizeValue!.Text = SizeOf(p);
                     applying = true;
                     model!.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
                     vision.IsChecked = p.Vision;
@@ -634,7 +642,21 @@ public partial class MainWindow
                     if (ram is not null)
                         SelectRam(ram, p.RamReserve);
                     applying = false;
+                }
+                // A model picked: its sizes on the slider, at the saved preset when it is one of them.
+                preset.SelectionChanged += (_, _) =>
+                {
+                    var g = (preset.SelectedItem as ComboBoxItem)?.Tag as List<BasaltPreset>;
+                    sizeRow!.Visibility = g is null ? Visibility.Collapsed : Visibility.Visible;
+                    if (g is null)
+                        return;
+                    sizes!.Maximum = g.Count - 1;
+                    sizes.IsEnabled = g.Count > 1;
+                    (sizeFirst!.Text, sizeLast!.Text) = (SizeOf(g[0]), g.Count > 1 ? SizeOf(g[^1]) : "");
+                    sizes.Value = Math.Max(0, g.FindIndex(p => p.Name == _settings.BasaltPreset));
+                    Apply();
                 };
+                sizes!.ValueChanged += (_, _) => Apply();
                 void ByHand() { if (!applying) preset.SelectedIndex = 0; }
                 model!.SelectionChanged += (_, _) => ByHand();
                 context.SelectionChanged += (_, _) => ByHand();
@@ -642,7 +664,7 @@ public partial class MainWindow
                     ram.SelectionChanged += (_, _) => ByHand();
                 vision.Checked += (_, _) => ByHand();
                 vision.Unchecked += (_, _) => ByHand();
-                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is BasaltPreset p && p.Name == _settings.BasaltPreset) ?? preset.Items[0];
+                preset.SelectedItem = preset.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.Tag is List<BasaltPreset> g && g.Any(p => p.Name == _settings.BasaltPreset)) ?? preset.Items[0];
             }
             var start = Action("Start", "Start Basalt", primary: true);
             (start.IsDefault, start.IsEnabled) = (true, model is not null);
@@ -653,13 +675,15 @@ public partial class MainWindow
                     _settings.BasaltRamReserve = (int)((ComboBoxItem)ram.SelectedItem).Tag;
                 var answer = _basaltChoice;
                 _basaltChoice = null;
-                answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, ((ComboBoxItem?)preset?.SelectedItem)?.Tag is BasaltPreset p ? p.Name : ""));
+                answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, Chosen()?.Name ?? ""));
                 _basaltPopover!.IsOpen = false;
             };
         }
         else
         {
-            body.Children.Add(Line(_basaltState == "starting" ? "Basalt is starting" : _basaltModel.Length > 0 ? _basaltModel : "Basalt", head: true));
+            body.Children.Add(PopoverHeadline("Basalt", PopoverBig(_basaltState == "starting" ? "Starting" : "Running")));
+            if (_basaltState != "starting" && _basaltModel.Length > 0)
+                body.Children.Add(Line(_basaltModel, head: true, top: 6));
             body.Children.Add(_basaltPopoverLive = Line(BasaltLive(since), top: 4));
             AutomationProperties.SetName(_basaltPopoverLive, "Basalt details");
             Action("Stop", "Stop Basalt", primary: false).Click += async (_, _) =>
@@ -853,7 +877,10 @@ public partial class MainWindow
                     if (_basaltPopover is { IsOpen: true, Child: var dialog } && SmokeFind<ToggleButton>(dialog, t => "Vision".Equals(t.Tag)) is { } v)
                     {
                         if (preset is not null && SmokeFind<ComboBox>(dialog, c => "Preset".Equals(c.Tag)) is { } p)
-                            p.SelectedItem = p.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == preset);
+                        {
+                            p.SelectedItem = p.Items.OfType<ComboBoxItem>().First(i => i.Tag is List<BasaltPreset> g && g.Any(x => x.Name == preset));
+                            SmokeFind<Slider>(dialog, s => "Context Preset".Equals(s.Tag))!.Value = ((List<BasaltPreset>)((ComboBoxItem)p.SelectedItem).Tag).FindIndex(x => x.Name == preset);
+                        }
                         v.IsChecked = vision ?? v.IsChecked;
                         if (model is not null && SmokeFind<ComboBox>(dialog, c => "Model".Equals(c.Tag)) is { } m)
                             m.SelectedItem = m.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == model);
@@ -1246,8 +1273,10 @@ public partial class MainWindow
             SmokeClick(BasaltPill);
             if (_basaltPopover is not { IsOpen: true, Child: var card26 } || SmokeFind<ComboBox>(card26, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2 } presetBox
                 || (presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Fast" || SmokeFind<ComboBox>(card26, c => "Model".Equals(c.Tag)) is not { } modelBox
-                || SmokeFind<ComboBox>(card26, c => "RAM reserve".Equals(c.Tag)) is not { Items.Count: 8, SelectedItem: ComboBoxItem { Content: "10 GB" } })
-                return Fail("26: the popover does not show Custom and Fast, Fast chosen with its 10 GB RAM reserve");
+                || SmokeFind<ComboBox>(card26, c => "RAM reserve".Equals(c.Tag)) is not { Items.Count: 8, SelectedItem: ComboBoxItem { Content: "10 GB" } }
+                || SmokeFind<Slider>(card26, s => "Context Preset".Equals(s.Tag)) is not { Maximum: 0, IsEnabled: false, Parent: StackPanel { Visibility: Visibility.Visible } }
+                || SmokeFind<TextBlock>(card26, t => t.Text == "96K") is null)
+                return Fail("26: the popover does not show Custom and Fast, Fast chosen with its 10 GB RAM reserve and a still 96K slider");
             modelBox.SelectedItem = modelBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "one");
             if ((presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Custom")
                 return Fail("26: Model by hand left the preset chosen");
@@ -1282,6 +1311,35 @@ public partial class MainWindow
             foreach (var bad in new[] { "Nope", "Gone" })
                 if (await ServeBasaltAsync(Share("POST", $$"""{"action":"start","preset":"{{bad}}"}""")) is not { Status: 400 } || Spawns().Length > 0 || _basaltState != "off")
                     return Fail($"26: the preset {bad} was not refused: spawns [{Spawns()}]");
+
+            // 27. "A | 128K" and "A | 256K" are one Preset entry "A" with a two-position Context Preset slider; position 1 applies
+            // 256K and Start reports the full name; reopened, A at 256K is chosen; Context by hand is Custom, the slider hidden.
+            _settings.BasaltPresets = [new() { Name = "A | 128K", Pack = two, Context = 131072 }, new() { Name = "A | 256K", Pack = two, Context = 262144 }];
+            _settings.BasaltPreset = "";
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card27 } || SmokeFind<ComboBox>(card27, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2 } preset27
+                || (preset27.Items[1] as ComboBoxItem)?.Content as string != "A" || SmokeFind<Slider>(card27, s => "Context Preset".Equals(s.Tag)) is not { } slider27
+                || SmokeFind<ComboBox>(card27, c => "Context".Equals(c.Tag)) is not { } context27)
+                return Fail("27: \"A | 128K\" and \"A | 256K\" are not one Preset entry \"A\"");
+            preset27.SelectedIndex = 1;
+            if (slider27 is not { Maximum: 1, Value: 0, IsEnabled: true, Parent: StackPanel { Visibility: Visibility.Visible } } || (context27.SelectedItem as ComboBoxItem)?.Tag is not 131072)
+                return Fail("27: A does not show a two-position slider at 128K");
+            slider27.Value = 1;
+            if ((context27.SelectedItem as ComboBoxItem)?.Tag is not 262144 || SmokeFind<TextBlock>(card27, t => t.Text == "256K") is null)
+                return Fail("27: the slider at 1 did not apply 256K");
+            lock (spawns) spawns.Clear();
+            SmokeClick(SmokeFind<Button>(card27, b => b.Content as string == "Start")!);
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--max-context 262144") || AppSettings.Load().BasaltPreset != "A | 256K")
+                return Fail($"27: the start: spawns [{Spawns()}], saved preset \"{AppSettings.Load().BasaltPreset}\"");
+            await BasaltStopHereAsync();
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card27b } || SmokeFind<ComboBox>(card27b, c => "Preset".Equals(c.Tag)) is not { SelectedIndex: 1 } preset27b
+                || SmokeFind<Slider>(card27b, s => "Context Preset".Equals(s.Tag)) is not { Value: 1 } slider27b || SmokeFind<ComboBox>(card27b, c => "Context".Equals(c.Tag)) is not { } context27b)
+                return Fail("27: reopened, A at 256K is not chosen");
+            context27b.SelectedItem = context27b.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == 65536);
+            if (preset27b.SelectedIndex != 0 || slider27b.Parent is not StackPanel { Visibility: Visibility.Collapsed })
+                return Fail("27: Context by hand did not go back to Custom with the slider hidden");
+            _basaltPopover.IsOpen = false;
             return true;
         }
         finally
