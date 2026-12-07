@@ -74,7 +74,11 @@ export function parseMarkdown(src) {
       const body = [];
       for (; i < lines.length && lines[i].trim() && !STARTS_BLOCK.test(lines[i]) && !BULLET.test(lines[i]) && !NUMBER.test(lines[i]); i++)
         body.push(lines[i].trim());
-      blocks.push({ type: 'paragraph', runs: parseInline(body.join(' ')) });
+      const runs = parseInline(body.join(' ')), shown = runs.filter(r => r.t !== 'text' || r.text.trim());
+      // two or more pictures and nothing else: side by side, each with its caption
+      blocks.push(shown.length > 1 && shown.every(r => r.t === 'image')
+        ? { type: 'pictures', items: shown.map(r => ({ path: r.path, alt: r.alt })) }
+        : { type: 'paragraph', runs });
     }
   }
   return blocks;
@@ -95,6 +99,9 @@ export function renderMarkdown(src, options = {}) {
   for (const b of parseMarkdown(src)) {
     if (b.type === 'heading') frag.append(h('h' + b.level, null, runsTo(b.runs)));
     else if (b.type === 'paragraph') frag.append(h('p', null, runsTo(b.runs)));
+    else if (b.type === 'pictures') frag.append(picture
+      ? h('div', { class: 'picrow' }, b.items.map(p => h('figure', null, picture(p.path, p.alt), p.alt ? h('figcaption', null, p.alt) : null)))
+      : h('p', null, b.items.map(p => p.alt).join(' ')));
     else if (b.type === 'quote') frag.append(h('blockquote', null, h('p', null, runsTo(b.runs))));
     else if (b.type === 'list') frag.append(h(b.ordered ? 'ol' : 'ul', null, b.items.map((it, k) => h('li', { value: b.numbers?.[k] || null }, runsTo(it)))));
     else if (b.type === 'code') frag.append(h('pre', { 'data-lang': b.lang || null }, h('code', null, b.text)));

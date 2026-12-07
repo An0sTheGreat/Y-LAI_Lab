@@ -57,3 +57,10 @@ test("a research report's Sources keep their numbers and links (2 and 5 stay 2 a
   assert.deepEqual(list.numbers, [2, 5]);
   assert.deepEqual(list.items.map(runs => runs.find(r => r.t === 'link')?.href), ['https://example.org/a', 'https://noaa.gov/b']);
 });
+
+test('pictures on consecutive lines are one side-by-side block; one picture or a picture in text stays a paragraph', () => {
+  assert.deepEqual(parseMarkdown('![a](C:/x.png)\n![b](C:/y.png)'),
+    [{ type: 'pictures', items: [{ path: 'C:/x.png', alt: 'a' }, { path: 'C:/y.png', alt: 'b' }] }]);
+  assert.equal(parseMarkdown('![a](C:/x.png)')[0].type, 'paragraph');
+  assert.equal(parseMarkdown('see ![a](C:/x.png) ![b](C:/y.png)')[0].type, 'paragraph');
+});

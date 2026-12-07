@@ -137,6 +137,24 @@ internal static class ChatPictures
             var generated = $"Image generated and shown to the user. Model: m. Size: 1x1. Seed: 1. Saved: {inFence}. Prompt: `{inFence}`";
             if (Run(generated) != generated)
                 return "generate_image's line changed";
+
+            // the layout (Markdown.cs): two pictures on consecutive lines side by side with captions; one stays in its paragraph
+            string Real(string name)
+            {
+                var p = Path.Combine(src, name);
+                var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(4, 4, 96, 96,
+                    System.Windows.Media.PixelFormats.Bgr32, null, new byte[64], 16)));
+                using (var file = File.Create(p))
+                    png.Save(file);
+                return p;
+            }
+            var (r1, r2) = (Real("r1.png"), Real("r2.png"));
+            if (Markdown.ToDocument($"![One]({r1})\n![Two]({r2})", 14).Blocks.FirstBlock is not System.Windows.Documents.BlockUIContainer
+                { Child: System.Windows.Controls.WrapPanel { Children.Count: 2 } row } || row.Children[0] is not System.Windows.Controls.StackPanel { Children: [_, System.Windows.Controls.TextBlock { Text: "One" }] })
+                return "two pictures were not side by side with captions";
+            if (Markdown.ToDocument($"![One]({r1})", 14).Blocks.FirstBlock is not System.Windows.Documents.Paragraph)
+                return "one picture left its paragraph";
             return null;
         }
         finally

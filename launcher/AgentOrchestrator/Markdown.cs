@@ -64,6 +64,12 @@ internal static class Markdown
         {
             if (paragraph.Count == 0)
                 return;
+            if (PictureRow(paragraph) is { } row) // two or more pictures on consecutive lines: side by side, each with its caption
+            {
+                Add(new BlockUIContainer(row) { Margin = new Thickness(0, 0, 0, R(8, 14)) });
+                paragraph.Clear();
+                return;
+            }
             var p = Para();
             for (var i = 0; i < paragraph.Count; i++)
             {
@@ -374,6 +380,30 @@ internal static class Markdown
     {
         if (first is Paragraph p)
             p.Margin = new Thickness(p.Margin.Left, 0, p.Margin.Right, p.Margin.Bottom);
+    }
+
+    // Lines that are each one picture on this PC (two or more): a wrapping row, each at most 272 px wide with its alt under it;
+    // null otherwise (they stay a paragraph).
+    private static WrapPanel? PictureRow(List<string> lines)
+    {
+        if (lines.Count < 2)
+            return null;
+        var row = new WrapPanel();
+        foreach (var line in lines)
+        {
+            if (Inline.Match(line.Trim()) is not { Success: true } m || m.Length != line.Trim().Length || !m.Groups["iurl"].Success
+                || LocalPicture(m.Groups["iurl"].Value) is not { } path || PictureElement(path, m.Groups["ialt"].Value) is not { } picture)
+                return null;
+            picture.MaxWidth = picture.MaxHeight = 272;
+            var cell = new StackPanel { Margin = new Thickness(0, 0, 10, 6), MaxWidth = 272 };
+            cell.Children.Add(picture);
+            var caption = new TextBlock { Text = m.Groups["ialt"].Value, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center };
+            caption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            if (caption.Text.Length > 0)
+                cell.Children.Add(caption);
+            row.Children.Add(cell);
+        }
+        return row;
     }
 
     private static Paragraph Para()
