@@ -4,6 +4,14 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 7f9ee02 — 2026-12-06
+- Profile opens as a pop-up window, like Settings.
+- The Strata and Basalt popovers open just under the title bar.
+- Context in both popovers is a slider that locks to each size, with a tick at every size.
+- Save your own Strata and Basalt presets ("Save as preset…" beside Start) and delete them; Strata gets presets too.
+- A new Code conversation starts on the worker you last picked, not always the lead.
+- Basalt presets can keep VRAM free for the desktop (VramReserve, passed as --vram-reserve-mib).
+
 ## 95d8361 — 2026-12-06
 - Start Basalt: the Preset dropdown lists each model once; pick one and a Context Preset slider snaps between its saved contexts.
 - The Strata and Basalt popovers have the Model Settings look: small-capitals headers, lines between rows, large values.
