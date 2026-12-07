@@ -28,7 +28,7 @@ static class AppRename
 
     // Once: the old folder moves whole to the new name (one rename, so never partly) and a junction takes its place. Any
     // failure is logged and this run keeps using the old folder (DataFolder); never throws.
-    public static void Migrate(string appData, string? overrideDir)
+    public static void Migrate(string appData, string? overrideDir, Action<Exception>? log = null)
     {
         if (!string.IsNullOrEmpty(overrideDir))
             return;
@@ -38,17 +38,20 @@ static class AppRename
             var oldAttr = new DirectoryInfo(oldDir).Attributes; // -1 when nothing is at the old path at all; a junction (even a dangling one) has ReparsePoint
             if (Directory.Exists(newDir))
             {
-                if ((int)oldAttr == -1) // moved earlier but the junction failed: retry it
+                if ((int)oldAttr == -1 && File.Exists(Path.Combine(newDir, MovedMarker))) // moved by us earlier but the junction failed: retry it
                     MakeJunction(oldDir, newDir);
                 return;
             }
             if (!Directory.Exists(oldDir) || oldAttr.HasFlag(FileAttributes.ReparsePoint))
                 return;
             Directory.Move(oldDir, newDir);
+            File.WriteAllText(Path.Combine(newDir, MovedMarker), "");
             MakeJunction(oldDir, newDir);
         }
-        catch (Exception x) { App.LogCrash(x); }
+        catch (Exception x) { if (log is null) App.LogCrash(x); else log(x); }
     }
+
+    const string MovedMarker = "moved-from-agent-orchestrator";
 
     static void MakeJunction(string link, string target)
     {
@@ -115,8 +118,24 @@ static class AppRename
             Directory.CreateDirectory(New);
             File.WriteAllText(Path.Combine(New, "a.txt"), "kept");
             Migrate(root, null);
+            Check(!Directory.Exists(Old), "Migrate: a new folder we did not move gets no junction");
+            File.WriteAllText(Path.Combine(New, MovedMarker), "");
+            Migrate(root, null);
             Check(new DirectoryInfo(Old).Attributes.HasFlag(FileAttributes.ReparsePoint) && File.ReadAllText(Path.Combine(Old, "a.txt")) == "kept",
                 "Migrate: the missing junction is retried");
+        }
+        finally { App.DeleteSmokeData(root); }
+        // the move fails (a file in the old folder is open): the old folder stays, nothing is half done, and the old folder keeps being used
+        root = Path.Combine(Path.GetTempPath(), $"AppRename-test-{Guid.NewGuid():N}");
+        (Old, New) = (Path.Combine(root, OldName), Path.Combine(root, NewName));
+        try
+        {
+            Directory.CreateDirectory(Old);
+            using (new FileStream(Path.Combine(Old, "a.txt"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                Migrate(root, null, _ => { }); // not the real crash.log
+            Check(Directory.Exists(Old) && !new DirectoryInfo(Old).Attributes.HasFlag(FileAttributes.ReparsePoint) && !Directory.Exists(New),
+                "Migrate: a failed move leaves the old folder as it was");
+            Check(DataFolder(root, null, Directory.Exists) == Old, "DataFolder: after a failed move the old folder is used");
         }
         finally { App.DeleteSmokeData(root); }
         // the old path is already a junction (elsewhere) and there is no new folder: nothing moves

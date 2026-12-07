@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
@@ -102,14 +103,19 @@ public partial class MainWindow
     internal string _runKey = @"Software\Microsoft\Windows\CurrentVersion\Run"; // --ui-smoke points it elsewhere
     private const string RunValue = AppRename.NewName;
 
-    // The rename: a Run value under the old name moves to the new name, pointing at this exe (nothing is written when there is none).
+    // The rename: a Run value under the old name moves to the new name, pointing at the Y-LAI Lab.exe beside the old command's exe
+    // (the published one) when it exists, else at this exe (nothing is written when there is no old value).
     internal void MigrateRunValue()
     {
         using var key = Registry.CurrentUser.CreateSubKey(_runKey);
-        if (key.GetValue(AppRename.OldName) is null)
+        if (key.GetValue(AppRename.OldName) is not object old)
             return;
         key.DeleteValue(AppRename.OldName, throwOnMissingValue: false);
-        key.SetValue(RunValue, $"\"{Environment.ProcessPath}\" --tray");
+        var exe = Environment.ProcessPath;
+        var quoted = old.ToString() is { Length: > 1 } text && text[0] == '"' ? text[1..].Split('"')[0] : "";
+        if (Path.GetDirectoryName(quoted) is { Length: > 0 } dir && File.Exists(Path.Combine(dir, AppRename.NewName + ".exe")))
+            exe = Path.Combine(dir, AppRename.NewName + ".exe");
+        key.SetValue(RunValue, $"\"{exe}\" --tray");
         StartupToggle.IsChecked = StartsWithWindows();
     }
 
@@ -187,7 +193,24 @@ public partial class MainWindow
             using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
                 if (key?.GetValue(RunValue) is not null || StartupToggle.IsChecked != false)
                     return Fail("Start with Windows off left the Run value");
-            // the rename: the old name's Run value moves to the new name, pointing at this exe; with none, nothing is written
+            // the rename: the old command's folder holds the published Y-LAI Lab.exe: the new value points at it, keeping --tray
+            var published = Path.Combine(Path.GetTempPath(), $"RunValue-smoke-{Guid.NewGuid():N}");
+            try
+            {
+                Directory.CreateDirectory(published);
+                File.WriteAllText(Path.Combine(published, AppRename.NewName + ".exe"), "");
+                using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
+                    key.SetValue(AppRename.OldName, $"\"{Path.Combine(published, AppRename.OldName + ".exe")}\" --tray");
+                MigrateRunValue();
+                using (var key = Registry.CurrentUser.OpenSubKey(_runKey))
+                    if (key?.GetValue(AppRename.OldName) is not null || key?.GetValue(AppRename.NewName) is not string kept || kept != $"\"{Path.Combine(published, AppRename.NewName + ".exe")}\" --tray")
+                        return Fail("the Run value did not follow the published Y-LAI Lab.exe");
+                Console.Error.WriteLine("ui-smoke: Run value follows the published exe ok");
+            }
+            finally { Directory.Delete(published, recursive: true); }
+            using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
+                key.DeleteValue(AppRename.NewName, throwOnMissingValue: false);
+            // no Y-LAI Lab.exe beside the old command: the old name's Run value moves to the new name, pointing at this exe; with none, nothing is written
             using (var key = Registry.CurrentUser.CreateSubKey(_runKey))
                 key.SetValue(AppRename.OldName, "\"C:\\old\\Agent Orchestrator.exe\" --tray");
             MigrateRunValue();
