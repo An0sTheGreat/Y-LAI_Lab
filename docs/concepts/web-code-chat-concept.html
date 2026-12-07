@@ -51,8 +51,8 @@ svg.i.sm { width: 15px; height: 15px; }
 .app.land.phone .main { padding-top: 0; }
 
 /* sidebar (iPad landscape: pinned, collapsible) / drawer (smaller screens: slides over) */
-.side { width: 270px; flex: none; background: var(--nav); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding-top: 26px; transition: margin-left .4s var(--ios); }
-.side.collapsed { margin-left: -270px; }
+.side { width: 216px; flex: none; background: var(--nav); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding-top: 26px; transition: margin-left .4s var(--ios); }
+.side.collapsed { margin-left: -216px; }
 .app.navopen .navshow { display: none; }
 .drawer { position: absolute; top: 0; bottom: 0; left: 0; width: 82%; max-width: 300px; z-index: 6; transform: translateX(-102%); transition: transform .4s var(--ios); }
 .drawer.open { transform: none; }
@@ -60,7 +60,8 @@ svg.i.sm { width: 15px; height: 15px; }
 .scrim.on { opacity: 1; pointer-events: auto; }
 .side-top { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 16px; border-bottom: 1px solid var(--border); }
 .avatar { width: 30px; height: 30px; border-radius: 50%; background: #3a3a3a; display: grid; place-items: center; font-weight: 600; font-size: 13px; }
-.side-top .who { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+.side-top .who { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-top .who small { overflow: hidden; text-overflow: ellipsis; }
 .side-top .who small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
 .iconbtn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); }
 .iconbtn:hover, .iconbtn.on { background: #2f2f2f; color: var(--text); }
