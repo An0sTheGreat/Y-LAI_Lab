@@ -30,8 +30,8 @@
         <CornerRadius x:Key="CardRadius">14</CornerRadius>
         <CornerRadius x:Key="PanelRadius">14</CornerRadius>
         <CornerRadius x:Key="SmallRadius">10</CornerRadius>
-        <!-- The bundled fonts (AppFonts): Newsreader for titles, JetBrains Mono for code and figures -->
-        <FontFamily x:Key="DisplayFont">pack://application:,,,/Fonts/#Newsreader 16pt, Georgia</FontFamily>
+        <!-- The bundled fonts (AppFonts): Inter for titles too, JetBrains Mono for code and figures -->
+        <FontFamily x:Key="DisplayFont">pack://application:,,,/Fonts/#Inter, Segoe UI</FontFamily>
         <FontFamily x:Key="MonoFont">pack://application:,,,/Fonts/#JetBrains Mono, Consolas</FontFamily>
 
         <!-- Material: raised surfaces carry a 1 px EdgeHighlight rim (light at the top edge, fading out), and fade in an
