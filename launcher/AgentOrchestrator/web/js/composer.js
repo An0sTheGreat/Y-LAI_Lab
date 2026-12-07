@@ -213,7 +213,7 @@ if (typeof document !== 'undefined') {
   picker.addEventListener('change', () => { upload([...picker.files]); picker.value = ''; });
   // Camera: capture="environment" opens the back camera on a phone or iPad; a computer shows its file picker instead.
   const camera = $('#camerainput');
-  $('#camerabtn').addEventListener('click', () => { closeOverlays(); camera.click(); });
+  document.querySelectorAll('[data-camera]').forEach(b => b.addEventListener('click', () => { closeOverlays(); camera.click(); }));
   camera.addEventListener('change', () => { upload([...camera.files]); camera.value = ''; });
   // A PC switch (main.js usePc): the options and the uploaded photos belong to the old PC.
   document.addEventListener('ao:pc', () => { opts = null; photos = []; drawStrip(); });

@@ -481,6 +481,10 @@ body.landscape .drawer { padding-top: 0; }
 /* dictation (dictate.js): the mic just left of Send; while listening the meter covers the text area, the text hidden under it */
 .mic { margin-left: auto; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); flex: none; transition: background .15s, color .15s; }
 .mic + .send { margin-left: 0; }
+/* Camera (composer.js): on a phone, left of the mic and send; a pinned screen keeps it in the + sheet beside Photos */
+.cam { margin-left: auto; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); flex: none; }
+body:not(.pinned) .cam + .mic { margin-left: 0; }
+body.pinned .sendrow .cam, body:not(.pinned) #sheet-tools [data-camera] { display: none; }
 .mic.on { background: var(--accent); color: var(--on-accent); animation: pulse 1.4s ease-in-out infinite; }
 .mic:disabled { opacity: .5; }
 .inputwrap { position: relative; }

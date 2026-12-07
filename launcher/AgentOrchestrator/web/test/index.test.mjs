@@ -84,11 +84,15 @@ test('Chat and Code have no segment bar; their menus open Files, Browser and Ter
 });
 
 test('the attach sheet has Camera beside Photos: a file input that opens the camera (falls back to a file picker on a computer)', () => {
-  assert.match(html, /<button class="chip" id="camerabtn">/);
+  assert.match(html, /<button class="chip" data-camera>/);
+  // a phone: a camera button left of the mic and send, and none in the sheet; a pinned screen: the sheet's only
+  assert.match(html, /<button class="cam" data-camera aria-label="Take a picture"><svg class="ic"><use href="#i-camera"\/><\/svg><\/button>\s*<button class="mic" data-mic/);
+  const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
+  assert.match(css, /body\.pinned \.sendrow \.cam, body:not\(\.pinned\) #sheet-tools \[data-camera\] \{ display: none; \}/);
   assert.match(html, /<input type="file" id="camerainput" accept="image\/\*" capture="environment" hidden>/);
   assert.match(html, /<symbol id="i-camera"/);
   const composer = readFileSync(new URL('../js/composer.js', import.meta.url), 'utf8');
-  assert.match(composer, /\$\('#camerabtn'\)\.addEventListener\('click'/);
+  assert.match(composer, /document\.querySelectorAll\('\[data-camera\]'\)\.forEach\(b => b\.addEventListener\('click'/);
   assert.match(composer, /camera\.addEventListener\('change', \(\) => \{ upload\(\[\.\.\.camera\.files\]\)/);
 });
 
