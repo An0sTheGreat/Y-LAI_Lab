@@ -25,39 +25,45 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 
 <table>
 <tr>
-<td width="33%" valign="top"><b>Chat</b> — local models in a clean, Claude-like window, with search across every conversation.</td>
+<td width="33%" valign="top"><b>Chat</b> — local models in a clean, Claude-like window, with Research mode, pictures in replies and search across every conversation.</td>
 <td width="33%" valign="top"><b>Code &amp; Start project</b> — small local models build a whole project from <code>PROJECT.md</code>, one reviewed step at a time.</td>
-<td width="33%" valign="top"><b>Workers</b> — a model per role (Lead, Implementer, Reviewer, your own), local or hosted, saved as presets.</td>
+<td width="33%" valign="top"><b>Workers</b> — a model per role (Lead, Implementer, Reviewer, your own), local or hosted, each with a purpose that tunes it, saved as presets.</td>
 </tr>
 <tr>
 <td valign="top"><b>Model Hub</b> — find and download models that fit your graphics card, inside the app.</td>
 <td valign="top"><b>Remote API</b> — optional hosted models (OpenRouter, OpenAI, Groq, Gemini and more, or a custom URL).</td>
-<td valign="top"><b>Images</b> — local image models (Qwen-Image, FLUX, Z-Image and others) on their own page or in a chat.</td>
+<td valign="top"><b>Images</b> — local image models (Qwen-Image, FLUX, Z-Image, Krea 2 and others) on their own page or in a chat.</td>
 </tr>
 <tr>
 <td valign="top"><b>Text to Speech</b> — Studio, voices (Kokoro, optional Chatterbox), read-aloud, dictation and voice calls, all on your PC.</td>
-<td valign="top"><b>Memory &amp; Knowledge</b> — remembers what you tell it; follows feeds and pages and answers with source and date.</td>
+<td valign="top"><b>Memory &amp; Knowledge</b> — remembers what you ask it to; follows feeds and pages and answers with source and date.</td>
 <td valign="top"><b>Learning</b> — a local model works on tasks, then trains on what it got right; a new build goes live only if it passes an exam.</td>
 </tr>
 <tr>
-<td valign="top"><b>Browser &amp; search</b> — a built-in browser the models can read, click and type in while you watch; web search.</td>
+<td valign="top"><b>Browser &amp; search</b> — a built-in browser the models can read, click and type in while you watch; web search with Tavily, DuckDuckGo or Bing.</td>
 <td valign="top"><b>Skills &amp; computer use</b> — reusable instructions per chat; optional control of approved programs.</td>
-<td valign="top"><b>Phone &amp; tablet app</b> — your chats, code, images, Strata and system stats from your phone or iPad over Tailscale.</td>
+<td valign="top"><b>Phone &amp; tablet app</b> — your chats, code, images, memory, Strata, Basalt and system stats from your phone or iPad over Tailscale.</td>
 </tr>
 <tr>
-<td valign="top"><b>Your other PCs</b> — share models between your PCs and watch every PC's load on System Monitoring.</td>
-<td valign="top"><b>Strata</b> — start, watch and stop an installed Strata server from a title bar pill.</td>
-<td valign="top"><b>Local API &amp; themes</b> — let your own apps use your workers; seven themes with accent colours.</td>
+<td valign="top"><b>Your other PCs</b> — share models, and optionally settings, workers, memory and skills, between your PCs; watch every PC's load.</td>
+<td valign="top"><b>Strata &amp; Basalt</b> — start, watch and stop these local inference servers from title bar pills, with presets and every engine setting.</td>
+<td valign="top"><b>Local API, themes &amp; updates</b> — let your own apps use your workers; seven themes with accent colours; in-app updates with release notes.</td>
 </tr>
 </table>
 
 <details>
 <summary><b>Chat and Code</b></summary>
 
-- Conversations sit in a sidebar; replies come back with headings, tables and code blocks. Switch tools on per conversation: web search, vision, tools and image generation.
+- Conversations sit in a sidebar; replies come back with headings, tables, code blocks and pictures in place. Switch tools on per conversation: web search, Research, vision, tools and image generation.
+- **Research mode:** the Research chip beside Search has the model plan, search, read with notes, fill one round of gaps and write a report with numbered sources.
+- **Thinking** shows as "Thought for N seconds", counting up live; the newest thinking section opens and older ones fold. Each reply's footer ends with the tokens used and how long the turn took.
+- **Steering:** type while a reply runs and the message steers it; **Send now** (or Enter) stops the reply and sends yours next.
+- **The / list:** commands, then skills, with your favourites first.
 - **Code chats keep running** when you switch to another chat; come back to see where they got to.
 - **To-do card:** when a model works through a list, it shows above the message box with the item it is on. Fold it to the current item with its grab bar.
 - **Empty replies:** if a model stops with an empty reply after using tools, it is asked once to continue.
+- **Automatic checks:** in Code, the project's own checks run by themselves after edits (up to two rounds), and the model crunches images and data with Python scripts.
+- A new Code conversation starts on the worker you last picked.
 - **Start project** is built for small models that lose their way in long tasks:
   - The Lead works through `PROJECT.md` one small, checkable item at a time.
   - The Reviewer checks the actual file changes and answers PASS or FAIL; only a PASS counts.
@@ -70,18 +76,20 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <details>
 <summary><b>Workers and models</b></summary>
 
-- Each worker gets its own model with its settings beside it. Save a setup as a preset and switch in one click.
+- Each worker gets its own model with its settings beside it. Save a setup as a preset and switch in one click. The padlock in Model Settings locks a worker so presets leave it alone.
+- **Purposes:** each worker has a purpose (General Communications, Research, Coding, Web Development, Program Development or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
+- The chat's worker picker has a **Load** button beside each worker, so you can load its model from the message box.
 - Workflows under **Settings > Models & Agents**: **Lead + Reviewer** (the default) or **Lead + Implementer + Reviewer**.
 - **Model Hub:** browse Hugging Face models, see which fit your graphics card and memory, and download them.
 - **Remote API (optional):** any worker can use a hosted model through OpenRouter or another provider with your own key. Sort by price, pick which providers may serve it, and set a price limit. Local and hosted workers can be mixed.
-- **Unload all models** in the title bar frees everything that is loaded: chat models, the image model, speech models and Strata.
+- **Unload all models** in the title bar frees everything that is loaded: chat models, the image model, speech models, Strata and Basalt.
 
 </details>
 
 <details>
 <summary><b>Images and Text to Speech</b></summary>
 
-- **Images:** make pictures with local image models or with hosted image models, on the Images page (gallery and full control) or by asking in any chat.
+- **Images:** make pictures with local image models or with hosted image models, on the Images page (gallery and full control, with Auto Aspect) or by asking in any chat. Several pictures asked for in a chat are made in one go, and Strata or Basalt comes back by itself after a chat's pictures.
 - **Text to Speech** page, in four sub-tabs:
   - **Studio:** type or paste text, pick a voice, press Speak, and export an MP3 to `%APPDATA%\Agent Orchestrator\TTS_Output`.
   - **Voices:** Kokoro voice builds, your custom voices, the voice library, and the optional Chatterbox install and voice maker.
@@ -95,7 +103,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <details>
 <summary><b>Memory, Knowledge and Learning</b></summary>
 
-- **Memory:** tell the app something once and it remembers in later chats. The Memory & Knowledge page lists every item to add, edit or delete. Memory is used only with models on your PC; once a chat has used it, a hosted model can't continue that chat.
+- **Memory:** say "remember this", "from now on" and the like, and the model saves it; a "Saved to memory" notice shows each save. Nothing is saved without you asking. Every memory goes with each message (up to about 3,000 characters). The Memory & Knowledge page lists every item to add, edit or delete. Memory is used only with models on your PC; once a chat has used it, a hosted model can't continue that chat.
 - **Knowledge:** add news feeds or any web page. Feeds are fetched when the app starts (unless fetched in the last 30 minutes) and every 24 hours while it is open, or press **Fetch now**. Answers can say where a fact came from and when. It starts with BBC World and Hacker News; remove them and add your own.
 - **Learning:** a local student model works on tasks and is graded, then trains on what it got right during the hours you set. Each new build must pass an exam before it goes live, and you can roll back to an earlier build. Training needs an optional runtime (about 3.5 GB, installed from the page) and uses the GPU while it runs. Runs start by hand for now.
 
@@ -105,20 +113,24 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 <summary><b>Browser, search and skills</b></summary>
 
 - **Built-in browser:** models open pages, read them (including with JavaScript), take screenshots, and click, type and scroll with a mouse and keyboard of their own. Reading a page with JavaScript asks once per site, unless the chat is on **Allow All**.
-- **Web search:** DuckDuckGo, falling back to Bing.
+- **Web search:** Tavily when you add its key (**Settings > Connections > Web search**), otherwise DuckDuckGo, falling back to Bing. Pages are read for their main content.
 - **Computer use** (off by default): approve the programs a model may use, and it can work in one window with your real mouse and keyboard. Press Esc to stop it.
 - **Skills:** reusable instructions you switch on per conversation, from the Skills page.
 
 </details>
 
 <details>
-<summary><b>Phone and tablet app, and your other PCs</b></summary>
+<summary><b>Phone and tablet app, your other PCs, Strata and Basalt</b></summary>
 
-- **Phone app:** opens in the phone's browser and can sit on the home screen. The work keeps running on your PC. It has chats, Code, Images, Skills, Knowledge, System Monitoring, Settings, Start/Stop Strata and Unload all models. On an iPad it uses the full width with a pinned sidebar. Turn it sideways for tabs down the side. If you have more than one PC, switch between them from the menu.
+- **Phone app:** opens in the phone's browser and can sit on the home screen. The work keeps running on your PC. It has chats (with Research mode and the Browser), Code, Images, Skills, Memory, Knowledge, System Monitoring, Settings, Start/Stop Strata and Basalt with the same presets and engine settings as the PC, and Unload all models. Swipe right to go back or open the menu, and pull down to refresh. On an iPad it uses the full width with a pinned sidebar. Turn it sideways for tabs down the side. If you have more than one PC, switch between them from the menu.
 - **Set it up:** install [Tailscale](https://tailscale.com) on your PC and phone with the same account, switch on **Settings > Connections > Phone app over Tailscale**, scan the QR code, then use **Add to Home screen**. Only your own Tailscale account can open it, and it is never exposed to the public internet. See [Phone app](docs/phone-app.md).
 - **Share models:** **Settings > Connections > Share models with my other PCs** runs one PC's models (chat and image) for the app on your other PCs over Tailscale. The other PC lists them on the Remote API page under Primary PC.
+- **Local or Synced:** a PC connected to a primary can stay **Local** (its own settings, workers, memory, skills and feeds) or switch to **Synced**, which keeps settings, workers, presets, memory, skills, Knowledge feeds and your profile the same on every Synced PC. Hardware-specific settings stay on each PC.
 - **System Monitoring:** a live CPU, RAM and GPU card for this PC and your other PCs on Tailscale.
-- **Strata:** if Strata (a separate local inference server) is installed, the **Strata** pill in the title bar starts it with your Vision, Projection and Context (128k to 256k) choices, shows its status, and stops it. A connected PC or the phone can start it on the primary PC.
+- **Profile:** your picture, name, usage stats, a year of token activity and your PCs, in its own window.
+- **Strata:** if Strata (a separate local inference server) is installed, the **Strata** pill in the title bar starts it and shows its status. Its popover has presets (save and delete your own), a Context slider and an Engine section with every launch option (KV, drafting, MTP, KV resident, VRAM reserve, expert cache and more).
+- **Basalt:** a faster Strata engine for NVIDIA Blackwell cards, with its own pill. Its popover picks a model pack and preset, with Context up to 1M and every engine setting (KV, KV resident, draft tokens, RAM and VRAM reserve, RAM for experts).
+- **Their workers:** the app comes with a Strata worker ("Flash Next Fast") and a Basalt worker. Starting either from its pill picks its worker in Chat and Code, and a message to the worker starts its server if it is stopped. Only one of Strata, Basalt and the app's own models holds the GPU at a time. A connected PC or the phone can start either on the primary PC.
 - **Local API:** **Settings > Connections > Local API for my apps** lets apps on this PC use your workers and image models like an online AI service.
 
 </details>
@@ -229,7 +241,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 | Chat, Code, Images, Text to Speech | ✓ | ✓ |
 | Phone & iPad app | — | ✓ |
 | Share models with your other PCs | — | ✓ |
-| Strata | — | ✓ |
+| Strata & Basalt | — | ✓ |
 | Hosted models (Remote API) | later | ✓ |
 | Accounts to sign in to | none | Tailscale |
 
@@ -275,7 +287,7 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Press New to start a chat, or + beside CODE to work in a folder.
 - Tell me plainly what stays on this PC (models, chats, code, memory, voice, images) and what uses the internet, only when I use it: hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads.
 - Only point me to these for later, do not set them up: hosted models on the Remote API page (pick a service such as OpenRouter and paste its key in the API key box; Key help says where to get one); the phone app (Settings > Connections > Phone app over Tailscale) and Settings > Connections > Share models with my other PCs, which both need Tailscale (the README's full feature set setup covers them).
-Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (the update icon left of the call button, or close the app and `git pull` in the Y-LAI_Lab folder).
 ```
 
 </details>
@@ -325,10 +337,10 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Settings > Connections > Phone app over Tailscale: switch it on (if Tailscale reports a problem, the line under it says what, with an Enable Serve link when there is one). Open the address, or scan the QR code, on my phone, then add it to the home screen: the browser menu > Add to Home screen (Android), or Share > Add to Home Screen (iPhone).
 - Settings > General > Start with Windows, so the app keeps running in the tray for the phone.
 - A second PC, if I have one: here, Settings > Connections > Share models with my other PCs, then Copy the connection code; on the other PC (Tailscale and the app set up the same way), paste it under Connect to another PC and press Connect. The code is a key: keep it private.
-- Strata: the Strata pill in the title bar starts it with Vision, Projection and Context (a first load can take many minutes) and stops it. To chat with it on this PC, add a custom worker (the + by the worker tabs) named Flash Next Fast; then on the Remote API page pick Custom URL, enter Strata's address with /v1 (its api_url, often http://127.0.0.1:8080/v1), press Load models, name the key variable STRATA_API_KEY, paste Strata's key, and Apply to that worker. A connected PC gets its own Flash Next Fast worker the first time it starts Strata.
+- Strata: the Strata pill in the title bar starts it with a preset (a first load can take many minutes) and stops it. Starting it picks the app's own Flash Next Fast worker in Chat and Code, already pointed at Strata; nothing to set up by hand. A connected PC gets the same worker.
 - Hosted models, if I want them: on the Remote API page pick a service (OpenRouter, OpenAI, Groq and others), a model, and Apply to an agent; I paste the key in the API key box (Key help says where to get one). Keys stay encrypted on this PC.
 - Tell me plainly what stays local and what leaves the PC: models, chats, code, memory, voice and images stay here; the phone app and model sharing go only between my own devices, encrypted by Tailscale; hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads use the internet when I use them.
-Finish with a short summary: what was installed, where the app is, and how to update it (close the app, then `git pull` in the Y-LAI_Lab folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (the update icon left of the call button, or close the app and `git pull` in the Y-LAI_Lab folder).
 ```
 
 </details>
@@ -349,14 +361,14 @@ Finish with a short summary: what was installed, where the app is, and how to up
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
-**Updating:** close the app and run `git pull` in the `Y-LAI_Lab` folder. There is no auto-updater; stay on your version as long as you like.
+**Updating:** when a newer version is published, an update icon appears left of the call button. Click it to see what changed, then **Update** to close, update and reopen the app. Nothing updates until you press it. You can also close the app and run `git pull` in the `Y-LAI_Lab` folder.
 
 ## Privacy
 
 - **Local by default.** Models run on your PC, and your chats, code, memory, voice and images are stored on your PC.
-- **No account, no telemetry, no auto-updater.**
-- **Your own devices, encrypted.** The phone app, model sharing and System Monitoring travel between your devices over Tailscale, which encrypts the traffic, and only your own Tailscale account is let in.
-- **Online features are opt-in, and named.** These do use the internet when you use them: hosted models on the Remote API page (OpenRouter and other providers), web search, the built-in browser, fetching knowledge feeds and pages, and downloads (models from Hugging Face, llama-server and runtimes).
+- **No account, no telemetry.** Updates install only when you press Update; to show the update icon, the app checks this GitHub repository for new versions at start and every 4 hours.
+- **Your own devices, encrypted.** The phone app, model sharing, Synced mode and System Monitoring travel between your devices over Tailscale, which encrypts the traffic, and only your own Tailscale account is let in.
+- **Online features are opt-in, and named.** These do use the internet when you use them: hosted models on the Remote API page (OpenRouter and other providers), web search (Tavily, DuckDuckGo or Bing), the built-in browser, fetching knowledge feeds and pages, the update check, and downloads (models from Hugging Face, llama-server and runtimes).
 - **Your memory stays local.** It is never sent to a hosted model, and once a chat has used it, a hosted model can't continue that chat.
 
 ## Docs
