@@ -324,7 +324,16 @@ if (typeof document !== 'undefined') {
     return el;
   }
 
-  function part(p, key, shown = new Set()) {
+  // A redraw reuses an unchanged part's node: applyEvent keeps every part object but the one that grew, so a frame builds only that
+  // one (rebuilding a long run's thinking, tool output and Markdown every frame kept a phone too busy to take a tap).
+  const built = new WeakMap();
+  function part(p, key, shown) {
+    if (p.t === 'image' || p.t === 'picture') return buildPart(p, key, shown); // kept by steady() and cards
+    let el = built.get(p);
+    if (!el) built.set(p, el = buildPart(p, key, shown));
+    return el;
+  }
+  function buildPart(p, key, shown = new Set()) {
     if (p.t === 'text') return h('div', { class: 'md' }, withPictures(p.text, shown));
     if (p.t === 'image') {
       const el = steady(p.src);
@@ -484,7 +493,7 @@ if (typeof document !== 'undefined') {
     autoThink = foldThinking(open, keyed(live).filter(([p]) => p.t === 'thinking').map(([, k]) => k), autoThink, viewThinking);
     liveEls.forEach(el => el.remove());
     liveEls = liveNodes();
-    liveEls.forEach(el => el.querySelectorAll('details').forEach(d => { if (open.has(d.dataset.key)) d.open = true; }));
+    liveEls.forEach(el => el.querySelectorAll('details[data-key]').forEach(d => { d.open = open.has(d.dataset.key); })); // reused folds too
     msgs.append(...liveEls);
     // A kept card still moved into the new reply node, and a moved node restarts its CSS animations: pin them to the page's clock
     // so the glow and the counting dots run on unbroken (real elements, not pseudo-elements: every engine lists their animations).

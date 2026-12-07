@@ -53,19 +53,73 @@ public partial class MainWindow
     }
 
     // The running turn's engine events per conversation (thinking, tools, text as they came), replayed in the hello so a phone that
-    // opens or comes back mid-turn shows everything said so far, not only from then on. Dropped at `saved`.
-    // ponytail: capped at 20000 events (the hello then carries the reply's text alone); a coalesced replay if long turns hit it.
-    private readonly Dictionary<string, List<string>> _webTurn = [];
+    // opens or comes back mid-turn shows everything said so far, not only from then on. Dropped at `saved`. A run of deltas alike
+    // (one role, one kind) is kept as one event with their text joined: a long turn is tens of thousands of them, and a cap that
+    // dropped them lost the turn's start. A call's streaming arguments are not kept (the phone shows the call when it lands).
+    private sealed class KeptTurn
+    {
+        private readonly List<string> _events = [];
+        private JsonObject? _delta; // the run of deltas being joined (its fields; its text in _text)
+        private string _deltaKey = "";
+        private readonly System.Text.StringBuilder _text = new();
+        public bool Over; // past the cap (5000 kept events): the hello falls back to the reply's text
+
+        public void Add(string json)
+        {
+            if (Over)
+                return;
+            JsonObject? ev;
+            try { ev = JsonNode.Parse(json) as JsonObject; }
+            catch (JsonException) { ev = null; }
+            if (ev?["e"]?.ToString() == "delta")
+            {
+                if (ev["kind"]?.ToString() == "tool")
+                    return;
+                var text = ev["text"]?.ToString() ?? "";
+                ev.Remove("text");
+                var key = ev.ToJsonString();
+                if (_delta is null || key != _deltaKey)
+                {
+                    Flush();
+                    (_delta, _deltaKey) = (ev, key);
+                }
+                _text.Append(text);
+                return;
+            }
+            Flush();
+            if (_events.Count < 5000)
+                _events.Add(json);
+            else
+                Over = true;
+        }
+
+        private void Flush()
+        {
+            if (_delta is null)
+                return;
+            _events.Add(Joined());
+            _delta = null;
+            _text.Clear();
+        }
+
+        private string Joined()
+        {
+            var d = (JsonObject)_delta!.DeepClone();
+            d["text"] = _text.ToString();
+            return d.ToJsonString();
+        }
+
+        public List<string> All() => Over ? [] : _delta is null ? [.. _events] : [.. _events, Joined()];
+    }
+
+    private readonly Dictionary<string, KeptTurn> _webTurn = [];
     private void KeepWebEvent(string? conversationId, string json)
     {
         if (_webApp is null || conversationId is null)
             return;
-        if (!_webTurn.TryGetValue(conversationId, out var list))
-            _webTurn[conversationId] = list = [];
-        if (list.Count < 20000)
-            list.Add(json);
-        else
-            list.Clear(); // over the cap: none (the hello falls back to the reply's text)
+        if (!_webTurn.TryGetValue(conversationId, out var kept))
+            _webTurn[conversationId] = kept = new();
+        kept.Add(json);
     }
 
     // status: the reply's status line as the desktop shows it ("Lead is working…", "Writing run_command… 598 characters"); "" when hidden.
@@ -93,7 +147,7 @@ public partial class MainWindow
         _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(busy), queue));
         var life = new CancellationTokenSource();
         var picture = _webPicture is { } p && p.Id == id ? new { width = p.Width, height = p.Height, text = p.Text, progress = p.Progress, frame = p.Frame } : null;
-        var events = busy && _webTurn.TryGetValue(id, out var kept) && kept.Count > 0 ? kept.Select(j => JsonDocument.Parse(j).RootElement).ToList() : null;
+        var events = busy && _webTurn.TryGetValue(id, out var kept) && kept.All() is { Count: > 0 } all ? all.Select(j => JsonDocument.Parse(j).RootElement).ToList() : null;
         return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, queue, prompt, reply, picture, events }), _webEvents.Subscribe(id, life.Token), life));
     }
 

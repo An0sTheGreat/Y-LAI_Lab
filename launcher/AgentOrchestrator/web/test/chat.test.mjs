@@ -294,3 +294,18 @@ test('View thinking on: a new thinking section opens and the older ones shut, an
   auto = foldThinking(open, thinkingKeys(s), auto, true);
   assert.deepEqual([...open].sort(), [second, tool].sort());
 });
+
+test('a live redraw builds only the part that grew: applyEvent keeps every other part object, and part() reuses their nodes', async () => {
+  let s = { ...emptyLive(), parts: [], turn: 0 };
+  s = applyEvent(s, { e: 'delta', kind: 'thinking', text: 'Let me look' });
+  s = applyEvent(s, { e: 'tool', name: 'read_file', args: '{}', result: 'a long file' });
+  s = applyEvent(s, { e: 'delta', kind: 'text', text: 'The cat' });
+  const [think, tool] = s.parts;
+  s = applyEvent(s, { e: 'delta', kind: 'text', text: ' is grey' });
+  assert.equal(s.parts[0], think); assert.equal(s.parts[1], tool); // the same objects: their nodes are reused
+  assert.equal(s.parts[2].text, 'The cat is grey');
+  const src = (await import('node:fs')).readFileSync(new URL('../js/chat.js', import.meta.url), 'utf8');
+  assert.match(src, /let el = built\.get\(p\);\r?\n\s*if \(!el\) built\.set\(p, el = buildPart\(p, key, shown\)\);/);
+  // a reused fold is opened or shut as the redraw decides (foldThinking shuts the older thinking), not only opened
+  assert.match(src, /el\.querySelectorAll\('details\[data-key\]'\)\.forEach\(d => \{ d\.open = open\.has\(d\.dataset\.key\); \}\)/);
+});

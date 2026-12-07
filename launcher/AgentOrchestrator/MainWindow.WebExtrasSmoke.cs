@@ -66,8 +66,18 @@ public partial class MainWindow
                 return "Research: " + status + " " + json;
             // the running turn's events are kept for a hello mid-turn, and dropped once the turn is saved
             KeepWebEvent("smoke-turn", """{"e":"delta","kind":"thinking","text":"hm"}""");
-            if (!_webTurn.TryGetValue("smoke-turn", out var kept) || kept.Count != 1)
+            if (!_webTurn.TryGetValue("smoke-turn", out var kept) || kept.All().Count != 1)
                 return "the turn's events were not kept";
+            // a long turn: its thousands of thinking deltas kept as one (a phone opened mid-turn gets all of it), a call's streaming
+            // arguments not at all
+            for (var i = 0; i < 25000; i++)
+                KeepWebEvent("smoke-long", """{"e":"delta","role":"planner","kind":"thinking","text":"ab"}""");
+            KeepWebEvent("smoke-long", """{"e":"delta","role":"planner","kind":"tool","text":"{\"pa"}""");
+            KeepWebEvent("smoke-long", """{"e":"tool","name":"read_file","result":"x"}""");
+            var longTurn = _webTurn.TryGetValue("smoke-long", out var lt) ? lt.All() : [];
+            if (longTurn.Count != 2 || System.Text.Json.Nodes.JsonNode.Parse(longTurn[0])?["text"]?.ToString().Length != 50000 || System.Text.Json.Nodes.JsonNode.Parse(longTurn[1])?["e"]?.ToString() != "tool")
+                return $"a long turn's kept events: {longTurn.Count}, the first {(longTurn.Count > 0 ? longTurn[0].Length : 0)} characters";
+            PublishWebEvent("smoke-long", """{"e":"saved"}""");
             PublishWebEvent("smoke-turn", """{"e":"saved"}""");
             if (_webTurn.ContainsKey("smoke-turn"))
                 return "the turn's events outlived its save";
