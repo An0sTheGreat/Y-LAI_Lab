@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -87,9 +88,88 @@ internal static class Basalt
     // pack with a drafter, a full block).
     public const int DefaultRamReserve = 4096;
     public static readonly int[] RamReserves = [0, 2, 4, 6, 8, 10, 12, 16]; // GB: the popover's RAM reserve list (0: Off)
+    public static readonly int[] KvResidents = [0, 20480, 32768, 65536, 98304, 131072]; // the popover's KV resident list (0: Off)
+
+    // The --kv formats each architecture's adapter takes (src/models/*: the rest are refused at the flags); an unknown or
+    // unreadable pack is offered them all.
+    public static readonly string[] KvAll = ["fp16", "fp8", "int8", "q4_0", "nvfp4", "k8v4", "k8v5"];
+    private static readonly Dictionary<string, string[]> KvByArch = new()
+    {
+        ["qwen4exp"] = ["fp16", "int8", "q4_0", "nvfp4", "k8v4", "k8v5"],
+        ["qwen35"] = ["fp16", "int8", "nvfp4", "k8v5"], ["qwen35moe"] = ["fp16", "int8", "nvfp4", "k8v5"],
+        ["inkling2"] = ["fp16", "fp8", "int8", "nvfp4"],
+        ["gemma4"] = ["fp16", "fp8"], ["hy4flash"] = ["fp16", "fp8"],
+        ["deepseek41"] = ["fp8", "fp16"], ["ernie55"] = ["fp8", "fp16"],
+    };
+    public static string[] KvFormats(string? arch) => arch is not null && KvByArch.TryGetValue(arch, out var kv) ? kv : KvAll;
+
+    // The pack's general.architecture: the header's section table, then the meta section's JSON (a few MB, never the weights),
+    // as tools/model_file.py writes them. Cached per path; null when it can't be read.
+    private static readonly Dictionary<string, string?> Arches = new(StringComparer.OrdinalIgnoreCase);
+    public static string? PackArch(string pack)
+    {
+        lock (Arches)
+        {
+            if (Arches.TryGetValue(pack, out var known))
+                return known;
+            string? arch = null;
+            try
+            {
+                using var file = File.OpenRead(pack);
+                using var r = new BinaryReader(file);
+                if (r.ReadBytes(8).AsSpan().SequenceEqual("BASALTMF"u8) && r.ReadUInt32() == 2)
+                {
+                    var count = r.ReadUInt32();
+                    file.Position = 64;
+                    for (var i = 0; i < count && i < 511; i++) // 511: what a 64 KiB header holds
+                    {
+                        var name = Encoding.UTF8.GetString(r.ReadBytes(64)).TrimEnd('\0');
+                        var (offset, size) = (r.ReadInt64(), r.ReadInt64());
+                        r.ReadBytes(48);
+                        if (name != "meta")
+                            continue;
+                        if (size is > 0 and < 256 << 20)
+                        {
+                            file.Position = offset;
+                            var json = new Utf8JsonReader(r.ReadBytes((int)size));
+                            while (json.Read()) // gguf_kv's keys are at depth 2
+                                if (json.TokenType == JsonTokenType.PropertyName && json.CurrentDepth == 2 && json.ValueTextEquals("general.architecture"))
+                                {
+                                    arch = json.Read() && json.TokenType == JsonTokenType.String ? json.GetString() : null;
+                                    break;
+                                }
+                        }
+                        break;
+                    }
+                }
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or JsonException) { }
+            return Arches[pack] = arch;
+        }
+    }
+
+    // A pack of a header and a meta section only, its general.architecture `arch`: the self-test's and --basalt-smoke's.
+    internal static void WriteTestPack(string path, string arch)
+    {
+        var meta = Encoding.UTF8.GetBytes("{\"format\":\"basalt\",\"gguf_kv\":{\"general.architecture\":\"" + arch + "\"}}");
+        using var w = new BinaryWriter(File.Create(path));
+        var name = new byte[64];
+        "meta"u8.CopyTo(name);
+        w.Write("BASALTMF"u8);
+        w.Write(2u);
+        w.Write(1u);
+        w.Write(192L + meta.Length);
+        w.Write(new byte[40]);
+        w.Write(name);
+        w.Write(192L); // after the 64-byte header and the one 128-byte entry
+        w.Write((long)meta.Length);
+        w.Write(new byte[48]);
+        w.Write(meta);
+    }
+
     public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0)
     {
-        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", kv is "int8" or "fp8" or "fp16" or "nvfp4" ? kv : "int8" };
+        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(kv) ? kv : "int8" };
         if (kvResident > 0)
             args.AddRange(["--kv-resident", kvResident.ToString()]);
         if (oneAtATime)
@@ -160,6 +240,8 @@ internal static class Basalt
         Assert(string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 0, 0, 0, 1536)).EndsWith("--vram-reserve-mib 1536") && !string.Join(' ', ServeArgs("p", 1, 2, false, false)).Contains("vram"), "the vram reserve");
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
 
+        Assert(ServeArgs("p", 1, 2, false, false, "k8v5")[8] == "k8v5" && ServeArgs("p", 1, 2, false, false, "q4_0")[8] == "q4_0", "the 4- and 5-bit kv formats pass");
+
         Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")
             == new Health("ready", "qwen3.8-flash-next", 131072), "a ready health");
         Assert(ParseHealth(503, """{"status":"starting"}""").State == "loading" && ParseHealth(200, """{"status":"ok","loaded":false,"loading":true}""").State == "loading", "a loading health");
@@ -177,6 +259,10 @@ internal static class Basalt
             var log = Path.Combine(tmp, "basalt.log");
             File.WriteAllText(log, "a\n\nerror: out of memory\n\n");
             Assert(LastLine(log) == "error: out of memory" && LastLine(Path.Combine(tmp, "missing.log")) == "" && LastLine("") == "", "the log's last line");
+            var q = Path.Combine(tmp, "q.basalt");
+            WriteTestPack(q, "qwen4exp");
+            Assert(PackArch(q) == "qwen4exp" && PackArch(Path.Combine(tmp, "B.basalt")) is null && PackArch(Path.Combine(tmp, "missing.basalt")) is null && PackArch(log) is null, "the pack's architecture");
+            Assert(!KvFormats(PackArch(q)).Contains("fp8") && KvFormats(PackArch(q)).Contains("int8") && KvFormats("inkling2").Contains("fp8") && KvFormats(null) == KvAll, "the kv formats a pack takes");
         }
         finally { Directory.Delete(tmp, true); }
 
