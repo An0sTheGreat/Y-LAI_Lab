@@ -72,6 +72,9 @@ svg.i.sm { width: 15px; height: 15px; }
 .side .grow { flex: 1; overflow: auto; padding: 6px 6px; }
 .side .foot { border-top: 1px solid var(--border); padding: 6px; }
 
+/* iPad in landscape: the sidebar's header line and every page's header line meet as one straight cross (+) */
+.app.ipad.land { --head: 61px; }
+.app.ipad.land .side-top, .app.ipad.land .vhead { height: var(--head); min-height: var(--head); max-height: var(--head); padding-top: 0; padding-bottom: 0; }
 /* header */
 .vhead { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 6px; border-bottom: 1px solid var(--border); flex: none; }
 .vhead .t { flex: 1; min-width: 0; }
