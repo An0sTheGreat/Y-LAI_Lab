@@ -392,9 +392,18 @@ class OrchestratorTests(unittest.TestCase):
 
     def test_purposes_file_order_and_defaults(self):
         found = orchestrator.purposes()
-        self.assertEqual([p["id"] for p in found], ["", "general", "research", "coding", "web", "program", "review"])
+        self.assertEqual([p["id"] for p in found], ["", "general", "research", "images", "coding", "web", "program", "review"])
         self.assertEqual((found[0]["role_text"], found[0]["drop_chat"], found[0]["drop_code"]), ("", [], []))
         self.assertTrue(all(len(p["role_text"].split()) <= 60 for p in found))
+
+    def test_images_purpose_keeps_the_picture_tool(self):
+        # an Images worker keeps generate_image in Chat and in Code (a Coding one drops it), and its prompt says to edit an
+        # attached photo with it rather than install anything
+        images = next(p for p in orchestrator.purposes() if p["id"] == "images")
+        self.assertEqual(images["name"], "Images")
+        self.assertNotIn("generate_image", orchestrator.purpose_drops(images, "chat") | orchestrator.purpose_drops(images, "code"))
+        self.assertIn("generate_image", images["role_text"])
+        self.assertIn("never install", images["role_text"].lower())
 
     def test_purpose_of_custom_and_builtin(self):
         worker = {"id": "w1", "title": "T", "purpose": "coding"}

@@ -128,3 +128,11 @@ test("the panel's foot shows the PC's profile (name and picture, the same on eve
   assert.match(main, /me\.picture \? h\('img', \{ src: `\$\{api\.base\}\/api\/profile\/picture\?v=\$\{me\.picture\}`, alt: '' \}\)/);
   assert.match(readFileSync(new URL('../styles.css', import.meta.url), 'utf8'), /\.avatar img \{ width: 100%; height: 100%; border-radius: 50%; object-fit: cover; \}/);
 });
+
+test("the options sheet's Purpose: the Chat worker's purpose, a pick saves it for that worker (hidden in Code)", () => {
+  assert.match(html, /<div id="purposerow" hidden><p class="secthead">PURPOSE<\/p>/);
+  assert.match(html, /<select id="purposepick" aria-label="Purpose"><\/select>/);
+  const composer = readFileSync(new URL('../js/composer.js', import.meta.url), 'utf8');
+  assert.match(composer, /api\.post\('\/api\/worker\/' \+ encodeURIComponent\(w\.role\) \+ '\/save', \{ fields: \{\}, purpose: e\.target\.value \}\)/);
+  assert.match(composer, /\$\('#purposerow'\)\.classList\.toggle\('incode', !!e\.target\.closest\('#view-code'\)\)/);
+});

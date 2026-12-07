@@ -66,7 +66,7 @@ internal static class Purposes
         }
         static bool Same(Dictionary<string, string> a, Dictionary<string, string> b) =>
             a.Count == b.Count && a.All(p => b.GetValueOrDefault(p.Key) == p.Value);
-        Check(All.Select(p => p.Name).SequenceEqual(["Default", "General Communications", "Research", "Coding", "Web Development", "Program Development", "Code Review"]),
+        Check(All.Select(p => p.Name).SequenceEqual(["Default", "General Communications", "Research", "Images", "Coding", "Web Development", "Program Development", "Code Review"]),
             "the purposes and their order");
         Check(Of(null).Id == "" && Of("nope").Id == "" && Of("review").Kind == "reviewer" && Of("program").ToolStepsFactor == 1.5, "Of: unknown is Default");
         Check(Same(Layer("coding", new Dictionary<string, string> { ["temperature"] = "0.8", ["top_p"] = "1" }), new() { ["temperature"] = "0.6", ["top_p"] = "0.95" }),

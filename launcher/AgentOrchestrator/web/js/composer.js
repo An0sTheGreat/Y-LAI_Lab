@@ -69,6 +69,7 @@ if (typeof document !== 'undefined') {
     $('#visionchip').classList.toggle('on', o.vision);
     $('#researchchip').classList.toggle('on', !!o.research);
     $('#workerchip span').textContent = o.workers.find(w => w.role === o.worker)?.name || o.worker || 'Lead';
+    drawPurpose(o);
     if (!workerPop.classList.contains('hidden')) drawWorkers();
     $('#effortchip span').textContent = 'Effort: ' + (EFFORT[o.effort] || 'Default');
     $('#effortseg').replaceChildren(...['', ...o.efforts].map(v =>
@@ -94,6 +95,25 @@ if (typeof document !== 'undefined') {
     options($('#imgres'), (g.resolutions || []).map(r => [String(r.shortSide), r.label]), String(g.autoShortSide ?? ''), '1080p');
     $('#imgsize').textContent = g.size ? 'Makes ' + g.size : 'No image model ready';
   }
+
+  // The options sheet's Purpose: what the Chat worker is for (its tools, prompt and sampling, as Settings > Agents sets it).
+  // A pick saves it for that worker on the PC. Code's sheet hides it: Code's lead is another worker.
+  function drawPurpose(o) {
+    const w = o.workers.find(x => x.role === o.worker), pick = $('#purposepick');
+    $('#purposerow').hidden = !w || !o.purposes?.length;
+    if (!w || !o.purposes?.length) return;
+    $('[data-purpose-for]').textContent = w.name;
+    pick.replaceChildren(...o.purposes.map(p => h('option', { value: p.id }, p.name)));
+    pick.value = w.purpose || '';
+    $('[data-purpose-desc]').textContent = o.purposes.find(p => p.id === pick.value)?.description || '';
+  }
+  $('#purposepick').addEventListener('change', async e => {
+    const w = opts?.workers.find(x => x.role === opts.worker);
+    if (!w) return;
+    try { await api.post('/api/worker/' + encodeURIComponent(w.role) + '/save', { fields: {}, purpose: e.target.value }); }
+    catch (err) { fail(err); }
+    refresh();
+  });
 
   // The agent chip's menu: the composer's workers, the current one ticked; a pick sets it for the next send.
   const workerPop = $('#workerpop');
@@ -198,7 +218,11 @@ if (typeof document !== 'undefined') {
   const codeBox = $('#codebox'), codeSend = $('#codesend');
   codeSend.addEventListener('click', () => send(codeBox, codeSend));
   codeBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(codeBox, codeSend); } });
-  document.addEventListener('click', e => { if (e.target.closest('[data-sheet="sheet-tools"]')) refresh(); });
+  document.addEventListener('click', e => {
+    if (!e.target.closest('[data-sheet="sheet-tools"]')) return;
+    $('#purposerow').classList.toggle('incode', !!e.target.closest('#view-code'));
+    refresh();
+  });
   document.querySelectorAll('[data-opt]').forEach(sw => sw.addEventListener('click', () => opts && set({ [sw.dataset.opt]: !opts[sw.dataset.opt] })));
   $('#visionchip').addEventListener('click', () => opts && set({ vision: !opts.vision }));
   $('#researchchip').addEventListener('click', () => opts && set({ research: !opts.research })); // on turns Search on too (the PC)

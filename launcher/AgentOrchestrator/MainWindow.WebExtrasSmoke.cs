@@ -31,6 +31,8 @@ public partial class MainWindow
             var (status, json) = await Call("POST", "/api/composer", new { favoritesOnly = true });
             if (status != 200 || !_settings.SlashFavoritesOnly || !json.Contains("\"favoritesOnly\":true"))
                 return "Show Favorites: " + status + " " + json;
+            if (!json.Contains("\"id\":\"images\"") || !json.Contains("\"purpose\":")) // the options sheet's Purpose: the purposes and each worker's
+                return "the composer's purposes: " + json;
             (status, json) = await Call("POST", "/api/composer", new { imageGen = new { autoAspect = true, autoShortSide = 720 } });
             if (status != 200 || !_settings.ChatImage.AutoAspect || _settings.ChatImage.AutoShortSide != 720 || !json.Contains("\"autoShortSide\":720") || !json.Contains("\"label\":\"4K\""))
                 return "Auto Aspect: " + status + " " + json;

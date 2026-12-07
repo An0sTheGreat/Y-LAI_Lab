@@ -499,6 +499,7 @@ body.pinned .composer:not(.collapsed) .inputwrap > textarea { flex-basis: 100%; 
 body.pinned .composer:not(.collapsed) .sendrow > :not(#effortchip) { order: 4; margin-top: 7px; align-self: center; }
 body.pinned .composer:not(.collapsed) .inputwrap::after { display: none; }
 body:not(.pinned) #researchchip { display: none; }
+#purposerow.incode { display: none; } /* the options sheet's Purpose is the Chat worker's */
 /* empty: one line, no scroll bar (a phone's narrower text line wraps the placeholder) */
 .inputwrap textarea:placeholder-shown { overflow: hidden; }
 body:not(.pinned) .composer:not(.collapsed) .inputwrap > textarea:placeholder-shown { max-height: 23px; padding-bottom: 0; }

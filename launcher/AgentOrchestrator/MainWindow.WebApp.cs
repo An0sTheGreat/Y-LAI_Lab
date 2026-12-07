@@ -571,7 +571,8 @@ public partial class MainWindow
         {
             search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision,
             effort = EffortFor(target), efforts = EffortLevels(target), worker = target?.Role ?? "",
-            workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role) }).ToList(),
+            workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role), purpose = Purposes.Of(k.Config.Purpose).Id }).ToList(),
+            purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }).ToList(), // the options sheet's Purpose
             skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
             favoritesOnly = _settings.SlashFavoritesOnly, // the / list's Show Favorites
             imageGen = new
