@@ -156,14 +156,16 @@ body.landscape :is(#view-chat, #view-code).on, body.pinned :is(#view-chat, #view
 #view-chat > .msgs { grid-row: 2; }
 #view-chat > .composer { grid-row: 3; }
 #view-code > #codeempty, #view-code > .panes { grid-row: 2 / 4; }
-.view > .ws { grid-column: 2; grid-row: 2 / 4; width: var(--w); border-left: 1px solid var(--border); transition: margin-right .4s var(--ios); }
-.view > .ws.collapsed { margin-right: calc(-1px - var(--w)); }
-.view > .ws.dragging { transition: none; user-select: none; }
-.view > .ws .wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 96px; margin-top: -48px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }
+:is(#view-chat, #view-code) > .ws { grid-column: 2; grid-row: 2 / 4; width: var(--w); border-left: 1px solid var(--border); transition: margin-right .4s var(--ios); }
+:is(#view-chat, #view-code) > .ws.collapsed { margin-right: calc(-1px - var(--w)); }
+:is(#view-chat, #view-code) > .ws.dragging { transition: none; user-select: none; }
+:is(#view-chat, #view-code) > .ws .wsgrip { position: absolute; left: -9px; top: 50%; width: 18px; height: 96px; margin-top: -48px; z-index: 2; cursor: ew-resize; display: grid; place-items: center; touch-action: none; }
 .wsgrip i { display: block; width: 4px; height: 54px; border-radius: 2px; background: var(--muted); opacity: .5; transition: opacity .2s, height .25s var(--ios); }
 .wsgrip:hover i, .ws.dragging .wsgrip i { opacity: 1; height: 66px; }
-.view > .ws.collapsed .wsgrip { display: none; }
-.view > .ws .wshide { display: grid; }
+:is(#view-chat, #view-code) > .ws.collapsed .wsgrip { display: none; }
+:is(#view-chat, #view-code) > .ws .wshide { display: grid; }
+/* the Pick a folder screen has no workspace */
+#view-code:has(> #codeempty:not([hidden])) :is(.ws, .wsbtn), body:has(#codeempty:not([hidden])) #sheet-project .wsitem { display: none; }
 
 /* settings and the other pages: two columns of sections */
 body.landscape .spage .vbody { column-count: 2; column-gap: 26px; column-rule: 1px solid rgba(255, 255, 255, .07); padding-right: 6px; }
