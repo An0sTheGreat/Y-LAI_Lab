@@ -4,6 +4,9 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## 13fa582 — 2026-12-07
+- On an iPad or a computer, the phone app's Images page is laid out like the desktop's: the settings on the left with the prompt filling the height and sliders for Steps and Guidance, the picture large on the right with 100%, Fit and Full size, and the gallery as a strip underneath. Held upright, the picture, the gallery and the settings stack. Phones are unchanged.
+
 ## 0b8d806 — 2026-12-07
 - The phone app's message box is shorter: on an iPad or a computer every control sits on one line with the mic and send; on a phone the camera, mic and send sit beside the text, and Research moves into the options sheet.
 - The message box's + is now a sliders button, since it opens all the options, not only attachments.
