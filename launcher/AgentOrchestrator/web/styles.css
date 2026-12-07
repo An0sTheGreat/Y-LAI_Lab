@@ -3,10 +3,8 @@
    Graphite theme tokens, taken from the desktop app's ApplyTheme()
    ============================================================ */
 
-@font-face { font-family: Inter; src: url(assets/fonts/Inter-Regular.ttf); font-weight: 400; font-display: swap; }
-@font-face { font-family: Inter; src: url(assets/fonts/Inter-Medium.ttf); font-weight: 500; font-display: swap; }
-@font-face { font-family: Inter; src: url(assets/fonts/Inter-SemiBold.ttf); font-weight: 600 700; font-display: swap; }
-@font-face { font-family: 'JetBrains Mono'; src: url(assets/fonts/JetBrainsMono-Regular.ttf); font-display: swap; }
+@font-face { font-family: Geist; src: url(assets/fonts/Geist-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url(assets/fonts/GeistMono-Variable.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
 
 :root {
   /* Graphite surfaces */
@@ -32,9 +30,12 @@
   /* radii, flat theme */
   --r-ctl: 8px; --r-card: 14px; --r-panel: 14px; --r-small: 10px;
 
-  --font: Inter, "Segoe UI", system-ui, sans-serif;
+  --font: Geist, "Segoe UI", system-ui, sans-serif;
   --display: var(--font); /* headings and titles in the sans too */
-  --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --mono: "Geist Mono", Consolas, ui-monospace, monospace;
+
+  /* motion: iOS's own curve for things that move, a spring for things that pop */
+  --ios: cubic-bezier(.32, .72, 0, 1); --spring: cubic-bezier(.34, 1.36, .64, 1);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -65,7 +66,11 @@ code, pre { font-family: var(--mono); }
   position: absolute; top: 54px; right: 10px; width: 306px; z-index: 26;
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card);
   padding: 12px 13px 10px; box-shadow: 0 16px 36px rgba(0, 0, 0, .55);
+  transform-origin: top right; animation: popfade .2s, popin .3s var(--spring);
 }
+/* menus and popovers (shown by dropping hidden) fade and scale in with a spring */
+@keyframes popfade { from { opacity: 0; } }
+@keyframes popin { from { transform: scale(.92); } }
 .ctxpop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ctxpop-head b { font-size: 13px; }
 .ctxring.mini { width: 26px; height: 26px; margin: 0; }
@@ -178,8 +183,8 @@ body.landscape .drawer { padding-top: 0; }
   position: absolute; inset: 0; display: none; flex-direction: column; min-height: 0;
   background: var(--bg);
 }
-.view.on { display: flex; animation: slidein .18s ease-out; }
-@keyframes slidein { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+.view.on { display: flex; animation: slidein .38s var(--ios); } /* a new screen slides in */
+@keyframes slidein { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 .app[data-tabs="off"] .tabbar { display: none; }
 
 /* header */
@@ -195,11 +200,21 @@ body.landscape .drawer { padding-top: 0; }
 .thinktoggle[aria-pressed="true"] { color: var(--accent-light); }
 .thinktoggle[aria-pressed="false"] { color: var(--muted); opacity: .55; }
 .iconbtn:hover { background: var(--card); }
+/* buttons give under the finger; rows and cards do not */
+.iconbtn, .chip, .send { transition: transform .18s var(--ios), background .2s, color .2s, border-color .2s; }
+.iconbtn:active, .chip:active, .send:active { transform: scale(.94); }
 
 /* scroll body */
 .vbody { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 14px; overscroll-behavior: contain; } /* vertical only: wide content scrolls in its own box (tables, code blocks) */
 .vbody.nopad { padding: 0; }
-.vbody::-webkit-scrollbar, .sheet::-webkit-scrollbar, .drawer-body::-webkit-scrollbar, .pane::-webkit-scrollbar, .vbody *::-webkit-scrollbar { width: 0; height: 0; }
+
+/* scroll bars: thin, dark, rounded, no arrows. Chromium takes the ::-webkit-scrollbar rules; giving it scrollbar-width or
+   scrollbar-color as well would switch it to its standard bars, which draw arrow buttons */
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; } }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; }
 
 /* section headers, like the app's caps labels */
 .secthead {
@@ -242,17 +257,33 @@ body.landscape .drawer { padding-top: 0; }
 .segbar .seg { display: flex; width: 100%; }
 .segbar .seg button { flex: 1; }
 
-/* switch */
-.switch {
-  width: 40px; height: 23px; border-radius: 20px; background: var(--field);
-  border: 1px solid var(--border); position: relative; flex: none; transition: background .15s, border-color .15s;
+/* switch, iOS-style. main.js adds .moved on each flip (never on first paint) for the liquid move; --swd lets a switch a screen
+   redrew carry on where the one it replaced was */
+.switch { width: 51px; height: 31px; border-radius: 16px; background: #48484a; position: relative; flex: none; transition: background .2s ease; }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .17s var(--spring), width .12s var(--spring), height .12s var(--spring), top .12s var(--spring); }
+.switch:not(:disabled):active::after { width: 34px; height: 25px; top: 3px; } /* held: the knob stretches like a drop */
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(20px); }
+.switch.on:not(:disabled):active::after { transform: translateX(13px); }
+/* flipped: the knob pours across, stretching toward where it goes, then wobbles to a stop */
+.switch.moved.on::after { animation: dropOn .26s linear var(--swd, 0s); }
+.switch.moved:not(.on)::after { animation: dropOff .26s linear var(--swd, 0s); }
+@keyframes dropOn { /* pour across, then a small bounce off the far end: always inside the pill (2px margin) */
+  0% { transform: translateX(0); width: 27px; height: 27px; top: 2px; }
+  30% { transform: translateX(1px); width: 37px; height: 23px; top: 4px; }
+  60% { transform: translateX(20px); width: 27px; height: 27px; top: 2px; }
+  76% { transform: translateX(22.5px); width: 24.5px; height: 28.5px; top: 1.25px; }
+  90% { transform: translateX(19.5px); width: 27.5px; height: 26.5px; top: 2.25px; }
+  100% { transform: translateX(20px); width: 27px; height: 27px; top: 2px; }
 }
-.switch::after {
-  content: ""; position: absolute; top: 2px; left: 2px; width: 17px; height: 17px; border-radius: 50%;
-  background: var(--muted); transition: transform .15s, background .15s;
+@keyframes dropOff {
+  0% { transform: translateX(20px); width: 27px; height: 27px; top: 2px; }
+  30% { transform: translateX(9px); width: 37px; height: 23px; top: 4px; }
+  60% { transform: translateX(0); width: 27px; height: 27px; top: 2px; }
+  76% { transform: translateX(0); width: 24.5px; height: 28.5px; top: 1.25px; }
+  90% { transform: translateX(0); width: 27.5px; height: 26.5px; top: 2.25px; }
+  100% { transform: translateX(0); width: 27px; height: 27px; top: 2px; }
 }
-.switch.on { background: var(--accent); border-color: var(--accent); }
-.switch.on::after { transform: translateX(17px); background: var(--on-accent); }
 
 /* rows and lists */
 .list { display: flex; flex-direction: column; gap: 2px; }
@@ -398,7 +429,7 @@ body.landscape .drawer { padding-top: 0; }
 .k { color: var(--c-keyword); } .s { color: var(--c-string); } .f { color: var(--c-call); } .n { color: var(--c-number); } .cm { color: var(--c-comment); }
 
 /* composer */
-.composer { flex: none; padding: 8px 12px 12px; background: var(--bg); border-top: 1px solid var(--border); position: relative; }
+.composer { flex: none; padding: 8px 12px 12px; background: var(--bg); position: relative; }
 .inputwrap {
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r-panel); padding: 8px 10px 7px;
   overflow: hidden; max-height: 210px; min-height: 0;
@@ -455,12 +486,12 @@ body.landscape .drawer { padding-top: 0; }
   font-size: 12.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .attachrow .x { margin-left: 2px; padding: 0 2px; color: var(--muted); font-size: 13px; line-height: 1; }
-.skillpop { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-panel); padding: 7px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); z-index: 5; max-height: 45vh; overflow-y: auto; }
+.skillpop { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-panel); padding: 7px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); z-index: 5; max-height: 45vh; overflow-y: auto; transform-origin: bottom center; animation: popfade .2s, popin .3s var(--spring); }
 .skillpop-head { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin: 4px 6px 6px; }
 .skillpop button { display: block; width: 100%; text-align: left; padding: 7px 9px; border-radius: 8px; }
 .skillpop button:hover { background: var(--field); }
-#workerpop { right: auto; min-width: 200px; }
-#effortpop { right: auto; min-width: 180px; }
+#workerpop { right: auto; min-width: 200px; transform-origin: bottom left; }
+#effortpop { right: auto; min-width: 180px; transform-origin: bottom left; }
 #workerpop button, #effortpop button { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #workerpop b, #effortpop b { font-family: inherit; font-size: 13.5px; }
 #workerpop .ic { color: var(--accent-light); }
@@ -536,6 +567,7 @@ button.filerow { width: 100%; text-align: left; }
 .btab button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btabx { opacity: .6; font-size: 10px; }
 .browsertabs { overflow-x: auto; scrollbar-width: none; }
+.browsertabs::-webkit-scrollbar { display: none; }
 .fwd svg { transform: scaleX(-1); }
 input.url { min-width: 0; color: var(--text); outline: none; }
 .page.live { padding: 0; min-height: 120px; }
@@ -694,7 +726,7 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .drawer {
   position: absolute; top: 0; bottom: 0; left: 0; width: 296px; z-index: 40;
   background: var(--nav); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; transform: translateX(-101%); transition: transform .22s ease;
+  display: flex; flex-direction: column; transform: translateX(-101%); transition: transform .4s var(--ios);
 }
 .drawer.open { transform: none; }
 .drawer-top { display: flex; align-items: center; gap: 10px; padding: 52px 12px 12px; border-bottom: 1px solid var(--border); }
@@ -714,7 +746,7 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 
 .scrim {
   position: absolute; inset: 0; background: rgba(0, 0, 0, .55); z-index: 30;
-  opacity: 0; pointer-events: none; transition: opacity .2s;
+  opacity: 0; pointer-events: none; transition: opacity .35s var(--ios);
 }
 .scrim.on { opacity: 1; pointer-events: auto; }
 
@@ -725,10 +757,10 @@ input.url { min-width: 0; color: var(--text); outline: none; }
   border-radius: 20px 20px 0 0; padding: 8px 14px 18px;
   max-height: 82%; overflow-y: auto;
   transform: translateY(101%); visibility: hidden;
-  transition: transform .24s ease, visibility 0s linear .24s;
+  transition: transform .45s var(--ios), visibility 0s linear .45s;
 }
 /* closed sheets are hidden outright: a translate alone can leave an edge (and its shadow) inside the screen */
-.sheet.open { transform: none; visibility: visible; box-shadow: 0 -18px 40px rgba(0, 0, 0, .5); transition: transform .24s ease; }
+.sheet.open { transform: none; visibility: visible; box-shadow: 0 -18px 40px rgba(0, 0, 0, .5); transition: transform .45s var(--ios); }
 .grab { width: 38px; height: 4px; border-radius: 2px; background: #4a4a4a; margin: 2px auto 12px; }
 .sheet .secthead { margin: 14px 4px 7px; }
 .sheet .secthead.inline { margin: 4px 4px 8px; }
@@ -907,9 +939,9 @@ html { background-color: #1E1E1E; }
     left: 50%; right: auto; top: 50%; bottom: auto; width: min(580px, calc(100% - 48px)); max-height: 80%;
     border: 1px solid var(--border); border-radius: 18px; padding: 10px 18px 18px;
     transform: translate(-50%, -46%); opacity: 0;
-    transition: transform .2s ease, opacity .2s ease, visibility 0s linear .2s;
+    transition: transform .4s var(--ios), opacity .2s ease, visibility 0s linear .4s;
   }
-  .sheet.open { transform: translate(-50%, -50%); opacity: 1; box-shadow: 0 24px 60px rgba(0, 0, 0, .6); transition: transform .2s ease, opacity .2s ease; }
+  .sheet.open { transform: translate(-50%, -50%); opacity: 1; box-shadow: 0 24px 60px rgba(0, 0, 0, .6); transition: transform .4s var(--ios), opacity .2s ease; }
   .sheet .grab { display: none; }
   .toast { bottom: 84px; }
 }

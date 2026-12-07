@@ -12,7 +12,7 @@ test('a page is network-first, wherever it points on this PC', () => {
 });
 
 test("the shell's files are cache-first", () => {
-  for (const path of ['/styles.css', '/js/main.js', '/assets/fonts/Inter-Regular.ttf', '/icons/icon-192.png', '/manifest.webmanifest'])
+  for (const path of ['/styles.css', '/js/main.js', '/assets/fonts/Geist-Variable.woff2', '/icons/icon-192.png', '/manifest.webmanifest'])
     assert.equal(route(req(path, 'no-cors'), here), 'shell', path);
 });
 

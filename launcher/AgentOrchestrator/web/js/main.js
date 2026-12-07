@@ -134,6 +134,42 @@ export function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('on'), 2000);
 }
 
+/* ---------- a switch's liquid flip (.switch.moved, styles.css) ---------- */
+// Played only when the user flips one, never on first paint. One place for every switch: a tap that changes a switch in place
+// (data-switch below, or the switch's own onclick) marks it after all its handlers have run; a screen that redraws on a flip
+// (Voice at once, Settings when the PC answers) is caught by the observer, which hands the flip on to the switch that replaced
+// the old one (matched by aria-label).
+const FLIP_MS = 260;
+function markMoved(sw, since = performance.now()) {
+  sw.classList.remove('moved');
+  sw.style.setProperty('--swd', (since - performance.now()) + 'ms'); // a redrawn switch starts part way through the move
+  void sw.offsetWidth; // restart the animation
+  sw.classList.add('moved');
+  sw.dataset.movedAt = since;
+}
+let swTap = null;
+document.addEventListener('click', e => {
+  const sw = e.target.closest('.switch');
+  swTap = sw && !sw.disabled ? { sw, on: sw.classList.contains('on') } : null;
+}, true);
+window.addEventListener('click', () => { // window: after every handler on the switch and the document
+  if (swTap?.sw.isConnected && swTap.sw.classList.contains('on') !== swTap.on) markMoved(swTap.sw);
+  swTap = null;
+});
+// done: drop .moved, so a screen shown again does not replay it (a refusal later flips back with the plain transition)
+document.addEventListener('animationend', e => { if (/^drop(On|Off)$/.test(e.animationName)) e.target.classList.remove('moved'); });
+const switchesIn = nodes => nodes.flatMap(n => n.nodeType !== 1 ? [] : n.matches('.switch') ? [n] : [...n.querySelectorAll('.switch')]);
+new MutationObserver(records => {
+  const old = new Map(switchesIn(records.flatMap(r => [...r.removedNodes])).map(s => [s.getAttribute('aria-label'), s]));
+  if (!old.size) return;
+  for (const s of switchesIn(records.flatMap(r => [...r.addedNodes]))) {
+    const was = old.get(s.getAttribute('aria-label'));
+    if (!was) continue;
+    if (was.classList.contains('on') !== s.classList.contains('on')) markMoved(s);
+    else if (was.classList.contains('moved') && performance.now() - was.dataset.movedAt < FLIP_MS) markMoved(s, +was.dataset.movedAt);
+  }
+}).observe(document.body, { childList: true, subtree: true });
+
 /* ---------- switches, segments, radios, chips, disclosure (visuals only) ---------- */
 // A segment bar records its choice in data-value and fires a bubbling 'change' event for the screen that owns it.
 document.addEventListener('click', e => {

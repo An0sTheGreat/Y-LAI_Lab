@@ -278,6 +278,7 @@ internal sealed class WebServer
         ".css" => "text/css; charset=utf-8",
         ".js" => "text/javascript; charset=utf-8",
         ".ttf" => "font/ttf",
+        ".woff2" => "font/woff2",
         ".webmanifest" => "application/manifest+json",
         ".png" => "image/png",
         ".json" => "application/json",
@@ -327,7 +328,7 @@ internal sealed class WebServer
             !Csp(mine).Contains('*') && Csp(mine).Contains("style-src-attr 'unsafe-inline'") && Csp([]).Contains("style-src-attr 'unsafe-inline'") &&
             !Csp([]).Contains("connect-src") && !Csp([]).Contains("img-src"), "content security policy: " + Csp(mine));
         Check(Asset("/") is ("web/index.html", var html) && html.StartsWith("text/html") && Asset("/styles.css") is (_, var css) && css.StartsWith("text/css") &&
-            Asset("/assets/fonts/Inter-Regular.ttf") is (_, "font/ttf") && Asset("/manifest.webmanifest") is (_, "application/manifest+json") &&
+            Asset("/assets/fonts/Geist-Variable.woff2") is (_, "font/woff2") && Asset("/manifest.webmanifest") is (_, "application/manifest+json") &&
             Asset("/icons/icon-192.png") is (_, "image/png") && ContentType("x.json") == "application/json" &&
             Asset("/sw.js") is (_, var sw) && sw.StartsWith("text/javascript"), "assets");
         Check(AllowHeaders.Split(", ").Order().SequenceEqual(["Content-Type", "X-File-Name"]), "preflight headers: " + AllowHeaders);

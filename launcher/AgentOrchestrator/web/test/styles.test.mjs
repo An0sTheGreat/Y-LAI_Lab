@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const rule = sel => { const at = css.indexOf('\n' + sel + ' {'); return at < 0 ? '' : css.slice(at + 1, css.indexOf('}', at)); };
+
+test('Geist and Geist Mono are the fonts, from the woff2 files', () => {
+  assert.match(css, /font-family: Geist; src: url\(assets\/fonts\/Geist-Variable\.woff2\)/);
+  assert.match(css, /font-family: 'Geist Mono'; src: url\(assets\/fonts\/GeistMono-Variable\.woff2\)/);
+  assert.match(css, /--font: Geist,/);
+  assert.match(css, /--mono: "Geist Mono",/);
+  assert.doesNotMatch(css, /Inter|JetBrains/);
+});
+
+test('scroll bars are shown, themed and arrowless; Chromium gets no standard scrollbar-width/color (those draw arrows)', () => {
+  assert.match(css, /^::-webkit-scrollbar \{ width: 8px; height: 8px; \}/m);
+  assert.match(css, /^::-webkit-scrollbar-thumb \{ background: #4a4a4a;/m);
+  assert.match(css, /^::-webkit-scrollbar-button \{ display: none; \}/m);
+  assert.doesNotMatch(css, /::-webkit-scrollbar[^{]*\{ width: 0/);
+  // scrollbar-width other than none, and scrollbar-color, only inside the non-webkit fallback
+  const outside = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@supports not selector\(::-webkit-scrollbar\) \{[^\n]*\n/, '');
+  assert.doesNotMatch(outside, /scrollbar-color|scrollbar-width: (?!none)/);
+});
+
+test('no line above the message box', () => {
+  assert.ok(rule('.composer'), 'the .composer rule');
+  assert.doesNotMatch(css, /\.composer[^{]*\{[^}]*border-top/);
+});
+
+test('switches are the iOS switch with the liquid flip on .moved', () => {
+  assert.match(rule('.switch'), /width: 51px; height: 31px;/);
+  assert.match(css, /\.switch\.moved\.on::after \{ animation: dropOn \.26s linear/);
+  assert.match(css, /\.switch\.moved:not\(\.on\)::after \{ animation: dropOff \.26s linear/);
+  assert.match(css, /@keyframes dropOn \{/);
+  assert.match(css, /@keyframes dropOff \{/);
+});
