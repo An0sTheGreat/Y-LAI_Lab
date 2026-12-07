@@ -144,7 +144,7 @@ body.landscape .cols .col:first-child .segbar { padding: 10px 0 6px; }
 /* chat: a readable column rather than one long line */
 body.landscape #view-chat .msgs { max-width: 720px; width: 100%; margin: 0 auto; }
 body.landscape #view-chat .composer { padding: 6px 18px 10px; }
-body.landscape #view-chat .composer .inputwrap { max-width: 720px; margin: 0 auto; }
+body.landscape #view-chat .composer :is(.inputwrap, .todo) { max-width: 720px; margin: 0 auto; }
 
 /* Chat and Code: the conversation, and the workspace column on the right (tools.js mountWs moves #ws here); it starts collapsed,
    the header's panel button opens it, its grab bar resizes it (300 px phone / 330 px iPad up to 60% of the screen) */
@@ -535,7 +535,7 @@ body.landscape .drawer { padding-top: 0; }
 .pane.on { display: flex; }
 
 /* the to-do card (chat.js), inside the composer right above the box and joined to it, with the desktop's centred grab bar */
-.composer .todo { max-width: 720px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-bottom: 0; border-radius: 12px 12px 0 0; padding: 0 14px 6px; }
+.composer .todo { margin: 0; background: var(--card); border: 1px solid var(--border); border-bottom: 0; border-radius: 12px 12px 0 0; padding: 0 14px 6px; }
 .composer .todo:not([hidden]) + .inputwrap { border-start-start-radius: 0; border-start-end-radius: 0; }
 .todo .grab { display: block; width: 72px; margin: 0 auto; padding: 7px 0 5px; background: none; border: 0; cursor: pointer; }
 .todo .grab i { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .5; margin: 0 auto; }
