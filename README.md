@@ -380,7 +380,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
 <details>
 <summary><b>Credits and screenshots</b></summary>
 
-The app ships with three open fonts, [Inter](https://rsms.me/inter/), [Newsreader](https://github.com/productiontype/Newsreader) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), under the SIL Open Font License (`launcher/AgentOrchestrator/Fonts`). The model makers' logos on the Remote API page come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT); the logos belong to their owners and only identify a model's maker (`launcher/AgentOrchestrator/Assets/Vendors/NOTICE.md`).
+The app ships with open fonts under the SIL Open Font License: [Geist and Geist Mono](https://github.com/vercel/geist-font) and [Newsreader](https://github.com/productiontype/Newsreader) in the desktop app (`launcher/AgentOrchestrator/Fonts`), and [Inter](https://rsms.me/inter/) in the phone app. The model makers' logos on the Remote API page come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT); the logos belong to their owners and only identify a model's maker (`launcher/AgentOrchestrator/Assets/Vendors/NOTICE.md`).
 
 The desktop screenshots come from the app itself: `"Agent Orchestrator.exe" --screenshots <folder>` renders them off-screen at 1920x1080 from a folder of sample data (`AGENT_ORCHESTRATOR_DATA`).
 
