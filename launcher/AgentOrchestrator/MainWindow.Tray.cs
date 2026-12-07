@@ -22,9 +22,9 @@ public partial class MainWindow
     // Called by App for a normal start; hidden: --tray (Start with Windows).
     internal void InitTray(bool hidden)
     {
-        var tray = _tray = _notifier = new System.Windows.Forms.NotifyIcon { Icon = AppIcon(), Text = "Agent Orchestrator", Visible = true };
+        var tray = _tray = _notifier = new System.Windows.Forms.NotifyIcon { Icon = AppIcon(), Text = "Y-LAI Lab", Visible = true };
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("Open Agent Orchestrator", null, (_, _) => ShowFromTray());
+        menu.Items.Add("Open Y-LAI Lab", null, (_, _) => ShowFromTray());
         menu.Items.Add("Quit", null, (_, _) => Quit());
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) =>
@@ -74,7 +74,7 @@ public partial class MainWindow
         _systemMonitor?.Stop(); // no polling from the tray; ShowFromTray starts it again if the page is open
         Hide();
         if (!quiet && !_trayTold)
-            _tray.ShowBalloonTip(4000, "Agent Orchestrator is still running", "It keeps working in the tray. Click its icon to open it, or right-click it to quit.",
+            _tray.ShowBalloonTip(4000, "Y-LAI Lab is still running", "It keeps working in the tray. Click its icon to open it, or right-click it to quit.",
                 System.Windows.Forms.ToolTipIcon.None);
         _trayTold = true;
     }

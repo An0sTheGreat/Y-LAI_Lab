@@ -301,7 +301,7 @@ public partial class App : Application
             showing = true;
             try
             {
-                MessageBox.Show($"Something went wrong: {args.Exception.Message}\n\nDetails were saved to {path}", "Agent Orchestrator",
+                MessageBox.Show($"Something went wrong: {args.Exception.Message}\n\nDetails were saved to {path}", "Y-LAI Lab",
                 MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally { showing = false; }

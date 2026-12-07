@@ -360,7 +360,7 @@ internal sealed class WebServer
         Response Page(string path, string? login) => server.Handle("GET", path, login, new Dictionary<string, string>(), [], "", accept: browser).GetAwaiter().GetResult();
         foreach (var login in new[] { null, "other@x.com" })
             Check(Page("/", login) is { Status: 403 } signedOut && signedOut.Type.StartsWith("text/html") &&
-                Encoding.UTF8.GetString(signedOut.Body).Contains("<title>Signed out · Agent Orchestrator</title>") &&
+                Encoding.UTF8.GetString(signedOut.Body).Contains("<title>Signed out · Y-LAI Lab</title>") &&
                 Page("/api/hello", login) is { Status: 403 } refused && refused.Type.StartsWith("application/json") && Page("/styles.css", login).Type.StartsWith("application/json"),
                 "signed out: the page GET gets signedout.html with its 403, anything else the plain 403");
         // The page reloads (to get signedout.html) on this body only, so the other 403s must not send it.

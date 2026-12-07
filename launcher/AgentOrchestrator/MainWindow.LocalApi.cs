@@ -180,7 +180,7 @@ public partial class MainWindow
             if (e.Message.StartsWith("busy:", StringComparison.Ordinal))
             {
                 ctx.Response.AddHeader("Retry-After", "10");
-                await LocalApiReply(ctx, 503, LocalApi.Error("AO is busy with another model; retry when its turn ends", "server_error"));
+                await LocalApiReply(ctx, 503, LocalApi.Error("Y-LAI Lab is busy with another model; retry when its turn ends", "server_error"));
             }
             else
                 await LocalApiReply(ctx, 400, LocalApi.Error(e.Message)); // the engine's own text: a key name at most, never a value

@@ -1336,7 +1336,7 @@ public partial class MainWindow
         {
             Toast(Path.GetFileName(exe).StartsWith("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
                 ? "Store apps share one frame program, so they cannot be approved one by one"
-                : "The model may not use Agent Orchestrator itself");
+                : "The model may not use Y-LAI Lab itself");
             return;
         }
         _settings.ComputerApps.Add(exe);

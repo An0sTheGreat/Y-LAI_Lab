@@ -1178,7 +1178,7 @@ internal static class LauncherLogic
             var template = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workflowRoot));
             if (string.Equals(template, project, StringComparison.OrdinalIgnoreCase) ||
                 template.StartsWith(project + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                return $"{project} holds the Agent Orchestrator template, not a project";
+                return $"{project} holds the Y-LAI Lab template, not a project";
         }
         return File.Exists(Path.Combine(project, "PROJECT.md")) ? null : $"{project} has no PROJECT.md";
     }

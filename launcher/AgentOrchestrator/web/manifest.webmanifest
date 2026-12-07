@@ -1,6 +1,6 @@
 {
-  "name": "Agent Orchestrator",
-  "short_name": "Orchestrator",
+  "name": "Y-LAI Lab",
+  "short_name": "Y-LAI Lab",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
