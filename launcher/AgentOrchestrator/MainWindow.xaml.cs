@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -88,6 +88,7 @@ public partial class MainWindow : Window
         InitFeedSchedule();
         InitVoice();
         _initializing = false;
+        EnsureEngineWorkers();
         InitChat();
         InitSidebarGlide();
         InitAutoScroll();

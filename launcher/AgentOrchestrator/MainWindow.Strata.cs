@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -131,6 +131,9 @@ public partial class MainWindow
         RefreshStrata();
     }
 
+    private bool StrataUrl(string url) => url.Contains(Strata.Prefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+        || Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsLoopback && uri.Port == _strataPort;
+
     private bool StrataWorker(string role)
     {
         var card = CardFor(role);
@@ -140,8 +143,7 @@ public partial class MainWindow
         if (card is not { IsCustom: true })
             try { url = File.Exists(ActiveConfigPath()) ? LauncherLogic.ReadRemoteRole(ActiveConfigPath(), ConfigRole(role))?.BaseUrl : null; }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or NullReferenceException) { }
-        return url is not null && (url.Contains(Strata.Prefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
-            || Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsLoopback && uri.Port == _strataPort);
+        return url is not null && StrataUrl(url);
     }
     internal static bool NoStrataWatch; // smokes: no background looks for a Strata started elsewhere (App sets it)
 
@@ -216,6 +218,7 @@ public partial class MainWindow
         RefreshStrata();
         if (was == "starting")
             ShowModelLoaded("Strata");
+        EnsureStrataWorker(); // the port and model /health named
     }
 
     // "Strata loaded" (or Basalt): a pill over the message box for a few seconds (a toast when neither Chat nor Code shows).
@@ -302,7 +305,10 @@ public partial class MainWindow
         if (_strataState != "off")
             await StrataActAsync(null);
         else if (await ChooseStrataAsync() is { } chosen)
+        {
+            SelectEngineWorker(EnsureStrataWorker());
             await StrataStartAsync(chosen.Vision, chosen.Projection);
+        }
     }
 
     // The whole start without the popover (its Start, and the phone's web app): here, or on a connected PC through the primary.
@@ -944,24 +950,65 @@ public partial class MainWindow
             Toast("Strata: " + error, "#FF667A");
     }
 
-    // A connected PC: a custom worker goes to Strata through the primary's share. One already pointing at Strata (whatever its
-    // name: the user may have renamed it, say "Qwen 3.8 Flash Next") is the one; "Flash Next Fast" is made only when none does.
-    private void EnsureStrataWorker()
+    private RoleCard? FindStrataWorker() =>
+        _cards.FirstOrDefault(c => c.IsCustom && c.Config.Remote is { BaseUrl: var url } && StrataUrl(url))
+        ?? _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase));
+
+    // A custom worker goes to Strata: here, or on a connected PC through the primary's share. One already pointing at Strata
+    // (whatever its name: the user may have renamed it, say "Qwen 3.8 Flash Next") is the one; "Flash Next Fast" is made only
+    // when none does. Its other settings (timeout, limits) stay.
+    private RoleCard EnsureStrataWorker()
     {
-        var card = _cards.FirstOrDefault(c => c.IsCustom && c.Config.Remote is { BaseUrl: var url } && url.Contains(Strata.Prefix.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
-            ?? _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase));
-        if (card is null)
-        {
-            card = AddCustomWorker(select: false);
-            card.Title = Strata.WorkerTitle;
-        }
-        var remote = new LauncherLogic.RemoteRole(ModelShare.ImagesUrl(_settings.ShareHost) + Strata.Prefix.TrimEnd('/'), _strataModel, ModelShare.KeyEnv, "600");
+        var card = FindStrataWorker() ?? NewEngineWorker(Strata.WorkerTitle);
+        var (url, key) = _settings.ShareHost.Length > 0 ? (ModelShare.ImagesUrl(_settings.ShareHost) + Strata.Prefix.TrimEnd('/'), ModelShare.KeyEnv)
+            : ($"http://127.0.0.1:{_strataPort}/v1", Strata.KeyEnv);
+        var remote = card.Config.Remote is { } r ? r with { BaseUrl = url, Model = _strataModel, KeyEnv = key } : new LauncherLogic.RemoteRole(url, _strataModel, key, "600");
         if (card.Config.Remote == remote)
-            return;
+            return card;
         SetCustomRemote(card, remote); // exempt from the worker lock on purpose: Strata's worker follows the model Strata runs
         SyncCustomWorkers();
         SaveWorkers();
-        Log($"{Strata.WorkerTitle}: Strata on the primary PC at {remote.BaseUrl}");
+        Log($"{card.Title}: Strata at {remote.BaseUrl}");
+        return card;
+    }
+
+    // The app ships with a Strata worker and a Basalt worker: at start each is made when none points at its engine and this PC
+    // (or the primary, on a connected PC) has the engine. A user's renamed or edited one is left as it is.
+    private void EnsureEngineWorkers()
+    {
+        if (NoStrataWatch || NoBasaltWatch)
+            return; // a smoke: its own workers
+        var connected = _settings.ShareHost.Length > 0;
+        if (FindStrataWorker() is null && (connected || File.Exists(StrataCommand)))
+            EnsureStrataWorker();
+        if (FindBasaltWorker() is null && (connected || Basalt.FindPacks(BasaltModelsDir).Count > 0))
+            EnsureBasaltWorker();
+    }
+
+    private RoleCard NewEngineWorker(string title)
+    {
+        var card = AddCustomWorker(select: false);
+        card.Title = title;
+        if (!_settings.ChatCards.Contains(card.Role))
+            _settings.ChatCards.Add(card.Role); // shown in Chat's picker too
+        return card;
+    }
+
+    // Strata or Basalt started from its pill: its worker becomes the target in Chat and Code (the open Code conversation too, unless
+    // a reply is running), shown in Chat if it was not.
+    private void SelectEngineWorker(RoleCard card)
+    {
+        if (!_settings.ChatCards.Contains(card.Role))
+            _settings.ChatCards.Add(card.Role);
+        (_settings.ChatWorker, _settings.CodeTalkWorker) = (card.Role, card.Role);
+        if (_codeConv is { } conv && !_chatBusy && conv.Worker != card.Role)
+        {
+            conv.Worker = card.Role;
+            StoreDo(() => _store.Save(conv));
+        }
+        _settings.Save();
+        RefreshCardVisibility();
+        RefreshChatTarget();
     }
 
     // ---- --strata-smoke (App.xaml.cs): the off-screen window with a fake Strata CLI and a fake primary PC; nothing real starts.
@@ -1277,6 +1324,8 @@ public partial class MainWindow
         });
         var (host, keyBefore) = (_settings.ShareHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv));
         var ownFlash = new RoleCard("cw-smoke-flash2", Strata.WorkerTitle, custom: true) { Config = new WorkerSetting { Id = "cw-smoke-flash2", Title = Strata.WorkerTitle, Custom = true } };
+        while (FindStrataWorker() is { } madeHere) // the primary-PC steps made one pointing at this PC's Strata
+            _cards.Remove(madeHere);
         _cards.Add(ownFlash);
         try
         {

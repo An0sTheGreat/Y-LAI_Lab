@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -277,7 +277,11 @@ public partial class MainWindow
         if (_basaltState != "off")
             OpenBasaltPopover(); // the primary's Basalt is up already
         else if (await ChooseBasaltAsync() is { } chosen)
-            await BasaltStartAsync(chosen.Pack, chosen.Vision, chosen.Preset);
+        {
+            var start = BasaltStartAsync(chosen.Pack, chosen.Vision, chosen.Preset); // saves the chosen pack before its first await
+            SelectEngineWorker(EnsureBasaltWorker());
+            await start;
+        }
     }
 
     // The start without the popover (its Start, a chat turn, the phone): here, or on a connected PC through the primary. A start
@@ -477,25 +481,25 @@ public partial class MainWindow
 
     // The primary PC: a custom worker goes to the local Basalt. One already pointing at it (whatever its name) is the one; else one
     // titled "Basalt"; else a new one.
-    private void EnsureBasaltWorker()
+    private RoleCard? FindBasaltWorker() =>
+        _cards.FirstOrDefault(c => c.IsCustom && c.Config.Remote is { BaseUrl: var url } && BasaltUrl(url))
+        ?? _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Basalt.WorkerTitle, StringComparison.OrdinalIgnoreCase));
+
+    private RoleCard EnsureBasaltWorker()
     {
-        var card = _cards.FirstOrDefault(c => c.IsCustom && c.Config.Remote is { BaseUrl: var url } && BasaltUrl(url))
-            ?? _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Basalt.WorkerTitle, StringComparison.OrdinalIgnoreCase));
-        if (card is null)
-        {
-            card = AddCustomWorker(select: false);
-            card.Title = Basalt.WorkerTitle;
-        }
-        var model = _basaltModel.Length > 0 ? _basaltModel : Basalt.PackName(_basaltPack);
-        var remote = _settings.ShareHost.Length > 0 // a connected PC: through the primary's share
-            ? new LauncherLogic.RemoteRole(ModelShare.ImagesUrl(_settings.ShareHost) + Basalt.Prefix.TrimEnd('/'), model, ModelShare.KeyEnv, "600")
-            : new LauncherLogic.RemoteRole($"http://127.0.0.1:{_settings.BasaltPort}/v1", model, Basalt.KeyEnv, "600");
+        var card = FindBasaltWorker() ?? NewEngineWorker(Basalt.WorkerTitle);
+        var model = new[] { _basaltModel, Basalt.PackName(_basaltPack), Basalt.PackName(_settings.BasaltPack) }.FirstOrDefault(m => m.Length > 0) ?? "basalt";
+        var (url, key) = _settings.ShareHost.Length > 0 // a connected PC: through the primary's share
+            ? (ModelShare.ImagesUrl(_settings.ShareHost) + Basalt.Prefix.TrimEnd('/'), ModelShare.KeyEnv)
+            : ($"http://127.0.0.1:{_settings.BasaltPort}/v1", Basalt.KeyEnv);
+        var remote = card.Config.Remote is { } r ? r with { BaseUrl = url, Model = model, KeyEnv = key } : new LauncherLogic.RemoteRole(url, model, key, "600");
         if (card.Config.Remote == remote)
-            return;
+            return card;
         SetCustomRemote(card, remote); // exempt from the worker lock on purpose: Basalt's worker follows the model Basalt runs
         SyncCustomWorkers();
         SaveWorkers();
         Log($"{card.Title}: Basalt at {remote.BaseUrl}");
+        return card;
     }
 
     // ---- the popover under the pill (as Strata's): built for the state it opens in, rebuilt when that changes
@@ -1263,6 +1267,8 @@ public partial class MainWindow
                     return Fail($"22: the connected start asked [{Asked()}], spawned [{Spawns()}]");
                 if (worker.Config.Remote is not { KeyEnv: ModelShare.KeyEnv } wr || wr.BaseUrl != $"http://127.0.0.1:{ModelShare.ImagePort}/basalt/v1")
                     return Fail($"22: the Basalt worker: {worker.Config.Remote}");
+                if (_settings.ChatWorker != worker.Role || _settings.CodeTalkWorker != worker.Role || !_settings.ChatCards.Contains(worker.Role))
+                    return Fail($"22: the pill's start did not pick the Basalt worker: chat {_settings.ChatWorker}, code {_settings.CodeTalkWorker}");
                 primaryState = "running";
                 if (!await Until(() => Pill() == "Basalt: running") || worker.Config.Remote?.Model != "smoke-primary")
                     return Fail($"22: never showed the primary's running Basalt: {Pill()}, worker {worker.Config.Remote}");
