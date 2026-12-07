@@ -762,6 +762,8 @@ internal static class Markdown
             path = url;
         else
             return null;
+        if (path.StartsWith(@"\\") || path.StartsWith("//"))
+            return null; // a network share: fetched from another machine (even over the web), never shown
         return PictureTypes.Contains(Path.GetExtension(path).ToLowerInvariant()) && File.Exists(path) ? path : null;
     }
 

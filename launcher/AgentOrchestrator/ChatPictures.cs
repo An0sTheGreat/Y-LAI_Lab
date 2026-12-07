@@ -13,8 +13,8 @@ internal static class ChatPictures
     internal static readonly string[] OwnFolders = ["images", "pasted", "screenshots", "chatpictures"];
 
     private static readonly Regex Linked = new(@"!\[(?<alt>[^\]]*)\]\((?<src>[^)]+)\)");
-    // in backticks (spaces allowed) or bare (up to whitespace or a quote/bracket)
-    private static readonly Regex Named = new(@"`(?<p>[A-Za-z]:[\\/][^`]+?)`|(?<![\w`(\\/])(?<p>[A-Za-z]:[\\/][^\s`""*<>|?()\[\]]+)", RegexOptions.IgnoreCase);
+    // in backticks (spaces allowed) or bare (up to whitespace or a quote/bracket; a sentence's closing punctuation is not the path's)
+    private static readonly Regex Named = new(@"`(?<p>[A-Za-z]:[\\/][^`]+?)`|(?<![\w`(\\/])(?<p>[A-Za-z]:[\\/][^\s`""*<>|?()\[\]]+?)(?=[.,;:!']*(?:\s|$))", RegexOptions.IgnoreCase);
 
     // The reply with its named pictures shown and kept; unchanged when it names none. own: the folders whose pictures stay put.
     internal static string Keep(string reply, string folder, IEnumerable<string> own)
@@ -26,17 +26,18 @@ internal static class ChatPictures
             if (Markdown.LocalPicture(src) is not { } path)
                 return null;
             path = Path.GetFullPath(path);
-            if (owned.Any(o => path.StartsWith(o, StringComparison.OrdinalIgnoreCase)))
-                return path;
+            if (owned.Any(o => path.StartsWith(o, StringComparison.OrdinalIgnoreCase)) && path.IndexOfAny(['(', ')']) < 0)
+                return path; // a bracket would end the ![..](..) link early: such a name is copied without them
             if (copies.TryGetValue(path, out var copy))
                 return copy;
             try
             {
                 Directory.CreateDirectory(folder);
                 var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                copy = Path.Combine(folder, $"{stamp}-{Path.GetFileName(path)}");
+                var name = Path.GetFileName(path).Replace('(', '-').Replace(')', '-');
+                copy = Path.Combine(folder, $"{stamp}-{name}");
                 for (var n = 2; File.Exists(copy); n++)
-                    copy = Path.Combine(folder, $"{stamp}-{n}-{Path.GetFileName(path)}");
+                    copy = Path.Combine(folder, $"{stamp}-{n}-{name}");
                 File.Copy(path, copy);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return path; } // shown here, not kept
@@ -47,9 +48,20 @@ internal static class ChatPictures
         var output = new List<string>();
         var (fence, changed) = (false, false);
         var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new List<string>(); // the pictures named in the block so far: after the block, so a table, list or quote stays whole
+        void Flush()
+        {
+            if (pending.Count == 0)
+                return;
+            output.Add("");
+            output.AddRange(pending);
+            pending.Clear();
+        }
         for (var i = 0; i < lines.Length; i++)
         {
             var line = lines[i];
+            if (!fence && (line.Trim().Length == 0 || line.TrimStart().StartsWith("```")))
+                Flush(); // a blank line or an opening fence ends the block
             if (line.TrimStart().StartsWith("```"))
                 fence = !fence;
             if (fence || line.TrimStart().StartsWith("```") || line.StartsWith("Image generated and shown to the user.")) // generate_image's line: shown already
@@ -66,18 +78,14 @@ internal static class ChatPictures
             });
             changed |= linked != line;
             output.Add(linked);
-            var added = new List<string>();
             foreach (Match m in Named.Matches(Linked.Replace(line, "")))
                 if (Kept(m.Groups["p"].Value) is { } k && shown.Add(k))
-                    added.Add($"![{Path.GetFileName(m.Groups["p"].Value)}]({k})");
-            if (added.Count == 0)
-                continue;
-            changed = true;
-            output.Add("");
-            output.AddRange(added);
-            if (i + 1 < lines.Length && lines[i + 1].Trim().Length > 0)
-                output.Add("");
+                {
+                    pending.Add($"![{Path.GetFileName(m.Groups["p"].Value).Replace(']', ')')}]({k})");
+                    changed = true;
+                }
         }
+        Flush();
         return changed ? string.Join("\n", output) : reply;
     }
 
@@ -97,7 +105,7 @@ internal static class ChatPictures
             var said = $"Chart saved: `{ab}` (daily)\nNext line.";
             var got = Run(said);
             if (Copies() is not [var abCopy] || Path.GetFileName(abCopy) is var n && !n.EndsWith("-a b.png")
-                || got != $"Chart saved: `{ab}` (daily)\n\n![a b.png]({abCopy})\n\nNext line.")
+                || got != $"Chart saved: `{ab}` (daily)\nNext line.\n\n![a b.png]({abCopy})") // after its paragraph
                 return $"a path in backticks: [{got}], copies [{string.Join(", ", Copies())}]";
             File.Delete(ab);
             if (!File.Exists(abCopy))
@@ -138,6 +146,21 @@ internal static class ChatPictures
             if (Run(generated) != generated)
                 return "generate_image's line changed";
 
+            var plainDir = Path.Combine(root, "plain");
+            Directory.CreateDirectory(plainDir);
+            var h = Png(plainDir, "h.png");
+            if (Run($"I saved the chart to {h}.") is var ended && !Regex.IsMatch(ended, @"\n\n!\[h\.png\]\([^)]+-h\.png\)$"))
+                return $"a bare path ending a sentence: [{ended}]";
+            var paren = Png(src, "Screenshot (2).png");
+            if (Run($"See `{paren}`") is var parened && (Regex.Match(parened, @"!\[[^\]]*\]\((?<p>[^)]+)\)$") is not { Success: true } pm || !File.Exists(pm.Groups["p"].Value)))
+                return $"a name with brackets did not link to its copy: [{parened}]";
+            var t = Png(src, "t.png");
+            got = Run($"| a | b |\n|---|---|\n| d | `{t}` |\n| e | f |\n\nAfter.");
+            if (!got.StartsWith($"| a | b |\n|---|---|\n| d | `{t}` |\n| e | f |\n\n![t.png](") || !got.EndsWith(")\n\nAfter."))
+                return $"a picture named in a table split it: [{got}]";
+            if (Markdown.LocalPicture(@"\\localhost\share\x.png") is not null || Markdown.LocalPicture("file://localhost/share/x.png") is not null)
+                return "a network path counts as a picture on this PC";
+
             // the layout (Markdown.cs): two pictures on consecutive lines side by side with captions; one stays in its paragraph
             string Real(string name)
             {
@@ -155,6 +178,10 @@ internal static class ChatPictures
                 return "two pictures were not side by side with captions";
             if (Markdown.ToDocument($"![One]({r1})", 14).Blocks.FirstBlock is not System.Windows.Documents.Paragraph)
                 return "one picture left its paragraph";
+            // the same picture through this PC's admin share (a network path that exists): never a picture to show or keep
+            var unc = $@"\\localhost\{r1[0]}$\{r1[3..]}";
+            if (File.Exists(unc) && (Markdown.LocalPicture(unc) is not null || Run($"![x]({unc})") != $"![x]({unc})"))
+                return "a picture on a network path was shown";
             return null;
         }
         finally
