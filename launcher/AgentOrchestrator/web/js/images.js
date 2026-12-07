@@ -62,12 +62,16 @@ export const pollDelay = busy => busy ? 1000 : 5000;
 
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
+  const { registerScreen, fail, toast, confirmSheet, pinned } = await import('./main.js');
   const { openViewer, viewerRemove, closeViewer } = await import('./viewer.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-images'), form = $('#imgform'), card = $('#imgstage'), shot = card.querySelector('.pcard-img');
   const [, , status, step, pill] = card.children;
   let aspects = [], models = [], maxBatch = 20, pictures = [], gen = 0, timer = 0, sawBusy = false;
+  let sel = 0; // the gallery's picture in the big view (a pinned screen)
+  const big = $('#imgbig'), imgview = $('#imgview');
+  // Steps and Guidance's sliders (a pinned screen) follow their boxes
+  const syncSliders = () => form.querySelectorAll('[data-for]').forEach(r => { r.value = field(r.dataset.for).value || r.min; });
   const field = name => form.elements[name];
   const model = () => models.find(m => m.id === field('model').value);
   const lock = $('#imglock'), lowVram = $('#imglowvram'), turbo = $('#imgturbo'), strengthVal = $('#imgstrengthval');
@@ -107,18 +111,30 @@ if (typeof document !== 'undefined') {
     if (picture && model()?.lora) loras[model().id] = { on: f.turbo, strength: +f.loraStrength }; // a picture's own, as the page applies it
     drawLora();
     showFields();
+    syncSliders();
   }
   const read = () => formToSettings({ ...Object.fromEntries(new FormData(form)), unlocked: lock.classList.contains('on'),
     lowVram: lowVram.classList.contains('on'), turbo: turboOn() }, model(), maxBatch);
 
   function drawGallery() {
     $('#imggallery').replaceChildren(...pictures.map((p, i) => {
-      const el = h('img', { class: 'imgthumb', src: api.base + p.url, alt: '', loading: 'lazy', onclick: () => showPicture(i) });
+      const el = h('img', { class: 'imgthumb' + (i === sel ? ' on' : ''), src: api.base + p.url, alt: '', loading: 'lazy',
+        onclick: () => pinned.matches ? pick(i) : showPicture(i) });
       longPress(el, () => askDelete(p.path));
       return el;
     }));
     $('#imgempty').hidden = pictures.length > 0;
+    $('#imgcount').textContent = pictures.length || '';
+    drawBig();
   }
+  // The big view (a pinned screen, as the desktop): the picked picture; a new one picks the newest.
+  function drawBig() {
+    if (sel >= pictures.length) sel = 0;
+    const p = pictures[sel], src = p ? api.base + p.url : '';
+    big.hidden = !p;
+    if (big.dataset.src !== src) { big.dataset.src = src; if (src) big.src = src; }
+  }
+  function pick(i) { sel = i; drawGallery(); }
 
   // all: the form too (on show); a new picture from the poll refreshes only the gallery, so typing in the form is kept.
   async function load(mine, all = true) {
@@ -184,7 +200,7 @@ if (typeof document !== 'undefined') {
     $('#imgcancel').hidden = !st.busy;
     drawStage(st);
     drawQueue(st.queue || []);
-    if (st.latest && st.latest !== pictures[0]?.path) load(mine, false); // a new picture: the gallery's newest
+    if (st.latest && st.latest !== pictures[0]?.path) { sel = 0; load(mine, false); } // a new picture: the gallery's newest, shown
     timer = setTimeout(() => poll(mine), pollDelay(st.busy));
   }
 
@@ -202,7 +218,7 @@ if (typeof document !== 'undefined') {
     catch (err) { if (err.status === 404) toast('No settings were saved with this picture'); else fail(err); return; }
     fill(s, true);
     closeViewer();
-    view.querySelector('.vbody').scrollTop = 0;
+    view.querySelector('.vbody').scrollTop = form.scrollTop = 0;
   }
 
   function askDelete(path) {
@@ -234,6 +250,7 @@ if (typeof document !== 'undefined') {
         const run = runOf(m, turboOn());
         if (run.steps) field('steps').value = run.steps; // a new model brings its own steps and guidance, as on the PC
         if (run.cfg != null) field('cfg').value = run.cfg;
+        syncSliders();
         showFields();
         relock();
       });
@@ -253,6 +270,7 @@ if (typeof document !== 'undefined') {
         turbo.classList.toggle('on', on);
         const f = turboFlip(m, on, field('steps').value, field('cfg').value);
         [field('steps').value, field('cfg').value] = [f.steps, f.cfg];
+        syncSliders();
         showFields();
       });
       field('loraStrength').addEventListener('input', e => {
@@ -271,6 +289,17 @@ if (typeof document !== 'undefined') {
       $('#imgqueued').addEventListener('click', () => { $('#imgqueue').hidden = !$('#imgqueue').hidden; });
       $('#imgcancel').addEventListener('click', () => api.post('/api/images/cancel').then(() => poll(gen), fail));
       shot.addEventListener('load', () => card.classList.add('shot'));
+      form.querySelectorAll('[data-for]').forEach(r => {
+        r.addEventListener('input', () => { field(r.dataset.for).value = r.value; });
+        field(r.dataset.for).addEventListener('input', syncSliders);
+      });
+      big.addEventListener('click', () => showPicture(sel));
+      // 100% (its own pixels, scrolling), Fit (the default) or Full size (the viewer)
+      view.querySelectorAll('[data-zoom]').forEach(b => b.addEventListener('click', () => {
+        if (b.dataset.zoom === 'full') { if (pictures[sel]) showPicture(sel); return; }
+        imgview.classList.toggle('actual', b.dataset.zoom === 'actual');
+        view.querySelectorAll('[data-zoom]').forEach(x => x.classList.toggle('on', x === b));
+      }));
     },
     show,
   });

@@ -259,20 +259,20 @@
             </header>
             <div class="vbody">
               <form id="imgform" class="card" autocomplete="off">
-                <label class="field">Prompt<textarea name="prompt" rows="3" placeholder="What to draw"></textarea></label>
-                <label class="field" data-neg>Negative prompt<textarea name="negative" rows="2" placeholder="What to leave out"></textarea></label>
+                <label class="field imgf-prompt"><span>Prompt</span><textarea name="prompt" rows="3" placeholder="What to draw"></textarea></label>
+                <label class="field imgf-neg" data-neg><span>Negative prompt</span><textarea name="negative" rows="2" placeholder="What to leave out"></textarea></label>
                 <div class="fields">
-                  <label class="span">Model<select name="model"></select></label>
+                  <label class="span imgf-model"><span>Model</span><select name="model"></select></label>
                   <p class="muted span" id="imgnomodels" hidden>No image models on this PC yet: get one in Model Hub on the PC.</p>
-                  <label>Aspect ratio<span class="imgsize"><select name="aspect"></select><button type="button" class="iconbtn sm" id="imgswap" aria-label="Swap portrait and landscape">↑↓</button></span></label>
-                  <label>Images<select name="count"></select></label>
-                  <label data-local>Width<input name="width" inputmode="numeric" list="imgsizes" autocomplete="off"></label>
-                  <label data-local>Height<span class="imgsize"><input name="height" inputmode="numeric" list="imgsizes" autocomplete="off"><button type="button" class="iconbtn sm imglock" id="imglock" aria-label="Unlock the aspect ratio"><svg class="ic sm"><use href="#i-lock"/></svg></button></span></label>
-                  <label data-local>Steps<input name="steps" inputmode="numeric"></label>
-                  <label data-local>Guidance<input name="cfg" inputmode="decimal"></label>
-                  <div class="rowline span" data-lora><div><b>Turbo LoRA</b><small>A few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower).</small></div><button type="button" class="switch" id="imgturbo" aria-label="Turbo LoRA"></button></div>
-                  <label class="span" data-strength>Strength <span class="pill" id="imgstrengthval"></span><input class="slider" type="range" name="loraStrength" min="0.1" max="1.5" step="0.05" aria-label="Turbo LoRA strength"></label>
-                  <label class="span" data-local>Seed<input name="seed" inputmode="numeric" placeholder="Empty: random"></label>
+                  <label class="imgf-aspect"><span>Aspect ratio</span><span class="imgsize"><select name="aspect"></select><button type="button" class="iconbtn sm" id="imgswap" aria-label="Swap portrait and landscape">↑↓</button></span></label>
+                  <label class="imgf-count"><span>Images</span><select name="count"></select></label>
+                  <label class="imgf-w" data-local><span>Width</span><input name="width" inputmode="numeric" list="imgsizes" autocomplete="off"></label>
+                  <label class="imgf-h" data-local><span>Height</span><span class="imgsize"><input name="height" inputmode="numeric" list="imgsizes" autocomplete="off"><button type="button" class="iconbtn sm imglock" id="imglock" aria-label="Unlock the aspect ratio"><svg class="ic sm"><use href="#i-lock"/></svg></button></span></label>
+                  <label class="imgf-num imgf-steps" data-local><span>Steps</span><input name="steps" inputmode="numeric"><input class="slider" type="range" data-for="steps" min="1" max="100" step="1" aria-label="Steps"></label>
+                  <label class="imgf-num imgf-cfg" data-local><span>Guidance</span><input name="cfg" inputmode="decimal"><input class="slider" type="range" data-for="cfg" min="0" max="20" step="0.1" aria-label="Guidance"></label>
+                  <div class="rowline span imgf-lora" data-lora><div><b>Turbo LoRA</b><small>A few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower).</small></div><button type="button" class="switch" id="imgturbo" aria-label="Turbo LoRA"></button></div>
+                  <label class="span imgf-strength" data-strength>Strength <span class="pill" id="imgstrengthval"></span><input class="slider" type="range" name="loraStrength" min="0.1" max="1.5" step="0.05" aria-label="Turbo LoRA strength"></label>
+                  <label class="span imgf-seed" data-local><span>Seed</span><input name="seed" inputmode="numeric" placeholder="Empty: random"></label>
                 </div>
                 <details class="sysprompt">
                   <summary><span class="secthead inline">Advanced</span></summary>
@@ -282,10 +282,11 @@
                 <div class="imgqrow"><button type="button" class="chip" id="imgqueued" hidden></button><button type="button" class="chip" id="imgcancel" hidden>Cancel</button></div>
                 <div id="imgqueue" hidden><div class="imgqlist"></div></div>
               </form>
-              <div class="pcard imgstage" id="imgstage" hidden><div class="pcard-dots"><i class="pcard-glow a"></i><i class="pcard-glow b"></i></div><img class="pcard-img" alt="" hidden><span class="pcard-status">Making a picture<i class="pcard-ell">...</i></span><span class="pcard-step"></span><span class="pcard-pct" hidden></span></div>
-              <p class="secthead">Gallery</p>
+              <div class="imgview" id="imgview"><img id="imgbig" alt="" hidden><div class="pcard imgstage" id="imgstage" hidden><div class="pcard-dots"><i class="pcard-glow a"></i><i class="pcard-glow b"></i></div><img class="pcard-img" alt="" hidden><span class="pcard-status">Making a picture<i class="pcard-ell">...</i></span><span class="pcard-step"></span><span class="pcard-pct" hidden></span></div>
+              <div class="imgzoom"><button type="button" class="chip" data-zoom="actual">100%</button><button type="button" class="chip on" data-zoom="fit">Fit</button><button type="button" class="chip" data-zoom="full">Full size</button></div></div><!-- the big view: a pinned screen only -->
+              <div class="imggal"><div class="imggal-head"><p class="secthead">Gallery</p><span class="muted" id="imgcount"></span></div>
               <p class="muted" id="imgempty" hidden>No pictures yet.</p>
-              <div class="imggrid" id="imggallery"></div>
+              <div class="imggrid" id="imggallery"></div></div>
             </div>
           </section>
 

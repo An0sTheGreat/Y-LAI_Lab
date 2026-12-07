@@ -972,6 +972,58 @@ html { background-color: #1E1E1E; }
 .imggrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .imgthumb { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: var(--card); display: block;
   -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.imggal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+body:not(.pinned) :is(#imgbig, .imgzoom, #imgcount, #imgform [data-for]) { display: none; }
+
+/* Images on a pinned screen (iPad, computer): the desktop's page. The form on the left (the model, the prompt filling the height,
+   steps and guidance with their sliders, the size, the count and seed, Advanced, Generate at the foot); the picture on the right
+   with 100% / Fit / Full size, the gallery's strip under it. Portrait stacks the picture, the gallery and the form. */
+body.pinned #view-images .vbody { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px; overflow: hidden; }
+body.pinned #imgform { grid-row: 1 / -1; margin: 0; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(140px, 1fr); gap: 12px 14px; padding: 14px; }
+body.pinned #imgform .fields { display: contents; }
+body.pinned #imgform > *, body.pinned #imgform .fields > * { grid-column: 1 / -1; margin: 0; }
+body.pinned #imgform .imgf-model { order: 1; } body.pinned #imgform .imgf-prompt { order: 2; } body.pinned #imgform .imgf-neg { order: 3; }
+body.pinned #imgnomodels { order: 4; } body.pinned #imgform .imgf-steps { order: 5; } body.pinned #imgform .imgf-cfg { order: 6; }
+body.pinned #imgform .imgf-aspect { order: 7; } body.pinned #imgform .imgf-w { order: 8; } body.pinned #imgform .imgf-h { order: 9; }
+body.pinned #imgform .imgf-count { order: 10; } body.pinned #imgform .imgf-seed { order: 11; } body.pinned #imgform .imgf-lora { order: 12; }
+body.pinned #imgform .imgf-strength { order: 13; } body.pinned #imgform .sysprompt { order: 14; } body.pinned #imgform .imggo { order: 15; }
+body.pinned #imgform .imgqrow { order: 16; } body.pinned #imgqueue { order: 17; }
+body.pinned #imgform :is(.imgf-steps, .imgf-w, .imgf-count) { grid-column: 1; }
+body.pinned #imgform :is(.imgf-cfg, .imgf-h, .imgf-seed) { grid-column: 2; }
+body.pinned #imgform label { display: flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+body.pinned #imgform label > span:first-child { flex: none; }
+body.pinned #imgform label :is(select, input:not(.slider), .imgsize) { flex: 1; min-width: 0; margin-top: 0; }
+body.pinned #imgform .imglock { margin-top: 0; }
+body.pinned #imgform :is(.imgf-prompt, .imgf-neg) { flex-direction: column; align-items: stretch; gap: 8px; min-height: 0; }
+body.pinned #imgform :is(.imgf-prompt, .imgf-neg) > span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+body.pinned #imgform .imgf-prompt textarea { flex: 1; min-height: 0; resize: none; margin: 0; font-size: 13.5px; line-height: 1.45; padding: 10px 12px; }
+body.pinned #imgform .imgf-num { display: grid; grid-template-columns: 1fr 64px; row-gap: 4px; }
+body.pinned #imgform .imgf-num input[name] { text-align: right; margin: 0; }
+body.pinned #imgform .imgf-num .slider, body.pinned #imgform .imgf-strength .slider { grid-column: 1 / -1; flex: 1; margin: 0; }
+body.pinned #imgform .sysprompt { margin: 0; }
+body.pinned #view-images .imgview { grid-column: 2; grid-row: 1; position: relative; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center; background: var(--deep); border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; padding: 16px 16px 54px; container-type: size; }
+body.pinned .imgview > :not(.imgzoom) { grid-area: 1 / 1; }
+body.pinned #imgbig { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; display: block; } /* Fit: as large as the view, its own shape */
+body.pinned .imgview.actual { overflow: auto; place-items: safe center; }
+body.pinned .imgview.actual #imgbig { width: auto; height: auto; object-fit: none; }
+body.pinned .imgview .pcard.imgstage { margin: 0; max-height: none; height: auto; width: min(100cqw, calc(100cqh / var(--ar, 1))); aspect-ratio: 1 / var(--ar, 1); }
+body.pinned .imgview:has(.pcard-status:not([hidden])) #imgbig { display: none; } /* a picture being made: its live card */
+body.pinned .imgview .imgstage:has(.pcard-status[hidden]) { display: none; } /* done: the big view shows it (the gallery's newest) */
+.imgzoom { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 2px; padding: 3px; background: var(--card); border: 1px solid var(--border); border-radius: 9px; }
+.imgzoom .chip { border: 0; background: none; }
+.imgzoom .chip.on { background: var(--field); color: var(--text); }
+body.pinned .imggal { grid-column: 2; grid-row: 2; background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 10px 14px 14px; min-width: 0; }
+body.pinned .imggal .secthead { margin: 0 0 10px; }
+body.pinned #imggallery { display: flex; gap: 8px; overflow-x: auto; }
+body.pinned #imggallery .imgthumb { width: 100px; height: 100px; flex: none; border: 2px solid transparent; border-radius: 8px; cursor: pointer; }
+body.pinned #imggallery .imgthumb.on { border-color: var(--accent); }
+@media (orientation: portrait) {
+  body.pinned #view-images .vbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto auto; overflow-y: auto; }
+  body.pinned #imgform { grid-row: 3; grid-template-rows: auto minmax(160px, auto); overflow: visible; }
+  body.pinned #view-images .imgview, body.pinned .imggal { grid-column: 1; }
+  body.pinned .imggal { grid-row: 2; }
+}
 /* the picture viewer (viewer.js): three slides side by side, the middle one shown; the finger moves the track, pinch scales the picture */
 .viewer { position: absolute; inset: 0; z-index: 42; background: #000; display: flex; flex-direction: column; touch-action: none; padding-top: env(safe-area-inset-top); }
 .vframe { flex: 1; min-height: 0; overflow: hidden; position: relative; }

@@ -99,3 +99,18 @@ test('form -> settings: a LoRA model sends its switch and strength (0.1..1.5); o
   assert.equal('turbo' in formToSettings(f, local), false);
   assert.equal(settingsToForm({ turbo: false, loraStrength: 0.85 }).loraStrength, '0.85');
 });
+
+test('Images on a pinned screen is the desktop page: the form on the left, the picture and the gallery on the right', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const js = readFileSync(new URL('../js/images.js', import.meta.url), 'utf8');
+  assert.match(css, /body\.pinned #view-images \.vbody \{ display: grid; grid-template-columns: minmax\(340px, 400px\) minmax\(0, 1fr\);/);
+  assert.match(css, /body\.pinned #imgform \{ grid-row: 1 \/ -1;[^}]*grid-template-rows: auto minmax\(140px, 1fr\);/); // the prompt fills the height
+  assert.match(css, /body:not\(\.pinned\) :is\(#imgbig, \.imgzoom, #imgcount, #imgform \[data-for\]\) \{ display: none; \}/); // phones unchanged
+  assert.match(html, /<input class="slider" type="range" data-for="steps" min="1" max="100" step="1" aria-label="Steps">/);
+  assert.match(html, /<input class="slider" type="range" data-for="cfg" min="0" max="20" step="0\.1" aria-label="Guidance">/);
+  assert.match(html, /<div class="imgview" id="imgview"><img id="imgbig" alt="" hidden>/);
+  assert.match(html, /data-zoom="actual">100%<\/button>.*data-zoom="fit">Fit<\/button>.*data-zoom="full">Full size<\/button>/);
+  assert.match(js, /onclick: \(\) => pinned\.matches \? pick\(i\) : showPicture\(i\)/); // a pinned screen shows a thumb in the big view
+  assert.match(js, /if \(st\.latest && st\.latest !== pictures\[0\]\?\.path\) \{ sel = 0; load\(mine, false\); \}/); // a new picture is shown
+});
