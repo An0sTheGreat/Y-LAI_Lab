@@ -2790,6 +2790,7 @@ class ChatTests(unittest.TestCase):
         class Fake:
             def __init__(self, settings):
                 self.settings, self.role, self.title = settings, "", ""
+                self.base_url = settings.get("base_url", "")  # as ApiClient has it (serves_privately reads it)
 
             def ensure_model(self, role, interactive):
                 return "m"
@@ -8281,6 +8282,16 @@ class ChatLearningTests(unittest.TestCase):
                                  "(a hosted model) can't continue it. Start a new chat to use planner, or switch back to a "
                                  "model on this PC.")
         self.assertEqual(calls, [])  # refused before any model call: no history, summary, title or suggestion sent
+
+    def test_strata_basalt_and_own_pcs_count_as_local_for_memory(self):
+        for url, private in (("http://127.0.0.1:8090/v1", True), ("http://localhost:8080/v1", True),  # Basalt, Strata on this PC
+                             ("http://100.101.102.103:8188/strata/v1", True), ("http://pc.tail1234.ts.net/v1", True),  # own PCs
+                             ("https://openrouter.ai/api/v1", False), ("http://192.168.1.20:8080/v1", False), ("http://x", False)):
+            self.assertEqual(orchestrator.serves_privately(orchestrator.ApiClient({"base_url": url, "api_key": "k"})), private, url)
+        self.add("preference", "I prefer zebra-striped dashboards")
+        _, log, *_ = ChatTests().chat({"worker": "planner", "messages": [{"role": "user", "content": "hi"}], "learning": self.folder},
+                                      {"planner": ["the answer"]}, role_extra={"planner": {"base_url": "http://127.0.0.1:8090/v1"}})
+        self.assertIn("remember", self.names(log[0]))  # Basalt's worker gets the memory tools
 
     def test_memory_touched_chat_allows_local_model(self):
         code, log, events, *_ = self.chat(memory_used=True, title=False)
