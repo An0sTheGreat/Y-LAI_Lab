@@ -4,6 +4,11 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## fb8b3aa — 2026-12-06
+- The app comes with a Strata worker ("Flash Next Fast") and a Basalt worker, made at start when this PC (or the primary) has the engine and no worker points at it yet.
+- Starting Strata or Basalt from its button picks its worker in the Chat and Code message boxes, and shows it in Chat's worker list.
+- On the primary PC the Strata worker follows the running Strata's port and model, as the Basalt worker does.
+
 ## d30a419 — 2026-12-06
 - Start Basalt shows every engine setting a preset carries: KV, KV resident, draft tokens, one at a time, RAM reserve, RAM for experts and VRAM reserve. Saving a preset keeps exactly what is shown, and each model starts from its own defaults on Custom.
 - With the RAM reserve off, Basalt always gets a cap on the RAM it takes for experts (35 GB unless you pick one).
