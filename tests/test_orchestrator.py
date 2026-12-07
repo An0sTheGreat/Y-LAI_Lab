@@ -2883,6 +2883,11 @@ class ChatTests(unittest.TestCase):
         _, log, *_ = self.chat(request)  # without the flag: no spoken-call note
         self.assertNotIn("SPOKEN CALL", log[0]["system"])
 
+    def test_chat_prompt_tells_the_model_to_show_saved_pictures(self):
+        _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS})
+        self.assertIn(orchestrator.SHOW_PICTURES_NOTE, log[0]["system"])
+        self.assertIn("![", orchestrator.SHOW_PICTURES_NOTE)
+
     def test_chat_delegate_reaches_the_pc_files_only_with_super_or_full_access(self):
         for sandbox, writes in (({"super_access": True}, True), ({"full_access": True}, True), ({}, False)):
             _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS, "sandbox": sandbox},
@@ -3325,6 +3330,10 @@ class CodeTests(unittest.TestCase):
         return code, log, events, unloaded
 
     MSGS = [{"role": "user", "content": "add a readme"}]
+
+    def test_code_prompt_tells_the_model_to_show_saved_pictures(self):
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
+        self.assertIn(orchestrator.SHOW_PICTURES_NOTE, log[0]["system"])
 
     def test_code_prompt_start_is_stable_across_turns(self):
         _, first, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})

@@ -4481,6 +4481,9 @@ def chat_suggestion(config: dict[str, Any], role: str, system: str, messages: li
     return line if len(line) <= SUGGEST_MAX else ""
 
 
+SHOW_PICTURES_NOTE = ("\n\nPICTURES\nWhen you save a picture or a chart to a file, show it in your answer with ![a short caption](its full "
+                      "path) on its own line where it belongs, so the user sees it in the conversation; several on consecutive lines show "
+                      "side by side.")
 VOICE_NOTE = ("\n\nSPOKEN CALL\nYou are in a spoken call: your reply is read aloud. Answer in a few natural spoken sentences, with no "
               "markdown, lists, code or links; ask a short question back when it helps. When the user asks you to do something "
               "(make or change a file, run something, look something up, hand work to a worker), you MUST first write one short "
@@ -4882,7 +4885,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
     TURN_PURPOSE = purpose
     extras = (purpose_tools(extras[0], purpose, "chat"), purpose_handlers(extras[1], purpose, "chat"), extras[2])
-    system = chat +(role_block(config, role, worker) or f"\n\nYou are the {worker['title'] if worker else role.capitalize()} worker.\n")
+    system = chat + SHOW_PICTURES_NOTE + (role_block(config, role, worker) or f"\n\nYou are the {worker['title'] if worker else role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
     if (focus := compact_command(messages)) is not None:  # /compact: summarize now, no model turn
@@ -6421,7 +6424,7 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     autonomous project run (start_project) only on a turn where the user invoked the start-project skill."""
     purpose = lead_purpose(config, role)
     tools, handlers, note, _ = lead_setup(config, folders, request, role, purpose=purpose)
-    system = f"{prompt_text('lead.txt').strip()}{note}\n\n{folders_context(folders)}{code_role_block(config, role)}"
+    system = f"{prompt_text('lead.txt').strip()}{note}{SHOW_PICTURES_NOTE}\n\n{folders_context(folders)}{code_role_block(config, role)}"
     tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
