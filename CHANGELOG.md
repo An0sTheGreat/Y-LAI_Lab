@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 9f95323 — 2026-12-08
+### Desktop App
+- The status bar's gauge and eye buttons are larger and easier to see; the bar keeps its height.
+
 ## 89a303e — 2026-12-08
 ### Desktop App
 - New gauge button in the status bar, left of the eye: it lifts a panel with live Basalt and Strata stats (speed while it writes, the average, the last replies with cache hits, and any alerts). Both show side by side when both run; click the gauge again to lower it.
