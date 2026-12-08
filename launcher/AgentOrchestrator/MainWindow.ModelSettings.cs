@@ -1069,6 +1069,7 @@ public partial class MainWindow
         scroll.SizeChanged += (_, e) => sections.Columns = cardBorder.Width >= threeColumnCard ? 3 : e.NewSize.Width >= 768 ? 2 : 1;
         foreach (var part in new UIElement[] { modelGrid, vramBlock, rows["max_seq_length"] })
             top.Children.Add(part);
+        top.Children.Insert(Math.Min(2, top.Children.Count), StartWithPanel(card, [modelGrid, vramBlock, rows["max_seq_length"]])); // easy to find: first under the header
         // The worker's own sections under Model, a line above each (one above both prompt sections: one shows at a time); the
         // option groups as the grid's cells, in GridCells' order (Server and Request in one), any other group in a cell after.
         foreach (var (name, _) in SettingsGroups.Where(g => HeadGroups.Contains(g.Name) && blocks.ContainsKey(g.Name)))

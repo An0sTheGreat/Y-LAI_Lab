@@ -9287,6 +9287,22 @@ class TandemPartnerRoleTests(unittest.TestCase):
         config = {"roles": {"planner": self.PLANNER}, "custom_workers": [{"id": "partner", "title": "P", "base_url": "http://x"}]}
         self.assertEqual(orchestrator.custom_workers(config, warn=False), [])
 
+    def test_role_remote_points_an_agent_at_its_server(self):
+        own = {"base_url": "http://127.0.0.1:8888/v1", "api_key": "k", "auto_load": {"model_path": "m"}, "sampling": {"temperature": 0.3}}
+        config = {"roles": {"planner": own, "partner": {"same_as": "planner"}}}
+        orchestrator.load_tandem({"role_remote": {"partner": {"base_url": "http://127.0.0.1:8090/v1", "model": "Flash Next", "api_key_env": "BASALT_KEY", "timeout_seconds": 600},
+                                                  "bad": {"model": "x"}}})
+        try:
+            with patch.dict(os.environ, {"BASALT_KEY": "b"}):
+                client, sampling = orchestrator.role_settings(config, "partner")
+                lead, _ = orchestrator.role_settings(config, "planner")
+            self.assertEqual((client.base_url, client.model, sampling.get("temperature")), ("http://127.0.0.1:8090/v1", "Flash Next", 0.3))
+            self.assertNotEqual(lead.base_url, "http://127.0.0.1:8090/v1")  # the lead keeps its own server
+            self.assertNotIn("bad", orchestrator.ROLE_REMOTE)
+        finally:
+            orchestrator.load_tandem({})
+        self.assertEqual(orchestrator.ROLE_REMOTE, {})
+
     def test_partner_is_not_a_delegate_target(self):
         self.assertNotIn("partner", orchestrator.DELEGATE_TOOL["function"]["parameters"]["properties"]["worker"]["enum"])
 

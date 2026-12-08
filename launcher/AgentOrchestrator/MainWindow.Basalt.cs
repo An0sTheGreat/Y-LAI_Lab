@@ -1682,6 +1682,45 @@ public partial class MainWindow
                 _cards.Remove(helper);
                 (_tandemPair, _settings.StartWith, _settings.WorkflowMode) = (pairBefore, startBefore, modeBefore);
             }
+            // 33-37. Start with Basalt on LEAD: off, a turn starts its settings; running them, nothing restarts; running others, a
+            // restart; a deleted preset keeps its copy (the page says so); the request points LEAD at Basalt; off again, LEAD is itself.
+            var startsBefore = _settings.StartWith;
+            try
+            {
+                var mine = BasaltChoices(q);
+                mine.Name = "";
+                _settings.StartWith = new() { ["planner"] = new StartWith { Kind = "basalt", Basalt = mine } };
+                await BasaltStopHereAsync();
+                lock (spawns) spawns.Clear();
+                health = (200, Ready);
+                if (await ReadyAgentAsync("planner") is null || !Spawns().Contains($"--model {q} "))
+                    return Fail($"33: a turn with Basalt off did not start LEAD's settings: spawns [{Spawns()}]");
+                lock (spawns) spawns.Clear();
+                lock (killed) killed.Clear();
+                await ReadyAgentAsync("planner");
+                if (Spawns().Length > 0 || killed.Count > 0)
+                    return Fail($"34: Basalt running LEAD's settings restarted: spawns [{Spawns()}]");
+                await BasaltStopHereAsync();
+                if (await Running() is { } e35) return Fail("35: " + e35); // now running another pack
+                                await ReadyAgentAsync("planner");
+                if (!Killed(4242) || !Spawns().Contains($"--model {q} "))
+                    return Fail($"35: Basalt running other settings was not restarted with LEAD's: spawns [{Spawns()}]");
+                if (RoleRemoteRequest() is not { } rr35 || JsonSerializer.Serialize(rr35) is var json35 && (!json35.Contains($"127.0.0.1:{_settings.BasaltPort}/v1") || !json35.Contains("\"planner\"")))
+                    return Fail("35: the request does not point LEAD at Basalt");
+                _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Preset = "Gone preset", Basalt = mine };
+                if (Tandem.StartSettings(_settings, "planner") is not { Deleted: true, Basalt.Pack: var kept } || kept != q
+                    || ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close") is not { Body: var page36 }
+                    || SmokeFind<ComboBox>(page36, c => "StartWithPreset".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "Gone preset (deleted): its settings are kept" } })
+                    return Fail("36: a deleted preset: the copy and the page's line");
+                _settings.StartWith.Remove("planner");
+                if (BasaltWorker("planner") || RoleRemoteRequest() is not null)
+                    return Fail("37: LEAD off Start with is still a Basalt agent");
+                await BasaltStopHereAsync();
+            }
+            finally
+            {
+                _settings.StartWith = startsBefore;
+            }
             return true;
         }
         finally

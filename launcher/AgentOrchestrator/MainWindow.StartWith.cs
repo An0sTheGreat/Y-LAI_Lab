@@ -1,0 +1,165 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+
+namespace AgentOrchestrator;
+
+// Start with Basalt / Start with Strata on an agent's Model section (Tandem.cs StartWith; spec 2026-12-08-tandem-workflow): two
+// switches, at most one on, then the server's presets and Custom; Custom shows the pill's main rows (the pill's own row builders),
+// its other settings taken from the pill's current choices. Saved at once, as the pill's choices are. While on, the agent's own
+// model controls are greyed: it runs on that server (BasaltWorker/StrataWorker, the request's role_remote).
+public partial class MainWindow
+{
+    private StackPanel StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own)
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 6), Tag = "StartWith" };
+        var switches = new StackPanel();
+        var detail = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        panel.Children.Add(switches);
+        panel.Children.Add(detail);
+        var basaltOn = PopoverToggle(switches, "Start with Basalt", "This agent runs on Basalt, started with the settings below", "Runs on Basalt with these settings", false);
+        var strataOn = PopoverToggle(switches, "Start with Strata", "This agent runs on Strata, started with the settings below", "Runs on Strata with these settings", false);
+        (basaltOn.Tag, strataOn.Tag) = ("StartWithBasalt", "StartWithStrata");
+        var showing = false;
+
+        void Save(StartWith? w)
+        {
+            if (w is null)
+                _settings.StartWith.Remove(card.Role);
+            else
+                _settings.StartWith[card.Role] = w;
+            _settings.Save();
+            Show();
+        }
+
+        // A switch turned on: that server with the pill's current choices (its preset when one is chosen there).
+        void Turn(string kind, bool on)
+        {
+            if (showing)
+                return;
+            if (!on)
+            {
+                Save(null);
+                return;
+            }
+            Save(kind == "basalt"
+                ? new StartWith { Kind = kind, Preset = BasaltPresetNamed(BasaltPresetList(), _settings.BasaltPreset) is { } bp ? bp.Name : "", Basalt = BasaltChoices(_settings.BasaltPack) }
+                : new StartWith { Kind = kind, Preset = _settings.StrataPresets.Any(p => p.Name == _settings.StrataPreset) ? _settings.StrataPreset : "", Strata = StrataChoices() });
+        }
+        basaltOn.Click += (_, _) => Turn("basalt", basaltOn.IsChecked == true);
+        strataOn.Click += (_, _) => Turn("strata", strataOn.IsChecked == true);
+
+        void Show()
+        {
+            showing = true;
+            var w = _settings.StartWith.GetValueOrDefault(card.Role) is { Kind: "basalt" or "strata" } on ? on : null;
+            basaltOn.IsChecked = w?.Kind == "basalt";
+            strataOn.IsChecked = w?.Kind == "strata";
+            foreach (var e in own)
+                (e.IsEnabled, e.Opacity) = (w is null, w is null ? 1 : 0.45);
+            detail.Children.Clear();
+            showing = false;
+            if (w is null)
+                return;
+            var basalt = w.Kind == "basalt";
+            // Preset: the server's presets, then Custom; a deleted preset stays listed while its copy is used
+            var presets = basalt ? BasaltPresetList().Select(p => p.Name).ToList() : _settings.StrataPresets.Select(p => p.Name).ToList();
+            var box = new ComboBox { Tag = "StartWithPreset", MinWidth = 140, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            foreach (var name in presets)
+                box.Items.Add(new ComboBoxItem { Content = name, Tag = name });
+            if (Tandem.StartSettings(_settings, card.Role) is { Deleted: true, Label: var gone })
+                box.Items.Add(new ComboBoxItem { Content = $"{gone} (deleted): its settings are kept", Tag = gone });
+            box.Items.Add(new ComboBoxItem { Content = "Custom", Tag = "" });
+            box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == w.Preset) ?? box.Items[^1];
+            PopoverRow(detail, box, "Preset", basalt ? "A Basalt preset, or Custom" : "A Strata preset, or Custom");
+            box.SelectionChanged += (_, _) =>
+            {
+                var name = (string)((ComboBoxItem)box.SelectedItem).Tag;
+                if (name == w.Preset)
+                    return;
+                if (basalt)
+                    Save(new StartWith { Kind = "basalt", Preset = name, Basalt = Copy(BasaltPresetNamed(BasaltPresetList(), name) ?? w.Basalt ?? BasaltChoices()) });
+                else
+                    Save(new StartWith { Kind = "strata", Preset = name, Strata = Copy(_settings.StrataPresets.FirstOrDefault(p => p.Name == name) ?? w.Strata ?? StrataChoices()) });
+            };
+            if (w.Preset.Length > 0)
+                return;
+            if (basalt)
+            {
+                var b = w.Basalt ??= BasaltChoices();
+                b.Name = "";
+                var packs = BasaltPackList();
+                var model = new ComboBox { Tag = "StartWithModel", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                foreach (var pack in packs.Concat(packs.Contains(b.Pack, StringComparer.OrdinalIgnoreCase) || b.Pack.Length == 0 ? [] : [b.Pack]))
+                    model.Items.Add(new ComboBoxItem { Content = Basalt.PackName(pack), Tag = pack, ToolTip = pack, IsSelected = pack.Equals(b.Pack, StringComparison.OrdinalIgnoreCase) });
+                PopoverRow(detail, model, "Model", "A .basalt model");
+                var vision = PopoverToggle(detail, "Vision", "On: pictures are read when sent", "Off: text only", b.Vision);
+                var uncensoredRow = new StackPanel();
+                var uncensored = PopoverToggle(uncensoredRow, "Uncensored", "Removes refusals (Flash Next only)", "Removes refusals (Flash Next only)", b.Uncensored);
+                detail.Children.Add(uncensoredRow);
+                void ShowUncensored() => uncensoredRow.Visibility = _settings.ShareHost.Length == 0 && model.SelectedItem is ComboBoxItem { Tag: string p } && Basalt.RefusalFile(p) is not null
+                    ? Visibility.Visible : Visibility.Collapsed;
+                ShowUncensored();
+                var context = PopoverContext(detail, b.Context, Basalt.Contexts);
+                void Changed()
+                {
+                    if (model.SelectedItem is ComboBoxItem { Tag: string p })
+                        b.Pack = p;
+                    (b.Vision, b.Uncensored, b.Context) = (vision.IsChecked == true, uncensored.IsChecked == true && uncensoredRow.Visibility == Visibility.Visible,
+                        (int)((ComboBoxItem)context.SelectedItem).Tag);
+                    _settings.Save();
+                }
+                model.SelectionChanged += (_, _) => { ShowUncensored(); Changed(); };
+                vision.Click += (_, _) => Changed();
+                uncensored.Click += (_, _) => Changed();
+                context.SelectionChanged += (_, _) => Changed();
+            }
+            else
+            {
+                var t = w.Strata ??= StrataChoices();
+                t.Name = "";
+                var model = new ComboBox { Tag = "StartWithModel", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                model.Items.Add(new ComboBoxItem { Content = "The launch preset's", Tag = "", IsSelected = t.Model.Length == 0 });
+                foreach (var (value, name) in _strataModels.Concat(t.Model.Length > 0 && _strataModels.All(m => m.Value != t.Model) ? [(t.Model, t.Model)] : []))
+                    model.Items.Add(new ComboBoxItem { Content = name, Tag = value, IsSelected = value == t.Model });
+                PopoverRow(detail, model, "Model", "A model Strata has installed");
+                var vision = PopoverToggle(detail, "Vision", "On: pictures are read when sent", "Off: text only", t.Vision);
+                var projection = PopoverToggle(detail, "Projection", "On: the refusal projection", "Off", t.Projection);
+                var context = PopoverContext(detail, t.Context);
+                void Changed()
+                {
+                    (t.Model, t.Vision, t.Projection, t.Context) = ((string)((ComboBoxItem)model.SelectedItem).Tag, vision.IsChecked == true, projection.IsChecked == true,
+                        (int)((ComboBoxItem)context.SelectedItem).Tag);
+                    _settings.Save();
+                }
+                model.SelectionChanged += (_, _) => Changed();
+                vision.Click += (_, _) => Changed();
+                projection.Click += (_, _) => Changed();
+                context.SelectionChanged += (_, _) => Changed();
+            }
+        }
+        Show();
+        return panel;
+    }
+
+    private static T Copy<T>(T value) where T : class => System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(value))!;
+
+    // The request's "role_remote": each agent set to Start with, pointed at that server (as the Basalt and Strata agents are), so
+    // the engine talks to it whatever the agent's own model settings say.
+    private Dictionary<string, object>? RoleRemoteRequest()
+    {
+        var map = new Dictionary<string, object>();
+        foreach (var card in _cards)
+            if (Tandem.StartSettings(_settings, card.Role) is { } start)
+            {
+                var basalt = start.Kind == "basalt";
+                var (url, key) = _settings.ShareHost.Length > 0
+                    ? (ModelShare.ImagesUrl(_settings.ShareHost) + (basalt ? Basalt.Prefix : Strata.Prefix).TrimEnd('/'), ModelShare.KeyEnv)
+                    : basalt ? ($"http://127.0.0.1:{_settings.BasaltPort}/v1", Basalt.KeyEnv) : ($"http://127.0.0.1:{_strataPort}/v1", Strata.KeyEnv);
+                var model = basalt ? (_basaltState != "off" && start.Basalt!.Pack.Equals(_basaltPack, StringComparison.OrdinalIgnoreCase) && _basaltModel.Length > 0 ? _basaltModel : Basalt.PackName(start.Basalt!.Pack))
+                    : start.Strata!.Model.Length > 0 ? start.Strata.Model : _strataModel.Length > 0 ? _strataModel : Strata.DefaultModel;
+                map[card.Role] = new { base_url = url, model, api_key_env = key, timeout_seconds = 600 };
+            }
+        return map.Count > 0 ? map : null;
+    }
+}

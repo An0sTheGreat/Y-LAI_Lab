@@ -389,11 +389,12 @@ internal static class LauncherLogic
     // (orchestrator.chat_pc_access: Full access runs commands as the user, either one opens the file tools on every drive).
     public static string BuildChatRequest(string worker, IEnumerable<ChatMessage> messages, Extras? extras = null, bool title = false,
         string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false,
-        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null) =>
+        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null) =>
         JsonSerializer.Serialize(new
         {
             worker,
-            tandem, // Tandem mode's agents (Tandem.Request): absent when none
+            tandem, // the Tandem workflow's pair (Tandem.Request): absent outside it
+            role_remote = roleRemote, // agents set to Start with Basalt or Strata: that server's endpoint (MainWindow.RoleRemoteRequest)
             granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start
             memory_used = memoryUsed, // memory touched the conversation: the engine refuses a hosted model for it
             voice, // a spoken call: plain spoken sentences, no search, tools, skills or delegation
@@ -492,10 +493,11 @@ internal static class LauncherLogic
     public static string BuildCodeRequest(string action, string worker, IEnumerable<ChatMessage> messages, string projectFolder, IEnumerable<CodeFolder> extraFolders,
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
         string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false,
-        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null) =>
+        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null) =>
         JsonSerializer.Serialize(new
         {
             tandem,
+            role_remote = roleRemote,
             action = action == "write_project" ? "write_project" : "chat",
             granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start
             todo = todo ?? [], // the conversation's last todo list ("[x] ...", "[-] ...", "[ ] ..."): the engine feeds it back while an item is open

@@ -1980,6 +1980,9 @@ def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[st
     settings = role_config(config, role) if role in (*TALK_ROLES, "voice") else (config.get("roles") or {}).get(role)
     if settings is None:
         settings = next((w for w in custom_workers(config) if w["id"] == role), None)
+    if settings is not None and role in ROLE_REMOTE:  # Start with Basalt/Strata: that server, the agent's sampling kept
+        settings = {**{k: v for k, v in settings.items() if k not in ("auto_load", "expected_model_contains", "api_key", "management_url", "same_as")},
+                    **ROLE_REMOTE[role], "display_name": str(ROLE_REMOTE[role].get("model") or "")}
     if settings is None:
         raise WorkflowError(f"{role!r} is not configured (config roles needs at least the planner)")
     sampling = dict(settings.get("sampling", {}))
@@ -5267,8 +5270,16 @@ TANDEM: dict[str, dict[str, Any]] = {}  # the request's "tandem": agent id -> {"
 TANDEM_SWAPS = [0]  # swaps done this turn: a lead whose delegate swapped models asks for its own back (code_loop)
 
 
+ROLE_REMOTE: dict[str, dict[str, Any]] = {}  # the request's role_remote (load_tandem)
+
+
 def load_tandem(request: dict[str, Any]) -> None:
-    """The request's Tandem pairs, kept for the turn's tool loops (tandem_for)."""
+    """The request's Tandem pairs, kept for the turn's tool loops (tandem_for), and its `role_remote`: agents set to Start with
+    Basalt or Strata, each with that server's endpoint, used in place of the agent's own model settings (role_settings)."""
+    ROLE_REMOTE.clear()
+    remote = request.get("role_remote")
+    if isinstance(remote, dict):
+        ROLE_REMOTE.update({str(k): v for k, v in remote.items() if isinstance(v, dict) and str(v.get("base_url") or "")})
     TANDEM.clear()
     pairs = request.get("tandem")
     if isinstance(pairs, dict):
