@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## b0afd3a — 2026-12-08
+## 51301d2 — 2026-12-08
 ### Desktop App
 - The chat box's model picker now has the Workflow choices at the top (Lead + Reviewer, Lead + Implementer + Reviewer, Lead only, Tandem), with Automatic swaps under Tandem; they are no longer in Settings.
 - In Tandem you can pick the same agent as Lead and Partner: the Lead then works alone, and the chip reads "<agent> only".
