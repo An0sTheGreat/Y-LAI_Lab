@@ -74,3 +74,14 @@ test('granted chips: one per granted tool with its plain name, and an × that po
   assert.deepEqual(posted, [{ ungrant: 'browser' }]);
   assert.deepEqual(drawGranted([], () => {}, el), []);
 });
+
+test('a send empties the box and the photos when it is sent, not when the PC answers: what is typed or attached meanwhile stays', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../js/composer.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const fn = src.slice(src.indexOf('async function send('), src.indexOf('\n  }\n', src.indexOf('async function send(')));
+  // emptied before the request, never after it succeeds
+  assert.ok(fn.indexOf("box.value = '';") < fn.indexOf("await api.post('/api/send', body)"));
+  assert.doesNotMatch(fn.slice(fn.indexOf("await api.post('/api/send', body)")), /box\.value = '';|photos = \[\];/);
+  // a failed send puts the message back (into an empty box) and its photos before any added since
+  assert.match(fn, /if \(!box\.value\.trim\(\)\) \{ box\.value = sentText;/);
+  assert.match(fn, /photos = \[\.\.\.sentPhotos, \.\.\.photos\];/);
+});
