@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## cc4b90c — 2026-12-08
+### Web App
+- Fixed: quitting a second copy of the app (or turning the phone app off in it) no longer takes the phone app offline for the copy still running. The app turns Tailscale Serve off only if it still points at its own phone app.
+
 ## db1359c — 2026-12-08
 ### Desktop App
 - Start with Basalt / Start with Strata in an agent's Model settings now has a folding Basalt settings or Strata settings section, below Context length, with every setting the server's pill has: model, vision, context and the engine rows. A preset fills them; changing any of them (context too) makes it Custom.
