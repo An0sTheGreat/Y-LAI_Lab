@@ -4,7 +4,8 @@
 It uses AO's local API, so turn that on first: **Settings > Connections > Local API for my apps**. AO must be running.
 
 Tools:
-- `generate_image(prompt, negative_prompt?, size?, n?, steps?, cfg_scale?, seed?, model?)`: makes the pictures, returns
+- `generate_image(prompt, negative_prompt?, size?, n?, steps?, cfg_scale?, seed?, model?, image?, strength?)`: makes the
+  pictures (from a start picture's path in `image` when given, `strength` 0-1 from it), returns
   them to Claude (a JPEG copy when the PNG is large) and saves the PNGs in `Pictures\Y-LAI Lab`.
 - `list_image_models()`: the ids for `model`.
 
