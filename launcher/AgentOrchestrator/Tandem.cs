@@ -66,11 +66,11 @@ internal static class Tandem
     }
 
     // The status line of the engine's "tandem" event, in the turn (the phone's chat.js tandemLine says the same).
-    public static string Line(string phase, string reason, string model) => phase switch
+    public static string Line(string phase, string reason, string model, string partner = "") => phase switch
     {
         "deep" => $"Switching to {model}: {reason}",
         "fast" => $"Back to {model}: {reason}",
-        "suggest" => $"{model} looks stuck: {reason}. Use Next message in the chat options to hand it over.",
+        "suggest" => $"{model} looks stuck: {reason}. Use Next message: {partner} in the chat options to hand it over.",
         _ => $"Both models got stuck on {reason}",
     };
 
@@ -130,6 +130,7 @@ internal static class Tandem
             && JsonSerializer.Deserialize<AppSettings>("""{"TandemMode":true,"TandemFastPack":"x"}""") is { Tandem.Count: 0, TandemNextDeep: false }
             && JsonSerializer.Deserialize<AppSettings>("""{"Tandem":{"a":{"On":true}}}""")!.Tandem["a"] is { Auto: true, Deep: "" }
             && !JsonSerializer.Serialize(new AppSettings { TandemNextDeep = true }).Contains("TandemNextDeep"), "the Tandem settings round trip");
-        Assert(Line("deep", "`npm test` failed twice after edits", "Flash Next") == "Switching to Flash Next: `npm test` failed twice after edits", "the status line");
+        Assert(Line("deep", "`npm test` failed twice after edits", "Flash Next") == "Switching to Flash Next: `npm test` failed twice after edits"
+            && Line("suggest", "no progress", "Qwen4", "Flash Next") == "Qwen4 looks stuck: no progress. Use Next message: Flash Next in the chat options to hand it over.", "the status line");
     }
 }

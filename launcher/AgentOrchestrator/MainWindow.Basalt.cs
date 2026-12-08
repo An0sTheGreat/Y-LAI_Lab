@@ -262,9 +262,13 @@ public partial class MainWindow
     private string AgentKind(string id) => BasaltWorker(id) ? "basalt" : StrataWorker(id) ? "strata" : LocalWorker(id) ? "local" : "remote";
 
     // The asked side's agent made ready as for a turn, without holding up the window, then the answer.
-    private async Task AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker) =>
-        ToTurn(asker, await Tandem.SwapAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "to"), _settings, AgentExists, AgentKind, TandemBasaltAsync,
-            async () => await StrataReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _strataModel, FreeGpuForChatAsync));
+    private async Task<string> AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker)
+    {
+        var line = await Tandem.SwapAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "to"), _settings, AgentExists, AgentKind, TandemBasaltAsync,
+            async () => await StrataReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _strataModel, FreeGpuForChatAsync);
+        ToTurn(asker, line);
+        return line; // --basalt-smoke reads it
+    }
 
     // Basalt running pack ("": whatever runs, or the default pack when off), stopped and started when another runs.
     private async Task<string> TandemBasaltAsync(string pack)
@@ -1592,6 +1596,46 @@ public partial class MainWindow
                 || AppSettings.Load() is not { BasaltUncensored: true })
                 return Fail($"31: the Uncensored start: spawns [{Spawns()}]");
             await BasaltStopHereAsync();
+
+            // 32. Tandem mode: the Tandem section on an agent's page shows Deep pack only for a Basalt partner and Fast pack only on
+            // the Basalt agent's page; a tandem_swap to the Basalt partner stops Basalt, starts the deep pack and answers with its model.
+            var helper = new RoleCard("cw-smoke-tandem", "Smoke helper", custom: true) { Config = new WorkerSetting { Id = "cw-smoke-tandem", Title = "Smoke helper", Custom = true } };
+            _cards.Add(helper);
+            var tandemBefore = _settings.Tandem;
+            try
+            {
+                _settings.Tandem = new() { [helper.Role] = new() { On = true, Deep = worker.Role, DeepPack = one } };
+                bool Shown(FrameworkElement root, string tag) // the row and every panel around it up to the page
+                {
+                    FrameworkElement? at = SmokeFind<ComboBox>(root, c => tag.Equals(c.Tag));
+                    for (; at is not null && at != root; at = at.Parent as FrameworkElement)
+                        if (at.Visibility != Visibility.Visible)
+                            return false;
+                    return at is not null;
+                }
+                if (ModelSettingsBody(helper, () => { }, () => { }, "Close") is not { Body: var page32 } || !Shown(page32, "TandemPartner") || !Shown(page32, "TandemDeepPack") || Shown(page32, "TandemFastPack")
+                    || SmokeFind<ComboBox>(page32, c => "TandemDeepPack".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "one" } } deep32 || ((ComboBoxItem)deep32.Items[0]).Content as string != "Whatever Basalt runs")
+                    return Fail("32: the helper's Tandem section does not show its Basalt partner with Deep pack one and no Fast pack");
+                if (ModelSettingsBody(worker, () => { }, () => { }, "Close") is not { Body: var basaltPage } || Shown(basaltPage, "TandemPartner")
+                    || SmokeFind<ToggleButton>(basaltPage, t => "TandemOn".Equals(t.Tag)) is not { IsChecked: false } on32 || SmokeFind<ComboBox>(basaltPage, c => "TandemPartner".Equals(c.Tag)) is not { } partner32)
+                    return Fail("32: the Basalt agent's Tandem section is not off with its rows hidden");
+                on32.IsChecked = true;
+                SmokeClick(on32);
+                partner32.SelectedItem = partner32.Items.OfType<ComboBoxItem>().First(i => helper.Role.Equals(i.Tag));
+                if (!Shown(basaltPage, "TandemFastPack") || Shown(basaltPage, "TandemDeepPack"))
+                    return Fail($"32: the Basalt agent with a local partner: Fast pack {Shown(basaltPage, "TandemFastPack")}, Deep pack {Shown(basaltPage, "TandemDeepPack")}");
+                if (await Running() is { } e32) return Fail("32: " + e32);
+                using var swap = JsonDocument.Parse($$"""{"type":"tandem_swap","id":"t32","agent":"{{helper.Role}}","to":"deep","reason":"stuck"}""");
+                var answer32 = await AnswerTandemSwapAsync(swap.RootElement, null);
+                if (!Killed(4242) || !Spawns().Contains($"--model {one} ") || answer32 != """{"id":"t32","ok":true,"model":"smoke-basalt"}""")
+                    return Fail($"32: the swap: killed [{string.Join(",", killed)}], spawns [{Spawns()}], answer {answer32}");
+                await BasaltStopHereAsync();
+            }
+            finally
+            {
+                _cards.Remove(helper);
+                _settings.Tandem = tandemBefore;
+            }
             return true;
         }
         finally

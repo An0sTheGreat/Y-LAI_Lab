@@ -381,6 +381,15 @@ public partial class MainWindow
                 menu.Items.Add(item);
             }
         }
+        // Tandem mode's manual hand-over: the next turn runs on the partner, once (Tandem.TurnStart uses it up)
+        if (TargetOf(c) is { } agent && Tandem.Of(_settings, agent.Role, AgentExists) is { } tandem && CardFor(tandem.Deep) is { } partner)
+        {
+            menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
+            var next = new MenuItem { Header = $"Next message: {ChatName(partner, partner.Role)}", IsCheckable = true, IsChecked = _settings.TandemNextDeep, Tag = "TandemNext",
+                ToolTip = "The next message goes to the Tandem partner; the one after comes back" };
+            next.Click += (_, _) => _settings.TandemNextDeep = next.IsChecked;
+            menu.Items.Add(next);
+        }
         menu.IsOpen = true;
     }
 
@@ -1765,7 +1774,7 @@ public partial class MainWindow
                 if (_reply is { } tandemReply)
                 {
                     DetachAnswer(tandemReply);
-                    tandemReply.Content.Children.Add(CompactionNote(Tandem.Line(Str(ev, "phase"), Str(ev, "reason"), Str(ev, "model"))));
+                    tandemReply.Content.Children.Add(CompactionNote(Tandem.Line(Str(ev, "phase"), Str(ev, "reason"), Str(ev, "model"), Str(ev, "partner"))));
                 }
                 break;
             case "approval": // the sandboxed run_command asks for network or more folders: the user decides
