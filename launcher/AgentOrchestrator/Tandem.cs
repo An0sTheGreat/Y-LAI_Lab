@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 
 namespace AgentOrchestrator;
@@ -22,12 +22,15 @@ internal static class Tandem
     public const string Partner = "partner";
 
     // The conversation's pair: Lead falls back to the planner when it is gone; Partner to PARTNER, or the planner when PARTNER leads.
+    // Both sides the same agent is Solo: the Lead works alone (no partner, no swaps).
     public static (string Lead, string Partner) Pair(AppSettings s, string lead, string partner, Func<string, bool> exists)
     {
         lead = exists(lead) ? lead : "planner";
-        partner = exists(partner) && partner != lead ? partner : lead == Partner ? "planner" : Partner;
+        partner = exists(partner) ? partner : lead == Partner ? "planner" : Partner;
         return (lead, partner);
     }
+
+    public static bool Solo((string Lead, string Partner) pair) => pair.Lead == pair.Partner;
 
     // The request's "tandem": {"<lead>": {"deep": "<partner>", "auto"}} in the Tandem workflow; null (left out) otherwise.
     // suggestOnly: a swap may not ready a side here (a connected PC's Basalt or Strata side), so the pair only suggests.
@@ -131,8 +134,8 @@ internal static class Tandem
         var s = new AppSettings();
 
         // PairFallsBackWhenSame / PairFallsBackWhenMissing
-        Assert(Pair(s, "x", "x", Exists) == ("x", "partner") && Pair(s, "partner", "partner", Exists) == ("partner", "planner")
-            && Pair(s, "cw-basalt", "x", Exists) == ("cw-basalt", "x"), "a pair whose sides are the same falls back");
+        Assert(Pair(s, "x", "x", Exists) == ("x", "x") && Solo(Pair(s, "partner", "partner", Exists)) && !Solo(Pair(s, "partner", "gone", Exists))
+            && Pair(s, "cw-basalt", "x", Exists) == ("cw-basalt", "x"), "a pair whose sides are the same is Solo");
         Assert(Pair(s, "gone", "gone2", a => a is "planner" or "partner") == ("planner", "partner"), "a pair with gone agents falls back");
 
         // RequestOnlyInTandem

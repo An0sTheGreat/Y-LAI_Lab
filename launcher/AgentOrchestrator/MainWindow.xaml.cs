@@ -1429,17 +1429,24 @@ public partial class MainWindow : Window
             var tandemMenu = BuildTandemMenu(ChatTargetChip, _chat);
             MenuItem? Pick(string column, string role) => tandemMenu.Items.OfType<Grid>().FirstOrDefault(g => "TandemColumns".Equals(g.Tag)) is { } cols
                 ? SmokeFind<MenuItem>(cols, m => role.Equals(m.Tag) && SmokeFind<StackPanel>(cols, p => column.Equals(p.Tag)) is { } col && col.Children.Contains(m)) : null;
-            if ((string)ChatTargetChip.Content != "Lead ⇄ Partner  ▾" || Pick("Lead", "planner") is not { IsChecked: true, IsEnabled: true } || Pick("Lead", "partner") is not { IsEnabled: false }
-                || Pick("Partner", "partner") is not { IsChecked: true } || Pick("Partner", "planner") is not { IsEnabled: false }
+            if ((string)ChatTargetChip.Content != "Lead ⇄ Partner  ▾" || Pick("Lead", "planner") is not { IsChecked: true, IsEnabled: true } || Pick("Lead", "partner") is not { IsEnabled: true }
+                || Pick("Partner", "partner") is not { IsChecked: true } || Pick("Partner", "planner") is not { IsEnabled: true }
                 || tandemMenu.Items.OfType<MenuItem>().FirstOrDefault(m => "TandemNote".Equals(m.Tag)) is not { Header: TextBlock { Text: TandemPickerNote } }
                 || tandemMenu.Items.OfType<MenuItem>().All(m => !"TandemNext".Equals(m.Tag)) || tandemMenu.Items.OfType<System.Windows.Controls.Primitives.UniformGrid>().All(g => !"TandemPurposes".Equals(g.Tag))
-                || tandemMenu.Items.OfType<MenuItem>().Any(m => "TandemStrata".Equals(m.Tag)))
+                || tandemMenu.Items.OfType<MenuItem>().Any(m => "TandemStrata".Equals(m.Tag))
+                // the Workflow section: the four in two columns, Tandem checked, Automatic swaps under it
+                || tandemMenu.Items.OfType<System.Windows.Controls.Primitives.UniformGrid>().FirstOrDefault(g => "Workflows".Equals(g.Tag)) is not { Columns: 2 } flows
+                || flows.Children.OfType<MenuItem>().Count(m => m.IsChecked) != 1 || flows.Children.OfType<MenuItem>().FirstOrDefault(m => m.IsChecked) is not { Tag: "workflow:tandem" }
+                || tandemMenu.Items.OfType<MenuItem>().FirstOrDefault(m => "TandemAuto".Equals(m.Tag)) is not { IsChecked: true })
                 return Fail();
             _tandemPair = TandemPairFor(_chat, "planner");
             if (JsonSerializer.Serialize(TandemRequest()) != """{"planner":{"deep":"partner","auto":true}}""" || JsonSerializer.Serialize(TandemPurposeFrom()) != """{"partner":"planner"}""")
                 return Fail();
+            // the same agent on both sides is Solo: the Lead alone (no pair for the turn, no Next message)
             PickWorker(_chat, "partner");
-            if ((string)ChatTargetChip.Content != "Partner ⇄ Lead  ▾")
+            var soloMenu = BuildTandemMenu(ChatTargetChip, _chat);
+            if ((string)ChatTargetChip.Content != "Partner only  ▾" || TandemPairFor(_chat, "partner") is not null
+                || soloMenu.Items.OfType<MenuItem>().Any(m => "TandemNext".Equals(m.Tag)) || soloMenu.Items.OfType<MenuItem>().All(m => !"TandemSolo".Equals(m.Tag)))
                 return Fail();
             (_tandemPair, _settings.ChatWorker) = (null, "planner");
             RefreshChatTarget();
@@ -4376,13 +4383,13 @@ public partial class MainWindow : Window
                         return Fail();
                     Snap($"26-settings-{tab.Tag}", settings);
                 }
-                // One Models & Agents tab: its Models sections (Loading) above its Agents ones (Workflow).
+                // One Models & Agents tab (its Workflow section is hidden: the chat box picker has it).
                 if (SettingsTabs.Children.OfType<RadioButton>().SingleOrDefault(t => t.Tag as string == "Models") is not { } modelsTab
                     || System.Windows.Automation.AutomationProperties.GetName(modelsTab) != "Models & Agents" || PageOf(ChatKeepToggle) != "Models" || PageOf(WorkflowDualRadio) != "Models")
                     return Fail();
                 modelsTab.IsChecked = true;
                 await Settle();
-                if (ChatKeepToggle.TranslatePoint(new Point(), SettingsPages).Y >= WorkflowDualRadio.TranslatePoint(new Point(), SettingsPages).Y)
+                if (WorkflowSettingsBlock.IsVisible || !ChatKeepToggle.IsVisible) // the Workflow moved to the chat box picker
                     return Fail();
                 // Hide descriptions (above the version): every description collapses, the controls stay;
                 // saved, and pressed again they come back.

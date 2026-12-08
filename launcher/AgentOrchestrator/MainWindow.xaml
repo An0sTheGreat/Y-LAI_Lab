@@ -1,4 +1,4 @@
-<Window x:Class="AgentOrchestrator.MainWindow"
+﻿<Window x:Class="AgentOrchestrator.MainWindow"
         Deactivated="DictationHold_Lost"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -2346,6 +2346,8 @@
                         <RadioButton GroupName="MultiModel" Tag="always" Content="Load anyway" Margin="0,8,0,0" Checked="MultiModel_Checked" />
                         <TextBlock Text="Every model stays loaded whatever the memory; what doesn't fit spills into system RAM and runs slower." TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="22,4,0,0" />
                         </StackPanel>
+                        <!-- Workflow moved to the chat box picker (MainWindow.TandemPicker.cs AddWorkflowSection); these controls stay, hidden, as its state -->
+                        <StackPanel x:Name="WorkflowSettingsBlock" Visibility="Collapsed">
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Workflow (MainWindow.Workflow_Checked): settings.WorkflowMode, which built-in workers take part -->
                         <TextBlock Text="Workflow" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
@@ -2364,6 +2366,7 @@
                                 <TextBlock Text="Automatic swaps" VerticalAlignment="Center" />
                             </DockPanel>
                             <TextBlock Text="When the Lead gets stuck, its Partner takes over until the problem is fixed. Off: the chat only says it looks stuck." TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,4,0,0" />
+                        </StackPanel>
                         </StackPanel>
                     </StackPanel>
                     <!-- Connections: the phone app, sharing models with other PCs and the local API -->

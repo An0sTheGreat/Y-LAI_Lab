@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -384,6 +384,7 @@ public partial class MainWindow
         options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
         menu.Items.Insert(0, options);
         menu.Items.Insert(1, new Separator { Style = (Style)FindResource("MenuSeparator") });
+        AddWorkflowSection(menu, 2);
         // Chat's Purpose, as the phone's options sheet: what the worker is for, saved as Settings > Agents saves it (Code's lead is another worker)
         if (!c.IsCode && TargetOf(c) is { } worker)
         {

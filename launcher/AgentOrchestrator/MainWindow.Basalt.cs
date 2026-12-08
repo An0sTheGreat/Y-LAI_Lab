@@ -266,12 +266,16 @@ public partial class MainWindow
 
     // A conversation's pair in the Tandem workflow: its Lead (the turn's agent) and its Partner pick (Chat: ChatPartner; Code: the
     // conversation's), with Tandem.Pair's fallbacks; null in the other workflows.
-    private (string Lead, string Partner)? TandemPairFor(Conversation c, string lead) => _settings.WorkflowMode != "tandem" ? null
+    // The pair a turn runs with: null outside Tandem, and when Solo (the Lead alone).
+    private (string Lead, string Partner)? TandemPairFor(Conversation c, string lead) => PickedPair(c, lead) is { } p && !Tandem.Solo(p) ? p : null;
+
+    // The pair as picked, Solo included (the chat box picker).
+    private (string Lead, string Partner)? PickedPair(Conversation c, string lead) => _settings.WorkflowMode != "tandem" ? null
         : Tandem.Pair(_settings, lead, c.IsCode ? _codeConv?.Partner ?? "" : _settings.ChatPartner, AgentExists);
 
     // The Chat's pair (its target leads), for the phone's composer.
     private (string Lead, string Partner)? ChatTandemPair() => _settings.WorkflowMode == "tandem" && ChatTarget() is { } lead
-        ? Tandem.Pair(_settings, lead.Role, _settings.ChatPartner, AgentExists) : null;
+        && Tandem.Pair(_settings, lead.Role, _settings.ChatPartner, AgentExists) is var p && !Tandem.Solo(p) ? p : null;
 
     // A connected PC asks the primary to start Basalt and Strata, so a pair with either side on them only suggests.
     private Dictionary<string, object>? TandemRequest() => Tandem.Request(_settings, _tandemPair,

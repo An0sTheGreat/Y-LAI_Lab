@@ -2023,7 +2023,7 @@ public partial class MainWindow
         static List<string> Dropdown(Button chip)
         {
             SmokeClick(chip);
-            var items = chip.ContextMenu.Items.OfType<MenuItem>().ToList();
+            var items = chip.ContextMenu.Items.OfType<MenuItem>().Where(i => i.Tag is not ("WorkflowHeader" or "TandemAuto")).ToList(); // the Workflow section is not a worker
             chip.ContextMenu.IsOpen = false;
             return items.Select(i => (i.Header as string ?? ((DockPanel)i.Header).Children.OfType<TextBlock>().First().Text) + (i.IsChecked ? "*" : "")).ToList(); // a Load button beside a name: its text
         }
