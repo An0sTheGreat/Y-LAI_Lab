@@ -23,4 +23,11 @@ start screens.
 skills, pictures) for the desktop app's `--screenshots <folder>` mode; it needs Pillow and imports the engine's `memory` and
 `knowledge`. Point `AGENT_ORCHESTRATOR_DATA` at the seeded folder when you run `--screenshots`.
 
+The desktop pictures show folder paths (the status bar, the Basalt models folder beside the data folder), so seed into a neutral drive letter, never a path under your own folders:
+
+    subst P: <empty scratch folder>
+    python tools/screenshots/seed-desktop.py P:\data P:\Projects\weather-app engine
+    (AGENT_ORCHESTRATOR_DATA=P:\data) "Y-LAI Lab.exe" --screenshots P:\out
+    subst P: /d
+
 Ports 48761, 9333 and 9334 must be free.
