@@ -6,6 +6,16 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## db1359c — 2026-12-08
+### Desktop App
+- Start with Basalt / Start with Strata in an agent's Model settings now has a folding Basalt settings or Strata settings section, below Context length, with every setting the server's pill has: model, vision, context and the engine rows. A preset fills them; changing any of them (context too) makes it Custom.
+- While Start with is on, the settings only the app's own llama-server uses are hidden. Top K, Min P and Repetition penalty now reach Basalt and Strata.
+- In Tandem, Chat shows a Lead Context card with a Partner Context card below it when the Partner has its own context and has replied.
+- Fixed: an agent started on a Strata preset could launch Strata with the wrong preset name; settings it left behind are repaired.
+
+### Web App
+- In Tandem, the chat header has a context ring each for the Lead and the Partner, and the context popover shows both cards.
+
 ## 2141435 — 2026-12-08
 ### Desktop App
 - The README has fresh pictures (Tandem, Start with Basalt, the Basalt pill) and an Install section: the release or the source, each by hand or with your AI coding agent.
