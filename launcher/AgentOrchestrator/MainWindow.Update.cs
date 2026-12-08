@@ -10,8 +10,8 @@ namespace AgentOrchestrator;
 
 // Updates (docs/superpowers/specs/2026-12-07-updates-center-and-strata-popover-design.md, Part 1): 30 s after start and every 6 hours
 // ComponentUpdates checks the app (the published app, dist\ in a git checkout, against origin/master), Strata, Basalt, llama.cpp and
-// Pi; when any has something newer, the accent icon left of the call button shows their count and opens their notes. The app's
-// Update closes it (OnClosing asks first when a task or reply is running) and a hidden helper pulls and restarts (Updater.cs).
+// Pi; when any has something newer, the accent icon left of the call button shows their count and opens their notes and Update
+// buttons (ComponentUpdater; the PC only). The app's Update closes it (OnClosing asks first when a task or reply is running) and a hidden helper pulls and restarts (Updater.cs).
 public partial class MainWindow
 {
     internal string? UpdateFailedFile; // --update-failed <file>: the helper's pull failed; shown once the window is up
@@ -74,33 +74,122 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(UpdateButton, names);
     }
 
-    // One section per component: installed → latest and every release's notes in between, newest first, each collapsible (the
-    // newest open); llama.cpp's one-line build notes as plain lines. Only the app's Update acts here.
+    // One section per component: installed → latest, its Update button (Basalt: its building guide) and every release's notes in
+    // between, newest first, each collapsible (the newest open); llama.cpp's one-line build notes as plain lines. Its own dialog, not
+    // Choose: Choose mirrors to the phone, and the phone's list is read-only.
     private void UpdateButton_Click(object sender, RoutedEventArgs e)
     {
         if (_componentUpdates.Count == 0)
             return;
+        DialogShell? dialog = null;
+        var updateApp = false;
         var list = new StackPanel();
         foreach (var update in _componentUpdates)
-            list.Children.Add(UpdateSection(update));
-        _choiceBody = new ScrollViewer { Content = list, MaxHeight = 520, MinWidth = 480, MaxWidth = 600, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var summary = string.Join("\n", _componentUpdates.Select(u => $"{u.Name}: {u.Installed} → {u.Latest}"));
-        var app = _updateRepo is not null && _componentUpdates.Any(u => u.Id == "app");
-        if (Choose("Updates", summary, app ? [("Update the app", "update")] : Array.Empty<(string, string)>()) != "update" || _updateRepo is not { } repo)
+            list.Children.Add(UpdateSection(update, () => { updateApp = true; dialog!.Close(); }, () =>
+            {
+                if (list.Children.Count == 0)
+                    dialog!.Close();
+            }));
+        var close = new Button { Content = "Close", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), IsCancel = true,
+            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        close.Click += (_, _) => dialog!.Close();
+        var panel = new StackPanel();
+        panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 520, MinWidth = 480, MaxWidth = 600, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        panel.Children.Add(close);
+        dialog = new DialogShell(this, "Updates", panel) { ShowActivated = !_dialogsQuiet };
+        var outer = _remotePrompt;
+        _remotePrompt = null; // as Choose's PC-only popups: an open phone prompt stays hidden while this is on top
+        try { dialog.ShowDialog(); }
+        finally { _remotePrompt = outer; }
+        if (!updateApp || _updateRepo is not { } repo)
             return;
         _updatePending = repo;
         Quit(); // OnClosing asks when a task or reply is running; the helper starts only once the close is certain
     }
 
-    private StackPanel UpdateSection(ComponentUpdate update)
+    // The window's Update presses (ComponentUpdater: asks before stopping a running Strata or llama-server, one at a time).
+    private ComponentUpdater? _componentUpdater;
+    private ComponentUpdater UpdatePresses => _componentUpdater ??= new ComponentUpdater(ComponentPaths.For(_settings, null),
+        id => id switch
+        {
+            "strata" => _settings.ShareHost.Length == 0 && _strataState != "off",
+            "llama" => LauncherLogic.RecordedLlamaServer(_llamaStateFile) is { } server && Disposed(server),
+            _ => false,
+        },
+        update =>
+        {
+            var server = update.Id == "llama" ? "llama-server" : update.Name;
+            return SidebarAsk($"Stop {server}?", $"{server} is running. Stop it to update {update.Name}?", "Stop and update") is not null;
+        },
+        async id =>
+        {
+            if (id == "strata")
+                await StrataStopHereAsync();
+            else if (id == "llama")
+                StopLocalServer();
+        },
+        (id, version) => id == "pi" ? PiInstallAsync(version) : LlamaDownloadAsync(),
+        url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }));
+
+    private static bool Disposed(IDisposable item)
+    {
+        item.Dispose();
+        return true;
+    }
+
+    // updateApp: the app's Update (the window closes, then the updater); cleared: after this section left the list (it updated).
+    private StackPanel UpdateSection(ComponentUpdate update, Action updateApp, Action cleared)
     {
         var muted = (Brush)FindResource("Muted");
         var section = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
-        // Task 3: the component's Update button (or Basalt's rebuild steps) docks at the right of this header.
         var head = new DockPanel { LastChildFill = true };
-        head.Children.Add(new TextBlock { Text = update.Name, FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        var caption = update.Action == "steps" ? "Open the rebuild steps" : "Update";
+        if (update.Id != "app" || _updateRepo is not null)
+        {
+            var button = new Button { Content = caption, Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            button.SetResourceReference(StyleProperty, update.Action == "steps" ? "GhostButton" : "PrimaryButton");
+            DockPanel.SetDock(button, Dock.Right);
+            button.Click += async (_, _) =>
+            {
+                if (update.Id == "app")
+                {
+                    updateApp();
+                    return;
+                }
+                if (update.Action == "update" && UpdatePresses.Busy)
+                    return; // one at a time
+                (button.IsEnabled, button.Content) = (false, update.Action == "update" ? "Updating…" : caption);
+                var done = false;
+                try { done = await UpdatePresses.RunAsync(update); }
+                catch (InvalidOperationException x)
+                {
+                    Log($"{update.Name} update failed: {x.Message}");
+                    Toast($"{update.Name} update failed; see the log", "#FF667A");
+                }
+                (button.IsEnabled, button.Content) = (true, caption);
+                if (!done)
+                    return;
+                if (update.Id != "pi" && update.Id != "llama") // they toast their own
+                    Toast($"{update.Name} updated");
+                ((Panel)section.Parent).Children.Remove(section);
+                ShowUpdates(_componentUpdates.Where(u => u != update).ToList());
+                cleared();
+            };
+            head.Children.Add(button);
+        }
+        head.Children.Add(new TextBlock { Text = update.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(new TextBlock { Text = $"{update.Installed} → {update.Latest}", Foreground = muted, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         section.Children.Add(head);
+        var aside = update.Id switch
+        {
+            "basalt" => "Basalt is built from source, so the app doesn't update it: rebuild it with the steps in its building guide.",
+            "pi" => $"The app was tested with Pi {LauncherLogic.PiVersion}.",
+            "strata" => "Strata is stopped first; the app asks if it is running.",
+            "llama" => "llama-server is stopped first; the app asks if it is running.",
+            _ => null,
+        };
+        if (aside is not null)
+            section.Children.Add(new TextBlock { Text = aside, Foreground = muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
         foreach (var note in update.Notes)
         {
             var title = $"{note.Version} · {note.Date}".TrimEnd(' ', '·');
@@ -129,7 +218,9 @@ public partial class MainWindow
                         body.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, body.Children.Count == 0 ? 0 : 8, 0, 2) });
                     body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
                 }
-            section.Children.Add(new Expander { Header = title, Content = body, IsExpanded = note == update.Notes[0], Margin = new Thickness(0, 6, 0, 0) });
+            var expander = new Expander { Header = title, Content = body, IsExpanded = note == update.Notes[0], Margin = new Thickness(0, 6, 0, 0) };
+            expander.SetResourceReference(StyleProperty, "BlockExpander");
+            section.Children.Add(expander);
         }
         return section;
     }

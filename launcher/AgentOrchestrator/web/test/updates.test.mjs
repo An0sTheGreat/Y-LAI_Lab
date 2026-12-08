@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { updateSections } from '../js/settings.js';
 
 // GET /api/updates, as the PC sends it: notes newest first.
@@ -21,4 +22,11 @@ test("updates: a release without notes (npm carries none) says so and links the 
   const [pi] = updateSections(items).slice(1);
   assert.deepEqual(pi.notes[0], { head: '1.5.0 · 2026-11-20', body: '', empty: 'No release notes published', link: items[1].page });
   assert.deepEqual(updateSections(undefined), []);
+});
+
+test('updates: the phone draws the list with no button and no action', () => {
+  const src = readFileSync(new URL('../js/settings.js', import.meta.url), 'utf8');
+  const draw = src.slice(src.indexOf('const drawUpdates'), src.indexOf("const $ = s =>"));
+  assert.match(draw, /updateSections\(items\)/);
+  assert.doesNotMatch(draw, /button|onclick|addEventListener|api\.|data-action/i);
 });

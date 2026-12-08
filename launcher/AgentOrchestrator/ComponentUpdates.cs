@@ -27,6 +27,44 @@ internal sealed record ComponentPaths(string StrataCommand, string StrataDataDir
     }
 }
 
+// One Update press (the updates window's buttons; the self-test passes fakes). Strata: `strata update --yes` in its terminal (a hidden
+// run is never asked; with a model still loaded it changes nothing); llama.cpp and Pi: install(id, latest) (the window's download and npm
+// install); Basalt: only opens its building guide. A running Strata or llama-server is stopped only after ask says yes. True when the
+// component was updated; a failed Strata update throws with its reason. One at a time: a press while an update runs is ignored.
+internal sealed class ComponentUpdater(ComponentPaths paths, Func<string, bool> running, Func<ComponentUpdate, bool> ask, Func<string, Task> stop,
+    Func<string, string, Task<bool>> install, Action<string> open)
+{
+    internal bool Busy { get; private set; }
+
+    internal static string BuildingGuide(string latest) => $"https://github.com/{ComponentUpdates.BasaltRepo}/blob/v{latest}/docs/building.md";
+
+    internal async Task<bool> RunAsync(ComponentUpdate update)
+    {
+        if (update.Action == "steps")
+        {
+            open(BuildingGuide(update.Latest));
+            return false;
+        }
+        if (Busy)
+            return false;
+        Busy = true;
+        try
+        {
+            if (running(update.Id))
+            {
+                if (!ask(update))
+                    return false;
+                await stop(update.Id);
+            }
+            if (update.Id != "strata")
+                return await install(update.Id, update.Latest);
+            var (code, output) = await Strata.RunAsync(paths.StrataCommand, paths.StrataDataDir, "update", "--yes");
+            return code == 0 ? true : throw new InvalidOperationException(Strata.Message(output) ?? $"strata update exited with code {code}");
+        }
+        finally { Busy = false; }
+    }
+}
+
 // Which components the app runs on have a newer version, and the notes of every release in between. Only reads: nothing here
 // installs anything. get fetches a URL's text (HttpGet; tests pass fixture JSON); a component whose check fails is left out.
 internal static class ComponentUpdates
@@ -318,6 +356,31 @@ internal static class ComponentUpdates
             asked.Clear();
             var nowhere = Path.Combine(root, "missing");
             Check(Run(new ComponentPaths(Path.Combine(nowhere, "strata.cmd"), "", nowhere, nowhere, nowhere, nowhere)).Count == 0 && asked.Count == 0, "not installed");
+
+            // Update presses: a running server asks first and No changes nothing; Strata runs `update --yes` through Strata.RunAsync;
+            // Pi installs the registry's latest; Basalt opens its building guide; a press while one runs is ignored
+            var log = new List<string>();
+            var (isRunning, answer) = (true, false);
+            var pending = new TaskCompletionSource<bool>();
+            var updater = new ComponentUpdater(paths, id => isRunning, u => { log.Add("ask " + u.Id); return answer; }, id => { log.Add("stop " + id); return Task.CompletedTask; },
+                (id, version) => { log.Add($"install {id} {version}"); return id == "llama" ? pending.Task : Task.FromResult(true); }, url => log.Add("open " + url));
+            Strata.Runner = (_, _, args, _) => { log.Add("strata " + string.Join(' ', args)); return Task.FromResult((0, "")); };
+            bool Press(ComponentUpdate u) => Task.Run(() => updater.RunAsync(u)).GetAwaiter().GetResult();
+            Check(!Press(all[0]) && log.SequenceEqual(["ask strata"]), "running Strata: No leaves it running");
+            (answer, log) = (true, []);
+            Check(Press(all[0]) && log.SequenceEqual(["ask strata", "stop strata", "strata update --yes"]), "Strata: stop after yes, then strata update");
+            (isRunning, log) = (false, []);
+            Check(Press(all[3]) && log.SequenceEqual(["install pi 1.6.0"]), "Pi installs the registry's latest");
+            log = [];
+            Check(!Press(all[1]) && log.SequenceEqual(["open https://github.com/jesdga95/basalt/blob/v0.7.1/docs/building.md"]), "Basalt opens its building guide");
+            log = [];
+            var first = Task.Run(() => updater.RunAsync(all[2]));
+            Check(SpinWait.SpinUntil(() => updater.Busy, 5000) && !Press(all[3]) && log.SequenceEqual(["install llama b6102"]), "a second press while one runs is ignored");
+            pending.SetResult(true);
+            Check(first.GetAwaiter().GetResult() && !updater.Busy, "llama.cpp update finishes");
+            Strata.Runner = (_, _, _, _) => Task.FromResult((7, "strata: a model is loaded; nothing was changed"));
+            try { Press(all[0]); Check(false, "a failed Strata update throws"); }
+            catch (InvalidOperationException x) when (x.Message.Contains("a model is loaded")) { }
         }
         finally
         {

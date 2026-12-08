@@ -142,21 +142,24 @@ public partial class MainWindow
     }
 
     // Latest release from GitHub, progress in the status line. Refused while the models are in use or the server runs
-    // (its files are locked). Any failure is a log line and a toast; the previous install stays.
-    private async void LlamaDownload_Click(object sender, RoutedEventArgs e)
+    // (its files are locked). Any failure is a log line and a toast; the previous install stays. True when it installed (the
+    // updates window's llama.cpp Update).
+    private async void LlamaDownload_Click(object sender, RoutedEventArgs e) => await LlamaDownloadAsync();
+
+    private async Task<bool> LlamaDownloadAsync()
     {
         if (_llamaDownload is not null)
-            return;
+            return false;
         if (_process is not null || _chatBusy)
         {
             Toast("Wait for the reply or run to finish", "#F7C873");
-            return;
+            return false;
         }
         if (LauncherLogic.RecordedLlamaServer(_llamaStateFile) is { } running)
         {
             running.Dispose();
             Toast("llama-server is running; turn Keep models loaded off to stop it first", "#F7C873");
-            return;
+            return false;
         }
         using var cancel = _llamaDownload = new CancellationTokenSource();
         LlamaDownloadButton.IsEnabled = false;
@@ -179,6 +182,7 @@ public partial class MainWindow
             await Task.Run(() => LauncherLogic.InstallLlamaServer(zips, LauncherLogic.LlamaFolder, $"{assets.Tag}\n{assets.Flavour}"));
             Log($"llama-server {assets.Tag} ({assets.Flavour}) installed in {LauncherLogic.LlamaFolder}");
             Toast($"llama-server {assets.Tag} installed");
+            return true;
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { } // the app is closing
         catch (Exception exception)
@@ -194,6 +198,7 @@ public partial class MainWindow
             LlamaDownloadButton.IsEnabled = true;
             RefreshLlamaStatus();
         }
+        return false;
     }
 
     // Streams url to file; the copy loop resumes on the UI thread between reads, so the status line updates directly.

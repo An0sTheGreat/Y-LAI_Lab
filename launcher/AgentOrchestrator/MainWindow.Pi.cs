@@ -59,18 +59,19 @@ public partial class MainWindow
         return false;
     }
 
-    // npm install of the pinned version into <data>\pi, without lifecycle scripts. Node.js 22.19+ must be on PATH: when it
+    // npm install of the pinned version (or the updates window's newer one) into <data>\pi, without lifecycle scripts. Node.js 22.19+ must be on PATH: when it
     // is missing or too old, a popup offers to install Node.js LTS with winget first.
     private async void PiInstall_Click(object sender, RoutedEventArgs e) => await PiInstallAsync();
 
-    internal async Task PiInstallAsync()
+    // True when it installed.
+    internal async Task<bool> PiInstallAsync(string version = LauncherLogic.PiVersion)
     {
         if (_piInstalling)
-            return;
+            return false;
         if (_process is not null || _chatBusy)
         {
             Toast("Wait for the reply or run to finish", "#F7C873");
-            return;
+            return false;
         }
         _piInstalling = true;
         RefreshPiStatus();
@@ -79,16 +80,18 @@ public partial class MainWindow
             await EnsureNodeAsync();
             Directory.CreateDirectory(LauncherLogic.PiFolder);
             var npm = await Task.Run(() => Run("cmd.exe", "/d", "/c", "npm", "install", "--prefix", LauncherLogic.PiFolder, "--ignore-scripts",
-                "--no-audit", "--no-fund", $"{LauncherLogic.PiPackage}@{LauncherLogic.PiVersion}"));
+                "--no-audit", "--no-fund", $"{LauncherLogic.PiPackage}@{version}"));
             if (npm.Code != 0 || !File.Exists(LauncherLogic.PiCli))
                 throw new InvalidOperationException($"npm install failed (exit code {npm.Code}): {npm.Output.Trim().Split('\n').LastOrDefault()}");
-            Log($"Pi {LauncherLogic.PiVersion} installed in {LauncherLogic.PiFolder}");
-            Toast($"Pi {LauncherLogic.PiVersion} installed");
+            Log($"Pi {version} installed in {LauncherLogic.PiFolder}");
+            Toast($"Pi {version} installed");
+            return true;
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             Log($"Pi install failed: {exception.Message}");
             Toast("Pi install failed; see the log", "#FF667A");
+            return false;
         }
         finally
         {
