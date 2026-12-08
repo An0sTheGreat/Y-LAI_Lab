@@ -72,6 +72,8 @@ code, pre { font-family: var(--mono); }
 /* menus and popovers (shown by dropping hidden) fade and scale in with a spring */
 @keyframes popfade { from { opacity: 0; } }
 @keyframes popin { from { transform: scale(.92); } }
+.ctxpop { max-height: calc(100% - 70px); overflow-y: auto; } /* two cards (Lead, Partner) on a short screen */
+.ctxcard + .ctxcard { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
 .ctxpop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ctxpop-head b { font-size: 13px; }
 .ctxring.mini { width: 26px; height: 26px; margin: 0; }

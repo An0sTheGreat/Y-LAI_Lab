@@ -134,6 +134,12 @@ export const approvalDone = (answered, prompt) => answered != null && answered =
 // The ring's colour: blue under 50%, amber from 50%, red from 90%.
 export const ringColor = f => f >= 0.9 ? 'red' : f >= 0.5 ? 'amber' : 'blue';
 const RING = { blue: '#6EA8FF', amber: '#F7C873', red: '#FF6B6B' };
+// The context cards, as the desktop stacks them: the API's `contexts` (the Lead's, then the Partner's) while the Partner has a
+// measured call in its own context; else the single card of `context`. The server sends no unmeasured Partner; one is still one card.
+export const contextCards = (contexts, context) => {
+  const [lead, partner] = contexts || [];
+  return lead && partner?.context ? [lead, partner].map(c => ({ title: c.title, context: c.context ?? null })) : [{ title: 'Main Context', context }];
+};
 // The popover's rows, in bar order (ContextSnapshot.Categories); reply = what the parts leave of `used`.
 const PARTS = [['system', 'System prompt', '#C88705'], ['tools', 'Tools', '#DD6122'], ['skills', 'Skills', '#8E8E8E'],
   ['messages', 'Messages', '#3085E2'], ['tool_results', 'Tool results', '#00A082'], ['reply', 'Reply', '#595959']];
@@ -214,7 +220,7 @@ if (typeof document !== 'undefined') {
   const pop = $('#ctxpop'), use = v => { view = v; msgs = v.querySelector('.msgs'); };
   let outbox = null; // a message just sent from here: shown until a load's messages hold it ({message, after: messages then})
   let todo = null; // the model's last todo list: the load's conv.todo, then each `todo` tool event
-  let id = null, live = emptyLive(), saved = [], liveEls = [], context = null, stopEvents = () => {}, gen = 0, frame = 0, loadSeq = 0, applied = 0, answered = null;
+  let id = null, live = emptyLive(), saved = [], liveEls = [], context = null, contexts = null, stopEvents = () => {}, gen = 0, frame = 0, loadSeq = 0, applied = 0, answered = null;
 
   const fmt = n => n.toLocaleString('en-US');
   const deleted = new Set(); // pictures deleted from here: redraws show them deleted
@@ -436,22 +442,36 @@ if (typeof document !== 'undefined') {
     el.querySelector('span').textContent = pct + '%';
   }
 
-  function drawContext() {
-    const c = context, f = c?.fraction || 0;
-    ring(view.querySelector('.ctxring'), f);
-    ring($('#ctxpopring'), f);
-    $('#ctxpopused').textContent = c ? (c.nCtx ? `${fmt(c.used)} / ${fmt(c.nCtx)}` : `${fmt(c.used)} tokens (context size unknown)`) : 'Nothing measured yet';
-    $('#ctxpoppct2').textContent = c?.nCtx ? `${Math.round(f * 100)}% used` : '';
+  // One card of the popover: its title and ring, used of the window, the bar and a row per part.
+  function contextCard({ title, context: c }) {
+    const f = c?.fraction || 0, mini = h('i', { class: 'ctxring mini' }, h('span'));
+    ring(mini, f);
     const sum = Object.values(c?.parts || {}).reduce((a, b) => a + b, 0);
     const rows = c ? PARTS.map(([k, name, color]) => [name, color, k === 'reply' ? Math.max(0, c.used - sum) : c.parts[k] || 0]).filter(r => r[2] > 0) : [];
     if (c?.nCtx) rows.push(['Free space', '', Math.max(0, c.nCtx - c.used)]);
     const share = n => c?.nCtx ? Math.round(n / c.nCtx * 100) + '%' : '';
     const swatch = color => { const i = h('i'); if (color) i.style.background = color; return i; };
-    $('#ctxpop .ctxbar').replaceChildren(...rows.filter(r => r[1] && c.nCtx).map(([, color, n]) => {
-      const i = swatch(color); i.style.width = n / c.nCtx * 100 + '%'; return i;
-    }));
-    $('#ctxpop .ctxrows').replaceChildren(...rows.map(([name, color, n]) =>
-      h('li', { class: color ? null : 'free' }, swatch(color), h('span', null, name), h('b', null, fmt(n)), h('small', null, share(n)))));
+    return h('div', { class: 'ctxcard' },
+      h('div', { class: 'ctxpop-head' }, h('b', null, title), h('span', { class: 'ctxpop-pct' }, mini)),
+      h('div', { class: 'ctxpop-used' },
+        h('span', null, c ? (c.nCtx ? `${fmt(c.used)} / ${fmt(c.nCtx)}` : `${fmt(c.used)} tokens (context size unknown)`) : 'Nothing measured yet'),
+        h('span', null, c?.nCtx ? `${Math.round(f * 100)}% used` : '')),
+      h('div', { class: 'ctxbar', 'aria-hidden': 'true' }, rows.filter(r => r[1] && c.nCtx).map(([, color, n]) => {
+        const i = swatch(color); i.style.width = n / c.nCtx * 100 + '%'; return i;
+      })),
+      h('ul', { class: 'ctxrows' }, rows.map(([name, color, n]) =>
+        h('li', { class: color ? null : 'free' }, swatch(color), h('span', null, name), h('b', null, fmt(n)), h('small', null, share(n))))));
+  }
+
+  // The header's rings (the Chat screen has a second, for the Partner) and the popover, a card each (contextCards).
+  function drawContext() {
+    const cards = contextCards(contexts, context);
+    view.querySelectorAll('.vhead .ctxring').forEach((el, i) => {
+      el.hidden = i >= cards.length;
+      ring(el, cards[i]?.context?.fraction || 0);
+      el.setAttribute('aria-label', cards.length > 1 && cards[i] ? `${cards[i].title} used` : 'Context used');
+    });
+    pop.replaceChildren(...cards.map(contextCard));
   }
 
   function drawSuggestion() { // the Chat screen's chip (the Code screen has none)
@@ -545,6 +565,7 @@ if (typeof document !== 'undefined') {
       saved = r.messages;
       if (outbox && saved.length > outbox.after) outbox = null; // the PC has it now
       context = r.context;
+      contexts = conv.contexts ?? null;
       todo = conv.todo || null;
       view.querySelector('.vtitle').textContent = r.title;
       if (view.id === 'view-chat') view.querySelector('.vsub').textContent = r.sub; // the Code screen's shows the folder
@@ -573,7 +594,10 @@ if (typeof document !== 'undefined') {
     if (live.busy !== wasBusy) chatsChanged(); // the panel's replying dot comes and goes with the reply
     todo = todoFromTool(ev) || todo;
     tap?.(ev, live);
-    if (ev.e === 'context') context = live.context;
+    if (ev.e === 'context') { // a card of two follows its worker's calls; the second card itself comes with the next load
+      context = live.context;
+      contexts = contexts?.map(c => c.role === ev.role ? { ...c, context: live.context } : c) ?? null;
+    }
     if (live.refetch) { live = { ...live, refetch: false }; load(mine, cutOf(live, ev), true); }
     if (live.reopen) { live = { ...live, reopen: false }; listen(mine); }
     drawSoon();
@@ -593,7 +617,7 @@ if (typeof document !== 'undefined') {
     answered = null;
     outbox = null;
     saved = [];
-    context = null;
+    context = contexts = null;
     pop.hidden = true;
     view.querySelector('.vtitle').textContent = id ? '' : 'New chat';
     view.querySelector('.vsub').textContent = '';

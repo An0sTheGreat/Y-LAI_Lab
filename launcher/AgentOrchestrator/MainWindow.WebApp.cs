@@ -1804,6 +1804,40 @@ public partial class MainWindow
                 return Fail($"conversation: {one}");
             if ((await Fetch("/api/conversation/none")).Status != 404)
                 return Fail("an unknown conversation was not 404");
+            // contexts: null for a plain chat; Lead then Partner for an open Tandem chat whose Partner runs a model of its own and replied
+            if (one["contexts"] is not null)
+                return Fail($"a plain chat's contexts: {one["contexts"]}");
+            var (mode, worker, partnerPick, convBefore, contextBefore) = (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner, _chatConv, _chatContext);
+            var contextsBefore = new Dictionary<string, ContextSnapshot>(_chatContexts);
+            var tandemConfig = ActiveConfigPath();
+            var tandemConfigBefore = System.IO.File.ReadAllText(tandemConfig);
+            string cards;
+            try
+            {
+                var config = JsonNode.Parse(tandemConfigBefore)!;
+                config["roles"]!["partner"] = new JsonObject { ["auto_load"] = new JsonObject { ["model_path"] = "org/Partner-Model-GGUF" } };
+                System.IO.File.WriteAllText(tandemConfig, config.ToJsonString());
+                (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = ("tandem", "planner", Tandem.Partner);
+                _chatConv = chat;
+                ShowContext(false, null);
+                foreach (var json in new[] { """{"e":"context","role":"planner","n_ctx":32000,"prompt_tokens":8000,"completion_tokens":0,"parts":{"messages":8000}}""",
+                    """{"e":"context","role":"partner","n_ctx":64000,"prompt_tokens":9000,"completion_tokens":0,"parts":{"messages":9000}}""" })
+                    ShowContext(false, ContextSnapshot.From(JsonDocument.Parse(json).RootElement)); // a shown chat turn's (TurnContext)
+                cards = string.Join(",", (await Json("/api/conversation/" + chat.Id))?["contexts"]?.AsArray()
+                    .Select(c => $"{c?["role"]}|{c?["title"]}|{c?["context"]?["nCtx"]}|{c?["context"]?["used"]}") ?? []);
+            }
+            finally
+            {
+                System.IO.File.WriteAllText(tandemConfig, tandemConfigBefore);
+                (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = (mode, worker, partnerPick);
+                ShowContext(false, null);
+                foreach (var (role, s) in contextsBefore)
+                    _chatContexts[role] = s;
+                ShowContext(false, contextBefore);
+                _chatConv = convBefore;
+            }
+            if (cards != $"planner|{ContextTitle("planner")}|32000|8000,partner|{ContextTitle("partner")}|64000|9000")
+                return Fail($"a tandem chat's contexts: {cards}");
 
             if (await Fetch(File(picture)) is not { Status: 200, Type: "image/png" } served || !served.Body.SequenceEqual(png))
                 return Fail("the picture's URL did not return its bytes");
