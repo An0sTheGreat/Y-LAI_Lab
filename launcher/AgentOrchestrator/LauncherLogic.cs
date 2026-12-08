@@ -673,7 +673,7 @@ internal static class LauncherLogic
 
     // Recent releases, newest first: llama.cpp publishes its builds (b1234) as prereleases, and "latest" can be a tag
     // without any binaries.
-    public const string LlamaReleaseUrl = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20";
+    public const string LlamaReleaseUrl = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30";
     public static string LlamaFolder => Path.Combine(AppSettings.DataRoot, "llama.cpp");
     public static string LlamaServerPath => Path.Combine(LlamaFolder, "llama-server.exe");
     // The engine records its llama-servers here (one per loaded model, Settings > Models & Agents > Several models at once):

@@ -2,7 +2,9 @@
 
 What changed in each published version, newest first. The in-app updater shows the sections you missed. Each heading starts
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
-<sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
+<sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets under `### Desktop App` and
+`### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
+sections without the headings show as they are.
 
 ## ec70cd7 — 2026-12-07
 - The app is now called Y-LAI Lab: the window, the tray, the phone app and the program file (Y-LAI Lab.exe). Your old shortcuts and taskbar pins still open it.

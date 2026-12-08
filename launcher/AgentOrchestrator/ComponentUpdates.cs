@@ -34,6 +34,12 @@ internal static class ComponentUpdates
     internal const string StrataRepo = "Niko1221/Strata", BasaltRepo = "jesdga95/basalt", LlamaRepo = "ggml-org/llama.cpp",
         PiRegistryUrl = "https://registry.npmjs.org/@earendil-works%2fpi-coding-agent";
     internal static string ReleasesUrl(string repo) => $"https://api.github.com/repos/{repo}/releases?per_page=30";
+    // Where a component's notes are read in full (a link beside them; Pi's npm versions carry none); null for the app (its CHANGELOG).
+    internal static string? NotesPage(string id) => id switch
+    {
+        "strata" => $"https://github.com/{StrataRepo}/releases", "basalt" => $"https://github.com/{BasaltRepo}/releases",
+        "llama" => $"https://github.com/{LlamaRepo}/releases", "pi" => "https://www.npmjs.com/package/@earendil-works/pi-coding-agent", _ => null,
+    };
 
     // Unauthenticated, with the app's generic name as the User-Agent (GitHub requires one): no keys, nothing about the user.
     private static readonly HttpClient Http = CreateHttp();
@@ -73,7 +79,7 @@ internal static class ComponentUpdates
 
     private static async Task<ComponentUpdate?> StrataUpdate(Func<string, Task<string>> get, ComponentPaths paths)
     {
-        if (!File.Exists(paths.StrataCommand) && !Directory.Exists(paths.StrataControlDir))
+        if (!File.Exists(paths.StrataCommand)) // no terminal to run: leftover Control folders alone are no install
             return null;
         var releases = await get(ReleasesUrl(StrataRepo));
         return await InstalledStrata(paths.StrataCommand, paths.StrataDataDir, paths.StrataControlDir, releases) is { } installed
@@ -86,7 +92,7 @@ internal static class ComponentUpdates
 
     private static async Task<ComponentUpdate?> LlamaUpdate(Func<string, Task<string>> get, ComponentPaths paths) =>
         InstalledLlama(paths.LlamaDir) is { } installed
-            ? Entry("llama", "llama.cpp", installed, NotesBetween(installed, await get(ReleasesUrl(LlamaRepo)), firstLineOnly: true), "update") : null;
+            ? Entry("llama", "llama.cpp", installed, NotesBetween(installed, await get(LauncherLogic.LlamaReleaseUrl), firstLineOnly: true, prereleases: true), "update") : null;
 
     private static async Task<ComponentUpdate?> PiUpdate(Func<string, Task<string>> get, ComponentPaths paths) =>
         InstalledPi(paths.PiDir) is { } installed ? Entry("pi", "Pi", installed, PiNotesBetween(installed, await get(PiRegistryUrl)), "update") : null;
@@ -159,10 +165,11 @@ internal static class ComponentUpdates
         return m.Success ? new Version(Part(1), Part(2), Part(3), Part(4)) : null;
     }
 
-    // A GitHub release list's published releases (drafts left out), newest version first.
-    private static List<(string Version, Version Parsed, string Date, string Body)> Releases(string releasesJson) =>
+    // A GitHub release list's published releases (drafts left out, and prereleases unless asked: llama.cpp's builds are all
+    // prereleases), newest version first.
+    private static List<(string Version, Version Parsed, string Date, string Body)> Releases(string releasesJson, bool prereleases = false) =>
         (JsonNode.Parse(releasesJson)?.AsArray() ?? new JsonArray())
-            .Where(r => r?["draft"]?.GetValue<bool>() != true)
+            .Where(r => r?["draft"]?.GetValue<bool>() != true && (prereleases || r?["prerelease"]?.GetValue<bool>() != true))
             .Select(r => (Tag: r?["tag_name"]?.ToString() ?? "", Date: r?["published_at"]?.ToString() ?? "", Body: r?["body"]?.ToString() ?? ""))
             .Select(r => (Version: r.Tag.TrimStart('v'), Parsed: ParseVersion(r.Tag), Date: r.Date.Length >= 10 ? r.Date[..10] : r.Date, Body: r.Body.Replace("\r", "").Trim()))
             .Where(r => r.Parsed is not null)
@@ -172,12 +179,12 @@ internal static class ComponentUpdates
 
     // Every release newer than the installed version, newest first; firstLineOnly (llama.cpp, a build per commit): each body's first
     // line of text. None when the installed version can't be read: nothing is offered as an update then.
-    internal static List<ReleaseNote> NotesBetween(string installed, string releasesJson, bool firstLineOnly = false)
+    internal static List<ReleaseNote> NotesBetween(string installed, string releasesJson, bool firstLineOnly = false, bool prereleases = false)
     {
         if (ParseVersion(installed) is not { } from)
             return [];
         static string FirstLine(string body) => body.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('<')) ?? "";
-        return Releases(releasesJson).Where(r => r.Parsed > from)
+        return Releases(releasesJson, prereleases).Where(r => r.Parsed > from)
             .Select(r => new ReleaseNote(r.Version, r.Date, firstLineOnly ? FirstLine(r.Body) : r.Body)).ToList();
     }
 
@@ -201,10 +208,11 @@ internal static class ComponentUpdates
             if (!ok)
                 throw new InvalidOperationException($"ComponentUpdates self-test failed: {label}");
         }
-        static string Release(string tag, string date, string body, bool draft = false) =>
-            JsonSerializer.Serialize(new { tag_name = tag, published_at = date + "T09:00:00Z", draft, body });
+        static string Release(string tag, string date, string body, bool draft = false, bool prerelease = false) =>
+            JsonSerializer.Serialize(new { tag_name = tag, published_at = date + "T09:00:00Z", draft, prerelease, body });
         var strata = "[" + string.Join(",",
             Release("v0.2.29", "2026-12-06", "Control 0.1.77", draft: true),
+            Release("v0.2.30", "2026-12-07", "Control 0.1.78", prerelease: true),
             Release("v0.2.28", "2026-12-05", "# Strata 0.2.28\r\nControl is 0.1.75.0, the Hy4 engine 0.1.67.\n## Control 0.1.76\nFixes."),
             Release("v0.2.27", "2026-12-04", "# Strata 0.2.27\nControl 0.1.74.4"),
             Release("v0.2.26", "2026-12-04", "Control and the Qwen4 engine are 0.1.74."),
@@ -220,14 +228,14 @@ internal static class ComponentUpdates
               strataNotes[0].Date == "2026-12-05" && strataNotes[0].Body.StartsWith("# Strata 0.2.28\nControl is"), "strata notes");
         Check(NotesBetween("0.2.28", strata).Count == 0 && NotesBetween("0.2.28.0", strata).Count == 0, "strata up to date");
         // Basalt: a source build past v0.6.2 gets the notes of every later release
-        var basalt = "[" + string.Join(",", Release("v0.7.1", "2026-12-06", "# 0.7.1\nA patch release."), Release("v0.7.0", "2026-12-06", "# 0.7.0\nNew."),
+        var basalt = "[" + string.Join(",", Release("v0.8.0", "2026-12-07", "# 0.8.0 beta", prerelease: true), Release("v0.7.1", "2026-12-06", "# 0.7.1\nA patch release."), Release("v0.7.0", "2026-12-06", "# 0.7.0\nNew."),
             Release("v0.6.2", "2026-12-02", "# 0.6.2")) + "]";
         Check(NotesBetween("v0.6.2-516-g60e7b913", basalt).Select(n => n.Body).SequenceEqual(["# 0.7.1\nA patch release.", "# 0.7.0\nNew."]), "basalt notes");
         // llama.cpp: each newer build's first line (its body starts with "<details open>"); a binary-less v-tag and an older build left out
         var llama = "[" + string.Join(",", Release("b6102", "2026-12-07", "<details open>\n\nCUDA: faster cumsum (#33576)\n\nMore text.\n</details>"),
             Release("v0.8.0", "2026-12-07", "tag"), Release("b6101", "2026-12-06", "vulkan: IQ4_NL matmul (#31764)"), Release("b6100", "2026-12-05", "this build"),
             Release("b6099", "2026-12-04", "older")) + "]";
-        Check(NotesBetween("b6100", llama, firstLineOnly: true).SequenceEqual([new ReleaseNote("b6102", "2026-12-07", "CUDA: faster cumsum (#33576)"),
+        Check(NotesBetween("b6100", llama, firstLineOnly: true, prereleases: true).SequenceEqual([new ReleaseNote("b6102", "2026-12-07", "CUDA: faster cumsum (#33576)"),
             new ReleaseNote("b6101", "2026-12-06", "vulkan: IQ4_NL matmul (#31764)")]), "llama notes");
         Check(NotesBetween("unknown", llama).Count == 0, "unreadable installed version");
         // Pi: the registry's versions after 1.4.0 up to dist-tags.latest, no prereleases
@@ -259,7 +267,7 @@ internal static class ComponentUpdates
             var paths = new ComponentPaths(command, "", control, Path.Combine(root, "basalt"), Path.Combine(root, "llama.cpp"), Path.Combine(root, "pi"));
             var web = new Dictionary<string, string>
             {
-                [ReleasesUrl(StrataRepo)] = strata, [ReleasesUrl(BasaltRepo)] = basalt, [ReleasesUrl(LlamaRepo)] = llama, [PiRegistryUrl] = pi,
+                [ReleasesUrl(StrataRepo)] = strata, [ReleasesUrl(BasaltRepo)] = basalt, [LauncherLogic.LlamaReleaseUrl] = llama, [PiRegistryUrl] = pi,
             };
             var asked = new List<string>();
             Task<string> Get(string url)
@@ -290,6 +298,8 @@ internal static class ComponentUpdates
             Check(Run(paths)[0] is { Id: "strata", Installed: "0.2.22" }, "strata from active.json");
             Put(@"control\active.json", """{"version": "0.1.99"}""");
             Check(Run(paths)[0].Id == "basalt", "unknown Strata build: no entry");
+            Put(@"control\active.json", """{"version": "0.1.69"}""");
+            Check(Run(paths with { StrataCommand = Path.Combine(root, "no-terminal.cmd") })[0].Id == "basalt", "no Strata terminal: no entry");
 
             // up to date: no entry; the app's own check comes first, with its CHANGELOG notes
             printed = "strata 0.2.28 (build 0.1.76; python)\n";

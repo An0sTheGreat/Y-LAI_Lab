@@ -1392,8 +1392,16 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button x:Name="UpdateButton" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0" Visibility="Collapsed"
-                                    Click="UpdateButton_Click" ToolTip="Update available" AutomationProperties.Name="Update available">
-                                <TextBlock Text="&#xE896;" Style="{StaticResource RailGlyph}" FontSize="14" Foreground="{DynamicResource Accent}" />
+                                    Click="UpdateButton_Click" ToolTip="Updates" AutomationProperties.Name="Updates">
+                                <Grid>
+                                    <TextBlock Text="&#xE896;" Style="{StaticResource RailGlyph}" FontSize="14" Foreground="{DynamicResource Accent}" />
+                                    <!-- the dot with the count of components that have something newer (MainWindow.Update.cs ShowUpdates) -->
+                                    <Border Background="{DynamicResource Accent}" CornerRadius="7" MinWidth="14" Height="14" Padding="3,0" Margin="0,-9,-11,0"
+                                            HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False">
+                                        <TextBlock x:Name="UpdateCount" FontSize="9" FontWeight="SemiBold" Foreground="{DynamicResource OnAccent}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </Grid>
                             </Button>
                             <Button x:Name="CallMicModeButton" Style="{StaticResource GhostButton}" Width="32" Height="32" Padding="0" Margin="0,0,8,0"
                                     Visibility="Collapsed" Click="CallMicMode_Click" ToolTip="Open mic" AutomationProperties.Name="Open mic">

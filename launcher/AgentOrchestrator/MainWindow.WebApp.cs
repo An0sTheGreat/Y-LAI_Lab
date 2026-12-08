@@ -443,6 +443,7 @@ public partial class MainWindow
             ("GET", "/api/dictate") => WebDictateState(),
             ("POST", "/api/dictate") => await WebDictate(body),
             ("GET", "/api/system") => await WebSystem(),
+            ("GET", "/api/updates") => await Dispatcher.InvokeAsync(WebUpdates),
             ("POST", "/api/unload") => await await Dispatcher.InvokeAsync(WebUnload),
             ("GET", "/api/memory") => await await Dispatcher.InvokeAsync(() => WebMemory()),
             ("POST", "/api/memory") => await await Dispatcher.InvokeAsync(() => WebMemorySet(WebBody(body))),
@@ -959,6 +960,8 @@ public partial class MainWindow
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);
+            if (await WebUpdatesSmoke() is { } updates)
+                return Fail("updates: " + updates);
             if (await WebKnowledgeSmoke() is { } knowledge)
                 return Fail("knowledge: " + knowledge);
             if (await WebMemorySmoke() is { } memory)

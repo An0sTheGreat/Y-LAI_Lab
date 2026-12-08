@@ -117,8 +117,24 @@ export function rows(page, s) {
 }
 
 /* ---------- the screen ---------- */
+// About's Updates list from GET /api/updates ({items: [{id, name, installed, latest, page, notes: [{version, date, body}]}]}, notes
+// newest first, as the PC's window): read-only, the Update buttons stay on the PC. A release without notes (npm's) says so and links
+// the component's page.
+export const updateSections = (items = []) => items.map(u => ({
+  name: u.name, line: `${u.installed} → ${u.latest}`,
+  notes: (u.notes || []).map(n => ({ head: [n.version, n.date].filter(Boolean).join(' · '), body: n.body || '',
+    ...(n.body ? {} : { empty: 'No release notes published', link: u.page }) })),
+}));
+
 if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
+  const { renderMarkdown } = await import('./markdown.js');
+  // Each component: name and installed → latest, then each release collapsible (the newest open).
+  const drawUpdates = ({ items }) => $('#view-about [data-updates]').replaceChildren(...updateSections(items).map(u =>
+    h('div', { class: 'card' }, h('div', { class: 'rowline' }, h('b', {}, u.name), h('span', { class: 'pill' }, u.line)),
+      u.notes.map((n, i) => h('details', { open: i === 0 }, h('summary', {}, n.head),
+        n.body ? h('div', { class: 'md' }, renderMarkdown(n.body))
+          : h('p', { class: 'muted' }, n.empty + '. ', n.link && h('a', { href: n.link, target: '_blank', rel: 'noopener' }, 'Open the page')))))));
   const $ = s => document.querySelector(s);
   const PAGES = ['general', 'appearance', 'models', 'agents', 'plugins', 'about'];
   let state = null, page = 'settings';
@@ -227,6 +243,7 @@ if (typeof document !== 'undefined') {
   for (const name of ['settings', ...PAGES])
     registerScreen(name, { show() {
       page = name; draw(); load();
+      if (name === 'about') api.get('/api/updates').then(drawUpdates, () => {}); // an older PC without the route: no list
       if (name === 'agents') document.dispatchEvent(new Event('ao:agents')); // agents.js: the workers under the global rows
     } });
 

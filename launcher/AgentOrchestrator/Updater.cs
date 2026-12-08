@@ -51,6 +51,19 @@ internal static class Updater
         return versions.Select(v => (v, notes.TryGetValue(v.BuiltFrom.Length >= 7 ? v.BuiltFrom[..7] : v.BuiltFrom, out var n) && n.Length > 0 ? n : NoNotes)).ToList();
     }
 
+    // A section's notes as labelled parts: the text under each "### Desktop App" / "### Web App" heading, in order; a section
+    // without them (the older ones) is one part with no label.
+    internal static List<(string Label, string Text)> Parts(string notes)
+    {
+        var parts = Regex.Split(notes.Replace("\r", ""), @"^###\s+(Desktop App|Web App)\s*$", RegexOptions.Multiline);
+        if (parts.Length == 1)
+            return [("", notes.Trim())];
+        var list = parts[0].Trim() is { Length: > 0 } before ? new List<(string, string)> { ("", before) } : [];
+        for (var i = 1; i + 1 < parts.Length; i += 2)
+            list.Add((parts[i], parts[i + 1].Trim()));
+        return list;
+    }
+
     // Windows PowerShell run hidden once the app is closing: waits for it to exit, pulls, and restarts it in the tray; when the pull
     // fails, the git output goes to failFile and the app restarts with --update-failed to show it.
     // An app that hasn't exited after waitSeconds is left alone: no pull (its exe is locked) and no second copy, only the reason
@@ -152,6 +165,9 @@ internal static class Updater
         var md = $"# Changelog\n\n## {c[..7]} — 2026-12-06\n- Third\n\n## {a[..7]} — 2026-12-04\n- First\n";
         var s = Sections(md, newer);
         Check(s.Count == 2 && s[0].Notes == "- Third" && s[1].Notes == NoNotes, "sections");
+        // a section with Desktop App / Web App headings splits into the two labelled parts; one without them stays whole
+        Check(Parts("### Desktop App\n- A\n\n### Web App\n- B").SequenceEqual([("Desktop App", "- A"), ("Web App", "- B")]), "desktop and web parts");
+        Check(Parts("- Third").SequenceEqual([("", "- Third")]), "no parts");
         var script = HelperScript(42, @"C:\Users\O'Neil\Agent Setup", @"C:\Users\O'Neil\Agent Setup\dist\Agent Orchestrator.exe", @"C:\T\fail.txt");
         Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && script.Contains("--ff-only") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
     }

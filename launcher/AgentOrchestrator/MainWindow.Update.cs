@@ -8,13 +8,14 @@ using System.Windows.Threading;
 
 namespace AgentOrchestrator;
 
-// The in-app updater (Updater.cs has the logic): the published app (dist\ in a git checkout) looks for newer publishes on
-// origin/master 30 s after start and every 4 hours; when there are some, the accent icon left of the call button opens their
-// notes, and Update closes the app (OnClosing asks first when a task or reply is running) and a hidden helper pulls and restarts.
+// Updates (docs/superpowers/specs/2026-12-07-updates-center-and-strata-popover-design.md, Part 1): 30 s after start and every 6 hours
+// ComponentUpdates checks the app (the published app, dist\ in a git checkout, against origin/master), Strata, Basalt, llama.cpp and
+// Pi; when any has something newer, the accent icon left of the call button shows their count and opens their notes. The app's
+// Update closes it (OnClosing asks first when a task or reply is running) and a hidden helper pulls and restarts (Updater.cs).
 public partial class MainWindow
 {
     internal string? UpdateFailedFile; // --update-failed <file>: the helper's pull failed; shown once the window is up
-    private List<UpdateVersion> _updates = [];
+    private List<ComponentUpdate> _componentUpdates = []; // the last check's: each component with something newer (none when it failed)
     private string? _updateRepo; // the checkout the updater pulls, once found
     private string? _updatePending; // Update was clicked: the helper starts when the close is certain (Relaunch)
     private DispatcherTimer? _updateTimer;
@@ -24,11 +25,9 @@ public partial class MainWindow
         _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _updateTimer.Tick += async (_, _) =>
         {
-            _updateTimer.Interval = TimeSpan.FromHours(4);
-            var newer = await Task.Run(CheckForUpdateAsync);
-            if (newer is not null)
-                _updates = newer;
-            UpdateButton.Visibility = _updates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _updateTimer.Interval = TimeSpan.FromHours(6);
+            var paths = ComponentPaths.For(_settings, AppUpdateAsync);
+            ShowUpdates(await Task.Run(() => ComponentUpdates.CheckAsync(ComponentUpdates.HttpGet, paths)));
         };
         _updateTimer.Start();
         if (UpdateFailedFile is { } file)
@@ -55,25 +54,109 @@ public partial class MainWindow
         return Updater.NewerVersions(log.Output, stamp);
     }
 
-    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    // ComponentPaths.App: the running version, the newer publishes and origin/master's CHANGELOG.md; null when it can't tell.
+    private async Task<(string Installed, List<UpdateVersion> Newer, string Changelog)?> AppUpdateAsync()
     {
-        if (_updateRepo is not { } repo || _updates.Count == 0)
+        if (await CheckForUpdateAsync() is not { } newer)
+            return null;
+        var changelog = newer.Count > 0 && _updateRepo is { } repo ? await Updater.Git(repo, "show origin/master:CHANGELOG.md") : (Code: 1, Output: "");
+        return (LauncherLogic.VersionText().Replace("Version ", ""), newer, changelog.Code == 0 ? changelog.Output : "");
+    }
+
+    // The icon: shown with the count when anything is newer; its tooltip names them.
+    private void ShowUpdates(List<ComponentUpdate> found)
+    {
+        _componentUpdates = found;
+        UpdateButton.Visibility = found.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCount.Text = found.Count.ToString();
+        var names = "Updates: " + string.Join(", ", found.Select(u => u.Name));
+        UpdateButton.ToolTip = names;
+        System.Windows.Automation.AutomationProperties.SetName(UpdateButton, names);
+    }
+
+    // One section per component: installed → latest and every release's notes in between, newest first, each collapsible (the
+    // newest open); llama.cpp's one-line build notes as plain lines. Only the app's Update acts here.
+    private void UpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_componentUpdates.Count == 0)
             return;
-        var changelog = await Updater.Git(repo, "show origin/master:CHANGELOG.md");
-        var sections = Updater.Sections(changelog.Code == 0 ? changelog.Output : "", _updates);
         var list = new StackPanel();
-        foreach (var (version, notes) in sections)
-        {
-            list.Children.Add(new TextBlock { Text = $"{version.BuiltFrom[..Math.Min(7, version.BuiltFrom.Length)]} · {version.Date}", FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, list.Children.Count == 0 ? 0 : 12, 0, 4) });
-            list.Children.Add(new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap });
-        }
-        _choiceBody = new ScrollViewer { Content = list, MaxHeight = 420, MinWidth = 460, MaxWidth = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var summary = string.Join("\n\n", sections.Select(s => $"{s.Version.BuiltFrom[..Math.Min(7, s.Version.BuiltFrom.Length)]} · {s.Version.Date}\n{s.Notes}"));
-        if (Choose("Update available", summary, ("Update", "update")) != "update")
+        foreach (var update in _componentUpdates)
+            list.Children.Add(UpdateSection(update));
+        _choiceBody = new ScrollViewer { Content = list, MaxHeight = 520, MinWidth = 480, MaxWidth = 600, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var summary = string.Join("\n", _componentUpdates.Select(u => $"{u.Name}: {u.Installed} → {u.Latest}"));
+        var app = _updateRepo is not null && _componentUpdates.Any(u => u.Id == "app");
+        if (Choose("Updates", summary, app ? [("Update the app", "update")] : Array.Empty<(string, string)>()) != "update" || _updateRepo is not { } repo)
             return;
         _updatePending = repo;
         Quit(); // OnClosing asks when a task or reply is running; the helper starts only once the close is certain
+    }
+
+    private StackPanel UpdateSection(ComponentUpdate update)
+    {
+        var muted = (Brush)FindResource("Muted");
+        var section = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
+        // Task 3: the component's Update button (or Basalt's rebuild steps) docks at the right of this header.
+        var head = new DockPanel { LastChildFill = true };
+        head.Children.Add(new TextBlock { Text = update.Name, FontWeight = FontWeights.SemiBold, FontSize = 14 });
+        head.Children.Add(new TextBlock { Text = $"{update.Installed} → {update.Latest}", Foreground = muted, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        section.Children.Add(head);
+        foreach (var note in update.Notes)
+        {
+            var title = $"{note.Version} · {note.Date}".TrimEnd(' ', '·');
+            if (update.Id == "llama")
+            {
+                section.Children.Add(new TextBlock { Text = $"{title}  {note.Body}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+                continue;
+            }
+            var body = new StackPanel { Margin = new Thickness(0, 4, 0, 4) };
+            if (note.Body.Length == 0) // npm carries no notes (Pi)
+            {
+                var none = new TextBlock { Foreground = muted, TextWrapping = TextWrapping.Wrap };
+                none.Inlines.Add("No release notes published. ");
+                if (ComponentUpdates.NotesPage(update.Id) is { } page)
+                {
+                    var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Open the package page")) { NavigateUri = new Uri(page) };
+                    link.RequestNavigate += (_, _) => Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+                    none.Inlines.Add(link);
+                }
+                body.Children.Add(none);
+            }
+            else
+                foreach (var (label, text) in update.Id == "app" ? Updater.Parts(note.Body) : [("", note.Body)])
+                {
+                    if (label.Length > 0)
+                        body.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, body.Children.Count == 0 ? 0 : 8, 0, 2) });
+                    body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+                }
+            section.Children.Add(new Expander { Header = title, Content = body, IsExpanded = note == update.Notes[0], Margin = new Thickness(0, 6, 0, 0) });
+        }
+        return section;
+    }
+
+    // GET /api/updates: the last check's list for the phone, read-only (its Update buttons stay on the PC).
+    private (int, object) WebUpdates() => (200, new
+    {
+        items = _componentUpdates.Select(u => new
+        {
+            id = u.Id, name = u.Name, installed = u.Installed, latest = u.Latest, page = ComponentUpdates.NotesPage(u.Id),
+            notes = u.Notes.Select(n => new { version = n.Version, date = n.Date, body = n.Body }),
+        }),
+    });
+
+    // --webapp-smoke: GET /api/updates answers with the faked check's list, notes newest first.
+    internal async Task<string?> WebUpdatesSmoke()
+    {
+        var kept = _componentUpdates;
+        try
+        {
+            _componentUpdates = [new("pi", "Pi", "1.4.0", "1.6.0", [new("1.6.0", "2026-12-01", ""), new("1.5.0", "2026-11-20", "")], "update")];
+            var (status, body) = await WebApi("GET", "/api/updates", new Dictionary<string, string>(), [], "", null);
+            var json = System.Text.Json.JsonSerializer.Serialize(body);
+            return status == 200 && json == """{"items":[{"id":"pi","name":"Pi","installed":"1.4.0","latest":"1.6.0","page":"https://www.npmjs.com/package/@earendil-works/pi-coding-agent","notes":[{"version":"1.6.0","date":"2026-12-01","body":""},{"version":"1.5.0","date":"2026-11-20","body":""}]}]}"""
+                ? null : $"GET /api/updates: {status} {json}";
+        }
+        finally { _componentUpdates = kept; }
     }
 
     // From Relaunch (the end of OnClosing): the close is certain, so start the helper that waits for this process, pulls and restarts.
