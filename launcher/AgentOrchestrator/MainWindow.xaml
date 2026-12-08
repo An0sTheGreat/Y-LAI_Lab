@@ -2536,12 +2536,12 @@
                 <!-- The gauge: lifts the server stats panel (MainWindow.ServerStats) -->
                 <Button x:Name="StatsToggle" Style="{StaticResource GhostButton}" Padding="4,2" Margin="-6,0,0,0" VerticalAlignment="Center" Click="StatsToggle_Click"
                         ToolTip="Show live server stats" AutomationProperties.Name="Show or hide live server stats">
-                    <TextBlock Text="&#xEC4A;" Style="{StaticResource RailGlyph}" FontSize="12" />
+                    <TextBlock Text="&#xEC4A;" Style="{StaticResource RailGlyph}" FontSize="16" />
                 </Button>
                 <!-- The eye: shows or hides the folder path (for screenshots); saved -->
                 <Button x:Name="FooterPathToggle" Style="{StaticResource GhostButton}" Padding="4,2" Margin="0,0,6,0" VerticalAlignment="Center" Click="FooterPath_Click"
                         ToolTip="Hide the folder path" AutomationProperties.Name="Show or hide the folder path">
-                    <TextBlock x:Name="FooterPathGlyph" Text="&#xE890;" Style="{StaticResource RailGlyph}" FontSize="12" />
+                    <TextBlock x:Name="FooterPathGlyph" Text="&#xE890;" Style="{StaticResource RailGlyph}" FontSize="16" />
                 </Button>
                 <TextBlock x:Name="FooterLeft" Foreground="{DynamicResource Muted}" FontFamily="{StaticResource MonoFont}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             </DockPanel>
