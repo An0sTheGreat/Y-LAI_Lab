@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 89a303e — 2026-12-08
+### Desktop App
+- New gauge button in the status bar, left of the eye: it lifts a panel with live Basalt and Strata stats (speed while it writes, the average, the last replies with cache hits, and any alerts). Both show side by side when both run; click the gauge again to lower it.
+
 ## e99ab9c — 2026-12-08
 ### Desktop App
 - Fixed: the Basalt and Flash Next Fast agents came back after you removed them. A removed one now stays removed; starting the server still works.
