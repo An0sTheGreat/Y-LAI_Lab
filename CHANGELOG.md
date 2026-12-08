@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## e99ab9c — 2026-12-08
+### Desktop App
+- Fixed: the Basalt and Flash Next Fast agents came back after you removed them. A removed one now stays removed; starting the server still works.
+- Basalt and Strata presets are listed and saved in alphanumeric order, sizes as numbers (64K before 128K).
+
 ## a02fac1 — 2026-12-08
 ### Desktop App
 - With Start with Basalt or Strata on, the Model presets band's Preset menu saves your own server presets: Save to, Save as preset…, and an overwrite and a delete button on each of yours. They show in the title-bar pills too.
