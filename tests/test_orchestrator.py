@@ -4523,6 +4523,8 @@ class FakeModelServer:
     """An OpenAI-compatible /v1/chat/completions on localhost that streams scripted replies (text, or tool calls as
     (name, arguments) pairs) and records each request body."""
 
+    late = 0  # seconds a request after the first waits before it is answered (a test of an abort needs the reply slow)
+
     def __init__(self, replies):
         self.replies, self.requests = list(replies), []
         server = self
@@ -4531,6 +4533,8 @@ class FakeModelServer:
             def do_POST(self):
                 server.requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 reply = server.replies.pop(0) if server.replies else "(no more replies)"
+                if len(server.requests) > 1:
+                    time.sleep(server.late)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
@@ -5082,7 +5086,7 @@ class PiEngineTests(unittest.TestCase):
         # Pi's tools are fixed when it starts: a yes ends the turn (no reply saved) and the launcher sends the message again
         ask = [("ask_for_tool", {"tool": "browser", "reason": "check the page"})]
         for scope, allow in (("message", True), ("conversation", True), ("", False)):
-            with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": allow, "scope": scope}):
+            with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": allow, "scope": scope}),                     patch.object(FakeModelServer, "late", 0 if not allow else 4):
                 code, events, requests = self.turn([ask, "Checked."], [{"role": "user", "content": "check a.html"}],
                                                    role_extra={"purpose": "coding"})  # coding drops browser in Code
             self.assertEqual(code, 0)
@@ -5092,6 +5096,8 @@ class PiEngineTests(unittest.TestCase):
                         "conversation": [("tool_granted", {"tool": "browser"}), ("tool_rerun", {"tool": "browser", "scope": "conversation"})],
                         "": [("code_reply", {"role": "planner", "text": "Checked."})]}[scope]  # a no: the turn goes on
             self.assertEqual(said, expected, scope)
+            if allow:  # the abort cuts off the next model call (answered 4 s late): its text never shows
+                self.assertNotIn("Checked.", "".join(d.get("text", "") for e, d in events if e == "delta"), scope)
         # the re-run turn carries the grant: Pi starts with the tool, and has nothing left to ask for
         code, events, requests = self.turn(["Done."], [{"role": "user", "content": "check a.html"}],
                                            role_extra={"purpose": "coding"}, granted_tools=["browser"])
@@ -5120,9 +5126,32 @@ class PiEngineTests(unittest.TestCase):
         users = [json.dumps(m["content"]) for m in requests[0]["messages"] if m["role"] == "user"]
         self.assertTrue("check a.html" in users[-1] and "Carry on" not in users[-1], users)
 
+    def test_a_gateway_refuses_every_call_and_guard_check_once_the_turn_is_ending(self):
+        ran, ending = [], []
+        gateway = orchestrator.PiGateway({"write_file": lambda **a: ran.append(a) or "ok"}, [], None, lambda: "Not done: stopping." if ending else "")
+        self.addCleanup(gateway.close)
+
+        def post(body):
+            request = urllib.request.Request(gateway.url, json.dumps(body).encode(), {"x-ao-token": gateway.token})
+            return json.loads(urllib.request.urlopen(request).read())
+        self.assertEqual(post({"tool": "write_file", "args": {"path": "a"}})["result"], "ok")
+        ending.append(1)
+        self.assertEqual(post({"tool": "write_file", "args": {"path": "b"}})["result"], "Not done: stopping.")
+        self.assertEqual(post({"guard": str(self.root / "c"), "write": True}), {"error": "Not done: stopping."})
+        self.assertEqual(ran, [{"path": "a"}])
+
+    def test_a_pi_rerun_without_a_known_grant_carries_on_plainly(self):
+        session, msgs = f"conv-{uuid.uuid4().hex[:8]}", [{"role": "user", "content": "check a.html"}]
+        self.turn(["Hi."], msgs, role_extra={"purpose": "coding"}, session=session)
+        code, _, requests = self.turn(["Done."], msgs, role_extra={"purpose": "coding"}, session=session, rerun=True)
+        self.assertEqual(code, 0)
+        last = json.dumps([m["content"] for m in requests[0]["messages"] if m["role"] == "user"][-1])
+        self.assertIn("Carry on with my last message.", last)
+        self.assertNotIn("turned on", last)
+
     def test_a_pi_grant_from_a_workaround_command_ends_the_turn_too(self):
         install = [("run_command", {"command": "pip install playwright", "shell": "cmd"})]
-        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": True, "scope": "message"}):
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": True, "scope": "message"}),                 patch.object(FakeModelServer, "late", 4):
             code, events, _ = self.turn([install, "Installed."], [{"role": "user", "content": "check a.html"}],
                                         role_extra={"purpose": "coding"})
         self.assertEqual(code, 0)
@@ -5130,6 +5159,20 @@ class PiEngineTests(unittest.TestCase):
         self.assertNotIn("code_reply", [e for e, _ in events])
         result = next(d["result"] for e, d in events if e == "tool" and d["name"] == "run_command")
         self.assertNotIn("EXIT", result)  # not run
+        self.assertNotIn("Installed.", "".join(d.get("text", "") for e, d in events if e == "delta"))  # Pi was aborted
+
+    def test_after_a_pi_grant_the_rest_of_the_batch_does_not_run(self):
+        # one reply asks twice, then writes: the first yes ends the turn, so the second ask answers "Not done" and the write never runs
+        ask = ("ask_for_tool", {"tool": "browser", "reason": "check the page"})
+        batch = [ask, ask, ("write_file", {"path": "late.txt", "content": "x"})]
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": True, "scope": "message"}),                 patch.object(FakeModelServer, "late", 4):
+            code, events, requests = self.turn([batch, "Checked."], [{"role": "user", "content": "check a.html"}],
+                                               role_extra={"purpose": "coding"})
+        self.assertEqual(code, 0)
+        self.assertEqual([d["tool"] for e, d in events if e == "tool_rerun"], ["browser"])  # one grant
+        results = [d["result"] for e, d in events if e == "tool" and d["name"] in ("ask_for_tool", "write_file")]
+        self.assertTrue(any("Not done" in r for r in results), results)
+        self.assertFalse((self.root / "late.txt").exists())
 
     def test_pi_gets_the_ponytail_prompt_when_on(self):
         with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "lite"}):

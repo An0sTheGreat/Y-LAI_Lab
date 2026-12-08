@@ -6887,9 +6887,11 @@ class PiRerun(Exception):
 class PiGateway:
     """Localhost HTTP endpoint for the Pi extension: {"guard": path, "write": bool} checks a Pi file-tool path with
     code_path; {"tool": name, "args": {...}} runs one of `handlers`. Replies {"result": text} or {"error": text}. Each
-    request must carry the turn's random token. Tool calls run one at a time (delegations swap models)."""
+    request must carry the turn's random token. Tool calls run one at a time (delegations swap models). `refuse()` returns
+    a reason once the turn is ending: every guard check and tool call then gets it and nothing runs."""
 
-    def __init__(self, handlers: dict[str, Any], folders: list[dict[str, str]], n_ctx: int | None = None):
+    def __init__(self, handlers: dict[str, Any], folders: list[dict[str, str]], n_ctx: int | None = None,
+                 refuse: Any = None):
         self.token, lock = uuid.uuid4().hex, threading.Lock()
         gateway = self
 
@@ -6902,6 +6904,8 @@ class PiGateway:
                     if "slimmed" in body:  # the extension's context handler started leaving older results out
                         emit("slimmed", role="planner", results=int(body["slimmed"]), before=int(body.get("before") or 0), after=int(body.get("after") or 0))
                         reply = {"result": "ok"}
+                    elif refuse and (why := refuse()):
+                        reply = {"error": why} if "guard" in body else {"result": why}
                     elif "guard" in body:
                         reply = {"result": str(pi_guard(str(body.get("guard") or ""), folders, bool(body.get("write")),
                                                         bool(body.get("existing"))))}
@@ -7061,9 +7065,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     images = pi_images(TURN_IMAGES[1])
     if request.get("rerun") and session and seeded.is_file():  # the grant's turn left the message (and its images) in the session
         on = ", ".join(TOOL_PLAIN.get(t, t.replace("_", " ")) for t in map(str, request.get("granted_tools") or []))
-        prompt, images = f"(The user turned on {on}.) Carry on with my last message.", []
+        prompt, images = (f"(The user turned on {on}.) " if on else "") + "Carry on with my last message.", []
 
-    gateway = PiGateway(handlers, folders + [{"path": s, "access": "read"} for s in skills], n_ctx)  # Pi reads SKILL.md itself
+    gateway = PiGateway(handlers, folders + [{"path": s, "access": "read"} for s in skills], n_ctx,
+                        lambda: f"Not done: the user turned on {rerun[0]}, so this reply is stopping and the message runs again with it on." if rerun else "")  # Pi reads SKILL.md itself
     env = {**os.environ, "PI_CODING_AGENT_DIR": str(turn), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0",
            "AO_GATEWAY": gateway.url, "AO_TOKEN": gateway.token, "AO_TOOLS": str(turn / "tools.json"), "AO_PI_KEY": client.api_key,
            "AO_READ_LINES": str(CODE_READ_LINES), "AO_READ_CHARS": str(int(TOOL_SHARE["read_file"] * n_ctx * 3.5)),  # Pi's read, as read_file
