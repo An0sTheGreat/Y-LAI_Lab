@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## c2e7a8c — 2026-12-08
+### Web App
+- The phone app's model picker has a Load button on each agent in the Lead column (not on API agents), to load its model before the first message.
+
 ## 2c2bbbe — 2026-12-08
 ### Desktop App
 - The chat box's model picker has a new layout: the workflow as one bar (Lead, Tandem, Lead + Review, Tri-Model; Tri-Model only with projects on), then a column for each role with every agent in it, a badge saying what runs each one (Basalt, Strata, llama.cpp or API), purpose chips, and Model settings at the bottom.
