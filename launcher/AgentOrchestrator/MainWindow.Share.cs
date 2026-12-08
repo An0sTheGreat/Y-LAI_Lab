@@ -505,7 +505,7 @@ public partial class MainWindow
         ShareTitleText.Text = _settings.ShareModels ? "★ This PC is the primary" : "This PC is the primary";
         var tailscale = _settings.ShareModels && _shareIp is { } at && _imageShare is not null ? at.ToString() : null;
         var online = tailscale is null ? "" : $"Online on Tailscale at {tailscale}, a fixed address: the connection code stays the same when sharing restarts. " +
-              "The first time, Windows may ask to allow \"Agent Orchestrator\" through the firewall: allow it";
+              "The first time, Windows may ask to allow \"Y-LAI Lab\" through the firewall: allow it";
         ShareStateText.Text = _settings.ShareModels ? string.Join(" · ", new[] { online, _shareState }.Where(t => t.Length > 0)) : _shareState;
         var key = Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv);
         var host = key is { Length: > 0 } ? tailscale : null;
@@ -565,7 +565,7 @@ public partial class MainWindow
         {
             ShareNote($"Could not connect to {host}: " + (x is TaskCanceledException
                 ? "no answer in 10 s. Is the primary PC on and sharing its models? " +
-                "Are both PCs signed in to Tailscale, and is Agent Orchestrator allowed through the primary PC's firewall?" : x.Message), error: true);
+                "Are both PCs signed in to Tailscale, and is Y-LAI Lab allowed through the primary PC's firewall?" : x.Message), error: true);
         }
         finally
         {

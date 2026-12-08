@@ -230,7 +230,7 @@ public partial class MainWindow
         try
         {
             if (_workflowRoot is null)
-                return Fail("no Agent Orchestrator folder: SendQueued sends nothing");
+                return Fail("no Y-LAI Lab folder: SendQueued sends nothing");
             _sendQueuedHook = (c, m) => sent.Add((c, m.Text));
             NewCodeConversation(folder, preset: false);
             if ((a = _codeConv) is null)

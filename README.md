@@ -15,7 +15,7 @@ A Windows desktop app that turns the AI models on your own PC into a team: they 
 <a href="#docs"><b>Docs</b></a>
 </p>
 
-> Y-LAI Lab was formerly called Agent Orchestrator; some file and folder names (the repository, `Agent Orchestrator.exe`, the `%APPDATA%\Agent Orchestrator` data folder) still use that name.
+> Y-LAI Lab used to be called Agent Orchestrator. The old `Agent Orchestrator.exe` in `dist` still opens the app, and the data now lives in `%APPDATA%\Y-LAI Lab` (the old folder path still points there). Some internal names (the `AGENT_ORCHESTRATOR_*` variables) keep the old name.
 
 ![Y-LAI Lab on a desktop, an iPad and a phone: a picture painted on this PC's GPU, on the Images page and in a chat](docs/images/hero.jpg)
 
@@ -91,7 +91,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 
 - **Images:** make pictures with local image models or with hosted image models, on the Images page (gallery and full control, with Auto Aspect) or by asking in any chat. Several pictures asked for in a chat are made in one go, and Strata or Basalt comes back by itself after a chat's pictures.
 - **Text to Speech** page, in four sub-tabs:
-  - **Studio:** type or paste text, pick a voice, press Speak, and export an MP3 to `%APPDATA%\Agent Orchestrator\TTS_Output`.
+  - **Studio:** type or paste text, pick a voice, press Speak, and export an MP3 to `%APPDATA%\Y-LAI Lab\TTS_Output`.
   - **Voices:** Kokoro voice builds, your custom voices, the voice library, and the optional Chatterbox install and voice maker.
   - **Reading & playback:** voice, speed, volume and how replies and calls are read aloud.
   - **Dictation:** the speech model and microphone.
@@ -272,14 +272,14 @@ Work one step at a time, tell me what you are doing, and ask me before anything 
 2. Get the app. Ask me which folder to use (suggest my user folder), then run there:
    git lfs install
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
-   If Y-LAI_Lab\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+   If Y-LAI_Lab\dist\Y-LAI Lab.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
 3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. With no NVIDIA card, models run more slowly on another GPU or the CPU.
 4. Starter models, about 6 GB (ask first). They go to the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
    hf download unsloth/Qwen3.5-4B-GGUF --include "*Q4_K_M*"
    hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
    (No `hf` command? Use `huggingface-cli download` with the same arguments.) If I would rather choose my own, skip this.
-5. Start Y-LAI_Lab\dist\Agent Orchestrator.exe.
+5. Start Y-LAI_Lab\dist\Y-LAI Lab.exe.
 
 After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
 - Settings (the gear at the bottom left) > System > Download llama-server. It installs the engine that runs the models (CUDA, Vulkan or CPU, for my hardware).
@@ -321,7 +321,7 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
 2. Get the app. Ask me which folder to use (suggest my user folder), then run there:
    git lfs install
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
-   If Y-LAI_Lab\dist\Agent Orchestrator.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+   If Y-LAI_Lab\dist\Y-LAI Lab.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
 3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory.
 4. Starter models, about 6 GB (ask first), into the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
@@ -329,7 +329,7 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
    hf download unsloth/Phi-4-mini-instruct-GGUF --include "*Q5_K_M*"
    (No `hf` command? Use `huggingface-cli download` with the same arguments.)
 5. Strata (skip if I don't use it). It is a separate local inference server, not part of this repo. Ask me whether I have it and where I got it; never guess a download address, and install it only with Strata's own installer or instructions. Then check that `strata.cmd` is on PATH (the app looks for it there), that `strata profile list` shows a profile, and that `strata launch --list-presets` shows a preset (`strata launch` makes one).
-6. Start Y-LAI_Lab\dist\Agent Orchestrator.exe.
+6. Start Y-LAI_Lab\dist\Y-LAI Lab.exe.
 
 After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
 - Settings (the gear at the bottom left) > System > Download llama-server.
@@ -356,7 +356,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
    ```
 
-2. Open `Y-LAI_Lab\dist\Agent Orchestrator.exe`. There's no installer.
+2. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
@@ -382,6 +382,6 @@ Finish with a short summary: what was installed, where the app is, and how to up
 
 The app ships with three open fonts, [Inter](https://rsms.me/inter/), [Newsreader](https://github.com/productiontype/Newsreader) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/), under the SIL Open Font License (`launcher/AgentOrchestrator/Fonts`). The model makers' logos on the Remote API page come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT); the logos belong to their owners and only identify a model's maker (`launcher/AgentOrchestrator/Assets/Vendors/NOTICE.md`).
 
-The desktop screenshots come from the app itself: `"Agent Orchestrator.exe" --screenshots <folder>` renders them off-screen at 1920x1080 from a folder of sample data (`AGENT_ORCHESTRATOR_DATA`).
+The desktop screenshots come from the app itself: `"Y-LAI Lab.exe" --screenshots <folder>` renders them off-screen at 1920x1080 from a folder of sample data (`AGENT_ORCHESTRATOR_DATA`).
 
 </details>

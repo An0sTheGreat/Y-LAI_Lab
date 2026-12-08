@@ -644,6 +644,13 @@ BLOCKED = re.compile(r"access (is )?denied|permission denied|PermissionError|EAC
                      r"not have permission|WinError 5\b|" + NETWORK_BLOCKED.pattern, re.I)
 
 
+def _data_folder() -> Path:
+    """The launcher's data folder: Y-LAI Lab if it exists, else the old Agent Orchestrator one, else Y-LAI Lab."""
+    root = Path(os.environ.get("APPDATA", "."))
+    new, old = root / "Y-LAI Lab", root / "Agent Orchestrator"
+    return new if new.exists() or not old.exists() else old
+
+
 if __name__ == "__main__":  # the launcher's "Set up sandbox access" runs this elevated
     import argparse
     parser = argparse.ArgumentParser(description="One-time administrator setup of the command sandbox")
@@ -652,7 +659,7 @@ if __name__ == "__main__":  # the launcher's "Set up sandbox access" runs this e
     parser.add_argument("--protect-environment", action="store_true", help="Close HKCU Environment to AppContainers (no elevation)")
     parser.add_argument("--unprotect-environment", action="store_true", help="Undo --protect-environment")
     parser.add_argument("--log", help="Write the report to this file")
-    parser.add_argument("--state", default=str(Path(os.environ.get("APPDATA", ".")) / "Agent Orchestrator" / "sandbox"),
+    parser.add_argument("--state", default=str(_data_folder() / "sandbox"),
                         help="Where the setup keeps what it needs to undo")
     args = parser.parse_args()
     if args.protect_environment or args.unprotect_environment:

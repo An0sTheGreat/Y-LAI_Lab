@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:local="clr-namespace:AgentOrchestrator"
-        Title="Agent Orchestrator" Width="1400" Height="860" MinWidth="1040" MinHeight="620"
+        Title="Y-LAI Lab" Width="1400" Height="860" MinWidth="1040" MinHeight="620"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize" Icon="/Assets/app.ico"
         Background="{DynamicResource AppBackground}" Foreground="{DynamicResource TextPrimary}" FontFamily="pack://application:,,,/Fonts/#Inter, Segoe UI" FontSize="13"
         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
@@ -2143,7 +2143,7 @@
                                           AutomationProperties.Name="Notify when done" />
                             <TextBlock Text="Notify when done" VerticalAlignment="Center" />
                         </DockPanel>
-                        <TextBlock Text="A desktop notification when a reply or project run finishes, only while Agent Orchestrator is not the window in front. Click it to come back."
+                        <TextBlock Text="A desktop notification when a reply or project run finishes, only while Y-LAI Lab is not the window in front. Click it to come back."
                                    TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Projects (MainWindow.Sidebar.cs Projects_Click): off hides + New Project, PROJECTS and the project controls -->
@@ -2235,7 +2235,7 @@
                                           AutomationProperties.Name="Full access: commands run outside the sandbox" />
                             <TextBlock Text="Full access: commands run outside the sandbox" VerticalAlignment="Center" />
                         </DockPanel>
-                        <TextBlock Text="Off the sandbox: commands run as you, with your rights, anywhere on this PC and with the network, and the model's file tools read and write files on every drive except Windows\System32, in Code and in normal chats. api_key.txt, .git folders and Agent Orchestrator's own folder stay off limits, and folders you added as read-only stay read-only. The permissions button in the Code composer still decides when they ask: Always Ask asks before every command, Allow Safe and Allow All run them without asking. The Reviewer's read-only commands stay in the sandbox."
+                        <TextBlock Text="Off the sandbox: commands run as you, with your rights, anywhere on this PC and with the network, and the model's file tools read and write files on every drive except Windows\System32, in Code and in normal chats. api_key.txt, .git folders and Y-LAI Lab's own folder stay off limits, and folders you added as read-only stay read-only. The permissions button in the Code composer still decides when they ask: Always Ask asks before every command, Allow Safe and Allow All run them without asking. The Reviewer's read-only commands stay in the sandbox."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <DockPanel Margin="0,14,0,0">
@@ -2404,7 +2404,7 @@
                         <DockPanel Margin="0,14,0,0">
                             <ToggleButton x:Name="LocalApiToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="LocalApiToggle_Click" VerticalAlignment="Center"
                                           AutomationProperties.Name="Local API for my apps" />
-                            <TextBlock Text="Let apps on this PC use AO's workers and image models" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <TextBlock Text="Let apps on this PC use Y-LAI Lab's workers and image models" VerticalAlignment="Center" TextWrapping="Wrap" />
                         </DockPanel>
                         <Border Style="{StaticResource SettingsDivider}" />
                         <TextBlock x:Name="LocalApiStateText" TextWrapping="Wrap" Margin="0,12,0,0" />
@@ -2435,7 +2435,7 @@
                             <Button x:Name="PttKeyBox" DockPanel.Dock="Right" MinWidth="140" Padding="11,6" VerticalAlignment="Center" AutomationProperties.Name="Push-to-talk key" />
                             <TextBlock Text="Push-to-talk key" VerticalAlignment="Center" />
                         </DockPanel>
-                        <TextBlock Text="In a call set to push to talk (the button left of the call button), the microphone is heard only while this key is held, even with Agent Orchestrator in the background. Click the box, then press a key, with Ctrl, Alt or Shift if you like; Esc cancels."
+                        <TextBlock Text="In a call set to push to talk (the button left of the call button), the microphone is heard only while this key is held, even with Y-LAI Lab in the background. Click the box, then press a key, with Ctrl, Alt or Shift if you like; Esc cancels."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                     </StackPanel>
                     <!-- Plugins: prompt add-ons and, later, other extensions -->

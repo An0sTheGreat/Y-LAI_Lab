@@ -7,7 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>Agent Orchestrator</AssemblyName>
+    <AssemblyName>Y-LAI Lab</AssemblyName>
     <!-- Shown at the bottom of Settings, with the git commit the SDK appends (+sha) -->
     <Version>1.1.0</Version>
     <RootNamespace>AgentOrchestrator</RootNamespace>

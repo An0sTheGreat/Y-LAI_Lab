@@ -44,7 +44,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 
 ENGINE = Path(__file__).resolve().parent  # engine/: these modules and config.json, the worker config template
-ROOT = ENGINE.parent  # the Agent Orchestrator folder: prompts/, skills/, templates/, pi/, api_key.txt
+ROOT = ENGINE.parent  # the Y-LAI Lab folder: prompts/, skills/, templates/, pi/, api_key.txt
 WORKFLOW_FILES = {"PROJECT.md", "STATE.md", "TASK.md", "RESULT.md", "REVIEW.md", "ISSUES.md", "config.json"}  # required to run
 CHECKPOINT_FILE = ".ao_checkpoint.json"
 HANDOFF_FILE = "HANDOFF.md"
@@ -5482,7 +5482,7 @@ def chat_pc_access(request: dict[str, Any], drops: set[str] = frozenset()) -> tu
     """A Chat turn's reach into the PC, from the user's Command sandbox settings (the request's "sandbox"): Full access
     gives run_command as the user (no sandbox; the request's "permissions" still decides when it asks) and the file tools
     on every drive; Super access alone gives the file tools on every drive. Both keep with_super_access's limits (System32,
-    api_key.txt, .git, the Agent Orchestrator folder read-only). Neither: nothing. Returns (tools, handlers, note)."""
+    api_key.txt, .git, the Y-LAI Lab folder read-only). Neither: nothing. Returns (tools, handlers, note)."""
     full = chat_sandbox(request).get("full_access") is True
     if not (folders := chat_pc_folders(request)):
         return [], {}, ""
@@ -6046,14 +6046,14 @@ def overlaps(path: Path, other: Path) -> bool:
 
 
 def overlaps_root(path: str) -> bool:
-    """A folder that is, holds or lies in the Agent Orchestrator folder (prompts, config, api_key.txt): never granted to
+    """A folder that is, holds or lies in the Y-LAI Lab folder (prompts, config, api_key.txt): never granted to
     the sandbox, read-only included (AppContainer grants cover a whole tree and cannot except a file)."""
     return overlaps(Path(path).resolve(), ROOT)
 
 
 def never_writable(request: dict[str, Any]) -> list[Path]:
     """Folders a command may never be granted write access to, approved or not: whatever there runs or is read later
-    with the user's own rights. The Agent Orchestrator folder, the launcher's data (the sandbox's grant records, Pi),
+    with the user's own rights. The Y-LAI Lab folder, the launcher's data (the sandbox's grant records, Pi),
     Python's installs and site-packages, Windows and the program folders, the Startup and PowerShell profile folders,
     and every folder on PATH."""
     import site
@@ -6074,7 +6074,7 @@ def never_writable(request: dict[str, Any]) -> list[Path]:
 def skills_root(request: dict[str, Any]) -> Path | None:
     """The user's skills folder (<launcher data>\\skills, beside the sandbox's home), which every command may read and
     run but never write, so a skill's scripts run in place; None when it is missing, a link (junction or symlink) or
-    overlaps the Agent Orchestrator folder. Only this exact folder: grantable still refuses it, and AppData, for writing."""
+    overlaps the Y-LAI Lab folder. Only this exact folder: grantable still refuses it, and AppData, for writing."""
     settings = request.get("sandbox") if isinstance(request.get("sandbox"), dict) else {}
     if not settings.get("home"):
         return None
@@ -6291,7 +6291,7 @@ def command_runner(folders: list[dict[str, str]], request: dict[str, Any], read_
             head = f"EXIT {code}" if code is not None else stopped_head(timeout)
             return f"{head} (outside the sandbox)\n{output.strip() or '(no output)'}{prompted_note(output)}"
         if folders[0]["path"] not in grants:
-            raise WorkflowError("the project folder overlaps the Agent Orchestrator folder, so commands cannot run in it")
+            raise WorkflowError("the project folder overlaps the Y-LAI Lab folder, so commands cannot run in it")
         wanted = request_write if isinstance(request_write, list) else [request_write] if request_write else []
         if wanted and read_only:
             raise WorkflowError("these commands are read-only and cannot write: leave writing to the lead or the implementer")
@@ -6664,7 +6664,7 @@ def run_lead_project(config: dict[str, Any], project_root: Path, once: bool, req
     read-only sandbox, so the implementer (delegate) makes every change. A lead command that changes STATE.md or
     HANDOFF.md gets them restored: they change only through record_progress and finish."""
     if project_root == ROOT or ROOT in project_root.parents or project_root in ROOT.parents:
-        raise WorkflowError(f"The project overlaps the Agent Orchestrator folder ({ROOT}); the lead project run needs "
+        raise WorkflowError(f"The project overlaps the Y-LAI Lab folder ({ROOT}); the lead project run needs "
                             "another --project (the legacy --pipeline can run here)")
     request = request or {}
     extra = request.get("folders") if isinstance(request.get("folders"), list) else []
@@ -7348,7 +7348,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
 
 def request_folders(raw: Any) -> list[dict[str, str]]:
     """A Code request's "folders": existing absolute directories, the first (the project) always write, the rest "read"
-    or "write"; none may be granted write over the Agent Orchestrator folder."""
+    or "write"; none may be granted write over the Y-LAI Lab folder."""
     if not isinstance(raw, list) or not raw:
         raise WorkflowError("Code request needs at least one folder")
     folders = []
@@ -7361,7 +7361,7 @@ def request_folders(raw: Any) -> list[dict[str, str]]:
             raise WorkflowError(f"Folder {index + 1} access must be 'read' or 'write', not {access!r}")
         path = path.resolve()
         if access == "write" and (path == ROOT or ROOT in path.parents or path in ROOT.parents):
-            raise WorkflowError(f"Folder {index + 1} overlaps the Agent Orchestrator folder ({ROOT}); it can only be granted read only")
+            raise WorkflowError(f"Folder {index + 1} overlaps the Y-LAI Lab folder ({ROOT}); it can only be granted read only")
         folders.append({"path": str(path), "access": access})
     return folders
 

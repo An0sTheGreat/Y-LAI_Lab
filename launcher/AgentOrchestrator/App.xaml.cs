@@ -6,6 +6,33 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
+        // The old Agent Orchestrator.exe (a shortcut, Start with Windows) starts the renamed Y-LAI Lab.exe beside it with the same arguments
+        if (AppRename.ForwardTarget(Environment.ProcessPath ?? "", System.IO.File.Exists) is { } forward)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(forward) { UseShellExecute = false };
+            foreach (var arg in e.Args)
+                start.ArgumentList.Add(arg);
+            try
+            {
+                using var child = System.Diagnostics.Process.Start(start);
+                // a plain start (--tray, --update-failed <file>, --after <pid>) is a launch; anything else (--quit, --self-test, --*-smoke) is a command whose exit code matters
+                var command = false;
+                for (var i = 0; i < e.Args.Length; i++)
+                    if (e.Args[i].Equals("--update-failed", StringComparison.OrdinalIgnoreCase) || e.Args[i].Equals("--after", StringComparison.OrdinalIgnoreCase))
+                        i++;
+                    else if (!e.Args[i].Equals("--tray", StringComparison.OrdinalIgnoreCase))
+                        command = true;
+                if (command && child is not null)
+                {
+                    child.WaitForExit();
+                    Shutdown(child.ExitCode);
+                }
+                else
+                    Shutdown();
+                return;
+            }
+            catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException) { LogCrash(x); } // could not start it: carry on as this exe
+        }
         // --quit: the running app (in the tray or not) closes as its tray's Quit does; exit 1 when none is running
         if (e.Args.Contains("--quit", StringComparer.OrdinalIgnoreCase))
         {
@@ -95,6 +122,7 @@ public partial class App : Application
             ClipTools.SelfTest();
             AgentOrchestrator.MainWindow.LearningPagesSelfTest();
             AgentOrchestrator.MainWindow.LearningPageSelfTest();
+            AppRename.SelfTest();
             Shutdown(0);
             return;
         }
@@ -258,6 +286,8 @@ public partial class App : Application
             return;
         }
 
+        // The normal start only (never a test mode above: their %APPDATA% may be a sandbox's copy): the data folder moves to its new name once
+        AppRename.Migrate(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Environment.GetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA"));
         base.OnStartup(e);
         // A UI exception is logged and shown, and the app keeps running; one that ends the process is logged first.
         var showing = false;
@@ -272,7 +302,7 @@ public partial class App : Application
             showing = true;
             try
             {
-                MessageBox.Show($"Something went wrong: {args.Exception.Message}\n\nDetails were saved to {path}", "Agent Orchestrator",
+                MessageBox.Show($"Something went wrong: {args.Exception.Message}\n\nDetails were saved to {path}", "Y-LAI Lab",
                 MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally { showing = false; }
@@ -286,13 +316,14 @@ public partial class App : Application
         main.StartWebAppAtLaunch();
         main.InitTray(hidden: main.UpdateFailedFile is null && e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)); // --tray: Start with Windows
         main.InitUpdates();
+        try { main.MigrateRunValue(); } catch (Exception x) when (x is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException) { }
         MainWindow = main;
         main.Show();
     }
 
     // The smoke's data folder: a process may still hold a file for a moment after the window closes, so retry (about 5 s);
     // never let cleanup hang or fail the run.
-    private static void DeleteSmokeData(string data)
+    internal static void DeleteSmokeData(string data)
     {
         for (var attempt = 0; attempt < 20; attempt++)
         {

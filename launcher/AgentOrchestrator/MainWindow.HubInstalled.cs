@@ -310,7 +310,7 @@ public partial class MainWindow
     private TextBlock HubCachedNote()
     {
         var note = RemoteMuted("In the Hugging Face cache");
-        (note.Tag, note.VerticalAlignment, note.Margin, note.ToolTip) = ("HubInstalledCached", VerticalAlignment.Center, new Thickness(10, 0, 0, 0), "AO doesn't delete from the cache");
+        (note.Tag, note.VerticalAlignment, note.Margin, note.ToolTip) = ("HubInstalledCached", VerticalAlignment.Center, new Thickness(10, 0, 0, 0), "Y-LAI Lab doesn't delete from the cache");
         DockPanel.SetDock(note, Dock.Right);
         return note;
     }
@@ -471,7 +471,7 @@ public partial class MainWindow
             var roots = HubDeleteRoots(HubModelFolders(), cache);
             if (HubOutside(chosen, roots) is { } outside)
             {
-                (error.Text, error.Visibility) = ($"AO only deletes files inside the model folders set in Settings. {outside} is outside them.", Visibility.Visible);
+                (error.Text, error.Visibility) = ($"Y-LAI Lab only deletes files inside the model folders set in Settings. {outside} is outside them.", Visibility.Visible);
                 return;
             }
             if (Image(chosen))
@@ -505,6 +505,6 @@ public partial class MainWindow
         if (scan.Models.FirstOrDefault(m => m.Parts.Any(p => string.Equals(p.Path, file, StringComparison.OrdinalIgnoreCase))) is { } model)
             HubDelete(model, null);
         else
-            Toast("AO can't find this model in the model folders", "#F7C873");
+            Toast("Y-LAI Lab can't find this model in the model folders", "#F7C873");
     }
 }
