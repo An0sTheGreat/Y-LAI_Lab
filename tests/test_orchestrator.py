@@ -9120,5 +9120,135 @@ class ResearchTests(unittest.TestCase):
             self.assertNotIn("SECRET", json.dumps(entry))
 
 
+class TandemTests(unittest.TestCase):
+    """Tandem mode: the stuck signals in code_loop hand the loop to the partner agent and back (spec 2026-12-08)."""
+    MSGS = [{"role": "user", "content": "fix the tests"}]
+
+    def run_loop(self, replies, results, auto=True, answers=None, handlers=None, pairs=None):
+        """code_loop of agent "planner" (paired with "reviewer" unless `pairs`) over scripted replies; `results` maps a
+        command to its outputs in order. Returns (reply or error, events, swaps asked, the model each model call used)."""
+        events, swaps, used = [], [], []
+        answers = list(answers or [{"ok": True, "model": "flash-next"}, {"ok": True, "model": "qwen4"}] * 3)
+        outputs = {k: list(v) for k, v in results.items()}
+
+        class Client:
+            cut_off, remote = False, True
+
+            def __init__(self, role):
+                self.role = role
+
+            def ensure_model(self, role, interactive):
+                return f"{role}-own"
+
+            def complete(self, model, messages, sampling, tools=None):
+                used.append(model)
+                reply = replies.pop(0)
+                return {"role": "assistant", "content": reply} if isinstance(reply, str) else reply
+
+        def call(event, **data):
+            swaps.append(data["to"])
+            self.assertEqual((event, data["agent"]), ("tandem_swap", "planner"))
+            return answers.pop(0)
+
+        handlers = handlers or {"run_command": lambda command, **_: outputs[command].pop(0),
+                                "replace_text": lambda **_: "replaced", "read_file": lambda **_: "text"}
+        with patch.object(orchestrator, "role_settings", lambda c, role: (Client(role), {})),                 patch.object(orchestrator, "launcher_call", call),                 patch.object(orchestrator, "display_name", lambda c, role: {"planner": "Qwen4", "reviewer": "Flash Next"}.get(role, role)),                 patch.object(orchestrator, "emit", lambda e, **d: events.append((e, d)) if e == "tandem" else None):
+            orchestrator.load_tandem({"tandem": pairs if pairs is not None else {"planner": {"deep": "reviewer", "auto": auto}}})
+            try:
+                out = orchestrator.code_loop({}, "planner", "S", self.MSGS, [], handlers)
+            except orchestrator.WorkflowError as exc:
+                out = f"ERROR: {exc}"
+            finally:
+                orchestrator.TANDEM.clear()
+        return out, [(e, d["phase"]) for e, d in events], swaps, used
+
+    FAIL = "EXIT 1\nFAIL: test_x\nRan 3 tests in 0.002s\n\nFAILED (failures=1)"
+    PASS = "EXIT 0\nRan 3 tests in 0.002s\n\nOK"
+    EDIT = staticmethod(lambda: tool_call("replace_text", path="a.py", old="x", new="y"))
+    TEST = staticmethod(lambda: tool_call("run_command", command="pytest -q"))
+
+    def test_two_failed_tries_hand_over_and_the_passing_check_hands_back(self):
+        replies = [self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(),  # fail (no try yet), try 1, try 2: stuck
+                   self.EDIT(), self.TEST(),  # the deep model fixes it
+                   "DONE"]
+        out, events, swaps, used = self.run_loop(replies, {"pytest -q": [self.FAIL, self.FAIL, self.FAIL, self.PASS]})
+        self.assertEqual(out, "DONE")
+        self.assertEqual(swaps, ["deep", "fast"])
+        self.assertEqual(events, [("tandem", "deep"), ("tandem", "fast")])
+        self.assertEqual(used, ["planner-own"] * 5 + ["flash-next"] * 2 + ["qwen4"])
+
+    def test_a_failure_with_no_edit_between_is_no_new_try(self):
+        replies = [self.EDIT(), self.TEST(), self.TEST(), self.TEST(), "DONE"]  # one try, then repeats without edits
+        out, events, swaps, _ = self.run_loop(replies, {"pytest -q": [self.FAIL] * 3})
+        self.assertEqual((out, events, swaps), ("DONE", [], []))
+
+    def test_a_new_failing_check_counts_on_its_own(self):
+        build = lambda: tool_call("run_command", command="npm run build")
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), build(), self.EDIT(), self.TEST(), "DONE"]
+        out, events, swaps, _ = self.run_loop(replies, {"pytest -q": [self.FAIL, self.PASS], "npm run build": ["EXIT 2\nerror TS2322"]})
+        self.assertEqual((out, swaps), ("DONE", []))
+
+    def test_a_test_run_counts_by_its_summary_however_it_is_worded(self):  # tuning run: wrapped commands exit 0 on failures
+        wrapped = lambda: tool_call("run_command", command='py -3 -m unittest -q; "exit=$LASTEXITCODE"')
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), wrapped(), self.EDIT(), self.TEST(), "DONE"]
+        wrapped_fail = "EXIT 0 (outside the sandbox)\nRan 3 tests in 0.002s\n\nFAILED (failures=1)\nexit=1"
+        out, events, swaps, _ = self.run_loop(replies, {"pytest -q": [self.FAIL, self.PASS], 'py -3 -m unittest -q; "exit=$LASTEXITCODE"': [wrapped_fail]})
+        self.assertEqual((out, swaps), ("DONE", ["deep", "fast"]))
+        for summary, failed in (("= 2 failed, 5 passed in 0.3s =", True), ("== 7 passed in 0.2s ==", False),
+                                ("Tests:       1 failed, 4 passed, 5 total", True), ("ℹ fail 0", False), ("ℹ fail 2", True),
+                                ("test result: FAILED. 1 passed; 1 failed", True), ("Ran 4 tests in 0.1s\n\nOK", False)):
+            self.assertTrue(orchestrator.TANDEM_TEST_RUN.search(summary), summary)
+            self.assertEqual(bool(orchestrator.TANDEM_TEST_FAILED.search(summary)), failed, summary)
+
+    def test_without_automatic_swaps_it_suggests_once_and_never_swaps(self):
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "DONE"]
+        out, events, swaps, _ = self.run_loop(replies, {"pytest -q": [self.FAIL] * 3}, auto=False)
+        self.assertEqual((out, events, swaps), ("DONE", [("tandem", "suggest")], []))
+
+    def test_an_agent_without_a_pair_or_paired_with_itself_has_no_tandem(self):
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "DONE"]
+        for pairs in ({}, {"planner": {"deep": "planner"}}, {"reviewer": {"deep": "planner"}}):
+            out, events, swaps, _ = self.run_loop(list(replies), {"pytest -q": [self.FAIL] * 3}, pairs=pairs)
+            self.assertEqual((out, events, swaps), ("DONE", [], []), pairs)
+
+    def test_a_local_partner_loads_through_its_own_loader(self):  # no model in the answer: the partner's ensure_model
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "DONE"]
+        out, _, swaps, used = self.run_loop(replies, {"pytest -q": [self.FAIL, self.FAIL, self.PASS]}, answers=[{"ok": True}, {"ok": True}])
+        self.assertEqual((out, swaps), ("DONE", ["deep", "fast"]))
+        self.assertEqual(used, ["planner-own"] * 4 + ["reviewer-own"] * 2 + ["planner-own"])
+
+    def test_the_deep_model_stuck_too_stops_the_turn(self):
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(),  # fast: stuck
+                   self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "never reached"]  # deep: stuck too
+        out, events, swaps, _ = self.run_loop(replies, {"pytest -q": [self.FAIL] * 4})
+        self.assertTrue(out.startswith("ERROR: Both models got stuck"), out)
+        self.assertEqual((events, swaps), ([("tandem", "deep"), ("tandem", "stuck")], ["deep"]))
+
+    def test_at_most_two_hand_overs_a_turn(self):
+        cycle = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST()]  # stuck twice, deep fixes
+        replies = cycle * 2 + [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "never reached"]
+        outputs = ([self.FAIL] * 2 + [self.PASS]) * 2 + [self.FAIL] * 2
+        out, events, swaps, _ = self.run_loop(replies, {"pytest -q": outputs})
+        self.assertIn("got stuck again", out)
+        self.assertEqual(swaps, ["deep", "fast", "deep", "fast"])
+
+    def test_a_failed_swap_ends_the_turn_with_the_reason(self):
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "never reached"]
+        out, _, swaps, _ = self.run_loop(replies, {"pytest -q": [self.FAIL] * 2}, answers=[{"ok": False, "error": "Basalt did not start"}])
+        self.assertEqual(out, "ERROR: Tandem: could not switch to Flash Next: Basalt did not start")
+
+    def test_the_repeat_guard_warning_hands_over(self):
+        read = lambda: tool_call("read_file", path="a.py")
+        replies = [read()] * (orchestrator.CALL_REPEATS + 1) + ["DONE"]
+        out, events, swaps, used = self.run_loop(replies, {})
+        self.assertEqual((out, swaps), ("DONE", ["deep"]))
+        self.assertEqual(used[-1], "flash-next")
+
+    def test_without_a_launcher_it_goes_on_on_the_fast_model(self):
+        replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "DONE"]
+        out, events, swaps, used = self.run_loop(replies, {"pytest -q": [self.FAIL] * 3}, answers=[None])
+        self.assertEqual((out, set(used)), ("DONE", {"planner-own"}))
+
+
 if __name__ == "__main__":
     unittest.main()

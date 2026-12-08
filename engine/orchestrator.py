@@ -4924,6 +4924,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Chat request must be a JSON object")
+    load_tandem(request)
     messages = chat_messages(request)
     if not messages or messages[-1]["role"] != "user":
         raise WorkflowError("Chat request needs messages ending with a user message")
@@ -5244,11 +5245,142 @@ def repeat_stop(name: str, tool: str) -> str:
 EMPTY_FINISH = ("Your last reply was empty. Continue the task with your next tool call, or, if the task is done, "
                 "give your final answer.")
 
+TANDEM_TRIES = 2  # a check failing this many times, each after edits: the fast model is stuck (the "two tries" rule)
+TANDEM_HANDOVERS = 2  # hand-overs to the deep model per turn; one more is due: the turn stops
+TANDEM_HANDOVER = ("TANDEM HAND-OVER: you are now {deep}, taking over this task from {fast}, which got stuck: {reason}. "
+                   "Everything above is its work so far: trust the tool results, not its conclusions. Find the root cause "
+                   "instead of repeating its attempts{confirm}, then carry on with the task.")
+TANDEM_BACK = "TANDEM: {deep} fixed it: {passes}. You are {fast} again; carry on with the rest of the task."
+TANDEM_FAILED_EXIT = re.compile(r"EXIT (?!0\b)-?\d+")
+# A test runner's summary (unittest, pytest, jest/vitest, node --test, cargo, go): every such run is the one check "tests",
+# however the model words or wraps the command (it often appends `; "exit=$LASTEXITCODE"`, which makes the EXIT 0).
+TANDEM_TEST_RUN = re.compile(r"^Ran \d+ tests? in|\b\d+ (?:passed|failed)\b|^Tests?:\s|^\S* ?(?:pass|fail) \d+$|^test result:|^(?:ok|FAIL)\s", re.M)
+TANDEM_TEST_FAILED = re.compile(r"^FAILED \((?:failures|errors)=|\b[1-9]\d* (?:failed|errors?)\b|^\S* ?fail [1-9]\d*$|"
+                                r"^test result: FAILED|^FAIL\s", re.M)
+
+
+TANDEM: dict[str, dict[str, Any]] = {}  # the request's "tandem": agent id -> {"deep": partner id, "auto"} (tandem_for)
+
+
+def load_tandem(request: dict[str, Any]) -> None:
+    """The request's Tandem pairs, kept for the turn's tool loops (tandem_for)."""
+    TANDEM.clear()
+    pairs = request.get("tandem")
+    if isinstance(pairs, dict):
+        TANDEM.update({str(k): v for k, v in pairs.items() if isinstance(v, dict) and str(v.get("deep") or "") not in ("", str(k))})
+
+
+def tandem_for(config: dict[str, Any], role: str) -> "Tandem | None":
+    """A Tandem for a tool loop of agent `role` when the request pairs it with a partner."""
+    spec = TANDEM.get(role)
+    if not spec:
+        return None
+    deep = str(spec["deep"])
+    return Tandem(role, deep, spec.get("auto") is not False, (display_name(config, role), display_name(config, deep)))
+
+
+class Tandem:
+    """Tandem mode for one tool loop of agent `fast_role`, paired with agent `deep_role` (any two agents). It watches the
+    tool results for the stuck signals (a check failing TANDEM_TRIES times with edits before each failure, the repeat
+    guard's warning, the text-loop stop, the step cap) and, with automatic swaps, has the launcher make the partner ready
+    (launcher_call "tandem_swap"; the launcher honors "models loaded at a time") and moves the loop to it; once the check
+    that got the fast agent stuck passes, back. Without automatic swaps it suggests a hand-over once."""
+
+    def __init__(self, fast_role: str, deep_role: str, auto: bool = True, names: tuple[str, str] = ("", "")):
+        self.fast_role, self.deep_role, self.auto = fast_role, deep_role, auto
+        self.fast, self.deep = names[0] or fast_role, names[1] or deep_role
+        self.phase = "fast"
+        self.fails: dict[str, list[Any]] = {}  # check -> [failures that followed an edit, edited since the last failure]
+        self.edited = False  # any edit this turn (a check's first failure counts as a try only after one)
+        self.reason, self.check, self.trigger, self.first = "", "", "", ""
+        self.solved, self.suggested, self.handovers = False, False, 0
+
+    @staticmethod
+    def check_of(tool: str, arguments: Any, result: str) -> str:
+        if tool == "run_checks":
+            return "run_checks"
+        if tool == "run_command" and isinstance(arguments, dict):
+            return "tests" if TANDEM_TEST_RUN.search(result) else " ".join(str(arguments.get("command") or "").split())
+        return ""
+
+    @staticmethod
+    def label(check: str) -> str:
+        return "the tests" if check == "tests" else "the checks" if check == "run_checks" else f"`{check}`"
+
+    def observe(self, tool: str, arguments: Any, result: str) -> None:
+        """One tool result of the loop: edits, and checks that pass or fail."""
+        if tool in ("write_file", "replace_text"):
+            if not result.startswith("ERROR"):
+                self.edited = True
+                for entry in self.fails.values():
+                    entry[1] = True
+            return
+        if not (check := self.check_of(tool, arguments, result)):
+            return
+        failed = (CHECK_FAILED.search(result) if check == "run_checks" else
+                  TANDEM_FAILED_EXIT.match(result) or check == "tests" and TANDEM_TEST_FAILED.search(result))
+        if not failed:
+            self.fails.pop(check, None)
+            self.solved = self.solved or (self.phase == "deep" and check == self.trigger)
+            return
+        entry = self.fails.setdefault(check, [0, self.edited])
+        entry[0] += entry[1]  # a failure with no edit since the last one is no new try (REPEAT_NOTE's case)
+        entry[1] = False
+        if entry[0] >= TANDEM_TRIES:
+            self.flag(f"{self.label(check)} failed {entry[0]} times after edits", check)
+
+    def flag(self, reason: str, check: str = "") -> None:
+        if not self.reason:
+            self.reason, self.check = reason, check
+
+    def act(self) -> dict[str, Any] | None:
+        """After a batch: the switch it calls for, {"model", "name", "note"} (code_loop moves to that model and adds the
+        note), or None to go on. Raises WorkflowError when the turn has to stop."""
+        if self.phase == "deep" and self.solved:
+            self.solved, check, self.trigger = False, self.trigger, ""
+            passes = f"{self.label(check)} {'pass' if check in ('tests', 'run_checks') else 'passes'} now"
+            answer = launcher_call("tandem_swap", agent=self.fast_role, to="fast", reason=passes)
+            if not (answer and answer.get("ok")):
+                print(f"[tandem] could not switch back to {self.fast}; {self.deep} finishes the turn")
+                return None
+            self.phase, self.fails, self.reason = "fast", {}, ""
+            emit("tandem", phase="fast", reason=passes, model=self.fast, partner=self.deep)
+            return {"role": self.fast_role, "model": answer.get("model"), "name": self.fast,
+                    "note": TANDEM_BACK.format(deep=self.deep, passes=passes, fast=self.fast)}
+        reason, check, self.reason, self.check = self.reason, self.check, "", ""
+        if not reason:
+            return None
+        if self.phase == "deep":
+            emit("tandem", phase="stuck", reason=reason, model=self.deep, partner=self.fast)
+            raise WorkflowError(f"Both models got stuck. {self.fast}: {self.first}. {self.deep}: {reason}.")
+        if not self.auto:
+            if not self.suggested:
+                self.suggested = True
+                emit("tandem", phase="suggest", reason=reason, model=self.fast, partner=self.deep)
+            return None
+        if self.handovers >= TANDEM_HANDOVERS:
+            emit("tandem", phase="stuck", reason=reason, model=self.fast, partner=self.deep)
+            raise WorkflowError(f"{self.fast} got stuck again ({reason}) after {self.handovers} hand-overs to {self.deep}; "
+                                "stopping here.")
+        answer = launcher_call("tandem_swap", agent=self.fast_role, to="deep", reason=reason)
+        if answer is None:  # no launcher to swap Basalt: suggest-only from here
+            self.auto = False
+            return None
+        if not answer.get("ok"):
+            raise WorkflowError(f"Tandem: could not switch to {self.deep}: {answer.get('error') or 'Basalt did not start'}")
+        self.handovers, self.phase, self.fails, self.first = self.handovers + 1, "deep", {}, self.first or reason
+        self.trigger = check
+        emit("tandem", phase="deep", reason=reason, model=self.deep, partner=self.fast)
+        confirm = (", and run run_checks to confirm the fix" if check == "run_checks" else
+                   f", and run {self.label(check)} to confirm the fix" if check else "")
+        return {"role": self.deep_role, "model": answer.get("model"), "name": self.deep,
+                "note": TANDEM_HANDOVER.format(deep=self.deep, fast=self.fast, reason=reason, confirm=confirm)}
+
 
 def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dict[str, str]],
               tools: list[dict[str, Any]], handlers: dict[str, Any], cap: tuple[str, int] = ("max_tool_steps", 30),
               stop: Any = None, nudge: Any = "", steers: list[tuple[str, dict[str, Any]]] | None = None, todo: Any = None,
-              check_edits: Any = None) -> str:
+              check_edits: Any = None, tandem: Tandem | None = None) -> str:
     """Tool loop without task gates: runs tool calls until the model replies without any; returns that reply. With
     `steers` (with_steers' list: a lead's own loop, never a sub-agent's), the launcher's Send now messages join after a
     tool batch, before the next model call; one still waiting when the model replies without a tool call is left
@@ -5261,8 +5393,10 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     not asked again; a steer still waiting is left undelivered. `todo`: the checklist the turn starts with (the lead's fed-back
     one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch.
     `check_edits` (a function returning text): asked when the model replies without a tool call; text goes back to it as a user
-    message and the loop continues, "" accepts the reply. Separate from `nudge`."""
+    message and the loop continues, "" accepts the reply. Separate from `nudge`. `tandem` (default: tandem_for, the request's
+    pair for `role`): its stuck signals can move the loop to the partner's model and back (Tandem.act), the step cap included."""
     client, sampling = role_settings(config, role)
+    tandem = tandem if tandem is not None else tandem_for(config, role)
     model = client.ensure_model(role, False)
     messages = [{"role": "system", "content": system}, *messages]
     max_steps, name, prev_text_calls, cutoffs, nudges = step_cap(config, role, *cap, remote=getattr(client, "remote", False)), display_name(config, role), None, 0, 0
@@ -5270,7 +5404,25 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     repeats: dict[tuple[str, str, str], int] = {}  # (tool, arguments, result): how often (the repeat guard)
     since_todo = 0  # tool calls since the last todo call (the todo reminder)
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
-    for step in range(max_steps):
+
+    def switch_to(switch: dict[str, Any]) -> None:  # Tandem's hand-over or hand-back: the other agent's model, with its note
+        nonlocal client, sampling, model, name, last_run
+        client, sampling = role_settings(config, switch["role"])
+        model = switch.get("model") or client.ensure_model(switch["role"], False)  # (a local model loads here, per MultiModel)
+        name, last_run = switch["name"], None
+        repeats.clear()
+        if messages[-1].get("role") == "user":
+            messages[-1] = {**messages[-1], "content": f"{messages[-1]['content']}\n\n{switch['note']}"}
+        else:
+            messages.append({"role": "user", "content": switch["note"]})
+
+    step = -1
+    while (step := step + 1) < max_steps:
+        if tandem and step == max_steps - 1 and tandem.phase == "fast":  # the last step: the deep model gets a fresh budget
+            tandem.flag(f"it used {max_steps} tool steps without finishing")
+            if switch := tandem.act():
+                switch_to(switch)
+                max_steps += step_cap(config, role, *cap, remote=getattr(client, "remote", False))
         try:
             response = client.complete(model, messages, sampling, tools)
         except WorkflowError as exc:
@@ -5302,6 +5454,12 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             messages.append({"role": "user", "content": "Your reply was cut off at the output limit, so its tool call was NOT executed. Use replace_text for smaller edits, or write files in smaller pieces."})
             continue
         cutoffs = 0
+        if not calls and tandem and LOOP_NOTE in content:
+            tandem.flag("it kept repeating the same text")
+            if switch := tandem.act():
+                messages.pop()  # the looped reply is not replayed
+                switch_to(switch)
+                continue
         if not calls and "generate_image" in handlers and fake_picture(content) and nudges < 1:
             nudges += 1  # the details line written as text: no picture exists; once, then the reply stands
             messages.append({"role": "user", "content": FAKE_PICTURE})
@@ -5312,6 +5470,10 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 messages.append(note)
             else:
                 messages[-1] = note  # an empty reply is not replayed
+            if tandem:
+                tandem.observe("run_checks", {}, checks)
+                if switch := tandem.act():
+                    switch_to(switch)
             continue
         if not calls and not nudge:
             text = final_reply(client, response)
@@ -5347,12 +5509,16 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                     last_run = ran
             except (TypeError, ValueError, KeyError, OSError, WorkflowError) as exc:
                 result = f"ERROR: {exc}"
+            if tandem:
+                tandem.observe(tool, _parsed_arguments(function.get("arguments") or "{}"), str(result))
             key = (tool, str(function.get("arguments") or "").strip(), str(result))
             repeats[key] = repeats.get(key, 0) + 1
             if repeats[key] > CALL_REPEATS + CALL_WARNINGS:
                 raise WorkflowError(repeat_stop(name, tool))
             if repeats[key] > CALL_REPEATS:
                 result = repeat_warning(tool, repeats[key])
+                if tandem:
+                    tandem.flag(f"it kept repeating the same {tool} call")
             emit("tool", role=role, name=tool, args=str(function.get("arguments") or ""), result=result[:6000])
             since_todo = 0 if tool == "todo" else since_todo + 1
             if tool == "todo" and (items := todo_items(function.get("arguments"))) is not None:
@@ -5384,8 +5550,10 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 messages.append(message)
                 STEERED.append(message)
                 emit("steered", role=role, key=key)
-        if {"delegate", "generate_image"} & {str((c.get("function") or {}).get("name")) for c in calls}:
-            model = client.ensure_model(role, False)
+        if {"delegate", "generate_image"} & {str((c.get("function") or {}).get("name")) for c in calls} and not getattr(client, "remote", False):
+            model = client.ensure_model(role, False)  # (a remote model needs no load; Tandem's swapped id stays)
+        if tandem and (switch := tandem.act()):
+            switch_to(switch)
         if stop and stop():
             return reply_text(response)
     raise WorkflowError(f"{name} exceeded {cap[0]}={max_steps}")
@@ -7411,6 +7579,7 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Code request must be a JSON object")
+    load_tandem(request)
     GRANTED_TOOLS.update(map(str, request.get("granted_tools") or []))
     action = request.get("action")
     if action not in ("chat", "write_project"):
@@ -7546,6 +7715,7 @@ def _run() -> int:
         request = json.loads(load_text(args.request)) if args.request else {}
         if not isinstance(request, dict):
             raise WorkflowError("--request must hold a JSON object")
+        load_tandem(request)
         return run_lead_project(config, project_root, args.once, request)
     prompts = {role: prompt_text(f"{role}.txt") for role in ("planner", "implementer", "reviewer")}
     interactive = not args.non_interactive
