@@ -5099,6 +5099,27 @@ class PiEngineTests(unittest.TestCase):
         self.assertTrue("browser" in names and "ask_for_tool" not in names, names)
         self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
 
+    def test_a_pi_rerun_in_a_seeded_session_sends_a_short_prompt(self):
+        # the session already holds the message (the grant's turn sent it): the re-run carries on instead of sending it again
+        session, msgs = f"conv-{uuid.uuid4().hex[:8]}", [{"role": "user", "content": "check a.html"}]
+        ask = [("ask_for_tool", {"tool": "browser", "reason": "check the page"})]
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": True, "scope": "message"}):
+            self.turn([ask, "Checked."], msgs, role_extra={"purpose": "coding"}, session=session)
+        code, events, requests = self.turn(["Done."], msgs, role_extra={"purpose": "coding"}, session=session,
+                                           granted_tools=["browser"], rerun=True)
+        self.assertEqual(code, 0)
+        users = [json.dumps(m["content"]) for m in requests[0]["messages"] if m["role"] == "user"]
+        self.assertEqual(sum("check a.html" in u for u in users), 1, users)
+        self.assertIn("(The user turned on the browser.) Carry on with my last message.", users[-1])
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+
+    def test_a_pi_rerun_without_a_session_sends_the_whole_message(self):
+        code, _, requests = self.turn(["Done."], [{"role": "user", "content": "check a.html"}], role_extra={"purpose": "coding"},
+                                      granted_tools=["browser"], rerun=True)
+        self.assertEqual(code, 0)
+        users = [json.dumps(m["content"]) for m in requests[0]["messages"] if m["role"] == "user"]
+        self.assertTrue("check a.html" in users[-1] and "Carry on" not in users[-1], users)
+
     def test_a_pi_grant_from_a_workaround_command_ends_the_turn_too(self):
         install = [("run_command", {"command": "pip install playwright", "shell": "cmd"})]
         with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": True, "scope": "message"}):

@@ -7059,6 +7059,9 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
         return [{"type": "image", "mimeType": url[5:url.index(";")], "data": url.split(",", 1)[1]} for url in urls]
 
     images = pi_images(TURN_IMAGES[1])
+    if request.get("rerun") and session and seeded.is_file():  # the grant's turn left the message (and its images) in the session
+        on = ", ".join(TOOL_PLAIN.get(t, t.replace("_", " ")) for t in map(str, request.get("granted_tools") or []))
+        prompt, images = f"(The user turned on {on}.) Carry on with my last message.", []
 
     gateway = PiGateway(handlers, folders + [{"path": s, "access": "read"} for s in skills], n_ctx)  # Pi reads SKILL.md itself
     env = {**os.environ, "PI_CODING_AGENT_DIR": str(turn), "PI_OFFLINE": "1", "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0",
