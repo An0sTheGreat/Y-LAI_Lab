@@ -209,7 +209,7 @@ public partial class App : Application
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.BasaltSmoke() && await window.WebBasaltSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.ServerStatsSmoke() && await window.BasaltSmoke() && await window.WebBasaltSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);

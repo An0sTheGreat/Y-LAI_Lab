@@ -2519,6 +2519,13 @@
             </Border>
         </Grid>
 
+        <!-- Server stats (MainWindow.ServerStats): rises from the status bar; the page and the toasts make room. The body keeps
+             its height and top edge, so it slides up with the panel's top. -->
+        <Border x:Name="StatsPanel" Grid.Row="2" Grid.Column="1" VerticalAlignment="Bottom" Height="0" Visibility="Collapsed" ClipToBounds="True"
+                Background="{DynamicResource TitleBackground}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" SizeChanged="StatsPanel_SizeChanged">
+            <UniformGrid x:Name="StatsBody" Rows="1" Height="309" Margin="14,10" VerticalAlignment="Top" />
+        </Border>
+
         <!-- Toasts (MainWindow.Toast): newest at the bottom, just above the status bar -->
         <StackPanel x:Name="ToastStack" Grid.Row="2" Grid.Column="1" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,16" />
 
@@ -2526,8 +2533,13 @@
         <Border Grid.Row="3" Grid.Column="1" Background="{DynamicResource TitleBackground}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
             <DockPanel Margin="14,0" LastChildFill="False">
                 <TextBlock x:Name="FooterRight" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontFamily="{StaticResource MonoFont}" FontSize="11" VerticalAlignment="Center" />
+                <!-- The gauge: lifts the server stats panel (MainWindow.ServerStats) -->
+                <Button x:Name="StatsToggle" Style="{StaticResource GhostButton}" Padding="4,2" Margin="-6,0,0,0" VerticalAlignment="Center" Click="StatsToggle_Click"
+                        ToolTip="Show live server stats" AutomationProperties.Name="Show or hide live server stats">
+                    <TextBlock Text="&#xEC4A;" Style="{StaticResource RailGlyph}" FontSize="12" />
+                </Button>
                 <!-- The eye: shows or hides the folder path (for screenshots); saved -->
-                <Button x:Name="FooterPathToggle" Style="{StaticResource GhostButton}" Padding="4,2" Margin="-6,0,6,0" VerticalAlignment="Center" Click="FooterPath_Click"
+                <Button x:Name="FooterPathToggle" Style="{StaticResource GhostButton}" Padding="4,2" Margin="0,0,6,0" VerticalAlignment="Center" Click="FooterPath_Click"
                         ToolTip="Hide the folder path" AutomationProperties.Name="Show or hide the folder path">
                     <TextBlock x:Name="FooterPathGlyph" Text="&#xE890;" Style="{StaticResource RailGlyph}" FontSize="12" />
                 </Button>
