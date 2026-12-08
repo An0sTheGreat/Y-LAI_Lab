@@ -69,8 +69,8 @@ export const presetGroups = (presets = {}) => (presets.groups || []).filter(g =>
   .map(g => ({ name: g.name, items: g.items.map(i => ({ ...i, active: i.name === presets.active })) }));
 export const presetExists = (presets, name) => (presets?.groups || []).some(g => (g.items || []).some(i => i.name === name));
 
-// The Tandem card's pack rows: Deep pack while the partner is the Basalt agent, Fast pack while this agent is.
-export const tandemRows = (t, role) => ({ deepPack: !!t.basalt && t.deep === t.basalt, fastPack: !!t.basalt && role === t.basalt });
+// The Tandem card's pack rows: Deep pack while the partner is a Basalt agent, Fast pack while this agent is (t.basalt: their ids).
+export const tandemRows = (t, role) => ({ deepPack: !!t.deep && (t.basalt || []).includes(t.deep), fastPack: (t.basalt || []).includes(role) });
 
 /* ---------- the screens ---------- */
 if (typeof document !== 'undefined') {

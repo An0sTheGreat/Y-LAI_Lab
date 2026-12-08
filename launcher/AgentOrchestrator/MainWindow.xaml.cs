@@ -561,6 +561,9 @@ public partial class MainWindow : Window
             case "computer": // the model's computer tool: one window of an approved application (MainWindow.Computer.cs)
                 Forget(AnswerComputerAsync(ev, _process));
                 break;
+            case "tandem_swap" or "tandem_ready": // Tandem mode (a delegate's swap, its lead back): the engine waits on stdin for the answer
+                Forget(Tandem.RunCall(Str(ev, "e"), () => AnswerTandemSwapAsync(ev, _process), () => AnswerTandemReadyAsync(ev, _process)) ?? Task.CompletedTask);
+                break;
             case "verdict":
                 EndStream(false);
                 Log($"Review round {Num(ev, "round")}: {Str(ev, "verdict")}");

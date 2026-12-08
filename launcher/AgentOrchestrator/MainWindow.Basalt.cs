@@ -258,26 +258,37 @@ public partial class MainWindow
 
     private List<string> AgentIds() => _cards.Select(c => c.Role).ToList();
     private bool AgentExists(string id) => _cards.Any(c => c.Role == id);
-    private Dictionary<string, object>? TandemRequest() => Tandem.Request(_settings, AgentIds());
+    private Dictionary<string, object>? TandemRequest() => Tandem.Request(_settings, AgentIds(), a => _settings.ShareHost.Length > 0 && BasaltWorker(a));
     private string AgentKind(string id) => BasaltWorker(id) ? "basalt" : StrataWorker(id) ? "strata" : LocalWorker(id) ? "local" : "remote";
 
     // The asked side's agent made ready as for a turn, without holding up the window, then the answer.
     private async Task<string> AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker)
     {
         var line = await Tandem.SwapAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "to"), _settings, AgentExists, AgentKind, TandemBasaltAsync,
-            async () => await StrataReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _strataModel, FreeGpuForChatAsync);
+            TandemStrataAsync, FreeGpuForChatAsync);
         ToTurn(asker, line);
         return line; // --basalt-smoke reads it
     }
 
-    // Basalt running pack ("": whatever runs, or the default pack when off), stopped and started when another runs.
-    private async Task<string> TandemBasaltAsync(string pack)
+    // The engine's "tandem_ready": the lead made ready again as it was after a delegate's swap (a connected PC: whatever Basalt runs).
+    private async Task<string> AnswerTandemReadyAsync(JsonElement ev, System.Diagnostics.Process? asker)
+    {
+        var line = await Tandem.ReadyAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "model"), _settings, AgentExists, AgentKind, BasaltPackList(),
+            BasaltDefaultPack(BasaltPackList()), pack => TandemBasaltAsync(_settings.ShareHost.Length > 0 ? "" : pack), TandemStrataAsync, FreeGpuForChatAsync);
+        ToTurn(asker, line);
+        return line; // --basalt-smoke reads it
+    }
+
+    private async Task<string> TandemStrataAsync() => await StrataReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _strataModel;
+
+    // Basalt running pack ("": whatever runs, or the default pack when off), stopped and started when another runs; when it does
+    // not start, the pack that ran before runs again (Tandem.BasaltSwap).
+    private Task<string> TandemBasaltAsync(string pack)
     {
         if (pack.Length > 0 && _settings.ShareHost.Length > 0)
             throw new InvalidOperationException("Tandem's Basalt packs swap only on the PC Basalt runs on");
-        if (await BasaltReadyForTurnAsync(pack.Length > 0 ? pack : null) is { } error)
-            throw new InvalidOperationException(error);
-        return _basaltModel;
+        return Tandem.BasaltSwap(pack, _basaltState != "off" && _basaltPack.Length > 0 ? _basaltPack : null,
+            p => BasaltReadyForTurnAsync(p.Length > 0 ? p : null), () => _basaltModel);
     }
 
     private void BasaltFailed(string message)
@@ -1630,6 +1641,12 @@ public partial class MainWindow
                 if (!Killed(4242) || !Spawns().Contains($"--model {one} ") || answer32 != """{"id":"t32","ok":true,"model":"smoke-basalt"}""")
                     return Fail($"32: the swap: killed [{string.Join(",", killed)}], spawns [{Spawns()}], answer {answer32}");
                 await BasaltStopHereAsync();
+                // a send refused (a model still loading) keeps "Next message: <partner>" for the next one
+                (_settings.TandemNextDeep, _loadingRole) = (true, "planner");
+                var sent32 = await RunTurn(_chat, "hi", helper.Role, _ => "{}", LauncherLogic.BuildChatStartInfo, "Chat");
+                (_loadingRole, var next32, _settings.TandemNextDeep) = (null, _settings.TandemNextDeep, false);
+                if (sent32 || !next32)
+                    return Fail($"32: a refused send: sent {sent32}, Next message still set {next32}");
             }
             finally
             {

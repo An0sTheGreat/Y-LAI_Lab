@@ -997,7 +997,7 @@ public partial class MainWindow
         string? tandemPack = null; // a re-run keeps its turn's agent (its request is the same); a connected PC keeps the primary's pack
         if (!rerun)
         {
-            (role, tandemPack) = Tandem.TurnStart(_settings, role, AgentExists, BasaltWorker); // uses up "Next message: <partner>"
+            (role, tandemPack) = Tandem.TurnStart(_settings, role, AgentExists, BasaltWorker); // "Next message: <partner>": used up below once the turn starts
             if (_settings.ShareHost.Length > 0)
                 tandemPack = null;
         }
@@ -1026,6 +1026,8 @@ public partial class MainWindow
         var exitCode = -1;
         string? failure = null;
         string? request = null;
+        if (!rerun)
+            _settings.TandemNextDeep = false; // the turn starts: "Next message: <partner>" is used up (a refused send above keeps it)
         StartTurn(c, text, role, queued, rerun);
         var turn = ++_turnId;
         var suggesting = _suggesting = new TaskCompletionSource();
@@ -1768,6 +1770,9 @@ public partial class MainWindow
             case "tandem_swap": // Tandem mode: the engine asks for the other side's agent (a Basalt pack swap: stop + start, 12-25 s) and waits for the answer
                 SetChatStatus($"Tandem mode: switching to the {(Str(ev, "to") == "deep" ? "partner" : "first agent")}…");
                 Forget(AnswerTandemSwapAsync(ev, _chatProcess));
+                break;
+            case "tandem_ready": // Tandem mode: a delegate's swap during the lead's tool batch; the lead's agent made ready again
+                Forget(AnswerTandemReadyAsync(ev, _chatProcess));
                 break;
             case "tandem": // Tandem mode's hand-overs and hints: a line in the turn
                 EndChatBlock();

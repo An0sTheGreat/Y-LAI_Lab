@@ -123,7 +123,8 @@ test('presetGroups: empty groups dropped, the active preset marked; presetExists
 });
 
 test('the Tandem pack rows show by which side is the Basalt agent', () => {
-  assert.deepEqual(tandemRows({ basalt: 'cw-b', deep: 'cw-b' }, 'planner'), { deepPack: true, fastPack: false });
-  assert.deepEqual(tandemRows({ basalt: 'cw-b', deep: 'reviewer' }, 'cw-b'), { deepPack: false, fastPack: true });
-  assert.deepEqual(tandemRows({ basalt: '', deep: '' }, 'planner'), { deepPack: false, fastPack: false });
+  assert.deepEqual(tandemRows({ basalt: ['cw-b'], deep: 'cw-b' }, 'planner'), { deepPack: true, fastPack: false });
+  assert.deepEqual(tandemRows({ basalt: ['cw-b'], deep: 'reviewer' }, 'cw-b'), { deepPack: false, fastPack: true });
+  assert.deepEqual(tandemRows({ basalt: ['cw-a', 'cw-b'], deep: 'cw-b' }, 'cw-a'), { deepPack: true, fastPack: true }); // a second Basalt agent too
+  assert.deepEqual(tandemRows({ basalt: [], deep: '' }, 'planner'), { deepPack: false, fastPack: false });
 });

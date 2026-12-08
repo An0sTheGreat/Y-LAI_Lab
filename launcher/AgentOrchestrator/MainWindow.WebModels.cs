@@ -157,7 +157,7 @@ public partial class MainWindow
         };
     }
 
-    // Tandem mode's rows (Tandem.cs): the agent's setting, the agents it may hand to, this PC's Basalt packs and the Basalt agent ("": none).
+    // Tandem mode's rows (Tandem.cs): the agent's setting, the agents it may hand to, this PC's Basalt packs and the Basalt agents.
     private object WebTandem(string role)
     {
         var t = _settings.Tandem.GetValueOrDefault(role) ?? new TandemSetting();
@@ -166,7 +166,7 @@ public partial class MainWindow
             on = t.On, deep = t.Deep, deepPack = t.DeepPack, fastPack = t.FastPack, auto = t.Auto,
             agents = _cards.Where(c => c.Role != role).Select(c => new { id = c.Role, name = c.Title }).ToList(),
             packs = Basalt.FindPacks(BasaltModelsDir).Select(p => new { path = p, name = Basalt.PackName(p) }).ToList(),
-            basalt = _cards.FirstOrDefault(c => BasaltWorker(c.Role))?.Role ?? "",
+            basalt = _cards.Where(c => BasaltWorker(c.Role)).Select(c => c.Role).ToList(), // every Basalt agent, as the desktop tests each
         };
     }
 
