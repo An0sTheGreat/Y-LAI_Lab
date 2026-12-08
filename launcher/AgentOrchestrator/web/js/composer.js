@@ -195,15 +195,23 @@ if (typeof document !== 'undefined') {
     if (!body) return;
     sending = sendBtn.disabled = true;
     chat.outgoing(body.id, body.text, body.attachments);
+    // Emptied as it is sent: the PC can take a while to answer (a worker's model loading first), and what is typed or attached
+    // meanwhile is the next message's, so the answer never clears the box. A failed send puts this one back.
+    const sentText = box.value, sentPhotos = own ? photos : [];
+    box.value = '';
+    box.dispatchEvent(new Event('input'));
+    if (own) { photos = []; drawStrip(); }
     let ok = false, r = null;
     try {
       r = await api.post('/api/send', body);
       ok = true;
-      box.value = '';
-      box.dispatchEvent(new Event('input'));
-      if (own) { drop(photos); photos = []; drawStrip(); }
+      drop(sentPhotos);
       if (!body.id && r?.id) chat.follow(r.id);
-    } catch (err) { fail(err); } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued); }
+    } catch (err) {
+      fail(err);
+      if (!box.value.trim()) { box.value = sentText; box.dispatchEvent(new Event('input')); }
+      if (own) { photos = [...sentPhotos, ...photos]; drawStrip(); }
+    } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued); }
   }
 
   box.addEventListener('input', drawPop);
