@@ -6,6 +6,18 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## da638a7 — 2026-12-08
+### Desktop App
+- Tandem mode: on any agent's page you can pair it with a partner agent. When the agent gets stuck (a check keeps failing after its edits, it repeats itself, or it runs out of steps), the partner takes over the task, and once the problem is fixed the first agent carries on.
+- Any agent can be either side: local, Basalt, Strata or online. When both sides are Basalt, you pick a fast pack and a deep pack (for example Qwen4 and Flash Next), and Basalt swaps between them.
+- Automatic swaps are on by default. Turn them off and the chat only tells you when the agent looks stuck.
+- The chat shows a line when it hands over and when it hands back.
+- The To: menu has "Next message: <partner>" to send just your next message to the partner.
+
+### Web App
+- The phone's agent settings have the same Tandem rows.
+- The options menu has the one-message hand-over, and the chat shows the hand-over lines.
+
 ## 2dfdfac — 2026-12-07
 ### Desktop App
 - The Basalt menu has an Uncensored switch for Flash Next: it removes the model's refusals while it runs, using the refusal-direction file in your models folder. It shows only for a Flash Next pack when that file is there, and presets remember it.
