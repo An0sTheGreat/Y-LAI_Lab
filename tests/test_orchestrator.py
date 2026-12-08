@@ -3410,12 +3410,31 @@ class CodeTests(unittest.TestCase):
     def test_a_code_lead_granted_tool_joins_its_running_loop(self):
         self.config["roles"]["planner"]["purpose"] = "coding"  # drops browser in Code
         sent = []
-        with patch.object(orchestrator, "launcher_call", lambda event, **d: sent.append(d) or {"allow": True, "scope": "message"}):
+        answer = lambda event, **d: sent.append(d) or {"allow": True, "scope": "message"} if event == "approval" else {"result": "PAGE"}
+        (self.root / "a.html").write_text("<p>hi</p>", encoding="utf-8")
+        with patch.object(orchestrator, "launcher_call", answer):
             _, log, events, _ = self.code({"action": "chat", "messages": self.MSGS},
-                                          {"planner": [tool_call("ask_for_tool", tool="browser", reason="check the page"), "done"]})
+                                          {"planner": [tool_call("ask_for_tool", tool="browser", reason="check the page"),
+                                                       tool_call("browser", action="open", url=str(self.root / "a.html")), "done"]})
         self.assertEqual([(d["kind"], d["detail"]) for d in sent], [("tool", "the browser")])
         self.assertIn("browser", [t["function"]["name"] for t in log[1]["tools"]])
+        opened = [d["result"] for e, d in events if e == "tool" and d["name"] == "browser"]
+        self.assertTrue(opened and not opened[0].startswith("ERROR"), opened)  # its handler came with it
         self.assertNotIn("tool_granted", [e for e, _ in events])
+
+    def test_a_granted_tool_or_a_no_holds_when_review_reruns_the_lead(self):
+        # Review every turn: a FAIL runs the lead again in the same message; it neither loses a yes nor asks again after a no
+        self.config["roles"]["planner"]["purpose"] = "coding"
+        ask = tool_call("ask_for_tool", tool="browser", reason="check the page")
+        for allow in (True, False):
+            sent = []
+            with patch.object(orchestrator, "launcher_call", lambda event, **d: sent.append(d) or {"allow": allow, "scope": "message"}):
+                _, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "review": True},
+                                              {"planner": [ask, "Checked.", ask, "Fixed."],
+                                               "reviewer": ["VERDICT: FAIL\nlook again", "VERDICT: PASS\nfine"]})
+            self.assertEqual([c["role"] for c in log], ["planner", "planner", "reviewer", "planner", "planner", "reviewer"])
+            self.assertEqual(len(sent), 1, allow)  # one prompt for the message
+            self.assertEqual("browser" in [t["function"]["name"] for t in log[3]["tools"]], allow)  # the rerun starts with a yes
 
     def test_code_prompt_start_is_stable_across_turns(self):
         _, first, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})

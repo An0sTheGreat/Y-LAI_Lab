@@ -1037,7 +1037,8 @@ def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None 
     return next((p for p in found if p["id"] == own), found[0])
 
 
-GRANTED_TOOLS: set[str] = set()  # the turn's request granted_tools: the conversation's grants (main clears it after the turn)
+GRANTED_TOOLS: set[str] = set()  # the request's granted_tools plus this message's yeses (main clears it after the turn)
+REFUSED_TOOLS: set[str] = set()  # this message's noes: a lead rerun (Review every turn) never asks again (main clears it)
 TOOL_PLAIN = {"generate_image": "making pictures", "browser": "the browser", "computer": "computer control",
               "delegate": "handing work to other workers"}  # the approval card's words; any other tool: its name, spaced
 TOOL_JOBS = {"generate_image": "make and edit pictures", "browser": "open and read web pages", "computer": "use the PC's apps",
@@ -1076,19 +1077,18 @@ def purpose_extras(tools: list[dict[str, Any]], handlers: dict[str, Any], purpos
     tools, handlers = purpose_tools(tools, purpose, surface), purpose_handlers(handlers, purpose, surface)
     if not kept:
         return tools, handlers
-    refused: set[str] = set()
-
     def ask_for_tool(tool: str, reason: str = "") -> str:
         tool = str(tool or "").strip()
         if tool not in kept:
             raise WorkflowError(f"{tool!r} cannot be asked for; only {', '.join(kept)}")
         if tool in handlers:
             return f"{tool} is on: call it."
-        if tool in refused or not (scope := ask_scope("tool", TOOL_PLAIN.get(tool, tool.replace("_", " ")), reason, tool)):
-            refused.add(tool)
+        if tool in REFUSED_TOOLS or not (scope := ask_scope("tool", TOOL_PLAIN.get(tool, tool.replace("_", " ")), reason, tool)):
+            REFUSED_TOOLS.add(tool)
             return f"The user declined {tool}: answer without it, and do not work around it."
         tools.append(kept[tool][0])
         handlers[tool] = kept[tool][1]
+        GRANTED_TOOLS.add(tool)  # a lead rerun in this message (Review every turn) starts with it
         if scope == "conversation":
             emit("tool_granted", tool=tool)
         return f"The user turned on {tool} for this {scope}: call it now.{(notes or {}).get(tool, '')}"
@@ -7453,6 +7453,7 @@ def _run() -> int:
             return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
         finally:
             GRANTED_TOOLS.clear()  # one process runs one turn; a test process runs many
+            REFUSED_TOOLS.clear()
     if args.learn:
         return run_learn(json.loads(load_text(project_root / "config.json") or "{}"), args.learn, args.import_sets)
     if args.learn_calibrate:
