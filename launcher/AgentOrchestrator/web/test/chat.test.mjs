@@ -321,5 +321,5 @@ test('a tandem event adds its line to the reply', () => {
   const s = applyEvent(emptyLive(), { e: 'tandem', phase: 'deep', reason: '`npm test` failed twice after edits', model: 'Flash Next' });
   assert.deepEqual(s.parts.map(p => [p.t, p.text]), [['note', 'Switching to Flash Next: `npm test` failed twice after edits']]);
   assert.equal(tandemLine({ phase: 'fast', reason: '`npm test` passes now.', model: 'Qwen4' }), 'Back to Qwen4: `npm test` passes now.');
-  assert.match(tandemLine({ phase: 'suggest', reason: 'x', model: 'Qwen4' }), /^Qwen4 looks stuck: x\. Use Next message in the chat options/);
+  assert.equal(tandemLine({ phase: 'suggest', reason: 'x', model: 'Qwen4', partner: 'Flash Next' }), 'Qwen4 looks stuck: x. Use Next message: Flash Next in the options to hand it over.');
 });

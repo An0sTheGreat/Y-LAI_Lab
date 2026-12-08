@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists } from '../js/agents.js';
+import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, tandemRows } from '../js/agents.js';
 
 // GET /api/worker/{role}'s options, as the plan's contract.
 const OPTIONS = [
@@ -120,4 +120,10 @@ test('presetGroups: empty groups dropped, the active preset marked; presetExists
   assert.deepEqual(presetGroups({}), []);
   assert.equal(presetExists(presets, 'cold'), true);
   assert.equal(presetExists(presets, 'warm'), false);
+});
+
+test('the Tandem pack rows show by which side is the Basalt agent', () => {
+  assert.deepEqual(tandemRows({ basalt: 'cw-b', deep: 'cw-b' }, 'planner'), { deepPack: true, fastPack: false });
+  assert.deepEqual(tandemRows({ basalt: 'cw-b', deep: 'reviewer' }, 'cw-b'), { deepPack: false, fastPack: true });
+  assert.deepEqual(tandemRows({ basalt: '', deep: '' }, 'planner'), { deepPack: false, fastPack: false });
 });

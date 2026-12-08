@@ -153,10 +153,42 @@ public partial class MainWindow
             presets = WebPresetsBody(s, shown, shared),
             purpose = Purposes.Of(card.Config.Purpose).Id, // the Purpose select: these items, as the desktop header's
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }),
+            tandem = WebTandem(card.Role), // the Tandem rows
         };
     }
 
-    // POST /api/worker/{role}/...: remove, rename and shown on the UI thread; the rest read the worker's GGUF first.
+    // Tandem mode's rows (Tandem.cs): the agent's setting, the agents it may hand to, this PC's Basalt packs and the Basalt agent ("": none).
+    private object WebTandem(string role)
+    {
+        var t = _settings.Tandem.GetValueOrDefault(role) ?? new TandemSetting();
+        return new
+        {
+            on = t.On, deep = t.Deep, deepPack = t.DeepPack, fastPack = t.FastPack, auto = t.Auto,
+            agents = _cards.Where(c => c.Role != role).Select(c => new { id = c.Role, name = c.Title }).ToList(),
+            packs = Basalt.FindPacks(BasaltModelsDir).Select(p => new { path = p, name = Basalt.PackName(p) }).ToList(),
+            basalt = _cards.FirstOrDefault(c => BasaltWorker(c.Role))?.Role ?? "",
+        };
+    }
+
+    // POST /api/worker/{role}/tandem: the whole setting. A switch that is not a JSON bool, a partner that is not another agent, or a
+    // pack that is not one of this PC's ("" is whatever Basalt runs): 400, nothing saved.
+    private (int, object) WebSaveTandem(RoleCard card, JsonElement body)
+    {
+        string? Text(string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        if (WebFlag(body, "on") is not { } on || WebFlag(body, "auto") is not { } auto)
+            return (400, new { error = "Tandem mode and Automatic swaps take true or false" });
+        if (Text("deep") is not { } deep || deep.Length > 0 && (deep == card.Role || !AgentExists(deep)))
+            return (400, new { error = "Pick another agent to hand hard spots to" });
+        var packs = Basalt.FindPacks(BasaltModelsDir);
+        if (Text("deepPack") is not { } deepPack || Text("fastPack") is not { } fastPack || new[] { deepPack, fastPack }.Any(p => p.Length > 0 && !packs.Contains(p, StringComparer.OrdinalIgnoreCase)))
+            return (400, new { error = "No such Basalt pack on this PC" });
+        _settings.Tandem[card.Role] = new() { On = on, Deep = deep, DeepPack = deepPack, FastPack = fastPack, Auto = auto };
+        _settings.Save();
+        WebRefreshTab(card);
+        return WebOk;
+    }
+
+    // POST /api/worker/{role}/...: remove, rename, shown and tandem on the UI thread; the rest read the worker's GGUF first.
     private async Task<(int, object)> WebWorkerPost(string rest, JsonElement body)
     {
         var cut = rest.IndexOf('/');
@@ -172,8 +204,8 @@ public partial class MainWindow
             "primary" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebUsePrimary(role, WebField(body, "model").Trim()))),
             "remote" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebApplyRemote(role, body))),
             "preset/apply" or "preset/save" or "preset/delete" => await WebPreset(role, action["preset/".Length..], body),
-            "remove" or "rename" or "shown" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
-                : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : WebShowWorker(card, body)),
+            "remove" or "rename" or "shown" or "tandem" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
+                : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : action == "tandem" ? WebSaveTandem(card, body) : WebShowWorker(card, body)),
             "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
             "vram" => await WebWithWorker(role, (s, bases, gguf) => WebVram(s, bases, gguf, body)),
             "model" => await WebPickModel(role, WebField(body, "label")),
@@ -848,6 +880,26 @@ public partial class MainWindow
             var bad = await Send("/api/worker/planner/save", """{"fields":{"temperature":"hot"}}""");
             if (bad.Status != 400 || bad.Body?["errors"]?["temperature"] is null)
                 return Fail($"a bad value: {bad.Status} {bad.Body}");
+
+            // Tandem mode's rows: LEAD's setting and the other agents; a non-bool switch or an unknown partner 400 with nothing saved; a
+            // valid save kept, and the composer's "Next message: <partner>" then shown and set (a non-bool 400)
+            var tp = await Send("/api/worker/planner");
+            if (tp.Body?["tandem"] is not { } tw || tw["on"]?.GetValue<bool>() != false || tw["auto"]?.GetValue<bool>() != true || tw["packs"] is not JsonArray
+                || tw["agents"]?.AsArray().Any(x => x?["id"]?.ToString() == custom) != true || tw["agents"]!.AsArray().Any(x => x?["id"]?.ToString() == "planner"))
+                return Fail($"the Tandem rows: {tp.Body?["tandem"]}");
+            string Tandem(string on, string deep) => $$"""{"on":{{on}},"deep":"{{deep}}","deepPack":"","fastPack":"","auto":false}""";
+            if ((await Send("/api/worker/planner/tandem", Tandem("\"yes\"", custom))).Status != 400 || (await Send("/api/worker/planner/tandem", Tandem("true", "nobody"))).Status != 400
+                || (await Send("/api/worker/planner/tandem", Tandem("true", "planner"))).Status != 400 || AppSettings.Load().Tandem.ContainsKey("planner") || _settings.Tandem.ContainsKey("planner"))
+                return Fail("a bad Tandem save was not refused, or saved something");
+            if ((await Send("/api/worker/planner/tandem", Tandem("true", custom))).Status != 200 || AppSettings.Load().Tandem.GetValueOrDefault("planner") is not { On: true, Auto: false } kept || kept.Deep != custom)
+                return Fail("a valid Tandem save");
+            var tc = await Send("/api/composer", """{"worker":"planner"}""");
+            if (tc.Body?["tandem"]?["partner"]?.ToString() != "Phone worker" || (await Send("/api/composer", """{"tandemNext":1}""")).Status != 400 || _settings.TandemNextDeep
+                || (await Send("/api/composer", """{"tandemNext":true}""")).Body?["tandemNext"]?.GetValue<bool>() != true || !_settings.TandemNextDeep)
+                return Fail($"Next message: {tc.Status} {tc.Body?["tandem"]}");
+            _settings.TandemNextDeep = false;
+            _settings.Tandem.Remove("planner");
+            _settings.Save();
 
             var v = await Send(w + "/vram", """{"fields":{"max_seq_length":"8192"}}""");
             if (v.Status != 200 || v.Body is not JsonObject vram || !vram.ContainsKey("gpu") || vram["gpu"] is not null || vram["whole"] is not null || !vram.ContainsKey("gpuTotal"))

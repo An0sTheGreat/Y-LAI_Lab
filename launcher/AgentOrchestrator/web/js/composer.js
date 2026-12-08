@@ -76,6 +76,8 @@ if (typeof document !== 'undefined') {
     $('#researchchip').classList.toggle('on', !!o.research);
     $('#workerchip span').textContent = o.workers.find(w => w.role === o.worker)?.name || o.worker || 'Lead';
     drawPurpose(o);
+    $('#tandemrow').hidden = !o.tandem; // Tandem mode's hand-over: only while the target has Tandem on with a partner
+    if (o.tandem) $('[data-tandem-next]').textContent = 'Next message: ' + o.tandem.partner;
     $('#grantedrow').hidden = !o.granted?.length;
     $('#grantedchips').replaceChildren(...drawGranted(o.granted || [], set));
     if (!workerPop.classList.contains('hidden')) drawWorkers();
