@@ -2,7 +2,7 @@
 
 **Look reference (approved by the owner 2026-12-07):** `docs/concepts/web-code-chat-concept.html`. The concept decides look and
 layout only; every existing feature, setting and screen of the phone app stays (`docs/concepts/README.md`, the rule for building
-from a concept). the owner: "all of my requested changes to the UI should be retained across all currently available features" —
+from a concept). The owner: "all of my requested changes to the UI should be retained across all currently available features" —
 apply each rule below to every screen it touches, not only the ones the concept draws (20 views: chats, chat, code, images,
 skills, settings and its pages, system, browser, memory, knowledge, usage, voice, about, agents, remote API...).
 

@@ -106,13 +106,13 @@ extraction can finish (Task 3, Step 4).
    read one JSON line back, like `BuildApiTargetStartInfo`. No SQLite in C#.
 6. **Digest runs on demand** from the Knowledge page ("Fetch now"), or from `--digest`. Scheduled digests come in phase 5,
    which owns the schedule.
-7. **the owner's time UI** (a maximum time he types, split between working hours and training hours) goes in **phase 3**,
+7. **The owner's time UI** (a maximum time he types, split between working hours and training hours) goes in **phase 3**,
    because training hours begin with the sleep step there. It replaces the spec's fixed 20h/4h, and the defaults stay as
    settings. Phase 2 has no Learning page.
 
 ## Downloads
 
-None. Feeds are fetched only when the user adds them. The smoke check needs one public feed: the owner's choice, his open
+None. Feeds are fetched only when the user adds them. The smoke check needs one public feed: The owner's choice, his open
 question "Which feeds should it follow first?".
 
 ---
@@ -186,7 +186,7 @@ to `--learn`).
 ### Task 2b: starter feeds and any URL (the owner's ruling, 2026-11-29)
 
 Ruling, verbatim: "Sure let's do those two for now, with the capacity for the user to input more news URLs or other URLs the
-user would like the LLM to learn from". the owner approved fetching both starter feeds.
+user would like the LLM to learn from". The owner approved fetching both starter feeds.
 
 **Files:** Modify `knowledge.py`, `test_knowledge.py` and `learning.py`:
 - DEFAULTS gain `starter_feeds` = `["https://feeds.bbci.co.uk/news/world/rss.xml", "https://news.ycombinator.com/rss"]`

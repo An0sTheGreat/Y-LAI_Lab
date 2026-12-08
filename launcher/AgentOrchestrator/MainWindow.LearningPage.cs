@@ -12,7 +12,7 @@ using System.Windows.Controls.Primitives;
 
 namespace AgentOrchestrator;
 
-// The Learning page (the sidebar's Learning, a third page of LearningView): the owner's time setting (max_hours and work_hours in
+// The Learning page (the sidebar's Learning, a third page of LearningView): The owner's time setting (max_hours and work_hours in
 // <learning>\settings.json; training is the rest), the --learn run (Start, and Stop through the STOP file), the student's builds
 // (builds.py list / rollback), the newest night report and the training runtime.
 public partial class MainWindow

@@ -1,6 +1,6 @@
 # Pictures a model makes show in the chat (short design)
 
-**Why:** a chat that makes a chart or picture (with code, a skill, a tool) only says "saved to C:\...\x.png". the owner wants
+**Why:** a chat that makes a chart or picture (with code, a skill, a tool) only says "saved to C:\...\x.png". The owner wants
 the picture placed in the conversation where it belongs, as ChatGPT does, on the PC and on the phone.
 
 **Today:** both chat views already draw `![alt](C:\path.png)` inline (desktop `Markdown.cs` `LocalPicture`/`PictureElement`,

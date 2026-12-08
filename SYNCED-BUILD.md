@@ -214,11 +214,11 @@ section 9 states, the order inside each build step, and the migration mechanics,
 ## 15. Decisions log
 
 - 2026-12-04, the owner: approach 1 (one sync system run by the primary).
-- the owner: Synced = inference on the primary, work (files, tools) on the device; Remote = everything on the primary.
-- the owner: Local/Synced list only this device's chats; Remote lists only the primary's.
-- the owner: primary offline -> banner with Switch to Local, nothing automatic (option A).
-- the owner: changing the primary -> old Synced profile copied over first, new primary's own setup kept as Local (option A).
-- the owner: the phone picks the device to work on, and that device's mode (Local or Synced).
+- The owner: Synced = inference on the primary, work (files, tools) on the device; Remote = everything on the primary.
+- The owner: Local/Synced list only this device's chats; Remote lists only the primary's.
+- The owner: primary offline -> banner with Switch to Local, nothing automatic (option A).
+- The owner: changing the primary -> old Synced profile copied over first, new primary's own setup kept as Local (option A).
+- The owner: the phone picks the device to work on, and that device's mode (Local or Synced).
 - My calls (the owner may overrule): the phone's mode choice is the device's own mode (shared with its screen); record per setting key; old endpoints kept one release with a protocol version; each
   build step shippable; TTS/dictation stay on the device; primary has no Local profile while primary; device-bound parts
   of records as in 5.1.

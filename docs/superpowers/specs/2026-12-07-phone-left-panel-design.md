@@ -4,7 +4,7 @@ Approved by the owner on 2026-12-07 ("Correct - build it").
 
 ## Why
 
-The phone web app has a separate Chats page; the desktop app keeps every conversation in its left sidebar. the owner wants
+The phone web app has a separate Chats page; the desktop app keeps every conversation in its left sidebar. The owner wants
 the phone's left panel to look almost like the desktop's (his screenshot of the desktop sidebar is the reference), and the
 app to open to a new chat.
 

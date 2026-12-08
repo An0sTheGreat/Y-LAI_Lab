@@ -13,3 +13,10 @@ dist/api_key.txt
 spikes/**/.venv/
 spikes/**/out/
 spikes/**/unsloth_compiled_cache/
+
+# kept on this PC, not in the repo (personal notes, the old exe name, the Strata launcher)
+dist/Agent Orchestrator.exe
+*.exe.lnk
+dist/Strata.bat
+.ai_documents/
+project_preferences.md

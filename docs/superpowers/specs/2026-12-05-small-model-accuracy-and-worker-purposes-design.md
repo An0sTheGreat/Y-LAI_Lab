@@ -4,7 +4,7 @@ Date: 2026-12-05. Status: draft for the owner's approval.
 
 ## Why
 
-the owner runs small local models (Qwen 3.8 Flash Next on Basalt/Strata, 27B GGUFs on llama-server) as Agent Orchestrator's
+The owner runs small local models (Qwen 3.8 Flash Next on Basalt/Strata, 27B GGUFs on llama-server) as Agent Orchestrator's
 workers. Small models follow the first few instructions closely and lose the rest, get confused by long tool lists, and
 pay heavily when a long conversation has to be re-read because the start of the prompt changed. The goal is answers that
 are more accurate and turns that are faster, without the user having to hand-tune each worker. A worker should be set up

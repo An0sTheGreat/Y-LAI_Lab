@@ -1,7 +1,7 @@
 # Memory as a "remember" skill — design (short)
 
 ## Why
-the owner: memory "isn't really working that well anymore". Today the engine saves automatically after every Chat turn by
+The owner: memory "isn't really working that well anymore". Today the engine saves automatically after every Chat turn by
 asking the model to pull facts out of the user's last message alone, so "remember that" never sees what "that" is,
 small models often return no usable JSON or save trivia, and nothing tells the user what was kept. Recall is a keyword
 search on any 3+ letter word, so unrelated items come back and decisions rarely do.

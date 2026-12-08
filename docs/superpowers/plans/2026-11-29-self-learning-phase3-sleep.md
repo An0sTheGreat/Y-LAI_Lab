@@ -37,7 +37,7 @@ hours and training hours.
 - "Where it fits in the app": training runtime, trainer interface, tests, Learning page.
 
 Phase 0 findings: `spikes/phase0-lora/README.md` "For phase 3" (noise floor 5.6%; train on the student's own verified
-successes). the owner's ruling of 2026-11-29: the time UI.
+successes). The owner's ruling of 2026-11-29: the time UI.
 
 ## Phase 3 restated
 
@@ -93,7 +93,7 @@ successes). the owner's ruling of 2026-11-29: the time UI.
 
 ## Decisions (mine, for your review)
 
-1. **the owner's time setting** (replaces the fixed 20h/4h). Three settings: `max_hours` (24), `work_hours` (20) and
+1. **The owner's time setting** (replaces the fixed 20h/4h). Three settings: `max_hours` (24), `work_hours` (20) and
    `sleep_hours`, which is always `max_hours − work_hours` and is derived on save, never stored on its own.
    - The Learning page has a "Maximum time" box (hours; the owner types any value from 1 to 168) and a working-hours slider
      plus box from 0 to the maximum. Training hours shows the remainder.
@@ -172,7 +172,7 @@ successes). the owner's ruling of 2026-11-29: the time UI.
    it. Test: `test_exam_items_never_in_dataset`.
 3. **Rollback when the parent build was pruned, or when there is no parent.** Rolling back to "base" (null) is allowed, and
    pruning never deletes the live build or its parent. Test: `test_prune_keeps_live_and_parent`.
-4. **the owner types a maximum below the working hours, 0, a negative number or text.** The page refuses it inline. The engine
+4. **The owner types a maximum below the working hours, 0, a negative number or text.** The page refuses it inline. The engine
    clamps `work_hours` to `[0, max_hours]`, and treats a non-number as the default. Tests: launcher self-test and
    `test_time_split_clamps`.
 5. **The sleep window ends mid-exam.** The night stops at the next step boundary, keeps the live build, and reports "out of
@@ -392,7 +392,7 @@ could not be measured, because no build was promoted in the smoke run (below). I
 Phase 3 was approved as built. It was published as c01bef6, built from c2fc2e0.
 
 **Owed, not blocking:**
-- The real-size three-night run. the owner plans a test of about 6 hours later.
+- The real-size three-night run. The owner plans a test of about 6 hours later.
 - A live rollback check.
 - The live-versus-trained calibration pair.
 

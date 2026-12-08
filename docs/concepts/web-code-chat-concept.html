@@ -376,7 +376,7 @@ const files = () => `
   <p class="sect">CHANGES</p>
   <div class="file">${ic('file', 'sm')} inventory.py <span class="add">+403 −0</span></div>
   <div class="file">${ic('file', 'sm')} test_inventory.py <span class="add">+637 −0</span></div>`;
-const TABS = [['finance.yahoo.com', 'finance.yahoo.com/quote/ANT/chart?range=1mo'], ['localhost:5173', 'localhost:5173/inventory'], ['ANT_chart.png', 'C:/Users/owner/ANT_analysis/ANT_chart.png']];
+const TABS = [['finance.yahoo.com', 'finance.yahoo.com/quote/ANT/chart?range=1mo'], ['localhost:5173', 'localhost:5173/inventory'], ['ANT_chart.png', 'C:/Users/the owner/ANT_analysis/ANT_chart.png']];
 const browser = (compact = false) => {
   const [, url] = TABS[S.tab];
   return `<div class="bx">
@@ -413,7 +413,7 @@ const bxControls = () => `
         <div class="row"><span class="grow">Let the model use mouse and keyboard<small>Its own pointer and keys; yours stay free.</small></span><button class="sw ${S.mouse ? 'on' : ''}" data-act="mouse"></button></div>
       </div>`;
 const run = () => `<div style="padding:8px;font-size:12.5px;color:var(--muted)"><div class="tool"><span class="dot"></span> Item 2 of 4 · tests PASS · recorded in STATE.md</div><div class="tool"><span class="dot" style="background:var(--amber)"></span> Item 3 of 4 · writing the CLI</div></div>`;
-const terminal = () => `<div class="term"><div class="term-out"><span class="dim">PowerShell · C:\Users\owner\Downloads</span>
+const terminal = () => `<div class="term"><div class="term-out"><span class="dim">PowerShell · C:\Users\the owner\Downloads</span>
 PS&gt; python -m unittest test_inventory -q
 <span class="ok">Ran 84 tests in 0.412s</span>
 <span class="ok">OK</span>

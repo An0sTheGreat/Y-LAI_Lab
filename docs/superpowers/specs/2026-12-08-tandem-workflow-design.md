@@ -5,7 +5,7 @@ Status: approved by the owner 2026-12-08 (no project runs in Tandem). Replaces t
 (`tandem` request map, `tandem_swap`, `tandem_ready`, the `tandem` status event) and tuning stay as they are.
 
 ## Why
-Tandem shipped (publish da638a7) as a section on every agent's page. the owner wants it to be a **workflow**, chosen the
+Tandem shipped (publish da638a7) as a section on every agent's page. The owner wants it to be a **workflow**, chosen the
 way Lead + Reviewer and the others are chosen, with its own agent (PARTNER). He also wants any agent to run on Basalt
 or Strata without needing a separate "Basalt" or "Strata" agent, so that Lead and Partner can both be Basalt or both
 be Strata with different presets (Qwen4 as Lead, Flash Next as Partner).

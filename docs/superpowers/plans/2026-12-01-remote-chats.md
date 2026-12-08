@@ -26,7 +26,7 @@ catalog endpoint.
 - The phone app keeps working unchanged except where Task 1 extends it.
 - Every remote chat shows the strip "Running on <PC name>: files and tools are that PC's".
 - The "Runs on" picker resets to This PC for every new chat.
-- the owner is using Strata: building and smoke runs are fine; never quit, publish or restart the running app, and never
+- The owner is using Strata: building and smoke runs are fine; never quit, publish or restart the running app, and never
   start or stop Strata, until the owner says so.
 - Checks per memory "Minimal testing": the narrowest smoke that proves the task, run minimized behind other windows.
 
