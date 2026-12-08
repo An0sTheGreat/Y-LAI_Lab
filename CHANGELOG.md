@@ -4,6 +4,14 @@ What changed in each published version, newest first. The in-app updater shows t
 with the first 7 characters of the commit the publish was built from (the commit named in "Publish the launcher built from
 <sha>"), then the date: `## 1a2b3c4 — 2026-12-04`. Below it, short plain-language bullets.
 
+## ec70cd7 — 2026-12-07
+- The app is now called Y-LAI Lab: the window, the tray, the phone app and the program file (Y-LAI Lab.exe). Your old shortcuts and taskbar pins still open it.
+- Your data moves to the Y-LAI Lab folder by itself on first start, with nothing to redo; the old folder name still leads to it. Start with Windows follows the new name.
+- Windows may ask once to let Y-LAI Lab through the firewall, because the program's name changed. Allow it so your other PCs and the phone can connect.
+- The PC app uses the Geist font for text and titles, and Geist Mono for code and numbers.
+- When a worker's purpose has turned off a tool your message needs (making pictures, the browser), the model asks, and you can turn it on for this message or for the whole conversation. Tools you turned on show as chips you can remove.
+- The worker menu (To: …) has a Purpose picker, as the phone has.
+
 ## a45d2ff — 2026-12-07
 - A new worker purpose, Images: the worker makes and edits pictures with your image model (an attached photo included) instead of trying to install software or download models.
 - The phone app's options menu (the sliders button) has a Purpose row: change what the chat's worker is for without opening its settings.
