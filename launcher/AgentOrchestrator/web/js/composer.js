@@ -61,7 +61,7 @@ export function pickerModel(o) {
   const listFor = id => id === 'lead' ? o.workers : o.agents || o.workers;
   const nameOf = r => [...o.workers, ...o.agents || []].find(w => w.role === r)?.name || r;
   const columns = WORKFLOW_ROLES[workflow].map(id => ({ id, title: ROLES[id][0], key: ROLES[id][1],
-    rows: listFor(id).map(w => ({ role: w.role, name: w.name, detail: w.detail || '', engine: w.engine || '', on: w.role === roles[id] })) }));
+    rows: listFor(id).map(w => ({ role: w.role, name: w.name, detail: w.detail || '', engine: w.engine || '', on: w.role === roles[id], load: id === 'lead' && w.engine !== 'API' })) })); // Load: the Lead's local agents, as the PC
   const notes = [];
   const solo = workflow === 'tandem' && roles.partner === roles.lead;
   if (workflow === 'tandem') notes.push(solo ? { text: `Same agent on both sides: ${nameOf(roles.lead)} works alone.`, accent: true }
@@ -169,10 +169,14 @@ if (typeof document !== 'undefined') {
   // A pick keeps the menu open (another column may want one too).
   const roleColumns = m => h('div', { class: 'rolecols', dataset: { n: String(m.columns.length) } }, ...m.columns.map(c => h('div', { class: 'rolecol' },
     h('p', { class: 'rolehead' }, c.title), ...c.rows.map(r =>
-      h('button', { class: 'rolerow' + (r.on ? ' on' : ''), role: 'menuitemradio', 'aria-checked': String(r.on), onclick: () => { if (!r.on) set({ [c.key]: r.role }); } },
-        h('span', { class: 'rolecheck' }, r.on ? icon('check', 'ic sm') : null),
-        h('span', { class: 'roletext' }, h('b', null, r.name), r.detail ? h('small', null, r.detail) : null),
-        r.engine ? h('span', { class: engineClass(r.engine) }, r.engine) : null)))));
+      h('div', { class: 'rolerow' + (r.on ? ' on' : '') },
+        h('button', { class: 'rolepick', role: 'menuitemradio', 'aria-checked': String(r.on), onclick: () => { if (!r.on) set({ [c.key]: r.role }); } },
+          h('span', { class: 'rolecheck' }, r.on ? icon('check', 'ic sm') : null),
+          h('span', { class: 'roletext' }, h('b', null, r.name), r.detail ? h('small', null, r.detail) : null),
+          r.engine ? h('span', { class: engineClass(r.engine) }, r.engine) : null),
+        r.load ? h('button', { class: 'roleload', 'aria-label': 'Load ' + r.name, title: 'Load', onclick: () => loadAgent(r) }, icon('download', 'ic sm')) : null)))));
+  // Load: the PC starts loading the agent's model (202); a busy PC (a reply, a run or another load) answers 409, shown as it says.
+  const loadAgent = r => api.post('/api/worker/' + encodeURIComponent(r.role) + '/load', {}).then(() => toast('Loading ' + r.name + '…'), fail);
   const pickerNotes = m => m.notes.map(n => h('p', { class: 'rolenote' + (n.accent ? ' accent' : '') }, n.text));
   const toggle = (on, label, onclick) => h('button', { class: 'switch sm' + (on ? ' on' : ''), 'aria-label': label, onclick });
   const pickSection = (label, ...kids) => h('div', { class: 'picksect' }, label ? h('p', { class: 'rolehead' }, label) : null, ...kids);

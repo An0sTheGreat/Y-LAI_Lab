@@ -1228,8 +1228,11 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
   .rolecols[data-n="3"] { --n: 1; }
   .rolecols[data-n="3"] .rolecol + .rolecol { border-left: 0; padding-left: 0; margin-left: 0; border-top: 1px solid rgba(255, 255, 255, .07); padding-top: 8px; margin-top: 6px; }
 }
-:is(#workerpop, #workerchips) .rolerow { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 6px; border-radius: var(--r-ctl); text-align: left; }
+:is(#workerpop, #workerchips) .rolerow { display: flex; align-items: center; border-radius: var(--r-ctl); }
 :is(#workerpop, #workerchips) .rolerow:hover { background: var(--hover); }
+:is(#workerpop, #workerchips) .rolepick { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: auto; padding: 7px 6px; text-align: left; background: none; }
+:is(#workerpop, #workerchips) .roleload { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; margin-right: 2px; border-radius: 7px; color: var(--muted); background: none; }
+:is(#workerpop, #workerchips) .roleload:hover { color: var(--text); background: var(--field); }
 :is(#workerpop, #workerchips) .rolerow.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .rolecheck { width: 14px; flex: none; color: var(--accent); display: grid; place-items: center; }
 .roletext { flex: 1; min-width: 0; }

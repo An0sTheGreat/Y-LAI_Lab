@@ -134,6 +134,12 @@ test('the Lead column lists the workers; the other columns list agents, with a r
   assert.deepEqual(m.columns[1].rows.filter(r => r.on).map(r => r.name), ['Reviewer']);
 });
 
+test('Load: only the Lead column, and never on an API agent (as the PC)', () => {
+  const m = pickerModel({ ...base, workflow: 'tandem', roles: { lead: 'planner', partner: 'partner' } });
+  assert.deepEqual(m.columns.map(c => c.rows.map(r => [r.role, r.load])),
+    [[['planner', true], ['partner', false], ['cw', true]], [['planner', false], ['partner', false], ['cw', false]]]);
+});
+
 test("an engine's badge class", () => {
   assert.deepEqual(['Basalt', 'Strata', 'llama.cpp', 'API'].map(engineClass), ['eng basalt', 'eng strata', 'eng llamacpp', 'eng api']);
 });
