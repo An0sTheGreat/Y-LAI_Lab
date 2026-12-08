@@ -2879,6 +2879,61 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
         self.assertNotIn("IMAGE GENERATION", log[0]["system"])
 
+    GEN = {"model": "Z", "style": "z-image-turbo", "width": 512, "height": 512, "negative": False, "unload_chat": False}
+    CODER = [{"id": "coding1", "title": "Coder", "kind": "specialist", "description": "d", "system_prompt": "", "purpose": "coding",
+              "base_url": "http://x", "expected_model_contains": "m"}]
+
+    def asked_chat(self, answer, replies, request=None):
+        """A Coding worker's chat turn with Image Gen on; the launcher answers every approval with `answer`."""
+        sent = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: sent.append((event, d)) or answer):
+            _, log, events, *_ = self.chat({"worker": "coding1", "messages": self.MSGS, "image_gen": self.GEN, **(request or {})},
+                                           {"coding1": replies}, workers=self.CODER)
+        return log, events, sent
+
+    def test_ask_for_tool_is_offered_only_when_the_purpose_drops_tools(self):
+        names = lambda log: [t["function"]["name"] for t in log[0]["tools"]]
+        log, *_ = self.asked_chat(None, ["ok"])
+        self.assertNotIn("generate_image", names(log))
+        ask = next(t for t in log[0]["tools"] if t["function"]["name"] == "ask_for_tool")["function"]
+        self.assertIn("generate_image:", ask["description"])
+        self.assertIn("browser:", ask["description"])
+        _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS, "image_gen": self.GEN})  # Default drops nothing
+        self.assertNotIn("ask_for_tool", names(log))
+        self.assertIn("generate_image", names(log))
+
+    def test_a_granted_tool_joins_the_turn_and_a_conversation_grant_is_reported(self):
+        for scope in ("conversation", "message"):
+            log, events, sent = self.asked_chat({"allow": True, "scope": scope},
+                                                [tool_call("ask_for_tool", tool="generate_image", reason="a logo"), "ok"])
+            self.assertEqual(sent, [("approval", {"kind": "tool", "detail": "making pictures", "reason": "a logo", "key": "generate_image"})])
+            self.assertIn("generate_image", [t["function"]["name"] for t in log[1]["tools"]])
+            granted = [d for e, d in events if e == "tool_granted"]
+            self.assertEqual(granted, [{"tool": "generate_image"}] if scope == "conversation" else [], scope)
+
+    def test_a_refused_or_unknown_tool_request_is_answered_without_a_prompt_twice(self):
+        ask = tool_call("ask_for_tool", tool="generate_image", reason="a logo")
+        log, events, sent = self.asked_chat({"allow": False}, [ask, ask, "ok"])
+        self.assertEqual(len(sent), 1)  # the second request for it is answered without asking again
+        results = [d["result"] for e, d in events if e == "tool" and d["name"] == "ask_for_tool"]
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all("declined" in r for r in results), results)
+        self.assertNotIn("generate_image", [t["function"]["name"] for t in log[-1]["tools"]])
+        log, events, sent = self.asked_chat({"allow": True, "scope": "message"}, [tool_call("ask_for_tool", tool="browser_x"), "ok"])
+        self.assertEqual(sent, [])
+        self.assertTrue([d["result"] for e, d in events if e == "tool"][0].startswith("ERROR"))
+
+    def test_granted_tools_from_the_request_are_offered_from_the_start(self):
+        delegate = tool_call("delegate", worker="implementer", brief="b")
+        log, _, sent = self.asked_chat(None, [delegate, "ok"], {"granted_tools": ["generate_image"]})
+        self.assertEqual(sent, [])
+        self.assertIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
+        self.assertIn("IMAGE GENERATION", log[0]["system"])
+        worker = next(c for c in log if c["model"] == "implementer-model")
+        self.assertNotIn("generate_image", [t["function"]["name"] for t in worker["tools"] or []])
+        log, *_ = self.asked_chat(None, ["ok"])  # a turn without them starts with none
+        self.assertNotIn("generate_image", [t["function"]["name"] for t in log[0]["tools"]])
+
     def test_voice_turn_speaks_plainly_and_keeps_its_tools(self):
         request = {"worker": "planner", "messages": self.MSGS, "search": True, "sandbox": {"super_access": True}}
         code, log, events, *_ = self.chat({**request, "voice": True}, {"planner": ["Sure. What colour?"]})
@@ -3351,6 +3406,16 @@ class CodeTests(unittest.TestCase):
     def test_code_prompt_tells_the_model_to_show_saved_pictures(self):
         _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
         self.assertIn(orchestrator.SHOW_PICTURES_NOTE, log[0]["system"])
+
+    def test_a_code_lead_granted_tool_joins_its_running_loop(self):
+        self.config["roles"]["planner"]["purpose"] = "coding"  # drops browser in Code
+        sent = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: sent.append(d) or {"allow": True, "scope": "message"}):
+            _, log, events, _ = self.code({"action": "chat", "messages": self.MSGS},
+                                          {"planner": [tool_call("ask_for_tool", tool="browser", reason="check the page"), "done"]})
+        self.assertEqual([(d["kind"], d["detail"]) for d in sent], [("tool", "the browser")])
+        self.assertIn("browser", [t["function"]["name"] for t in log[1]["tools"]])
+        self.assertNotIn("tool_granted", [e for e, _ in events])
 
     def test_code_prompt_start_is_stable_across_turns(self):
         _, first, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})

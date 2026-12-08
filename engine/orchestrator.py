@@ -1037,10 +1037,18 @@ def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None 
     return next((p for p in found if p["id"] == own), found[0])
 
 
+GRANTED_TOOLS: set[str] = set()  # the turn's request granted_tools: the conversation's grants (main clears it after the turn)
+TOOL_PLAIN = {"generate_image": "making pictures", "browser": "the browser", "computer": "computer control",
+              "delegate": "handing work to other workers"}  # the approval card's words; any other tool: its name, spaced
+TOOL_JOBS = {"generate_image": "make and edit pictures", "browser": "open and read web pages", "computer": "use the PC's apps",
+             "delegate": "hand work to another worker"}  # ask_for_tool's list; any other tool: its own description's first sentence
+
+
 def purpose_drops(purpose: dict[str, Any], surface: str) -> set[str]:
-    """The tool names the purpose drops on this surface ("chat" or "code"). In Code the lead always keeps its file tools,
-    todo, run_checks, run_command and delegate."""
-    return set(purpose["drop_chat" if surface == "chat" else "drop_code"]) - (CODE_KEEPS if surface == "code" else set())
+    """The tool names the purpose drops on this surface ("chat" or "code"), less the conversation's GRANTED_TOOLS. In Code
+    the lead always keeps its file tools, todo, run_checks, run_command and delegate. Only the answering model's (the Chat
+    worker's, the Code lead's) tools go through it: a delegated worker never gets the grants."""
+    return set(purpose["drop_chat" if surface == "chat" else "drop_code"]) - (CODE_KEEPS if surface == "code" else set()) - GRANTED_TOOLS
 
 
 def purpose_tools(tools: list[dict[str, Any]], purpose: dict[str, Any], surface: str) -> list[dict[str, Any]]:
@@ -1053,6 +1061,46 @@ def purpose_handlers(handlers: dict[str, Any], purpose: dict[str, Any], surface:
     """`handlers` without the dropped tools': code_loop runs whatever has a handler, offered or not."""
     drop = purpose_drops(purpose, surface)
     return {k: v for k, v in handlers.items() if k not in drop}
+
+
+def purpose_extras(tools: list[dict[str, Any]], handlers: dict[str, Any], purpose: dict[str, Any], surface: str,
+                   notes: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """purpose_tools and purpose_handlers, plus ask_for_tool when the purpose drops a tool this turn has: the model asks the
+    user for it (an approval of kind "tool"). A yes adds the kept-aside tool and handler to the returned list and dict, which
+    code_loop reads each step, so the model can call it next; a yes for the conversation also emits tool_granted (the
+    launcher saves it). A no, or nobody answering, is final for the turn. `notes`: a dropped tool's system note, told with
+    its grant."""
+    drop = purpose_drops(purpose, surface)
+    kept = {t["function"]["name"]: (t, handlers[t["function"]["name"]]) for t in tools
+            if t["function"]["name"] in drop and t["function"]["name"] in handlers}
+    tools, handlers = purpose_tools(tools, purpose, surface), purpose_handlers(handlers, purpose, surface)
+    if not kept:
+        return tools, handlers
+    refused: set[str] = set()
+
+    def ask_for_tool(tool: str, reason: str = "") -> str:
+        tool = str(tool or "").strip()
+        if tool not in kept:
+            raise WorkflowError(f"{tool!r} cannot be asked for; only {', '.join(kept)}")
+        if tool in handlers:
+            return f"{tool} is on: call it."
+        if tool in refused or not (scope := ask_scope("tool", TOOL_PLAIN.get(tool, tool.replace("_", " ")), reason, tool)):
+            refused.add(tool)
+            return f"The user declined {tool}: answer without it, and do not work around it."
+        tools.append(kept[tool][0])
+        handlers[tool] = kept[tool][1]
+        if scope == "conversation":
+            emit("tool_granted", tool=tool)
+        return f"The user turned on {tool} for this {scope}: call it now.{(notes or {}).get(tool, '')}"
+    jobs = "; ".join(f"{n}: {TOOL_JOBS.get(n) or t['function']['description'].split('. ')[0]}" for n, (t, _) in kept.items())
+    tools.append(function_tool("ask_for_tool", f"Ask the user to turn on a tool you do not have, when the request needs it: {jobs}. "
+                               "The user sees your reason and answers yes or no. Never work around a missing tool (installing "
+                               "software, downloading models) instead.",
+                               {"tool": {"type": "string", "enum": list(kept)},
+                                "reason": {"type": "string", "description": "Why the request needs it, in one plain sentence."}},
+                               ["tool", "reason"]))
+    handlers["ask_for_tool"] = ask_for_tool
+    return tools, handlers
 
 
 def lead_purpose(config: dict[str, Any], role: str) -> dict[str, Any]:
@@ -4852,6 +4900,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     if not messages or messages[-1]["role"] != "user":
         raise WorkflowError("Chat request needs messages ending with a user message")
     chat = prompt_text("chat.txt").strip()
+    GRANTED_TOOLS.update(map(str, request.get("granted_tools") or []))  # before any purpose_drops
     tools, handlers, note = request_extras(request)
     turn = with_effort(config, request)  # the model calls of the turn; the quiet title call keeps `config`
     role = str(request.get("worker") or "planner")
@@ -4876,15 +4925,15 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     if pc_tools:
         extras = ([*extras[0], *pc_tools], {**extras[1], **pc_handlers}, note + pc_note)
     purpose = purpose_of(config, role, worker)
-    image_tools, image_handlers, image_note = ([], {}, "") if "generate_image" in purpose_drops(purpose, "chat") else \
-        image_gen_extras(request, not vision_off(turn, role))  # the answering model's only; no note for a tool the purpose drops
-    extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + image_note)
+    image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
+    dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
+    extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
     learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on, memory_used, remembered)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
     TURN_PURPOSE = purpose
-    extras = (purpose_tools(extras[0], purpose, "chat"), purpose_handlers(extras[1], purpose, "chat"), extras[2])
+    extras = (*purpose_extras(extras[0], extras[1], purpose, "chat", {"generate_image": image_note}), extras[2])
     system = chat + SHOW_PICTURES_NOTE + (role_block(config, role, worker) or f"\n\nYou are the {worker['title'] if worker else role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
@@ -5434,8 +5483,16 @@ def ask_user(kind: str, detail: str, reason: str, key: str = "") -> bool:
     """Asks the user through the launcher: an "approval" event, answered by one JSON line on stdin {"id", "allow"}.
     `key` lets the launcher answer later requests of the same kind and key itself (Allow similar for the chat).
     Without a launcher (no --events, or stdin closed) the answer is no."""
+    return ask_scope(kind, detail, reason, key) != ""
+
+
+def ask_scope(kind: str, detail: str, reason: str, key: str = "") -> str:
+    """ask_user, answered with how long the yes holds: the launcher's {"id", "allow", "scope"} gives "message" or
+    "conversation" (a yes without a scope holds for the message); "" for no, no launcher or stdin closed."""
     answer = launcher_call("approval", kind=kind, detail=detail, reason=str(reason or "").strip(), key=key)
-    return answer is not None and answer.get("allow") is True
+    if answer is None or answer.get("allow") is not True:
+        return ""
+    return "conversation" if answer.get("scope") == "conversation" else "message"
 
 
 def launcher_call(event: str, **data: Any) -> dict[str, Any] | None:
@@ -6431,7 +6488,7 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
     purpose = lead_purpose(config, role)
     tools, handlers, note, _ = lead_setup(config, folders, request, role, purpose=purpose)
     system = f"{prompt_text('lead.txt').strip()}{note}{SHOW_PICTURES_NOTE}\n\n{folders_context(folders)}{code_role_block(config, role)}"
-    tools = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL] + tools, purpose, "code")
+    tools[:0] = purpose_tools(CODE_TOOLS + [TODO_TOOL, CHECKS_TOOL, RUN_COMMAND_TOOL, DELEGATE_TOOL], purpose, "code")  # in place: ask_for_tool adds to this list
     messages = with_note(compact_conversation(config, (role,), system, messages, tools, request), todo_note(request))
     emit("chat_stage", role=role, stage="lead", title=display_name(config, role))
     mark, check_edits = auto_checks(role, lambda: handlers["run_checks"]() if "run_checks" in handlers else "")
@@ -6471,9 +6528,9 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     tools, handlers["browser"] = tools + [BROWSER_TOOL], browser_handler(folders, request, not vision_off(config, role))  # the lead's only
     if apps := computer_apps(request):
         tools, handlers["computer"] = tools + [computer_tool(apps)], computer_handler(not vision_off(config, role), computer_asked(request))
-    image_tools, image_handlers, image_note = ([], {}, "") if purpose and "generate_image" in purpose_drops(purpose, "code") else \
-        image_gen_extras(request, not vision_off(config, role))  # the lead's only
-    tools, note = tools + image_tools, note + image_note
+    image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(config, role))  # the lead's only
+    dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
+    tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
     if asked_to_start(request):
         def start_project() -> str:
@@ -6484,7 +6541,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
                     "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
     if purpose:  # a Code turn's purpose (the autonomous project run passes none)
-        tools, handlers = purpose_tools(tools, purpose, "code"), purpose_handlers(handlers, purpose, "code")
+        tools, handlers = purpose_extras(tools, handlers, purpose, "code", {"generate_image": image_note})
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]
 
 
@@ -7289,6 +7346,7 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Code request must be a JSON object")
+    GRANTED_TOOLS.update(map(str, request.get("granted_tools") or []))
     action = request.get("action")
     if action not in ("chat", "write_project"):
         raise WorkflowError(f"Unknown code action {action!r}")
@@ -7391,7 +7449,10 @@ def _run() -> int:
     if args.chat or args.code:
         config = json.loads(load_text(project_root / "config.json"))
         custom_workers(config, warn=True)
-        return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
+        try:
+            return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
+        finally:
+            GRANTED_TOOLS.clear()  # one process runs one turn; a test process runs many
     if args.learn:
         return run_learn(json.loads(load_text(project_root / "config.json") or "{}"), args.learn, args.import_sets)
     if args.learn_calibrate:
