@@ -178,6 +178,9 @@ if (typeof document !== 'undefined') {
   function drawWorkers() {
     const o = opts, m = pickerModel(o), nameOf = r => o.workers.find(w => w.role === r)?.name || r;
     const lead = o.workers.find(w => w.role === m.lead);
+    // the menu opens upward from the box: never taller than the room between the screen's header and the box
+    const top = workerPop.closest('.view')?.querySelector('.vhead')?.getBoundingClientRect().bottom ?? 0;
+    workerPop.style.maxHeight = Math.max(160, Math.min(620, workerPop.parentElement.getBoundingClientRect().top - top - 4)) + 'px';
     const seg = h('div', { class: 'wfseg', role: 'radiogroup', 'aria-label': 'Workflow' }, ...m.workflows.map(w =>
       h('span', { class: w.id === m.workflow ? 'on' : null, role: 'radio', tabindex: '0', 'aria-checked': String(w.id === m.workflow),
         onclick: () => { if (w.id !== m.workflow) set({ workflow: w.id }); },
