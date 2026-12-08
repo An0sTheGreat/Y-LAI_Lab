@@ -187,13 +187,14 @@ public partial class MainWindow
     // leaves out runs as LEAD (the planner), and its tab lists the roles it covers.
     private void RefreshCardVisibility()
     {
-        var chat = ChatShown; // Chat shows LEAD and the agents added to it; Code follows the workflow mode
+        var chat = ChatShown; // Chat shows LEAD (and PARTNER in Tandem) and the agents added to it; Code follows the workflow mode
+        var tandem = _settings.WorkflowMode == "tandem";
         foreach (var card in _cards)
-            card.Hidden = chat ? card.Role != "planner" && !_settings.ChatCards.Contains(card.Role)
+            card.Hidden = card.Role == Tandem.Partner ? !tandem : chat ? card.Role != "planner" && !_settings.ChatCards.Contains(card.Role)
                 : card.IsBuiltIn && card.Role is not ("planner" or "voice") && !_settings.AddedRoles.Contains(card.Role);
         if (CardFor("planner") is { } main)
         {
-            var covered = Roles.Where(r => r == "planner" || !LauncherLogic.FollowerRoles.Contains(r) && CardFor(r) is not { Hidden: false }).Select(RoleName).ToList();
+            var covered = Roles.Where(r => r == "planner" || r != Tandem.Partner && !LauncherLogic.FollowerRoles.Contains(r) && CardFor(r) is not { Hidden: false }).Select(RoleName).ToList();
             main.Covers = covered.Count > 1 ? string.Join(" · ", covered) : ""; // no Covers line for the planner alone
         }
         if (_shownWorker is { Hidden: true })
@@ -203,7 +204,7 @@ public partial class MainWindow
         var firstHelper = true;
         foreach (var card in _cards.Where(c => !c.Hidden))
         {
-            var core = card.Role is "planner" or "voice";
+            var core = card.Role is "planner" or "voice" or Tandem.Partner; // Tandem's PARTNER works with LEAD
             card.GroupStart = !core && firstHelper;
             card.GroupOpacity = core ? 1 : 0.82;
             firstHelper &= core;
@@ -283,8 +284,9 @@ public partial class MainWindow
         LoadModelsButton.IsEnabled = !_chatBusy && !runActive && _loadingRole is null;
         CodeFoldersList.IsEnabled = AddCodeFolderButton.IsEnabled = !_chatBusy && !runActive;
         var hasMd = HasProjectMd();
-        CodeStartButton.Visibility = IsProjectShown ? Visibility.Visible : Visibility.Collapsed; // projects only
-        CodeStartButton.IsEnabled = !_chatBusy && !runActive && _workflowRoot is not null && hasMd && IsProjectShown; // off: Ctrl+Enter starts nothing
+        var runs = IsProjectShown && _settings.WorkflowMode != "tandem"; // projects only, and no project runs in Tandem
+        CodeStartButton.Visibility = runs ? Visibility.Visible : Visibility.Collapsed;
+        CodeStartButton.IsEnabled = !_chatBusy && !runActive && _workflowRoot is not null && hasMd && runs; // off: Ctrl+Enter starts nothing
         CodeProjectButton.Content = IsProjectShown ? "Project  \u25BE" : "Folders…";
         CodeStartButton.ToolTip = hasMd ? "Start or resume the project run in this folder (Ctrl+Enter)"
             : "This folder has no PROJECT.md: create one with a model or add one to start the project";

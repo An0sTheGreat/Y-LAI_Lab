@@ -1635,7 +1635,7 @@ internal static class LauncherLogic
         return found;
     }
 
-    public static readonly string[] BuiltInRoles = ["planner", "implementer", "reviewer"];
+    public static readonly string[] BuiltInRoles = ["planner", "implementer", "reviewer", "partner"]; // partner: the Tandem workflow's
 
     // roles.voice (the chat model of calls): absent or {"same_as": "planner"} runs on MAIN's model.
     public const string Voice = "voice";
@@ -1823,7 +1823,7 @@ internal static class LauncherLogic
         return tight.Count == 0 ? null : $"{files} files per task may not fit {string.Join(" or ", tight)} context";
     }
 
-    public static readonly string[] ReservedTitles = ["PLANNER", "IMPLEMENTER", "REVIEWER", "MAIN", "LEAD", "VOICE"];
+    public static readonly string[] ReservedTitles = ["PLANNER", "IMPLEMENTER", "REVIEWER", "PARTNER", "MAIN", "LEAD", "VOICE"];
 
     // Why a custom worker cannot have this title (reserved, empty or already used by another worker), or null.
     public static string? TitleProblem(string title, string selfId, IEnumerable<WorkerSetting> workers)
@@ -2936,7 +2936,7 @@ internal static class LauncherLogic
                 throw new InvalidOperationException("Preset roles were not applied.");
             var rolesA = JsonNode.Parse(File.ReadAllText(configA))!["roles"]!;
             var presetApplied = JsonNode.Parse(File.ReadAllText(configB))!;
-            if (BuiltInRoles.Any(r => presetApplied["roles"]![r]!.ToJsonString() != rolesA[r]!.ToJsonString()) ||
+            if (BuiltInRoles.Where(r => rolesA[r] is not null).Any(r => presetApplied["roles"]![r]!.ToJsonString() != rolesA[r]!.ToJsonString()) ||
                 presetApplied["validation_commands"]![0]!.ToString() != "b" || (int)presetApplied["roles"]!["extra"]!["x"]! != 1 || presetApplied["roles"]!["compactor"] is not null)
                 throw new InvalidOperationException("Applying a preset must replace the three roles and nothing else.");
             // Role fallbacks: a role not added gets same_as (its keys kept); an added one loses it, and an empty one copies the planner.

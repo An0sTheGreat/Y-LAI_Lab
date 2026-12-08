@@ -1982,9 +1982,9 @@ public partial class MainWindow
             // Options… opens the target's tab. Code: Options… and the lead (with its model), opening the lead's (the Planner's) tab.
             _settings.ChatWorker = "reviewer";
             RefreshChatTarget();
-            if (Dropdown(ChatTargetChip) is not ["Options…", "Lead", "Implementer", "Reviewer*", ..] chatDrop || chatDrop.Count != 1 + _cards.Count(k => !k.Hidden && !LauncherLogic.FollowerRoles.Contains(k.Role)) ||
+            if (Dropdown(ChatTargetChip) is not ["Options…", "Lead", "Implementer", "Reviewer*", ..] chatDrop || chatDrop.TakeWhile(i => !i.EndsWith("'s purpose")).Count() != 1 + _cards.Count(k => !k.Hidden && !LauncherLogic.FollowerRoles.Contains(k.Role)) ||
                 ChatTargetChip.ToolTip as string != chipTip)
-                return Fail("Single chat dropdown");
+                return Fail("Single chat dropdown: " + string.Join("|", Dropdown(ChatTargetChip)) + " cards " + string.Join(",", _cards.Where(k => !k.Hidden).Select(k => k.Role)));
             if (await Open(ChatTargetChip) != reviewer || !reviewer.IsSelected)
                 return Fail("Single chat Options…");
             if (Dropdown(CodeTargetChip) is not ["Options…", "Lead*", ..] codeDrop || codeDrop.Count != 1 + ListedWorkers(_code).Count || (string)CodeTargetChip.Content != "Lead  ▾" ||

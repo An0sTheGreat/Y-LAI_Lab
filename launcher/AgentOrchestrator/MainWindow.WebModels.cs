@@ -97,7 +97,7 @@ public partial class MainWindow
     {
         busy = ModelsWorking,
         purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }), // Add worker's sheet, in the desktop picker's order
-        workers = _cards.Select(c =>
+        workers = _cards.Where(c => c.Role != Tandem.Partner || _settings.WorkflowMode == "tandem").Select(c => // PARTNER: the Tandem workflow's only
         {
             LauncherLogic.RemoteRole? remote;
             try { remote = WebState(c).Remote; }

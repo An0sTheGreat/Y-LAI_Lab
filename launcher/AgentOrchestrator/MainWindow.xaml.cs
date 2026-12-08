@@ -25,7 +25,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow : Window
 {
     // VOICE (the voice role, the chat model of calls) is always shown and runs on MAIN's model until it has its own (FollowsMain).
-    private static readonly string[] Roles = ["planner", "implementer", "reviewer", "voice"];
+    private static readonly string[] Roles = ["planner", "partner", "implementer", "reviewer", "voice"];
 
     private Process? _process;
     private string? _workflowRoot; // not readonly: --ui-smoke (WebAppSmoke) points it at a stand-in engine
@@ -1412,9 +1412,26 @@ public partial class MainWindow : Window
             if (_settings.WorkflowMode != "solo" || AppSettings.Load().WorkflowMode != "solo" || !implementer.Hidden || !reviewer.Hidden || Order() != "LEAD,VOICE" ||
                 RunMode() != "solo" || (string?)RoleConfig("reviewer")?["same_as"] != "planner")
                 return Fail();
+            // Tandem: LEAD, PARTNER, VOICE; Automatic swaps under it; no Start project; the Implementer and Reviewer run as the planner,
+            // PARTNER has its own roles.partner; no per-agent Tandem section on LEAD's page
+            WorkflowTandemRadio.IsChecked = true;
+            await Settle();
+            var partnerCard = CardFor("partner")!;
+            if (_settings.WorkflowMode != "tandem" || AppSettings.Load().WorkflowMode != "tandem" || Order() != "LEAD,PARTNER,VOICE" || TandemAutoRow.Visibility != Visibility.Visible
+                || TandemAutoToggle.IsChecked != true || CodeStartButton.Visibility == Visibility.Visible || RoleConfig("partner") is not JsonObject ownPartner || ownPartner["same_as"] is not null
+                || (string?)RoleConfig("reviewer")?["same_as"] != "planner" || (string?)RoleConfig("implementer")?["same_as"] != "planner" || partnerCard.GroupStart
+                || ModelSettingsBody(main, () => { }, () => { }, "Close") is not { Body: var leadPage } || SmokeFind<ToggleButton>(leadPage, t => "TandemOn".Equals(t.Tag)) is not null)
+                return Fail();
+            TandemAutoToggle.IsChecked = false;
+            TandemAuto_Click(TandemAutoToggle, new RoutedEventArgs());
+            if (AppSettings.Load().TandemAuto)
+                return Fail();
+            (TandemAutoToggle.IsChecked, _settings.TandemAuto) = (true, true);
+            SelectWorker(partnerCard);
             WorkflowDualRadio.IsChecked = true;
             await Settle();
-            if (_settings.WorkflowMode != "dual" || reviewer.Hidden || RunMode() != "dual" || Order() != "LEAD,VOICE,REVIEWER")
+            if (_settings.WorkflowMode != "dual" || reviewer.Hidden || RunMode() != "dual" || Order() != "LEAD,VOICE,REVIEWER" || _shownWorker != main || TandemAutoRow.Visibility == Visibility.Visible
+                || (string?)RoleConfig("partner")?["same_as"] != "planner")
                 return Fail();
             Snap("0-dual");
             // The checks below use all three built-ins. Saved workers with a custom one before VOICE load in the fixed order; a stored
@@ -1427,7 +1444,7 @@ public partial class MainWindow : Window
             var ordered = Order();
             Reload(savedWorkers);
             await Settle();
-            if (ordered != "LEAD,VOICE,IMPLEMENTER,REVIEWER,ORDER W" || _cards.Any(c => c.Hidden) || !TabShown(CardFor("implementer")!) ||
+            if (ordered != "LEAD,VOICE,IMPLEMENTER,REVIEWER,ORDER W" || _cards.Any(c => c.Hidden && c.Role != Tandem.Partner) || !TabShown(CardFor("implementer")!) ||
                 !TabShown(CardFor("reviewer")!) || CardFor("planner")!.HasCovers || _shownWorker != CardFor("planner"))
                 return Fail();
         }
@@ -1967,7 +1984,7 @@ public partial class MainWindow : Window
             _settings.ChatCards.Add(visible.Role);
             await Settle();
             bool Shown(RoleCard card) => WorkerTabs.ItemContainerGenerator.ContainerFromItem(card) is UIElement { Visibility: Visibility.Visible };
-            bool AllShown() => _cards.All(card => !card.Hidden && Shown(card));
+            bool AllShown() => _cards.Where(card => card.Role != Tandem.Partner).All(card => !card.Hidden && Shown(card));
             SelectWorker(CardFor("planner"));
             RefreshCardVisibility();
             await Settle();
@@ -5303,7 +5320,7 @@ public partial class MainWindow : Window
     }
 
     // The roles.<entry> a worker's model is read from: an implementer or reviewer not added runs as the planner.
-    private string ConfigRole(string role) => role is "implementer" or "reviewer" && !_settings.AddedRoles.Contains(role) ? "planner" : role;
+    private string ConfigRole(string role) => role is "implementer" or "reviewer" or "partner" && !_settings.AddedRoles.Contains(role) ? "planner" : role;
 
     // The model id of a built-in role set to a remote API (Settings > Remote API), else null.
     private string? RemoteModel(string role)
@@ -5665,7 +5682,7 @@ public partial class MainWindow : Window
         // Built-ins first in Roles order (LEAD, IMPLEMENTER, REVIEWER, VOICE), then the custom workers in the order added.
         var saved = _settings.Workers.Where(w => w.Id.Length > 0 && (w.Custom || Roles.Contains(w.Id))).ToList();
         // the test build groups them: LEAD and VOICE (always on), then the helpers
-        string[] order = AppSettings.Unified ? ["planner", "voice", "implementer", "reviewer"] : Roles;
+        string[] order = AppSettings.Unified ? ["planner", "partner", "voice", "implementer", "reviewer"] : Roles;
         foreach (var w in order.Select(r => saved.FirstOrDefault(x => x.Id == r && !x.Custom) ?? new WorkerSetting { Id = r }).Concat(saved.Where(x => x.Custom)))
         {
             var card = new RoleCard(w.Id, w.Custom ? w.Title : null, w.Custom) { ModelId = w.ModelId, ModelVariant = w.ModelVariant, Config = w.Clone() };
@@ -6159,7 +6176,7 @@ public partial class MainWindow : Window
     {
         if (_initializing)
             return;
-        var mode = WorkflowTriRadio.IsChecked == true ? "tri" : WorkflowSoloRadio.IsChecked == true ? "solo" : "dual";
+        var mode = WorkflowTriRadio.IsChecked == true ? "tri" : WorkflowSoloRadio.IsChecked == true ? "solo" : WorkflowTandemRadio.IsChecked == true ? "tandem" : "dual";
         if (mode == _settings.WorkflowMode)
             return;
         if (_process is not null || _chatBusy)
@@ -6171,7 +6188,18 @@ public partial class MainWindow : Window
         SetWorkflow(mode);
     }
 
-    private void ShowWorkflowMode() => (_settings.WorkflowMode switch { "tri" => WorkflowTriRadio, "solo" => WorkflowSoloRadio, _ => WorkflowDualRadio }).IsChecked = true;
+    private void ShowWorkflowMode()
+    {
+        (_settings.WorkflowMode switch { "tri" => WorkflowTriRadio, "solo" => WorkflowSoloRadio, "tandem" => WorkflowTandemRadio, _ => WorkflowDualRadio }).IsChecked = true;
+        TandemAutoRow.Visibility = _settings.WorkflowMode == "tandem" ? Visibility.Visible : Visibility.Collapsed; // Automatic swaps: under Tandem only
+        TandemAutoToggle.IsChecked = _settings.TandemAuto;
+    }
+
+    private void TandemAuto_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.TandemAuto = TandemAutoToggle.IsChecked == true;
+        _settings.Save();
+    }
 
     // tri gives the Implementer its own roles.implementer entry back (or a copy of the planner's) and its tab; dual runs it
     // as the planner again ("same_as") and hides it. The Reviewer is in both.
@@ -6183,7 +6211,8 @@ public partial class MainWindow : Window
         RefreshPromptUsage();
         HoldWorkerTab(() =>
         {
-            SyncCustomWorkers(removedRoles: mode switch { "tri" => [], "solo" => ["implementer", "reviewer"], _ => ["implementer"] });
+            SyncCustomWorkers(removedRoles: mode switch { "tri" => ["partner"], "solo" => ["implementer", "reviewer", "partner"], "tandem" => ["implementer", "reviewer"], _ => ["implementer", "partner"] });
+            RefreshChatInput(); // Start project: not in Tandem
             RefreshCardVisibility(); // a hidden tab that was shown hands over to LEAD
             PrefillCards();
         });

@@ -2355,6 +2355,16 @@
                         <TextBlock Text="The lead plans, the implementer writes every change, and the reviewer checks each item." TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="22,4,0,0" />
                         <RadioButton x:Name="WorkflowSoloRadio" GroupName="Workflow" Content="Lead only" Margin="0,8,0,0" Checked="Workflow_Checked" />
                         <TextBlock Text="The lead does everything alone: no implementer, no reviewer. Fastest; best with a strong model." TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="22,4,0,0" />
+                        <RadioButton x:Name="WorkflowTandemRadio" GroupName="Workflow" Content="Tandem (Lead + Partner)" Margin="0,8,0,0" Checked="Workflow_Checked" />
+                        <TextBlock Text="The lead does the work; when it gets stuck its partner takes over, then hands back. No project runs." TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="22,4,0,0" />
+                        <StackPanel x:Name="TandemAutoRow" Margin="22,10,0,0" Visibility="Collapsed">
+                            <DockPanel>
+                                <ToggleButton x:Name="TandemAutoToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" IsChecked="True" Click="TandemAuto_Click" VerticalAlignment="Center"
+                                              AutomationProperties.Name="Automatic swaps" />
+                                <TextBlock Text="Automatic swaps" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="When the Lead gets stuck, its Partner takes over until the problem is fixed. Off: the chat only says it looks stuck." TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,4,0,0" />
+                        </StackPanel>
                     </StackPanel>
                     <!-- Connections: the phone app, sharing models with other PCs and the local API -->
                     <StackPanel Tag="Connections" Visibility="Collapsed">

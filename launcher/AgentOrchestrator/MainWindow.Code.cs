@@ -954,7 +954,7 @@ public partial class MainWindow
     // without one nothing starts and no model is asked to write it; the user adds it (with a model, Add PROJECT.md… or the template).
     private void StartCodeProject()
     {
-        if (!IsProjectShown) // a regular chat, or Projects off: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
+        if (!IsProjectShown || _settings.WorkflowMode == "tandem") // a regular chat, Projects off or Tandem: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
             return;
         if (_startProjectHook is { } hook)
         {
