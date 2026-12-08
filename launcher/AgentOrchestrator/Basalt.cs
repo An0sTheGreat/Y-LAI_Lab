@@ -314,7 +314,7 @@ internal static class Basalt
         Assert(JsonSerializer.Deserialize<BasaltPreset>(JsonSerializer.Serialize(new BasaltPreset { Name = "u", Uncensored = true })) is { Uncensored: true }
             && JsonSerializer.Deserialize<BasaltPreset>("""{"Name":"old","Pack":"p","Vision":false}""") is { Uncensored: false, Vision: false }
             && JsonSerializer.Deserialize<AppSettings>("{}") is { BasaltUncensored: false }, "the presets' Uncensored");
-        Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen"&& Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
+        Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen" && Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
         var head = Strata.ForwardHead(["POST /basalt/v1/chat/completions HTTP/1.1", "Host: a", "Authorization: Bearer share"], "", Prefix);
         Assert(string.Join("|", head!) == "POST /v1/chat/completions HTTP/1.1|Host: a", "the forwarded head: " + string.Join("|", head!));
         Assert(Strata.ForwardHead(["GET /basalt/v1/../health HTTP/1.1", "Host: a"], "", Prefix) is null, "a target that could leave /v1/ is refused");
