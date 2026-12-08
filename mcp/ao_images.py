@@ -41,6 +41,10 @@ TOOLS = [
                 "cfg_scale": {"type": "number", "minimum": 0, "maximum": 30},
                 "seed": {"type": "integer", "description": "Fixed seed to repeat a picture; omit for a random one."},
                 "model": {"type": "string", "description": "An image model id from list_image_models; omit for AO's default."},
+                "image": {"type": "string", "description": "Path of a start picture (PNG, JPEG, WebP or BMP) to paint from (image to image). "
+                                                           "Set size to the same shape."},
+                "strength": {"type": "number", "minimum": 0, "maximum": 1,
+                             "description": "With image: how far from it, 0 keeps it, 1 ignores it (default 0.75)."},
             },
             "required": ["prompt"],
         },
@@ -130,9 +134,14 @@ def generate(args: dict) -> list[dict]:
     if not prompt:
         raise RuntimeError("the prompt is empty")
     body = {"prompt": prompt, "response_format": "b64_json"}
-    for name in ("negative_prompt", "size", "n", "steps", "cfg_scale", "seed", "model"):
+    for name in ("negative_prompt", "size", "n", "steps", "cfg_scale", "seed", "model", "strength"):
         if args.get(name) not in (None, ""):
             body[name] = args[name]
+    if args.get("image"):
+        try:
+            body["image"] = base64.b64encode(Path(args["image"]).read_bytes()).decode()
+        except OSError as exc:
+            raise RuntimeError(f"could not read the start picture: {exc}") from exc
     started = time.time()
     reply = call("POST", "/v1/images/generations", body, timeout=1800)
     OUT.mkdir(parents=True, exist_ok=True)

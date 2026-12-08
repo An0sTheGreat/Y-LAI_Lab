@@ -56,6 +56,22 @@ internal static class LocalApi
         int.TryParse(h, NumberStyles.None, CultureInfo.InvariantCulture, out var height) && width is >= 64 and <= 4096 && height is >= 64 and <= 4096
             ? (width, height) : null;
 
+    // An app's start picture: base64, bare or as a data: URL, of a PNG, JPEG, WebP or BMP; its bytes and file extension, null otherwise.
+    internal static (byte[] Bytes, string Ext)? DecodeImage(string? text)
+    {
+        var b64 = text?.Trim() ?? "";
+        if (b64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && b64.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase) is var at and > 0)
+            b64 = b64[(at + 8)..];
+        var bytes = new byte[b64.Length * 3 / 4 + 3];
+        if (b64.Length == 0 || !Convert.TryFromBase64String(b64, bytes, out var n))
+            return null;
+        var data = bytes[..n];
+        bool Starts(params byte[] magic) => data.Length >= magic.Length && data.AsSpan(0, magic.Length).SequenceEqual(magic);
+        var ext = Starts(0x89, 0x50, 0x4E, 0x47) ? ".png" : Starts(0xFF, 0xD8, 0xFF) ? ".jpg" : Starts((byte)'B', (byte)'M') ? ".bmp"
+            : Starts((byte)'R', (byte)'I', (byte)'F', (byte)'F') && data.Length >= 12 && data.AsSpan(8, 4).SequenceEqual("WEBP"u8) ? ".webp" : null;
+        return ext is null ? null : (data, ext);
+    }
+
     // The worker's timeout_seconds in config.json's text (a role with none of its own falls back to the planner's, as the engine's
     // built-in roles do); 600 when unset or unreadable.
     internal static int TimeoutSeconds(string configJson, string role)
@@ -197,6 +213,11 @@ internal static class LocalApi
             !AutoLoads("{}", "w") && !AutoLoads("not json", "w"), "auto_load");
         Check(ParseSize("1024x768") == (1024, 768) && ParseSize("10x10") is null && ParseSize("abc") is null && ParseSize("5000x5000") is null &&
             ParseSize(null) is null, "size");
+        var png = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 1, 2]);
+        Check(DecodeImage(png) is { Ext: ".png", Bytes.Length: 6 } && DecodeImage("data:image/png;base64," + png) is { Ext: ".png" } &&
+            DecodeImage(Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0])) is { Ext: ".jpg" } && DecodeImage(Convert.ToBase64String("RIFF0000WEBPVP8 "u8.ToArray())) is { Ext: ".webp" } &&
+            DecodeImage(Convert.ToBase64String("hello"u8.ToArray())) is null && DecodeImage("not base64!") is null && DecodeImage("") is null && DecodeImage(null) is null,
+            "start image");
         Check(ParseTarget("""{"base_url":"http://127.0.0.1:8080/v1","model":"gguf","key_env":"OPENAI_API_KEY","defaults":{"temperature":0.4}}""") is
             { BaseUrl: "http://127.0.0.1:8080/v1", Model: "gguf", KeyEnv: "OPENAI_API_KEY" } target && target.Defaults["temperature"]?.GetValue<double>() == 0.4 &&
             ParseTarget("ERROR: x") is null && ParseTarget("""{"model":"gguf"}""") is null, "engine target");

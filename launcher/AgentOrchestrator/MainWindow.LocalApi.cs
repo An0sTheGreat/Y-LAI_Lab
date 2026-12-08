@@ -321,14 +321,35 @@ public partial class MainWindow
         string? Text(string name) => body[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         double? Number(string name) => body[name] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
         var size = LocalApi.ParseSize(Text("size"));
+        var start = LocalApi.DecodeImage(Text("image")); // optional start picture (image to image), "strength" from it: 0-1
         var refused = Text("response_format") is { } format && format != "b64_json" ? "Only response_format b64_json is supported"
             : string.IsNullOrWhiteSpace(Text("prompt")) ? "The prompt is empty"
-            : body["size"] is not null && size is null ? "size must be \"WxH\", each from 64 to 4096" : null;
+            : body["size"] is not null && size is null ? "size must be \"WxH\", each from 64 to 4096"
+            : body["image"] is not null && start is null ? "image must be a base64 PNG, JPEG, WebP or BMP"
+            : body["strength"] is not null && Number("strength") is not (>= 0 and <= 1) ? "strength must be from 0 to 1" : null;
         if (refused is not null)
         {
             await LocalApiReply(ctx, 400, LocalApi.Error(refused));
             return;
         }
+        var initFile = start is { Ext: var ext } ? Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-api-start-{Guid.NewGuid():N}{ext}") : null;
+        try
+        {
+            if (initFile is not null)
+                await File.WriteAllBytesAsync(initFile, start!.Value.Bytes);
+            await LocalApiImagesRun(ctx, body, size, initFile, Number("strength") ?? 0.75);
+        }
+        finally
+        {
+            if (initFile is not null)
+                try { File.Delete(initFile); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private async Task LocalApiImagesRun(HttpListenerContext ctx, JsonNode body, (int W, int H)? size, string? initFile, double strength)
+    {
+        string? Text(string name) => body[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        double? Number(string name) => body[name] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
         // ponytail: HttpListener reports an app that hung up only when a write fails, so a waiting or running call is not given up early
         while (true)
         {
@@ -350,6 +371,8 @@ public partial class MainWindow
                     Steps = (int)Math.Clamp(Number("steps") ?? page.Steps, 1, 100), Cfg = Number("cfg_scale") ?? page.Cfg, Seed = (long)Math.Max(Number("seed") ?? -1, -1),
                     Batch = (int)Math.Clamp(Number("n") ?? 1, 1, ImageGen.MaxBatch), Sampler = page.Sampler, Scheduler = page.Scheduler, LowVram = page.LowVram,
                 }, recipe, local);
+                if (initFile is not null)
+                    (run.InitImage, run.Strength) = (initFile, strength);
                 var pictures = _localApiGenerateTest is { } test ? await test(run, CancellationToken.None)
                     : await GenerateInTempAsync(run, "an app", ct => FreeGpuForImageAsync(run, ct), CancellationToken.None);
                 return pictures is null ? (true, 500, LocalApi.Error(_imgStatus.Text, "server_error"))
@@ -526,9 +549,11 @@ public partial class MainWindow
             loadingSeen.Add(_localApiLoading);
             return onlyLoaded ? throw new InvalidOperationException($"busy: {role} is not loaded and loading it would swap out another model") : Task.FromResult(target);
         };
+        byte[]? startSeen = null; // the start picture's file as the generator found it
         _localApiGenerateTest = (run, _) =>
         {
             generated = run;
+            startSeen = run.InitImage.Length > 0 && File.Exists(run.InitImage) ? File.ReadAllBytes(run.InitImage) : null;
             return Task.FromResult(new List<ImageShare.Picture> { new("cGljdHVyZQ==", 7) });
         };
         Environment.SetEnvironmentVariable("AO_SMOKE_KEY", "sk-smoke");
@@ -623,9 +648,22 @@ public partial class MainWindow
             {
                 var text = await response.Content.ReadAsStringAsync();
                 var picture = (int)response.StatusCode == 200 ? JsonNode.Parse(text)?["data"]?[0] : null;
-                if (picture?["b64_json"]?.GetValue<string>() != "cGljdHVyZQ==" || generated is not { Width: 512, Height: 512, Batch: 1, Prompt: "a cat" })
+                if (picture?["b64_json"]?.GetValue<string>() != "cGljdHVyZQ==" || generated is not { Width: 512, Height: 512, Batch: 1, Prompt: "a cat", InitImage: "" })
                     return Fail($"images: {(int)response.StatusCode} {text}");
             }
+            byte[] startPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 7];
+            using (var response = await Post("/v1/images/generations", $$"""{"prompt":"a demon cat","size":"512x768","image":"data:image/png;base64,{{Convert.ToBase64String(startPng)}}","strength":0.4}"""))
+            {
+                if ((int)response.StatusCode != 200 || generated is not { Strength: 0.4, Prompt: "a demon cat" } || startSeen?.SequenceEqual(startPng) != true ||
+                    !generated.InitImage.EndsWith(".png") || File.Exists(generated.InitImage))
+                    return Fail($"images from a start picture: {(int)response.StatusCode} {generated?.InitImage} seen {startSeen?.Length} left {File.Exists(generated?.InitImage)}");
+            }
+            using (var response = await Post("/v1/images/generations", """{"prompt":"a cat","image":"aGVsbG8="}"""))
+                if ((int)response.StatusCode != 400)
+                    return Fail($"images with a start that is no picture: {(int)response.StatusCode}");
+            using (var response = await Post("/v1/images/generations", $$"""{"prompt":"a cat","image":"{{Convert.ToBase64String(startPng)}}","strength":2}"""))
+                if ((int)response.StatusCode != 400)
+                    return Fail($"images with strength 2: {(int)response.StatusCode}");
             using (var response = await Post("/v1/images/generations", """{"prompt":"a cat","response_format":"url"}"""))
                 if ((int)response.StatusCode != 400)
                     return Fail($"images as url: {(int)response.StatusCode}");
