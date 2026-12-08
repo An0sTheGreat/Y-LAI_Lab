@@ -1727,10 +1727,30 @@ public partial class MainWindow
                 if (RoleRemoteRequest() is not { } rr35 || JsonSerializer.Serialize(rr35) is var json35 && (!json35.Contains($"127.0.0.1:{_settings.BasaltPort}/v1") || !json35.Contains("\"planner\"")))
                     return Fail("35: the request does not point LEAD at Basalt");
                 _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Preset = "Gone preset", Basalt = mine };
+                var advancedBefore = _settings.ModelAdvanced;
+                _settings.ModelAdvanced = true; // the llama rows' groups show
                 if (StartOf("planner") is not { Deleted: true, Basalt.Pack: var kept } || kept != q
                     || ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close") is not { Body: var page36 }
                     || SmokeFind<ComboBox>(page36, c => "StartWithPreset".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "Gone preset (deleted): its settings are kept" } })
                     return Fail("36: a deleted preset: the copy and the page's line");
+                // 36b: Start with on hides what only the app's llama-server reads (GPU layers, its Memory group, the timeout) and keeps
+                // what each request sends (Temperature); turned off, they show again.
+                static bool Shown(DependencyObject? e)
+                {
+                    for (; e is not null; e = LogicalTreeHelper.GetParent(e))
+                        if (e is UIElement { Visibility: not Visibility.Visible })
+                            return false;
+                    return true;
+                }
+                Control Editor(string key) => SmokeFind<Control>(page36, c => key.Equals(c.Tag))!;
+                if (Shown(Editor("gpu_layers")) || Shown(Editor("timeout_seconds")) || Shown(Editor("cache_type_kv")) || !Shown(Editor("temperature")) || !Shown(Editor("max_tokens")))
+                    return Fail("36b: Start with on: the llama rows show, or the sampling ones hide");
+                var off36 = SmokeFind<ToggleButton>(page36, b => "StartWithBasalt".Equals(b.Tag))!;
+                off36.IsChecked = false;
+                off36.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                _settings.ModelAdvanced = advancedBefore;
+                if (_settings.StartWith.ContainsKey("planner") || !Shown(Editor("gpu_layers")) || !Shown(Editor("timeout_seconds")) || !Shown(Editor("temperature")))
+                    return Fail("36b: Start with off: the llama rows stay hidden");
                 _settings.StartWith.Remove("planner");
                 if (BasaltWorker("planner") || RoleRemoteRequest() is not null)
                     return Fail("37: LEAD off Start with is still a Basalt agent");

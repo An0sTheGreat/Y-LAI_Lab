@@ -10,7 +10,8 @@ namespace AgentOrchestrator;
 // model controls are greyed: it runs on that server (BasaltWorker/StrataWorker, the request's role_remote).
 public partial class MainWindow
 {
-    private StackPanel StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own)
+    // shown: run after each change of the switches, so the page hides what the server ignores.
+    private StackPanel StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
     {
         var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 6), Tag = "StartWith" };
         var switches = new StackPanel();
@@ -42,6 +43,7 @@ public partial class MainWindow
                 (e.IsEnabled, e.Opacity) = (w is null, w is null ? 1 : 0.45);
             detail.Children.Clear();
             showing = false;
+            shown();
             if (w is null)
                 return;
             var basalt = w.Kind == "basalt";
