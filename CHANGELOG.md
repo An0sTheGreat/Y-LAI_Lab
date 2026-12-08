@@ -6,6 +6,15 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 4e8ab56 — 2026-12-08
+### Desktop App
+- Start with Basalt / Start with Strata now hides the agent's own model, its Context length and the MODEL header: the server's settings take their place.
+- The Model presets band names the server, and its Preset button lists that server's presets and Custom while Start with is on.
+- Strata's engine settings show in up to three columns (two on smaller windows); Basalt's in two.
+- The server's Context slider moves to any size in 1,024 steps, with a box for an exact number.
+- System prompt (Chat) and Settings fold from their headers; the app remembers which are folded.
+- The thinking budget now shows for an agent on Basalt and is sent to Basalt with each request.
+
 ## cc4b90c — 2026-12-08
 ### Web App
 - Fixed: quitting a second copy of the app (or turning the phone app off in it) no longer takes the phone app offline for the copy still running. The app turns Tailscale Serve off only if it still points at its own phone app.
