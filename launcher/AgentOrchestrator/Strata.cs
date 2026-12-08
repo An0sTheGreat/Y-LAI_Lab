@@ -235,8 +235,10 @@ internal static class Strata
     // projectionFile (AppSettings.StrataProjectionFile): another projection vector, e.g. a refusal direction; used when it exists,
     // else the install's own. engine: the Engine rows' choices by key; only a listed key with a listed value is passed (a
     // connected PC sends them too).
+    // model: a Models value ("" = the launch preset's own); "family/size" is passed as --model size --family family, anything else
+    // as --model value; only an IsModel value is passed (the phone and a connected PC send it too).
     public static string[] LaunchArgs(string command, string preset, bool vision, bool projection, int context = 0, string projectionFile = "",
-        IReadOnlyDictionary<string, string>? engine = null)
+        IReadOnlyDictionary<string, string>? engine = null, string model = "")
     {
         var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
         var file = projectionFile.Trim() is { Length: > 0 } own && File.Exists(own) ? own
@@ -249,10 +251,51 @@ internal static class Strata
         args.AddRange(["--restart", "--no-tui"]);
         if (context > 0)
             args.AddRange(["--context", context.ToString()]);
+        if (IsModel(model))
+            args.AddRange(model.Split('/') is [var family, var size] ? ["--model", size, "--family", family] : ["--model", model]);
         foreach (var o in EngineOptions)
             if (engine?.GetValueOrDefault(o.Key) is { } v && o.Values.Contains(v))
                 args.AddRange(o.Direct ? ["--" + o.Key, v] : ["--set", $"{o.Key}={v}"]);
         return [.. args];
+    }
+
+    public static bool IsModel(string value) => System.Text.RegularExpressions.Regex.IsMatch(value, "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$");
+
+    // ponytail: Strata's model families (setup.py FAMILIES, OWN_PATH_FAMILIES and the *_family.py ones), copied by hand: a run
+    // config's id is the family's tag plus the size. A family Strata adds later shows the run config's name and starts with
+    // --model <id> until it is added here. Qwen3.8-Flash-Next's tag is "": its sizes start with --model <size> alone.
+    private static readonly (string Tag, string Family, string Title)[] Families =
+    [
+        ("swift-", "swift", "Swift 1.5"), ("coder-", "coder", "Qwen3.8-Flash-Next Coder"), ("unsloth-", "unsloth", "Qwen3.8-Flash-Next (Unsloth)"),
+        ("gyro-", "gyro", "Qwen3.8-Flash-Next (Gyro)"), ("nvfp4-", "nvfp4", "Qwen3.8-Flash-Next (NVFP4)"), ("qwen36-", "qwen36", "Qwen3.6-35B-A3B"),
+        ("ornith-1.5-35b-a3b-", "ornith", "Ornith-1.5-35B-A3B"), ("hy4-flash-", "hy4-flash", "Tencent Hy4-Flash"), ("inkling-2-mini-", "inkling-2-mini", "Inkling-2-Mini"),
+        ("ling-3.2-air-", "ling-3.2-air", "inclusionAI Ling-3.2-Air"), ("qwen4-35b-a3b-", "qwen4-35b-a3b", "Qwen Qwen4-35B-A3B"),
+    ];
+
+    // `models list --output json`: the installed models (component_status "present") as the Model row's value (LaunchArgs) and
+    // plain name; a custom build by its id and display name. Null when the reply is not that (the call failed).
+    public static List<(string Value, string Name)>? Models(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json) is not { } root || root["ok"]?.GetValueKind() != JsonValueKind.True || root["models"] is not JsonArray rows)
+                return null;
+            var list = new List<(string Value, string Name)>();
+            foreach (var row in rows)
+            {
+                if ((string?)row?["component_status"] != "present" || (string?)row["id"] is not { } id || !IsModel(id) || id.Contains('/'))
+                    continue;
+                var name = (string?)row["name"] is { Length: > 0 } n ? n : id;
+                if (row["custom"]?.GetValueKind() == JsonValueKind.True)
+                    list.Add((id, (string?)row["display_name"] is { Length: > 0 } shown ? shown : name));
+                else if (Families.FirstOrDefault(f => id.Length > f.Tag.Length && id.StartsWith(f.Tag, StringComparison.Ordinal)) is { Tag: not null } f)
+                    list.Add(($"{f.Family}/{id[f.Tag.Length..]}", $"{f.Title} {id[f.Tag.Length..].ToUpperInvariant()}"));
+                else
+                    list.Add((id, name == "qwen3.8-flash-next-" + id ? "Qwen3.8-Flash-Next " + id.ToUpperInvariant() : name));
+            }
+            return list;
+        }
+        catch (Exception x) when (x is JsonException or InvalidOperationException) { return null; }
     }
 
     // The preset to start: the setting, else from `launch --list-presets --output json` the one named "Best Speed", else the first.
@@ -390,6 +433,24 @@ internal static class Strata
             @"C:\Users\A B\logs\strata-launch.log");
         Assert(line == @"/d /s /c """"C:\Program Files\S\terminal\current\bin\strata.cmd"" launch --preset ""Best Speed"" --set ""control-vector-scaled=C:\A B\p.gguf:1.0"" --set cvec-mode=off --no-tui > ""C:\Users\A B\logs\strata-launch.log"" 2>&1""",
             "the launch's cmd line: " + line);
+        // The Model row: installed rows only, plain names; a family's size as family/size, Qwen3.8-Flash-Next's and an unknown one by id.
+        var models = Models("""{"schema_version": 1, "ok": true, "models": [ {"id": "iq3_xxs", "name": "qwen3.8-flash-next-iq3_xxs", "component_status": "present"}, {"id": "swift-iq3_xxs", "name": "swift-1.5-iq3_xxs", "component_status": "present"}, {"id": "inkling-2-mini-sq-20", "name": "inkling-2-mini-sq-20", "component_status": "present"}, {"id": "mine", "name": "My Build", "display_name": "My Build", "custom": true, "base_family": "swift", "component_status": "present"}, {"id": "feed-q4", "name": "Feed Model Q4", "component_status": "present"}, {"id": "iq3_s", "name": "qwen3.8-flash-next-iq3_s", "component_status": "missing_or_invalid"}, {"id": "deepseek-q2", "name": "deepseek", "component_status": "retired"}, {"id": "a b", "name": "bad id", "component_status": "present"}]}""");
+        Assert(models is not null && string.Join("|", models.Select(m => m.Value + "=" + m.Name)) == "iq3_xxs=Qwen3.8-Flash-Next IQ3_XXS|swift/iq3_xxs=Swift 1.5 IQ3_XXS"
+            + "|inkling-2-mini/sq-20=Inkling-2-Mini SQ-20|mine=My Build|feed-q4=Feed Model Q4", "the model list: " + (models is null ? "null" : string.Join("|", models)));
+        Assert(Models("""{"ok": false, "error": {"message": "x"}}""") is null && Models("") is null && Models("""{"ok": true, "models": []}""") is [], "a failed model list");
+        // The chosen model: "" passes nothing, family/size as --model and --family, an id as --model; a value of another shape never.
+        string Picked(string model) => string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, "", null, model));
+        Assert(Picked("") == "launch --preset Best Speed --vision off" + off + tail, "no model chosen");
+        Assert(Picked("swift/iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs --family swift"
+            && Picked("iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs"
+            && string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 65536, "", new Dictionary<string, string> { ["kv"] = "int8" }, "mine")).EndsWith(" --context 65536 --model mine --kv int8"),
+            "the chosen model: " + Picked("swift/iq3_xxs"));
+        foreach (var bad in new[] { "a b", "x&y", "a/b/c", "/x", "x/", "q\"x", "-/" })
+            Assert(!Picked(bad).Contains("--model"), "a model value of another shape is not passed: " + bad);
+        // A preset keeps its model; one saved before the Model row has none (the launch preset's own).
+        Assert(JsonSerializer.Deserialize<StrataUserPreset>(JsonSerializer.Serialize(new StrataUserPreset { Name = "M", Model = "swift/iq3_xxs" }))?.Model == "swift/iq3_xxs"
+            && JsonSerializer.Deserialize<StrataUserPreset>("""{"Name": "Old", "Context": 65536}""")?.Model == ""
+            && JsonSerializer.Deserialize<AppSettings>("""{"StrataModel": "coder/iq3_s"}""")?.StrataModel == "coder/iq3_s", "a preset's and the settings' model");
         const string presets = """{"schema_version": 1, "ok": true, "presets": [{"name": "Office"}, {"name": "best speed"}]}""";
         Assert(Preset("", presets) == "best speed" && Preset("", """{"ok": true, "presets": [{"name": "Office"}, {"name": "Home"}]}""") == "Office"
             && Preset(" Home ", presets) == "Home" && Preset("", """{"ok": true, "presets": []}""") is null && Preset("", "") is null, "the preset");

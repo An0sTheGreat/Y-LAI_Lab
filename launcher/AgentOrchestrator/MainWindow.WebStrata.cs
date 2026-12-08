@@ -27,7 +27,9 @@ public partial class MainWindow
         // the PC popover's Engine rows (Strata.EngineOptions; "" = the launch preset's own) and its presets
         engineOptions = Strata.EngineOptions.Select(o => new { key = o.Key, name = o.Name, hint = o.Hint, label = o.Default, values = o.Values }),
         engine = _settings.StrataEngine,
-        presets = _settings.StrataPresets.Select(p => new { name = p.Name, vision = p.Vision, projection = p.Projection, context = p.Context, engine = p.Engine }),
+        models = _strataModels.Select(m => new { id = m.Value, name = m.Name }), // the Model row's installed models ("" = the preset's own)
+        model = _settings.StrataModel,
+        presets = _settings.StrataPresets.Select(p => new { name = p.Name, vision = p.Vision, projection = p.Projection, context = p.Context, engine = p.Engine, model = p.Model }),
         preset = _settings.StrataUserPreset,
         loading = WebModelLoading(), // a chat model loading here, as the PC's message box spins for it (Strata starting is `state`)
     };
@@ -46,6 +48,8 @@ public partial class MainWindow
         Dictionary<string, string>? engine = body.TryGetProperty("engine", out var e) && e.ValueKind == JsonValueKind.Object
             ? e.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.String && Strata.EngineOptions.Any(o => o.Key == x.Name && o.Values.Contains(x.Value.GetString())))
                 .ToDictionary(x => x.Name, x => x.Value.GetString()!) : null;
+        // the Model row: "" (the launch preset's own) or a Strata.IsModel value; missing or another shape = unchanged
+        var model = body.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String && m.GetString() is { } mv && (mv.Length == 0 || Strata.IsModel(mv)) ? mv : null;
         if (action is "save" or "delete") // the popover's Save as preset… and Delete
         {
             var name = WebField(body, "name").Trim();
@@ -62,7 +66,7 @@ public partial class MainWindow
             }
             else
             {
-                var saved = new StrataUserPreset { Name = name, Vision = WebBool(body, "vision") ?? true, Projection = WebBool(body, "projection") ?? true, Context = size > 0 ? size : Strata.DefaultContext, Engine = engine ?? [] };
+                var saved = new StrataUserPreset { Name = name, Vision = WebBool(body, "vision") ?? true, Projection = WebBool(body, "projection") ?? true, Context = size > 0 ? size : Strata.DefaultContext, Engine = engine ?? [], Model = model ?? "" };
                 if (at >= 0)
                     _settings.StrataPresets[at] = saved;
                 else
@@ -78,6 +82,8 @@ public partial class MainWindow
                 _settings.StrataContext = size; // saved with the toggles by StrataStartAsync, as the PC's window does; anything else: the saved one
             if (engine is not null)
                 _settings.StrataEngine = engine; // as the popover's Start: the next start's rows
+            if (model is not null)
+                _settings.StrataModel = model;
             if (body.TryGetProperty("preset", out var pr) && pr.ValueKind == JsonValueKind.String)
                 _settings.StrataUserPreset = _settings.StrataPresets.Any(p => p.Name == pr.GetString()) ? pr.GetString()! : ""; // "": Custom
             SelectEngineWorker(EnsureStrataWorker()); // as the pill's start: Chat and Code talk to Strata
@@ -172,7 +178,7 @@ public partial class MainWindow
 
         // The Engine rows and presets, as the popover: a start's rows reach the launch and are saved (an unlisted key or value is
         // dropped); Save as preset… and Delete change the PC's list; GET shows the rows and the presets.
-        var (engineBefore, presetsBefore, userPreset) = (_settings.StrataEngine, _settings.StrataPresets, _settings.StrataUserPreset);
+        var (engineBefore, presetsBefore, userPreset, modelBefore) = (_settings.StrataEngine, _settings.StrataPresets, _settings.StrataUserPreset, _settings.StrataModel);
         try
         {
             if (Json(await api("POST", new { action = "start", engine = new Dictionary<string, string> { ["kv"] = "q4_0", ["prefill"] = "4096", ["kv-resident"] = "7", ["nope"] = "1" } })) is var tuned
@@ -180,9 +186,18 @@ public partial class MainWindow
                 || AppSettings.Load().StrataEngine is not { Count: 2 } kept || kept["kv"] != "q4_0")
                 return Fail($"POST start with engine rows: {tuned}, launch [{launched}], saved {JsonSerializer.Serialize(AppSettings.Load().StrataEngine)}");
             await api("POST", new { action = "stop" });
+            // The Model row: a family's size reaches the launch as --model and --family and is saved; a value of another shape is not.
+            if (Json(await api("POST", new { action = "start", model = "coder/iq3_s" })) is var withModel && !withModel.Contains("\"model\":\"coder/iq3_s\"")
+                || !launched.Contains(" --model iq3_s --family coder") || AppSettings.Load().StrataModel != "coder/iq3_s")
+                return Fail($"POST start with a model: {withModel}, launch [{launched}]");
+            await api("POST", new { action = "stop" });
+            await api("POST", new { action = "start", model = "x & y" });
+            if (!launched.Contains(" --model iq3_s --family coder") || launched.Contains("x & y") || _settings.StrataModel != "coder/iq3_s")
+                return Fail($"a model of another shape: launch [{launched}], saved {_settings.StrataModel}");
+            await api("POST", new { action = "stop" });
             _settings.StrataPresets = [];
-            if (Json(await api("POST", new { action = "save", name = "Web | 64K", vision = false, projection = true, context = 65536, engine = new { mtp = "off" } })) is var saved
-                && !saved.Contains("\"presets\":[{\"name\":\"Web | 64K\",\"vision\":false,\"projection\":true,\"context\":65536,\"engine\":{\"mtp\":\"off\"}}],\"preset\":\"Web | 64K\"")
+            if (Json(await api("POST", new { action = "save", name = "Web | 64K", vision = false, projection = true, context = 65536, engine = new { mtp = "off" }, model = "swift/iq3_xxs" })) is var saved
+                && !saved.Contains("\"presets\":[{\"name\":\"Web | 64K\",\"vision\":false,\"projection\":true,\"context\":65536,\"engine\":{\"mtp\":\"off\"},\"model\":\"swift/iq3_xxs\"}],\"preset\":\"Web | 64K\"")
                 || !saved.Contains("\"engineOptions\":[{\"key\":\"kv\"") || AppSettings.Load().StrataPresets is not [{ Name: "Web | 64K", Context: 65536 }])
                 return Fail("Save as preset: " + saved);
             if ((await api("POST", new { action = "save", name = " " })).Item1 != 400 || (await api("POST", new { action = "delete", name = "Nope" })).Item1 != 404)
@@ -192,7 +207,7 @@ public partial class MainWindow
         }
         finally
         {
-            (_settings.StrataEngine, _settings.StrataPresets, _settings.StrataUserPreset) = (engineBefore, presetsBefore, userPreset);
+            (_settings.StrataEngine, _settings.StrataPresets, _settings.StrataUserPreset, _settings.StrataModel) = (engineBefore, presetsBefore, userPreset, modelBefore);
             _settings.Save();
         }
         Strata.Runner = runner;

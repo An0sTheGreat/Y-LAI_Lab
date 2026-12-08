@@ -418,6 +418,7 @@ internal sealed class AppSettings
     public bool StrataProjection { get; set; } = true;
     public int StrataContext { get; set; } = Strata.DefaultContext; // tokens; Strata's own default, 128k
     public Dictionary<string, string> StrataEngine { get; set; } = []; // the Engine rows (Strata.EngineOptions) by key; missing = the launch preset's own
+    public string StrataModel { get; set; } = ""; // the Model row (a Strata.Models value); "" = the launch preset's own
     // The popover's saved choices (each PC its own: they only fill the controls) and the last picked one's name ("" = Custom).
     public List<StrataUserPreset> StrataPresets { get; set; } = [];
     public string StrataUserPreset { get; set; } = "";
@@ -611,6 +612,7 @@ internal sealed class StrataUserPreset
     public bool Projection { get; set; } = true;
     public int Context { get; set; } = Strata.DefaultContext;
     public Dictionary<string, string> Engine { get; set; } = []; // as AppSettings.StrataEngine
+    public string Model { get; set; } = ""; // as AppSettings.StrataModel
 }
 
 // A named snapshot of the worker cards plus each built-in role's roles.<role> object from the project's config.json.
