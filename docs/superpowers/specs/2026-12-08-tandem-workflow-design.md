@@ -1,6 +1,6 @@
 # Tandem as a workflow, with Lead and Partner pickers and "Start with Basalt/Strata"
 
-Status: draft for the owner's approval (2026-12-08). Replaces the **What the user sees** and **Settings** parts of
+Status: approved by the owner 2026-12-08 (no project runs in Tandem). Replaces the **What the user sees** and **Settings** parts of
 `2026-12-08-tandem-mode-design.md` (per-agent Tandem sections). That doc's stuck signals, caps, engine interface
 (`tandem` request map, `tandem_swap`, `tandem_ready`, the `tandem` status event) and tuning stay as they are.
 
@@ -116,8 +116,8 @@ Options…
     engine value only if solo's behaviour would be wrong for it.
 - **The pair in a turn:** the request's `tandem` map is `{"<lead id>": {"deep": "<partner id>", "auto": TandemAuto}}`,
   built from the conversation's Lead and Partner picks.
-  - Project runs ("Start project") pair the built-in LEAD with the built-in PARTNER. *(My call: a project run follows
-    the workflow's own agents, not a chat's picks.)*
+  - **No project runs in Tandem** (the owner, 2026-12-08: the old project system is clunky and Tandem may replace it): with
+    Tandem selected the "Start project" button is hidden and no project run starts. The other workflows keep it as today.
   - On a connected PC, `auto` is false when either side is on Basalt or Strata, as today.
 - **Making a side ready (`tandem_swap`, and the turn start):**
   - Start with Basalt: Basalt runs with that agent's preset or custom settings. This generalises today's
