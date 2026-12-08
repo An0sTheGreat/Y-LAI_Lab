@@ -6,6 +6,14 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 2c2bbbe — 2026-12-08
+### Desktop App
+- The chat box's model picker has a new layout: the workflow as one bar (Lead, Tandem, Lead + Review, Tri-Model; Tri-Model only with projects on), then a column for each role with every agent in it, a badge saying what runs each one (Basalt, Strata, llama.cpp or API), purpose chips, and Model settings at the bottom.
+- Any agent can play any role: pick another agent in the Reviewer or Implementer column and projects use it for that role, while the role's own settings stay as they were.
+- Each agent shows its Basalt or Strata preset when it is set to start with one, instead of a model it no longer uses.
+### Web App
+- The phone app's model picker has the same layout: the workflow bar, a column per role (stacked on a narrow screen), engine badges and purpose chips.
+
 ## 51301d2 — 2026-12-08
 ### Desktop App
 - The chat box's model picker now has the Workflow choices at the top (Lead + Reviewer, Lead + Implementer + Reviewer, Lead only, Tandem), with Automatic swaps under Tandem; they are no longer in Settings.
