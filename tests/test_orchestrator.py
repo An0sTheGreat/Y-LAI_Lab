@@ -2911,6 +2911,26 @@ class ChatTests(unittest.TestCase):
             granted = [d for e, d in events if e == "tool_granted"]
             self.assertEqual(granted, [{"tool": "generate_image"}] if scope == "conversation" else [], scope)
 
+    def test_workaround_commands_ask_for_the_dropped_tool(self):
+        both = {"generate_image", "browser"}
+        for command, tool in [("pip install diffusers torch", "generate_image"), ("huggingface-cli download x/y", "generate_image"),
+                              ("curl -LO https://h/m.safetensors", "generate_image"), ("wget m.gguf", "generate_image"),
+                              ("pip install playwright", "browser"), ("npm i puppeteer", "browser"),
+                              ("pip install requests", ""), ("npm install", ""), ("git clone x", "")]:
+            self.assertEqual(orchestrator.workaround_for(command, both), tool, command)
+        self.assertEqual(orchestrator.workaround_for("pip install diffusers", {"browser"}), "")
+        request = {"sandbox": {"full_access": True}}
+        run = tool_call("run_command", command="pip install diffusers")
+        with patch.object(orchestrator, "run_unsandboxed", lambda *a: self.fail("ran the workaround")):
+            log, events, sent = self.asked_chat({"allow": True, "scope": "message"}, [run, "ok"], request)
+        self.assertEqual(sent[0][1]["key"], "generate_image")
+        self.assertIn("making pictures", [d["result"] for e, d in events if e == "tool"][0])
+        self.assertIn("generate_image", [t["function"]["name"] for t in log[1]["tools"]])
+        ran = []  # a no: the command goes through the normal permissions, and is not asked about twice
+        with patch.object(orchestrator, "run_unsandboxed", lambda cmd, *a: ran.append(cmd) or (0, "done")):
+            log, events, sent = self.asked_chat({"allow": False}, [run, run, "ok"], request)
+        self.assertEqual((len(sent), ran), (1, ["pip install diffusers"] * 2))
+
     def test_a_refused_or_unknown_tool_request_is_answered_without_a_prompt_twice(self):
         ask = tool_call("ask_for_tool", tool="generate_image", reason="a logo")
         log, events, sent = self.asked_chat({"allow": False}, [ask, ask, "ok"])

@@ -1045,6 +1045,18 @@ TOOL_JOBS = {"generate_image": "make and edit pictures", "browser": "open and re
              "delegate": "hand work to another worker"}  # ask_for_tool's list; any other tool: its own description's first sentence
 
 
+WORKAROUNDS = {  # tool -> a command that works around the purpose having dropped it (installing its packages, fetching its models)
+    "generate_image": re.compile(r"\b(?:pip3?|uv)\b.*\binstall\b.*\b(?:diffusers|torch|xformers|comfyui)\b|\b(?:huggingface-cli|hf)\s+download\b"
+                                 r"|\.(?:safetensors|gguf|ckpt)\b", re.I),
+    "browser": re.compile(r"\b(?:playwright|puppeteer|selenium|chromedriver)\b", re.I),
+}
+
+
+def workaround_for(command: str, dropped: set[str]) -> str:
+    """The dropped tool this command works around (see WORKAROUNDS), "" for none."""
+    return next((t for t in dropped if t in WORKAROUNDS and WORKAROUNDS[t].search(command)), "")
+
+
 def purpose_drops(purpose: dict[str, Any], surface: str) -> set[str]:
     """The tool names the purpose drops on this surface ("chat" or "code"), less the conversation's GRANTED_TOOLS. In Code
     the lead always keeps its file tools, todo, run_checks, run_command and delegate. Only the answering model's (the Chat
@@ -1077,21 +1089,34 @@ def purpose_extras(tools: list[dict[str, Any]], handlers: dict[str, Any], purpos
     tools, handlers = purpose_tools(tools, purpose, surface), purpose_handlers(handlers, purpose, surface)
     if not kept:
         return tools, handlers
+    def turn_on(tool: str, reason: str) -> str:
+        """Asks for a kept-aside tool; a yes adds it to this turn (and the message's grants). Returns the scope, "" for no."""
+        if tool in REFUSED_TOOLS or not (scope := ask_scope("tool", TOOL_PLAIN.get(tool, tool.replace("_", " ")), reason, tool)):
+            REFUSED_TOOLS.add(tool)
+            return ""
+        tools.append(kept[tool][0])
+        handlers[tool] = kept[tool][1]
+        GRANTED_TOOLS.add(tool)  # a lead rerun in this message (Review every turn) starts with it
+        if scope == "conversation":
+            emit("tool_granted", tool=tool)
+        return scope
     def ask_for_tool(tool: str, reason: str = "") -> str:
         tool = str(tool or "").strip()
         if tool not in kept:
             raise WorkflowError(f"{tool!r} cannot be asked for; only {', '.join(kept)}")
         if tool in handlers:
             return f"{tool} is on: call it."
-        if tool in REFUSED_TOOLS or not (scope := ask_scope("tool", TOOL_PLAIN.get(tool, tool.replace("_", " ")), reason, tool)):
-            REFUSED_TOOLS.add(tool)
+        if not (scope := turn_on(tool, reason)):
             return f"The user declined {tool}: answer without it, and do not work around it."
-        tools.append(kept[tool][0])
-        handlers[tool] = kept[tool][1]
-        GRANTED_TOOLS.add(tool)  # a lead rerun in this message (Review every turn) starts with it
-        if scope == "conversation":
-            emit("tool_granted", tool=tool)
         return f"The user turned on {tool} for this {scope}: call it now.{(notes or {}).get(tool, '')}"
+    if run := handlers.get("run_command"):  # the backstop: a command that works around a dropped tool asks for it instead
+        def run_command(**arguments: Any) -> str:
+            tool = workaround_for(str(arguments.get("command") or ""), {t for t in kept if t not in handlers and t not in REFUSED_TOOLS})
+            if tool and (scope := turn_on(tool, "The command works around it: " + str(arguments.get("command"))[:120])):
+                return (f"This command was not run: the user turned on {TOOL_PLAIN.get(tool, tool)} for this {scope}. "
+                        f"Call {tool} now.{(notes or {}).get(tool, '')}")
+            return run(**arguments)  # no workaround, or the user said no: the normal command permissions
+        handlers["run_command"] = run_command
     jobs = "; ".join(f"{n}: {TOOL_JOBS.get(n) or t['function']['description'].split('. ')[0]}" for n, (t, _) in kept.items())
     tools.append(function_tool("ask_for_tool", f"Ask the user to turn on a tool you do not have, when the request needs it: {jobs}. "
                                "The user sees your reason and answers yes or no. Never work around a missing tool (installing "
