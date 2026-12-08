@@ -10,11 +10,12 @@ namespace AgentOrchestrator;
 // model controls are greyed: it runs on that server (BasaltWorker/StrataWorker, the request's role_remote).
 public partial class MainWindow
 {
-    private bool _basaltSettingsOpen = true; // BASALT SETTINGS expanded (this session)
+    private bool _basaltSettingsOpen = true, _strataSettingsOpen = true; // BASALT / STRATA SETTINGS expanded (this session)
 
-    // shown: run after each change of the switches, so the page hides what the server ignores. Basalt: BASALT SETTINGS, the page
-    // places it (below Context length): every row of the pill's popover (BasaltRows), a preset filling them, a row changed by hand Custom.
-    private (StackPanel Panel, StackPanel Basalt) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
+    // shown: run after each change of the switches, so the page hides what the server ignores. Settings: BASALT or STRATA SETTINGS, the
+    // page places it (below Context length): every row of the pill's popover (BasaltRows, StrataRows), a preset filling them, a row
+    // changed by hand Custom.
+    private (StackPanel Panel, StackPanel Settings) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
     {
         var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 6), Tag = "StartWith" };
         var section = new StackPanel { Tag = "BasaltSettings" };
@@ -47,7 +48,7 @@ public partial class MainWindow
                 (e.IsEnabled, e.Opacity) = (w is null, w is null ? 1 : 0.45);
             detail.Children.Clear();
             section.Children.Clear();
-            section.Visibility = w?.Kind == "basalt" ? Visibility.Visible : Visibility.Collapsed;
+            section.Visibility = w is null ? Visibility.Collapsed : Visibility.Visible;
             showing = false;
             shown();
             if (w is null)
@@ -71,22 +72,28 @@ public partial class MainWindow
                 SetStartWith(card.Role, w.Kind, name);
                 Show();
             };
+            // the header's chevron folds the rows (as the workflow prompts')
+            var title = basalt ? "Basalt" : "Strata";
+            section.Tag = title + "Settings";
+            bool Open() => basalt ? _basaltSettingsOpen : _strataSettingsOpen;
+            var header = (TextBlock)PopoverSection(section, title + " settings", form: true);
+            var rows = new StackPanel { Tag = title + "SettingsRows", Visibility = Open() ? Visibility.Visible : Visibility.Collapsed };
+            section.Children.Add(rows);
+            void Chevron() => header.Text = (Open() ? "▾  " : "▸  ") + title.ToUpperInvariant() + " SETTINGS";
+            (header.Cursor, header.Tag) = (System.Windows.Input.Cursors.Hand, title + "SettingsToggle");
+            header.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                if (basalt)
+                    _basaltSettingsOpen = !_basaltSettingsOpen;
+                else
+                    _strataSettingsOpen = !_strataSettingsOpen;
+                rows.Visibility = Open() ? Visibility.Visible : Visibility.Collapsed;
+                Chevron();
+            };
+            Chevron();
             if (basalt)
             {
-                // the header's chevron folds the rows (as the workflow prompts')
-                var header = (TextBlock)PopoverSection(section, "Basalt settings", form: true);
-                var rows = new StackPanel { Tag = "BasaltSettingsRows", Visibility = _basaltSettingsOpen ? Visibility.Visible : Visibility.Collapsed };
-                section.Children.Add(rows);
-                void Chevron() => header.Text = (_basaltSettingsOpen ? "▾  " : "▸  ") + "BASALT SETTINGS";
-                (header.Cursor, header.Tag) = (System.Windows.Input.Cursors.Hand, "BasaltSettingsToggle");
-                header.MouseLeftButtonUp += (_, e) =>
-                {
-                    e.Handled = true;
-                    _basaltSettingsOpen = !_basaltSettingsOpen;
-                    rows.Visibility = _basaltSettingsOpen ? Visibility.Visible : Visibility.Collapsed;
-                    Chevron();
-                };
-                Chevron();
                 // the preset's settings while it exists, else the kept copy
                 var b = Copy(StartOf(card.Role)?.Basalt ?? w.Basalt ?? BasaltChoices());
                 var packs = BasaltPackList();
@@ -101,30 +108,15 @@ public partial class MainWindow
                 }, () => w.Preset.Length == 0);
                 return;
             }
-            if (w.Preset.Length > 0)
-                return;
+            var t = Copy(StartOf(card.Role)?.Strata ?? w.Strata ?? StrataChoices());
+            var (_, _, _, _, _, strataShown, wireStrata) = StrataRows(rows, t, "A model Strata has installed; Preset default starts the launch preset's own", form: true);
+            // a row changed by hand: Custom, with what the rows show
+            wireStrata(() =>
             {
-                var t = w.Strata ??= StrataChoices();
-                t.Name = "";
-                var model = new ComboBox { Tag = "StartWithModel", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-                model.Items.Add(new ComboBoxItem { Content = "The launch preset's", Tag = "", IsSelected = t.Model.Length == 0 });
-                foreach (var (value, name) in _strataModels.Concat(t.Model.Length > 0 && _strataModels.All(m => m.Value != t.Model) ? [(t.Model, t.Model)] : []))
-                    model.Items.Add(new ComboBoxItem { Content = name, Tag = value, IsSelected = value == t.Model });
-                PopoverRow(detail, model, "Model", "A model Strata has installed");
-                var vision = PopoverToggle(detail, "Vision", "On: pictures are read when sent", "Off: text only", t.Vision);
-                var projection = PopoverToggle(detail, "Projection", "On: the refusal projection", "Off", t.Projection);
-                var context = PopoverContext(detail, t.Context);
-                void Changed()
-                {
-                    (t.Model, t.Vision, t.Projection, t.Context) = ((string)((ComboBoxItem)model.SelectedItem).Tag, vision.IsChecked == true, projection.IsChecked == true,
-                        (int)((ComboBoxItem)context.SelectedItem).Tag);
-                    _settings.Save();
-                }
-                model.SelectionChanged += (_, _) => Changed();
-                vision.Click += (_, _) => Changed();
-                projection.Click += (_, _) => Changed();
-                context.SelectionChanged += (_, _) => Changed();
-            }
+                (w.Preset, w.Strata) = ("", strataShown(""));
+                _settings.Save();
+                box.SelectedItem = box.Items[^1];
+            });
         }
         Show();
         return (panel, section);
@@ -157,7 +149,7 @@ public partial class MainWindow
         }
         else
         {
-            preset ??= _settings.StrataPresets.Any(p => p.Name == _settings.StrataPreset) ? _settings.StrataPreset : "";
+            preset ??= _settings.StrataPresets.Any(p => p.Name == _settings.StrataUserPreset) ? _settings.StrataUserPreset : "";
             var live = _settings.StrataPresets.FirstOrDefault(p => p.Name == preset);
             if (preset.Length > 0 && live is null && preset != old?.Preset)
                 return "No such Strata preset";

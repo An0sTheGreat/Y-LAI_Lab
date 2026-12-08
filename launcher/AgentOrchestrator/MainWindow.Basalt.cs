@@ -1829,6 +1829,70 @@ public partial class MainWindow
                 if (BasaltWorker("planner") || RoleRemoteRequest() is not null)
                     return Fail("37: LEAD off Start with is still a Basalt agent");
                 await BasaltStopHereAsync();
+                // 36d: Start with Strata: STRATA SETTINGS there too with the Strata pill's rows; a preset fills them, a row changed by hand
+                // (Context, an engine row) saves Custom with them; picking it again refills; the header folds. A turn starts its settings,
+                // the preset's name the pill's chosen preset, not the launch preset.
+                var (modelsBefore, strataPresetsBefore) = (_strataModels, _settings.StrataPresets);
+                var pillBefore = (_settings.StrataPreset, _settings.StrataUserPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext, _settings.StrataEngine, _settings.StrataModel);
+                try
+                {
+                    _strataModels = [("swift/iq3_xxs", "Swift IQ3_XXS")];
+                    _settings.StrataPresets = [new StrataUserPreset { Name = "T36", Context = 65536, Engine = { ["kv"] = "int8" }, Model = "swift/iq3_xxs" }];
+                    _settings.StartWith["planner"] = new StartWith { Kind = "strata", Preset = "T36", Strata = Copy(_settings.StrataPresets[0]) };
+                    var page36d = ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close")!.Value.Body;
+                    var section36d = SmokeFind<StackPanel>(page36d, p => "StrataSettings".Equals(p.Tag))!;
+                    var chat36d = SmokeFind<StackPanel>(page36d, p => "ChatPromptSection".Equals(p.Tag))!;
+                    ComboBox Row36d(string tag) => SmokeFind<ComboBox>(section36d, c => tag.Equals(c.Tag))!;
+                    ComboBox Preset36d() => SmokeFind<ComboBox>(page36d, c => "StartWithPreset".Equals(c.Tag))!;
+                    int Tag36d(string row) => (int)((ComboBoxItem)Row36d(row).SelectedItem).Tag;
+                    if (section36d is null || !Shown(section36d) || At(section36d, (Panel)section36d.Parent) <= At(SmokeFind<Control>(page36d, c => "max_seq_length".Equals(c.Tag))!, (Panel)section36d.Parent)
+                        || At((Panel)section36d.Parent, (Panel)chat36d.Parent) >= At(chat36d, (Panel)chat36d.Parent)
+                        || Strata.EngineOptions.Select(o => o.Name).Append("Model").Any(t => Row36d(t) is not { } r || !Shown(r))
+                        || new[] { "Vision", "Projection" }.Any(t => SmokeFind<ToggleButton>(section36d, b => t.Equals(b.Tag)) is not { } b || !Shown(b))
+                        || SmokeFind<Slider>(section36d, s => "Context slider".Equals(s.Tag)) is not { } slider36d || !Shown(slider36d)
+                        || Tag36d("Context") != 65536 || Row36d("Model").SelectedItem is not ComboBoxItem { Tag: "swift/iq3_xxs" })
+                        return Fail("36d: STRATA SETTINGS is not below Context length and above System prompt (Chat), misses a row, or does not show the preset");
+                    bool Custom36d() => Preset36d().SelectedItem is ComboBoxItem { Tag: "" } && _settings.StartWith["planner"].Preset == "";
+                    void Pick36d() => Preset36d().SelectedItem = Preset36d().Items.OfType<ComboBoxItem>().First(i => "T36".Equals(i.Tag));
+                    var ctx36d = Row36d("Context");
+                    ctx36d.SelectedItem = ctx36d.Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == 131072);
+                    if (!Custom36d() || _settings.StartWith["planner"].Strata is not { Context: 131072, Name: "", Model: "swift/iq3_xxs" } c36 || c36.Engine.GetValueOrDefault("kv") != "int8")
+                        return Fail("36d: Context changed with a preset picked is not saved as Custom");
+                    Pick36d();
+                    if (_settings.StartWith["planner"].Preset != "T36" || Tag36d("Context") != 65536)
+                        return Fail("36d: picking the preset again did not fill the rows from it");
+                    var par36d = Row36d("Parallel");
+                    par36d.SelectedItem = par36d.Items.OfType<ComboBoxItem>().First(i => "4".Equals(i.Tag));
+                    if (!Custom36d() || _settings.StartWith["planner"].Strata is not { Context: 65536 } e36 || e36.Engine.GetValueOrDefault("parallel") != "4")
+                        return Fail("36d: an engine row changed with a preset picked is not saved as Custom");
+                    section36d = SmokeFind<StackPanel>(page36d, p => "StrataSettings".Equals(p.Tag))!;
+                    var fold36d = SmokeFind<TextBlock>(section36d, t => "StrataSettingsToggle".Equals(t.Tag))!;
+                    var rows36d = SmokeFind<StackPanel>(section36d, p => "StrataSettingsRows".Equals(p.Tag))!;
+                    fold36d.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                    var folded36d = rows36d.Visibility != Visibility.Visible && fold36d.Text.StartsWith("▸");
+                    fold36d.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+                    if (!folded36d || rows36d.Visibility != Visibility.Visible || !fold36d.Text.StartsWith("▾"))
+                        return Fail("36d: the STRATA SETTINGS header does not fold and unfold its rows");
+                    // a turn: the preset's settings start, launched with the launch preset (Best Speed), the name the pill's chosen preset
+                    Pick36d();
+                    _settings.StrataPreset = "";
+                    lock (spawns) spawns.Clear();
+                    var ready36d = StrataReadyForTurnAsync(StartOf("planner")!.Strata);
+                    await Until(() => Spawns().Contains("strata launch --preset"));
+                    _strataWaitCts?.Cancel();
+                    try { await ready36d; } catch (OperationCanceledException) { }
+                    var launch36d = Spawns();
+                    await StrataStopHereAsync();
+                    if (!launch36d.Contains("strata launch --preset Best Speed") || !launch36d.Contains("--context 65536") || !launch36d.Contains("--kv int8")
+                        || _settings.StrataPreset != "" || _settings.StrataUserPreset != "T36")
+                        return Fail($"36d: a turn did not start the preset's settings: calls [{launch36d}], launch preset '{_settings.StrataPreset}', chosen '{_settings.StrataUserPreset}'");
+                }
+                finally
+                {
+                    (_strataModels, _settings.StrataPresets) = (modelsBefore, strataPresetsBefore);
+                    (_settings.StrataPreset, _settings.StrataUserPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext, _settings.StrataEngine, _settings.StrataModel) = pillBefore;
+                    _settings.StartWith.Remove("planner");
+                }
             }
             finally
             {
