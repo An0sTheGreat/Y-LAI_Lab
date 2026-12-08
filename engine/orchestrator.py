@@ -5250,8 +5250,13 @@ TANDEM_HANDOVERS = 2  # hand-overs to the deep model per turn; one more is due: 
 TANDEM_HANDOVER = ("TANDEM HAND-OVER: you are now {deep}, taking over this task from {fast}, which got stuck: {reason}. "
                    "Everything above is its work so far: trust the tool results, not its conclusions. Find the root cause "
                    "instead of repeating its attempts{confirm}, then carry on with the task.")
-TANDEM_BACK = "TANDEM: {deep} fixed it: `{check}` passes now. You are {fast} again; carry on with the rest of the task."
+TANDEM_BACK = "TANDEM: {deep} fixed it: {passes}. You are {fast} again; carry on with the rest of the task."
 TANDEM_FAILED_EXIT = re.compile(r"EXIT (?!0\b)-?\d+")
+# A test runner's summary (unittest, pytest, jest/vitest, node --test, cargo, go): every such run is the one check "tests",
+# however the model words or wraps the command (it often appends `; "exit=$LASTEXITCODE"`, which makes the EXIT 0).
+TANDEM_TEST_RUN = re.compile(r"^Ran \d+ tests? in|\b\d+ (?:passed|failed)\b|^Tests?:\s|^\S* ?(?:pass|fail) \d+$|^test result:|^(?:ok|FAIL)\s", re.M)
+TANDEM_TEST_FAILED = re.compile(r"^FAILED \((?:failures|errors)=|\b[1-9]\d* (?:failed|errors?)\b|^\S* ?fail [1-9]\d*$|"
+                                r"^test result: FAILED|^FAIL\s", re.M)
 
 
 TANDEM: dict[str, dict[str, Any]] = {}  # the request's "tandem": agent id -> {"deep": partner id, "auto"} (tandem_for)
@@ -5291,12 +5296,16 @@ class Tandem:
         self.solved, self.suggested, self.handovers = False, False, 0
 
     @staticmethod
-    def check_of(tool: str, arguments: Any) -> str:
+    def check_of(tool: str, arguments: Any, result: str) -> str:
         if tool == "run_checks":
             return "run_checks"
         if tool == "run_command" and isinstance(arguments, dict):
-            return " ".join(str(arguments.get("command") or "").split())
+            return "tests" if TANDEM_TEST_RUN.search(result) else " ".join(str(arguments.get("command") or "").split())
         return ""
+
+    @staticmethod
+    def label(check: str) -> str:
+        return "the tests" if check == "tests" else "the checks" if check == "run_checks" else f"`{check}`"
 
     def observe(self, tool: str, arguments: Any, result: str) -> None:
         """One tool result of the loop: edits, and checks that pass or fail."""
@@ -5306,9 +5315,10 @@ class Tandem:
                 for entry in self.fails.values():
                     entry[1] = True
             return
-        if not (check := self.check_of(tool, arguments)):
+        if not (check := self.check_of(tool, arguments, result)):
             return
-        failed = CHECK_FAILED.search(result) if check == "run_checks" else TANDEM_FAILED_EXIT.match(result)
+        failed = (CHECK_FAILED.search(result) if check == "run_checks" else
+                  TANDEM_FAILED_EXIT.match(result) or check == "tests" and TANDEM_TEST_FAILED.search(result))
         if not failed:
             self.fails.pop(check, None)
             self.solved = self.solved or (self.phase == "deep" and check == self.trigger)
@@ -5317,7 +5327,7 @@ class Tandem:
         entry[0] += entry[1]  # a failure with no edit since the last one is no new try (REPEAT_NOTE's case)
         entry[1] = False
         if entry[0] >= TANDEM_TRIES:
-            self.flag(f"`{check}` failed {entry[0]} times after edits", check)
+            self.flag(f"{self.label(check)} failed {entry[0]} times after edits", check)
 
     def flag(self, reason: str, check: str = "") -> None:
         if not self.reason:
@@ -5328,14 +5338,15 @@ class Tandem:
         note), or None to go on. Raises WorkflowError when the turn has to stop."""
         if self.phase == "deep" and self.solved:
             self.solved, check, self.trigger = False, self.trigger, ""
-            answer = launcher_call("tandem_swap", agent=self.fast_role, to="fast", reason=f"`{check}` passes now")
+            passes = f"{self.label(check)} {'pass' if check in ('tests', 'run_checks') else 'passes'} now"
+            answer = launcher_call("tandem_swap", agent=self.fast_role, to="fast", reason=passes)
             if not (answer and answer.get("ok")):
                 print(f"[tandem] could not switch back to {self.fast}; {self.deep} finishes the turn")
                 return None
             self.phase, self.fails, self.reason = "fast", {}, ""
-            emit("tandem", phase="fast", reason=f"`{check}` passes now", model=self.fast, partner=self.deep)
+            emit("tandem", phase="fast", reason=passes, model=self.fast, partner=self.deep)
             return {"role": self.fast_role, "model": answer.get("model"), "name": self.fast,
-                    "note": TANDEM_BACK.format(deep=self.deep, check=check, fast=self.fast)}
+                    "note": TANDEM_BACK.format(deep=self.deep, passes=passes, fast=self.fast)}
         reason, check, self.reason, self.check = self.reason, self.check, "", ""
         if not reason:
             return None
@@ -5361,7 +5372,7 @@ class Tandem:
         self.trigger = check
         emit("tandem", phase="deep", reason=reason, model=self.deep, partner=self.fast)
         confirm = (", and run run_checks to confirm the fix" if check == "run_checks" else
-                   f", and run `{check}` to confirm the fix" if check else "")
+                   f", and run {self.label(check)} to confirm the fix" if check else "")
         return {"role": self.deep_role, "model": answer.get("model"), "name": self.deep,
                 "note": TANDEM_HANDOVER.format(deep=self.deep, fast=self.fast, reason=reason, confirm=confirm)}
 
