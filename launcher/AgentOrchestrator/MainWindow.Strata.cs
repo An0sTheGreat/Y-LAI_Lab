@@ -769,7 +769,11 @@ public partial class MainWindow
     }
 
     // A toggle row whose hint says what on and off mean.
-    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, bool form = false)
+    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, bool form = false) =>
+        PopoverToggleRow(rows, name, on, off, value, form).Toggle;
+
+    // The toggle and its hint line, for a row that sometimes says something else (Basalt's Vision on a pack without a projector).
+    private (ToggleButton Toggle, TextBlock Hint) PopoverToggleRow(StackPanel rows, string name, string on, string off, bool value, bool form = false)
     {
         var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(toggle, name);
@@ -778,7 +782,7 @@ public partial class MainWindow
         toggle.Checked += (_, _) => Show();
         toggle.Unchecked += (_, _) => Show();
         Show();
-        return toggle;
+        return (toggle, hint);
     }
 
     // The Context row (sizes: Strata.Contexts unless given), the saved size selected: a slider locking to each size (a tick at

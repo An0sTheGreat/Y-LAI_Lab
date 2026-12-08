@@ -162,22 +162,52 @@ internal static class Basalt
         }
     }
 
-    // A pack of a header and a meta section only, its general.architecture `arch`: the self-test's and --basalt-smoke's.
-    internal static void WriteTestPack(string path, string arch)
+    // Whether the pack holds a vision projector: the `vision/mmproj` section Basalt's --vision reads (a loose mmproj file beside
+    // the pack is ignored, and the server refuses the model). The header's section table only; not cached, since a projector can
+    // be added to a pack. null when it can't be read (another PC's pack).
+    public static bool? PackVision(string pack)
+    {
+        try
+        {
+            using var file = File.OpenRead(pack);
+            using var r = new BinaryReader(file);
+            if (!r.ReadBytes(8).AsSpan().SequenceEqual("BASALTMF"u8) || r.ReadUInt32() != 2)
+                return null;
+            var count = r.ReadUInt32();
+            file.Position = 64;
+            for (var i = 0; i < count && i < 511; i++)
+            {
+                if (Encoding.UTF8.GetString(r.ReadBytes(64)).TrimEnd('\0') == "vision/mmproj")
+                    return true;
+                r.ReadBytes(64); // offset, size, SHA-256
+            }
+            return false;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    // A pack of a header and a meta section (general.architecture `arch`), with an empty vision/mmproj section when `vision`:
+    // the self-test's and --basalt-smoke's.
+    internal static void WriteTestPack(string path, string arch, bool vision = false)
     {
         var meta = Encoding.UTF8.GetBytes("{\"format\":\"basalt\",\"gguf_kv\":{\"general.architecture\":\"" + arch + "\"}}");
+        var sections = vision ? new[] { "meta", "vision/mmproj" } : ["meta"];
+        long data = 64 + 128 * sections.Length; // after the 64-byte header and the 128-byte entries
         using var w = new BinaryWriter(File.Create(path));
-        var name = new byte[64];
-        "meta"u8.CopyTo(name);
         w.Write("BASALTMF"u8);
         w.Write(2u);
-        w.Write(1u);
-        w.Write(192L + meta.Length);
+        w.Write((uint)sections.Length);
+        w.Write(data + meta.Length);
         w.Write(new byte[40]);
-        w.Write(name);
-        w.Write(192L); // after the 64-byte header and the one 128-byte entry
-        w.Write((long)meta.Length);
-        w.Write(new byte[48]);
+        foreach (var section in sections)
+        {
+            var name = new byte[64];
+            Encoding.UTF8.GetBytes(section).CopyTo(name, 0);
+            w.Write(name);
+            w.Write(section == "meta" ? data : data + meta.Length);
+            w.Write(section == "meta" ? (long)meta.Length : 0L);
+            w.Write(new byte[48]);
+        }
         w.Write(meta);
     }
 
@@ -300,6 +330,11 @@ internal static class Basalt
             WriteTestPack(q, "qwen4exp");
             Assert(PackArch(q) == "qwen4exp" && PackArch(Path.Combine(tmp, "B.basalt")) is null && PackArch(Path.Combine(tmp, "missing.basalt")) is null && PackArch(log) is null, "the pack's architecture");
             Assert(!KvFormats(PackArch(q)).Contains("fp8") && KvFormats(PackArch(q)).Contains("int8") && KvFormats("inkling2").Contains("fp8") && KvFormats(null) == KvAll, "the kv formats a pack takes");
+            // Image support: a vision/mmproj section in the pack; none, or no pack to read, is not.
+            var v = Path.Combine(tmp, "v.basalt");
+            WriteTestPack(v, "qwen4exp", vision: true);
+            Assert(PackVision(v) == true && PackArch(v) == "qwen4exp" && PackVision(q) == false && PackVision(Path.Combine(tmp, "missing.basalt")) is null && PackVision(log) is null,
+                "the pack's vision projector: " + PackVision(v) + " " + PackVision(q));
 
             // The refusal file: beside a Flash Next pack's folder (any case); none for another model, or with no file there.
             var fn = Path.Combine(tmp, "Qwen3.8-Flash-Next-IQ3_basalt", "Qwen3.8-Flash-Next-IQ3.basalt");

@@ -462,6 +462,12 @@ public partial class MainWindow
             return $"No Basalt model found in {dir}";
         if (!packs.Contains(pack, StringComparer.OrdinalIgnoreCase))
             return "That model is not one of this PC's Basalt models";
+        if (vision && Basalt.PackVision(pack) == false) // Basalt refuses --vision for a pack without a projector: started text only
+        {
+            vision = false;
+            Log($"Basalt: {Basalt.PackName(pack)} has no vision projector, started with vision off");
+            Toast($"Basalt: {Basalt.PackName(pack)} has no vision projector, so it starts text only", "#F7C873");
+        }
         var exe = Basalt.Exe(_settings.BasaltExe);
         if (!File.Exists(exe))
             return "Basalt not found at " + exe;
@@ -775,7 +781,25 @@ public partial class MainWindow
                 model.SelectedIndex = 0;
             PopoverRow(body, model, "Model", modelHint, form);
         }
-        var vision = PopoverToggle(body, "Vision", "On: pictures are read when sent", "Off: text only", from.Vision, form);
+        const string visionOn = "On: pictures are read when sent", visionOff = "Off: text only";
+        var (vision, visionHint) = PopoverToggleRow(body, "Vision", visionOn, visionOff, from.Vision, form);
+        // A pack without a vision projector (Basalt.PackVision) can't read pictures, and Basalt refuses it with --vision: the switch
+        // is off and locked there. The choice it holds (by hand or a preset's) comes back on a pack that has one, and is what a
+        // preset keeps; the start turns it off for such a pack.
+        var wantVision = from.Vision;
+        vision.Checked += (_, _) => { if (vision.IsEnabled) wantVision = true; };
+        vision.Unchecked += (_, _) => { if (vision.IsEnabled) wantVision = false; };
+        void GateVision(bool? want = null)
+        {
+            wantVision = want ?? wantVision;
+            var none = !connected && model?.SelectedItem is ComboBoxItem { Tag: string p } && Basalt.PackVision(p) == false;
+            vision.IsEnabled = !none; // before IsChecked: a locked switch's change is not a choice
+            vision.IsChecked = !none && wantVision;
+            visionHint.Text = none ? "This model file has no vision projector, so it can't read pictures" : wantVision ? visionOn : visionOff;
+        }
+        GateVision();
+        if (model is not null)
+            model.SelectionChanged += (_, _) => GateVision();
         // Uncensored: shown for a Flash Next pack with its refusal file (Basalt.RefusalFile), on the PC that runs Basalt
         var uncensoredRow = new StackPanel();
         var uncensored = PopoverToggle(uncensoredRow, "Uncensored", "Removes refusals (Flash Next only)", "Removes refusals (Flash Next only)", from.Uncensored, form);
@@ -857,13 +881,13 @@ public partial class MainWindow
             SelectRam(budget!, d.ResidentGib);
             SelectRam(vramReserve!, d.VramReserve);
             if (Basalt.PackArch(pack) == "inkling2")
-                vision.IsChecked = d.Vision;
+                GateVision(d.Vision);
         }
         void Apply(BasaltPreset p)
         {
             if (model?.Items.OfType<ComboBoxItem>().FirstOrDefault(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase)) is { } item)
                 model.SelectedItem = item;
-            vision.IsChecked = p.Vision;
+            GateVision(p.Vision);
             uncensored.IsChecked = p.Uncensored;
             context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
             if (ram is not null)
@@ -881,7 +905,7 @@ public partial class MainWindow
         static T Of<T>(ComboBox? box, T kept) => box?.SelectedItem is ComboBoxItem { Tag: T v } ? v : kept;
         BasaltPreset Shown(string name) => new()
         {
-            Name = name, Pack = Of(model, from.Pack), Vision = vision.IsChecked == true, Context = Of(context, from.Context), Kv = Of(kv, from.Kv),
+            Name = name, Pack = Of(model, from.Pack), Vision = wantVision, Context = Of(context, from.Context), Kv = Of(kv, from.Kv),
             KvResident = Of(kvResident, from.KvResident), Spec = Of(spec, from.Spec), OneAtATime = oneAtATime?.IsChecked ?? from.OneAtATime,
             RamReserve = Of(ram, from.RamReserve), ResidentGib = Of(budget, from.ResidentGib), VramReserve = Of(vramReserve, from.VramReserve),
             Uncensored = uncensoredRow.Visibility == Visibility.Visible && uncensored.IsChecked == true, // a hidden row's switch is not saved
@@ -1587,6 +1611,32 @@ public partial class MainWindow
                 || SmokeFind<ComboBox>(card28c, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2, SelectedIndex: 0 })
                 return Fail("28: Delete did not remove B | 64K");
             _basaltPopover.IsOpen = false;
+
+            // 28b. A pack without a vision projector: Vision off and locked, and a start asked for vision sends --vision off with a
+            // toast; a pack with one gives Vision back, and its start sends --vision dynamic.
+            var (nv, wv) = (Path.Combine(tmp, "nv.basalt"), Path.Combine(tmp, "wv.basalt"));
+            Basalt.WriteTestPack(nv, "qwen4exp");
+            Basalt.WriteTestPack(wv, "qwen4exp", vision: true);
+            (_settings.BasaltPreset, _settings.BasaltPack, _settings.BasaltVision) = ("", nv, true);
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card28d } || SmokeFind<ToggleButton>(card28d, t => "Vision".Equals(t.Tag)) is not { IsEnabled: false, IsChecked: false } vision28d
+                || SmokeFind<ComboBox>(card28d, c => "Model".Equals(c.Tag)) is not { } model28d)
+                return Fail("28b: a pack without a projector does not lock Vision off");
+            model28d.SelectedItem = model28d.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == wv);
+            if (vision28d is not { IsEnabled: true, IsChecked: true })
+                return Fail("28b: a pack with a projector does not give Vision back");
+            _basaltPopover.IsOpen = false;
+            foreach (var (pack, want) in new[] { (nv, "--vision off"), (wv, "--vision dynamic") })
+            {
+                lock (spawns) spawns.Clear();
+                var e28 = await BasaltStartHereAsync(pack, true);
+                if (e28 is not null || !await Until(() => Spawns().Length > 0) || !Spawns().Contains(want)
+                    || (pack == nv && !ToastsOf("Basalt: nv has no vision projector, so it starts text only").Any()))
+                    return Fail($"28b: the start of {Path.GetFileName(pack)}: {e28}, spawns [{Spawns()}]");
+                await BasaltStopHereAsync();
+            }
+            File.Delete(nv);
+            File.Delete(wv);
 
             // 29. A Flash Next pack (qwen4exp) refuses fp8: a saved fp8 shows KV int8 with no fp8 listed, and Start sends it, with the
             // 32K KV resident such a pack defaults to; a preset sets both rows, and either by hand is Custom again.
