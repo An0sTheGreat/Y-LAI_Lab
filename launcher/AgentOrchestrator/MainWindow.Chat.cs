@@ -312,6 +312,7 @@ public partial class MainWindow
         foreach (var card in cards ?? _cards.Where(k => !k.Hidden))
         {
             var name = ChatName(card, card.Role);
+            var detail = AgentDetail(card); // its model (or Start with preset) and what runs it
             var broken = card.IsCustom ? card.SetupProblem : null;
             object header = broken is null ? name : $"{name}  —  {broken}";
             if (broken is null && !(LauncherLogic.FollowerRoles.Contains(card.Role) && card.FollowsMain)) // a follower on the Lead's model has none of its own
@@ -335,8 +336,8 @@ public partial class MainWindow
                 Header = header,
                 IsChecked = card.Role == TargetOf(c)?.Role,
                 IsEnabled = broken is null,
-                InputGestureText = broken is null ? card.ModelName : "", // the chip names only the worker: its model shows here
-                ToolTip = broken is null ? card.ModelName : card.SetupTip,
+                InputGestureText = broken is null ? detail : "", // the chip names only the worker: its model shows here
+                ToolTip = broken is null ? detail : card.SetupTip,
                 Tag = card.Role,
             };
             item.Click += (_, _) => PickWorker(c, card.Role);

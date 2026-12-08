@@ -43,6 +43,11 @@ public partial class MainWindow
         c.Input.Focus();
     }
 
+    // What an agent runs on, as the pickers show it: "<model or preset> · Basalt | Strata | llama.cpp | API" (Start with first).
+    private string AgentDetail(RoleCard card) =>
+        StartOf(card.Role) is { } start ? $"{start.Label} · {(start.Kind == "basalt" ? "Basalt" : "Strata")}"
+        : $"{card.ModelName} · {(BasaltWorker(card.Role) ? "Basalt" : StrataWorker(card.Role) ? "Strata" : LocalWorker(card.Role) ? "llama.cpp" : "API")}";
+
     // The workflows as the chat box picker lists them (Settings had them before): which built-in workers take part.
     public static readonly (string Id, string Name, string Hint)[] Workflows =
     [
@@ -113,7 +118,7 @@ public partial class MainWindow
             foreach (var card in ListedWorkers(c))
             {
                 var name = ChatName(card, card.Role);
-                var detail = StartOf(card.Role) is { } start ? $"{start.Label} · {(start.Kind == "basalt" ? "Basalt" : "Strata")}" : card.ModelName;
+                var detail = AgentDetail(card);
                 var item = new MenuItem
                 {
                     Header = new StackPanel { Children = { new TextBlock { Text = name }, Small(detail) } },
