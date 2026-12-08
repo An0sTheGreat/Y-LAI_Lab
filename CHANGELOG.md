@@ -6,6 +6,20 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 872f0f0 — 2026-12-08
+### Desktop App
+- Tandem is now a workflow: Settings > Models & Agents > Workflow > Tandem (Lead + Partner), with Automatic swaps under it. When the Lead gets stuck, its Partner takes over until the problem is fixed, then hands back. Tandem has no project runs, so Start project is hidden.
+- A new PARTNER agent with its own model settings; in Tandem the agents read LEAD > PARTNER > VOICE. The Tandem section on each agent's page is gone.
+- Every agent's Model settings have Start with Basalt and Start with Strata: pick a preset or Custom, and that agent runs on that server, which starts (or restarts) with those settings before its turn.
+- In Tandem, the chat box picker has two columns, Lead and Partner, with "Next message: Partner" and one purpose for both. The button reads "Lead ⇄ Partner".
+- The Updates window's release notes now use the theme's text colour.
+- The local API's /v1/images/generations and the images tool for Claude take a start picture (image to image) with a strength.
+
+### Web App
+- Settings > Agents has the Tandem workflow and Automatic swaps.
+- Agent pages have Start with Basalt and Start with Strata, with the preset (Custom is set up on the PC).
+- In Tandem, the options menu's Send to shows the Lead and Partner columns.
+
 ## da638a7 — 2026-12-08
 ### Desktop App
 - Tandem mode: on any agent's page you can pair it with a partner agent. When the agent gets stuck (a check keeps failing after its edits, it repeats itself, or it runs out of steps), the partner takes over the task, and once the problem is fixed the first agent carries on.
