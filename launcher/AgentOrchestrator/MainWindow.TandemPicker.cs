@@ -1,12 +1,15 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 
 namespace AgentOrchestrator;
 
-// The Tandem workflow's chat box picker (spec 2026-12-08-tandem-workflow): two columns of agents, Lead on the left and Partner on
-// the right, the side picked on one greyed on the other; a note that only agents show here; the Strata line when both sides are on
-// Strata; "Next message: Partner"; then (Chat) the shared purpose, which is the Lead's, in two columns. The chip reads "Lead ⇄ Partner".
+// The chat box picker (the owner's concept, 2026-12-08), top to bottom: WORKFLOW, a segmented Lead | Tandem | Lead + Review |
+// Tri-Model (Tri-Model only with projects on), Automatic swaps under Tandem; one column per role of the workflow (Lead; Lead and
+// Partner; Lead and Reviewer; Lead, Implementer and Reviewer), each listing every agent with its model or preset and an engine
+// badge; the workflow's notes; PURPOSE chips (Chat); Model settings…. Any agent can play any role: the Reviewer and Implementer
+// picks go to the engine as role_agents. The chip reads "Lead ⇄ Partner" in Tandem.
 public partial class MainWindow
 {
     public const string TandemPickerNote = "In Tandem mode, only agents are shown here. Set them up in Model settings.";
@@ -43,41 +46,77 @@ public partial class MainWindow
         c.Input.Focus();
     }
 
-    // What an agent runs on, as the pickers show it: "<model or preset> · Basalt | Strata | llama.cpp | API" (Start with first).
-    private string AgentDetail(RoleCard card) =>
-        StartOf(card.Role) is { } start ? $"{start.Label} · {(start.Kind == "basalt" ? "Basalt" : "Strata")}"
-        : $"{card.ModelName} · {(BasaltWorker(card.Role) ? "Basalt" : StrataWorker(card.Role) ? "Strata" : LocalWorker(card.Role) ? "llama.cpp" : "API")}";
+    // What an agent runs on: its model (or Start with preset) and the engine, Basalt, Strata, llama.cpp or API.
+    private (string Detail, string Engine) AgentEngine(RoleCard card) =>
+        StartOf(card.Role) is { } start ? (start.Label, start.Kind == "basalt" ? "Basalt" : "Strata")
+        : (card.ModelName, BasaltWorker(card.Role) ? "Basalt" : StrataWorker(card.Role) ? "Strata" : LocalWorker(card.Role) ? "llama.cpp" : "API");
 
-    // The workflows as the chat box picker lists them (Settings had them before): which built-in workers take part.
+    private string AgentDetail(RoleCard card) => AgentEngine(card) is var (detail, engine) ? $"{detail} · {engine}" : "";
+
+    // The workflows in the picker's order; Tri-Model only while projects are on (Settings' Projects).
     public static readonly (string Id, string Name, string Hint)[] Workflows =
     [
-        ("dual", "Lead + Reviewer", "The lead does the work and the reviewer checks every finished item."),
-        ("tri", "Lead + Implementer + Reviewer", "The lead plans, the implementer writes every change, and the reviewer checks each item."),
-        ("solo", "Lead only", "The lead does everything alone. Fastest; best with a strong model."),
+        ("solo", "Lead", "The lead does everything alone. Fastest; best with a strong model."),
         ("tandem", "Tandem", "Lead + Partner: when the lead gets stuck its partner takes over, then hands back. No project runs."),
+        ("dual", "Lead + Review", "The lead does the work and the reviewer checks every finished item."),
+        ("tri", "Tri-Model", "The lead plans, the implementer writes every change, and the reviewer checks each item."),
     ];
 
-    // The picker's Workflow section at index at: its header, the four in two columns, Automatic swaps under Tandem, a line.
-    private void AddWorkflowSection(ContextMenu menu, int at)
+    private IEnumerable<(string Id, string Name, string Hint)> ShownWorkflows() => Workflows.Where(w => w.Id != "tri" || _settings.Projects || _settings.WorkflowMode == "tri");
+
+    // The workflow's role columns.
+    public static string[] WorkflowRoles(string mode) => mode switch
     {
-        menu.Items.Insert(at++, new MenuItem { Header = "Workflow", IsHitTestVisible = false, Focusable = false, FontSize = 11, Tag = "WorkflowHeader" });
-        var grid = new UniformGrid { Columns = 2, Tag = "Workflows" };
-        foreach (var w in Workflows)
-        {
-            var item = new MenuItem { Header = w.Name, IsChecked = _settings.WorkflowMode == w.Id, ToolTip = w.Hint, Tag = "workflow:" + w.Id };
-            System.Windows.Automation.AutomationProperties.SetName(item, "Workflow: " + w.Name);
-            item.Click += (_, _) => { menu.IsOpen = false; PickWorkflow(w.Id); };
-            grid.Children.Add(item);
-        }
-        menu.Items.Insert(at++, grid);
-        if (_settings.WorkflowMode == "tandem")
-        {
-            var auto = new MenuItem { Header = "Automatic swaps", IsCheckable = true, IsChecked = _settings.TandemAuto, StaysOpenOnClick = true, Tag = "TandemAuto",
-                ToolTip = "When the Lead gets stuck, its Partner takes over until the problem is fixed. Off: the chat only says it looks stuck." };
-            auto.Click += (_, _) => { _settings.TandemAuto = auto.IsChecked; _settings.Save(); ShowWorkflowMode(); };
-            menu.Items.Insert(at++, auto);
-        }
-        menu.Items.Insert(at, new Separator { Style = (Style)FindResource("MenuSeparator") });
+        "tandem" => ["Lead", "Partner"], "dual" => ["Lead", "Reviewer"], "tri" => ["Lead", "Implementer", "Reviewer"], _ => ["Lead"],
+    };
+
+    // The agent that plays a helper role ("reviewer", "implementer"): the pick, or the role itself (its own settings).
+    private string RoleAgent(string role) => _settings.RoleAgents.TryGetValue(role, out var agent) && agent != role && AgentExists(agent) ? agent : role;
+
+    // The request's "role_agents": the helper roles of the workflow given to another agent; null when none is.
+    private Dictionary<string, object>? RoleAgentsRequest()
+    {
+        var roles = _settings.WorkflowMode switch { "dual" => new[] { "reviewer" }, "tri" => ["implementer", "reviewer"], _ => [] };
+        var picks = roles.Where(r => RoleAgent(r) != r).ToDictionary(r => r, r => (object)RoleAgent(r));
+        return picks.Count > 0 ? picks : null;
+    }
+
+    private void SetRoleAgent(string role, string agent)
+    {
+        if (agent == role)
+            _settings.RoleAgents.Remove(role);
+        else
+            _settings.RoleAgents[role] = agent;
+        _settings.Save();
+        RefreshChatTarget();
+    }
+
+    // Every agent a column lists: the listed workers, and the helper roles' own workers (so their own settings can be picked back).
+    private List<RoleCard> PickerAgents(Conversation? c = null)
+    {
+        var agents = ListedWorkers(c ?? _chat).ToList();
+        foreach (var role in new[] { "implementer", "reviewer" })
+            if (WorkflowRoles(_settings.WorkflowMode).Contains(char.ToUpperInvariant(role[0]) + role[1..]) && CardFor(role) is { } own && !agents.Contains(own))
+                agents.Insert(0, own);
+        return agents;
+    }
+
+    // The agent a column has picked.
+    private string ColumnPick(Conversation c, string column) => column switch
+    {
+        "Lead" => TargetOf(c)?.Role ?? "planner",
+        "Partner" => PickerPair(c)?.Partner ?? Tandem.Partner,
+        _ => RoleAgent(column.ToLowerInvariant()),
+    };
+
+    private void PickColumn(Conversation c, string column, string agent)
+    {
+        if (column == "Lead")
+            PickWorker(c, agent);
+        else if (column == "Partner")
+            PickPartner(c, agent);
+        else
+            SetRoleAgent(column.ToLowerInvariant(), agent);
     }
 
     // A workflow picked in the chat box: as Settings applied it (not while a reply or run works).
@@ -93,90 +132,177 @@ public partial class MainWindow
         SetWorkflow(mode);
     }
 
-    private ContextMenu BuildTandemMenu(Button chip, Conversation c)
+    // The engine badges' tints: the text color, and the same at a low alpha behind it (reads on the light and dark themes).
+    private static readonly Dictionary<string, Color> EngineTints = new()
     {
-        var menu = new ContextMenu { PlacementTarget = chip, Placement = PlacementMode.Top, Tag = "TandemPicker" };
-        var (lead, partner) = PickerPair(c)!.Value;
-        var options = new MenuItem { Header = "Options…", ToolTip = "Model settings for these agents" };
-        options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
-        menu.Items.Add(options);
-        Separator Line() => new() { Style = (Style)FindResource("MenuSeparator") };
-        menu.Items.Add(Line());
-        AddWorkflowSection(menu, menu.Items.Count);
+        ["Basalt"] = Color.FromRgb(0xE8, 0x92, 0x4A), ["Strata"] = Color.FromRgb(0xA7, 0x8B, 0xFA),
+        ["llama.cpp"] = Color.FromRgb(0x3F, 0xB8, 0xA8), ["API"] = Color.FromRgb(0x5B, 0x9B, 0xF0),
+    };
 
-        TextBlock Small(string text, double size = 11)
+    private static Border EngineBadge(string engine)
+    {
+        var tint = EngineTints.GetValueOrDefault(engine, Colors.Gray);
+        return new Border
         {
-            var t = new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap };
-            t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            Background = new SolidColorBrush(Color.FromArgb(0x30, tint.R, tint.G, tint.B)), CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 1, 7, 2),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Tag = "Engine",
+            Child = new TextBlock { Text = engine, FontSize = 10.5, Foreground = new SolidColorBrush(tint) },
+        };
+    }
+
+    private ContextMenu BuildTandemMenu(Button chip, Conversation c) => BuildPicker(chip, c);
+
+    private ContextMenu BuildPicker(Button chip, Conversation c)
+    {
+        RefreshSetupProblems();
+        var menu = new ContextMenu { PlacementTarget = chip, Placement = PlacementMode.Top, Tag = "Picker", Style = (Style)FindResource("PickerMenu") };
+        var mode = _settings.WorkflowMode is "tandem" or "dual" or "tri" ? _settings.WorkflowMode : "solo";
+        Separator Line() => new() { Style = (Style)FindResource("MenuSeparator"), Margin = new Thickness(0, 6, 0, 2) };
+        TextBlock Muted(string text, double size = 11, string brush = "Muted")
+        {
+            var t = new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 4, 10, 0) };
+            t.SetResourceReference(TextBlock.ForegroundProperty, brush);
             return t;
         }
-        // One column: its header, then every agent the picker lists (its model, or its Start with preset, under its name)
-        StackPanel Column(string title, string picked, Action<string> pick)
+        TextBlock Label(string text) { var t = Muted(text.ToUpperInvariant(), 10.5); t.Margin = new Thickness(10, 6, 10, 6); t.Tag = "Label"; return t; }
+        MenuItem Static(FrameworkElement content, string tag) => new() { Header = content, IsHitTestVisible = false, Focusable = false, Tag = tag, Padding = new Thickness(0) };
+
+        // WORKFLOW: the segmented track, then Automatic swaps under Tandem
+        menu.Items.Add(Static(Label("Workflow"), "WorkflowHeader"));
+        var track = new Border { Padding = new Thickness(3), Margin = new Thickness(8, 0, 8, 0), CornerRadius = (CornerRadius)FindResource("ControlRadius"), Tag = "Workflows" };
+        track.SetResourceReference(Border.BackgroundProperty, "Panel");
+        var segments = new UniformGrid { Rows = 1 };
+        foreach (var w in ShownWorkflows())
         {
-            var column = new StackPanel { Margin = new Thickness(0, 0, 4, 0), Tag = title };
-            column.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 2, 0, 4) });
-            foreach (var card in ListedWorkers(c))
+            var seg = new ToggleButton { Content = w.Name, IsChecked = mode == w.Id, ToolTip = w.Hint, Tag = "workflow:" + w.Id, Style = (Style)FindResource("HeaderSeg"), FontSize = 12, Padding = new Thickness(10, 5, 10, 5) };
+            System.Windows.Automation.AutomationProperties.SetName(seg, "Workflow: " + w.Name);
+            seg.Click += (_, _) => { seg.IsChecked = mode == w.Id; menu.IsOpen = false; PickWorkflow(w.Id); };
+            segments.Children.Add(seg);
+        }
+        track.Child = segments;
+        menu.Items.Add(track);
+        if (mode == "tandem")
+        {
+            var auto = new MenuItem { Header = "Automatic swaps", IsCheckable = true, IsChecked = _settings.TandemAuto, StaysOpenOnClick = true, Tag = "TandemAuto", Margin = new Thickness(0, 4, 0, 0),
+                InputGestureText = "the partner takes over when the lead is stuck",
+                ToolTip = "When the Lead gets stuck, its Partner takes over until the problem is fixed. Off: the chat only says it looks stuck." };
+            auto.Click += (_, _) => { _settings.TandemAuto = auto.IsChecked; _settings.Save(); ShowWorkflowMode(); };
+            menu.Items.Add(auto);
+        }
+        menu.Items.Add(Line());
+
+        // The role columns: every agent in each (a helper role's own worker first, so its own settings can be picked back)
+        var columns = WorkflowRoles(mode);
+        var grid = new Grid { Tag = "RoleColumns", MinWidth = columns.Length switch { 1 => 420, 2 => 600, _ => 760 } };
+        var listed = ListedWorkers(c).ToList();
+        for (var i = 0; i < columns.Length; i++)
+        {
+            var column = columns[i];
+            var agents = listed.ToList();
+            if (column is "Implementer" or "Reviewer" && CardFor(column.ToLowerInvariant()) is { } own && !agents.Contains(own))
+                agents.Insert(0, own);
+            var picked = ColumnPick(c, column);
+            var panel = new StackPanel { Tag = column };
+            panel.Children.Add(Label(column));
+            foreach (var card in agents)
             {
                 var name = ChatName(card, card.Role);
-                var detail = AgentDetail(card);
+                var broken = card.IsCustom ? card.SetupProblem : null;
+                var (detail, engine) = AgentEngine(card);
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                text.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+                var sub = Muted(broken ?? detail, 11);
+                (sub.TextWrapping, sub.TextTrimming, sub.Margin) = (TextWrapping.NoWrap, TextTrimming.CharacterEllipsis, new Thickness(0, 1, 0, 0));
+                text.Children.Add(sub);
+                var row = new DockPanel { LastChildFill = true };
+                if (columns.Length == 1 && broken is null && !(LauncherLogic.FollowerRoles.Contains(card.Role) && card.FollowsMain))
+                {
+                    var load = new Button { Content = "⤓", FontSize = 13, Width = 26, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 0), Tag = "Load",
+                        ToolTip = $"Load {name}'s model now, so the first reply doesn't wait for it", IsEnabled = !_chatBusy && _loadingRole is null && _process is null };
+                    load.SetResourceReference(StyleProperty, "GhostButton");
+                    System.Windows.Automation.AutomationProperties.SetName(load, "Load " + name);
+                    load.Click += (_, e) => { e.Handled = true; menu.IsOpen = false; Forget(LoadRoleAsync(card.Role, card.Title)); };
+                    DockPanel.SetDock(load, Dock.Right);
+                    row.Children.Add(load);
+                }
+                if (broken is null)
+                {
+                    var badge = EngineBadge(engine);
+                    DockPanel.SetDock(badge, Dock.Right);
+                    row.Children.Add(badge);
+                }
+                row.Children.Add(text);
                 var item = new MenuItem
                 {
-                    Header = new StackPanel { Children = { new TextBlock { Text = name }, Small(detail) } },
-                    IsChecked = card.Role == picked, IsEnabled = card.IsBuiltIn || card.SetupProblem is null,
-                    Tag = card.Role, ToolTip = detail,
+                    Header = row, IsChecked = card.Role == picked, IsEnabled = broken is null || card.IsBuiltIn, Tag = card.Role,
+                    ToolTip = broken is null ? $"{detail} · {engine}" : card.SetupTip, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 };
-                System.Windows.Automation.AutomationProperties.SetName(item, $"{title}: {name}");
-                item.Click += (_, _) => { menu.IsOpen = false; if (card.Role != picked) pick(card.Role); };
-                column.Children.Add(item);
+                System.Windows.Automation.AutomationProperties.SetName(item, $"{column}: {name}");
+                item.Click += (_, _) => { menu.IsOpen = false; if (card.Role != picked) PickColumn(c, column, card.Role); };
+                panel.Children.Add(item);
             }
-            return column;
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            UIElement cell = panel;
+            if (i > 0)
+            {
+                var divider = new Border { BorderThickness = new Thickness(1, 0, 0, 0), Child = panel, Padding = new Thickness(4, 0, 0, 0), Margin = new Thickness(4, 0, 0, 0) };
+                divider.SetResourceReference(Border.BorderBrushProperty, "Hover");
+                cell = divider;
+            }
+            Grid.SetColumn(cell, i);
+            grid.Children.Add(cell);
         }
-        var columns = new Grid { Tag = "TandemColumns", MinWidth = 460 };
-        columns.ColumnDefinitions.Add(new ColumnDefinition());
-        columns.ColumnDefinitions.Add(new ColumnDefinition());
-        var leadColumn = Column("Lead", lead, role => PickWorker(c, role));
-        var partnerColumn = Column("Partner", partner, role => PickPartner(c, role));
-        var divider = new Border { BorderThickness = new Thickness(1, 0, 0, 0), Child = partnerColumn, Padding = new Thickness(4, 0, 0, 0) };
-        divider.SetResourceReference(Border.BorderBrushProperty, "Hover");
-        Grid.SetColumn(divider, 1);
-        columns.Children.Add(leadColumn);
-        columns.Children.Add(divider);
-        menu.Items.Add(columns);
+        menu.Items.Add(grid);
 
-        // the note (its click opens Model settings) and, both sides on Strata, the restart line
-        var note = new MenuItem { Header = Small(TandemPickerNote), Tag = "TandemNote", ToolTip = "Open Model settings" };
-        note.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
-        menu.Items.Add(note);
-        var solo = lead == partner; // the Lead alone: no restarts, no Next message
-        if (solo)
-            menu.Items.Add(new MenuItem { Header = Small(TandemSoloLine), IsHitTestVisible = false, Focusable = false, Tag = "TandemSolo" });
-        else if (StrataWorker(lead) && StrataWorker(partner))
-            menu.Items.Add(new MenuItem { Header = Small(TandemStrataLine), IsHitTestVisible = false, Focusable = false, Tag = "TandemStrata" });
-
-        if (!solo)
+        // The workflow's notes
+        var lead = ColumnPick(c, "Lead");
+        if (mode == "tandem" && PickerPair(c) is var (pairLead, partner))
         {
-            menu.Items.Add(Line());
-            var next = new MenuItem { Header = $"Next message: {ChatName(CardFor(partner), partner)}", IsCheckable = true, IsChecked = _settings.TandemNextDeep, Tag = "TandemNext",
-                ToolTip = "The next message goes to the Partner; the one after comes back" };
-            next.Click += (_, _) => _settings.TandemNextDeep = next.IsChecked;
-            menu.Items.Add(next);
+            if (pairLead == partner)
+                menu.Items.Add(Static(Muted($"Same agent on both sides: {ChatName(CardFor(pairLead), pairLead)} works alone.", 11, "AccentLight"), "TandemSolo"));
+            else
+            {
+                menu.Items.Add(Static(Muted(TandemPickerNote), "TandemNote"));
+                if (StrataWorker(pairLead) && StrataWorker(partner))
+                    menu.Items.Add(Static(Muted(TandemStrataLine), "TandemStrata"));
+                var next = new MenuItem { Header = $"Next message goes to {ChatName(CardFor(partner), partner)}", IsCheckable = true, IsChecked = _settings.TandemNextDeep, Tag = "TandemNext",
+                    Margin = new Thickness(0, 4, 0, 0), ToolTip = "The next message goes to the Partner; the one after comes back" };
+                next.Click += (_, _) => _settings.TandemNextDeep = next.IsChecked;
+                menu.Items.Add(next);
+            }
+        }
+        else if (mode is "dual" or "tri")
+        {
+            var picks = columns.Select(col => ColumnPick(c, col)).ToList();
+            var twice = picks.GroupBy(p => p).FirstOrDefault(g => g.Count() > 1)?.Key;
+            menu.Items.Add(Static(twice is not null
+                ? Muted($"{ChatName(CardFor(twice), twice)} fills more than one role: it plays each in turn.", 11, "AccentLight")
+                : Muted(mode == "tri" ? "Projects: the lead plans, the implementer writes, the reviewer checks. Chats go to the lead." : "Projects: the lead works, the reviewer checks each item. Chats go to the lead."), "RoleNote"));
         }
 
-        // Chat: the shared purpose (the Lead's; the Partner works under it), two columns
+        // PURPOSE (Chat): the Lead's; in Tandem the Partner works under it
         if (!c.IsCode && CardFor(lead) is { } leader)
         {
             menu.Items.Add(Line());
-            menu.Items.Add(new MenuItem { Header = "Purpose · Lead and Partner", IsHitTestVisible = false, Focusable = false, FontSize = 11 });
+            var solo = mode != "tandem" || PickerPair(c) is var (l, p) && l == p;
+            menu.Items.Add(Static(Label(solo ? $"{ChatName(leader, leader.Role)}'s purpose" : "Purpose · lead and partner"), "PurposeHeader"));
             var now = Purposes.Of(leader.Config.Purpose).Id;
-            var grid = new UniformGrid { Columns = 2, Tag = "TandemPurposes" };
-            foreach (var p in Purposes.All)
+            var chips = new WrapPanel { Tag = "Purposes", Margin = new Thickness(8, 0, 8, 4) };
+            foreach (var pur in Purposes.All)
             {
-                var item = new MenuItem { Header = p.Name, IsChecked = p.Id == now, ToolTip = p.Description.Length > 0 ? p.Description : null, Tag = "purpose:" + p.Id };
-                item.Click += (_, _) => { menu.IsOpen = false; if (p.Id != now) Forget(SaveChatPurpose(leader.Role, p.Id)); };
-                grid.Children.Add(item);
+                var chip2 = new ToggleButton { Content = pur.Name, IsChecked = pur.Id == now, ToolTip = pur.Description.Length > 0 ? pur.Description : null, Tag = "purpose:" + pur.Id,
+                    Style = (Style)FindResource("PurposeChip") };
+                chip2.Click += (_, _) => { menu.IsOpen = false; if (pur.Id != now) Forget(SaveChatPurpose(leader.Role, pur.Id)); };
+                chips.Children.Add(chip2);
             }
-            menu.Items.Add(grid);
+            menu.Items.Add(chips);
         }
+
+        // Model settings… for the Lead
+        menu.Items.Add(Line());
+        var options = new MenuItem { Header = "Model settings…", Tag = "Options", ToolTip = "Model settings for these agents" };
+        options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
+        menu.Items.Add(options);
         return menu;
     }
 }

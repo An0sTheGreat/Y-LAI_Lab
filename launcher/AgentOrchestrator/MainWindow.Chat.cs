@@ -369,37 +369,12 @@ public partial class MainWindow
 
     private void PickChatWorker(string role) => PickWorker(_chat, role);
 
-    // The target chip: a dropdown (upward) of the listed workers, picking one makes it the target; "Options…" on top opens
-    // the Models window with the same workers.
+    // The target chip: the picker (upward): the workflow, its role columns of agents, the purpose, Model settings….
     private void ChatTarget_Click(object sender, RoutedEventArgs e)
     {
         var chip = (Button)sender;
         var c = ConvOf(sender);
-        if (PickerPair(c) is not null) // the Tandem workflow: Lead and Partner in two columns (MainWindow.TandemPicker.cs)
-        {
-            (chip.ContextMenu = BuildTandemMenu(chip, c)).IsOpen = true;
-            return;
-        }
-        var menu = chip.ContextMenu = BuildWorkerMenu(chip, c, ListedWorkers(c));
-        var options = new MenuItem { Header = "Options…", ToolTip = "Model settings for these workers" }; // open while they work: Save applies from the next load
-        options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
-        menu.Items.Insert(0, options);
-        menu.Items.Insert(1, new Separator { Style = (Style)FindResource("MenuSeparator") });
-        AddWorkflowSection(menu, 2);
-        // Chat's Purpose, as the phone's options sheet: what the worker is for, saved as Settings > Agents saves it (Code's lead is another worker)
-        if (!c.IsCode && TargetOf(c) is { } worker)
-        {
-            var now = Purposes.Of(worker.Config.Purpose).Id;
-            menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
-            menu.Items.Add(new MenuItem { Header = $"{ChatName(worker, worker.Role)}'s purpose", IsHitTestVisible = false, Focusable = false, FontSize = 11 });
-            foreach (var p in Purposes.All)
-            {
-                var item = new MenuItem { Header = p.Name, IsChecked = p.Id == now, ToolTip = p.Description.Length > 0 ? p.Description : null, Tag = "purpose:" + p.Id };
-                item.Click += (_, _) => { if (p.Id != now) Forget(SaveChatPurpose(worker.Role, p.Id)); };
-                menu.Items.Add(item);
-            }
-        }
-        menu.IsOpen = true;
+        (chip.ContextMenu = BuildPicker(chip, c)).IsOpen = true; // every workflow: its role columns (MainWindow.TandemPicker.cs)
     }
 
     // The phone's route for a Purpose pick (WebSaveWorker: the desktop Save's data part with the new purpose); a refusal is a toast.

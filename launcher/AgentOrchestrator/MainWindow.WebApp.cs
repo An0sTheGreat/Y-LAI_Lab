@@ -582,7 +582,13 @@ public partial class MainWindow
         {
             search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision,
             effort = EffortFor(target), efforts = EffortLevels(target), worker = target?.Role ?? "",
-            workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role), purpose = Purposes.Of(k.Config.Purpose).Id }).ToList(),
+            workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role), purpose = Purposes.Of(k.Config.Purpose).Id, detail = AgentEngine(k).Detail, engine = AgentEngine(k).Engine }).ToList(),
+            // The picker (MainWindow.TandemPicker.cs): the workflow and its order, each role column's pick, and every agent a column lists
+            workflow = _settings.WorkflowMode is "tandem" or "dual" or "tri" ? _settings.WorkflowMode : "solo",
+            workflows = ShownWorkflows().Select(f => new { id = f.Id, name = f.Name, hint = f.Hint }).ToList(),
+            projects = _settings.Projects, tandemAuto = _settings.TandemAuto,
+            roles = WorkflowRoles(_settings.WorkflowMode).ToDictionary(col => col.ToLowerInvariant(), col => ColumnPick(_chat, col)),
+            agents = PickerAgents().Select(k => new { role = k.Role, name = ChatName(k, k.Role), detail = AgentEngine(k).Detail, engine = AgentEngine(k).Engine }).ToList(),
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }).ToList(), // the options sheet's Purpose
             skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
             favoritesOnly = _settings.SlashFavoritesOnly, // the / list's Show Favorites
@@ -673,9 +679,17 @@ public partial class MainWindow
         if (body.TryGetProperty("tandemNext", out var next) && (next.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
             || next.GetBoolean() && ChatTandemPair() is null))
             return (400, new { error = "Next message needs the Tandem workflow" });
-        var partnerPick = WebField(body, "partner"); // the Tandem picker's Partner column: another listed agent
-        if (partnerPick.Length > 0 && (_settings.WorkflowMode != "tandem" || ListedWorkers(_chat).All(k => k.Role != partnerPick) || partnerPick == (worker ?? _settings.ChatWorker)))
-            return (400, new { error = "Pick another agent as the Partner" });
+        var partnerPick = WebField(body, "partner"); // the Tandem picker's Partner column: a listed agent (the Lead itself: Solo)
+        if (partnerPick.Length > 0 && (_settings.WorkflowMode != "tandem" || ListedWorkers(_chat).All(k => k.Role != partnerPick)))
+            return (400, new { error = "No such agent for the Partner" });
+        var flowPick = WebField(body, "workflow"); // the picker's Workflow
+        if (flowPick.Length > 0 && flowPick != _settings.WorkflowMode && (ShownWorkflows().All(f => f.Id != flowPick)))
+            return (400, new { error = "No such workflow" });
+        if (flowPick.Length > 0 && flowPick != _settings.WorkflowMode && (_process is not null || _chatBusy))
+            return (409, new { error = "Wait for the reply or run to finish" });
+        var helperPicks = new[] { "reviewer", "implementer" }.Select(r => (Role: r, Agent: WebField(body, r))).Where(h => h.Agent.Length > 0).ToList(); // a helper role's column
+        if (helperPicks.Any(h => PickerAgents().All(k => k.Role != h.Agent)))
+            return (400, new { error = "No such agent for that role" });
         var id = WebField(body, "id");
         if (WebField(body, "ungrant") is { Length: > 0 } ungrant && !(_store.Get(id) is { } conv && Ungrant(conv, ungrant))) // a grant chip's ×: from the next turn
             return (404, new { error = "That tool is not turned on in this conversation" });
@@ -692,6 +706,19 @@ public partial class MainWindow
         }
         if (partnerPick.Length > 0)
             _settings.ChatPartner = partnerPick;
+        foreach (var (role, agent) in helperPicks)
+        {
+            if (agent == role)
+                _settings.RoleAgents.Remove(role);
+            else
+                _settings.RoleAgents[role] = agent;
+        }
+        if (Flag("tandemAuto") is { } tandemAuto)
+            _settings.TandemAuto = tandemAuto;
+        if (flowPick.Length > 0 && flowPick != _settings.WorkflowMode)
+            SetWorkflow(flowPick);
+        else
+            ShowWorkflowMode();
         if (Flag("tandemNext") is { } tandemNext)
             _settings.TandemNextDeep = tandemNext;
         if (WebBool(body, "favoritesOnly") is { } favoritesOnly)

@@ -499,11 +499,13 @@ internal static class LauncherLogic
     public static string BuildCodeRequest(string action, string worker, IEnumerable<ChatMessage> messages, string projectFolder, IEnumerable<CodeFolder> extraFolders,
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
         string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false,
-        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null) =>
+        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null,
+        Dictionary<string, object>? roleAgents = null) =>
         JsonSerializer.Serialize(new
         {
             tandem,
             role_remote = roleRemote,
+            role_agents = roleAgents, // the picker's Reviewer/Implementer picks: another agent plays the role (MainWindow.RoleAgentsRequest)
             purpose_from = purposeFrom,
             action = action == "write_project" ? "write_project" : "chat",
             granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start

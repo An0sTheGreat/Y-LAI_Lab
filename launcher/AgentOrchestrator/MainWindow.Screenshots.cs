@@ -182,16 +182,25 @@ public partial class MainWindow
             basaltAt.X = Math.Min(basaltAt.X, ActualWidth - basaltCard.ActualWidth - 8);
             Save("basalt-pill", Crop(Shot(basaltCard, basaltAt), new Rect(Math.Max(0, basaltAt.X - 300), 0, 960, basaltAt.Y + Math.Max(basaltCard.ActualHeight, 200) + 60)));
             _basaltPopover.IsOpen = false;
-            // The message box's picker in Tandem: Lead and Partner in two columns, opened above the chip.
-            ChatTarget_Click(ChatTargetChip, new RoutedEventArgs());
-            await Settle();
-            if (ChatTargetChip.ContextMenu is { IsOpen: true } picker)
+            // The message box's picker in each workflow (its role columns), opened above the chip.
+            var flowBefore = _settings.WorkflowMode;
+            foreach (var flow in new[] { "tandem", "solo", "dual", "tri" })
             {
-                var chipAt = ChatTargetChip.TranslatePoint(new Point(), this);
-                var pickerAt = new Point(Math.Min(chipAt.X, ActualWidth - picker.ActualWidth - 8), chipAt.Y - picker.ActualHeight);
-                Save("tandem-picker", Crop(Shot(picker, pickerAt), new Rect(pickerAt.X - 240, pickerAt.Y - 40, picker.ActualWidth + 480, picker.ActualHeight + ChatTargetChip.ActualHeight + 120)));
-                picker.IsOpen = false;
+                if (_settings.WorkflowMode != flow)
+                    SetWorkflow(flow);
+                await Settle();
+                ChatTarget_Click(ChatTargetChip, new RoutedEventArgs());
+                await Settle();
+                if (ChatTargetChip.ContextMenu is { IsOpen: true } picker)
+                {
+                    var chipAt = ChatTargetChip.TranslatePoint(new Point(), this);
+                    var pickerAt = new Point(Math.Max(0, Math.Min(chipAt.X, ActualWidth - picker.ActualWidth - 8)), Math.Max(0, chipAt.Y - picker.ActualHeight));
+                    Save(flow == "tandem" ? "tandem-picker" : $"picker-{flow}", Crop(Shot(picker, pickerAt), new Rect(Math.Max(0, pickerAt.X - 40), Math.Max(0, pickerAt.Y - 20), picker.ActualWidth + 80, picker.ActualHeight + ChatTargetChip.ActualHeight + 60)));
+                    picker.IsOpen = false;
+                }
             }
+            if (_settings.WorkflowMode != flowBefore)
+                SetWorkflow(flowBefore);
             // A popup over the window: the app behind it blurred and dimmed (MainWindow.Dim.cs).
             var confirm = BuildAskDialog("Delete chat", "Delete \"Regex for ISO dates\"? This can't be undone.", "Delete", null).Dialog;
             confirm.ShowActivated = false;

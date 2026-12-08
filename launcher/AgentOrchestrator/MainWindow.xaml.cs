@@ -232,7 +232,7 @@ public partial class MainWindow : Window
     private string RunRequest(string project)
     {
         var request = JsonNode.Parse(LauncherLogic.BuildCodeRequest("chat", RunLead, [], project, CodeExtraFolders, CurrentExtras() with { ImageGen = null }, // Image Gen: Chat and Code chat turns only
-            effort: EffortFor(CardFor(RunLead)), session: _codeConv?.Id ?? "", sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: null, roleRemote: RoleRemoteRequest()))!;
+            effort: EffortFor(CardFor(RunLead)), session: _codeConv?.Id ?? "", sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: null, roleRemote: RoleRemoteRequest(), roleAgents: RoleAgentsRequest()))!;
         request["workflow"] = _settings.WorkflowMode is "tri" or "solo" ? _settings.WorkflowMode : "dual";
         return request.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
     }
@@ -247,7 +247,7 @@ public partial class MainWindow : Window
     }
 
     // The run's workers: the Lead, the Reviewer (not solo), the Implementer (tri).
-    private string[] RunRoles => _settings.WorkflowMode switch { "solo" => [RunLead], "tri" => [RunLead, "reviewer", "implementer"], _ => [RunLead, "reviewer"] };
+    private string[] RunRoles => _settings.WorkflowMode switch { "solo" => [RunLead], "tri" => [RunLead, RoleAgent("reviewer"), RoleAgent("implementer")], _ => [RunLead, RoleAgent("reviewer")] };
 
     private async void Stop_Click(object sender, RoutedEventArgs e)
     {
@@ -1427,16 +1427,17 @@ public partial class MainWindow : Window
             _settings.ChatWorker = "planner";
             RefreshChatTarget();
             var tandemMenu = BuildTandemMenu(ChatTargetChip, _chat);
-            MenuItem? Pick(string column, string role) => tandemMenu.Items.OfType<Grid>().FirstOrDefault(g => "TandemColumns".Equals(g.Tag)) is { } cols
+            MenuItem? Pick(string column, string role) => tandemMenu.Items.OfType<Grid>().FirstOrDefault(g => "RoleColumns".Equals(g.Tag)) is { } cols
                 ? SmokeFind<MenuItem>(cols, m => role.Equals(m.Tag) && SmokeFind<StackPanel>(cols, p => column.Equals(p.Tag)) is { } col && col.Children.Contains(m)) : null;
             if ((string)ChatTargetChip.Content != "Lead ⇄ Partner  ▾" || Pick("Lead", "planner") is not { IsChecked: true, IsEnabled: true } || Pick("Lead", "partner") is not { IsEnabled: true }
                 || Pick("Partner", "partner") is not { IsChecked: true } || Pick("Partner", "planner") is not { IsEnabled: true }
                 || tandemMenu.Items.OfType<MenuItem>().FirstOrDefault(m => "TandemNote".Equals(m.Tag)) is not { Header: TextBlock { Text: TandemPickerNote } }
-                || tandemMenu.Items.OfType<MenuItem>().All(m => !"TandemNext".Equals(m.Tag)) || tandemMenu.Items.OfType<System.Windows.Controls.Primitives.UniformGrid>().All(g => !"TandemPurposes".Equals(g.Tag))
+                || tandemMenu.Items.OfType<MenuItem>().All(m => !"TandemNext".Equals(m.Tag)) || tandemMenu.Items.OfType<WrapPanel>().All(g => !"Purposes".Equals(g.Tag))
                 || tandemMenu.Items.OfType<MenuItem>().Any(m => "TandemStrata".Equals(m.Tag))
                 // the Workflow section: the four in two columns, Tandem checked, Automatic swaps under it
-                || tandemMenu.Items.OfType<System.Windows.Controls.Primitives.UniformGrid>().FirstOrDefault(g => "Workflows".Equals(g.Tag)) is not { Columns: 2 } flows
-                || flows.Children.OfType<MenuItem>().Count(m => m.IsChecked) != 1 || flows.Children.OfType<MenuItem>().FirstOrDefault(m => m.IsChecked) is not { Tag: "workflow:tandem" }
+                || tandemMenu.Items.OfType<Border>().FirstOrDefault(g => "Workflows".Equals(g.Tag)) is not { Child: System.Windows.Controls.Primitives.UniformGrid flows }
+                || flows.Children.OfType<ToggleButton>().Count(m => m.IsChecked == true) != 1 || flows.Children.OfType<ToggleButton>().FirstOrDefault(m => m.IsChecked == true) is not { Tag: "workflow:tandem" }
+                || flows.Children.OfType<ToggleButton>().Select(t => (string)t.Content).ToArray() is not (["Lead", "Tandem", "Lead + Review", "Tri-Model"] or ["Lead", "Tandem", "Lead + Review"])
                 || tandemMenu.Items.OfType<MenuItem>().FirstOrDefault(m => "TandemAuto".Equals(m.Tag)) is not { IsChecked: true })
                 return Fail();
             _tandemPair = TandemPairFor(_chat, "planner");
@@ -1463,6 +1464,22 @@ public partial class MainWindow : Window
                 || (string?)RoleConfig("partner")?["same_as"] != "planner")
                 return Fail();
             Snap("0-dual");
+            // Lead + Review: Lead and Reviewer columns; a Reviewer pick of another agent goes to the engine as role_agents and joins the
+            // run's roles, the note says it plays both; picking the Reviewer back sends none
+            var dualMenu = BuildPicker(ChatTargetChip, _chat);
+            if (dualMenu.Items.OfType<Grid>().FirstOrDefault(g => "RoleColumns".Equals(g.Tag)) is not { } dualCols
+                || SmokeFind<StackPanel>(dualCols, p => "Reviewer".Equals(p.Tag)) is not { } reviewerCol || reviewerCol.Children.OfType<MenuItem>().FirstOrDefault(m => m.IsChecked) is not { Tag: "reviewer" }
+                || SmokeFind<StackPanel>(dualCols, p => "Partner".Equals(p.Tag)) is not null || RoleAgentsRequest() is not null)
+                return Fail();
+            PickColumn(_chat, "Reviewer", "planner");
+            var twiceMenu = BuildPicker(ChatTargetChip, _chat);
+            if (JsonSerializer.Serialize(RoleAgentsRequest()) != """{"reviewer":"planner"}""" || RunRoles.Count(r => r == "planner") != 2
+                || twiceMenu.Items.OfType<MenuItem>().FirstOrDefault(m => "RoleNote".Equals(m.Tag)) is not { Header: TextBlock { Text: var twiceNote } } || !twiceNote.Contains("more than one role")
+                || JsonNode.Parse(RunRequest(_workflowRoot!))?["role_agents"]?["reviewer"]?.GetValue<string>() != "planner")
+                return Fail();
+            PickColumn(_chat, "Reviewer", "reviewer");
+            if (RoleAgentsRequest() is not null || _settings.RoleAgents.Count != 0)
+                return Fail();
             // The checks below use all three built-ins. Saved workers with a custom one before VOICE load in the fixed order; a stored
             // card of the removed COMPACTOR is dropped.
             SetWorkflow("tri");

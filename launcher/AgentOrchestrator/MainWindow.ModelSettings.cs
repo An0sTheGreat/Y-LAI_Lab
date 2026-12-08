@@ -2019,20 +2019,20 @@ public partial class MainWindow
     {
         static Task Idle() => Task.Delay(400);
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: worker tab options: {what}"); return false; }
-        // The chip's dropdown: "Options…", a separator, then the listed workers ("*": the checked target).
+        // The picker's Lead column: the listed workers ("*": the checked target).
         static List<string> Dropdown(Button chip)
         {
             SmokeClick(chip);
-            var items = chip.ContextMenu.Items.OfType<MenuItem>().Where(i => i.Tag is not ("WorkflowHeader" or "TandemAuto")).ToList(); // the Workflow section is not a worker
+            var lead = chip.ContextMenu.Items.OfType<Grid>().First(g => "RoleColumns".Equals(g.Tag)).Children.OfType<StackPanel>().First(p => "Lead".Equals(p.Tag));
             chip.ContextMenu.IsOpen = false;
-            return items.Select(i => (i.Header as string ?? ((DockPanel)i.Header).Children.OfType<TextBlock>().First().Text) + (i.IsChecked ? "*" : "")).ToList(); // a Load button beside a name: its text
+            return lead.Children.OfType<MenuItem>().Select(i => ((DockPanel)i.Header).Children.OfType<StackPanel>().First().Children.OfType<TextBlock>().First().Text + (i.IsChecked ? "*" : "")).ToList();
         }
         // Options…: the worker whose tab the Model Settings page then shows (back to the view after).
         async Task<RoleCard?> Open(Button chip)
         {
             var chat = NavChat.IsChecked == true;
             SmokeClick(chip);
-            chip.ContextMenu.Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            chip.ContextMenu.Items.OfType<MenuItem>().First(i => "Options".Equals(i.Tag)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             chip.ContextMenu.IsOpen = false;
             await Idle();
             var shown = ModelSettingsView.IsVisible ? _shownWorker : null;
@@ -2055,12 +2055,12 @@ public partial class MainWindow
             // Options… opens the target's tab. Code: Options… and the lead (with its model), opening the lead's (the Planner's) tab.
             _settings.ChatWorker = "reviewer";
             RefreshChatTarget();
-            if (Dropdown(ChatTargetChip) is not ["Options…", "Lead", "Implementer", "Reviewer*", ..] chatDrop || chatDrop.TakeWhile(i => !i.EndsWith("'s purpose")).Count() != 1 + _cards.Count(k => !k.Hidden && !LauncherLogic.FollowerRoles.Contains(k.Role)) ||
+            if (Dropdown(ChatTargetChip) is not ["Lead", "Implementer", "Reviewer*", ..] chatDrop || chatDrop.Count != _cards.Count(k => !k.Hidden && !LauncherLogic.FollowerRoles.Contains(k.Role)) ||
                 ChatTargetChip.ToolTip as string != chipTip)
                 return Fail("Single chat dropdown: " + string.Join("|", Dropdown(ChatTargetChip)) + " cards " + string.Join(",", _cards.Where(k => !k.Hidden).Select(k => k.Role)));
             if (await Open(ChatTargetChip) != reviewer || !reviewer.IsSelected)
                 return Fail("Single chat Options…");
-            if (Dropdown(CodeTargetChip) is not ["Options…", "Lead*", ..] codeDrop || codeDrop.Count != 1 + ListedWorkers(_code).Count || (string)CodeTargetChip.Content != "Lead  ▾" ||
+            if (Dropdown(CodeTargetChip) is not ["Lead*", ..] codeDrop || codeDrop.Count != ListedWorkers(_code).Count || (string)CodeTargetChip.Content != "Lead  ▾" ||
                 await Open(CodeTargetChip) != planner || CodeTargetChip.ToolTip as string != leadTip)
                 return Fail("Code Options…");
             SelectWorker(reviewer);
