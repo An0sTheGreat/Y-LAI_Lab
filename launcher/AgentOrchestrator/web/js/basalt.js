@@ -10,6 +10,8 @@ export const label = (state, seconds = 0) =>
 export const pollEvery = state => state === 'starting' ? 2 : 10;
 // The Context picker's sizes as the PC's window shows them: 131072 -> "128k".
 export const contextText = size => `${size / 1024}k`;
+// The Uncensored row: on the PC that runs Basalt (engine rows shown), for a pack with its refusal file there.
+export const uncensoredShown = (engine, pack) => !!(engine && pack?.refusal);
 
 if (typeof document !== 'undefined') {
   const { api } = await import('./api.js');
@@ -18,6 +20,7 @@ if (typeof document !== 'undefined') {
   const { presetName, kvPick, guardCap } = await import('./util.js');
   const $ = id => document.getElementById(id);
   const btn = $('basalt'), text = $('basalttext'), model = $('basaltmodel'), vision = $('basaltvision');
+  const unc = $('basaltuncensored'), uncRow = $('basaltuncrow');
   const context = $('basaltcontext'), go = $('basaltgo'), none = $('basaltnone');
   const preset = $('basaltpreset'), del = $('basaltdel'), engine = $('basaltengine'), save = $('basaltsave');
   let now = { state: 'off', seconds: 0 }, ticks = 0, watched = false, busy = false, last = null, rows = null;
@@ -85,15 +88,17 @@ if (typeof document !== 'undefined') {
     preset.value = presets.some(p => p.name === pick) ? pick : '';
     const chosen = presets.find(p => p.name === preset.value);
     del.hidden = !chosen || !s.engine; // a connected PC lists the primary's and can't change them
-    const from = chosen || { pack: s.pack, vision: s.vision, context: s.context, engine: s.saved };
+    const from = chosen || { pack: s.pack, vision: s.vision, uncensored: s.uncensored, context: s.context, engine: s.saved };
     if (packs.some(p => p.path === from.pack)) model.value = from.pack;
     vision.classList.toggle('on', from.vision !== false);
+    unc.classList.toggle('on', from.uncensored === true);
+    uncRow.hidden = !uncensoredShown(s.engine, pack());
     setSeg(from.context);
     setEngine(from.engine || s.saved);
   };
   preset.addEventListener('change', () => fill(preset.value));
   // Custom on another model: its family's engine settings, as the popover
-  model.addEventListener('change', () => { if (rows) { if (pack()?.defaults) setEngine(pack().defaults); else fillKv(rows.kv.value); } });
+  model.addEventListener('change', () => { uncRow.hidden = !uncensoredShown(last?.engine, pack()); if (rows) { if (pack()?.defaults) setEngine(pack().defaults); else fillKv(rows.kv.value); } });
   // a choice changed by hand: Custom again
   $('sheet-basalt').addEventListener('change', e => { if (e.target !== preset) { preset.value = ''; del.hidden = true; } });
 
@@ -123,7 +128,7 @@ if (typeof document !== 'undefined') {
     pack: model.value, vision: vision.classList.contains('on'),
     ...(Number(context.dataset.value) ? { context: Number(context.dataset.value) } : {}),
     ...(rows ? {
-      kv: rows.kv.value, oneAtATime: rows.oneAtATime.value === 'true',
+      kv: rows.kv.value, oneAtATime: rows.oneAtATime.value === 'true', uncensored: unc.classList.contains('on'),
       ...Object.fromEntries(['kvResident', 'spec', 'ramReserve', 'residentGib', 'vramReserve'].map(k => [k, Number(rows[k].value)])),
     } : {}),
   });
@@ -139,7 +144,7 @@ if (typeof document !== 'undefined') {
     fill(preset.value || last?.preset);
     openSheet('sheet-basalt');
   });
-  vision.addEventListener('click', () => { vision.classList.toggle('on'); vision.dispatchEvent(new Event('change', { bubbles: true })); });
+  for (const sw of [vision, unc]) sw.addEventListener('click', () => { sw.classList.toggle('on'); sw.dispatchEvent(new Event('change', { bubbles: true })); });
   save.addEventListener('click', () => {
     const body = shown(), size = body.context || last?.context || 131072;
     askName('Save preset', presetName(preset.value, pack()?.name || 'Basalt', size), name => {

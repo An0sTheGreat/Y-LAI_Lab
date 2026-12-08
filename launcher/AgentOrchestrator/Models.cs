@@ -431,6 +431,7 @@ internal sealed class AppSettings
     public string BasaltModelsDir { get; set; } = "";
     public string BasaltPack { get; set; } = "";
     public bool BasaltVision { get; set; } = true;
+    public bool BasaltUncensored { get; set; } // Flash Next's refusal direction on (Basalt.RefusalFile): the popover's Uncensored
     public int BasaltContext { get; set; } = Strata.DefaultContext;
     public bool BasaltOneAtATime { get; set; } = true;
     public int BasaltPort { get; set; } = Basalt.DefaultPort;
@@ -597,6 +598,7 @@ internal sealed class BasaltPreset
     public string Kv { get; set; } = "int8";
     public int Spec { get; set; } = 4;
     public bool Vision { get; set; } = true;
+    public bool Uncensored { get; set; } // the refusal direction on (Flash Next only); false in a preset saved before it
     public bool OneAtATime { get; set; } = true;
     public int RamReserve { get; set; } = Basalt.DefaultRamReserve; // --ram-reserve-mib (0: the guard off)
     public int KvResident { get; set; } // --kv-resident (0: left out)

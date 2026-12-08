@@ -26,16 +26,19 @@ public partial class MainWindow
         model = _basaltModel,
         pack = _basaltState != "off" ? _basaltPack : _settings.BasaltPack, // off: the last choice, as the PC's popover shows it
         // kv: the formats the pack's model takes; defaults: its family's engine settings for a Custom start (the PC popover's)
+        // refusal: Uncensored is offered for it (a Flash Next pack with its refusal file here)
         packs = packs.Select(p => (Path: p, Arch: Basalt.PackArch(p))).Select(p => new { path = p.Path, name = Basalt.PackName(p.Path), kv = Basalt.KvFormats(p.Arch),
+            refusal = _settings.ShareHost.Length == 0 && Basalt.RefusalFile(p.Path) is not null,
             defaults = Basalt.Defaults(p.Arch, Basalt.PackName(p.Path)) is { } d ? WebBasaltEngine(d) : null }),
         engine = _settings.ShareHost.Length == 0, // a connected PC starts the primary's Basalt with the primary's engine settings (no rows)
         saved = WebBasaltEngine(new() { Kv = _settings.BasaltKv, KvResident = _settings.BasaltKvResident, Spec = _settings.BasaltSpec, OneAtATime = _settings.BasaltOneAtATime,
             RamReserve = _settings.BasaltRamReserve, ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve }),
         lists = new { kvResident = Basalt.KvResidents, spec = Basalt.Specs, ramReserve = Basalt.RamReserves.Select(gb => gb * 1024), residentGib = Basalt.ResidentGibs, vramReserve = Basalt.VramReserves, guardOffCap = Basalt.GuardOffCap },
         vision = _settings.BasaltVision,
+        uncensored = _settings.BasaltUncensored,
         context = _settings.BasaltContext,
         contexts = Basalt.Contexts,
-        presets = BasaltPresetsFor(BasaltPresetList(), packs).Select(p => new { name = p.Name, pack = p.Pack, context = p.Context, vision = p.Vision, engine = WebBasaltEngine(p) }),
+        presets = BasaltPresetsFor(BasaltPresetList(), packs).Select(p => new { name = p.Name, pack = p.Pack, context = p.Context, vision = p.Vision, uncensored = p.Uncensored, engine = WebBasaltEngine(p) }),
         preset = _basaltState != "off" ? _basaltPresetName : _settings.BasaltPreset, // off: the last chosen
         since = _basaltState == "starting" ? (int)(DateTime.Now - _basaltSince).TotalSeconds : 0, // seconds since the start
     };
@@ -55,7 +58,10 @@ public partial class MainWindow
             KvResident = Int("kvResident", _settings.BasaltKvResident, Basalt.KvResidents), Spec = Int("spec", _settings.BasaltSpec, Basalt.Specs),
             RamReserve = Int("ramReserve", _settings.BasaltRamReserve, [.. Basalt.RamReserves.Select(gb => gb * 1024)]),
             ResidentGib = Int("residentGib", _settings.BasaltResidentGib, Basalt.ResidentGibs), VramReserve = Int("vramReserve", _settings.BasaltVramReserve, Basalt.VramReserves),
+            Uncensored = WebBool(body, "uncensored") ?? _settings.BasaltUncensored, // a switch only: the refusal file is always this PC's own
         };
+        if (body.TryGetProperty("uncensored", out var u) && u.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            return null;
         if (!Basalt.KvFormats(Basalt.PackArch(pack)).Contains(kv) || new[] { p.Context, p.KvResident, p.Spec, p.RamReserve, p.ResidentGib, p.VramReserve }.Contains(-1))
             return null;
         if (p is { RamReserve: 0, ResidentGib: 0 })
@@ -130,8 +136,8 @@ public partial class MainWindow
                 {
                     if (WebBasaltChoice(body, pack) is not { } s)
                         return (400, new { error = "A setting is not one the PC offers" });
-                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve)
-                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve);
+                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored)
+                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve, s.Uncensored);
                 }
                 var start = BasaltStartAsync(pack, WebBool(body, "vision") ?? _settings.BasaltVision, ""); // chosen by hand: Custom
                 SelectEngineWorker(EnsureBasaltWorker());
@@ -205,6 +211,21 @@ public partial class MainWindow
                 && !custom.StartsWith("200 {\"state\":\"starting\"") || !Spawns().Contains("--kv fp16 --kv-resident 20480 --spec 2") || !Spawns().Contains("--ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 1024")
                 || AppSettings.Load() is not { BasaltKv: "fp16", BasaltSpec: 2, BasaltOneAtATime: false, BasaltResidentGib: 35, BasaltVramReserve: 1024, BasaltPreset: "" })
                 return Fail($"POST start with engine rows: {custom}, spawns [{Spawns()}]");
+            await api("POST", new { action = "stop" });
+            // Uncensored: only a bool is taken (a path is refused), and the refusal file is the PC's own, beside the pack's folder.
+            var un = Path.Combine(tmp, "fn", "Qwen3.8-Flash-Next.basalt");
+            var rf = Path.Combine(tmp, "Flash-Next-refusal-direction.gguf");
+            Directory.CreateDirectory(Path.GetDirectoryName(un)!);
+            File.WriteAllText(un, "");
+            File.WriteAllText(rf, "");
+            lock (spawns) spawns.Clear();
+            if ((await api("POST", new { action = "start", pack = un, uncensored = @"C:\x.gguf" })).Item1 != 400 || spawns.Count > 0)
+                return Fail($"a non-bool uncensored: spawns [{Spawns()}]");
+            if (Json(await api("GET", null)) is var listedUn && !listedUn.Contains("\"refusal\":true"))
+                return Fail("GET's refusal: " + listedUn);
+            if (Json(await api("POST", new { action = "start", pack = un, uncensored = true })) is var unStarted && !unStarted.StartsWith("200")
+                || !Spawns().EndsWith($"--control-vector-scaled {rf.Replace('\\', '/')}:1.0 --cvec-mode project --cvec-dir per-layer") || AppSettings.Load() is not { BasaltUncensored: true })
+                return Fail($"POST start uncensored: {unStarted}, spawns [{Spawns()}]");
             await api("POST", new { action = "stop" });
             // Save as preset… and Delete
             if (Json(await api("POST", new { action = "save", name = "Web2", pack, context = 98304, kv = "int8", spec = 4, oneAtATime = true, kvResident = 0, ramReserve = 4096, residentGib = 0, vramReserve = 0 })) is var savedPreset

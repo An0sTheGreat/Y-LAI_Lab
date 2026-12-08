@@ -180,7 +180,7 @@ internal static class Basalt
         w.Write(meta);
     }
 
-    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0)
+    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0, string? refusalFile = null)
     {
         var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(kv) ? kv : "int8" };
         if (kvResident > 0)
@@ -194,7 +194,23 @@ internal static class Basalt
             args.AddRange(["--resident-budget-gib", residentGib.ToString()]);
         if (vramReserve > 0) // room for the desktop's VRAM to grow after the load, so the elastic KV still finds some
             args.AddRange(["--vram-reserve-mib", vramReserve.ToString()]);
+        if (refusalFile is not null) // Uncensored: the refusal direction projected out of every layer (Flash Next only)
+            args.AddRange(["--control-vector-scaled", refusalFile.Replace('\\', '/') + ":1.0", "--cvec-mode", "project", "--cvec-dir", "per-layer"]);
         return [.. args];
+    }
+
+    // Flash Next's refusal direction, the Uncensored switch's control vector: the first *Flash-Next*refusal-direction*.gguf in the
+    // folder that holds the pack's folder (W:\.llm_models\x\x.basalt -> W:\.llm_models). null: not a Flash Next pack, or none there.
+    public static string? RefusalFile(string pack)
+    {
+        if (!Path.GetFileName(pack).Contains("Flash-Next", StringComparison.OrdinalIgnoreCase) || Path.GetDirectoryName(Path.GetDirectoryName(pack)) is not { Length: > 0 } dir || !Directory.Exists(dir))
+            return null;
+        try
+        {
+            return Directory.EnumerateFiles(dir, "*Flash-Next*refusal-direction*.gguf", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, IgnoreInaccessible = true })
+                .Order(StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     // State: "ready" (it answers chat), "loading" (on its way) or "down". Model: what a chat request sends as its model.
@@ -252,6 +268,10 @@ internal static class Basalt
         Assert(resident == "serve --model p --port 1 --max-context 131072 --kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 32", "kv resident: " + resident);
         Assert(string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 0, 0, 0, 1536)).EndsWith("--vram-reserve-mib 1536") && !string.Join(' ', ServeArgs("p", 1, 2, false, false)).Contains("vram"), "the vram reserve");
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
+        var unc = ServeArgs("p", 1, 2, false, false, refusalFile: @"W:\m s\Flash-Next-refusal-direction.gguf");
+        Assert(string.Join('|', unc).EndsWith("|--ram-reserve-mib|4096|--control-vector-scaled|W:/m s/Flash-Next-refusal-direction.gguf:1.0|--cvec-mode|project|--cvec-dir|per-layer")
+            && unc.Length == ServeArgs("p", 1, 2, false, false).Length + 6 && !ServeArgs("p", 1, 2, false, false).Any(a => a.StartsWith("--cvec") || a.StartsWith("--control")),
+            "the Uncensored flags: " + string.Join(' ', unc));
 
         Assert(Defaults("qwen4exp", "Qwen3.8-Flash-Next-IQ3") is { Kv: "int8", KvResident: 32768, RamReserve: 0, ResidentGib: 35, Spec: 4, OneAtATime: true }
             && Defaults("qwen4exp", "Qwen4-35B") is { Kv: "int8", KvResident: 32768, RamReserve: 4096, ResidentGib: 0, Spec: 12, OneAtATime: true }
@@ -279,10 +299,22 @@ internal static class Basalt
             WriteTestPack(q, "qwen4exp");
             Assert(PackArch(q) == "qwen4exp" && PackArch(Path.Combine(tmp, "B.basalt")) is null && PackArch(Path.Combine(tmp, "missing.basalt")) is null && PackArch(log) is null, "the pack's architecture");
             Assert(!KvFormats(PackArch(q)).Contains("fp8") && KvFormats(PackArch(q)).Contains("int8") && KvFormats("inkling2").Contains("fp8") && KvFormats(null) == KvAll, "the kv formats a pack takes");
+
+            // The refusal file: beside a Flash Next pack's folder (any case); none for another model, or with no file there.
+            var fn = Path.Combine(tmp, "Qwen3.8-Flash-Next-IQ3_basalt", "Qwen3.8-Flash-Next-IQ3.basalt");
+            Directory.CreateDirectory(Path.GetDirectoryName(fn)!);
+            Assert(RefusalFile(fn) is null, "no refusal file yet");
+            var rf = Path.Combine(tmp, "Huihui-Qwen3.8-FLASH-NEXT-Refusal-Direction-r.gguf");
+            File.WriteAllText(rf, "");
+            Assert(RefusalFile(fn) == rf && RefusalFile(Path.Combine(tmp, "Qwen4-35B_basalt", "Qwen4-35B.basalt")) is null, "the refusal file: " + RefusalFile(fn));
         }
         finally { Directory.Delete(tmp, true); }
 
-        Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen" && Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
+        // A preset keeps Uncensored; one saved before it loads with it off.
+        Assert(JsonSerializer.Deserialize<BasaltPreset>(JsonSerializer.Serialize(new BasaltPreset { Name = "u", Uncensored = true })) is { Uncensored: true }
+            && JsonSerializer.Deserialize<BasaltPreset>("""{"Name":"old","Pack":"p","Vision":false}""") is { Uncensored: false, Vision: false }
+            && JsonSerializer.Deserialize<AppSettings>("{}") is { BasaltUncensored: false }, "the presets' Uncensored");
+        Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen"&& Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
         var head = Strata.ForwardHead(["POST /basalt/v1/chat/completions HTTP/1.1", "Host: a", "Authorization: Bearer share"], "", Prefix);
         Assert(string.Join("|", head!) == "POST /v1/chat/completions HTTP/1.1|Host: a", "the forwarded head: " + string.Join("|", head!));
         Assert(Strata.ForwardHead(["GET /basalt/v1/../health HTTP/1.1", "Host: a"], "", Prefix) is null, "a target that could leave /v1/ is refused");

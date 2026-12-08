@@ -298,7 +298,7 @@ public partial class MainWindow
             if (preset is not null)
                 _settings.BasaltPreset = preset;
             if (_settings.ShareHost.Length == 0 && BasaltPresetNamed(_settings.BasaltPresets, preset) is { } p)
-                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve) = (p.Context, p.Kv, p.Spec, p.OneAtATime, p.RamReserve, p.KvResident, p.ResidentGib, p.VramReserve);
+                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored) = (p.Context, p.Kv, p.Spec, p.OneAtATime, p.RamReserve, p.KvResident, p.ResidentGib, p.VramReserve, p.Uncensored);
             _settings.Save();
         }
         return BasaltActAsync((pack, vision, preset));
@@ -363,7 +363,7 @@ public partial class MainWindow
             return null;
         if (preset is not null)
             (pack, vision, context) = (preset.Pack, preset.Vision, preset.Context);
-        var (kv, spec, oneAtATime, ram, resident, budget, vramReserve) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve, preset.KvResident, preset.ResidentGib, preset.VramReserve) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve);
+        var (kv, spec, oneAtATime, ram, resident, budget, vramReserve, uncensored) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve, preset.KvResident, preset.ResidentGib, preset.VramReserve, preset.Uncensored) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored);
         if (ram == 0 && budget == 0) // the RAM guard off plans from all free RAM: capped
             budget = Basalt.GuardOffCap;
         var dir = BasaltModelsDir;
@@ -394,9 +394,10 @@ public partial class MainWindow
         await StrataMakeWayAsync("Basalt");
         if (gen != _basaltGen)
             return null; // stopped meanwhile
-        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram, resident, budget, vramReserve), log);
+        var refusal = uncensored ? Basalt.RefusalFile(pack) : null; // always found here, never taken from a request
+        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram, resident, budget, vramReserve, refusal), log);
         Forget(BasaltEndedAsync(server, gen));
-        Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}, context {size / 1024}k, port {_settings.BasaltPort})");
+        Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}{(refusal is null ? "" : ", uncensored")}, context {size / 1024}k, port {_settings.BasaltPort})");
         return null;
     }
 
@@ -607,6 +608,14 @@ public partial class MainWindow
                 PopoverRow(body, model, "Model", "A .basalt model in " + dir);
             }
             var vision = PopoverToggle(body, "Vision", "On: pictures are read when sent", "Off: text only", _settings.BasaltVision);
+            // Uncensored: shown for a Flash Next pack with its refusal file (Basalt.RefusalFile), on the PC that runs Basalt
+            var uncensoredRow = new StackPanel();
+            var uncensored = PopoverToggle(uncensoredRow, "Uncensored", "Removes refusals (Flash Next only)", "Removes refusals (Flash Next only)", _settings.BasaltUncensored);
+            body.Children.Add(uncensoredRow);
+            void ShowUncensored() => uncensoredRow.Visibility = !connected && model?.SelectedItem is ComboBoxItem { Tag: string p } && Basalt.RefusalFile(p) is not null ? Visibility.Visible : Visibility.Collapsed;
+            ShowUncensored();
+            if (model is not null)
+                model.SelectionChanged += (_, _) => ShowUncensored();
             var context = PopoverContext(body, _settings.BasaltContext, Basalt.Contexts);
             ComboBox? ram = null, kv = null, kvResident = null, spec = null, budget = null, vramReserve = null; // a connected PC starts the primary's Basalt with the primary's engine settings
             ToggleButton? oneAtATime = null;
@@ -688,6 +697,7 @@ public partial class MainWindow
                     {
                         model.SelectedItem = model.Items.OfType<ComboBoxItem>().First(i => p.Pack.Equals((string)i.Tag, StringComparison.OrdinalIgnoreCase));
                         vision.IsChecked = p.Vision;
+                        uncensored.IsChecked = p.Uncensored;
                         context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
                         if (ram is not null)
                         {
@@ -716,7 +726,7 @@ public partial class MainWindow
                 foreach (var box in new[] { ram, kv, kvResident, spec, budget, vramReserve })
                     if (box is not null)
                         box.SelectionChanged += (_, _) => byHand();
-                foreach (var toggle in new[] { vision, oneAtATime })
+                foreach (var toggle in new[] { vision, uncensored, oneAtATime })
                     if (toggle is not null)
                     {
                         toggle.Checked += (_, _) => byHand();
@@ -729,7 +739,7 @@ public partial class MainWindow
                 Name = name, Pack = (string)((ComboBoxItem)model!.SelectedItem).Tag, Vision = vision.IsChecked == true, Context = (int)((ComboBoxItem)context.SelectedItem).Tag,
                 Kv = (string)((ComboBoxItem)kv!.SelectedItem).Tag, KvResident = (int)((ComboBoxItem)kvResident!.SelectedItem).Tag, Spec = (int)((ComboBoxItem)spec!.SelectedItem).Tag,
                 OneAtATime = oneAtATime!.IsChecked == true, RamReserve = (int)((ComboBoxItem)ram!.SelectedItem).Tag, ResidentGib = (int)((ComboBoxItem)budget!.SelectedItem).Tag,
-                VramReserve = (int)((ComboBoxItem)vramReserve!.SelectedItem).Tag,
+                VramReserve = (int)((ComboBoxItem)vramReserve!.SelectedItem).Tag, Uncensored = uncensored.IsChecked == true,
             };
             var start = Action("Start", "Start Basalt", primary: true);
             (start.IsDefault, start.IsEnabled) = (true, model is not null);
@@ -755,8 +765,8 @@ public partial class MainWindow
             {
                 _settings.BasaltContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the others by BasaltStartAsync
                 if (ram is not null && Shown("") is var s)
-                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve)
-                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve);
+                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored)
+                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve, s.Uncensored);
                 var answer = _basaltChoice;
                 _basaltChoice = null;
                 answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, chosen?.Invoke()?.Name ?? ""));
@@ -1525,6 +1535,32 @@ public partial class MainWindow
             if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 2048")
                 || AppSettings.Load() is not { BasaltPreset: "", BasaltSpec: 4, BasaltOneAtATime: true, BasaltRamReserve: 0, BasaltResidentGib: 35, BasaltVramReserve: 2048, BasaltKvResident: 32768 })
                 return Fail($"30: the Custom start: spawns [{Spawns()}]");
+            await BasaltStopHereAsync();
+
+            // 31. Uncensored: shown for a Flash Next pack with a refusal file beside its folder, not for another pack or a Flash Next
+            // one without; on, the start adds the refusal direction and saves the choice.
+            var un = Path.Combine(tmp, "fn31", "Qwen3.8-Flash-Next-31.basalt");
+            var rf = Path.Combine(tmp, "Huihui-Qwen3.8-Flash-Next-refusal-direction-r.gguf");
+            Directory.CreateDirectory(Path.GetDirectoryName(un)!);
+            Basalt.WriteTestPack(un, "qwen4exp");
+            File.WriteAllText(rf, "");
+            (_settings.BasaltPresets, _settings.BasaltPreset, _settings.BasaltUncensored) = ([], "", false);
+            SmokeClick(BasaltPill);
+            if (_basaltPopover is not { IsOpen: true, Child: var card31 } || SmokeFind<ToggleButton>(card31, t => "Uncensored".Equals(t.Tag)) is not { } unc31)
+                return Fail("31: the popover has no Uncensored switch");
+            bool Shows31(string pack)
+            {
+                Box30("Model").SelectedItem = Box30("Model").Items.OfType<ComboBoxItem>().First(i => (string)i.Tag == pack);
+                return ((FrameworkElement)((FrameworkElement)unc31.Parent).Parent).Visibility == Visibility.Visible; // its row
+            }
+            if (Shows31(one) || Shows31(fn) || !Shows31(un))
+                return Fail($"31: Uncensored shown: one {Shows31(one)}, Flash Next without a file {Shows31(fn)}, with {Shows31(un)}");
+            unc31.IsChecked = true;
+            lock (spawns) spawns.Clear();
+            SmokeClick(SmokeFind<Button>(_basaltPopover!.Child, b => b.Content as string == "Start")!);
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().EndsWith($"--control-vector-scaled {rf.Replace('\\', '/')}:1.0 --cvec-mode project --cvec-dir per-layer")
+                || AppSettings.Load() is not { BasaltUncensored: true })
+                return Fail($"31: the Uncensored start: spawns [{Spawns()}]");
             await BasaltStopHereAsync();
             return true;
         }
