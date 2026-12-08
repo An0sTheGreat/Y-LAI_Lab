@@ -9303,6 +9303,17 @@ class TandemPartnerRoleTests(unittest.TestCase):
             orchestrator.load_tandem({})
         self.assertEqual(orchestrator.ROLE_REMOTE, {})
 
+    def test_the_partner_works_under_the_leads_purpose(self):
+        config = {"roles": {"planner": {**self.PLANNER, "purpose": "images"}, "partner": {"same_as": "planner", "purpose": "coding"}}}
+        self.assertEqual(orchestrator.purpose_of(config, "partner")["id"], "coding")
+        orchestrator.load_tandem({"purpose_from": {"partner": "planner", "x": "x"}})
+        try:
+            self.assertEqual(orchestrator.purpose_of(config, "partner")["id"], "images")
+            self.assertEqual(orchestrator.PURPOSE_FROM, {"partner": "planner"})
+        finally:
+            orchestrator.load_tandem({})
+        self.assertEqual(orchestrator.purpose_of(config, "partner")["id"], "coding")
+
     def test_partner_is_not_a_delegate_target(self):
         self.assertNotIn("partner", orchestrator.DELEGATE_TOOL["function"]["parameters"]["properties"]["worker"]["enum"])
 

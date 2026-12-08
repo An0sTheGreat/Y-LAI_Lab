@@ -171,7 +171,7 @@ public partial class MainWindow
     private void RefreshChatTarget()
     {
         var target = ChatTarget();
-        ChatTargetChip.Content = $"To: {ChatName(target, target?.Role ?? "")}  ▾";
+        ChatTargetChip.Content = TandemChip(_chat) ?? $"To: {ChatName(target, target?.Role ?? "")}  ▾";
         RefreshLeadChip();
         RefreshCardVisibility();
         RefreshEffort();
@@ -181,7 +181,7 @@ public partial class MainWindow
 
     // The Code view talks to its conversation's worker (the lead unless a chat moved there): its chip names it; its model
     // shows in the dropdown.
-    private void RefreshLeadChip() => CodeTargetChip.Content = $"{ChatName(CodeTarget(), CodeTarget()?.Role ?? "")}  ▾";
+    private void RefreshLeadChip() => CodeTargetChip.Content = TandemChip(_code) ?? $"{ChatName(CodeTarget(), CodeTarget()?.Role ?? "")}  ▾";
 
     // Both views: the Implementer and Reviewer tabs and rail dots follow the workflow mode (AppSettings.AddedRoles); a role it
     // leaves out runs as LEAD (the planner), and its tab lists the roles it covers.
@@ -365,6 +365,11 @@ public partial class MainWindow
     {
         var chip = (Button)sender;
         var c = ConvOf(sender);
+        if (PickerPair(c) is not null) // the Tandem workflow: Lead and Partner in two columns (MainWindow.TandemPicker.cs)
+        {
+            (chip.ContextMenu = BuildTandemMenu(chip, c)).IsOpen = true;
+            return;
+        }
         var menu = chip.ContextMenu = BuildWorkerMenu(chip, c, ListedWorkers(c));
         var options = new MenuItem { Header = "Options…", ToolTip = "Model settings for these workers" }; // open while they work: Save applies from the next load
         options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
@@ -382,15 +387,6 @@ public partial class MainWindow
                 item.Click += (_, _) => { if (p.Id != now) Forget(SaveChatPurpose(worker.Role, p.Id)); };
                 menu.Items.Add(item);
             }
-        }
-        // Tandem mode's manual hand-over: the next turn runs on the partner, once (Tandem.TurnStart uses it up)
-        if (TargetOf(c) is { } agent && TandemPairFor(c, agent.Role) is var (_, partnerId) && CardFor(partnerId) is { } partner)
-        {
-            menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
-            var next = new MenuItem { Header = $"Next message: {ChatName(partner, partner.Role)}", IsCheckable = true, IsChecked = _settings.TandemNextDeep, Tag = "TandemNext",
-                ToolTip = "The next message goes to the Tandem partner; the one after comes back" };
-            next.Click += (_, _) => _settings.TandemNextDeep = next.IsChecked;
-            menu.Items.Add(next);
         }
         menu.IsOpen = true;
     }
@@ -974,7 +970,7 @@ public partial class MainWindow
         return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
             effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed, grantedTools: _chatConv?.GrantedTools,
-            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: TandemRequest(), roleRemote: RoleRemoteRequest());
+            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom());
     }
 
     // The user's message as the model gets it: the first one after a picture carries it (ImageGen.TakeLastPicture); a command,

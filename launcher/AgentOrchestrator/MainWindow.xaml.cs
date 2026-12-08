@@ -1422,6 +1422,27 @@ public partial class MainWindow : Window
                 || (string?)RoleConfig("reviewer")?["same_as"] != "planner" || (string?)RoleConfig("implementer")?["same_as"] != "planner" || partnerCard.GroupStart
                 || ModelSettingsBody(main, () => { }, () => { }, "Close") is not { Body: var leadPage } || SmokeFind<ToggleButton>(leadPage, t => "TandemOn".Equals(t.Tag)) is not null)
                 return Fail();
+            // the chat box picker: two columns (the other side greyed), the note, Next message and the shared purpose; the chip; the
+            // pair in the request, with the Partner under the Lead's purpose; a Lead pick of PARTNER flips the default Partner to LEAD
+            _settings.ChatWorker = "planner";
+            RefreshChatTarget();
+            var tandemMenu = BuildTandemMenu(ChatTargetChip, _chat);
+            MenuItem? Pick(string column, string role) => tandemMenu.Items.OfType<Grid>().FirstOrDefault(g => "TandemColumns".Equals(g.Tag)) is { } cols
+                ? SmokeFind<MenuItem>(cols, m => role.Equals(m.Tag) && SmokeFind<StackPanel>(cols, p => column.Equals(p.Tag)) is { } col && col.Children.Contains(m)) : null;
+            if ((string)ChatTargetChip.Content != "Lead ⇄ Partner  ▾" || Pick("Lead", "planner") is not { IsChecked: true, IsEnabled: true } || Pick("Lead", "partner") is not { IsEnabled: false }
+                || Pick("Partner", "partner") is not { IsChecked: true } || Pick("Partner", "planner") is not { IsEnabled: false }
+                || tandemMenu.Items.OfType<MenuItem>().FirstOrDefault(m => "TandemNote".Equals(m.Tag)) is not { Header: TextBlock { Text: TandemPickerNote } }
+                || tandemMenu.Items.OfType<MenuItem>().All(m => !"TandemNext".Equals(m.Tag)) || tandemMenu.Items.OfType<System.Windows.Controls.Primitives.UniformGrid>().All(g => !"TandemPurposes".Equals(g.Tag))
+                || tandemMenu.Items.OfType<MenuItem>().Any(m => "TandemStrata".Equals(m.Tag)))
+                return Fail();
+            _tandemPair = TandemPairFor(_chat, "planner");
+            if (JsonSerializer.Serialize(TandemRequest()) != """{"planner":{"deep":"partner","auto":true}}""" || JsonSerializer.Serialize(TandemPurposeFrom()) != """{"partner":"planner"}""")
+                return Fail();
+            PickWorker(_chat, "partner");
+            if ((string)ChatTargetChip.Content != "Partner ⇄ Lead  ▾")
+                return Fail();
+            (_tandemPair, _settings.ChatWorker) = (null, "planner");
+            RefreshChatTarget();
             TandemAutoToggle.IsChecked = false;
             TandemAuto_Click(TandemAutoToggle, new RoutedEventArgs());
             if (AppSettings.Load().TandemAuto)
@@ -1431,6 +1452,7 @@ public partial class MainWindow : Window
             WorkflowDualRadio.IsChecked = true;
             await Settle();
             if (_settings.WorkflowMode != "dual" || reviewer.Hidden || RunMode() != "dual" || Order() != "LEAD,VOICE,REVIEWER" || _shownWorker != main || TandemAutoRow.Visibility == Visibility.Visible
+                || ((string)ChatTargetChip.Content).Contains('⇄')
                 || (string?)RoleConfig("partner")?["same_as"] != "planner")
                 return Fail();
             Snap("0-dual");
@@ -6213,6 +6235,7 @@ public partial class MainWindow : Window
         {
             SyncCustomWorkers(removedRoles: mode switch { "tri" => ["partner"], "solo" => ["implementer", "reviewer", "partner"], "tandem" => ["implementer", "reviewer"], _ => ["implementer", "partner"] });
             RefreshChatInput(); // Start project: not in Tandem
+            RefreshChatTarget(); // the chips: "Lead ⇄ Partner" in Tandem
             RefreshCardVisibility(); // a hidden tab that was shown hands over to LEAD
             PrefillCards();
         });

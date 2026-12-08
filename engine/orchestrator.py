@@ -1031,7 +1031,11 @@ CODE_KEEPS = {"list_files", "read_file", "search_files", "write_file", "replace_
 
 
 def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The purpose of a custom worker (its `purpose`) or a built-in role (roles.<role>.purpose); Default when unset or unknown."""
+    """The purpose of a custom worker (its `purpose`) or a built-in role (roles.<role>.purpose); Default when unset or unknown.
+    The Tandem workflow's Partner works under its Lead's purpose (the request's purpose_from: {partner: lead})."""
+    if role in PURPOSE_FROM:
+        role = PURPOSE_FROM[role]
+        worker = next((w for w in custom_workers(config) if w["id"] == role), None)
     own = worker.get("purpose") if worker else ((config.get("roles") or {}).get(role) or {}).get("purpose")
     found = purposes()
     return next((p for p in found if p["id"] == own), found[0])
@@ -5271,11 +5275,15 @@ TANDEM_SWAPS = [0]  # swaps done this turn: a lead whose delegate swapped models
 
 
 ROLE_REMOTE: dict[str, dict[str, Any]] = {}  # the request's role_remote (load_tandem)
+PURPOSE_FROM: dict[str, str] = {}  # the request's purpose_from: the Tandem Partner -> its Lead (purpose_of)
 
 
 def load_tandem(request: dict[str, Any]) -> None:
     """The request's Tandem pairs, kept for the turn's tool loops (tandem_for), and its `role_remote`: agents set to Start with
     Basalt or Strata, each with that server's endpoint, used in place of the agent's own model settings (role_settings)."""
+    PURPOSE_FROM.clear()
+    if isinstance(request.get("purpose_from"), dict):
+        PURPOSE_FROM.update({str(k): str(v) for k, v in request["purpose_from"].items() if str(v) and str(v) != str(k)})
     ROLE_REMOTE.clear()
     remote = request.get("role_remote")
     if isinstance(remote, dict):
