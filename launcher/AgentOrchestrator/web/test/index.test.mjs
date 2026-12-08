@@ -20,7 +20,7 @@ test('#view-chat has the suggestion chip chat.js draws, hidden until a suggestio
 
 test('#sheet-strata has the Vision and Projection switches and the Start button strata.js wires', () => {
   const s = html.slice(html.indexOf('id="sheet-strata"'), html.indexOf('id="sheet-confirm"'));
-  for (const id of ['stratavision', 'strataprojection', 'stratacontext', 'stratago', 'stratapreset', 'stratadel', 'strataengine', 'stratasave']) assert.match(s, new RegExp(`id="${id}"`));
+  for (const id of ['stratavision', 'strataprojection', 'stratacontext', 'stratago', 'stratapreset', 'stratamodel', 'stratadel', 'strataengine', 'stratasave']) assert.match(s, new RegExp(`id="${id}"`));
 });
 
 test('#sheet-basalt has the Model picker and the Start button basalt.js wires', () => {

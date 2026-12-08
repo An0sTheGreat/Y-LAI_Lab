@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { label, pollEvery, contextText, startingText, justLoaded, boxLine } from '../js/strata.js';
+import { label, pollEvery, contextText, startingText, justLoaded, boxLine, modelChoices } from '../js/strata.js';
 
 test("strata: the button's words follow the PC's sidebar button", () => {
   assert.equal(label('off'), 'Start Strata');
@@ -36,4 +36,11 @@ test("strata: the message box spins for Strata starting first, else a model load
   assert.equal(boxLine('starting', 5, 'Loading Qwen…'), 'Strata is starting… 0:05');
   assert.equal(boxLine('running', 0, 'Loading the Lead model…'), 'Loading the Lead model…');
   assert.equal(boxLine('off', 0, ''), '');
+});
+
+test('strata: the Model list starts with the preset default and keeps an unknown chosen id', () => {
+  assert.deepEqual(modelChoices(), [['', 'Preset default']]);
+  const models = [{ id: 'swift/iq3_xxs', name: 'Swift IQ3_XXS' }];
+  assert.deepEqual(modelChoices(models, 'swift/iq3_xxs'), [['', 'Preset default'], ['swift/iq3_xxs', 'Swift IQ3_XXS']]);
+  assert.deepEqual(modelChoices(models, 'coder/iq3_s'), [['', 'Preset default'], ['swift/iq3_xxs', 'Swift IQ3_XXS'], ['coder/iq3_s', 'coder/iq3_s']]);
 });

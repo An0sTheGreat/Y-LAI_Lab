@@ -10,6 +10,12 @@ export const label = (state, seconds = 0) =>
 // The Context picker's sizes as the PC's window shows them: 131072 -> "128k".
 export const contextText = size => `${size / 1024}k`;
 
+// The Model list: "Preset default" first, then the PC's models; a chosen id not in the list stays so it isn't lost.
+export const modelChoices = (models = [], selected = '') => [
+  ['', 'Preset default'], ...models.map(m => [m.id, m.name]),
+  ...(selected && !models.some(m => m.id === selected) ? [[selected, selected]] : []),
+];
+
 export const pollEvery = state => state === 'starting' ? 2 : 10;
 
 // The message box's line while Strata starts (as the PC's box), and when the "Strata loaded" pill shows: starting -> running.
@@ -25,7 +31,7 @@ if (typeof document !== 'undefined') {
   const { presetName } = await import('./util.js');
   const btn = document.getElementById('strata'), text = document.getElementById('stratatext');
   const vision = document.getElementById('stratavision'), projection = document.getElementById('strataprojection');
-  const context = document.getElementById('stratacontext');
+  const context = document.getElementById('stratacontext'), model = document.getElementById('stratamodel');
   let now = { state: 'off', seconds: 0 }, ticks = 0, watched = false, busy = false;
   // Each composer (Chat, Code): a spinner line while Strata starts, and the "Strata loaded" pill over its centre.
   const notes = [...document.querySelectorAll('.composer')].map(c => {
@@ -71,6 +77,7 @@ if (typeof document !== 'undefined') {
     vision.classList.toggle('on', p.vision !== false);
     projection.classList.toggle('on', p.projection !== false);
     setSeg(p.context);
+    model.value = p.model ?? '';
     for (const [key, sel] of Object.entries(rows)) sel.value = p.engine?.[key] ?? '';
   };
   const fill = pick => {
@@ -88,6 +95,7 @@ if (typeof document !== 'undefined') {
     preset.replaceChildren(new Option('Custom', ''), ...presets.map(p => new Option(`${p.name}`, p.name)));
     preset.value = presets.some(p => p.name === pick) ? pick : '';
     const chosen = presets.find(p => p.name === preset.value);
+    model.replaceChildren(...modelChoices(s.models, (chosen || s).model).map(([v, t]) => new Option(t, v)));
     apply(chosen || s);
     del.hidden = !chosen;
   };
@@ -96,6 +104,7 @@ if (typeof document !== 'undefined') {
   document.getElementById('sheet-strata').addEventListener('change', e => { if (e.target !== preset) { preset.value = ''; del.hidden = true; } });
   const shown = () => ({
     vision: vision.classList.contains('on'), projection: projection.classList.contains('on'),
+    model: model.value,
     ...(Number(context.dataset.value) ? { context: Number(context.dataset.value) } : {}),
     engine: Object.fromEntries(Object.entries(rows).filter(([, sel]) => sel.value).map(([k, sel]) => [k, sel.value])),
   });
