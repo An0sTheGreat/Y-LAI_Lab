@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking, tandemLine } from '../js/chat.js';
+import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking, tandemLine, contextCards } from '../js/chat.js';
 
 test('deletablePicture: a generated picture in images, not a photo in pasted, a screenshot or another URL', () => {
   const url = p => '/api/file?path=' + encodeURIComponent(p);
@@ -322,4 +322,15 @@ test('a tandem event adds its line to the reply', () => {
   assert.deepEqual(s.parts.map(p => [p.t, p.text]), [['note', 'Switching to Flash Next: `npm test` failed twice after edits']]);
   assert.equal(tandemLine({ phase: 'fast', reason: '`npm test` passes now.', model: 'Qwen4' }), 'Back to Qwen4: `npm test` passes now.');
   assert.equal(tandemLine({ phase: 'suggest', reason: 'x', model: 'Qwen4', partner: 'Flash Next' }), 'Qwen4 looks stuck: x. Use Next message: Flash Next in the options to hand it over.');
+});
+
+test('contextCards: one card without contexts; Lead then Partner when the Partner is measured; an unmeasured Partner is one card', () => {
+  const one = { nCtx: 1000, used: 250, fraction: 0.25, parts: {} }, lead = { nCtx: 32000, used: 8000, fraction: 0.25, parts: {} }, partner = { nCtx: 64000, used: 9000, fraction: 0.140625, parts: {} };
+  assert.deepEqual(contextCards(null, one), [{ title: 'Main Context', context: one }]);
+  assert.deepEqual(contextCards(undefined, null), [{ title: 'Main Context', context: null }]);
+  assert.deepEqual(contextCards([{ role: 'planner', title: 'Lead Context', context: lead }, { role: 'partner', title: 'Partner Context', context: partner }], one),
+    [{ title: 'Lead Context', context: lead }, { title: 'Partner Context', context: partner }]);
+  assert.deepEqual(contextCards([{ role: 'planner', title: 'Lead Context', context: lead }, { role: 'partner', title: 'Partner Context', context: null }], one),
+    [{ title: 'Main Context', context: one }]);
+  assert.deepEqual(contextCards([{ role: 'planner', title: 'Lead Context', context: lead }], one), [{ title: 'Main Context', context: one }]);
 });

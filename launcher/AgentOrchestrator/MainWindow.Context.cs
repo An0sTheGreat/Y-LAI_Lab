@@ -114,8 +114,27 @@ public partial class MainWindow
     // Code: every worker's context in this conversation by the event's role ("<worker> Context" cards in the details
     // column); the lead's is also _codeContext, which the header ring shows.
     private readonly Dictionary<string, ContextSnapshot> _codeContexts = new();
+    // Chat: each worker's context in this conversation by the event's role; _chatContext stays the last call's, whoever made it.
+    private readonly Dictionary<string, ContextSnapshot> _chatContexts = new();
 
     private ContextSnapshot? ContextOf(bool code) => code ? _codeContext : _chatContext;
+
+    // A chat's Lead and Partner when they have separate context windows (Tandem, the Partner on a model of its own rather than
+    // running as the Lead, see RunsAs) and the Partner has made a call in it: two cards. Null: one Context card, as before.
+    private (string Lead, string Partner)? ChatContextPair(string? worker, IReadOnlyDictionary<string, ContextSnapshot>? contexts) =>
+        _settings.WorkflowMode == "tandem" && TalkTarget(worker) is { } target &&
+        Tandem.Pair(_settings, target.Role, _settings.ChatPartner, AgentExists) is var (lead, partner) &&
+        contexts?.ContainsKey(partner) == true && RunsAs(lead) != RunsAs(partner) ? (lead, partner) : null;
+
+    // The role whose model (and so context window) a role's calls run on: the engine's runs_as_lead (orchestrator.py
+    // role_settings) puts a built-in helper absent from the config roles, or "same_as": "planner", on the planner's.
+    private string RunsAs(string role)
+    {
+        if (role is not ("implementer" or "reviewer" or "voice" or Tandem.Partner))
+            return role;
+        try { return System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(ActiveConfigPath()))?["roles"]?[role] is System.Text.Json.Nodes.JsonObject c && c["same_as"]?.ToString() != "planner" ? role : "planner"; }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or JsonException or ArgumentException) { return ConfigRole(role); }
+    }
 
     private string CodeLead => CodeTarget()?.Role ?? "planner";
 
@@ -141,7 +160,9 @@ public partial class MainWindow
         foreach (var (role, s) in _codeContexts)
             if (role != CodeLead)
                 s.Unloaded = true;
-        RefreshCodeContextStack();
+        if (ChatContextPair(_settings.ChatWorker, _chatContexts) is var (_, partner)) // Chat's Partner card, when it has one
+            _chatContexts[partner].Unloaded = true;
+        RefreshContextPins();
     }
 
     // The view's latest snapshot: stored, and shown on its Context card (null: the empty ring; in Code, a new conversation).
@@ -150,6 +171,10 @@ public partial class MainWindow
         if (code) _codeContext = s; else _chatContext = s;
         if (code && s is null)
             _codeContexts.Clear();
+        else if (!code && s is null)
+            _chatContexts.Clear();
+        else if (!code && s!.Role is { } role)
+            _chatContexts[role] = s;
         var ring = code ? CodeContextRing : ChatContextRing;
         ring.Tag = s?.Fraction;
         ring.ToolTip = s?.Summary ?? "Context: no reply yet in this conversation";
@@ -235,18 +260,22 @@ public partial class MainWindow
     // lead's stays as last left, saved; the others for this app session).
     private readonly HashSet<string> _openWorkerContexts = new();
 
-    private void RefreshCodeContextStack()
+    private void RefreshCodeContextStack() => RefreshContextStack(true, CodeLead, _codeContexts.Keys);
+
+    // Chat shows the same stack while its Lead and Partner have separate context (ChatContextPair): "Lead Context", then the
+    // Partner's. Like Code's it stays shown without room beside the conversation, which then starts below it.
+    private void RefreshContextStack(bool code, string lead, IEnumerable<string> roles)
     {
-        // The stack replaces the header button in Code; hidden, the button keeps the place the stack lines up with (as Chat's).
-        CodeContextRing.Visibility = RunClocks.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Hidden; // the clocks take its place
-        CodeContextRing.Content = ContextFace(null, null, PinWidth, bordered: true, ContextTitle(CodeLead));
-        var entries = _codeContexts.OrderBy(p => p.Key != CodeLead).Select(p => (Role: p.Key, Snapshot: (ContextSnapshot?)p.Value)).ToList();
-        if (entries.All(e => e.Role != CodeLead))
-            entries.Insert(0, (CodeLead, null));
+        var (contexts, pin, ring) = code ? (_codeContexts, CodeContextPin, CodeContextRing) : (_chatContexts, ChatContextPin, ChatContextRing);
+        // The stack replaces the header button; hidden, the button keeps the place the stack lines up with.
+        ring.Visibility = code && RunClocks.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Hidden; // the clocks take its place
+        ring.Content = ContextFace(null, null, PinWidth, bordered: true, ContextTitle(lead));
+        var entries = roles.Prepend(lead).Distinct().Select(r => (Role: r, Snapshot: contexts.GetValueOrDefault(r))).ToList();
         var stack = new StackPanel { Tag = "ContextStack" };
         foreach (var (role, s) in entries)
         {
-            var open = role == CodeLead ? _settings.ContextPinned : _openWorkerContexts.Contains(role);
+            var key = (code ? "" : "chat:") + role; // a worker's card opens in its own view only
+            var open = role == lead ? _settings.ContextPinned : _openWorkerContexts.Contains(key);
             var arrow = new TextBlock { Text = "▸", FontSize = 10, Margin = new Thickness(6, 1, 12, 0), VerticalAlignment = VerticalAlignment.Center,
                 RenderTransformOrigin = new Point(0.5, 0.55), RenderTransform = new RotateTransform(open ? 90 : 0) }.WithForeground("Muted");
             var header = new Button { Padding = new Thickness(12, 5, 8, 5), Tag = role, ToolTip = "Show or hide the context breakdown",
@@ -254,14 +283,17 @@ public partial class MainWindow
             header.SetResourceReference(StyleProperty, "BareButton");
             header.Click += (_, _) =>
             {
-                if (role == CodeLead)
+                if (role == lead)
                 {
                     _settings.ContextPinned = !_settings.ContextPinned;
                     _settings.Save();
                 }
-                else if (!_openWorkerContexts.Remove(role))
-                    _openWorkerContexts.Add(role);
-                RefreshCodeContextStack();
+                else if (!_openWorkerContexts.Remove(key))
+                    _openWorkerContexts.Add(key);
+                if (code)
+                    RefreshCodeContextStack();
+                else
+                    RefreshContextPins();
             };
             var body = new Border { Padding = new Thickness(14, 2, 14, 12), Visibility = open ? Visibility.Visible : Visibility.Collapsed,
                 Child = s is null ? new TextBlock { Text = "No reply yet in this conversation", FontSize = 12 }.WithForeground("Muted") : ContextBody(s, title: false) };
@@ -274,18 +306,22 @@ public partial class MainWindow
             card.MouseLeave += (_, _) => card.SetResourceReference(Border.BackgroundProperty, "Card");
             stack.Children.Add(card);
         }
-        CodeContextPin.Content = stack;
-        CodeContextPin.Visibility = Visibility.Visible;
-        if (CodeContextPin.Parent is FrameworkElement area)
-            CodeContextPin.Margin = PinMargin(area, CodeContextRing);
-        ReserveCodeContextStack();
+        pin.Content = stack;
+        pin.Visibility = Visibility.Visible;
+        if (pin.Parent is FrameworkElement area)
+            pin.Margin = PinMargin(area, ring);
+        ReserveContextStack(code);
     }
 
-    // Without room beside the conversation, the conversation starts below the stack instead of under it.
-    private void ReserveCodeContextStack() =>
-        CodeScroll.Margin = new Thickness(0, CanPin(true) || CodeContextPin.Visibility != Visibility.Visible ? 0 : CodeContextPin.Margin.Top + CodeContextPin.ActualHeight + 4, 0, 0);
+    // Without room beside the conversation, the conversation starts below the stack instead of under it (Chat's single card
+    // is never shown there: its header button is).
+    private void ReserveContextStack(bool code)
+    {
+        var (scroll, pin) = code ? (CodeScroll, CodeContextPin) : (ChatScroll, ChatContextPin);
+        scroll.Margin = new Thickness(0, CanPin(code) || pin.Visibility != Visibility.Visible ? 0 : pin.Margin.Top + pin.ActualHeight + 4, 0, 0);
+    }
 
-    private void CodeContextPin_SizeChanged(object sender, SizeChangedEventArgs e) => ReserveCodeContextStack();
+    private void ContextPin_SizeChanged(object sender, SizeChangedEventArgs e) => ReserveContextStack(sender == CodeContextPin);
 
     // While a collapsed-rail worker card is open, a context stack (Code's or Chat's) that the card would cover slides left out of
     // its way, its top level with the card's, and back when the card closes. A stack the card does not overlap (a collapsed one
@@ -354,20 +390,30 @@ public partial class MainWindow
                 RefreshCodeContextStack();
                 continue;
             }
+            if (ChatContextPair(_settings.ChatWorker, _chatContexts) is var (lead, partner))
+            {
+                RefreshContextStack(false, lead, [partner]);
+                continue;
+            }
             var pin = code ? CodeContextPin : ChatContextPin;
             var ring = code ? CodeContextRing : ChatContextRing;
             var s = ContextOf(code);
             var room = CanPin(code);
             var label = code ? ContextTitle(CodeLead) : "Context";
             ring.Content = ContextFace(s, null, PinWidth, bordered: true, label);
+            ring.Visibility = Visibility.Visible; // back from the two cards' stack
             ring.Opacity = room ? 0 : 1; // the card over it is the one shown
             pin.Visibility = room ? Visibility.Visible : Visibility.Collapsed;
+            if (pin.Content is StackPanel)
+                pin.Content = null; // the two cards' stack is gone; with room the overlay card takes its place below
+            ReserveContextStack(code);
             if (!room)
             {
                 AlignContextRing(ring);
                 continue;
             }
             var overlay = OverlayFor(code);
+            pin.Content = overlay.Card; // the stack may have replaced it
             var open = _settings.ContextPinned || overlay.Closing;
             overlay.Header.Content = ContextFace(s, overlay.Arrow, double.NaN, bordered: false, label);
             ((RotateTransform)overlay.Arrow.RenderTransform).Angle = open ? 90 : 0;
@@ -491,7 +537,7 @@ public partial class MainWindow
     {
         if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) || n <= 0)
             return;
-        foreach (var s in _codeContexts.Values.Where(s => s.Role == role))
+        foreach (var s in _codeContexts.Values.Concat(_chatContexts.Values).Where(s => s.Role == role))
             s.NCtx = n;
         foreach (var code in new[] { false, true })
             if (ContextOf(code) is { } s && (s.Role ?? TargetOf(code ? _code : _chat)?.Role) == role)

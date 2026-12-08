@@ -3070,6 +3070,49 @@ public partial class MainWindow : Window
                     ShowContext(true, null);
                     _activeRole = null;
                     ShowView(chat: true);
+                    // Chat in Tandem: a Partner on a model of its own that has made a call gets its own card under the Lead's,
+                    // each named for its agent; a Partner running as the Lead (same_as) shares one card, as does a chat with only
+                    // the Lead's calls. The per-worker contexts are saved with the chat and come back when it is reopened.
+                    var (mode, worker, partnerPick, chatBefore) = (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner, _chatContext);
+                    var tandemConfig = ActiveConfigPath();
+                    var tandemConfigBefore = File.ReadAllText(tandemConfig);
+                    void PartnerRuns(JsonObject how)
+                    {
+                        var root = JsonNode.Parse(tandemConfigBefore)!;
+                        root["roles"]!["partner"] = how;
+                        File.WriteAllText(tandemConfig, root.ToJsonString());
+                    }
+                    List<string> ChatCards() => (ChatContextPin.Content as StackPanel)?.Children.OfType<Border>()
+                        .Select(b => ((b.Child as StackPanel)?.Children[0] as Button)?.Tag as string ?? "").ToList() ?? [];
+                    string Titles() => string.Join(",", SmokeVisuals(ChatContextPin).OfType<TextBlock>().Where(t => t.FontWeight == FontWeights.SemiBold).Select(t => t.Text));
+                    (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = ("tandem", "planner", Tandem.Partner);
+                    PartnerRuns(new JsonObject { ["auto_load"] = new JsonObject { ["model_path"] = "org/Partner-Model-GGUF" } });
+                    ShowContext(false, null);
+                    void ChatCall(string json) => ShowContext(false, ContextSnapshot.From(JsonDocument.Parse(json).RootElement)); // a shown chat turn's (TurnContext)
+                    ChatCall("""{"e":"context","role":"planner","n_ctx":32000,"prompt_tokens":8000,"completion_tokens":0,"parts":{"messages":8000}}""");
+                    var leadOnly = ChatCards().Count == 0 && ChatContextRing.IsVisible;
+                    ChatCall("""{"e":"context","role":"partner","n_ctx":64000,"prompt_tokens":9000,"completion_tokens":0,"parts":{"messages":9000}}""");
+                    await Settle();
+                    var twoCards = ChatCards() is ["planner", "partner"] && Titles() == $"{ContextTitle("planner")},{ContextTitle("partner")}" && ChatContextPin.IsVisible && !ChatContextRing.IsVisible;
+                    Snap("38c-chat-context-stack");
+                    SaveChatConversation();
+                    NewChat_Click(ChatSend, new RoutedEventArgs());
+                    var cleared = ChatCards().Count == 0;
+                    OpenChatConversation(savedChat!.Id);
+                    await Settle();
+                    var reopened = ChatCards() is ["planner", "partner"] && _chatContexts["partner"] is { Used: 9000, NCtx: 64000 } && _chatContexts["planner"] is { Used: 8000 };
+                    PartnerRuns(new JsonObject { ["same_as"] = "planner" });
+                    RefreshContextPins();
+                    var shared = ChatCards().Count == 0 && ChatContextRing.Visibility == Visibility.Visible;
+                    File.WriteAllText(tandemConfig, tandemConfigBefore);
+                    (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = (mode, worker, partnerPick);
+                    ShowContext(false, null);
+                    ShowContext(false, chatBefore);
+                    if (!leadOnly || !twoCards || !cleared || !reopened || !shared)
+                    {
+                        Console.Error.WriteLine($"ui-smoke: chat context stack: lead only {leadOnly}, two cards {twoCards} ({string.Join(",", ChatCards())}; {Titles()}), cleared {cleared}, reopened {reopened}, shared {shared}");
+                        return Fail();
+                    }
                     void DrainContext(params string[] events)
                     {
                         foreach (var json in events)
