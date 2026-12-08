@@ -71,6 +71,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
   - **Automatic swaps** is on by default. Off, the chat only says the Lead looks stuck, and you can send the next message to the Partner yourself.
   - Pick the pair in the message box: its picker has **Lead** and **Partner** columns, **Next message: Partner** and one purpose for both. Any agent can be either side: local, Strata, Basalt or hosted.
   - If both sides run on Basalt or Strata, each hand-over restarts that server with the other side's settings (seconds on Basalt, minutes on Strata).
+  - When the Partner has its own context (its own model, or its own Start with), Chat shows a **Lead Context** card with a **Partner Context** card below it once the Partner has replied; the phone app shows a ring and card for each.
 - The other workflows (**Lead + Reviewer**, **Lead + Implementer + Reviewer**, **Lead only**) keep the older **Start project** runs, which work through `PROJECT.md` one reviewed item at a time and save progress in `STATE.md`. Tandem has no project runs.
 
 </details>
@@ -82,7 +83,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 - **Purposes:** each worker has a purpose (General Communications, Research, Coding, Code Review, Web Development, Program Development, Images or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
 - The chat's worker picker has a **Load** button beside each worker, so you can load its model from the message box.
 - Workflows under **Settings > Models & Agents**: **Tandem (Lead + Partner)**, **Lead + Reviewer**, **Lead + Implementer + Reviewer** or **Lead only**.
-- **Start with Basalt / Start with Strata:** at the top of any agent's model settings. Pick a preset or Custom, and that agent runs on that server, which starts (or restarts with those settings) before its turn.
+- **Start with Basalt / Start with Strata:** at the top of any agent's model settings. Pick a preset or Custom, and that agent runs on that server, which starts (or restarts with those settings) before its turn. A folding **Basalt settings** or **Strata settings** section below Context length has every setting the server's pill has (model, vision, context and the engine rows): a preset fills them, and changing any of them makes it Custom. Settings only the app's own llama-server uses are hidden while it is on.
 - **Model Hub:** browse Hugging Face models, see which fit your graphics card and memory, and download them.
 - **Remote API (optional):** any worker can use a hosted model through OpenRouter or another provider with your own key. Sort by price, pick which providers may serve it, and set a price limit. Local and hosted workers can be mixed.
 - **Unload all models** in the title bar frees everything that is loaded: chat models, the image model, speech models, Strata and Basalt.
@@ -171,7 +172,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <tr>
 <td align="center"><a href="docs/images/skills.png"><img src="docs/images/skills.png" width="260" alt="The Skills page"></a><br><sub>Skills</sub></td>
 <td align="center"><a href="docs/images/settings-appearance.png"><img src="docs/images/settings-appearance.png" width="260" alt="Settings: themes and accent colours"></a><br><sub>Themes and accents</sub></td>
-<td align="center"><a href="docs/images/start-with.png"><img src="docs/images/start-with.png" width="260" alt="The Partner's model settings with Start with Basalt on"></a><br><sub>Start with Basalt</sub></td>
+<td align="center"><a href="docs/images/start-with.png"><img src="docs/images/start-with.png" width="260" alt="Model settings with Start with Basalt on: the Basalt settings section"></a><br><sub>Start with Basalt</sub></td>
 </tr>
 <tr>
 <td align="center"><a href="docs/images/strata-pill.png"><img src="docs/images/strata-pill.png" width="260" alt="The Strata status pill and its start panel"></a><br><sub>Strata pill</sub></td>
