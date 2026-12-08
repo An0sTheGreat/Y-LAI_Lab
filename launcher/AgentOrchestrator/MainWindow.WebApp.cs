@@ -410,7 +410,7 @@ public partial class MainWindow
             ("GET", "/api/usage") => await Dispatcher.InvokeAsync(WebUsage),
             ("POST", "/api/picture/delete") => WebPicturePath(WebField(WebBody(body), "path"), ["images"]) is { } picture && File.Exists(picture)
                 ? await Dispatcher.InvokeAsync(() => { ShredPictures([picture]); return File.Exists(picture) ? (409, (object)new { error = "Couldn't delete it (in use on the PC?)" }) : (200, (object)new { ok = true }); }) : WebNotFound,
-            ("GET", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposer(await WebSharedImageModels())),
+            ("GET", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposer(await WebSharedImageModels(), query.GetValueOrDefault("id"))),
             ("POST", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposerSet(WebBody(body), await WebSharedImageModels())),
             ("GET", "/api/images") => await await Dispatcher.InvokeAsync(async () => WebImages(await WebSharedImageModels())),
             ("GET", "/api/images/status") => await Dispatcher.InvokeAsync(WebImagesStatus),
@@ -561,7 +561,8 @@ public partial class MainWindow
     // its target worker and the ones it may pick, the skills, and the chat's image model, size and steps: the Image Gen chip's model
     // choices and pick (model: a choice's id; name: what the chip shows), its aspect ratios (Custom first) and pick, its width and
     // height boxes (0 = empty: the ratio's recommended), its lock, and the size the request carries ("" while no model is ready).
-    private (int, object) WebComposer(List<ImageShare.Model>? shared)
+    // id: the phone's open conversation, whose granted tools (the missing-tool prompt's) show as chips: {tool, name}; none for a new one.
+    private (int, object) WebComposer(List<ImageShare.Model>? shared, string? id = null)
     {
         var target = ChatTarget();
         var size = ChatImageReady && ImageGen.ChatRequest(_settings.ChatImage, _settings.ImageKeepBoth) is { } r ? $"{r.Width}×{r.Height}" : "";
@@ -575,6 +576,7 @@ public partial class MainWindow
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }).ToList(), // the options sheet's Purpose
             skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
             favoritesOnly = _settings.SlashFavoritesOnly, // the / list's Show Favorites
+            granted = (_store.Get(id ?? "")?.GrantedTools ?? []).Select(t => new { tool = t, name = ToolPlain(t) }).ToList(),
             imageGen = new
             {
                 model = ChatImageKey(), name = ImageGen.ChatModel(c) is var (_, model) ? model : "",
@@ -655,6 +657,9 @@ public partial class MainWindow
         }
         if (aspect.Length > 0 && aspect != "Custom" && !IsChatImageRatio(aspect))
             return (400, new { error = "No such aspect ratio" });
+        var id = WebField(body, "id");
+        if (WebField(body, "ungrant") is { Length: > 0 } ungrant && !(_store.Get(id) is { } conv && Ungrant(conv, ungrant))) // a grant chip's ×: from the next turn
+            return (404, new { error = "That tool is not turned on in this conversation" });
         (_settings.UseSearch, _settings.UseTools, _settings.UseVision) = (Flag("search") ?? _settings.UseSearch, Flag("tools") ?? _settings.UseTools, Flag("vision") ?? _settings.UseVision);
         if (Flag("research") is { } research) // as the PC's Research chip: on turns Search on too
             (_settings.UseResearch, _settings.UseSearch) = (research, _settings.UseSearch || research);
@@ -693,7 +698,7 @@ public partial class MainWindow
         _settings.Save();
         RefreshExtras();
         RefreshChatTarget();
-        return WebComposer(shared);
+        return WebComposer(shared, id);
     }
 
     private object WebHello() => new
@@ -1565,6 +1570,22 @@ public partial class MainWindow
             if (await PostJson("/api/composer", new { imageGen = new { model = "primary:" + ImageGen.Recipes[0].Id } }) is not (200, { } onPrimary) ||
                 _settings.ChatImage.SharedModel != ImageGen.Recipes[0].Id || onPrimary["imageGen"]?["models"]?.AsArray().Any(m => m?["primary"]?.GetValue<bool>() == true) != true)
                 return Fail($"the primary PC's model: {JsonSerializer.Serialize(_settings.ChatImage)}");
+            // the options sheet's grant chips: the conversation's granted tools by plain name; an × (ungrant) removes one and saves it
+            if (_store.Create("", "chat") is not { } granting)
+                return Fail("no conversation for the grant chips");
+            try
+            {
+                granting.GrantedTools = ["generate_image", "browser"];
+                _store.Save(granting);
+                var chips = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/composer?id={granting.Id}"))?["granted"];
+                if (chips?.ToJsonString() != "[{\"tool\":\"generate_image\",\"name\":\"making pictures\"},{\"tool\":\"browser\",\"name\":\"the browser\"}]" ||
+                    JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/composer"))?["granted"]?.AsArray().Count != 0)
+                    return Fail($"the grant chips: {chips?.ToJsonString()}");
+                if (await PostJson("/api/composer", new { id = granting.Id, ungrant = "browser" }) is not (200, { } ungranted) || ungranted["granted"]?.AsArray().Count != 1 ||
+                    _store.Get(granting.Id)?.GrantedTools is not ["generate_image"] || await PostJson("/api/composer", new { id = granting.Id, ungrant = "browser" }) is not (404, _))
+                    return Fail($"ungrant: {JsonSerializer.Serialize(_store.Get(granting.Id)?.GrantedTools)}");
+            }
+            finally { _store.Delete(granting.Id); }
             if (WindowState != WindowState.Minimized)
                 return Fail($"the window is {WindowState} after the routes");
 

@@ -85,6 +85,8 @@ export function applyEvent(s, ev) {
       const nCtx = ev.n_ctx > 0 ? ev.n_ctx : null, used = (ev.prompt_tokens || 0) + (ev.completion_tokens || 0);
       return { ...s, context: { nCtx, used, fraction: nCtx ? Math.min(1, used / nCtx) : 0, parts: ev.parts || {} } };
     }
+    case 'tool_rerun': // a grant stopped the turn: its partial reply is dropped and the PC runs the message again (a late done/usage changes nothing)
+      return { ...s, parts: s.parts.filter(p => p.turn !== s.turn) };
     case 'saved':
       return { ...s, refetch: true, turn: s.turn + 1 };
     case 'resync': // the server dropped events (the reply has a hole): reopen, so the new connection's hello replaces the parts

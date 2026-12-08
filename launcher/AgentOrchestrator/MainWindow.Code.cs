@@ -537,7 +537,8 @@ public partial class MainWindow
     // ---- folder, conversation lifecycle, extra folders, start
 
     private readonly ConversationStore _store = new(AppSettings.DataRoot); // every saved conversation (Code and Chat) and the sidebar's order
-    private ConversationStore.Conversation? _codeConv; // the open one (the store's own instance); null: none yet
+    private ConversationStore.Conversation? _codeConvOpen; // the open one (the store's own instance); null: none yet
+    private ConversationStore.Conversation? _codeConv { get => _codeConvOpen; set { _codeConvOpen = value; RefreshGrantedChips(); } } // its granted tools' chips follow it
 
     // Test hooks for --ui-smoke: pick a folder and answer Choose (by its title) without showing a dialog.
     private Func<string?>? _codeFolderPick;

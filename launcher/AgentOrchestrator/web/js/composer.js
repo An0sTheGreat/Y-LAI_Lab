@@ -43,6 +43,11 @@ export function sendPayload(id, text, attachments) {
   return t || attachments.length ? { id: id || '', text: t, attachments } : null;
 }
 
+// The options sheet's granted tools (the open conversation's GrantedTools): a chip each, its plain name and an × that turns it
+// off from the next turn. el: h (a stand-in in Node).
+export const drawGranted = (granted, set, el = h) => granted.map(g =>
+  el('span', { class: 'chip' }, g.name, el('button', { class: 'x', 'aria-label': 'Turn off ' + g.name, onclick: () => set({ ungrant: g.tool }) }, '×')));
+
 const EFFORT = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 
 /* ---------- the composer ---------- */
@@ -54,8 +59,9 @@ if (typeof document !== 'undefined') {
   let opts = null, photos = [], sending = false; // photos: {name, path, url} (path null while uploading; url: a picture's local preview)
   const drop = list => list.forEach(p => p.url && URL.revokeObjectURL(p.url)); // frees the previews
 
-  const refresh = () => api.get('/api/composer').then(draw, () => {}); // quiet: the screens show the PC's own errors
-  const set = body => api.post('/api/composer', body).then(draw, err => { fail(err); if (opts) draw(opts); });
+  // id: the open conversation, for its granted tools (none for a new one)
+  const refresh = () => api.get('/api/composer' + (chat.chatId ? '?id=' + encodeURIComponent(chat.chatId) : '')).then(draw, () => {}); // quiet: the screens show the PC's own errors
+  const set = body => api.post('/api/composer', { ...body, id: chat.chatId || '' }).then(draw, err => { fail(err); if (opts) draw(opts); });
 
   function options(sel, list, value, empty) {
     if (!list.some(([v]) => v === value)) list = [[value, value || empty], ...list];
@@ -70,6 +76,8 @@ if (typeof document !== 'undefined') {
     $('#researchchip').classList.toggle('on', !!o.research);
     $('#workerchip span').textContent = o.workers.find(w => w.role === o.worker)?.name || o.worker || 'Lead';
     drawPurpose(o);
+    $('#grantedrow').hidden = !o.granted?.length;
+    $('#grantedchips').replaceChildren(...drawGranted(o.granted || [], set));
     if (!workerPop.classList.contains('hidden')) drawWorkers();
     $('#effortchip span').textContent = 'Effort: ' + (EFFORT[o.effort] || 'Default');
     $('#effortseg').replaceChildren(...['', ...o.efforts].map(v =>

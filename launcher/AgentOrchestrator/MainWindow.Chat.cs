@@ -368,7 +368,29 @@ public partial class MainWindow
         options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
         menu.Items.Insert(0, options);
         menu.Items.Insert(1, new Separator { Style = (Style)FindResource("MenuSeparator") });
+        // Chat's Purpose, as the phone's options sheet: what the worker is for, saved as Settings > Agents saves it (Code's lead is another worker)
+        if (!c.IsCode && TargetOf(c) is { } worker)
+        {
+            var now = Purposes.Of(worker.Config.Purpose).Id;
+            menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
+            menu.Items.Add(new MenuItem { Header = $"{ChatName(worker, worker.Role)}'s purpose", IsHitTestVisible = false, Focusable = false, FontSize = 11 });
+            foreach (var p in Purposes.All)
+            {
+                var item = new MenuItem { Header = p.Name, IsChecked = p.Id == now, ToolTip = p.Description.Length > 0 ? p.Description : null, Tag = "purpose:" + p.Id };
+                item.Click += (_, _) => { if (p.Id != now) Forget(SaveChatPurpose(worker.Role, p.Id)); };
+                menu.Items.Add(item);
+            }
+        }
         menu.IsOpen = true;
+    }
+
+    // The phone's route for a Purpose pick (WebSaveWorker: the desktop Save's data part with the new purpose); a refusal is a toast.
+    private async Task SaveChatPurpose(string role, string purpose)
+    {
+        var (status, body) = await WebWorkerPost(role + "/save", JsonSerializer.SerializeToElement(new { fields = new { }, purpose }));
+        if (status != 200)
+            Toast("The purpose was not saved: " + (JsonSerializer.SerializeToNode(body) is { } why ? why["error"]?.ToString() ?? why["errors"]?.ToJsonString() : ""), "#FF667A");
+        RefreshChatTarget();
     }
 
     // The target's worker tab (Code: the lead's, the Planner).
@@ -789,7 +811,8 @@ public partial class MainWindow
 
     // ---- saved Chat-view conversations (the sidebar lists them with the Code ones)
 
-    private ConversationStore.Conversation? _chatConv; // the open saved one; null until a chat's first reply saves it
+    private ConversationStore.Conversation? _chatConvSaved; // the open saved one; null until a chat's first reply saves it
+    private ConversationStore.Conversation? _chatConv { get => _chatConvSaved; set { _chatConvSaved = value; RefreshGrantedChips(); } } // its granted tools' chips follow it
 
     // A project's "+" chat, saved into that project at its first reply.
     private string? _newChatGroup;
@@ -1640,6 +1663,7 @@ public partial class MainWindow
                 {
                     grantedIn.GrantedTools.Add(granted);
                     StoreDo(() => _store.Save(grantedIn));
+                    RefreshGrantedChips();
                 }
                 break;
             case "tool_rerun": // a Pi turn ended on a grant: RunTurn sends the message again with it (its done/usage that follow end nothing)

@@ -41,6 +41,44 @@ public partial class MainWindow
         RefreshVision();
     }
 
+    // The missing-tool prompt's grants. A tool's plain name, as the engine's TOOL_PLAIN (any other: its name, spaced).
+    internal static string ToolPlain(string tool) => tool switch
+    {
+        "generate_image" => "making pictures", "browser" => "the browser", "computer" => "computer control", "delegate" => "handing work to other workers",
+        _ => tool.Replace('_', ' '),
+    };
+
+    // The open Chat and Code conversations' granted tools as chips in their composer's row, each lit; a click turns it off.
+    private void RefreshGrantedChips()
+    {
+        foreach (var (row, conv) in new[] { (ChatChipRow, _chatConv), (CodeChipRow, _codeConv) })
+        {
+            if (row is null) // before the window's controls exist
+                continue;
+            foreach (var old in row.Children.OfType<FrameworkElement>().Where(x => x.Tag is "granted").ToList())
+                row.Children.Remove(old);
+            foreach (var tool in conv?.GrantedTools ?? [])
+            {
+                var name = ToolPlain(tool);
+                var chip = new ToggleButton { Content = name + "  ✕", IsChecked = true, Tag = "granted", ToolTip = $"Turned on for this conversation. Click to turn {name} off from the next message." };
+                chip.SetResourceReference(StyleProperty, "ChipToggle");
+                System.Windows.Automation.AutomationProperties.SetName(chip, "Turn off " + name);
+                chip.Click += (_, _) => Ungrant(conv!, tool);
+                row.Children.Add(chip);
+            }
+        }
+    }
+
+    // Removes a grant from the conversation and saves it: its next turn goes without the tool. False: it had none.
+    private bool Ungrant(ConversationStore.Conversation c, string tool)
+    {
+        if (c.GrantedTools?.Remove(tool) != true)
+            return false;
+        StoreDo(() => _store.Save(c));
+        RefreshGrantedChips();
+        return true;
+    }
+
     private void ExtraToggle_Click(object sender, RoutedEventArgs e)
     {
         var on = ((ToggleButton)sender).IsChecked == true;

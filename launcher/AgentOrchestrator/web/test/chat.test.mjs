@@ -309,3 +309,10 @@ test('a live redraw builds only the part that grew: applyEvent keeps every other
   // a reused fold is opened or shut as the redraw decides (foldThinking shuts the older thinking), not only opened
   assert.match(src, /el\.querySelectorAll\('details\[data-key\]'\)\.forEach\(d => \{ d\.open = open\.has\(d\.dataset\.key\); \}\)/);
 });
+
+test('tool_rerun drops the running turn partial reply; the re-run streams a fresh one, earlier turns stay', () => {
+  let s = { ...emptyLive(), parts: [{ t: 'text', text: 'old reply', turn: 0 }], turn: 1 };
+  for (const ev of [{ e: 'delta', kind: 'thinking', text: 'hmm' }, { e: 'delta', kind: 'text', text: 'I cannot draw' }, { e: 'tool_rerun', tool: 'generate_image', scope: 'message' },
+    { e: 'done' }, { e: 'usage' }, { e: 'delta', kind: 'text', text: 'Here it is' }]) s = applyEvent(s, ev);
+  assert.deepEqual(s.parts.map(p => p.text), ['old reply', 'Here it is']);
+});

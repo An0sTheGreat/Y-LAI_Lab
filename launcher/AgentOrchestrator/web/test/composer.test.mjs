@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -64,4 +64,13 @@ test('nothing to send: no payload', () => {
 test('the swap flips the ratio and swaps the typed boxes (empty stays empty)', () => {
   assert.deepEqual(swapBody({ aspect: '3:2', width: 1024, height: 0 }), { imageGen: { aspect: '2:3', width: 0, height: 1024 } });
   assert.deepEqual(swapBody({ aspect: '9:16', width: 576, height: 1024 }), { imageGen: { aspect: '16:9', width: 1024, height: 576 } });
+});
+
+test('granted chips: one per granted tool with its plain name, and an × that posts {ungrant: tool}', () => {
+  const el = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat() }), posted = [];
+  const chips = drawGranted([{ tool: 'generate_image', name: 'making pictures' }, { tool: 'browser', name: 'the browser' }], b => posted.push(b), el);
+  assert.deepEqual(chips.map(c => c.kids[0]), ['making pictures', 'the browser']);
+  chips[1].kids[1].props.onclick();
+  assert.deepEqual(posted, [{ ungrant: 'browser' }]);
+  assert.deepEqual(drawGranted([], () => {}, el), []);
 });

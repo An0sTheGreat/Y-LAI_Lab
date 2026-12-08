@@ -1726,7 +1726,7 @@
                                         Foreground="{DynamicResource TextPrimary}" FontSize="11" Padding="11,3" Cursor="Hand" Click="ChatTarget_Click" ToolTip="The lead (the Planner) answers and hands parts to your other workers; Options opens its model settings" />
                                 <Button x:Name="CodeEffortChip" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Background="{DynamicResource Hover}" Margin="0,0,6,0"
                                         Foreground="{DynamicResource TextPrimary}" FontSize="11" Padding="11,3" Click="Effort_Click" ToolTipService.ShowOnDisabled="True" />
-                                <WrapPanel DockPanel.Dock="Left" Margin="-4,0,8,0"> <!-- wraps when the column is narrow -->
+                                <WrapPanel x:Name="CodeChipRow" DockPanel.Dock="Left" Margin="-4,0,8,0"> <!-- wraps when the column is narrow -->
                                     <!-- Command permissions (MainWindow.Permissions.cs): when run_command asks first; a dropup -->
                                     <ToggleButton x:Name="CodePermissionsButton" Style="{StaticResource ChipToggle}" Click="Permissions_Click" AutomationProperties.Name="Command permissions">
                                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" Style="{StaticResource RailGlyph}" FontSize="11" Margin="0,0,5,0" /><TextBlock x:Name="CodePermissionsText" Text="Allow Safe  ▴" /></StackPanel>
@@ -2018,7 +2018,7 @@
                                     Foreground="{DynamicResource TextPrimary}" FontSize="11" Padding="11,3" Cursor="Hand" Click="ChatTarget_Click" ToolTip="Choose the worker to message, or open model Options" />
                             <Button x:Name="ChatEffortChip" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Background="{DynamicResource Hover}" Margin="0,0,6,0"
                                     Foreground="{DynamicResource TextPrimary}" FontSize="11" Padding="11,3" Click="Effort_Click" ToolTipService.ShowOnDisabled="True" />
-                            <WrapPanel DockPanel.Dock="Left" Margin="-4,0,8,0"> <!-- wraps when the column is narrow -->
+                            <WrapPanel x:Name="ChatChipRow" DockPanel.Dock="Left" Margin="-4,0,8,0"> <!-- wraps when the column is narrow -->
                                 <ToggleButton x:Name="ChatVisionToggle" Style="{StaticResource ChipToggle}" Tag="vision" Click="ExtraToggle_Click" AutomationProperties.Name="Vision"
                                                   ToolTipService.ShowOnDisabled="True" ToolTip="Send attached images and browser screenshots to the model">
                                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE890;" Style="{StaticResource RailGlyph}" FontSize="11" Margin="0,0,5,0" /><TextBlock Text="Vision" /></StackPanel>
