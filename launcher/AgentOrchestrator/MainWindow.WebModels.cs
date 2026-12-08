@@ -178,6 +178,16 @@ public partial class MainWindow
         return (200, new { ok = true, startWith = WebStartWith(card.Role) });
     }
 
+    // POST /api/worker/{role}/load: the picker's Load, as the desktop's (LoadRoleAsync): 202 while it loads, 409 while a reply, run or
+    // another load works. The phone follows it through the status bar's events as the desktop's progress bar does.
+    private (int, object) WebLoadWorker(RoleCard card)
+    {
+        if (_chatBusy || _process is not null || _loadingRole is not null)
+            return (409, new { error = "Wait for the reply, run or load to finish" });
+        Forget(LoadRoleAsync(card.Role, card.Title));
+        return (202, new { ok = true, loading = card.Role });
+    }
+
     // POST /api/worker/{role}/...: remove, rename, shown and tandem on the UI thread; the rest read the worker's GGUF first.
     private async Task<(int, object)> WebWorkerPost(string rest, JsonElement body)
     {
@@ -194,6 +204,7 @@ public partial class MainWindow
             "primary" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebUsePrimary(role, WebField(body, "model").Trim()))),
             "remote" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebApplyRemote(role, body))),
             "preset/apply" or "preset/save" or "preset/delete" => await WebPreset(role, action["preset/".Length..], body),
+            "load" => await Dispatcher.InvokeAsync(() => CardFor(role) is { } card ? WebLoadWorker(card) : WebNotFound),
             "remove" or "rename" or "shown" or "startwith" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
                 : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : action == "startwith" ? WebSaveStartWith(card, body) : WebShowWorker(card, body)),
             "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
@@ -893,7 +904,8 @@ public partial class MainWindow
                 || pk["workers"]?.AsArray().FirstOrDefault()?["engine"]?.ToString() is not ("Basalt" or "Strata" or "llama.cpp" or "API")
                 || (await Send("/api/composer", """{"tandemAuto":false}""")).Body?["tandemAuto"]?.GetValue<bool>() != false || _settings.TandemAuto
                 || (await Send("/api/composer", """{"tandemAuto":true}""")).Status != 200 || !_settings.TandemAuto
-                || (await Send("/api/composer", """{"reviewer":"nobody"}""")).Status != 400 || (await Send("/api/composer", """{"workflow":"nope"}""")).Status != 400)
+                || (await Send("/api/composer", """{"reviewer":"nobody"}""")).Status != 400 || (await Send("/api/composer", """{"workflow":"nope"}""")).Status != 400
+                || (await Send("/api/worker/nobody/load", "{}")).Status != 404)
                 return Fail($"the picker's fields: {pk?.ToJsonString()[..Math.Min(400, pk?.ToJsonString().Length ?? 0)]}");
             if ((await Send("/api/worker/planner/startwith", """{"kind":"basalt","preset":"no such preset"}""")).Status != 400
                 || await Send("/api/worker/planner/startwith", """{"kind":"strata","preset":""}""") is not { Status: 200 } sw || sw.Body?["startWith"]?["kind"]?.ToString() != "strata"
@@ -901,6 +913,12 @@ public partial class MainWindow
                 || (await Send("/api/worker/planner")).Body?["startWith"]?["kind"]?.ToString() != "strata"
                 || (await Send("/api/worker/planner/startwith", """{"kind":""}""")).Status != 200 || AppSettings.Load().StartWith.ContainsKey("planner"))
                 return Fail("Start with from the phone");
+            // Load: refused while another load works (no real load is started here)
+            _loadingRole = "planner";
+            var busyLoad = (await Send("/api/worker/planner/load", "{}")).Status;
+            _loadingRole = null;
+            if (busyLoad != 409)
+                return Fail($"Load while loading: {busyLoad}");
             (_settings.WorkflowMode, _settings.ChatPartner, _settings.TandemNextDeep) = (mode, Tandem.Partner, false);
             if ((await Send("/api/composer", "{}")).Body?["tandem"] is not null)
                 return Fail("Next message outside the Tandem workflow");
