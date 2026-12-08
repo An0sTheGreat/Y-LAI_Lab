@@ -117,7 +117,7 @@ if (typeof document !== 'undefined') {
     if (m.partner) $('[data-tandem-next]').textContent = 'Next message: ' + nameOf(m.partner);
     $('#grantedrow').hidden = !o.granted?.length;
     $('#grantedchips').replaceChildren(...drawGranted(o.granted || [], set));
-    if (!workerPop.classList.contains('hidden')) drawWorkers();
+    if (!workerPop.classList.contains('hidden')) { drawWorkers(); fitPicker(); }
     $('#effortchip span').textContent = 'Effort: ' + (EFFORT[o.effort] || 'Default');
     $('#effortseg').replaceChildren(...['', ...o.efforts].map(v =>
       h('button', { class: v === o.effort ? 'on' : null, dataset: { segOn: v } }, EFFORT[v] || 'Default')));
@@ -178,9 +178,6 @@ if (typeof document !== 'undefined') {
   function drawWorkers() {
     const o = opts, m = pickerModel(o), nameOf = r => o.workers.find(w => w.role === r)?.name || r;
     const lead = o.workers.find(w => w.role === m.lead);
-    // the menu opens upward from the box: never taller than the room between the screen's header and the box
-    const top = workerPop.closest('.view')?.querySelector('.vhead')?.getBoundingClientRect().bottom ?? 0;
-    workerPop.style.maxHeight = Math.max(160, Math.min(620, workerPop.parentElement.getBoundingClientRect().top - top - 4)) + 'px';
     const seg = h('div', { class: 'wfseg', role: 'radiogroup', 'aria-label': 'Workflow' }, ...m.workflows.map(w =>
       h('span', { class: w.id === m.workflow ? 'on' : null, role: 'radio', tabindex: '0', 'aria-checked': String(w.id === m.workflow),
         onclick: () => { if (w.id !== m.workflow) set({ workflow: w.id }); },
@@ -196,6 +193,24 @@ if (typeof document !== 'undefined') {
         h('button', { class: 'pchip' + (p.id === (lead.purpose || '') ? ' on' : ''), title: p.description || null, onclick: () => pickPurpose(m, p.id) }, p.name)))) : null,
       h('button', { class: 'pickfoot', onclick: () => { workerPop.classList.add('hidden'); go('agent', { role: m.lead }); } }, 'Model settings…'));
   }
+  // The menu's height: all of it when the screen has room, else the room there is (it scrolls). A new chat on a large screen
+  // (the box centred) moves the box down by that height so the menu and the box are centred together (styles.css .picking).
+  function fitPicker() {
+    const view = workerPop.closest('.view'), footer = workerPop.parentElement, open = !workerPop.classList.contains('hidden');
+    const centre = open && view.classList.contains('fresh') && document.body.classList.contains('pinned') && matchMedia('(orientation: landscape)').matches;
+    view.classList.toggle('picking', centre);
+    if (!open) return;
+    const wrap = footer.querySelector('.inputwrap'); // the box's own edges (a new chat's box is narrower than the screen)
+    Object.assign(workerPop.style, { left: wrap.offsetLeft + 'px', right: footer.clientWidth - wrap.offsetLeft - wrap.offsetWidth + 'px', maxHeight: 'none' });
+    const full = workerPop.offsetHeight, head = view.querySelector('.vhead').getBoundingClientRect().bottom;
+    const room = centre ? view.getBoundingClientRect().bottom - head - footer.offsetHeight - 16 : footer.getBoundingClientRect().top - head - 4;
+    const fit = Math.max(160, Math.min(full, room));
+    workerPop.style.maxHeight = fit + 'px';
+    view.style.setProperty('--pickh', fit + 'px');
+  }
+  new MutationObserver(fitPicker).observe(workerPop, { attributes: true, attributeFilter: ['class'] }); // opened or closed, from wherever
+  addEventListener('resize', () => { if (!workerPop.classList.contains('hidden')) fitPicker(); });
+
   // A purpose chip: saved for the lead (and in Tandem the partner too), as Settings > Agents saves it.
   async function pickPurpose(m, purpose) {
     try { for (const role of new Set(m.purposeFor)) await api.post('/api/worker/' + encodeURIComponent(role) + '/save', { fields: {}, purpose }); }
@@ -206,10 +221,12 @@ if (typeof document !== 'undefined') {
     e.stopPropagation();
     $('#effortpop').classList.add('hidden');
     if (!workerPop.classList.contains('hidden')) { workerPop.classList.add('hidden'); return; }
-    await refresh(); // the desktop may have changed the target meanwhile
+    if (!opts) await refresh();
     if (!opts) return;
-    drawWorkers();
+    drawWorkers(); // at once (the box stays open while the menu is: main.js collapse), then as the PC has it now
     workerPop.classList.remove('hidden');
+    if (workerPop.closest('.view').classList.contains('fresh')) document.activeElement?.blur(); // a new chat: the keyboard goes, the menu gets the room
+    refresh(); // the desktop may have changed the target meanwhile: draw redraws the open menu
   });
   // The effort chip's menu, as the agent chip's: Default and the levels the target takes, the current one ticked.
   const effortPop = $('#effortpop');

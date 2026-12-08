@@ -217,7 +217,7 @@ const wideBox = matchMedia('(orientation: landscape) and (min-width: 768px) and 
 $$('.composer').forEach(footer => {
   const box = footer.querySelector('textarea'), wrap = footer.querySelector('.inputwrap');
   if (!box || !wrap) return;
-  const collapse = () => { if (!wideBox.matches && document.activeElement !== box && !box.value.trim()) footer.classList.add('collapsed'); };
+  const collapse = () => { if (!wideBox.matches && document.activeElement !== box && !box.value.trim() && !footer.querySelector('.skillpop:not(.hidden)')) footer.classList.add('collapsed'); };
   collapse();
   wideBox.addEventListener('change', () => wideBox.matches ? footer.classList.remove('collapsed') : collapse());
   wrap.addEventListener('click', () => { if (footer.classList.contains('collapsed')) { footer.classList.remove('collapsed'); box.focus(); } });
@@ -226,7 +226,9 @@ $$('.composer').forEach(footer => {
   // A tap on the box's own controls (the agent and effort menus, Vision, their menu rows) while typing leaves the keyboard up and the
   // box open: the tap does not take the focus, and the box gets it back once the control has acted. Send, the mic and + still may.
   let keep = false;
-  const ours = e => { const b = e.target.closest('button'); return b && document.activeElement === box && !b.matches('.send, .mic, .stop, [data-sheet]') ? b : null; };
+  // The agent menu on a new chat is not kept: it takes the keyboard down (composer.js).
+  const ours = e => { const b = e.target.closest('button'); return b && document.activeElement === box && !b.matches('.send, .mic, .stop, [data-sheet]')
+    && !(b.id === 'workerchip' && footer.closest('.fresh')) ? b : null; };
   footer.addEventListener('pointerdown', e => { keep = !!ours(e); if (keep) e.preventDefault(); }); // a mouse: no focus change
   footer.addEventListener('click', () => { if (keep) { keep = false; box.focus({ preventScroll: true }); } });
   // iPad/iPhone: the focus leaves the box (and the keyboard drops) at the tap's end, whatever pointerdown did; so the tap's end is

@@ -1201,7 +1201,11 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #ws[data-kind="chat"] [data-wstab="run"], #ws[data-kind="chat"] #pane-files .vbody > :not(#wsnofolder, #pcfiles), #ws:not([data-kind="chat"]) :is(#wsnofolder, #pcfiles) { display: none; }
 
 /* the chat box picker: Workflow, a column per role, the notes, Purpose, Model settings… (composer.js drawWorkers) */
-#workerpop { max-height: min(70vh, 620px); scrollbar-gutter: stable; padding: 4px 2px 4px 6px; } /* the bar gets its own room: never over a badge */
+#workerpop { right: 12px; padding: 4px; scrollbar-gutter: stable both-edges; box-shadow: none; } /* as wide as the box; the bar gets its own room (never over a badge), mirrored so the contents stay centred */
+@media (orientation: landscape) { /* a new chat on a large screen: the box moves down by the menu's height, so the two are centred together */
+  body.pinned #view-chat.fresh.picking > .hero { display: none; }
+  body.pinned #view-chat.fresh.picking > .composer { margin-top: var(--pickh, 0px); }
+}
 #workerchips { scrollbar-gutter: stable; }
 .picksect { padding: 8px 2px; }
 .picksect + .picksect, .pickfoot { border-top: 1px solid rgba(255, 255, 255, .07); }
