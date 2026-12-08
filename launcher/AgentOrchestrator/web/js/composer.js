@@ -57,9 +57,11 @@ const PROJECT_NOTE = {
 // The picker's state from GET /api/composer: the workflow, its columns, the notes under them and the purpose label.
 export function pickerModel(o) {
   const workflow = o.workflow || 'solo', roles = { lead: o.worker, ...o.roles };
-  const nameOf = r => o.workers.find(w => w.role === r)?.name || r;
+  // The Lead column lists the workers; the others list `agents` (the workers, plus a Reviewer's or Implementer's own worker).
+  const listFor = id => id === 'lead' ? o.workers : o.agents || o.workers;
+  const nameOf = r => [...o.workers, ...o.agents || []].find(w => w.role === r)?.name || r;
   const columns = WORKFLOW_ROLES[workflow].map(id => ({ id, title: ROLES[id][0], key: ROLES[id][1],
-    rows: o.workers.map(w => ({ role: w.role, name: w.name, detail: w.detail || '', engine: w.engine || '', on: w.role === roles[id] })) }));
+    rows: listFor(id).map(w => ({ role: w.role, name: w.name, detail: w.detail || '', engine: w.engine || '', on: w.role === roles[id] })) }));
   const notes = [];
   const solo = workflow === 'tandem' && roles.partner === roles.lead;
   if (workflow === 'tandem') notes.push(solo ? { text: `Same agent on both sides: ${nameOf(roles.lead)} works alone.`, accent: true }
@@ -176,10 +178,10 @@ if (typeof document !== 'undefined') {
   const pickSection = (label, ...kids) => h('div', { class: 'picksect' }, label ? h('p', { class: 'rolehead' }, label) : null, ...kids);
 
   function drawWorkers() {
-    const o = opts, m = pickerModel(o), nameOf = r => o.workers.find(w => w.role === r)?.name || r;
+    const o = opts, m = pickerModel(o), nameOf = r => [...o.workers, ...o.agents || []].find(w => w.role === r)?.name || r;
     const lead = o.workers.find(w => w.role === m.lead);
     const seg = h('div', { class: 'wfseg', role: 'radiogroup', 'aria-label': 'Workflow' }, ...m.workflows.map(w =>
-      h('span', { class: w.id === m.workflow ? 'on' : null, role: 'radio', tabindex: '0', 'aria-checked': String(w.id === m.workflow),
+      h('span', { class: w.id === m.workflow ? 'on' : null, role: 'radio', tabindex: '0', title: w.hint || null, 'aria-checked': String(w.id === m.workflow),
         onclick: () => { if (w.id !== m.workflow) set({ workflow: w.id }); },
         onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } }, w.name)));
     workerPop.replaceChildren(

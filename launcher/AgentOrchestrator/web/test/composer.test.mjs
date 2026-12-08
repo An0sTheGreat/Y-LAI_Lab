@@ -127,6 +127,13 @@ test('one agent in two roles gets the plays-each-in-turn note; the purpose label
   assert.deepEqual(m.purposeFor, ['cw']);
 });
 
+test('the Lead column lists the workers; the other columns list agents, with a role of its own', () => {
+  const agents = [...workers, { role: 'reviewer', name: 'Reviewer', detail: 'Own settings', engine: 'API' }];
+  const m = pickerModel({ ...base, agents, workflow: 'dual', roles: { lead: 'planner', reviewer: 'reviewer' } });
+  assert.deepEqual(m.columns.map(c => c.rows.map(r => r.role)), [['planner', 'partner', 'cw'], ['planner', 'partner', 'cw', 'reviewer']]);
+  assert.deepEqual(m.columns[1].rows.filter(r => r.on).map(r => r.name), ['Reviewer']);
+});
+
 test("an engine's badge class", () => {
   assert.deepEqual(['Basalt', 'Strata', 'llama.cpp', 'API'].map(engineClass), ['eng basalt', 'eng strata', 'eng llamacpp', 'eng api']);
 });
