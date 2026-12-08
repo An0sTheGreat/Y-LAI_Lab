@@ -21,16 +21,13 @@ public partial class MainWindow
 
     private void AnswerApproval(JsonElement ev)
     {
-        var (kind, detail, reason, key) = (Str(ev, "kind"), Str(ev, "detail"), Str(ev, "reason"), Str(ev, "key"));
-        var conversation = RunningId ?? "";
-        if (kind == "tool") // the missing-tool prompt: a tool the purpose left out, for this message or the conversation; never Allow similar
+        if (ToolAnswer(ev, (title, message, options) => Choose(remote: RunningId, title, message, options), Log) is { } toolAnswer)
         {
-            var scope = Choose(remote: RunningId, $"Turn on {detail}?", $"The model asked to turn on {detail}." + (reason.Length > 0 ? $"\n\nReason given: {reason}" : ""),
-                ($"Enable {detail} for this message", "message"), ($"Enable {detail} for this conversation", "conversation"), ("No", "deny")) ?? "deny"; // closed: No
-            Log($"Tools: {(scope == "deny" ? "refused" : $"turned on for this {scope}")}: {detail}");
-            ToTurn(_chatProcess ?? _process, JsonSerializer.Serialize(new { id = Str(ev, "id"), allow = scope != "deny", scope }));
+            ToTurn(_chatProcess ?? _process, toolAnswer);
             return;
         }
+        var (kind, detail, reason, key) = (Str(ev, "kind"), Str(ev, "detail"), Str(ev, "reason"), Str(ev, "key"));
+        var conversation = RunningId ?? "";
         var similar = kind != "git" && key.Length > 0;
         bool allow;
         if (similar && _similarAllowed.TryGetValue(conversation, out var rules) && rules.Contains((kind, key)))
@@ -74,6 +71,37 @@ public partial class MainWindow
         }
         // the process that asked: a chat/Code turn's, else a project run's (one of the two runs at a time)
         ToTurn(_chatProcess ?? _process, JsonSerializer.Serialize(new { id = Str(ev, "id"), allow }));
+    }
+
+    // Kind "tool", the missing-tool prompt: a tool the purpose left out, for this message or the conversation; never Allow
+    // similar (no rule is read or kept). The answer line for the engine, {id, allow, scope}; null for the other kinds.
+    // choose: Choose (null when the dialog is closed, a No).
+    internal static string? ToolAnswer(JsonElement ev, Func<string, string, (string Label, string Value)[], string?> choose, Action<string> log)
+    {
+        var (kind, detail, reason) = (Str(ev, "kind"), Str(ev, "detail"), Str(ev, "reason"));
+        if (kind != "tool")
+            return null;
+        var scope = choose($"Turn on {detail}?", $"The model asked to turn on {detail}." + (reason.Length > 0 ? $"\n\nReason given: {reason}" : ""),
+            [($"Enable {detail} for this message", "message"), ($"Enable {detail} for this conversation", "conversation"), ("No", "deny")]) ?? "deny";
+        log($"Tools: {(scope == "deny" ? "refused" : $"turned on for this {scope}")}: {detail}");
+        return JsonSerializer.Serialize(new { id = Str(ev, "id"), allow = scope != "deny", scope });
+    }
+
+    // --self-test: a tool approval is asked with the three choices and answered with its scope; closed is a No; other kinds
+    // are not answered here (they go on to the sandbox's dialog and Allow similar).
+    internal static void ApprovalSelfTest()
+    {
+        var asked = new List<string>();
+        string? Answer(string json, string? choice) => ToolAnswer(JsonDocument.Parse(json).RootElement, (title, _, options) =>
+        {
+            asked.Add($"{title}|{string.Join("|", options.Select(o => $"{o.Label}={o.Value}"))}");
+            return choice;
+        }, _ => { });
+        if (Answer("""{"e":"approval","id":"t1","kind":"tool","detail":"generate_image","reason":"a picture"}""", "message") != """{"id":"t1","allow":true,"scope":"message"}""" ||
+            Answer("""{"e":"approval","id":"t2","kind":"tool","detail":"generate_image","reason":""}""", null) != """{"id":"t2","allow":false,"scope":"deny"}""" ||
+            Answer("""{"e":"approval","id":"n1","kind":"network","detail":"npm install","reason":"","key":"npm"}""", "similar") is not null ||
+            asked.Count != 2 || asked[0] != "Turn on generate_image?|Enable generate_image for this message=message|Enable generate_image for this conversation=conversation|No=deny")
+            throw new InvalidOperationException("Approval self-test failed: a tool approval's choices or answer");
     }
 
     // The approval as a card: the question, the command or folders in a mono chip, the reason and what allowing means in muted text.

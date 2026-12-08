@@ -58,6 +58,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.SkillCompleteSelfTest();
             AgentOrchestrator.MainWindow.RunLogSelfTest();
             AgentOrchestrator.MainWindow.InterruptSelfTest();
+            AgentOrchestrator.MainWindow.ApprovalSelfTest();
             AgentOrchestrator.HubLogic.HubLogicSelfTest();
             AgentOrchestrator.HubDownloader.HubDownloadSelfTest();
             ApiKeys.SelfTest();

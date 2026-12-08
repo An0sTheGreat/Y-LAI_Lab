@@ -967,7 +967,7 @@ public partial class MainWindow
             Toast("Wait for the model to finish loading", "#F7C873");
             return false;
         }
-        if (_chatBusy || _process is not null || _workflowRoot is null || !SaveWorkerEditsFirst() || !RuntimeReady())
+        if ((_chatBusy && !rerun) || _process is not null || _workflowRoot is null || !SaveWorkerEditsFirst() || !RuntimeReady()) // a re-run: still busy from its turn
             return false;
         var skipped = new List<string>();
         if (!SyncCustomWorkers(skipped))
@@ -1061,24 +1061,42 @@ public partial class MainWindow
         {
             DrainLines();
             // a tool_rerun turn that ended cleanly (not stopped): no reply; the message runs again with the tool
-            rerunTool = _rerunTool is { Length: > 0 } && request is not null && exitCode == 0 && failure is null && !_chatStopRequested ? _rerunTool : null;
+            var granted = _rerunTool is { Length: > 0 } && request is not null && exitCode == 0 && failure is null && !_chatStopRequested ? _rerunTool : null;
             _rerunTool = null;
-            if (FinishChatTurn(exitCode, _chatStopRequested, failure, rerun: rerunTool is not null))
+            if (FinishChatTurn(exitCode, _chatStopRequested, failure, rerun: granted is not null))
                 Toast(c.IsCode ? "Code stopped" : "Chat stopped", "#F7C873");
             completed = _turnCompleted;
+            rerunTool = granted; // only once the turn wound down: an exception before leaves the app idle, as any turn
         }
         finally
         {
-            // An exception after the process ended must not leave the app busy (unless a newer turn already started).
-            if (_chatBusy && _turnId == turn)
+            // An exception after the process ended must not leave the app busy (unless a newer turn already started). A
+            // re-run stays busy (no "Ready", no new-reply dot, no other turn in between) until it starts or is refused.
+            if (_chatBusy && _turnId == turn && rerunTool is null)
                 SetChatBusy(false);
             RefreshCodeFolder(); // a folder change during the turn takes effect now that its history is saved
             if (_turnId == turn && rerunTool is null)
                 AfterTurn(completed); // the next queued message, or the queue back into the input
         }
-        if (rerunTool is not null && _turnId == turn)
-            return await RunTurn(c, text, role, _ => LauncherLogic.RerunRequest(request!, rerunTool), buildStartInfo, label, queued: true, rerun: true);
-        return completed;
+        if (rerunTool is null || _turnId != turn)
+            return completed;
+        var ran = false;
+        try
+        {
+            ran = await RunTurn(c, text, role, _ => LauncherLogic.RerunRequest(request!, rerunTool), buildStartInfo, label, queued: true, rerun: true);
+        }
+        finally
+        {
+            // refused at its checks (a model loading, worker edits not saved, no runtime, ...): no turn started, so the
+            // message stays with what arrived and a note, as a turn that ended without a reply, and the queue goes on
+            if (_turnId == turn)
+            {
+                FinishChatTurn(0, false, $"{rerunTool} was turned on, but the message could not run again.");
+                RefreshCodeFolder();
+                AfterTurn(false);
+            }
+        }
+        return ran;
     }
 
     private string? _rerunTool; // the running turn's tool_rerun: the tool granted, for RunTurn's re-run
@@ -1185,7 +1203,8 @@ public partial class MainWindow
     // rerun: the message is shown and kept from the turn the grant ended; only a new reply.
     private void StartTurn(Conversation c, string? text, string role, bool queued = false, bool rerun = false)
     {
-        _steered.Clear();
+        if (!rerun) // a re-run keeps the steers of the turn it follows: their bubbles stay, and they are saved with the turn
+            _steered.Clear();
         _turnSteers = text is not null && !IsCommand(text);
         _turn = c;
         _turnWorker = _settings.ChatWorker;
@@ -1216,11 +1235,14 @@ public partial class MainWindow
             }
         }
         StopSpeaking(); // a new reply
+        if (rerun && _reply is { Content.Parent: Panel { Parent: Panel holder } root })
+            holder.Children.Remove(root); // the partial reply of the turn the grant ended (left there in case the re-run was refused)
         _reply = AddReply(role);
         _chatError = null;
         _chatStopRequested = false;
         _activeRole = null;
-        SetChatBusy(true);
+        if (!rerun) // a re-run: still busy from the turn it follows
+            SetChatBusy(true);
         CallTurnStarted(c);
     }
 
@@ -1355,11 +1377,8 @@ public partial class MainWindow
         string? callAnswer = null; // a call speaks the rest of a completed reply
         HideCallStep(); // a call's step bubble ends with the turn
         FlushMarkdown(); // a stopped or failed turn shows all it received
-        if (rerun && _reply is { Content.Parent: Panel { Parent: Panel holder } root })
-        {
-            EndChatBlock();
-            holder.Children.Remove(root);
-        }
+        if (rerun)
+            EndChatBlock(); // the partial reply goes when the re-run starts (StartTurn); a refused re-run keeps it with a note
         if (!rerun && _reply is { } reply)
         {
             EndChatBlock();
@@ -1424,7 +1443,15 @@ public partial class MainWindow
         _callLive.Clear();
         if (!_settings.ChatKeepLoaded && !InCall) // a call keeps its model between turns (EndCall stops it)
             StopLocalServer();
-        SetChatBusy(false);
+        if (rerun) // still busy until the re-run starts or is refused (no "Ready", no new-reply dot); its steers not delivered
+        {          // to the process that ended are queued rows again
+            EndRunningCommand();
+            _steering.Clear();
+            RefreshQueue(_chat);
+            RefreshQueue(_code);
+        }
+        else
+            SetChatBusy(false);
         if (c.Input.IsVisible)
             c.Input.Focus();
         _turnCompleted = completed;
