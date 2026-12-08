@@ -178,7 +178,7 @@ public partial class MainWindow
                     : basalt ? ($"http://127.0.0.1:{_settings.BasaltPort}/v1", Basalt.KeyEnv) : ($"http://127.0.0.1:{_strataPort}/v1", Strata.KeyEnv);
                 var model = basalt ? (_basaltState != "off" && start.Basalt!.Pack.Equals(_basaltPack, StringComparison.OrdinalIgnoreCase) && _basaltModel.Length > 0 ? _basaltModel : Basalt.PackName(start.Basalt!.Pack))
                     : start.Strata!.Model.Length > 0 ? start.Strata.Model : _strataModel.Length > 0 ? _strataModel : Strata.DefaultModel;
-                map[card.Role] = new { base_url = url, model, api_key_env = key, timeout_seconds = 600 };
+                map[card.Role] = new { base_url = url, model, api_key_env = key, timeout_seconds = 600, send_extra_body = true }; // both servers take top_k, min_p, repetition_penalty and chat_template_kwargs
             }
         return map.Count > 0 ? map : null;
     }

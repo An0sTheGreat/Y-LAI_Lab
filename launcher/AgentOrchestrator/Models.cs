@@ -491,6 +491,13 @@ internal sealed class AppSettings
         settings.ChatCards.Remove("compactor");
         if (!ModelShare.IsTailscaleHost(settings.ShareHost))
             settings.ShareHost = "";
+        // An old Strata bug filed a user preset's name as the launch preset (StrataPreset): back where it belongs.
+        if (settings.StrataPreset.Length > 0 && settings.StrataPresets.Any(p => p.Name == settings.StrataPreset))
+        {
+            if (settings.StrataUserPreset.Length == 0)
+                settings.StrataUserPreset = settings.StrataPreset;
+            settings.StrataPreset = "";
+        }
         return settings;
     }
 

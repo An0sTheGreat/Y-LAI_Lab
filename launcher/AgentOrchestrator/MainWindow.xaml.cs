@@ -3085,6 +3085,9 @@ public partial class MainWindow : Window
                     List<string> ChatCards() => (ChatContextPin.Content as StackPanel)?.Children.OfType<Border>()
                         .Select(b => ((b.Child as StackPanel)?.Children[0] as Button)?.Tag as string ?? "").ToList() ?? [];
                     string Titles() => string.Join(",", SmokeVisuals(ChatContextPin).OfType<TextBlock>().Where(t => t.FontWeight == FontWeights.SemiBold).Select(t => t.Text));
+                    var startWithBefore = new Dictionary<string, StartWith>(_settings.StartWith);
+                    try
+                    {
                     (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = ("tandem", "planner", Tandem.Partner);
                     PartnerRuns(new JsonObject { ["auto_load"] = new JsonObject { ["model_path"] = "org/Partner-Model-GGUF" } });
                     ShowContext(false, null);
@@ -3104,14 +3107,29 @@ public partial class MainWindow : Window
                     PartnerRuns(new JsonObject { ["same_as"] = "planner" });
                     RefreshContextPins();
                     var shared = ChatCards().Count == 0 && ChatContextRing.Visibility == Visibility.Visible;
-                    File.WriteAllText(tandemConfig, tandemConfigBefore);
-                    (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = (mode, worker, partnerPick);
+                    // Start with decides too (the engine routes by role_remote first): a Partner on Strata while the Lead is local has a
+                    // window of its own though it runs as the Lead; the same start as the Lead's, one card again
+                    _settings.StartWith["partner"] = new StartWith { Kind = "strata", Strata = new StrataUserPreset() };
+                    RefreshContextPins();
+                    var startApart = ChatCards() is ["planner", "partner"];
+                    _settings.StartWith["planner"] = new StartWith { Kind = "strata", Strata = new StrataUserPreset() };
+                    RefreshContextPins();
+                    var startSame = ChatCards().Count == 0;
                     ShowContext(false, null);
                     ShowContext(false, chatBefore);
-                    if (!leadOnly || !twoCards || !cleared || !reopened || !shared)
+                    if (!leadOnly || !twoCards || !cleared || !reopened || !shared || !startApart || !startSame)
                     {
-                        Console.Error.WriteLine($"ui-smoke: chat context stack: lead only {leadOnly}, two cards {twoCards} ({string.Join(",", ChatCards())}; {Titles()}), cleared {cleared}, reopened {reopened}, shared {shared}");
+                        Console.Error.WriteLine($"ui-smoke: chat context stack: lead only {leadOnly}, two cards {twoCards} ({string.Join(",", ChatCards())}; {Titles()}), cleared {cleared}, reopened {reopened}, shared {shared}, start-with apart {startApart}, same {startSame}");
                         return Fail();
+                    }
+                    }
+                    finally
+                    {
+                        File.WriteAllText(tandemConfig, tandemConfigBefore);
+                        (_settings.WorkflowMode, _settings.ChatWorker, _settings.ChatPartner) = (mode, worker, partnerPick);
+                        _settings.StartWith.Clear();
+                        foreach (var (k, v) in startWithBefore)
+                            _settings.StartWith[k] = v;
                     }
                     void DrainContext(params string[] events)
                     {

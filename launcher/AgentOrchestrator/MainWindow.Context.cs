@@ -124,7 +124,17 @@ public partial class MainWindow
     private (string Lead, string Partner)? ChatContextPair(string? worker, IReadOnlyDictionary<string, ContextSnapshot>? contexts) =>
         _settings.WorkflowMode == "tandem" && TalkTarget(worker) is { } target &&
         Tandem.Pair(_settings, target.Role, _settings.ChatPartner, AgentExists) is var (lead, partner) &&
-        contexts?.ContainsKey(partner) == true && RunsAs(lead) != RunsAs(partner) ? (lead, partner) : null;
+        contexts?.ContainsKey(partner) == true && (RunsAs(lead) != RunsAs(partner) || PartnerStartsApart(lead, partner)) ? (lead, partner) : null;
+
+    // The engine routes a role by role_remote first (RoleRemoteRequest): a Partner on Start with has a window of its own unless the
+    // Lead runs on that same server and settings (the Lead's own model, with no Start with, is never the same).
+    private bool PartnerStartsApart(string lead, string partner) =>
+        StartOf(partner) is { } p && (StartOf(lead) is not { } l || l.Kind != p.Kind ||
+            (p.Kind == "basalt" ? !Tandem.SameStart(l.Basalt!, p.Basalt!) : !Tandem.SameStart(l.Strata!, p.Strata!)));
+
+    private string? _runsAsPath;
+    private DateTime _runsAsStamp;
+    private System.Text.Json.Nodes.JsonNode? _runsAsRoles;
 
     // The role whose model (and so context window) a role's calls run on: the engine's runs_as_lead (orchestrator.py
     // role_settings) puts a built-in helper absent from the config roles, or "same_as": "planner", on the planner's.
@@ -132,7 +142,18 @@ public partial class MainWindow
     {
         if (role is not ("implementer" or "reviewer" or "voice" or Tandem.Partner))
             return role;
-        try { return System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(ActiveConfigPath()))?["roles"]?[role] is System.Text.Json.Nodes.JsonObject c && c["same_as"]?.ToString() != "planner" ? role : "planner"; }
+        try
+        {
+            // The parsed roles are kept per config file and write time, not read again on every call.
+            var path = ActiveConfigPath();
+            var stamp = System.IO.File.GetLastWriteTimeUtc(path);
+            if (path != _runsAsPath || stamp != _runsAsStamp)
+            {
+                _runsAsRoles = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(path))?["roles"];
+                (_runsAsPath, _runsAsStamp) = (path, stamp);
+            }
+            return _runsAsRoles?[role] is System.Text.Json.Nodes.JsonObject c && c["same_as"]?.ToString() != "planner" ? role : "planner";
+        }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or JsonException or ArgumentException) { return ConfigRole(role); }
     }
 

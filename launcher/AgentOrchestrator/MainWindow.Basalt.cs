@@ -877,7 +877,8 @@ public partial class MainWindow
         {
             Name = name, Pack = Of(model, from.Pack), Vision = vision.IsChecked == true, Context = Of(context, from.Context), Kv = Of(kv, from.Kv),
             KvResident = Of(kvResident, from.KvResident), Spec = Of(spec, from.Spec), OneAtATime = oneAtATime?.IsChecked ?? from.OneAtATime,
-            RamReserve = Of(ram, from.RamReserve), ResidentGib = Of(budget, from.ResidentGib), VramReserve = Of(vramReserve, from.VramReserve), Uncensored = uncensored.IsChecked == true,
+            RamReserve = Of(ram, from.RamReserve), ResidentGib = Of(budget, from.ResidentGib), VramReserve = Of(vramReserve, from.VramReserve),
+            Uncensored = uncensoredRow.Visibility == Visibility.Visible && uncensored.IsChecked == true, // a hidden row's switch is not saved
         };
         void Wire(Action byHand, Func<bool> custom)
         {
@@ -1745,7 +1746,7 @@ public partial class MainWindow
                                 await ReadyAgentAsync("planner");
                 if (!Killed(4242) || !Spawns().Contains($"--model {q} "))
                     return Fail($"35: Basalt running other settings was not restarted with LEAD's: spawns [{Spawns()}]");
-                if (RoleRemoteRequest() is not { } rr35 || JsonSerializer.Serialize(rr35) is var json35 && (!json35.Contains($"127.0.0.1:{_settings.BasaltPort}/v1") || !json35.Contains("\"planner\"")))
+                if (RoleRemoteRequest() is not { } rr35 || JsonSerializer.Serialize(rr35) is var json35 && (!json35.Contains($"127.0.0.1:{_settings.BasaltPort}/v1") || !json35.Contains("\"planner\"") || !json35.Contains("\"send_extra_body\":true")))
                     return Fail("35: the request does not point LEAD at Basalt");
                 _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Preset = "Gone preset", Basalt = mine };
                 var advancedBefore = _settings.ModelAdvanced;
@@ -1784,7 +1785,7 @@ public partial class MainWindow
                     || SmokeFind<Slider>(section36, s => "Context slider".Equals(s.Tag)) is not { } slider36 || !Shown(slider36) // Context: its slider (the dropdown hides)
                     || SmokeFind<ToggleButton>(section36, b => "One at a time".Equals(b.Tag)) is not { } one36 || !Shown(one36))
                     return Fail("36c: BASALT SETTINGS is not below Context length and above System prompt (Chat), or misses a row");
-                _settings.BasaltPresets.Add(new BasaltPreset { Name = "S36", Pack = q, Context = 65536, Kv = "int8", Vision = mine.Vision });
+                _settings.BasaltPresets.Add(new BasaltPreset { Name = "S36", Pack = q, Context = 65536, Kv = "int8", Vision = mine.Vision, Uncensored = true }); // on, though its row is hidden here (no refusal file): never saved
                 try
                 {
                     page36 = ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close")!.Value.Body; // its Preset box lists S36
@@ -1806,6 +1807,8 @@ public partial class MainWindow
                     kv36.SelectedItem = kv36.Items.OfType<ComboBoxItem>().First(i => (string)i.Tag != "int8");
                     if (!Custom36() || _settings.StartWith["planner"].Basalt?.Kv is not { } k36 || k36 == "int8" || _settings.StartWith["planner"].Basalt!.Context != 65536)
                         return Fail("36c: KV changed with a preset picked is not saved as Custom");
+                    if (Basalt.RefusalFile(q) is not null || _settings.StartWith["planner"].Basalt!.Uncensored)
+                        return Fail("36c: Uncensored (its row hidden) was saved with the Custom start");
                     section36 = SmokeFind<StackPanel>(page36, p => "BasaltSettings".Equals(p.Tag))!;
                     var fold36 = SmokeFind<TextBlock>(section36, t => "BasaltSettingsToggle".Equals(t.Tag))!;
                     var rows36 = SmokeFind<StackPanel>(section36, p => "BasaltSettingsRows".Equals(p.Tag))!;
@@ -1814,6 +1817,13 @@ public partial class MainWindow
                     fold36.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
                     if (!folded || rows36.Visibility != Visibility.Visible || !fold36.Text.StartsWith("▾"))
                         return Fail("36c: the BASALT SETTINGS header does not fold and unfold its rows");
+                    // opening the page on a named preset, then layout, turns nothing into Custom
+                    _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Preset = "S36", Basalt = Copy(_settings.BasaltPresets.Find(p => p.Name == "S36")!) };
+                    page36 = ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close")!.Value.Body;
+                    page36.Measure(new Size(700, 4000)); // layout, then what it queued
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (Preset36().SelectedItem is not ComboBoxItem { Tag: "S36" } || _settings.StartWith["planner"].Preset != "S36")
+                        return Fail("36e: opening Model settings on the Basalt preset S36 turned it into Custom");
                 }
                 finally
                 {
@@ -1886,6 +1896,13 @@ public partial class MainWindow
                     if (!launch36d.Contains("strata launch --preset Best Speed") || !launch36d.Contains("--context 65536") || !launch36d.Contains("--kv int8")
                         || _settings.StrataPreset != "" || _settings.StrataUserPreset != "T36")
                         return Fail($"36d: a turn did not start the preset's settings: calls [{launch36d}], launch preset '{_settings.StrataPreset}', chosen '{_settings.StrataUserPreset}'");
+                    // opening the page on a named preset, then layout, turns nothing into Custom
+                    _settings.StartWith["planner"] = new StartWith { Kind = "strata", Preset = "T36", Strata = Copy(_settings.StrataPresets[0]) };
+                    page36d = ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close")!.Value.Body;
+                    page36d.Measure(new Size(700, 4000)); // layout, then what it queued
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (Preset36d().SelectedItem is not ComboBoxItem { Tag: "T36" } || _settings.StartWith["planner"].Preset != "T36")
+                        return Fail("36e: opening Model settings on the Strata preset T36 turned it into Custom");
                 }
                 finally
                 {

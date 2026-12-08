@@ -242,14 +242,14 @@ public partial class MainWindow
                 }
             }
             await SnapSection("BasaltSettings", "start-with-basalt");
-            var startBefore = _settings.StartWith;
+            var (startBefore, modelsBefore) = (_settings.StartWith, _strataModels);
             (_strataModels, _settings.StartWith) = ([("flash-next/q4_k", "Flash Next Q4_K"), ("qwen4/iq3_xxs", "Qwen4 IQ3_XXS")],
                 new() { [Tandem.Partner] = new StartWith { Kind = "strata", Preset = "", Strata = StrataChoices() } });
             OpenWorkerTab(CardFor("planner"));
             OpenWorkerTab(CardFor(Tandem.Partner));
             await Settle();
             await SnapSection("StrataSettings", "start-with-strata");
-            (_strataModels, _settings.StartWith) = ([], startBefore);
+            (_strataModels, _settings.StartWith) = (modelsBefore, startBefore);
             ShowView();
             OpenBrowser("https://github.com/ggml-org/llama.cpp");
             await Task.Delay(8000); // the page loads from the network

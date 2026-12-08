@@ -1747,7 +1747,7 @@ public partial class MainWindow
                 if (Str(ev, "e") == "history_compacted" && Str(ev, "summary") is { Length: > 0 } summary)
                     (_turn.Summary, _turn.SummaryCovers) = (summary, (int)Num(ev, "covers"));
                 // the ring drops now, not at the next call's context event; in Code, the compacted worker's card
-                if ((_turn == _parked ? _parkedContext : _turn.IsCode ? ContextsOf(_turn).GetValueOrDefault(role.Length > 0 ? role : CodeLead) : _chatContexts.GetValueOrDefault(role) ?? ContextOf(false)) is { } full)
+                if ((_turn == _parked ? _parkedContexts.GetValueOrDefault(role) ?? _parkedContext : _turn.IsCode ? ContextsOf(_turn).GetValueOrDefault(role.Length > 0 ? role : CodeLead) : _chatContexts.GetValueOrDefault(role) ?? ContextOf(false)) is { } full)
                     TurnContext(full.Compacted((long)Num(ev, "after")));
                 EndChatBlock();
                 if (_reply is { } compactReply)
