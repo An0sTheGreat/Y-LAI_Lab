@@ -23,6 +23,14 @@ public partial class MainWindow
     {
         var (kind, detail, reason, key) = (Str(ev, "kind"), Str(ev, "detail"), Str(ev, "reason"), Str(ev, "key"));
         var conversation = RunningId ?? "";
+        if (kind == "tool") // the missing-tool prompt: a tool the purpose left out, for this message or the conversation; never Allow similar
+        {
+            var scope = Choose(remote: RunningId, $"Turn on {detail}?", $"The model asked to turn on {detail}." + (reason.Length > 0 ? $"\n\nReason given: {reason}" : ""),
+                ($"Enable {detail} for this message", "message"), ($"Enable {detail} for this conversation", "conversation"), ("No", "deny")) ?? "deny"; // closed: No
+            Log($"Tools: {(scope == "deny" ? "refused" : $"turned on for this {scope}")}: {detail}");
+            ToTurn(_chatProcess ?? _process, JsonSerializer.Serialize(new { id = Str(ev, "id"), allow = scope != "deny", scope }));
+            return;
+        }
         var similar = kind != "git" && key.Length > 0;
         bool allow;
         if (similar && _similarAllowed.TryGetValue(conversation, out var rules) && rules.Contains((kind, key)))

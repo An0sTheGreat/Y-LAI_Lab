@@ -389,10 +389,11 @@ internal static class LauncherLogic
     // (orchestrator.chat_pc_access: Full access runs commands as the user, either one opens the file tools on every drive).
     public static string BuildChatRequest(string worker, IEnumerable<ChatMessage> messages, Extras? extras = null, bool title = false,
         string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false,
-        bool memoryUsed = false) =>
+        bool memoryUsed = false, IEnumerable<string>? grantedTools = null) =>
         JsonSerializer.Serialize(new
         {
             worker,
+            granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start
             memory_used = memoryUsed, // memory touched the conversation: the engine refuses a hosted model for it
             voice, // a spoken call: plain spoken sentences, no search, tools, skills or delegation
             messages = messages.Skip(summary.Length > 0 ? summaryCovers : 0).Select(m => new { role = m.Role, content = m.Content }),
@@ -490,10 +491,11 @@ internal static class LauncherLogic
     public static string BuildCodeRequest(string action, string worker, IEnumerable<ChatMessage> messages, string projectFolder, IEnumerable<CodeFolder> extraFolders,
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
         string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false,
-        IEnumerable<string>? todo = null) =>
+        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null) =>
         JsonSerializer.Serialize(new
         {
             action = action == "write_project" ? "write_project" : "chat",
+            granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start
             todo = todo ?? [], // the conversation's last todo list ("[x] ...", "[-] ...", "[ ] ..."): the engine feeds it back while an item is open
             memory_used = memoryUsed, // memory touched this conversation (as a folderless chat): hosted models are refused
             review, // "Review every turn": the reviewer checks the turn at its end
@@ -519,6 +521,19 @@ internal static class LauncherLogic
             title,
             effort,
         }, RequestJson);
+
+    // A Pi turn ended on a tool grant (tool_rerun): the same request again, marked rerun, with the tool in granted_tools (a
+    // "message" grant lives only in it; a "conversation" one is saved too, but the request was built before it).
+    public static string RerunRequest(string request, string tool)
+    {
+        var node = JsonNode.Parse(request)!.AsObject();
+        node["rerun"] = true;
+        var granted = node["granted_tools"] as JsonArray ?? [];
+        if (!granted.Any(t => (string?)t == tool))
+            granted.Add(tool);
+        node["granted_tools"] = granted.DeepClone();
+        return node.ToJsonString(RequestJson);
+    }
 
     private static readonly JsonSerializerOptions RequestJson = new()
         { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
@@ -2468,6 +2483,16 @@ internal static class LauncherLogic
             throw new InvalidOperationException("A request without a summary carried one.");
         if ((bool?)single["memory_used"] != false || (bool?)JsonNode.Parse(BuildChatRequest("implementer", chat, memoryUsed: true))!["memory_used"] != true)
             throw new InvalidOperationException("The memory_used flag failed."); // a memory-touched chat: the engine refuses hosted models
+        // the conversation's granted tools (missing-tool prompt) go with each turn; none: an empty list
+        foreach (var (none, granted) in new[] { (single, JsonNode.Parse(BuildChatRequest("implementer", chat, grantedTools: ["generate_image"]))!),
+                     (code, JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], grantedTools: ["generate_image"]))!) })
+            if (none["granted_tools"]?.ToJsonString() != "[]" || granted["granted_tools"]?.ToJsonString() != """["generate_image"]""")
+                throw new InvalidOperationException("The request's granted_tools failed.");
+        // a Pi re-run after a grant: the same request, marked rerun, with the granted tool (once)
+        if (JsonNode.Parse(RerunRequest(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], grantedTools: ["browser"]), "generate_image"))! is not { } rerun ||
+            (bool?)rerun["rerun"] != true || rerun["granted_tools"]?.ToJsonString() != """["browser","generate_image"]""" || rerun["messages"]?.ToJsonString() != code["messages"]?.ToJsonString() ||
+            JsonNode.Parse(RerunRequest(RerunRequest(BuildChatRequest("implementer", chat), "browser"), "browser"))!["granted_tools"]?.ToJsonString() != """["browser"]""")
+            throw new InvalidOperationException("The re-run request failed.");
         foreach (var (name, budget, thinks) in new (string, int?, bool)[]
         {
             ("unsloth/Qwen3.5-4B-GGUF", null, true), ("Qwen3-8B", null, true), ("QwQ-32B", null, true), ("deepseek-ai/DeepSeek-R1-0528", null, true),

@@ -30,6 +30,7 @@ internal sealed class ConversationStore
         public bool MemoryUsed { get; set; } // memory touched a turn (the engine's memory_used): hosted models can't continue it; absent in older files
         public List<TodoItem>? Todo { get; set; } // the model's last todo list (KeepWebTodo), for the to-do cards and the next turn; absent in older files
         public bool Project { get; set; } // a Code conversation made by + New Project: shown under PROJECTS with the project UI; absent (false) in older files
+        public List<string>? GrantedTools { get; set; } // tools the user turned on for this conversation (tool_granted), sent as granted_tools; absent in older files
     }
 
     public sealed record TodoItem(string Text, string State); // State: "done", "doing" or "" (open)
@@ -548,10 +549,12 @@ internal sealed class ConversationStore
             var chips = s.Create("", "chat")!;
             chips.Messages = [new("user", "u"), new("assistant", "a", Changes: new(3, [new("a.py", 2, 1, [new("x", "y\nz")])], [@"C:\p"]))];
             chips.MemoryUsed = true;
+            chips.GrantedTools = ["generate_image"];
             s.Save(chips);
             s = Reload();
             Check(s.Get(chips.Id)?.Messages[1].Changes is { ToolCalls: 3, Files: [{ Path: "a.py", Added: 2, Removed: 1, Edits: [{ Old: "x", New: "y\nz" }] }], Folders: [@"C:\p"] }, "a reply's file chips saved");
             Check(s.Get(chips.Id) is { MemoryUsed: true }, "a memory-touched chat stays marked after a restart");
+            Check(s.Get(chips.Id)?.GrantedTools is ["generate_image"] && s.Get(edited)?.GrantedTools is null, "a chat's granted tools saved (none in an older file)");
             s.Delete(chips.Id);
             s.Delete(edited);
             s.Delete(c.Id);

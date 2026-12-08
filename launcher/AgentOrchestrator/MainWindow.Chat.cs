@@ -939,7 +939,7 @@ public partial class MainWindow
         var (said, images) = ForModel(_chat, text);
         return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
-            effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed,
+            effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed, grantedTools: _chatConv?.GrantedTools,
             permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess);
     }
 
@@ -957,8 +957,9 @@ public partial class MainWindow
     // Shared by Chat and Code: the checks, then one orchestrator process whose events stream into a new reply in c.
     // text null: no user message (a Code action such as write_project). buildRequest gets the target role.
     // True when the turn completed with a reply.
+    // rerun: the same message again after a Pi turn ended on a tool grant (no new bubble; it is in the history once).
     private async Task<bool> RunTurn(Conversation c, string? text, string role, Func<string, string> buildRequest,
-        Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false)
+        Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false)
     {
         await LocalApiLoadDone();
         if (_loadingRole is not null)
@@ -985,7 +986,8 @@ public partial class MainWindow
         var requestFile = _chatRequestFile = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{Guid.NewGuid():N}.json");
         var exitCode = -1;
         string? failure = null;
-        StartTurn(c, text, role, queued);
+        string? request = null;
+        StartTurn(c, text, role, queued, rerun);
         var turn = ++_turnId;
         var suggesting = _suggesting = new TaskCompletionSource();
         var handedOver = false;
@@ -1007,7 +1009,7 @@ public partial class MainWindow
                     Log($"Not written to config.json, so it will not take part: {reason}");
             }
             Directory.CreateDirectory(LauncherLogic.LearningFolder); // memory and knowledge work from the first chat, not only once a page was opened
-            File.WriteAllText(requestFile, buildRequest(role));
+            File.WriteAllText(requestFile, request = buildRequest(role));
             var startInfo = buildStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, requestFile);
             await FreeGpuForChatAsync(role);
             ApplyRuntime(startInfo);
@@ -1054,12 +1056,16 @@ public partial class MainWindow
             CleanupChatTemp();
         }
         var completed = false;
+        string? rerunTool = null;
         try
         {
             DrainLines();
-            if (FinishChatTurn(exitCode, _chatStopRequested, failure))
+            // a tool_rerun turn that ended cleanly (not stopped): no reply; the message runs again with the tool
+            rerunTool = _rerunTool is { Length: > 0 } && request is not null && exitCode == 0 && failure is null && !_chatStopRequested ? _rerunTool : null;
+            _rerunTool = null;
+            if (FinishChatTurn(exitCode, _chatStopRequested, failure, rerun: rerunTool is not null))
                 Toast(c.IsCode ? "Code stopped" : "Chat stopped", "#F7C873");
-            return completed = _turnCompleted;
+            completed = _turnCompleted;
         }
         finally
         {
@@ -1067,10 +1073,15 @@ public partial class MainWindow
             if (_chatBusy && _turnId == turn)
                 SetChatBusy(false);
             RefreshCodeFolder(); // a folder change during the turn takes effect now that its history is saved
-            if (_turnId == turn)
+            if (_turnId == turn && rerunTool is null)
                 AfterTurn(completed); // the next queued message, or the queue back into the input
         }
+        if (rerunTool is not null && _turnId == turn)
+            return await RunTurn(c, text, role, _ => LauncherLogic.RerunRequest(request!, rerunTool), buildStartInfo, label, queued: true, rerun: true);
+        return completed;
     }
+
+    private string? _rerunTool; // the running turn's tool_rerun: the tool granted, for RunTurn's re-run
 
     // ---- the suggested next message (Chat): the engine's side call after the reply (orchestrator.chat_suggestion)
 
@@ -1171,7 +1182,8 @@ public partial class MainWindow
     private void StartChatTurn(string text) => StartTurn(_chat, text, ChatTarget()?.Role ?? "");
 
     // queued: the message came from the queue, so the composer's attachments belong to the next message and stay.
-    private void StartTurn(Conversation c, string? text, string role, bool queued = false)
+    // rerun: the message is shown and kept from the turn the grant ended; only a new reply.
+    private void StartTurn(Conversation c, string? text, string role, bool queued = false, bool rerun = false)
     {
         _steered.Clear();
         _turnSteers = text is not null && !IsCommand(text);
@@ -1181,16 +1193,22 @@ public partial class MainWindow
         _turnLoading = null;
         _pendingUser = text;
         _codeStartRequested = false;
+        _rerunTool = null;
         _turnTitle = null; // a title from an earlier, unsaved turn never lands on this one
         DropSuggestion(); // sent (or another turn): the last reply's suggestion is over
-        _pendingUserTime = Now();
+        if (!rerun)
+        {
+            _pendingUserTime = Now();
+            _turnUserImages = text is null ? [] : _turnImages.ToList();
+        }
         _turnBegan = DateTime.UtcNow; // the wall clock (Now() can be a test's): files made after it are the turn's (CreatedNote)
-        _turnUserImages = text is null ? [] : _turnImages.ToList();
         (_turnShots, _pendingShot) = ([], null);
         if (text is not null)
         {
-            AddUserBubble(text, _pendingUserTime, _turnUserImages);
-            SavePendingTurn(c, text);
+            if (!rerun)
+                AddUserBubble(text, _pendingUserTime, _turnUserImages);
+            if (!rerun || c != _parked) // a parked chat's pending save would land in the chat shown
+                SavePendingTurn(c, text);
             if (!queued)
             {
                 AttachmentsOf(c).Clear(); // they went with this message
@@ -1327,7 +1345,8 @@ public partial class MainWindow
 
     // After the process ended (its output already applied): close the open section, show errors, remember the exchange.
     // Returns true when the turn counts as stopped: a clean exit with the final reply wins over a Stop that came too late.
-    private bool FinishChatTurn(int exitCode, bool stopped, string? failure)
+    // rerun: the turn ended on a tool grant (tool_rerun): its partial reply goes, nothing is saved, the re-run follows.
+    private bool FinishChatTurn(int exitCode, bool stopped, string? failure, bool rerun = false)
     {
         var c = _turn;
         var id = RunningId; // null once SetChatBusy(false) ran
@@ -1336,7 +1355,12 @@ public partial class MainWindow
         string? callAnswer = null; // a call speaks the rest of a completed reply
         HideCallStep(); // a call's step bubble ends with the turn
         FlushMarkdown(); // a stopped or failed turn shows all it received
-        if (_reply is { } reply)
+        if (rerun && _reply is { Content.Parent: Panel { Parent: Panel holder } root })
+        {
+            EndChatBlock();
+            holder.Children.Remove(root);
+        }
+        if (!rerun && _reply is { } reply)
         {
             EndChatBlock();
             reply.Status.Visibility = Visibility.Collapsed;
@@ -1415,7 +1439,7 @@ public partial class MainWindow
         }
         if (completed || kept)
             PublishWebEvent(id, """{"e":"saved"}""");
-        if (_turn == _parked) // its chat is saved; the parked view goes (opening the chat loads it from the store)
+        if (_turn == _parked && !rerun) // its chat is saved; the parked view goes (opening the chat loads it from the store)
             (_parked, _parkedConv, _parkedContext) = (null, null, null);
         return stopped;
     }
@@ -1583,6 +1607,16 @@ public partial class MainWindow
                 break;
             case "memory_used": // the turn's conversation (saved at the turn's end, as its summary): hosted models can't continue it
                 _turn.MemoryUsed = true;
+                break;
+            case "tool_granted": // a tool turned on for the conversation (the missing-tool prompt): saved now, sent with its later turns
+                if (_store.Get(RunningId ?? "") is { } grantedIn && Str(ev, "tool") is { Length: > 0 } granted && !(grantedIn.GrantedTools ??= []).Contains(granted))
+                {
+                    grantedIn.GrantedTools.Add(granted);
+                    StoreDo(() => _store.Save(grantedIn));
+                }
+                break;
+            case "tool_rerun": // a Pi turn ended on a grant: RunTurn sends the message again with it (its done/usage that follow end nothing)
+                _rerunTool = Str(ev, "tool");
                 break;
             case "memory_saved" when Num(ev, "count") > 0: // the turn remembered something: to the primary PC (MainWindow.MemorySync.cs)
                 _ = SyncMemoryOnTickAsync(now: true);
