@@ -9,8 +9,7 @@ A Windows desktop app that turns the AI models on your own PC into a team: they 
 <p align="center">
 <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
 <a href="#screenshots"><b>Screenshots</b></a> &nbsp;·&nbsp;
-<a href="#agent-setup"><b>Agent Setup</b></a> &nbsp;·&nbsp;
-<a href="#manual-install"><b>Manual Install</b></a> &nbsp;·&nbsp;
+<a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
 <a href="#privacy"><b>Privacy</b></a> &nbsp;·&nbsp;
 <a href="#docs"><b>Docs</b></a>
 </p>
@@ -64,6 +63,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 - **Empty replies:** if a model stops with an empty reply after using tools, it is asked once to continue.
 - **Automatic checks:** in Code, the project's own checks run by themselves after edits (up to two rounds), and the model crunches images and data with Python scripts.
 - A new Code conversation starts on the worker you last picked.
+- **Tools on request:** when a worker's purpose has turned off a tool your message needs (making pictures, the browser), the model asks, and you can turn it on for this message or for the whole conversation. Tools you turned on show as chips.
 - **Tandem** (Settings > Models & Agents > Workflow > **Tandem (Lead + Partner)**) pairs two agents on one task:
   - The **Lead** does the work, usually a fast model (Qwen4 on Basalt, say).
   - When the Lead gets stuck, the **Partner** takes over the same conversation, usually a stronger model (Flash Next, say). Stuck means a test or check that fails twice with edits between, the same call repeated, the reply going in circles, or the step limit reached.
@@ -79,7 +79,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <summary><b>Workers and models</b></summary>
 
 - Each worker gets its own model with its settings beside it. Save a setup as a preset and switch in one click. The padlock in Model Settings locks a worker so presets leave it alone.
-- **Purposes:** each worker has a purpose (General Communications, Research, Coding, Code Review, Web Development, Program Development or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
+- **Purposes:** each worker has a purpose (General Communications, Research, Coding, Code Review, Web Development, Program Development, Images or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
 - The chat's worker picker has a **Load** button beside each worker, so you can load its model from the message box.
 - Workflows under **Settings > Models & Agents**: **Tandem (Lead + Partner)**, **Lead + Reviewer**, **Lead + Implementer + Reviewer** or **Lead only**.
 - **Start with Basalt / Start with Strata:** at the top of any agent's model settings. Pick a preset or Custom, and that agent runs on that server, which starts (or restarts with those settings) before its turn.
@@ -134,6 +134,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 - **Strata:** if Strata (a separate local inference server) is installed, the **Strata** pill in the title bar starts it and shows its status. Its popover has presets (save and delete your own), a Context slider and an Engine section with every launch option (KV, drafting, MTP, KV resident, VRAM reserve, expert cache and more).
 - **Basalt:** a faster Strata engine for NVIDIA Blackwell cards, with its own pill. Its popover picks a model pack and preset, with Context up to 1M and every engine setting (KV, KV resident, draft tokens, RAM and VRAM reserve, RAM for experts).
 - **Their workers:** any agent can run on Strata or Basalt with **Start with Strata / Basalt** in its model settings. The app also comes with a Strata worker ("Flash Next Fast") and a Basalt worker. Starting either from its pill picks its worker in Chat and Code, and a message to the worker starts its server if it is stopped. Only one of Strata, Basalt and the app's own models holds the GPU at a time. A connected PC or the phone can start either on the primary PC.
+- **Updates:** the update icon at the bottom of the left bar lights up with a count when the app, Strata, Basalt, llama.cpp or Pi has a newer version. The Updates window lists each one with what you have, what's newest and the notes in between, and each has its own Update button (Basalt's opens its rebuild guide).
 - **Local API:** **Settings > Connections > Local API for my apps** lets apps on this PC use your workers and image models like an online AI service.
 
 </details>
@@ -153,9 +154,9 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 
 <table>
 <tr>
-<td align="center"><a href="docs/images/project.png"><img src="docs/images/project.png" width="260" alt="A project run: the Lead works an item, the Reviewer checks it"></a><br><sub>Project run</sub></td>
+<td align="center"><a href="docs/images/tandem-picker.png"><img src="docs/images/tandem-picker.png" width="260" alt="Tandem: the message box picker with Lead and Partner columns"></a><br><sub>Tandem picker</sub></td>
 <td align="center"><a href="docs/images/search.png"><img src="docs/images/search.png" width="260" alt="Search across every conversation"></a><br><sub>Search</sub></td>
-<td align="center"><a href="docs/images/workers.png"><img src="docs/images/workers.png" width="260" alt="Model Settings: each worker with its own model"></a><br><sub>Workers</sub></td>
+<td align="center"><a href="docs/images/workers.png"><img src="docs/images/workers.png" width="260" alt="Model Settings: LEAD, PARTNER and VOICE, each with its own model"></a><br><sub>Agents</sub></td>
 </tr>
 <tr>
 <td align="center"><a href="docs/images/model-hub.png"><img src="docs/images/model-hub.png" width="260" alt="The Model Hub"></a><br><sub>Model Hub</sub></td>
@@ -170,12 +171,17 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <tr>
 <td align="center"><a href="docs/images/skills.png"><img src="docs/images/skills.png" width="260" alt="The Skills page"></a><br><sub>Skills</sub></td>
 <td align="center"><a href="docs/images/settings-appearance.png"><img src="docs/images/settings-appearance.png" width="260" alt="Settings: themes and accent colours"></a><br><sub>Themes and accents</sub></td>
-<td></td>
+<td align="center"><a href="docs/images/start-with.png"><img src="docs/images/start-with.png" width="260" alt="The Partner's model settings with Start with Basalt on"></a><br><sub>Start with Basalt</sub></td>
 </tr>
 <tr>
 <td align="center"><a href="docs/images/strata-pill.png"><img src="docs/images/strata-pill.png" width="260" alt="The Strata status pill and its start panel"></a><br><sub>Strata pill</sub></td>
+<td align="center"><a href="docs/images/basalt-pill.png"><img src="docs/images/basalt-pill.png" width="260" alt="The Basalt pill's start panel: preset, model, context and engine settings"></a><br><sub>Basalt pill</sub></td>
 <td align="center"><a href="docs/images/todo-card.png"><img src="docs/images/todo-card.png" width="260" alt="The model's to-do list above the message box"></a><br><sub>To-do card</sub></td>
+</tr>
+<tr>
 <td align="center"><a href="docs/images/dialog-dim.png"><img src="docs/images/dialog-dim.png" width="260" alt="A dialog with the app dimmed and blurred behind it"></a><br><sub>Dialogs</sub></td>
+<td></td>
+<td></td>
 </tr>
 </table>
 
@@ -198,7 +204,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 
 <table>
 <tr>
-<td align="center"><a href="docs/images/phone-chats.png"><img src="docs/images/phone-chats.png" width="180" alt="Phone: chats list"></a><br><sub>Chats</sub></td>
+<td align="center"><a href="docs/images/phone-chats.png"><img src="docs/images/phone-chats.png" width="180" alt="Phone: a new chat"></a><br><sub>New chat</sub></td>
 <td align="center"><a href="docs/images/phone-chat.png"><img src="docs/images/phone-chat.png" width="180" alt="Phone: a chat"></a><br><sub>A chat</sub></td>
 <td align="center"><a href="docs/images/phone-code.png"><img src="docs/images/phone-code.png" width="180" alt="Phone: Code"></a><br><sub>Code</sub></td>
 <td align="center"><a href="docs/images/phone-settings.png"><img src="docs/images/phone-settings.png" width="180" alt="Phone: Settings"></a><br><sub>Settings</sub></td>
@@ -214,7 +220,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 
 <table>
 <tr>
-<td align="center"><a href="docs/images/phone-drawer.png"><img src="docs/images/phone-drawer.png" width="180" alt="Phone: the menu with your PCs, System monitoring and Knowledge"></a><br><sub>Menu</sub></td>
+<td align="center"><a href="docs/images/phone-drawer.png"><img src="docs/images/phone-drawer.png" width="180" alt="Phone: the left panel with your PCs, pages and chats"></a><br><sub>Left panel</sub></td>
 <td align="center"><a href="docs/images/phone-strata.png"><img src="docs/images/phone-strata.png" width="180" alt="Phone: Start Strata with Vision, Projection and Context"></a><br><sub>Start Strata</sub></td>
 <td align="center"><a href="docs/images/phone-system.png"><img src="docs/images/phone-system.png" width="180" alt="Phone: System Monitoring"></a><br><sub>System Monitoring</sub></td>
 </tr>
@@ -232,7 +238,70 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 
 </details>
 
-## Agent setup
+## Install
+
+Two ways in: the **release**, a ready-to-run zip, or the **source**, cloned with Git. Each can be installed by hand or by your AI coding agent.
+
+### Release: manual install
+
+[Releases](https://github.com/An0sTheGreat/Y-LAI_Lab/releases/latest) has a zip that also carries **Strata** and **Basalt** in its `components` folder; the app finds them by itself. Basalt needs an NVIDIA Blackwell card (RTX 50 series). Models are not included.
+
+**You need:** Windows 10 or 11, [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (for in-app updates), and [Python 3.11 or newer](https://www.python.org/downloads/) on your `PATH`.
+
+1. Download `Y-LAI-Lab-<version>-win-x64.zip` from the latest release. To check it, compare `Get-FileHash <zip>` with `SHA256SUMS.txt` beside it.
+2. Unzip it where you want the app, for example your user folder. You get a `Y-LAI_Lab` folder.
+3. Run `git lfs install` once, so updates can fetch the new program file.
+4. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer.
+5. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
+6. Get a model from the **Model Hub**, or start **Strata** from the title bar and let it download one (it shows the size first). Basalt runs `.basalt` model files: put them in its models folder (Hugging Face has them, for example `jesdga/Qwen3.8-Flash-Next-Basalt`).
+7. Press **New** to start a chat, or **+** beside CODE to work in a folder.
+
+The zip is a git copy of the app, so the update icon works as it does for a clone.
+
+### Release: agent install
+
+> [!TIP]
+> Open **Show the prompt**, copy it into Claude Code, Codex, Gemini CLI or another AI coding agent, and answer its questions as it goes.
+
+<details>
+<summary><b>Show the prompt</b></summary>
+
+```text
+Please install Y-LAI Lab on this Windows PC from its latest GitHub release: https://github.com/An0sTheGreat/Y-LAI_Lab/releases/latest
+Work one step at a time, tell me what you are doing, and ask me before anything that downloads large files or needs admin rights.
+Never type passwords, sign-in or verification codes, or API keys for me: hand those steps to me.
+
+1. Prerequisites. Install only what is missing, with winget, then open a fresh shell and confirm each version:
+   Git:          winget install --id Git.Git -e
+   Git LFS:      winget install --id GitHub.GitLFS -e
+   Python 3.11+: winget install --id Python.Python.3.12 -e   (it must be on PATH)
+   Then run: git lfs install
+2. Download. From the latest release, get Y-LAI-Lab-<version>-win-x64.zip (about 800 MB; ask me first) and SHA256SUMS.txt.
+   Check the zip with Get-FileHash against SHA256SUMS.txt and stop if it does not match.
+3. Unzip. Ask me which folder to use (suggest my user folder) and extract the zip there; it holds a Y-LAI_Lab folder.
+4. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. Tell me whether Basalt can run here
+   (it needs an NVIDIA Blackwell card, RTX 50 series); Strata runs on more cards.
+5. Start Y-LAI_Lab\dist\Y-LAI Lab.exe.
+
+After the first launch, walk me through the rest one step at a time, and wait for me to confirm each before the next:
+- Settings (the gear at the bottom left) > System > Download llama-server.
+- A first model: the Model Hub (sidebar, under Model Control) for one that fits my graphics card, or the Strata pill in the
+  title bar, which downloads its own model after showing the size. Basalt needs a .basalt model file from Hugging Face
+  (for example jesdga/Qwen3.8-Flash-Next-Basalt, ask me first: tens of GB) in its models folder.
+- Settings > Models & Agents > Workflow: Tandem (Lead + Partner) pairs a fast Lead with a stronger Partner. Help me pick a model
+  for each; on Basalt or Strata, use Start with Basalt / Start with Strata in each agent's Model settings.
+- Press New to start a chat, or + beside CODE to work in a folder.
+- Only point me to these for later, do not set them up: hosted models on the Remote API page; the phone app (Settings >
+  Connections > Phone app over Tailscale) and Share models with my other PCs, which both need Tailscale.
+Finish with a short summary: what was installed, where the app is, and how to update it (the update icon at the bottom of the
+left bar, or `git pull` in the Y-LAI_Lab folder).
+```
+
+</details>
+
+---
+
+### Source: agent setup
 
 > [!TIP]
 > **The quickest way in.** Already using Claude Code, Codex, Gemini CLI or another AI coding agent? Pick an option below, open **Show the prompt**, copy it into your agent and answer its questions as it goes. It installs and configures everything, then walks you through the few steps only you can do, one at a time.
@@ -250,7 +319,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 
 ---
 
-### Option 1 · Local only (simplest)
+#### Option 1 · Local only (simplest)
 
 *Best for: one PC, everything on your machine, nothing to sign in to.*
 
@@ -297,7 +366,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
 
 ---
 
-### Option 2 · Full setup (phone, other PCs, Strata)
+#### Option 2 · Full setup (phone, other PCs, Strata)
 
 *Best for: using the app from your phone or iPad, sharing models between PCs, and running Strata.*
 
@@ -348,7 +417,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
 
 </details>
 
-## Manual install
+### Source: manual install
 
 **You need:** Windows 10 or 11, [Git](https://git-scm.com/download/win) with [Git LFS](https://git-lfs.com) (the `.exe` is stored with LFS), and [Python 3.11 or newer](https://www.python.org/downloads/) on your `PATH`. A graphics card helps a lot; the default setup uses small models that fit in a few GB of video memory.
 
@@ -360,13 +429,11 @@ Finish with a short summary: what was installed, where the app is, and how to up
    ```
 
 2. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer.
-
-**Or download the release:** [Releases](https://github.com/An0sTheGreat/Y-LAI_Lab/releases) has a ready-to-run zip that also carries Strata and Basalt (in its `components` folder; the app finds them by itself). Unzip it, open `dist\Y-LAI Lab.exe`, and carry on from step 3. It is a git copy of the app, so the in-app update works with Git installed. Models are not included: Strata and Basalt download theirs when you start them.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
-**Updating:** when a newer version is published, an update icon appears left of the call button. Click it to see what changed, then **Update** to close, update and reopen the app. Nothing updates until you press it. You can also close the app and run `git pull` in the `Y-LAI_Lab` folder.
+**Updating:** when a newer version is published, the update icon at the bottom of the left bar lights up. Click it to see what changed, then **Update** to close, update and reopen the app. Nothing updates until you press it. You can also close the app and run `git pull` in the `Y-LAI_Lab` folder.
 
 ## Privacy
 

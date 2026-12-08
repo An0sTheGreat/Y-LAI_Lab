@@ -76,7 +76,7 @@ try {
     new MutationObserver(fix).observe(document, { subtree: true, childList: true, characterData: true });
   })();` });
 
-  const click = text => page.ev(`[...document.querySelectorAll('.view.on *, .tab')].filter(e => e.children.length < 4 &&
+  const click = text => page.ev(`[...document.querySelectorAll('.view.on *, .tab, #drawer *, aside *, nav *')].filter(e => e.children.length < 4 &&
     e.textContent.trim().startsWith(${JSON.stringify(text)})).sort((a, b) => a.textContent.length - b.textContent.length)[0]?.click()`);
   const tap = sel => page.ev(`document.querySelector(${JSON.stringify(sel)}).click()`);
   const fresh = async (w, h) => { await page.size(w, h); await page.go(BASE); await sleep(500); };

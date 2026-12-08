@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
@@ -127,6 +127,15 @@ public partial class MainWindow
         }
 
         await Settle();
+        // Tandem, the main workflow: Lead and Partner, the Partner starting with Basalt on a sample pack (empty files: nothing runs).
+        var packs = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(AppSettings.DataRoot.TrimEnd('\\', '/'))!, "models")).FullName; // beside the seeded data: a neutral path, never the user's temp folder
+        foreach (var pack in new[] { "Qwen4-27B.basalt", "Flash-Next-80B.basalt" })
+            File.WriteAllText(Path.Combine(packs, pack), "");
+        File.WriteAllText(Path.Combine(packs, "basalt.exe"), "");
+        (_settings.BasaltModelsDir, _settings.BasaltExe) = (packs, Path.Combine(packs, "basalt.exe"));
+        SetWorkflow("tandem");
+        _settings.StartWith = new() { [Tandem.Partner] = new StartWith { Kind = "basalt", Basalt = BasaltChoices(Path.Combine(packs, "Flash-Next-80B.basalt")) } };
+        await Settle();
         // Graphite with its light-gray accent (the app's default look) comes first: chat-Graphite is the README's opening picture.
         foreach (var (theme, accent) in new[] { ("Graphite", "Silver"), ("ParchmentDark", "Clay"), ("Parchment", "Clay"), ("Oled", "Purple"), ("Glass", "LightBlue"), ("Gold", "Gold") })
         {
@@ -165,6 +174,24 @@ public partial class MainWindow
             }
             (_strataState, _strataTps) = ("off", 0);
             RefreshStrata();
+            // The Basalt pill's start popover on the sample packs.
+            OpenBasaltPopover();
+            await Settle();
+            var basaltCard = (FrameworkElement)_basaltPopover!.Child;
+            var basaltAt = BasaltPill.TranslatePoint(new Point(0, BasaltPill.ActualHeight + _basaltPopover.VerticalOffset), this);
+            basaltAt.X = Math.Min(basaltAt.X, ActualWidth - basaltCard.ActualWidth - 8);
+            Save("basalt-pill", Crop(Shot(basaltCard, basaltAt), new Rect(Math.Max(0, basaltAt.X - 300), 0, 960, basaltAt.Y + Math.Max(basaltCard.ActualHeight, 200) + 60)));
+            _basaltPopover.IsOpen = false;
+            // The message box's picker in Tandem: Lead and Partner in two columns, opened above the chip.
+            ChatTarget_Click(ChatTargetChip, new RoutedEventArgs());
+            await Settle();
+            if (ChatTargetChip.ContextMenu is { IsOpen: true } picker)
+            {
+                var chipAt = ChatTargetChip.TranslatePoint(new Point(), this);
+                var pickerAt = new Point(Math.Min(chipAt.X, ActualWidth - picker.ActualWidth - 8), chipAt.Y - picker.ActualHeight);
+                Save("tandem-picker", Crop(Shot(picker, pickerAt), new Rect(pickerAt.X - 240, pickerAt.Y - 40, picker.ActualWidth + 480, picker.ActualHeight + ChatTargetChip.ActualHeight + 120)));
+                picker.IsOpen = false;
+            }
             // A popup over the window: the app behind it blurred and dimmed (MainWindow.Dim.cs).
             var confirm = BuildAskDialog("Delete chat", "Delete \"Regex for ISO dates\"? This can't be undone.", "Delete", null).Dialog;
             confirm.ShowActivated = false;
@@ -200,6 +227,10 @@ public partial class MainWindow
             OpenWorkerTab(CardFor("planner"));
             await Settle();
             Snap("workers");
+            // The Partner's page: Start with Basalt on, with its pack.
+            OpenWorkerTab(CardFor(Tandem.Partner));
+            await Settle();
+            Snap("start-with");
             ShowView();
             OpenBrowser("https://github.com/ggml-org/llama.cpp");
             await Task.Delay(8000); // the page loads from the network
@@ -327,5 +358,6 @@ public partial class MainWindow
             await Settle();
             Snap("project-start");
         }
+        Directory.Delete(packs, true);
     }
 }
