@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## a02fac1 — 2026-12-08
+### Desktop App
+- With Start with Basalt or Strata on, the Model presets band's Preset menu saves your own server presets: Save to, Save as preset…, and an overwrite and a delete button on each of yours. They show in the title-bar pills too.
+- The thinking budget now shows for an agent on Strata as well, and is sent to it with each request.
+- Fixed: a context size typed in Model settings that is not one of the server's listed sizes was replaced by the default when Basalt or Strata started.
+
 ## 4e8ab56 — 2026-12-08
 ### Desktop App
 - Start with Basalt / Start with Strata now hides the agent's own model, its Context length and the MODEL header: the server's settings take their place.
