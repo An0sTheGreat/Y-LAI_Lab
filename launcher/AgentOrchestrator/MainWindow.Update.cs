@@ -15,7 +15,7 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     internal string? UpdateFailedFile; // --update-failed <file>: the helper's pull failed; shown once the window is up
-    private List<ComponentUpdate> _componentUpdates = []; // the last check's: each component with something newer (none when it failed)
+    private List<ComponentUpdate> _componentUpdates = []; // the last check's: each component with something newer (a failed check keeps its entry)
     private string? _updateRepo; // the checkout the updater pulls, once found
     private string? _updatePending; // Update was clicked: the helper starts when the close is certain (Relaunch)
     private DispatcherTimer? _updateTimer;
@@ -27,7 +27,7 @@ public partial class MainWindow
         {
             _updateTimer.Interval = TimeSpan.FromHours(6);
             var paths = ComponentPaths.For(_settings, AppUpdateAsync);
-            ShowUpdates(await Task.Run(() => ComponentUpdates.CheckAsync(ComponentUpdates.HttpGet, paths)));
+            ShowUpdates(await Task.Run(() => ComponentUpdates.CheckAsync(ComponentUpdates.HttpGet, paths, _componentUpdates)));
         };
         _updateTimer.Start();
         if (UpdateFailedFile is { } file)

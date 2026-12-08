@@ -259,7 +259,7 @@ internal static class Strata
         return [.. args];
     }
 
-    public static bool IsModel(string value) => System.Text.RegularExpressions.Regex.IsMatch(value, "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$");
+    public static bool IsModel(string value) => System.Text.RegularExpressions.Regex.IsMatch(value, @"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?\z");
 
     // ponytail: Strata's model families (setup.py FAMILIES, OWN_PATH_FAMILIES and the *_family.py ones), copied by hand: a run
     // config's id is the family's tag plus the size. A family Strata adds later shows the run config's name and starts with
@@ -445,7 +445,7 @@ internal static class Strata
             && Picked("iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs"
             && string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 65536, "", new Dictionary<string, string> { ["kv"] = "int8" }, "mine")).EndsWith(" --context 65536 --model mine --kv int8"),
             "the chosen model: " + Picked("swift/iq3_xxs"));
-        foreach (var bad in new[] { "a b", "x&y", "a/b/c", "/x", "x/", "q\"x", "-/" })
+        foreach (var bad in new[] { "a b", "x&y", "a/b/c", "/x", "x/", "q\"x", "-/", "iq3_xxs\n" })
             Assert(!Picked(bad).Contains("--model"), "a model value of another shape is not passed: " + bad);
         // A preset keeps its model; one saved before the Model row has none (the launch preset's own).
         Assert(JsonSerializer.Deserialize<StrataUserPreset>(JsonSerializer.Serialize(new StrataUserPreset { Name = "M", Model = "swift/iq3_xxs" }))?.Model == "swift/iq3_xxs"

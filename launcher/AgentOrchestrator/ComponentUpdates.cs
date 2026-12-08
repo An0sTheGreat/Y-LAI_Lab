@@ -98,25 +98,35 @@ internal static class ComponentUpdates
     internal static List<ComponentUpdate> Without(List<ComponentUpdate> list, string id) => list.Where(u => u.Id != id).ToList();
 
     // The components with something newer, in the order app, Strata, Basalt, llama.cpp, Pi.
-    internal static async Task<List<ComponentUpdate>> CheckAsync(Func<string, Task<string>> get, ComponentPaths paths)
+    // previous: the last check's list; a component whose check fails keeps its entry there (the icon stays as it was).
+    internal static async Task<List<ComponentUpdate>> CheckAsync(Func<string, Task<string>> get, ComponentPaths paths, IReadOnlyList<ComponentUpdate>? previous = null)
     {
         var found = new List<ComponentUpdate>();
-        foreach (var check in new Func<Task<ComponentUpdate?>>[]
+        foreach (var (id, check) in new (string, Func<Task<ComponentUpdate?>>)[]
                  {
-                     () => App(paths), () => StrataUpdate(get, paths), () => BasaltUpdate(get, paths), () => LlamaUpdate(get, paths), () => PiUpdate(get, paths),
+                     ("app", () => App(paths)), ("strata", () => StrataUpdate(get, paths)), ("basalt", () => BasaltUpdate(get, paths)),
+                     ("llama", () => LlamaUpdate(get, paths)), ("pi", () => PiUpdate(get, paths)),
                  })
             try
             {
                 if (await check() is { Notes.Count: > 0 } update)
                     found.Add(update);
             }
-            catch (Exception) { } // offline, a changed API, an unreadable file: nothing to show for it; the next check tries again
+            catch (Exception) // offline, a changed API, an unreadable file: keep what the last check found; the next check tries again
+            {
+                if (previous?.FirstOrDefault(u => u.Id == id) is { } kept)
+                    found.Add(kept);
+            }
         return found;
     }
 
     private static async Task<ComponentUpdate?> App(ComponentPaths paths)
     {
-        if (paths.App is null || await paths.App() is not { } app || app.Newer.Count == 0)
+        if (paths.App is null)
+            return null;
+        if (await paths.App() is not { } app)
+            throw new InvalidOperationException("the app's check could not tell"); // git fetch failed: keep the last result
+        if (app.Newer.Count == 0)
             return null;
         var notes = Updater.Sections(app.Changelog, app.Newer)
             .Select(s => new ReleaseNote(s.Version.BuiltFrom[..Math.Min(7, s.Version.BuiltFrom.Length)], s.Version.Date, s.Notes)).ToList();
@@ -361,6 +371,9 @@ internal static class ComponentUpdates
 
             // offline: nothing at all; not installed: no entry and no request
             Check(Task.Run(() => CheckAsync(_ => throw new HttpRequestException("offline"), withApp with { App = null })).GetAwaiter().GetResult().Count == 0, "offline");
+            var earlier = new List<ComponentUpdate> { new("strata", "Strata", "0.2.0", "0.2.28", [new("0.2.28", "", "notes")], "update") };
+            Check(Task.Run(() => CheckAsync(_ => throw new HttpRequestException("offline"), withApp with { App = null }, earlier)).GetAwaiter().GetResult() is [{ Id: "strata" }],
+                "offline keeps the last check's Strata entry");
             asked.Clear();
             var nowhere = Path.Combine(root, "missing");
             Check(Run(new ComponentPaths(Path.Combine(nowhere, "strata.cmd"), "", nowhere, nowhere, nowhere, nowhere)).Count == 0 && asked.Count == 0, "not installed");
