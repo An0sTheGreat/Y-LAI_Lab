@@ -444,12 +444,9 @@ internal sealed class AppSettings
     public int BasaltVramReserve { get; set; }
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public string BasaltPreset { get; set; } = "";
-    // Tandem mode (the Basalt worker's settings): turns run on the fast pack and hand hard spots to the deep one (Basalt.Tandem).
-    // TandemNextDeep: the chat menu's "Next message: deep model", for one turn; not kept across restarts.
-    public bool TandemMode { get; set; }
-    public string TandemFastPack { get; set; } = "";
-    public string TandemDeepPack { get; set; } = "";
-    public bool TandemAutoSwap { get; set; } = true;
+    // Tandem mode per agent id (a built-in role or a custom worker id): Tandem.cs. TandemNextDeep: the To: menu's "Next message:
+    // <partner>", for one turn; not kept across restarts.
+    public Dictionary<string, TandemSetting> Tandem { get; set; } = [];
     [JsonIgnore]
     public bool TandemNextDeep { get; set; }
 

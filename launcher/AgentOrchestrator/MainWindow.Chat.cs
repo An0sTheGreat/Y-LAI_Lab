@@ -963,7 +963,7 @@ public partial class MainWindow
         return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
             effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed, grantedTools: _chatConv?.GrantedTools,
-            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: _turnTandem);
+            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: TandemRequest());
     }
 
     // The user's message as the model gets it: the first one after a picture carries it (ImageGen.TakeLastPicture); a command,
@@ -985,6 +985,13 @@ public partial class MainWindow
         Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false)
     {
         await LocalApiLoadDone();
+        string? tandemPack = null; // a re-run keeps its turn's agent (its request is the same); a connected PC keeps the primary's pack
+        if (!rerun)
+        {
+            (role, tandemPack) = Tandem.TurnStart(_settings, role, AgentExists, BasaltWorker); // uses up "Next message: <partner>"
+            if (_settings.ShareHost.Length > 0)
+                tandemPack = null;
+        }
         if (_loadingRole is not null)
         {
             Toast("Wait for the model to finish loading", "#F7C873");
@@ -1019,9 +1026,7 @@ public partial class MainWindow
         try
         {
             await RestoreNowAsync(); // pictures' wait still running: the model they displaced starts now
-            if (!rerun) // a re-run keeps its turn's Tandem (its request is the same)
-                _turnTandem = _settings.ShareHost.Length == 0 ? Basalt.Tandem(_settings, BasaltWorker(role)) : null; // uses up "Next message: deep model"
-            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync(_turnTandem?.Pack) : null) is { } notReady)
+            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync(tandemPack) : null) is { } notReady)
                 throw new InvalidOperationException(notReady);
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
@@ -1751,8 +1756,8 @@ public partial class MainWindow
                     SetChatStatus($"{name} is reading the output…");
                 }
                 break;
-            case "tandem_swap": // Tandem mode: the engine asks for the other pack (stop + start, 12-25 s) and waits for the answer
-                SetChatStatus($"Switching Basalt to the {(Str(ev, "to") == "deep" ? "deep" : "fast")} model…");
+            case "tandem_swap": // Tandem mode: the engine asks for the other side's agent (a Basalt pack swap: stop + start, 12-25 s) and waits for the answer
+                SetChatStatus($"Tandem mode: switching to the {(Str(ev, "to") == "deep" ? "partner" : "first agent")}…");
                 Forget(AnswerTandemSwapAsync(ev, _chatProcess));
                 break;
             case "tandem": // Tandem mode's hand-overs and hints: a line in the turn
@@ -1760,7 +1765,7 @@ public partial class MainWindow
                 if (_reply is { } tandemReply)
                 {
                     DetachAnswer(tandemReply);
-                    tandemReply.Content.Children.Add(CompactionNote(Basalt.TandemLine(Str(ev, "phase"), Str(ev, "reason"), Str(ev, "model"))));
+                    tandemReply.Content.Children.Add(CompactionNote(Tandem.Line(Str(ev, "phase"), Str(ev, "reason"), Str(ev, "model"))));
                 }
                 break;
             case "approval": // the sandboxed run_command asks for network or more folders: the user decides

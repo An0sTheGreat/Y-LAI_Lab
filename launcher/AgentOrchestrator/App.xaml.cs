@@ -108,6 +108,7 @@ public partial class App : Application
             Profiles.SelfTest();
             Strata.SelfTest();
             Basalt.SelfTest();
+            Tandem.SelfTest();
             SystemStats.SelfTest();
             WebServer.SelfTest();
             LocalApi.SelfTest();

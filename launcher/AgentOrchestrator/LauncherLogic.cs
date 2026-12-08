@@ -389,11 +389,11 @@ internal static class LauncherLogic
     // (orchestrator.chat_pc_access: Full access runs commands as the user, either one opens the file tools on every drive).
     public static string BuildChatRequest(string worker, IEnumerable<ChatMessage> messages, Extras? extras = null, bool title = false,
         string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false,
-        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Basalt.TandemTurn? tandem = null) =>
+        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null) =>
         JsonSerializer.Serialize(new
         {
             worker,
-            tandem = TandemJson(tandem), // absent unless Tandem mode applies to this turn's worker (Basalt.Tandem)
+            tandem, // Tandem mode's agents (Tandem.Request): absent when none
             granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start
             memory_used = memoryUsed, // memory touched the conversation: the engine refuses a hosted model for it
             voice, // a spoken call: plain spoken sentences, no search, tools, skills or delegation
@@ -492,10 +492,10 @@ internal static class LauncherLogic
     public static string BuildCodeRequest(string action, string worker, IEnumerable<ChatMessage> messages, string projectFolder, IEnumerable<CodeFolder> extraFolders,
         Extras? extras = null, bool title = false, string effort = "", string summary = "", int summaryCovers = 0,
         string engine = "", string session = "", string piHome = "", bool sandboxNetwork = false, string permissions = "safe", bool review = false, bool fullAccess = false, bool superAccess = false, bool memoryUsed = false,
-        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Basalt.TandemTurn? tandem = null) =>
+        IEnumerable<string>? todo = null, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null) =>
         JsonSerializer.Serialize(new
         {
-            tandem = TandemJson(tandem),
+            tandem,
             action = action == "write_project" ? "write_project" : "chat",
             granted_tools = grantedTools ?? [], // tools the user turned on for the conversation (the missing-tool prompt): offered from the start
             todo = todo ?? [], // the conversation's last todo list ("[x] ...", "[-] ...", "[ ] ..."): the engine feeds it back while an item is open
@@ -536,8 +536,6 @@ internal static class LauncherLogic
         node["granted_tools"] = granted.DeepClone();
         return node.ToJsonString(RequestJson);
     }
-
-    private static object? TandemJson(Basalt.TandemTurn? t) => t is null ? null : new { auto = t.Auto, fast = t.Fast, deep = t.Deep, phase = t.Phase };
 
     private static readonly JsonSerializerOptions RequestJson = new()
         { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
@@ -2429,10 +2427,11 @@ internal static class LauncherLogic
             throw new InvalidOperationException("Full access request failed.");
         if ((bool)code["sandbox"]!["super_access"]! || !(bool)JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:pp", [], superAccess: true))!["sandbox"]!["super_access"]!)
             throw new InvalidOperationException("Super access request failed.");
-        var tandem = new Basalt.TandemTurn(@"W:\m\Flash.basalt", false, "Qwen4", "Flash", "deep");
+        var tandem = new Dictionary<string, object> { ["planner"] = new { deep = "cw-x", auto = false } };
+        const string TandemWire = """{"planner":{"deep":"cw-x","auto":false}}""";
         if (single["tandem"] is not null || code["tandem"] is not null
-            || JsonNode.Parse(BuildChatRequest("x", chat, tandem: tandem))!["tandem"]?.ToJsonString() != """{"auto":false,"fast":"Qwen4","deep":"Flash","phase":"deep"}"""
-            || JsonNode.Parse(BuildCodeRequest("chat", "x", chat, @"Y:\app", [], tandem: tandem with { Phase = "fast", Auto = true }))!["tandem"]?.ToJsonString() != """{"auto":true,"fast":"Qwen4","deep":"Flash","phase":"fast"}""")
+            || JsonNode.Parse(BuildChatRequest("x", chat, tandem: tandem))!["tandem"]?.ToJsonString() != TandemWire
+            || JsonNode.Parse(BuildCodeRequest("chat", "x", chat, @"Y:pp", [], tandem: tandem))!["tandem"]?.ToJsonString() != TandemWire)
             throw new InvalidOperationException("the request carries tandem only when it applies");
         var chatOff = JsonNode.Parse(BuildChatRequest("planner", chat))!;
         var chatOn = JsonNode.Parse(BuildChatRequest("planner", chat, permissions: "ask", fullAccess: true, superAccess: true))!;

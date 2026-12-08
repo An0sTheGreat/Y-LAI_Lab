@@ -214,7 +214,7 @@ public partial class MainWindow
     // A turn to a Basalt worker while Basalt is off or starting: it starts with the saved choices and the turn waits until it is
     // ready; Stop ends the wait (Basalt keeps starting). Null when Basalt is ready, else why the message was not sent.
     private CancellationTokenSource? _basaltWaitCts;
-    // pack: Tandem mode's pack for this turn (Basalt.Tandem) or a mid-turn swap's: a Basalt running or starting another is stopped
+    // pack: Tandem mode's pack for this turn (Tandem.TurnStart) or a mid-turn swap's: a Basalt running or starting another is stopped
     // and started with it (the other Basalt choices stay; the saved pack is not changed).
     private async Task<string?> BasaltReadyForTurnAsync(string? pack = null)
     {
@@ -254,17 +254,24 @@ public partial class MainWindow
         }
     }
 
-    private Basalt.TandemTurn? _turnTandem; // the running turn's Tandem mode (RunTurn); null: it does not apply
+    // ---- Tandem mode (Tandem.cs): the agents, the request map, and the engine's "tandem_swap"
 
-    // The engine's "tandem_swap": Basalt stopped and started with the asked pack without holding up the window, then the answer.
+    private List<string> AgentIds() => _cards.Select(c => c.Role).ToList();
+    private bool AgentExists(string id) => _cards.Any(c => c.Role == id);
+    private Dictionary<string, object>? TandemRequest() => Tandem.Request(_settings, AgentIds());
+    private string AgentKind(string id) => BasaltWorker(id) ? "basalt" : StrataWorker(id) ? "strata" : LocalWorker(id) ? "local" : "remote";
+
+    // The asked side's agent made ready as for a turn, without holding up the window, then the answer.
     private async Task AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker) =>
-        ToTurn(asker, await Basalt.TandemSwapAnswer(Str(ev, "id"), Str(ev, "to"), _settings, TandemSwapAsync));
+        ToTurn(asker, await Tandem.SwapAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "to"), _settings, AgentExists, AgentKind, TandemBasaltAsync,
+            async () => await StrataReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _strataModel, FreeGpuForChatAsync));
 
-    private async Task<string> TandemSwapAsync(string pack)
+    // Basalt running pack ("": whatever runs, or the default pack when off), stopped and started when another runs.
+    private async Task<string> TandemBasaltAsync(string pack)
     {
-        if (_settings.ShareHost.Length > 0)
-            throw new InvalidOperationException("Tandem swaps run only on the PC Basalt runs on");
-        if (await BasaltReadyForTurnAsync(pack) is { } error)
+        if (pack.Length > 0 && _settings.ShareHost.Length > 0)
+            throw new InvalidOperationException("Tandem's Basalt packs swap only on the PC Basalt runs on");
+        if (await BasaltReadyForTurnAsync(pack.Length > 0 ? pack : null) is { } error)
             throw new InvalidOperationException(error);
         return _basaltModel;
     }
