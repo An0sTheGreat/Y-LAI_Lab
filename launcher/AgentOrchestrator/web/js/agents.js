@@ -69,8 +69,14 @@ export const presetGroups = (presets = {}) => (presets.groups || []).filter(g =>
   .map(g => ({ name: g.name, items: g.items.map(i => ({ ...i, active: i.name === presets.active })) }));
 export const presetExists = (presets, name) => (presets?.groups || []).some(g => (g.items || []).some(i => i.name === name));
 
-// The Tandem card's pack rows: Deep pack while the partner is a Basalt agent, Fast pack while this agent is (t.basalt: their ids).
-export const tandemRows = (t, role) => ({ deepPack: !!t.deep && (t.basalt || []).includes(t.deep), fastPack: (t.basalt || []).includes(role) });
+// The Start with card's rows: the two switches, and while one is on that server's presets, the agent's deleted one kept, then Custom.
+export function startWithRows(s) {
+  const basalt = s.kind === 'basalt', strata = s.kind === 'strata';
+  if (!basalt && !strata) return { basalt, strata, options: [] };
+  const names = (s.presets?.[s.kind] || []).map(n => [n, n]);
+  if (s.deleted && s.preset) names.push([s.preset, `${s.preset} (deleted): its settings are kept`]);
+  return { basalt, strata, options: [...names, ['', 'Custom']] };
+}
 
 /* ---------- the screens ---------- */
 if (typeof document !== 'undefined') {
@@ -133,7 +139,7 @@ if (typeof document !== 'undefined') {
     $('#agentmore').hidden = !w.custom;
     errorEls = {};
     const { context, groups } = formModel(w.options, isApi());
-    view.querySelector('.vbody').replaceChildren(modelCard(), purposeCard(), tandemCard(), context ? contextCard(context) : null, vramCard(),
+    view.querySelector('.vbody').replaceChildren(modelCard(), purposeCard(), startWithCard(), context ? contextCard(context) : null, vramCard(),
       ...groups.map(g => h('div', { class: 'optgroup' + (g.advanced ? ' adv' : ''), hidden: g.advanced && !advanced },
         h('p', { class: 'secthead' }, g.name), h('div', { class: 'fields' }, g.options.map(field)))),
       custom && customCard(),
@@ -225,30 +231,29 @@ if (typeof document !== 'undefined') {
     return h('div', { class: 'card' }, h('label', { class: 'field' }, h('span', {}, 'Purpose'), pick));
   }
 
-  // Tandem mode's rows (as the desktop's), each change saved at once: the whole setting, so the PC checks it as one.
-  function tandemCard() {
-    const t = w.tandem;
-    if (!t) return null;
-    const rows = tandemRows(t, role), packs = (t.packs || []).map(p => [p.path, p.name]);
-    const sw = (key, label, hint) => h('div', { class: 'rowline' }, h('div', {}, h('b', {}, label), h('small', {}, hint)),
-      h('button', { class: 'switch' + (t[key] ? ' on' : ''), 'aria-label': label, onclick: () => saveTandem({ [key]: !t[key] }) }));
-    const pick = (key, label, list, empty) => {
-      const sel = h('select', { 'aria-label': label, onchange: e => saveTandem({ [key]: e.target.value }) },
-        h('option', { value: '' }, empty), list.map(([v, l]) => h('option', { value: v }, l)));
-      sel.value = t[key];
-      return h('label', { class: 'field' }, h('span', {}, label), sel);
-    };
-    return h('div', { class: 'card tandemcard' }, h('p', { class: 'secthead inline' }, 'TANDEM'),
-      sw('on', 'Tandem mode', 'This agent does the work and hands hard spots to its partner'),
-      pick('deep', 'Hand hard spots to', (t.agents || []).map(a => [a.id, a.name]), 'Pick an agent'),
-      rows.deepPack && pick('deepPack', 'Deep pack', packs, 'Whatever Basalt runs'),
-      rows.fastPack && pick('fastPack', 'Fast pack', packs, 'Whatever Basalt runs'),
-      sw('auto', 'Automatic swaps', 'Off: it only suggests a hand-over'));
+  // Start with Basalt / Strata (as the desktop's): a switch on runs the agent on that server; the preset (or Custom, whose settings
+  // are changed on the PC); each change saved at once.
+  function startWithCard() {
+    const s = w.startWith;
+    if (!s) return null;
+    const rows = startWithRows(s);
+    const sw = (kind, label, hint) => h('div', { class: 'rowline' }, h('div', {}, h('b', {}, label), h('small', {}, hint)),
+      h('button', { class: 'switch' + (rows[kind] ? ' on' : ''), 'aria-label': label, onclick: () => saveStartWith(rows[kind] ? { kind: '' } : { kind }) }));
+    let pick = null;
+    if (rows.options.length) {
+      const sel = h('select', { 'aria-label': 'Preset', onchange: e => saveStartWith({ kind: s.kind, preset: e.target.value }) },
+        rows.options.map(([v, l]) => h('option', { value: v }, l)));
+      sel.value = s.preset;
+      pick = h('label', { class: 'field' }, h('span', {}, 'Preset'), sel);
+    }
+    return h('div', { class: 'card startwithcard' }, h('p', { class: 'secthead inline' }, 'START WITH'),
+      sw('basalt', 'Start with Basalt', 'This agent runs on Basalt, started with these settings'),
+      sw('strata', 'Start with Strata', 'This agent runs on Strata, started with these settings'),
+      pick, pick && s.preset === '' ? h('small', { class: 'muted' }, "Custom: its settings are changed on the PC (this agent's Model settings)") : null);
   }
-  async function saveTandem(change) {
-    const { on, deep, deepPack, fastPack, auto } = { ...w.tandem, ...change };
-    try { await api.post(at(role) + '/tandem', { on, deep, deepPack, fastPack, auto }); Object.assign(w.tandem, change); } catch (err) { report(err); }
-    $('#view-agent .tandemcard')?.replaceWith(tandemCard());
+  async function saveStartWith(body) {
+    try { const r = await api.post(at(role) + '/startwith', body); if (r?.startWith) w.startWith = r.startWith; } catch (err) { report(err); }
+    $('#view-agent .startwithcard')?.replaceWith(startWithCard());
   }
 
   function customCard() {

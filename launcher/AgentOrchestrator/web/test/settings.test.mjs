@@ -51,7 +51,7 @@ test("choices offer the desktop's stored values", () => {
   assert.deepEqual(values('appearance', 'emoji'), ['none', 'less', 'standard', 'more']);
   assert.deepEqual(values('appearance', 'theme'), ['Flat', 'Graphite']);
   assert.deepEqual(values('models', 'multiModel'), ['never', 'fit', 'always']);
-  assert.deepEqual(values('agents', 'workflow'), ['dual', 'tri', 'solo']);
+  assert.deepEqual(values('agents', 'workflow'), ['dual', 'tri', 'solo', 'tandem']);
   assert.deepEqual(values('agents', 'codeEngine'), ['', 'pi']);
   assert.deepEqual(values('plugins', 'ponytail'), ['', 'lite', 'full', 'ultra']);
   assert.deepEqual(byKey('appearance', 'accent').options, GET.appearance.accents);

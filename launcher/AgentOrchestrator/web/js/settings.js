@@ -101,7 +101,9 @@ export function rows(page, s) {
       note('The model runtime, models folders, connection codes and keys stay on the PC.')];
     case 'agents': return [
       head('Workflow'), radio('workflow', ag.workflow, [['dual', 'Lead + Reviewer', 'The reviewer checks every finished item'],
-        ['tri', 'Lead + Implementer + Reviewer', 'The lead plans, the implementer writes'], ['solo', 'Lead only', 'No independent check']]),
+        ['tri', 'Lead + Implementer + Reviewer', 'The lead plans, the implementer writes'], ['solo', 'Lead only', 'No independent check'],
+        ['tandem', 'Tandem (Lead + Partner)', 'When the lead gets stuck its partner takes over, then hands back. No project runs.']]),
+      ...(ag.workflow === 'tandem' ? [sw('tandemAuto', ag.tandemAuto, 'Automatic swaps', 'When the Lead gets stuck, its Partner takes over until the problem is fixed. Off: the chat only says it looks stuck.')] : []),
       head('Code engine'), radio('codeEngine', ag.codeEngine, [['', 'Built-in', "The app's own agent loop and tools"], ['pi', 'Pi', 'pi.dev agent harness']]),
       head('Command sandbox'),
       sw('fullAccess', ag.fullAccess, 'Full access', "Commands run outside the sandbox, as you, with the network; the model's file tools reach every folder except System32."),

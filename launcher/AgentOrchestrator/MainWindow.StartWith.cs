@@ -22,29 +22,12 @@ public partial class MainWindow
         (basaltOn.Tag, strataOn.Tag) = ("StartWithBasalt", "StartWithStrata");
         var showing = false;
 
-        void Save(StartWith? w)
-        {
-            if (w is null)
-                _settings.StartWith.Remove(card.Role);
-            else
-                _settings.StartWith[card.Role] = w;
-            _settings.Save();
-            Show();
-        }
-
-        // A switch turned on: that server with the pill's current choices (its preset when one is chosen there).
         void Turn(string kind, bool on)
         {
             if (showing)
                 return;
-            if (!on)
-            {
-                Save(null);
-                return;
-            }
-            Save(kind == "basalt"
-                ? new StartWith { Kind = kind, Preset = BasaltPresetNamed(BasaltPresetList(), _settings.BasaltPreset) is { } bp ? bp.Name : "", Basalt = BasaltChoices(_settings.BasaltPack) }
-                : new StartWith { Kind = kind, Preset = _settings.StrataPresets.Any(p => p.Name == _settings.StrataPreset) ? _settings.StrataPreset : "", Strata = StrataChoices() });
+            SetStartWith(card.Role, on ? kind : "", null);
+            Show();
         }
         basaltOn.Click += (_, _) => Turn("basalt", basaltOn.IsChecked == true);
         strataOn.Click += (_, _) => Turn("strata", strataOn.IsChecked == true);
@@ -77,10 +60,8 @@ public partial class MainWindow
                 var name = (string)((ComboBoxItem)box.SelectedItem).Tag;
                 if (name == w.Preset)
                     return;
-                if (basalt)
-                    Save(new StartWith { Kind = "basalt", Preset = name, Basalt = Copy(BasaltPresetNamed(BasaltPresetList(), name) ?? w.Basalt ?? BasaltChoices()) });
-                else
-                    Save(new StartWith { Kind = "strata", Preset = name, Strata = Copy(_settings.StrataPresets.FirstOrDefault(p => p.Name == name) ?? w.Strata ?? StrataChoices()) });
+                SetStartWith(card.Role, w.Kind, name);
+                Show();
             };
             if (w.Preset.Length > 0)
                 return;
@@ -140,6 +121,46 @@ public partial class MainWindow
         }
         Show();
         return panel;
+    }
+
+    // An agent's Start with, from the switches or the phone. kind "": off. preset null: the pill's chosen preset when it has one, else
+    // Custom with the pill's choices; "": Custom (from the agent's settings so far, else the pill's); a name: that preset, or the
+    // agent's own deleted one (its copy). Null when saved, else why not.
+    internal string? SetStartWith(string role, string kind, string? preset)
+    {
+        if (kind == "")
+        {
+            _settings.StartWith.Remove(role);
+            _settings.Save();
+            return null;
+        }
+        if (kind is not ("basalt" or "strata"))
+            return "Start with takes basalt, strata or nothing";
+        var old = _settings.StartWith.GetValueOrDefault(role) is { } o && o.Kind == kind ? o : null;
+        if (kind == "basalt")
+        {
+            preset ??= BasaltPresetNamed(BasaltPresetList(), _settings.BasaltPreset)?.Name ?? "";
+            var live = BasaltPresetNamed(BasaltPresetList(), preset);
+            if (preset.Length > 0 && live is null && preset != old?.Preset)
+                return "No such Basalt preset";
+            var b = Copy(live ?? (preset.Length > 0 ? old!.Basalt! : old?.Basalt ?? BasaltChoices(_settings.BasaltPack)));
+            if (preset.Length == 0)
+                b.Name = "";
+            _settings.StartWith[role] = new StartWith { Kind = kind, Preset = preset, Basalt = b };
+        }
+        else
+        {
+            preset ??= _settings.StrataPresets.Any(p => p.Name == _settings.StrataPreset) ? _settings.StrataPreset : "";
+            var live = _settings.StrataPresets.FirstOrDefault(p => p.Name == preset);
+            if (preset.Length > 0 && live is null && preset != old?.Preset)
+                return "No such Strata preset";
+            var t = Copy(live ?? (preset.Length > 0 ? old!.Strata! : old?.Strata ?? StrataChoices()));
+            if (preset.Length == 0)
+                t.Name = "";
+            _settings.StartWith[role] = new StartWith { Kind = kind, Preset = preset, Strata = t };
+        }
+        _settings.Save();
+        return null;
     }
 
     private static T Copy<T>(T value) where T : class => System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(value))!;

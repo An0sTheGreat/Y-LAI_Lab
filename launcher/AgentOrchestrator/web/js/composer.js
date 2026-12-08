@@ -45,6 +45,15 @@ export function sendPayload(id, text, attachments) {
 
 // The options sheet's granted tools (the open conversation's GrantedTools): a chip each, its plain name and an × that turns it
 // off from the next turn. el: h (a stand-in in Node).
+// The Tandem workflow's picker: Lead and Partner columns of the listed agents, the other side's pick disabled; null outside Tandem.
+export const TANDEM_NOTE = 'In Tandem mode, only agents are shown here. Set them up in Model settings.';
+export function tandemColumns(o) {
+  if (!o.tandem) return null;
+  const col = (title, key, picked, other) => ({ title, key,
+    rows: o.workers.map(w => ({ role: w.role, name: w.name, on: w.role === picked, disabled: w.role === other })) });
+  return [col('Lead', 'worker', o.tandem.lead, o.tandem.partnerRole), col('Partner', 'partner', o.tandem.partnerRole, o.tandem.lead)];
+}
+
 export const drawGranted = (granted, set, el = h) => granted.map(g =>
   el('span', { class: 'chip' }, g.name, el('button', { class: 'x', 'aria-label': 'Turn off ' + g.name, onclick: () => set({ ungrant: g.tool }) }, '×')));
 
@@ -74,7 +83,8 @@ if (typeof document !== 'undefined') {
     document.querySelectorAll('[data-opt]').forEach(sw => sw.classList.toggle('on', !!o[sw.dataset.opt]));
     $('#visionchip').classList.toggle('on', o.vision);
     $('#researchchip').classList.toggle('on', !!o.research);
-    $('#workerchip span').textContent = o.workers.find(w => w.role === o.worker)?.name || o.worker || 'Lead';
+    const nameOf = r => o.workers.find(w => w.role === r)?.name || r;
+    $('#workerchip span').textContent = o.tandem ? `${nameOf(o.tandem.lead)} ⇄ ${o.tandem.partner}` : nameOf(o.worker) || 'Lead';
     drawPurpose(o);
     $('#tandemrow').hidden = !o.tandem; // Tandem mode's hand-over: only while the target has Tandem on with a partner
     if (o.tandem) $('[data-tandem-next]').textContent = 'Next message: ' + o.tandem.partner;
@@ -84,7 +94,9 @@ if (typeof document !== 'undefined') {
     $('#effortchip span').textContent = 'Effort: ' + (EFFORT[o.effort] || 'Default');
     $('#effortseg').replaceChildren(...['', ...o.efforts].map(v =>
       h('button', { class: v === o.effort ? 'on' : null, dataset: { segOn: v } }, EFFORT[v] || 'Default')));
-    $('#workerchips').replaceChildren(...o.workers.map(w =>
+    const cols = tandemColumns(o);
+    if (cols) $('#workerchips').replaceChildren(tandemPicker(cols, () => {}));
+    else $('#workerchips').replaceChildren(...o.workers.map(w =>
       h('button', { class: w.role === o.worker ? 'chip on' : 'chip', onclick: () => set({ worker: w.role }) }, ...(w.role === o.worker ? [icon('orb', 'ic sm'), ' '] : []), w.name)));
     $('#skillchips').replaceChildren(...o.skills.map(s =>
       h('button', { class: s.on ? 'chip on' : 'chip', onclick: () => set({ skills: [{ name: s.name, on: !s.on }] }) }, icon('layers', 'ic sm'), ' ' + s.name)));
@@ -127,7 +139,17 @@ if (typeof document !== 'undefined') {
 
   // The agent chip's menu: the composer's workers, the current one ticked; a pick sets it for the next send.
   const workerPop = $('#workerpop');
+  // Two columns (Lead, Partner), the note under them, and (both sides on Strata) the restart line.
+  function tandemPicker(cols, close) {
+    return h('div', { class: 'tandempick' }, h('div', { class: 'tandemcols' }, ...cols.map(c => h('div', { class: 'tandemcol' },
+      h('p', { class: 'skillpop-head' }, c.title), ...c.rows.map(r =>
+        h('button', { class: r.on ? 'on' : null, role: 'menuitem', disabled: r.disabled || null,
+          onclick: () => { close(); if (!r.on) set({ [c.key]: r.role }); } }, h('b', null, r.name), ...(r.on ? [icon('check', 'ic sm')] : [])))))),
+      h('small', { class: 'muted' }, TANDEM_NOTE), opts.tandem?.strata ? h('small', { class: 'muted' }, 'Each hand-over restarts Strata (a few minutes).') : null);
+  }
   function drawWorkers() {
+    const cols = tandemColumns(opts);
+    if (cols) { workerPop.replaceChildren(tandemPicker(cols, () => workerPop.classList.add('hidden'))); return; }
     workerPop.replaceChildren(h('p', { class: 'skillpop-head' }, 'Send to'), ...opts.workers.map(w =>
       h('button', { class: w.role === opts.worker ? 'on' : null, role: 'menuitem', onclick: () => { workerPop.classList.add('hidden'); if (w.role !== opts.worker) set({ worker: w.role }); } },
         h('b', null, w.name), ...(w.role === opts.worker ? [icon('check', 'ic sm')] : []))));

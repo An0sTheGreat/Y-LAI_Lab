@@ -223,6 +223,7 @@ public partial class MainWindow
                 }
             var expander = new Expander { Header = title, Content = body, IsExpanded = note == update.Notes[0], Margin = new Thickness(0, 6, 0, 0) };
             expander.SetResourceReference(StyleProperty, "BlockExpander");
+            expander.Foreground = (Brush)FindResource("TextPrimary"); // the notes in the theme's text colour (an Expander's own default is the system's black)
             section.Children.Add(expander);
         }
         return section;

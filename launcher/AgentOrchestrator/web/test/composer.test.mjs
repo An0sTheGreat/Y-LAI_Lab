@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted, tandemColumns, TANDEM_NOTE } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -84,4 +84,16 @@ test('a send empties the box and the photos when it is sent, not when the PC ans
   // a failed send puts the message back (into an empty box) and its photos before any added since
   assert.match(fn, /if \(!box\.value\.trim\(\)\) \{ box\.value = sentText;/);
   assert.match(fn, /photos = \[\.\.\.sentPhotos, \.\.\.photos\];/);
+});
+
+test('the Tandem picker: Lead and Partner columns of every agent, the other side disabled, the note verbatim', () => {
+  const o = { workers: [{ role: 'planner', name: 'Lead' }, { role: 'partner', name: 'Partner' }, { role: 'cw', name: 'Basalt' }],
+    tandem: { lead: 'planner', partnerRole: 'partner' } };
+  const cols = tandemColumns(o);
+  assert.deepEqual(cols.map(c => c.title), ['Lead', 'Partner']);
+  assert.deepEqual(cols[0].rows.map(r => [r.role, r.on, r.disabled]), [['planner', true, false], ['partner', false, true], ['cw', false, false]]);
+  assert.deepEqual(cols[1].rows.map(r => [r.role, r.on, r.disabled]), [['planner', false, true], ['partner', true, false], ['cw', false, false]]);
+  assert.deepEqual([cols[0].key, cols[1].key], ['worker', 'partner']);
+  assert.equal(TANDEM_NOTE, 'In Tandem mode, only agents are shown here. Set them up in Model settings.');
+  assert.equal(tandemColumns({ workers: o.workers }), null);
 });

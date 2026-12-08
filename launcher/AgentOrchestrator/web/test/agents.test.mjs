@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, tandemRows } from '../js/agents.js';
+import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows } from '../js/agents.js';
 
 // GET /api/worker/{role}'s options, as the plan's contract.
 const OPTIONS = [
@@ -122,9 +122,11 @@ test('presetGroups: empty groups dropped, the active preset marked; presetExists
   assert.equal(presetExists(presets, 'warm'), false);
 });
 
-test('the Tandem pack rows show by which side is the Basalt agent', () => {
-  assert.deepEqual(tandemRows({ basalt: ['cw-b'], deep: 'cw-b' }, 'planner'), { deepPack: true, fastPack: false });
-  assert.deepEqual(tandemRows({ basalt: ['cw-b'], deep: 'reviewer' }, 'cw-b'), { deepPack: false, fastPack: true });
-  assert.deepEqual(tandemRows({ basalt: ['cw-a', 'cw-b'], deep: 'cw-b' }, 'cw-a'), { deepPack: true, fastPack: true }); // a second Basalt agent too
-  assert.deepEqual(tandemRows({ basalt: [], deep: '' }, 'planner'), { deepPack: false, fastPack: false });
+test('the Start with card: the preset list only while a switch is on, the deleted preset kept, Custom last', () => {
+  const presets = { basalt: ['Qwen4', 'Flash Next'], strata: ['FN'] };
+  assert.deepEqual(startWithRows({ kind: '', preset: '', presets }), { basalt: false, strata: false, options: [] });
+  assert.deepEqual(startWithRows({ kind: 'basalt', preset: 'Qwen4', presets }),
+    { basalt: true, strata: false, options: [['Qwen4', 'Qwen4'], ['Flash Next', 'Flash Next'], ['', 'Custom']] });
+  assert.deepEqual(startWithRows({ kind: 'strata', preset: 'Gone', deleted: true, presets }),
+    { basalt: false, strata: true, options: [['FN', 'FN'], ['Gone', 'Gone (deleted): its settings are kept'], ['', 'Custom']] });
 });

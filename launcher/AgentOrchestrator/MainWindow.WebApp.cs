@@ -578,7 +578,7 @@ public partial class MainWindow
             skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
             favoritesOnly = _settings.SlashFavoritesOnly, // the / list's Show Favorites
             // The Tandem workflow's "Next message: <partner>" (the Chat's pair); tandemNext: the next turn runs on it
-            tandem = ChatTandemPair() is var (_, partner) ? new { partner = ChatName(CardFor(partner), partner) } : null,
+            tandem = ChatTandemPair() is var (lead, partner) ? new { partner = ChatName(CardFor(partner), partner), partnerRole = partner, lead, strata = StrataWorker(lead) && StrataWorker(partner) } : null,
             tandemNext = _settings.TandemNextDeep,
             granted = (_store.Get(id ?? "")?.GrantedTools ?? []).Select(t => new { tool = t, name = ToolPlain(t) }).ToList(),
             imageGen = new
@@ -664,6 +664,9 @@ public partial class MainWindow
         if (body.TryGetProperty("tandemNext", out var next) && (next.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
             || next.GetBoolean() && ChatTandemPair() is null))
             return (400, new { error = "Next message needs the Tandem workflow" });
+        var partnerPick = WebField(body, "partner"); // the Tandem picker's Partner column: another listed agent
+        if (partnerPick.Length > 0 && (_settings.WorkflowMode != "tandem" || ListedWorkers(_chat).All(k => k.Role != partnerPick) || partnerPick == (worker ?? _settings.ChatWorker)))
+            return (400, new { error = "Pick another agent as the Partner" });
         var id = WebField(body, "id");
         if (WebField(body, "ungrant") is { Length: > 0 } ungrant && !(_store.Get(id) is { } conv && Ungrant(conv, ungrant))) // a grant chip's ×: from the next turn
             return (404, new { error = "That tool is not turned on in this conversation" });
@@ -678,6 +681,8 @@ public partial class MainWindow
             if (on != skill.BuiltIn) // as SetSkill: a user skill on, or a bundled one off
                 list.Add(key);
         }
+        if (partnerPick.Length > 0)
+            _settings.ChatPartner = partnerPick;
         if (Flag("tandemNext") is { } tandemNext)
             _settings.TandemNextDeep = tandemNext;
         if (WebBool(body, "favoritesOnly") is { } favoritesOnly)

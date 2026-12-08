@@ -153,7 +153,29 @@ public partial class MainWindow
             presets = WebPresetsBody(s, shown, shared),
             purpose = Purposes.Of(card.Config.Purpose).Id, // the Purpose select: these items, as the desktop header's
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }),
+            startWith = WebStartWith(card.Role), // Start with Basalt / Strata
         };
+    }
+
+    // Start with Basalt / Strata (MainWindow.StartWith.cs): the kind, the preset ("": Custom), whether it was deleted, and the presets.
+    private object WebStartWith(string role)
+    {
+        var on = Tandem.StartSettings(_settings, role);
+        return new
+        {
+            kind = on?.Kind ?? "", preset = on is null ? "" : _settings.StartWith[role].Preset, deleted = on?.Deleted == true,
+            presets = new { basalt = BasaltPresetList().Select(p => p.Name).ToList(), strata = _settings.StrataPresets.Select(p => p.Name).ToList() },
+        };
+    }
+
+    // POST /api/worker/{role}/startwith {kind, preset?}: as the desktop's switches and preset list (SetStartWith); 400 with why.
+    private (int, object) WebSaveStartWith(RoleCard card, JsonElement body)
+    {
+        string? Text(string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        if (SetStartWith(card.Role, Text("kind") ?? "", Text("preset")) is { } error)
+            return (400, new { error });
+        WebRefreshTab(card);
+        return (200, new { ok = true, startWith = WebStartWith(card.Role) });
     }
 
     // POST /api/worker/{role}/...: remove, rename, shown and tandem on the UI thread; the rest read the worker's GGUF first.
@@ -172,8 +194,8 @@ public partial class MainWindow
             "primary" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebUsePrimary(role, WebField(body, "model").Trim()))),
             "remote" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebApplyRemote(role, body))),
             "preset/apply" or "preset/save" or "preset/delete" => await WebPreset(role, action["preset/".Length..], body),
-            "remove" or "rename" or "shown" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
-                : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : WebShowWorker(card, body)),
+            "remove" or "rename" or "shown" or "startwith" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
+                : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : action == "startwith" ? WebSaveStartWith(card, body) : WebShowWorker(card, body)),
             "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
             "vram" => await WebWithWorker(role, (s, bases, gguf) => WebVram(s, bases, gguf, body)),
             "model" => await WebPickModel(role, WebField(body, "label")),
@@ -859,6 +881,15 @@ public partial class MainWindow
             if (tc.Body?["tandem"]?["partner"]?.ToString() != "Phone worker" || (await Send("/api/composer", """{"tandemNext":1}""")).Status != 400 || _settings.TandemNextDeep
                 || (await Send("/api/composer", """{"tandemNext":true}""")).Body?["tandemNext"]?.GetValue<bool>() != true || !_settings.TandemNextDeep)
                 return Fail($"Next message: {tc.Status} {tc.Body?["tandem"]}");
+            // the Partner pick: not the Lead, then another listed agent; Start with: a bad preset refused, Strata Custom kept, off again
+            if ((await Send("/api/composer", """{"partner":"planner"}""")).Status != 400 || (await Send("/api/composer", $$"""{"partner":"{{custom}}"}""")).Status != 200 || _settings.ChatPartner != custom)
+                return Fail("the Partner pick");
+            if ((await Send("/api/worker/planner/startwith", """{"kind":"basalt","preset":"no such preset"}""")).Status != 400
+                || await Send("/api/worker/planner/startwith", """{"kind":"strata","preset":""}""") is not { Status: 200 } sw || sw.Body?["startWith"]?["kind"]?.ToString() != "strata"
+                || AppSettings.Load().StartWith.GetValueOrDefault("planner") is not { Kind: "strata", Preset: "" }
+                || (await Send("/api/worker/planner")).Body?["startWith"]?["kind"]?.ToString() != "strata"
+                || (await Send("/api/worker/planner/startwith", """{"kind":""}""")).Status != 200 || AppSettings.Load().StartWith.ContainsKey("planner"))
+                return Fail("Start with from the phone");
             (_settings.WorkflowMode, _settings.ChatPartner, _settings.TandemNextDeep) = (mode, Tandem.Partner, false);
             if ((await Send("/api/composer", "{}")).Body?["tandem"] is not null)
                 return Fail("Next message outside the Tandem workflow");

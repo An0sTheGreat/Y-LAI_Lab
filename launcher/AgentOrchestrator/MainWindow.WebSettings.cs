@@ -37,7 +37,7 @@ public partial class MainWindow
         models = new { keepLoaded = _settings.ChatKeepLoaded, multiModel = _settings.MultiModel, share = new { on = _settings.ShareModels } },
         agents = new
         {
-            workflow = _settings.WorkflowMode, codeEngine = _settings.CodeEngine, fullAccess = _settings.FullAccess,
+            workflow = _settings.WorkflowMode, tandemAuto = _settings.TandemAuto, codeEngine = _settings.CodeEngine, fullAccess = _settings.FullAccess,
             sandboxNetwork = _settings.SandboxNetwork,
         },
         plugins = new { ponytail = _settings.Ponytail },
@@ -107,13 +107,18 @@ public partial class MainWindow
                     return stopped;
                 return _settings.ShareModels == flag ? Ok() : (409, new { error = _shareState }); // StartShare's reason (llama-server, Tailscale)
             case "workflow" or "codeEngine":
-                var allowed = key == "workflow" ? new[] { "dual", "tri", "solo" } : ["", "pi"];
+                var allowed = key == "workflow" ? new[] { "dual", "tri", "solo", "tandem" } : ["", "pi"];
                 if (text is null || !allowed.Contains(text))
                     return Bad();
                 if (text != (key == "workflow" ? _settings.WorkflowMode : _settings.CodeEngine) && (_process is not null || _chatBusy))
                     return (409, new { error = busy });
-                (key == "workflow" ? text switch { "tri" => WorkflowTriRadio, "solo" => WorkflowSoloRadio, _ => WorkflowDualRadio }
+                (key == "workflow" ? text switch { "tri" => WorkflowTriRadio, "solo" => WorkflowSoloRadio, "tandem" => WorkflowTandemRadio, _ => WorkflowDualRadio }
                     : text == "pi" ? EnginePiRadio : EngineBuiltinRadio).IsChecked = true;
+                return Ok();
+            case "tandemAuto":
+                if (Press(TandemAutoToggle) is { Item1: not 200 } autoRefused)
+                    return autoRefused;
+                TandemAuto_Click(TandemAutoToggle, new RoutedEventArgs());
                 return Ok();
             case "fullAccess": return Press(FullAccessToggle);
             case "sandboxNetwork": return Press(SandboxNetworkToggle);
@@ -187,6 +192,21 @@ public partial class MainWindow
                 return Fail($"workflow while busy: {w.Status} {w.Body}");
         }
         finally { _chatBusy = false; }
+        // the Tandem workflow from the phone (busy: refused, as the others); the desktop's radio follows and Automatic swaps shows
+        _chatBusy = true;
+        try
+        {
+            if ((await Set("workflow", "\"tandem\"")).Status != 409 || _settings.WorkflowMode == "tandem")
+                return Fail("workflow tandem while busy");
+        }
+        finally { _chatBusy = false; }
+        var modeBefore = _settings.WorkflowMode;
+        var tw = await Set("workflow", "\"tandem\"");
+        if (tw.Status != 200 || WorkflowTandemRadio.IsChecked != true || tw.Body?["settings"]?["agents"]?["tandemAuto"]?.GetValue<bool>() != true
+            || (await Set("tandemAuto", "false")).Status != 200 || AppSettings.Load().TandemAuto)
+            return Fail($"workflow tandem: {tw.Status} {tw.Body?["settings"]?["agents"]}");
+        await Set("tandemAuto", "true");
+        await Set("workflow", $"\"{modeBefore}\"");
 
         if ((await Set("nonsense", "true")).Status != 400 || (await Set("emoji", "\"lots\"")).Status != 400 || (await Set("notifyWhenDone", "\"yes\"")).Status != 400 ||
             (await Set("followTabs", "12")).Status != 400 || _settings.Emoji != "more")
