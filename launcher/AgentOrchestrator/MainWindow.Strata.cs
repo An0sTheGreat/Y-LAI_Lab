@@ -688,14 +688,23 @@ public partial class MainWindow
     private double BelowTitleBar(FrameworkElement pill) => TitleBar.ActualHeight - pill.TranslatePoint(new Point(0, pill.ActualHeight), TitleBar).Y + 6;
 
     // A popover row, a line above it: the name and a muted hint on the left, the control on the right.
-    private TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint)
+    // form: Model settings' look instead (the name, the control under it, the hint, no line).
+    private TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint, bool form = false)
     {
-        var hintText = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = hint, Margin = new Thickness(0, 3, 0, 0) };
+        var hintText = new TextBlock { FontSize = form ? 10.5 : 11.5, TextWrapping = TextWrapping.Wrap, Text = hint, Margin = new Thickness(0, 3, 0, 0) };
         hintText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         if (control is ComboBox)
         {
             control.SetResourceReference(Control.BackgroundProperty, "Field");
             control.SetResourceReference(Control.BorderBrushProperty, "Border");
+        }
+        if (form)
+        {
+            (control.Margin, control.HorizontalAlignment) = (new Thickness(0, 4, 0, 0), HorizontalAlignment.Left);
+            if (control is ComboBox)
+                (control.MinWidth, control.MaxWidth, control.Width) = (0, double.PositiveInfinity, 260);
+            rows.Children.Add(new StackPanel { Margin = new Thickness(0, 10, 0, 0), Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 12 }, control, hintText } });
+            return hintText;
         }
         DockPanel.SetDock(control, Dock.Right);
         rows.Children.Add(PopoverLine());
@@ -706,19 +715,30 @@ public partial class MainWindow
         return hintText;
     }
 
-    // A sub-header over the rows after it (the popovers' Engine), a line above it.
-    private void PopoverSection(StackPanel rows, string name)
+    // A sub-header over the rows after it (the popovers' Engine), a line above it; form: Model settings' line across the card and
+    // header (a TextBlock). The header returned.
+    private FrameworkElement PopoverSection(StackPanel rows, string name, bool form = false)
     {
-        rows.Children.Add(PopoverLine());
-        rows.Children.Add(PopoverHeadline(name));
+        if (!form)
+        {
+            rows.Children.Add(PopoverLine());
+            rows.Children.Add(PopoverHeadline(name));
+            return (FrameworkElement)rows.Children[^1];
+        }
+        var line = new Border { Height = 1, Margin = new Thickness(-20, 16, -20, 18) };
+        line.SetResourceReference(Border.BackgroundProperty, "Border");
+        var header = new TextBlock { Text = name.ToUpperInvariant(), Style = (Style)FindResource("SectionHeader") };
+        rows.Children.Add(line);
+        rows.Children.Add(header);
+        return header;
     }
 
     // A toggle row whose hint says what on and off mean.
-    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value)
+    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, bool form = false)
     {
         var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(toggle, name);
-        var hint = PopoverRow(rows, toggle, name, "");
+        var hint = PopoverRow(rows, toggle, name, "", form);
         void Show() => hint.Text = toggle.IsChecked == true ? on : off;
         toggle.Checked += (_, _) => Show();
         toggle.Unchecked += (_, _) => Show();
@@ -729,7 +749,7 @@ public partial class MainWindow
     // The Context row (sizes: Strata.Contexts unless given), the saved size selected: a slider locking to each size (a tick at
     // each), the size large at the right. The returned dropdown, hidden, holds the choice: the slider moves its selection, so
     // the start, the presets and the smokes read and set it as before.
-    private ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
+    private ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null, bool form = false)
     {
         sizes ??= Strata.Contexts;
         var context = new ComboBox { Tag = "Context", Visibility = Visibility.Collapsed };
@@ -748,7 +768,7 @@ public partial class MainWindow
         Show();
         TextBlock End(string text)
         {
-            var t = new TextBlock { Text = text, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
+            var t = new TextBlock { Text = text, FontSize = form ? 10.5 : 11.5, Margin = new Thickness(0, 2, 0, 0) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             return t;
         }
@@ -756,8 +776,15 @@ public partial class MainWindow
         DockPanel.SetDock(last, Dock.Right);
         var hint = End("How much text it remembers. More leaves less graphics memory for experts, so answers can be slower");
         hint.TextWrapping = TextWrapping.Wrap;
-        rows.Children.Add(PopoverLine());
-        rows.Children.Add(new StackPanel { Children = { PopoverHeadline("Context", value), hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
+        var head = PopoverHeadline("Context", value);
+        if (form) // the name as Model settings' row labels
+        {
+            head.Children.RemoveAt(head.Children.Count - 1);
+            head.Children.Add(new TextBlock { Text = "Context", FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        }
+        else
+            rows.Children.Add(PopoverLine());
+        rows.Children.Add(new StackPanel { Margin = new Thickness(0, form ? 10 : 0, 0, 0), Children = { head, hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
         return context;
     }
 

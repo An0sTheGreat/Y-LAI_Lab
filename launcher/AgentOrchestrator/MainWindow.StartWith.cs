@@ -10,10 +10,14 @@ namespace AgentOrchestrator;
 // model controls are greyed: it runs on that server (BasaltWorker/StrataWorker, the request's role_remote).
 public partial class MainWindow
 {
-    // shown: run after each change of the switches, so the page hides what the server ignores.
-    private StackPanel StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
+    private bool _basaltSettingsOpen = true; // BASALT SETTINGS expanded (this session)
+
+    // shown: run after each change of the switches, so the page hides what the server ignores. Basalt: BASALT SETTINGS, the page
+    // places it (below Context length): every row of the pill's popover (BasaltRows), a preset filling them, a row changed by hand Custom.
+    private (StackPanel Panel, StackPanel Basalt) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
     {
         var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 6), Tag = "StartWith" };
+        var section = new StackPanel { Tag = "BasaltSettings" };
         var switches = new StackPanel();
         var detail = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
         panel.Children.Add(switches);
@@ -42,6 +46,8 @@ public partial class MainWindow
             foreach (var e in own)
                 (e.IsEnabled, e.Opacity) = (w is null, w is null ? 1 : 0.45);
             detail.Children.Clear();
+            section.Children.Clear();
+            section.Visibility = w?.Kind == "basalt" ? Visibility.Visible : Visibility.Collapsed;
             showing = false;
             shown();
             if (w is null)
@@ -65,39 +71,38 @@ public partial class MainWindow
                 SetStartWith(card.Role, w.Kind, name);
                 Show();
             };
-            if (w.Preset.Length > 0)
-                return;
             if (basalt)
             {
-                var b = w.Basalt ??= BasaltChoices();
-                b.Name = "";
-                var packs = BasaltPackList();
-                var model = new ComboBox { Tag = "StartWithModel", MinWidth = 140, MaxWidth = 190, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-                foreach (var pack in packs.Concat(packs.Contains(b.Pack, StringComparer.OrdinalIgnoreCase) || b.Pack.Length == 0 ? [] : [b.Pack]))
-                    model.Items.Add(new ComboBoxItem { Content = Basalt.PackName(pack), Tag = pack, ToolTip = pack, IsSelected = pack.Equals(b.Pack, StringComparison.OrdinalIgnoreCase) });
-                PopoverRow(detail, model, "Model", "A .basalt model");
-                var vision = PopoverToggle(detail, "Vision", "On: pictures are read when sent", "Off: text only", b.Vision);
-                var uncensoredRow = new StackPanel();
-                var uncensored = PopoverToggle(uncensoredRow, "Uncensored", "Removes refusals (Flash Next only)", "Removes refusals (Flash Next only)", b.Uncensored);
-                detail.Children.Add(uncensoredRow);
-                void ShowUncensored() => uncensoredRow.Visibility = _settings.ShareHost.Length == 0 && model.SelectedItem is ComboBoxItem { Tag: string p } && Basalt.RefusalFile(p) is not null
-                    ? Visibility.Visible : Visibility.Collapsed;
-                ShowUncensored();
-                var context = PopoverContext(detail, b.Context, Basalt.Contexts);
-                void Changed()
+                // the header's chevron folds the rows (as the workflow prompts')
+                var header = (TextBlock)PopoverSection(section, "Basalt settings", form: true);
+                var rows = new StackPanel { Tag = "BasaltSettingsRows", Visibility = _basaltSettingsOpen ? Visibility.Visible : Visibility.Collapsed };
+                section.Children.Add(rows);
+                void Chevron() => header.Text = (_basaltSettingsOpen ? "▾  " : "▸  ") + "BASALT SETTINGS";
+                (header.Cursor, header.Tag) = (System.Windows.Input.Cursors.Hand, "BasaltSettingsToggle");
+                header.MouseLeftButtonUp += (_, e) =>
                 {
-                    if (model.SelectedItem is ComboBoxItem { Tag: string p })
-                        b.Pack = p;
-                    (b.Vision, b.Uncensored, b.Context) = (vision.IsChecked == true, uncensored.IsChecked == true && uncensoredRow.Visibility == Visibility.Visible,
-                        (int)((ComboBoxItem)context.SelectedItem).Tag);
+                    e.Handled = true;
+                    _basaltSettingsOpen = !_basaltSettingsOpen;
+                    rows.Visibility = _basaltSettingsOpen ? Visibility.Visible : Visibility.Collapsed;
+                    Chevron();
+                };
+                Chevron();
+                // the preset's settings while it exists, else the kept copy
+                var b = Copy(StartOf(card.Role)?.Basalt ?? w.Basalt ?? BasaltChoices());
+                var packs = BasaltPackList();
+                var (_, _, _, _, _, shownRows, wire) = BasaltRows(rows, [.. packs.Concat(packs.Contains(b.Pack, StringComparer.OrdinalIgnoreCase) || b.Pack.Length == 0 ? [] : [b.Pack])],
+                    "A .basalt model", b, form: true);
+                // a row changed by hand: Custom, with what the rows show
+                wire(() =>
+                {
+                    (w.Preset, w.Basalt) = ("", shownRows(""));
                     _settings.Save();
-                }
-                model.SelectionChanged += (_, _) => { ShowUncensored(); Changed(); };
-                vision.Click += (_, _) => Changed();
-                uncensored.Click += (_, _) => Changed();
-                context.SelectionChanged += (_, _) => Changed();
+                    box.SelectedItem = box.Items[^1];
+                }, () => w.Preset.Length == 0);
+                return;
             }
-            else
+            if (w.Preset.Length > 0)
+                return;
             {
                 var t = w.Strata ??= StrataChoices();
                 t.Name = "";
@@ -122,7 +127,7 @@ public partial class MainWindow
             }
         }
         Show();
-        return panel;
+        return (panel, section);
     }
 
     // An agent's Start with, from the switches or the phone. kind "": off. preset null: the pill's chosen preset when it has one, else
