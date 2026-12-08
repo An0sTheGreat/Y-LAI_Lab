@@ -164,6 +164,8 @@ public partial class MainWindow
         var folder = conv.Folder;
         if (_chatBusy || _process is not null)
             return WebCodeError(WebBusy);
+        if (_settings.WorkflowMode == "tandem") // as the PC's hidden Start project
+            return WebCodeError("Tandem has no project runs: choose another workflow in Settings > Agents");
         if (_workflowRoot is null)
             return WebCodeError("The Y-LAI Lab folder was not found");
         if (folder.Length == 0 || !Directory.Exists(folder))

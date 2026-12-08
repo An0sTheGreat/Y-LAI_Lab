@@ -15,19 +15,19 @@ A Windows desktop app that turns the AI models on your own PC into a team: they 
 <a href="#docs"><b>Docs</b></a>
 </p>
 
-> Y-LAI Lab used to be called Agent Orchestrator. The old `Agent Orchestrator.exe` in `dist` still opens the app, and the data now lives in `%APPDATA%\Y-LAI Lab` (the old folder path still points there). Some internal names (the `AGENT_ORCHESTRATOR_*` variables) keep the old name.
+> Y-LAI Lab used to be called Agent Orchestrator. On a PC that had it, the old `Agent Orchestrator.exe` in `dist` still opens the app, and the data now lives in `%APPDATA%\Y-LAI Lab` (the old folder path still points there). Some internal names (the `AGENT_ORCHESTRATOR_*` variables) keep the old name.
 
 ![Y-LAI Lab on a desktop, an iPad and a phone: a picture painted on this PC's GPU, on the Images page and in a chat](docs/images/hero.jpg)
 
-A **Lead** plans the work, an optional **Implementer** writes the code, and a **Reviewer** checks every finished step before the next one starts. Describe what you want in plain words and watch it happen, or just chat.
+Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a test keeps failing after its fixes, it repeats itself, or it runs out of steps) its **Partner**, a stronger model, takes over until the problem is fixed, then hands the task back. Describe what you want in plain words and watch it happen, or just chat.
 
 ## Features
 
 <table>
 <tr>
 <td width="33%" valign="top"><b>Chat</b> — local models in a clean, Claude-like window, with Research mode, pictures in replies and search across every conversation.</td>
-<td width="33%" valign="top"><b>Code &amp; Start project</b> — small local models build a whole project from <code>PROJECT.md</code>, one reviewed step at a time.</td>
-<td width="33%" valign="top"><b>Workers</b> — a model per role (Lead, Implementer, Reviewer, your own), local or hosted, each with a purpose that tunes it, saved as presets.</td>
+<td width="33%" valign="top"><b>Code &amp; Tandem</b> — a fast model codes in your folder; when it gets stuck, a stronger Partner takes over and hands back once it is fixed.</td>
+<td width="33%" valign="top"><b>Workers</b> — a model per role (Lead, Partner, your own), local, on Strata or Basalt, or hosted, each with a purpose that tunes it, saved as presets.</td>
 </tr>
 <tr>
 <td valign="top"><b>Model Hub</b> — find and download models that fit your graphics card, inside the app.</td>
@@ -64,12 +64,14 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 - **Empty replies:** if a model stops with an empty reply after using tools, it is asked once to continue.
 - **Automatic checks:** in Code, the project's own checks run by themselves after edits (up to two rounds), and the model crunches images and data with Python scripts.
 - A new Code conversation starts on the worker you last picked.
-- **Start project** is built for small models that lose their way in long tasks:
-  - The Lead works through `PROJECT.md` one small, checkable item at a time.
-  - The Reviewer checks the actual file changes and answers PASS or FAIL; only a PASS counts.
-  - Finished items are written to `STATE.md`, so a stopped run picks up where it left off.
-  - Old steps are summarized automatically, so a run can go for hours.
-  - Commands run in a sandbox that asks before touching the network or other folders (unless you choose **Allow All**).
+- **Tandem** (Settings > Models & Agents > Workflow > **Tandem (Lead + Partner)**) pairs two agents on one task:
+  - The **Lead** does the work, usually a fast model (Qwen4 on Basalt, say).
+  - When the Lead gets stuck, the **Partner** takes over the same conversation, usually a stronger model (Flash Next, say). Stuck means a test or check that fails twice with edits between, the same call repeated, the reply going in circles, or the step limit reached.
+  - Once the check that got it stuck passes, the Lead takes the task back. If both get stuck, the turn stops and says what was tried.
+  - **Automatic swaps** is on by default. Off, the chat only says the Lead looks stuck, and you can send the next message to the Partner yourself.
+  - Pick the pair in the message box: its picker has **Lead** and **Partner** columns, **Next message: Partner** and one purpose for both. Any agent can be either side: local, Strata, Basalt or hosted.
+  - If both sides run on Basalt or Strata, each hand-over restarts that server with the other side's settings (seconds on Basalt, minutes on Strata).
+- The other workflows (**Lead + Reviewer**, **Lead + Implementer + Reviewer**, **Lead only**) keep the older **Start project** runs, which work through `PROJECT.md` one reviewed item at a time and save progress in `STATE.md`. Tandem has no project runs.
 
 </details>
 
@@ -79,7 +81,8 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 - Each worker gets its own model with its settings beside it. Save a setup as a preset and switch in one click. The padlock in Model Settings locks a worker so presets leave it alone.
 - **Purposes:** each worker has a purpose (General Communications, Research, Coding, Code Review, Web Development, Program Development or Default) that tunes its prompt, tools and settings. A new custom worker asks what it's for first. Prompts keep the hard rules first and stay the same between turns, so small models stay on track and the model can reuse its cache.
 - The chat's worker picker has a **Load** button beside each worker, so you can load its model from the message box.
-- Workflows under **Settings > Models & Agents**: **Lead + Reviewer** (the default) or **Lead + Implementer + Reviewer**.
+- Workflows under **Settings > Models & Agents**: **Tandem (Lead + Partner)**, **Lead + Reviewer**, **Lead + Implementer + Reviewer** or **Lead only**.
+- **Start with Basalt / Start with Strata:** at the top of any agent's model settings. Pick a preset or Custom, and that agent runs on that server, which starts (or restarts with those settings) before its turn.
 - **Model Hub:** browse Hugging Face models, see which fit your graphics card and memory, and download them.
 - **Remote API (optional):** any worker can use a hosted model through OpenRouter or another provider with your own key. Sort by price, pick which providers may serve it, and set a price limit. Local and hosted workers can be mixed.
 - **Unload all models** in the title bar frees everything that is loaded: chat models, the image model, speech models, Strata and Basalt.
@@ -130,7 +133,7 @@ A **Lead** plans the work, an optional **Implementer** writes the code, and a **
 - **Profile:** your picture, name, usage stats, a year of token activity and your PCs, in its own window.
 - **Strata:** if Strata (a separate local inference server) is installed, the **Strata** pill in the title bar starts it and shows its status. Its popover has presets (save and delete your own), a Context slider and an Engine section with every launch option (KV, drafting, MTP, KV resident, VRAM reserve, expert cache and more).
 - **Basalt:** a faster Strata engine for NVIDIA Blackwell cards, with its own pill. Its popover picks a model pack and preset, with Context up to 1M and every engine setting (KV, KV resident, draft tokens, RAM and VRAM reserve, RAM for experts).
-- **Their workers:** the app comes with a Strata worker ("Flash Next Fast") and a Basalt worker. Starting either from its pill picks its worker in Chat and Code, and a message to the worker starts its server if it is stopped. Only one of Strata, Basalt and the app's own models holds the GPU at a time. A connected PC or the phone can start either on the primary PC.
+- **Their workers:** any agent can run on Strata or Basalt with **Start with Strata / Basalt** in its model settings. The app also comes with a Strata worker ("Flash Next Fast") and a Basalt worker. Starting either from its pill picks its worker in Chat and Code, and a message to the worker starts its server if it is stopped. Only one of Strata, Basalt and the app's own models holds the GPU at a time. A connected PC or the phone can start either on the primary PC.
 - **Local API:** **Settings > Connections > Local API for my apps** lets apps on this PC use your workers and image models like an online AI service.
 
 </details>

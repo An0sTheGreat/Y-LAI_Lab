@@ -1,12 +1,25 @@
 # Y-LAI Lab reference
 
-Y-LAI Lab used to be called Agent Orchestrator. The old `Agent Orchestrator.exe` in `dist` still opens the app, and the data now lives in `%APPDATA%\Y-LAI Lab` (the old folder path still points there). The `AGENT_ORCHESTRATOR_*` variables keep the old name.
+Y-LAI Lab used to be called Agent Orchestrator. On a PC that had it, the old `Agent Orchestrator.exe` in `dist` still opens the app, and the data now lives in `%APPDATA%\Y-LAI Lab` (the old folder path still points there). The `AGENT_ORCHESTRATOR_*` variables keep the old name.
 
 ## Introduction
 
-Y-LAI Lab lets a set of small local language models build software together, one verified step at a time. Instead of asking one large model to write a whole project, it splits the work across three specialised roles served by llama.cpp on your own machine, and it refuses to move forward until an independent reviewer approves each step.
+Y-LAI Lab lets local language models work together on your own machine. Its main way of working is **Tandem**: a fast Lead does the work, and a stronger Partner takes over only when the Lead gets stuck, then hands the task back. The older workflows split a project across specialised roles (Planner, Implementer, Reviewer) and move forward only when an independent reviewer approves each step.
 
-## Description
+## Tandem workflow
+
+**Settings > Models & Agents > Workflow > Tandem (Lead + Partner)** (`AppSettings.WorkflowMode = "tandem"`). The agents read LEAD > PARTNER > VOICE; PARTNER (`roles.partner` in `config.json`) is a built-in agent with its own model settings, shown only in Tandem. With no model of its own it runs as the planner (`same_as`). The Implementer and Reviewer run as the planner, and there are no project runs: **Start project** is hidden, and the phone's `/api/code/{id}/start` is refused.
+
+- **The pair:** the message box picker has a **Lead** column and a **Partner** column of agents (the other side's pick greyed). Chat saves them as `ChatWorker` and `ChatPartner`; a Code conversation saves its `Worker` and `Partner`. A pick that no longer exists, or a Partner equal to the Lead, falls back to LEAD and PARTNER (PARTNER as Lead pairs with LEAD).
+- **Stuck** (engine, any tool loop of the Lead): a check (`run_checks`, or a test run recognised by its summary) failing twice with edits between; the repeat guard's first warning; the text-loop stop; or the step cap. A failure with no edit since the last one is not a new try.
+- **Hand-over:** with **Automatic swaps** on (`TandemAuto`, the default) the engine asks the launcher to make the Partner ready (`tandem_swap`) and the same conversation carries on on the Partner after a short hand-over note. When the check that got it stuck passes, it swaps back. At most two hand-overs per turn; if the Partner gets stuck too, the turn stops with "Both models got stuck". Off, the chat only says the Lead looks stuck, once.
+- **Next message: Partner** in the picker runs the next turn on the Partner (once).
+- **Purpose:** one for both. The Partner works under the Lead's purpose (the request's `purpose_from`).
+- **Status lines:** "Switching to <Partner>: <reason>", "Back to <Lead>: <reason>".
+
+**Start with Basalt / Start with Strata** (any agent, any workflow; `AppSettings.StartWith`): at the top of the agent's Model section. A switch picks the server; the dropdown picks one of its presets (followed while it exists; a deleted one's copy is kept and the page says so) or Custom (the pill's main rows: model, vision, uncensored or projection, context; the rest from the pill's current choices). While on, the agent talks to that server (the request's `role_remote`, applied by the engine in `role_settings`, also to roles that run as the planner), its own model settings greyed and kept. Before its turn the server is started, or restarted when it runs with other settings (a connected PC compares only the pack or model). When both Tandem sides use the same server, each hand-over restarts it: seconds on Basalt, minutes on Strata.
+
+## Project runs (the other workflows)
 
 You describe the goal, constraints, and completion criteria in a `PROJECT.md`. **Start project** (`python engine\orchestrator.py --project <folder> [--once]`) then runs the **lead project run**: the lead agent (the Planner role, `prompts/lead_project.txt`) works through `PROJECT.md` on its own with a Code turn's tools (list/read/search/write/replace files, `todo`, the sandboxed `run_command`, `run_checks`, `delegate` to fresh Implementer/Reviewer sub-agents, and the conversation's web search, utilities and skills when they are switched on; the launcher passes them as a Code request with `--request <request.json>`, and the project stays the first folder), verifies with `run_checks` (which returns the error details: file, line, message, command output, clipped to about 3,000 characters) and by reading files, and records each finished item with `record_progress(item, outcome)`, which appends `## Done: <item>` (time, outcome) to `STATE.md` and sets `Last done` in `HANDOFF.md`. `finish(summary)` ends the run with exit code 0 and the `## Project complete` section in `STATE.md`. The lead's input is `PROJECT.md`, `STATE.md` and a file inventory, so a new run resumes after the recorded items. `--once` stops after the first recorded item. `max_lead_steps` (default 200) caps the lead's model calls per run (each delegation keeps its own `max_tool_steps`); hitting it, or a fatal model error, prints an `ERROR:` line and exits 1. Long runs are kept workable by the in-request context compaction. The project folder may not overlap this folder. Its file tools reach the whole project root except `api_key.txt` and `.git`. The run's output streams into the Code conversation and shows the lead and its workers on their cards (the usual `loading`, `model`, `delta`, `usage`, `tool` events); each recorded item is a `task {id: item, outcome}` event followed by `task_end` and `task_start`, and `finish` emits `complete {summary}`.
 
@@ -193,6 +206,7 @@ The phone app (see [Phone app](phone-app.md)) talks to the PC's local server, wh
 | POST | `/api/worker/{role}/preset/apply` | Apply a preset (`preset/save` and `preset/delete` save and delete one). |
 | POST | `/api/worker/{role}/rename` | Rename a custom worker; 403 for a built-in. |
 | POST | `/api/worker/{role}/shown` | Show or hide it in Chat. |
+| POST | `/api/worker/{role}/startwith` | Start with Basalt or Strata: `kind` (`basalt`, `strata` or `""` for off) and `preset` (a name, `""` for Custom, left out for the pill's current choice); 400 with why. |
 | POST | `/api/worker/{role}/remove` | Remove a custom worker; 403 for a built-in. |
 | GET | `/api/models/local` | The local models, with favorites. |
 | GET | `/api/primary/models` | The models on the primary PC. |
@@ -203,7 +217,7 @@ The phone app (see [Phone app](phone-app.md)) talks to the PC's local server, wh
 | POST | `/api/code/new` | New Code conversation in a folder (`folder`, full path); 400 or 409 for an unusable folder. |
 | GET | `/api/code/{id}` | The Code snapshot: folder, run state, TODO, files, PROJECT.md; 404 for a non-Code conversation. |
 | POST | `/api/code/{id}/folder` | Use another folder for the project. |
-| POST | `/api/code/{id}/start` | Start the run (`restart: true` for a finished one); 409 with the desktop's reason when it can't. |
+| POST | `/api/code/{id}/start` | Start the run (`restart: true` for a finished one); 409 with the desktop's reason when it can't (in Tandem: no project runs). |
 | POST | `/api/code/{id}/once` | Turn the run-once switch on or off (`on`). |
 | GET | `/api/code/{id}/runlog` | The tail of the run log. |
 | POST | `/api/code/{id}/projectmd` | Save PROJECT.md. |
@@ -270,7 +284,7 @@ Role fallback: only the `planner` role (the base model) is required in `config.j
 
 `python engine\orchestrator.py --project <folder with config.json> --chat <request.json> --events --non-interactive` answers one chat turn instead of running the workflow. It needs only `config.json` in the project folder (no `PROJECT.md`, `STATE.md`, ...), plans no tasks, writes no workflow files or checkpoints, and never runs the configurator. Workers get tools only as the request's extras switch them on (see Search, tools and skills).
 
-`request.json` (UTF-8): `{"worker": "<role id>", "messages": [{"role": "user"|"assistant", "content": "..."}]}`. The last message must be the user's. `worker` is `planner` (the default), `implementer`, `reviewer` or a custom worker `id` (Specialists and Extra reviewers); a legacy `mode` field is ignored. The worker answers with `prompts/chat.txt` as the system prompt (plus its role section) and always has an optional `delegate(worker, brief, context?, files?, acceptance?)` tool: for a request that would benefit from a separate pass it hands a structured handoff to `implementer` or `reviewer`, which runs with a fresh context (`prompts/sub_<worker>.txt` + the handoff, including the web results the caller read this turn; the request's extras as tools, no file tools, no delegation) and returns its report (clipped to about 4,000 characters). At most 3 delegations per chat turn.
+`request.json` (UTF-8): `{"worker": "<role id>", "messages": [{"role": "user"|"assistant", "content": "..."}]}`. The last message must be the user's. Optional Tandem fields: `tandem` (`{"<lead>": {"deep": "<partner>", "auto": true}}`), `role_remote` (`{"<agent>": {"base_url", "model", "api_key_env", "timeout_seconds"}}` for agents set to Start with) and `purpose_from` (`{"<partner>": "<lead>"}`). `worker` is `planner` (the default), `implementer`, `reviewer`, `partner` or a custom worker `id` (Specialists and Extra reviewers); a legacy `mode` field is ignored. The worker answers with `prompts/chat.txt` as the system prompt (plus its role section) and always has an optional `delegate(worker, brief, context?, files?, acceptance?)` tool: for a request that would benefit from a separate pass it hands a structured handoff to `implementer` or `reviewer`, which runs with a fresh context (`prompts/sub_<worker>.txt` + the handoff, including the web results the caller read this turn; the request's extras as tools, no file tools, no delegation) and returns its report (clipped to about 4,000 characters). At most 3 delegations per chat turn.
 
 Finished replies in the Chat and Code views show as formatted Markdown (headings, bold and italic, lists, tables, quotes, code and links; links open in the browser, web and mail links only). While a reply streams it shows as plain text; **Copy reply** copies the Markdown source.
 

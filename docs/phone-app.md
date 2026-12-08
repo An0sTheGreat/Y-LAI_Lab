@@ -50,6 +50,7 @@ The desktop follows the phone: opening a conversation or sending a message on th
 - **Menu sections** in the left panel: Model Settings, Remote API, **Unload all models**, **Start/Stop Strata** and **Start/Stop Basalt**; Images; Skills, **Memory** (add, edit, delete), **Knowledge** (feeds, Fetch now, claims) and System Monitoring (this PC and your others).
 - **Strata and Basalt sheets**: the same as the PC's popovers. Pick, save and delete presets, set Context and every Engine setting. Starting either picks its worker in Chat and Code. Both start on the primary PC. On a PC connected to a primary, saving or deleting a preset is refused: the presets are the primary's, so change them there.
 - **Settings**: General, Appearance, Models, Agents (each worker's model settings, presets and the GPU estimate), Remote API, Plugins, Voice, Usage & tokens and About.
+- **Tandem**: Settings > Agents has the Tandem (Lead + Partner) workflow with Automatic swaps under it. In Tandem the options menu's Send to shows **Lead** and **Partner** columns of agents, with Next message: Partner. Each agent's page has **Start with Basalt** and **Start with Strata** with a preset (Custom's settings are changed on the PC). A Tandem Code chat has no project run.
 
 ## Gestures
 
