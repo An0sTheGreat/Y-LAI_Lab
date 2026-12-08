@@ -9263,5 +9263,33 @@ class TandemTests(unittest.TestCase):
         self.assertEqual((out, set(used)), ("DONE", {"planner-own"}))
 
 
+class TandemPartnerRoleTests(unittest.TestCase):
+    """The Tandem workflow's PARTNER agent (spec 2026-12-08-tandem-workflow): roles.partner, own model or same_as planner."""
+    PLANNER = {"base_url": "http://planner", "expected_model_contains": "qwen4"}
+
+    def test_partner_same_as_planner_uses_the_planner(self):
+        config = {"roles": {"planner": self.PLANNER, "partner": {"same_as": "planner"}}}
+        self.assertEqual(orchestrator.role_config(config, "partner"), self.PLANNER)
+        self.assertIsNone(orchestrator.chat_worker(config, "partner"))
+
+    def test_partner_with_its_own_model(self):
+        own = {"base_url": "http://partner", "api_key": "k", "expected_model_contains": "flash"}
+        config = {"roles": {"planner": self.PLANNER, "partner": own}}
+        self.assertEqual(orchestrator.role_config(config, "partner"), own)
+        client, _ = orchestrator.role_settings(config, "partner")
+        self.assertEqual(client.base_url, "http://partner")
+
+    def test_partner_missing_falls_back_to_the_planner(self):
+        config = {"roles": {"planner": self.PLANNER}}
+        self.assertEqual(orchestrator.role_config(config, "partner"), self.PLANNER)
+
+    def test_partner_is_no_custom_worker_id(self):
+        config = {"roles": {"planner": self.PLANNER}, "custom_workers": [{"id": "partner", "title": "P", "base_url": "http://x"}]}
+        self.assertEqual(orchestrator.custom_workers(config, warn=False), [])
+
+    def test_partner_is_not_a_delegate_target(self):
+        self.assertNotIn("partner", orchestrator.DELEGATE_TOOL["function"]["parameters"]["properties"]["worker"]["enum"])
+
+
 if __name__ == "__main__":
     unittest.main()

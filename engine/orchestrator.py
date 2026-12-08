@@ -1850,6 +1850,10 @@ def llama_ensure(client: ApiClient, role: str) -> str:
 
 
 BUILTIN_ROLES = ("planner", "implementer", "reviewer")
+# The Tandem workflow's PARTNER (spec 2026-12-08-tandem-workflow): only a Tandem partner (a hand-over's deep side or a
+# "Next message: Partner" turn), never a delegate, a reviewer or a project role. Falls back to the planner like the helpers.
+PARTNER = "partner"
+TALK_ROLES = (*BUILTIN_ROLES, PARTNER)  # the built-in roles a Chat or Code turn may address
 
 
 def custom_workers(config: dict[str, Any], warn: bool = False) -> list[dict[str, Any]]:
@@ -1866,7 +1870,7 @@ def custom_workers(config: dict[str, Any], warn: bool = False) -> list[dict[str,
         skip("list", "custom_workers must be an array")
         return []
     workers: list[dict[str, Any]] = []
-    ids: set[str] = set(BUILTIN_ROLES) | set(config.get("roles") or {})
+    ids: set[str] = set(TALK_ROLES) | set(config.get("roles") or {})
     titles: set[str] = set(BUILTIN_ROLES)
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
@@ -1942,7 +1946,7 @@ def role_config(config: dict[str, Any], role: str) -> dict[str, Any] | None:
     """A built-in role's settings: the Implementer/Reviewer (and Voice) fall back to the Planner (the base model)
     when missing from config roles or marked "same_as": "planner"; None when neither is configured."""
     roles = config.get("roles") or {}
-    if role in ("implementer", "reviewer", "voice") and (role not in roles or (roles[role] or {}).get("same_as") == "planner"):
+    if role in ("implementer", "reviewer", "voice", PARTNER) and (role not in roles or (roles[role] or {}).get("same_as") == "planner"):
         role = "planner"
     return roles.get(role)
 
@@ -1973,7 +1977,7 @@ def request_defaults(client: ApiClient, sampling: dict[str, Any]) -> dict[str, A
 
 def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[str, Any]]:
     """Client + sampling for a built-in role (with the Planner fallback), or for a custom worker when `role` is its id."""
-    settings = role_config(config, role) if role in (*BUILTIN_ROLES, "voice") else (config.get("roles") or {}).get(role)
+    settings = role_config(config, role) if role in (*TALK_ROLES, "voice") else (config.get("roles") or {}).get(role)
     if settings is None:
         settings = next((w for w in custom_workers(config) if w["id"] == role), None)
     if settings is None:
@@ -4480,7 +4484,7 @@ def chat_messages(request: dict[str, Any], pictures_as_calls: bool = True) -> li
 def chat_worker(config: dict[str, Any], role: str) -> dict[str, Any] | None:
     """The custom worker with this id, None for a built-in role; raises for an unknown or unconfigured one."""
     worker = next((w for w in custom_workers(config) if w["id"] == role), None)
-    if role not in (*BUILTIN_ROLES, "voice") and not worker:  # voice: the launcher's calls; never a delegate
+    if role not in (*TALK_ROLES, "voice") and not worker:  # voice: the launcher's calls; never a delegate
         raise WorkflowError(f"Unknown chat worker {role!r}")
     if not worker and role_config(config, role) is None:
         raise WorkflowError(f"Chat worker {role!r} is missing from config roles (and there is no planner to fall back to)")
@@ -7594,7 +7598,7 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     if action == "chat" and (not messages or messages[-1]["role"] != "user"):
         raise WorkflowError("Code request needs messages ending with a user message")
     role = str(request.get("worker") or "planner")
-    if action == "chat" and role not in BUILTIN_ROLES and all(w["id"] != role for w in custom_workers(config)):
+    if action == "chat" and role not in TALK_ROLES and all(w["id"] != role for w in custom_workers(config)):
         role = "planner"
     chat_worker(config, role)
     refuse_hosted_after_memory(config, role, request)  # a chat memory touched before it had a folder
