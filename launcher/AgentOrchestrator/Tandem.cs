@@ -59,7 +59,8 @@ internal static class Tandem
     {
         if (!exists(agent))
             return Task.FromResult(JsonSerializer.Serialize(new { id, ok = false, error = $"{agent} is not an agent" }));
-        var pack = packs.FirstOrDefault(p => Path.GetFileName(p).Equals(model, StringComparison.OrdinalIgnoreCase))
+        var pack = packs.FirstOrDefault(p => model.Length > 0 && (Basalt.PackName(p).Equals(model, StringComparison.OrdinalIgnoreCase) ||
+                                                                  Path.GetFileName(p).Equals(model, StringComparison.OrdinalIgnoreCase)))
             ?? (s.Tandem.GetValueOrDefault(agent)?.FastPack is { Length: > 0 } fast ? fast : defaultPack);
         return Ready(id, agent, pack, kind, basalt, strata, local);
     }
@@ -180,11 +181,12 @@ internal static class Tandem
         Task<string> ReadyAs(string agent, string model) => ReadyAnswer("r", agent, model, s, Exists, Kind, packs, @"W:\m\Default.basalt",
             pack => { asked.Add("basalt " + pack); return Task.FromResult(Basalt.PackName(pack)); }, () => Task.FromResult("served-strata"), a => { asked.Add("local " + a); return Task.CompletedTask; });
         asked.Clear();
-        Assert(ReadyAs("cw-basalt", "Flash Next.basalt").Result == """{"id":"r","ok":true,"model":"Flash Next"}"""
+        Assert(ReadyAs("cw-basalt", "Flash Next").Result == """{"id":"r","ok":true,"model":"Flash Next"}"""  // as Basalt's /health names it
+            && ReadyAs("cw-basalt", "Flash Next.basalt").Result == """{"id":"r","ok":true,"model":"Flash Next"}"""  // as /v1/models names it
             && ReadyAs("cw-basalt", "gone.basalt").Result == """{"id":"r","ok":true,"model":"Qwen4"}"""
             && ReadyAs("planner", "x").Result == """{"id":"r","ok":true}""" && ReadyAs("cw-strata", "x").Result == """{"id":"r","ok":true,"model":"served-strata"}"""
             && ReadyAs("nobody", "x").Result == """{"id":"r","ok":false,"error":"nobody is not an agent"}"""
-            && asked.SequenceEqual([@"basalt W:\m\Flash Next.basalt", @"basalt W:\m\Qwen4.basalt", "local planner"]), "tandem_ready: " + string.Join("|", asked));
+            && asked.SequenceEqual([@"basalt W:\m\Flash Next.basalt", @"basalt W:\m\Flash Next.basalt", @"basalt W:\m\Qwen4.basalt", "local planner"]), "tandem_ready: " + string.Join("|", asked));
         s.Tandem.Remove("cw-basalt");
         asked.Clear();
         Assert(ReadyAs("cw-basalt", "").Result == """{"id":"r","ok":true,"model":"Default"}""" && asked.SequenceEqual([@"basalt W:\m\Default.basalt"]), "tandem_ready: no fast pack: the default");
