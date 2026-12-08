@@ -307,6 +307,7 @@ internal sealed class AppSettings
     public string LinkOpen { get; set; } = "";
     // The most browser tabs the model opens on its own (Follow the model): 3 to 10; 0 = unlimited. The user's own are extra.
     public int FollowTabs { get; set; } = 5;
+    public double StatsHeight { get; set; } = 380; // the server stats panel's height (its top edge drags it)
     public bool ShowFooterPath { get; set; } = true; // the status bar's folder path (the eye beside it hides it)
     public bool HideSettingHints { get; set; } // the Settings window shows only each setting's title and control, not its description
     // Centered conversations: the context ring keeps its card open beside the conversation until clicked again.

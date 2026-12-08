@@ -2519,11 +2519,18 @@
             </Border>
         </Grid>
 
-        <!-- Server stats (MainWindow.ServerStats): rises from the status bar; the page and the toasts make room. The body keeps
-             its height and top edge, so it slides up with the panel's top. -->
+        <!-- Server stats (MainWindow.ServerStats): rises from the status bar; the page and the toasts make room. A console per
+             running server (the Terminal page's xterm.js); the body stretches with the panel, as a native view can't be clipped. -->
         <Border x:Name="StatsPanel" Grid.Row="2" Grid.Column="1" VerticalAlignment="Bottom" Height="0" Visibility="Collapsed" ClipToBounds="True"
-                Background="{DynamicResource TitleBackground}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" SizeChanged="StatsPanel_SizeChanged">
-            <UniformGrid x:Name="StatsBody" Rows="1" Height="309" Margin="14,10" VerticalAlignment="Top" />
+                Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" SizeChanged="StatsPanel_SizeChanged">
+            <DockPanel>
+                <!-- The top edge drags the height (saved) -->
+                <Thumb x:Name="StatsGrip" DockPanel.Dock="Top" Height="6" Cursor="SizeNS" DragDelta="StatsGrip_DragDelta" DragCompleted="StatsGrip_DragCompleted"
+                       ToolTip="Drag to resize">
+                    <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent" /></ControlTemplate></Thumb.Template>
+                </Thumb>
+                <UniformGrid x:Name="StatsBody" Rows="1" Margin="10,0,4,10" />
+            </DockPanel>
         </Border>
 
         <!-- Toasts (MainWindow.Toast): newest at the bottom, just above the status bar -->

@@ -1,11 +1,14 @@
 ﻿using System.Globalization;
 using System.IO;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace AgentOrchestrator;
 
@@ -124,13 +127,28 @@ public partial class MainWindow
 {
     // Where Strata writes each preset's server log; --basalt-smoke points it at its own folder.
     internal static string StrataLogs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Strata", "runtime");
-    private const double StatsHeight = 330;
     private const int StatsRows = 8;
     private readonly ServerStats _basaltStats = new(false), _strataStats = new(true);
     private DispatcherTimer? _statsTimer;
     private bool _statsOpen;
 
+    // A console per server, in this order: the Terminal page's xterm.js in a WebView2 under the Terminal page's header strip.
+    // Made when the panel opens, disposed when it has closed.
+    private static readonly string[] StatsKeys = ["Strata", "Basalt", "Note"];
+    private readonly Dictionary<string, StatsConsole> _statsConsoles = [];
+
+    private sealed class StatsConsole
+    {
+        public readonly DockPanel Root = new();
+        public readonly TextBlock Title = new(), Folder = new();
+        public WebView2? Web;
+        public bool Ready;
+        public string Text = "", Sent = "", Plain = "";
+    }
+
     private void StatsToggle_Click(object sender, RoutedEventArgs e) => SetStats(!_statsOpen);
+
+    private double StatsTarget => Math.Clamp(_settings.StatsHeight, 160, Math.Max(160, ActualHeight * 0.75));
 
     // Rises or sinks over 240 ms as the sidebar slides (at once when Windows' animations are off); the page above makes room.
     private void SetStats(bool open)
@@ -150,13 +168,17 @@ public partial class MainWindow
             _basaltStats.Close();
             _strataStats.Close();
         }
-        var slide = new DoubleAnimation(open ? StatsHeight : 0, TimeSpan.FromMilliseconds(SystemParameters.ClientAreaAnimation ? 240 : 0)) { EasingFunction = Decelerate };
+        var slide = new DoubleAnimation(open ? StatsTarget : 0, TimeSpan.FromMilliseconds(SystemParameters.ClientAreaAnimation ? 240 : 0)) { EasingFunction = Decelerate };
         slide.Completed += (_, _) =>
         {
             if (_statsOpen)
                 return;
             StatsPanel.Visibility = Visibility.Collapsed;
             StatsRoom(0); // its border kept 1 px to the end
+            foreach (var c in _statsConsoles.Values)
+                c.Web?.Dispose();
+            _statsConsoles.Clear();
+            StatsBody.Children.Clear();
         };
         StatsPanel.BeginAnimation(HeightProperty, slide);
     }
@@ -169,12 +191,23 @@ public partial class MainWindow
         ToastStack.Margin = new Thickness(0, 0, 20, 16 + height);
     }
 
+    // The top edge: dragging up makes it taller; the height is saved when the drag ends.
+    private void StatsGrip_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        var height = Math.Clamp(StatsPanel.ActualHeight - e.VerticalChange, 160, Math.Max(160, ActualHeight * 0.75));
+        StatsPanel.BeginAnimation(HeightProperty, null);
+        StatsPanel.Height = height;
+        _settings.StatsHeight = height;
+    }
+
+    private void StatsGrip_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => _settings.Save();
+
     // A column per running server (side by side when both run); a connected PC's servers run on the primary PC, so their logs are there.
     private void DrawStats()
     {
         var now = DateTime.Now;
         var connected = _settings.ShareHost.Length > 0;
-        var columns = new List<StackPanel>();
+        var shown = new List<string>();
         foreach (var (name, running, stats, dir, pattern) in new[]
         {
             ("Strata", _strataState != "off", _strataStats, StrataLogs, "launch-*.server.log"),
@@ -185,63 +218,145 @@ public partial class MainWindow
             {
                 stats.Close();
                 if (running)
-                    columns.Add(StatsNote(name, name + " runs on the primary PC: its live stats show there."));
-                continue;
+                    SetConsole(name, name.ToUpperInvariant() + " LIVE", "", [(name + " runs on the primary PC: its live stats show there.", "Muted")]);
+                else
+                    continue;
             }
-            stats.Poll(dir, pattern, now);
-            columns.Add(StatsColumn(name, name == "Strata" ? _strataModel : _basaltModel, stats, dir, now));
+            else
+            {
+                stats.Poll(dir, pattern, now);
+                StatsColumn(name, name == "Strata" ? _strataModel : _basaltModel, stats, dir, now);
+            }
+            shown.Add(name);
         }
-        if (columns.Count == 0)
-            columns.Add(StatsNote("Server stats", "No server is running. Start Strata or Basalt from the sidebar to see live numbers here."));
-        StatsBody.Columns = columns.Count;
-        StatsBody.Children.Clear();
-        columns.ForEach(c => StatsBody.Children.Add(c));
+        if (shown.Count == 0)
+        {
+            SetConsole("Note", "SERVER STATS", "", [("No server is running. Start Strata or Basalt from the sidebar to see live numbers here.", "Muted")]);
+            shown.Add("Note");
+        }
+        foreach (var (key, c) in _statsConsoles)
+            c.Root.Visibility = shown.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
+        StatsBody.Columns = shown.Count;
     }
 
     private static readonly CultureInfo StatsCulture = CultureInfo.InvariantCulture;
 
     // What basalt-stats.ps1 printed, line for line; speeds green from 80 tok/s, amber from 50, red below.
-    private StackPanel StatsColumn(string name, string model, ServerStats s, string dir, DateTime now)
+    private void StatsColumn(string name, string model, ServerStats s, string dir, DateTime now)
     {
-        var column = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-        Brush Speed(double v) => v >= 80 ? StrataGreen : v >= 50 ? StrataAmber : StrataStopBrush;
-        StatsLine(column, $" {name.ToUpperInvariant()} LIVE", "Accent");
-        StatsLine(column, " " + (s.LogPath.Length > 0 ? Path.GetFileName(s.LogPath) : "waiting for a log in " + dir) + "   " + now.ToString("HH:mm:ss", StatsCulture), "Muted");
-        StatsLine(column, " " + (s.Strata ? (model + "  " + s.Info).Trim() : s.Info.Length > 0 ? s.Info : model), "Muted");
+        var lines = new List<(string, object)>();
+        object Speed(double v) => v >= 80 ? StrataGreen : v >= 50 ? StrataAmber : StrataStopBrush;
+        lines.Add((s.Strata ? (model + "  " + s.Info).Trim() : s.Info.Length > 0 ? s.Info : model, "Muted"));
         if (s.Now is { } live)
-            StatsLine(column, " " + live.Text, live.Tps < 0 ? "Muted" : Speed(live.Tps), 8);
+            lines.Add((live.Text, live.Tps < 0 ? "Muted" : Speed(live.Tps)));
         else
-            StatsLine(column, " idle         last activity " + (s.Last == default ? "-" : s.Last.ToString("HH:mm:ss", StatsCulture)), "Muted", 8);
-        if (s.Replies.Count > 0)
-            StatsLine(column, s.Average(out var avg), Speed(avg));
-        else
-            StatsLine(column, " AVERAGE  no finished replies yet", "Muted");
-        StatsLine(column, "   time    tokens   tok/s  drafts   dl     hit   pcie    ttft  end      prompt (cached)", "Muted", 8);
+            lines.Add(("idle         last activity " + (s.Last == default ? "-" : s.Last.ToString("HH:mm:ss", StatsCulture)), "Muted"));
+        lines.Add(s.Replies.Count > 0 ? (s.Average(out var avg).TrimStart(), Speed(avg)) : ("AVERAGE  no finished replies yet", "Muted"));
+        lines.Add(("", "Muted"));
+        lines.Add(("  time    tokens   tok/s  drafts   dl     hit   pcie    ttft  end      prompt (cached)", "Muted"));
         foreach (var r in s.Replies.TakeLast(StatsRows).Reverse())
-            StatsLine(column, r.Row(), Speed(r.Tps));
-        StatsLine(column, " ALERTS", s.Alerts.Count > 0 ? StrataStopBrush : "Muted", 8);
+            lines.Add((r.Row().Substring(1), Speed(r.Tps)));
+        lines.Add(("", "Muted"));
+        lines.Add(("ALERTS", s.Alerts.Count > 0 ? StrataStopBrush : "Muted"));
         foreach (var alert in s.Alerts)
-            StatsLine(column, " " + alert, StrataStopBrush);
-        return column;
+            lines.Add((alert, StrataStopBrush));
+        var folder = (s.LogPath.Length > 0 ? Path.GetFileName(s.LogPath) : "waiting for a log in " + dir) + "   " + now.ToString("HH:mm:ss", StatsCulture);
+        SetConsole(name, name.ToUpperInvariant() + " LIVE", folder, lines);
     }
 
-    private StackPanel StatsNote(string title, string text)
+    // The lines as the console shows them: each in its colour (a Brush, or a theme brush's key), not wrapped, the screen redrawn.
+    private void SetConsole(string key, string title, string folder, List<(string Text, object Brush)> lines)
     {
-        var column = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-        StatsLine(column, " " + title.ToUpperInvariant(), "Accent");
-        StatsLine(column, " " + text, "Muted", 8);
-        return column;
+        var c = StatsConsoleFor(key);
+        c.Title.Text = title;
+        c.Folder.Text = folder;
+        c.Plain = string.Join("\n", lines.Select(l => l.Text));
+        c.Text = "\x1b[?25l\x1b[?7l\x1b[H\x1b[2J\x1b[3J" + string.Join("\r\n", lines.Select(l =>
+            ((l.Brush as SolidColorBrush ?? TryFindResource((string)l.Brush) as SolidColorBrush) is { } b ? $"\x1b[38;2;{b.Color.R};{b.Color.G};{b.Color.B}m" : "") + l.Text + "\x1b[0m"));
+        WriteConsole(c);
     }
 
-    // brush: a Brush, or a theme brush's key.
-    private void StatsLine(Panel column, string text, object brush, double gap = 0)
+    private void WriteConsole(StatsConsole c)
     {
-        var line = new TextBlock { Text = text, FontFamily = (FontFamily)FindResource("MonoFont"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, gap, 0, 0) };
-        if (brush is string key)
-            line.SetResourceReference(TextBlock.ForegroundProperty, key);
-        else
-            line.Foreground = (Brush)brush;
-        column.Children.Add(line);
+        if (!c.Ready || c.Text == c.Sent || c.Web?.CoreWebView2 is not { } core)
+            return;
+        core.PostWebMessageAsJson(JsonSerializer.Serialize(new { t = "o", d = c.Text }));
+        c.Sent = c.Text;
+    }
+
+    // The Terminal page's look: its header strip (the chevron hides the panel), then the bordered card holding xterm.js.
+    private StatsConsole StatsConsoleFor(string key)
+    {
+        if (_statsConsoles.TryGetValue(key, out var c))
+            return c;
+        c = _statsConsoles[key] = new StatsConsole();
+        var head = new DockPanel { Margin = new Thickness(7, 8, 7, 6) };
+        var close = new Button { Style = (Style)FindResource("GhostButton"), Width = 26, Height = 26, Padding = new Thickness(0), Margin = new Thickness(-6, 0, 4, 0),
+            ToolTip = "Hide server stats", Content = new TextBlock { Text = "", Style = (Style)FindResource("RailGlyph"), FontSize = 12 } };
+        System.Windows.Automation.AutomationProperties.SetName(close, "Hide server stats");
+        close.Click += (_, _) => SetStats(false);
+        DockPanel.SetDock(close, Dock.Left);
+        c.Title.Style = (Style)FindResource("SectionHeader");
+        c.Title.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(c.Title, Dock.Left);
+        c.Folder.Margin = new Thickness(12, 0, 8, 0);
+        c.Folder.FontSize = 11.5;
+        c.Folder.VerticalAlignment = VerticalAlignment.Center;
+        c.Folder.TextTrimming = TextTrimming.CharacterEllipsis;
+        c.Folder.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        head.Children.Add(close);
+        head.Children.Add(c.Title);
+        head.Children.Add(c.Folder);
+        DockPanel.SetDock(head, Dock.Top);
+        var host = new Grid();
+        var card = new Border { Margin = new Thickness(0, 0, 6, 0), BorderThickness = new Thickness(1), Padding = new Thickness(8, 6, 2, 6), Child = host };
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.BackgroundProperty, "Card");
+        card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
+        c.Root.Children.Add(head);
+        c.Root.Children.Add(card);
+        StatsBody.Children.Insert(_statsConsoles.Keys.Count(k => Array.IndexOf(StatsKeys, k) < Array.IndexOf(StatsKeys, key)), c.Root);
+        StartConsole(c, host);
+        return c;
+    }
+
+    private async void StartConsole(StatsConsole c, Grid host)
+    {
+        try
+        {
+            var web = c.Web = new WebView2 { CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = Path.Combine(AppSettings.DataRoot, "browser") } };
+            host.Children.Add(web);
+            await web.EnsureCoreWebView2Async();
+            web.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            web.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            web.CoreWebView2.WebMessageReceived += (_, a) =>
+            {
+                if (!a.WebMessageAsJson.Contains("\"t\":\"ready\""))
+                    return;
+                c.Ready = true;
+                c.Sent = "";
+                WriteConsole(c);
+            };
+            web.DefaultBackgroundColor = System.Drawing.Color.Transparent;
+            // Read only: no cursor, no keys, and it doesn't take the focus from the chat
+            web.NavigateToString(TerminalPage(Resource("xterm.css"), Resource("xterm.js"), Resource("addon-fit.js"), TerminalTheme())
+                .Replace("cursorBlink: true", "cursorBlink: false, disableStdin: true").Replace("term.focus();", ""));
+        }
+        catch (Exception x) when (x is WebView2RuntimeNotFoundException or InvalidOperationException or System.Runtime.InteropServices.COMException or IOException or ObjectDisposedException)
+        {
+            host.Children.Clear();
+            var note = new TextBlock { Text = "The console could not start: " + x.Message, Margin = new Thickness(12), TextWrapping = TextWrapping.Wrap };
+            note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            host.Children.Add(note);
+            c.Web = null;
+        }
+    }
+
+    // After a theme change (with the terminal's).
+    private void RefreshStatsTheme()
+    {
+        foreach (var c in _statsConsoles.Values)
+            c.Web?.CoreWebView2?.PostWebMessageAsJson($$"""{"t":"theme","theme":{{TerminalTheme()}}}""");
     }
 
     // ---- --basalt-smoke, first: the gauge lifts the panel; no server shows the note; Basalt's log (a reply appended while open)
@@ -250,8 +365,9 @@ public partial class MainWindow
     internal async Task<bool> ServerStatsSmoke()
     {
         bool Fail(string why) { Console.Error.WriteLine("server-stats-smoke: " + why); return false; }
-        string Shown() => string.Join("\n", StatsBody.Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<TextBlock>()).Select(t => t.Text));
+        string Shown() => string.Join("\n", _statsConsoles.Values.Where(c => c.Root.Visibility == Visibility.Visible).Select(c => c.Title.Text + "  " + c.Folder.Text + "\n" + c.Plain));
         var strataLogs = StrataLogs;
+        var statsHeight = _settings.StatsHeight;
         var tmp = Path.Combine(Path.GetTempPath(), "server-stats-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmp);
         Directory.CreateDirectory(LogsRoot);
@@ -262,7 +378,7 @@ public partial class MainWindow
             (_basaltState, _strataState) = ("off", "off");
             SmokeClick(StatsToggle);
             await Task.Delay(500);
-            if (StatsPanel.ActualHeight < StatsHeight - 1 || MainView.Margin.Bottom < StatsHeight - 1)
+            if (StatsPanel.ActualHeight < StatsTarget - 1 || MainView.Margin.Bottom < StatsTarget - 1)
                 return Fail($"the panel did not rise: {StatsPanel.ActualHeight}, {MainView.Margin.Bottom}");
             if (!Shown().Contains("No server is running"))
                 return Fail("no empty note: " + Shown());
@@ -280,6 +396,12 @@ public partial class MainWindow
                          "drafts 65%", "cache hit 98.5%", "2 replies, 2,951 tokens", "11657 (8096)", "error: out of memory" })
                 if (!shown.Contains(want))
                     return Fail($"Basalt's column lacks \"{want}\": {shown}");
+            // the Terminal page's console draws it
+            var basalt = _statsConsoles["Basalt"];
+            for (var i = 0; i < 40 && !(basalt.Ready && basalt.Sent == basalt.Text); i++)
+                await Task.Delay(250);
+            if (!basalt.Ready || basalt.Web is null || basalt.Sent != basalt.Text || !basalt.Text.Contains("\x1b[38;2;"))
+                return Fail($"Basalt's console did not draw: ready {basalt.Ready}, web {basalt.Web is not null}");
             File.AppendAllLines(basaltLog, ["[server] s1 done  pp=100/0c 0.1s  tg=50 50.0t/s  ttft=0.1s  end=length  hit=90.0%  pcie=1.0%"]);
             await Task.Delay(800);
             if (!Shown().Contains("3 replies") || Shown().Contains("GENERATING"))
@@ -310,6 +432,11 @@ public partial class MainWindow
             await Task.Delay(800);
             if (StatsBody.Columns != 1 || Shown().Contains("BASALT"))
                 return Fail("Basalt stopped but its column stayed: " + Shown());
+            var before = StatsPanel.ActualHeight; // dragging the top edge up 40 px
+            StatsGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(0, -40) { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
+            await Task.Delay(100);
+            if (Math.Abs(StatsPanel.ActualHeight - before - 40) > 1 || Math.Abs(_settings.StatsHeight - StatsPanel.ActualHeight) > 1 || Math.Abs(MainView.Margin.Bottom - StatsPanel.ActualHeight) > 1)
+                return Fail($"the drag did not resize: {before} -> {StatsPanel.ActualHeight}, saved {_settings.StatsHeight}, room {MainView.Margin.Bottom}");
             SmokeClick(StatsToggle);
             await Task.Delay(500);
             if (StatsPanel.Visibility != Visibility.Collapsed || MainView.Margin.Bottom != 0 || _statsTimer!.IsEnabled)
@@ -319,6 +446,7 @@ public partial class MainWindow
         finally
         {
             (_basaltState, _strataState, StrataLogs) = ("off", "off", strataLogs);
+            _settings.StatsHeight = statsHeight;
             if (_statsOpen)
                 SetStats(false);
             try { Directory.Delete(tmp, true); }
