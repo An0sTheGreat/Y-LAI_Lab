@@ -45,14 +45,41 @@ export function sendPayload(id, text, attachments) {
 
 // The options sheet's granted tools (the open conversation's GrantedTools): a chip each, its plain name and an × that turns it
 // off from the next turn. el: h (a stand-in in Node).
-// The Tandem workflow's picker: Lead and Partner columns of the listed agents, the other side's pick disabled; null outside Tandem.
-export const TANDEM_NOTE = 'In Tandem mode, only agents are shown here. Set them up in Model settings.';
-export function tandemColumns(o) {
-  if (!o.tandem) return null;
-  const col = (title, key, picked, other) => ({ title, key,
-    rows: o.workers.map(w => ({ role: w.role, name: w.name, on: w.role === picked, disabled: w.role === other })) });
-  return [col('Lead', 'worker', o.tandem.lead, o.tandem.partnerRole), col('Partner', 'partner', o.tandem.partnerRole, o.tandem.lead)];
+// The chat box picker (the PC's): a column per role of the workflow, each listing every agent; any agent can fill any role.
+// key: the POST /api/composer field a pick in that column sets (worker is the Lead).
+export const ROLES = { lead: ['Lead', 'worker'], partner: ['Partner', 'partner'], reviewer: ['Reviewer', 'reviewer'], implementer: ['Implementer', 'implementer'] };
+export const WORKFLOW_ROLES = { solo: ['lead'], tandem: ['lead', 'partner'], dual: ['lead', 'reviewer'], tri: ['lead', 'implementer', 'reviewer'] };
+const PROJECT_NOTE = {
+  dual: 'Projects: the lead does the work, then the reviewer checks it.',
+  tri: 'Projects: the lead plans, the implementer builds each step, the reviewer checks it.',
+};
+
+// The picker's state from GET /api/composer: the workflow, its columns, the notes under them and the purpose label.
+export function pickerModel(o) {
+  const workflow = o.workflow || 'solo', roles = { lead: o.worker, ...o.roles };
+  const nameOf = r => o.workers.find(w => w.role === r)?.name || r;
+  const columns = WORKFLOW_ROLES[workflow].map(id => ({ id, title: ROLES[id][0], key: ROLES[id][1],
+    rows: o.workers.map(w => ({ role: w.role, name: w.name, detail: w.detail || '', engine: w.engine || '', on: w.role === roles[id] })) }));
+  const notes = [];
+  const solo = workflow === 'tandem' && roles.partner === roles.lead;
+  if (workflow === 'tandem') notes.push(solo ? { text: `Same agent on both sides: ${nameOf(roles.lead)} works alone.`, accent: true }
+    : { text: 'Pick the same agent on both sides and the lead works alone.' });
+  if (PROJECT_NOTE[workflow]) notes.push({ text: PROJECT_NOTE[workflow] });
+  if (!solo) {
+    const picked = WORKFLOW_ROLES[workflow].map(id => roles[id]).filter(Boolean);
+    for (const r of new Set(picked.filter((r, i) => picked.indexOf(r) !== i))) notes.push({ text: `${nameOf(r)} fills more than one role: it plays each in turn.` });
+  }
+  return {
+    workflow, columns, notes, solo,
+    workflows: (o.workflows || []).filter(w => w.id !== 'tri' || o.projects),
+    lead: roles.lead, partner: workflow === 'tandem' && !solo ? roles.partner : null, // the Next message switch's partner
+    purposeFor: workflow === 'tandem' && !solo ? [roles.lead, roles.partner] : [roles.lead],
+    purposeLabel: workflow === 'tandem' ? 'Purpose · lead and partner' : `${nameOf(roles.lead)}'s purpose`,
+    chip: workflow === 'tandem' && !solo ? `${nameOf(roles.lead)} ⇄ ${nameOf(roles.partner)}` : nameOf(roles.lead) || 'Lead',
+  };
 }
+// An engine badge's tint class: Basalt, Strata, llama.cpp or API.
+export const engineClass = e => 'eng ' + (e || '').toLowerCase().replace(/[^a-z]/g, '');
 
 export const drawGranted = (granted, set, el = h) => granted.map(g =>
   el('span', { class: 'chip' }, g.name, el('button', { class: 'x', 'aria-label': 'Turn off ' + g.name, onclick: () => set({ ungrant: g.tool }) }, '×')));
@@ -61,7 +88,7 @@ const EFFORT = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', h
 
 /* ---------- the composer ---------- */
 if (typeof document !== 'undefined') {
-  const { fail, toast, closeOverlays } = await import('./main.js');
+  const { fail, toast, closeOverlays, go } = await import('./main.js');
   const chat = await import('./chat.js');
   const $ = s => document.querySelector(s);
   const box = $('#chatbox'), pop = $('#skillpop'), picker = $('#photoinput'), strip = $('#attachrow'), sendBtn = $('#sendbtn');
@@ -83,21 +110,18 @@ if (typeof document !== 'undefined') {
     document.querySelectorAll('[data-opt]').forEach(sw => sw.classList.toggle('on', !!o[sw.dataset.opt]));
     $('#visionchip').classList.toggle('on', o.vision);
     $('#researchchip').classList.toggle('on', !!o.research);
-    const nameOf = r => o.workers.find(w => w.role === r)?.name || r;
-    $('#workerchip span').textContent = o.tandem ? `${nameOf(o.tandem.lead)} ⇄ ${o.tandem.partner}` : nameOf(o.worker) || 'Lead';
+    const m = pickerModel(o), nameOf = r => o.workers.find(w => w.role === r)?.name || r;
+    $('#workerchip span').textContent = m.chip;
     drawPurpose(o);
-    $('#tandemrow').hidden = !o.tandem; // Tandem mode's hand-over: only while the target has Tandem on with a partner
-    if (o.tandem) $('[data-tandem-next]').textContent = 'Next message: ' + o.tandem.partner;
+    $('#tandemrow').hidden = !m.partner; // Tandem's hand-over: only with a partner other than the lead
+    if (m.partner) $('[data-tandem-next]').textContent = 'Next message: ' + nameOf(m.partner);
     $('#grantedrow').hidden = !o.granted?.length;
     $('#grantedchips').replaceChildren(...drawGranted(o.granted || [], set));
     if (!workerPop.classList.contains('hidden')) drawWorkers();
     $('#effortchip span').textContent = 'Effort: ' + (EFFORT[o.effort] || 'Default');
     $('#effortseg').replaceChildren(...['', ...o.efforts].map(v =>
       h('button', { class: v === o.effort ? 'on' : null, dataset: { segOn: v } }, EFFORT[v] || 'Default')));
-    const cols = tandemColumns(o);
-    if (cols) $('#workerchips').replaceChildren(tandemPicker(cols, () => {}));
-    else $('#workerchips').replaceChildren(...o.workers.map(w =>
-      h('button', { class: w.role === o.worker ? 'chip on' : 'chip', onclick: () => set({ worker: w.role }) }, ...(w.role === o.worker ? [icon('orb', 'ic sm'), ' '] : []), w.name)));
+    $('#workerchips').replaceChildren(roleColumns(m, () => {}), ...pickerNotes(m)); // the options sheet's SEND TO
     $('#skillchips').replaceChildren(...o.skills.map(s =>
       h('button', { class: s.on ? 'chip on' : 'chip', onclick: () => set({ skills: [{ name: s.name, on: !s.on }] }) }, icon('layers', 'ic sm'), ' ' + s.name)));
     const g = o.imageGen, b = sizeBoxes(g);
@@ -139,20 +163,41 @@ if (typeof document !== 'undefined') {
 
   // The agent chip's menu: the composer's workers, the current one ticked; a pick sets it for the next send.
   const workerPop = $('#workerpop');
-  // Two columns (Lead, Partner), the note under them, and (both sides on Strata) the restart line.
-  function tandemPicker(cols, close) {
-    return h('div', { class: 'tandempick' }, h('div', { class: 'tandemcols' }, ...cols.map(c => h('div', { class: 'tandemcol' },
-      h('p', { class: 'skillpop-head' }, c.title), ...c.rows.map(r =>
-        h('button', { class: r.on ? 'on' : null, role: 'menuitem', disabled: r.disabled || null,
-          onclick: () => { close(); if (!r.on) set({ [c.key]: r.role }); } }, h('b', null, r.name), ...(r.on ? [icon('check', 'ic sm')] : [])))))),
-      h('small', { class: 'muted' }, TANDEM_NOTE), opts.tandem?.strata ? h('small', { class: 'muted' }, 'Each hand-over restarts Strata (a few minutes).') : null);
-  }
+  // A column per role (Tri-Model's three stack on a phone: styles.css), each agent a row: check, name, model, engine badge.
+  // A pick keeps the menu open (another column may want one too).
+  const roleColumns = m => h('div', { class: 'rolecols', dataset: { n: String(m.columns.length) } }, ...m.columns.map(c => h('div', { class: 'rolecol' },
+    h('p', { class: 'rolehead' }, c.title), ...c.rows.map(r =>
+      h('button', { class: 'rolerow' + (r.on ? ' on' : ''), role: 'menuitemradio', 'aria-checked': String(r.on), onclick: () => { if (!r.on) set({ [c.key]: r.role }); } },
+        h('span', { class: 'rolecheck' }, r.on ? icon('check', 'ic sm') : null),
+        h('span', { class: 'roletext' }, h('b', null, r.name), r.detail ? h('small', null, r.detail) : null),
+        r.engine ? h('span', { class: engineClass(r.engine) }, r.engine) : null)))));
+  const pickerNotes = m => m.notes.map(n => h('p', { class: 'rolenote' + (n.accent ? ' accent' : '') }, n.text));
+  const toggle = (on, label, onclick) => h('button', { class: 'switch sm' + (on ? ' on' : ''), 'aria-label': label, onclick });
+  const pickSection = (label, ...kids) => h('div', { class: 'picksect' }, label ? h('p', { class: 'rolehead' }, label) : null, ...kids);
+
   function drawWorkers() {
-    const cols = tandemColumns(opts);
-    if (cols) { workerPop.replaceChildren(tandemPicker(cols, () => workerPop.classList.add('hidden'))); return; }
-    workerPop.replaceChildren(h('p', { class: 'skillpop-head' }, 'Send to'), ...opts.workers.map(w =>
-      h('button', { class: w.role === opts.worker ? 'on' : null, role: 'menuitem', onclick: () => { workerPop.classList.add('hidden'); if (w.role !== opts.worker) set({ worker: w.role }); } },
-        h('b', null, w.name), ...(w.role === opts.worker ? [icon('check', 'ic sm')] : []))));
+    const o = opts, m = pickerModel(o), nameOf = r => o.workers.find(w => w.role === r)?.name || r;
+    const lead = o.workers.find(w => w.role === m.lead);
+    const seg = h('div', { class: 'wfseg', role: 'radiogroup', 'aria-label': 'Workflow' }, ...m.workflows.map(w =>
+      h('span', { class: w.id === m.workflow ? 'on' : null, role: 'radio', tabindex: '0', 'aria-checked': String(w.id === m.workflow),
+        onclick: () => { if (w.id !== m.workflow) set({ workflow: w.id }); },
+        onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } }, w.name)));
+    workerPop.replaceChildren(
+      m.workflows.length ? pickSection('Workflow', seg, m.workflow === 'tandem' ? h('div', { class: 'pickline' },
+        h('span', null, h('b', null, 'Automatic swaps'), ' · the partner takes over when the lead is stuck'),
+        toggle(o.tandemAuto, 'Automatic swaps', () => set({ tandemAuto: !o.tandemAuto }))) : null) : null,
+      pickSection(null, roleColumns(m), ...pickerNotes(m), m.partner ? h('div', { class: 'pickline' },
+        h('span', null, 'Next message goes to ', h('b', null, nameOf(m.partner))),
+        toggle(o.tandemNext, 'Next message on the partner', () => set({ tandemNext: !o.tandemNext }))) : null),
+      lead && o.purposes?.length ? pickSection(m.purposeLabel, h('div', { class: 'purposechips' }, ...o.purposes.map(p =>
+        h('button', { class: 'pchip' + (p.id === (lead.purpose || '') ? ' on' : ''), title: p.description || null, onclick: () => pickPurpose(m, p.id) }, p.name)))) : null,
+      h('button', { class: 'pickfoot', onclick: () => { workerPop.classList.add('hidden'); go('agent', { role: m.lead }); } }, 'Model settings…'));
+  }
+  // A purpose chip: saved for the lead (and in Tandem the partner too), as Settings > Agents saves it.
+  async function pickPurpose(m, purpose) {
+    try { for (const role of new Set(m.purposeFor)) await api.post('/api/worker/' + encodeURIComponent(role) + '/save', { fields: {}, purpose }); }
+    catch (err) { fail(err); }
+    refresh();
   }
   $('#workerchip').addEventListener('click', async e => {
     e.stopPropagation();

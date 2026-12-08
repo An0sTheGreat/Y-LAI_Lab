@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted, tandemColumns, TANDEM_NOTE } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted, pickerModel, engineClass } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -86,14 +86,47 @@ test('a send empties the box and the photos when it is sent, not when the PC ans
   assert.match(fn, /photos = \[\.\.\.sentPhotos, \.\.\.photos\];/);
 });
 
-test('the Tandem picker: Lead and Partner columns of every agent, the other side disabled, the note verbatim', () => {
-  const o = { workers: [{ role: 'planner', name: 'Lead' }, { role: 'partner', name: 'Partner' }, { role: 'cw', name: 'Basalt' }],
-    tandem: { lead: 'planner', partnerRole: 'partner' } };
-  const cols = tandemColumns(o);
-  assert.deepEqual(cols.map(c => c.title), ['Lead', 'Partner']);
-  assert.deepEqual(cols[0].rows.map(r => [r.role, r.on, r.disabled]), [['planner', true, false], ['partner', false, true], ['cw', false, false]]);
-  assert.deepEqual(cols[1].rows.map(r => [r.role, r.on, r.disabled]), [['planner', false, true], ['partner', true, false], ['cw', false, false]]);
-  assert.deepEqual([cols[0].key, cols[1].key], ['worker', 'partner']);
-  assert.equal(TANDEM_NOTE, 'In Tandem mode, only agents are shown here. Set them up in Model settings.');
-  assert.equal(tandemColumns({ workers: o.workers }), null);
+const workers = [{ role: 'planner', name: 'Lead', detail: 'Qwen4 32B', engine: 'llama.cpp', purpose: 'general' },
+  { role: 'partner', name: 'Partner', detail: 'Flash Next', engine: 'API', purpose: 'coding' }, { role: 'cw', name: 'Basalt', engine: 'Basalt' }];
+const base = { worker: 'planner', workers, projects: true,
+  workflows: [{ id: 'solo', name: 'Lead' }, { id: 'tandem', name: 'Tandem' }, { id: 'dual', name: 'Lead + Review' }, { id: 'tri', name: 'Tri-Model' }] };
+
+test('the picker: a column per role of each workflow, every agent in each, the pick ticked', () => {
+  const cols = wf => pickerModel({ ...base, ...wf }).columns.map(c => [c.title, c.key]);
+  assert.deepEqual(cols({ workflow: 'solo', roles: { lead: 'planner' } }), [['Lead', 'worker']]);
+  assert.deepEqual(cols({ workflow: 'tandem', roles: { lead: 'planner', partner: 'cw' } }), [['Lead', 'worker'], ['Partner', 'partner']]);
+  assert.deepEqual(cols({ workflow: 'dual', roles: { lead: 'planner', reviewer: 'cw' } }), [['Lead', 'worker'], ['Reviewer', 'reviewer']]);
+  assert.deepEqual(cols({ workflow: 'tri', roles: { lead: 'planner', implementer: 'cw', reviewer: 'partner' } }), [['Lead', 'worker'], ['Implementer', 'implementer'], ['Reviewer', 'reviewer']]);
+  const m = pickerModel({ ...base, workflow: 'tri', roles: { lead: 'planner', implementer: 'cw', reviewer: 'partner' } });
+  assert.deepEqual(m.columns.map(c => c.rows.filter(r => r.on).map(r => r.role)), [['planner'], ['cw'], ['partner']]);
+  assert.deepEqual(m.columns[0].rows.map(r => [r.detail, r.engine]), [['Qwen4 32B', 'llama.cpp'], ['Flash Next', 'API'], ['', 'Basalt']]);
+  assert.equal(m.notes[0].text, 'Projects: the lead plans, the implementer builds each step, the reviewer checks it.');
+});
+
+test('Tri-Model is left out of the workflows when projects are off', () => {
+  assert.deepEqual(pickerModel({ ...base, projects: false }).workflows.map(w => w.id), ['solo', 'tandem', 'dual']);
+});
+
+test('Tandem: the same agent on both sides is Solo (no Next message switch); two agents get the hint and the switch', () => {
+  const solo = pickerModel({ ...base, workflow: 'tandem', roles: { lead: 'planner', partner: 'planner' } });
+  assert.deepEqual(solo.notes, [{ text: 'Same agent on both sides: Lead works alone.', accent: true }]);
+  assert.equal(solo.partner, null);
+  assert.equal(solo.chip, 'Lead');
+  assert.equal(solo.purposeLabel, 'Purpose · lead and partner');
+  const pair = pickerModel({ ...base, workflow: 'tandem', roles: { lead: 'planner', partner: 'partner' } });
+  assert.deepEqual(pair.notes, [{ text: 'Pick the same agent on both sides and the lead works alone.' }]);
+  assert.equal(pair.partner, 'partner');
+  assert.equal(pair.chip, 'Lead ⇄ Partner');
+  assert.deepEqual(pair.purposeFor, ['planner', 'partner']);
+});
+
+test('one agent in two roles gets the plays-each-in-turn note; the purpose label names the lead', () => {
+  const m = pickerModel({ ...base, workflow: 'dual', roles: { lead: 'cw', reviewer: 'cw' } });
+  assert.deepEqual(m.notes.map(n => n.text), ['Projects: the lead does the work, then the reviewer checks it.', 'Basalt fills more than one role: it plays each in turn.']);
+  assert.equal(m.purposeLabel, "Basalt's purpose");
+  assert.deepEqual(m.purposeFor, ['cw']);
+});
+
+test("an engine's badge class", () => {
+  assert.deepEqual(['Basalt', 'Strata', 'llama.cpp', 'API'].map(engineClass), ['eng basalt', 'eng strata', 'eng llamacpp', 'eng api']);
 });
