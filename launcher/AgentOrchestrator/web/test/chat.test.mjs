@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking } from '../js/chat.js';
+import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking, tandemLine } from '../js/chat.js';
 
 test('deletablePicture: a generated picture in images, not a photo in pasted, a screenshot or another URL', () => {
   const url = p => '/api/file?path=' + encodeURIComponent(p);
@@ -315,4 +315,11 @@ test('tool_rerun drops the running turn partial reply; the re-run streams a fres
   for (const ev of [{ e: 'delta', kind: 'thinking', text: 'hmm' }, { e: 'delta', kind: 'text', text: 'I cannot draw' }, { e: 'tool_rerun', tool: 'generate_image', scope: 'message' },
     { e: 'done' }, { e: 'usage' }, { e: 'delta', kind: 'text', text: 'Here it is' }]) s = applyEvent(s, ev);
   assert.deepEqual(s.parts.map(p => p.text), ['old reply', 'Here it is']);
+});
+
+test('a tandem event adds its line to the reply', () => {
+  const s = applyEvent(emptyLive(), { e: 'tandem', phase: 'deep', reason: '`npm test` failed twice after edits', model: 'Flash Next' });
+  assert.deepEqual(s.parts.map(p => [p.t, p.text]), [['note', 'Switching to Flash Next: `npm test` failed twice after edits']]);
+  assert.equal(tandemLine({ phase: 'fast', reason: '`npm test` passes now.', model: 'Qwen4' }), 'Back to Qwen4: `npm test` passes now.');
+  assert.match(tandemLine({ phase: 'suggest', reason: 'x', model: 'Qwen4' }), /^Qwen4 looks stuck: x\. Use Next message: deep model/);
 });

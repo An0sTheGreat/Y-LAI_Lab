@@ -41,6 +41,14 @@ const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (L
 // A picture being made (the `picture` events, or hello's `picture`): its card until `done` makes it the picture, or `end` drops it.
 const card = c => ({ t: 'picture', width: c.width || 1, height: c.height || 1, text: c.text || '', progress: pct(c.progress), frame: c.frame || 0, open: true });
 
+// The line of the engine's `tandem` event (Basalt.TandemLine on the desktop says the same).
+export function tandemLine({ phase, reason = '', model = '' }) {
+  if (phase === 'deep') return `Switching to ${model}: ${reason}`;
+  if (phase === 'fast') return `Back to ${model}: ${reason}`;
+  if (phase === 'suggest') return `${model} looks stuck: ${reason}. Use Next message: deep model to hand it over.`;
+  return `Both models got stuck on ${reason}`;
+}
+
 export function applyEvent(s, ev) {
   const last = s.parts[s.parts.length - 1];
   const tag = p => ({ ...p, turn: s.turn }); // every part belongs to a turn; `saved` closes the turn, so a closed turn's part never grows
@@ -85,6 +93,8 @@ export function applyEvent(s, ev) {
       const nCtx = ev.n_ctx > 0 ? ev.n_ctx : null, used = (ev.prompt_tokens || 0) + (ev.completion_tokens || 0);
       return { ...s, context: { nCtx, used, fraction: nCtx ? Math.min(1, used / nCtx) : 0, parts: ev.parts || {} } };
     }
+    case 'tandem': // Tandem mode's hand-overs and hints: a line in the reply
+      return { ...s, parts: [...s.parts, tag({ t: 'note', text: tandemLine(ev) })] };
     case 'tool_rerun': // a grant stopped the turn: its partial reply is dropped and the PC runs the message again (a late done/usage changes nothing)
       return { ...s, parts: s.parts.filter(p => p.turn !== s.turn) };
     case 'saved':
@@ -364,6 +374,7 @@ if (typeof document !== 'undefined') {
       el.querySelector('.tool-ok').hidden = p.result.startsWith('ERROR');
       return el;
     }
+    if (p.t === 'note') return h('p', { class: 'muted' }, p.text);
     const el = clone('tpl-delegate'); // stage: a worker's turn
     el.querySelector('.who').textContent = p.title;
     return el;

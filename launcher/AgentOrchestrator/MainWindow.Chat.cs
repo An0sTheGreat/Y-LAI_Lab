@@ -963,7 +963,7 @@ public partial class MainWindow
         return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
             effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed, grantedTools: _chatConv?.GrantedTools,
-            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess);
+            permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: _turnTandem);
     }
 
     // The user's message as the model gets it: the first one after a picture carries it (ImageGen.TakeLastPicture); a command,
@@ -1019,7 +1019,9 @@ public partial class MainWindow
         try
         {
             await RestoreNowAsync(); // pictures' wait still running: the model they displaced starts now
-            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync() : null) is { } notReady)
+            if (!rerun) // a re-run keeps its turn's Tandem (its request is the same)
+                _turnTandem = _settings.ShareHost.Length == 0 ? Basalt.Tandem(_settings, BasaltWorker(role)) : null; // uses up "Next message: deep model"
+            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync(_turnTandem?.Pack) : null) is { } notReady)
                 throw new InvalidOperationException(notReady);
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
@@ -1747,6 +1749,18 @@ public partial class MainWindow
                 {
                     EndRunningCommand();
                     SetChatStatus($"{name} is reading the output…");
+                }
+                break;
+            case "tandem_swap": // Tandem mode: the engine asks for the other pack (stop + start, 12-25 s) and waits for the answer
+                SetChatStatus($"Switching Basalt to the {(Str(ev, "to") == "deep" ? "deep" : "fast")} model…");
+                Forget(AnswerTandemSwapAsync(ev, _chatProcess));
+                break;
+            case "tandem": // Tandem mode's hand-overs and hints: a line in the turn
+                EndChatBlock();
+                if (_reply is { } tandemReply)
+                {
+                    DetachAnswer(tandemReply);
+                    tandemReply.Content.Children.Add(CompactionNote(Basalt.TandemLine(Str(ev, "phase"), Str(ev, "reason"), Str(ev, "model"))));
                 }
                 break;
             case "approval": // the sandboxed run_command asks for network or more folders: the user decides

@@ -214,8 +214,15 @@ public partial class MainWindow
     // A turn to a Basalt worker while Basalt is off or starting: it starts with the saved choices and the turn waits until it is
     // ready; Stop ends the wait (Basalt keeps starting). Null when Basalt is ready, else why the message was not sent.
     private CancellationTokenSource? _basaltWaitCts;
-    private async Task<string?> BasaltReadyForTurnAsync()
+    // pack: Tandem mode's pack for this turn (Basalt.Tandem) or a mid-turn swap's: a Basalt running or starting another is stopped
+    // and started with it (the other Basalt choices stay; the saved pack is not changed).
+    private async Task<string?> BasaltReadyForTurnAsync(string? pack = null)
     {
+        if (pack is not null && _basaltState != "off" && !pack.Equals(_basaltPack, StringComparison.OrdinalIgnoreCase))
+        {
+            SetChatStatus($"Switching Basalt to {Basalt.PackName(pack)}…");
+            await BasaltStopHereAsync();
+        }
         if (_basaltState == "running")
             return null;
         using var wait = _basaltWaitCts = new CancellationTokenSource();
@@ -225,7 +232,8 @@ public partial class MainWindow
             {
                 SetChatStatus("Basalt is off: starting it. The message goes when it is ready.");
                 Toast("Starting Basalt for this message");
-                await BasaltStartAsync(BasaltDefaultPack(BasaltPackList()), _settings.BasaltVision); // a connected PC with no list yet: "", the primary's own
+                await (pack is not null ? BasaltActAsync((pack, _settings.BasaltVision, null))
+                    : BasaltStartAsync(BasaltDefaultPack(BasaltPackList()), _settings.BasaltVision)); // a connected PC with no list yet: "", the primary's own
                 if (_basaltState == "off")
                     return "Basalt did not start" + (_basaltError.Length > 0 ? ": " + _basaltError : "");
             }
@@ -244,6 +252,21 @@ public partial class MainWindow
             _basaltWaitCts = null;
             RefreshChatInput();
         }
+    }
+
+    private Basalt.TandemTurn? _turnTandem; // the running turn's Tandem mode (RunTurn); null: it does not apply
+
+    // The engine's "tandem_swap": Basalt stopped and started with the asked pack without holding up the window, then the answer.
+    private async Task AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker) =>
+        ToTurn(asker, await Basalt.TandemSwapAnswer(Str(ev, "id"), Str(ev, "to"), _settings, TandemSwapAsync));
+
+    private async Task<string> TandemSwapAsync(string pack)
+    {
+        if (_settings.ShareHost.Length > 0)
+            throw new InvalidOperationException("Tandem swaps run only on the PC Basalt runs on");
+        if (await BasaltReadyForTurnAsync(pack) is { } error)
+            throw new InvalidOperationException(error);
+        return _basaltModel;
     }
 
     private void BasaltFailed(string message)

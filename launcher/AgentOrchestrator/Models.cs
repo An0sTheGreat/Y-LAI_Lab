@@ -444,6 +444,14 @@ internal sealed class AppSettings
     public int BasaltVramReserve { get; set; }
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public string BasaltPreset { get; set; } = "";
+    // Tandem mode (the Basalt worker's settings): turns run on the fast pack and hand hard spots to the deep one (Basalt.Tandem).
+    // TandemNextDeep: the chat menu's "Next message: deep model", for one turn; not kept across restarts.
+    public bool TandemMode { get; set; }
+    public string TandemFastPack { get; set; } = "";
+    public string TandemDeepPack { get; set; } = "";
+    public bool TandemAutoSwap { get; set; } = true;
+    [JsonIgnore]
+    public bool TandemNextDeep { get; set; }
 
     // The launcher's data folder (settings, conversations, worker config): %APPDATA%\Y-LAI Lab, or the old Agent Orchestrator
     // folder until it has moved (AppRename). AGENT_ORCHESTRATOR_DATA redirects it (used by UI tests so real data stays untouched).

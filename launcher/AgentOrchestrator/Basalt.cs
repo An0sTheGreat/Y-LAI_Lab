@@ -245,6 +245,46 @@ internal static class Basalt
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }
     }
 
+    // ---- Tandem mode (docs/superpowers/specs/2026-12-08-tandem-mode-design.md): a fast pack, and a deep one for hard spots
+
+    // One turn's Tandem: the pack to load before it, and the request's "tandem" (display names, the phase it starts in).
+    public sealed record TandemTurn(string Pack, bool Auto, string Fast, string Deep, string Phase);
+
+    // A turn on the Basalt worker: null when Tandem does not apply (off, a pack unset or both the same); else the fast pack, or
+    // the deep one when "Next message: deep model" was chosen (used up here: the turn after is fast again).
+    public static TandemTurn? Tandem(AppSettings s, bool basaltWorker)
+    {
+        if (!basaltWorker || !s.TandemMode || s.TandemFastPack.Length == 0 || s.TandemDeepPack.Length == 0
+            || s.TandemFastPack.Equals(s.TandemDeepPack, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var deep = s.TandemNextDeep;
+        s.TandemNextDeep = false;
+        return new(deep ? s.TandemDeepPack : s.TandemFastPack, s.TandemAutoSwap, PackName(s.TandemFastPack), PackName(s.TandemDeepPack), deep ? "deep" : "fast");
+    }
+
+    // The engine's "tandem_swap" (to "deep" or "fast"): Basalt swapped to that pack by `swap` (the model it then serves, or
+    // throws with why it did not start), and the answer line for the engine.
+    public static async Task<string> TandemSwapAnswer(string id, string to, AppSettings s, Func<string, Task<string>> swap)
+    {
+        var pack = to == "deep" ? s.TandemDeepPack : s.TandemFastPack;
+        try
+        {
+            if (pack.Length == 0)
+                throw new InvalidOperationException("Tandem mode has no " + (to == "deep" ? "deep" : "fast") + " model set");
+            return JsonSerializer.Serialize(new { id, ok = true, model = await swap(pack) });
+        }
+        catch (Exception x) when (x is InvalidOperationException or IOException or OperationCanceledException) { return JsonSerializer.Serialize(new { id, ok = false, error = x.Message }); }
+    }
+
+    // The status line of the engine's "tandem" event, in the turn (the phone's chat.js tandemLine says the same).
+    public static string TandemLine(string phase, string reason, string model) => phase switch
+    {
+        "deep" => $"Switching to {model}: {reason}",
+        "fast" => $"Back to {model}: {reason}",
+        "suggest" => $"{model} looks stuck: {reason}. Use Next message: deep model to hand it over.",
+        _ => $"Both models got stuck on {reason}",
+    };
+
     public static void SelfTest()
     {
         static void Assert(bool ok, string what)
@@ -318,5 +358,23 @@ internal static class Basalt
         var head = Strata.ForwardHead(["POST /basalt/v1/chat/completions HTTP/1.1", "Host: a", "Authorization: Bearer share"], "", Prefix);
         Assert(string.Join("|", head!) == "POST /v1/chat/completions HTTP/1.1|Host: a", "the forwarded head: " + string.Join("|", head!));
         Assert(Strata.ForwardHead(["GET /basalt/v1/../health HTTP/1.1", "Host: a"], "", Prefix) is null, "a target that could leave /v1/ is refused");
+
+        var t = new AppSettings { TandemMode = true, TandemFastPack = @"W:\m\Qwen4.basalt", TandemDeepPack = @"W:\m\Flash Next.basalt" };
+        Assert(Tandem(t, false) is null && Tandem(new AppSettings { TandemFastPack = "a", TandemDeepPack = "b" }, true) is null
+            && Tandem(new AppSettings { TandemMode = true, TandemFastPack = "a", TandemDeepPack = "A" }, true) is null
+            && Tandem(new AppSettings { TandemMode = true, TandemFastPack = "a" }, true) is null, "Tandem off, unset or one pack: none");
+        Assert(Tandem(t, true) is { Pack: @"W:\m\Qwen4.basalt", Phase: "fast", Auto: true, Fast: "Qwen4", Deep: "Flash Next" }, "Tandem's turn: the fast pack");
+        t.TandemNextDeep = true;
+        Assert(Tandem(t, true) is { Pack: @"W:\m\Flash Next.basalt", Phase: "deep" } && !t.TandemNextDeep && Tandem(t, true) is { Phase: "fast" }, "a manual hand-over: deep once");
+        var asked = new List<string>();
+        Task<string> Swap(string pack) { asked.Add(pack); return Task.FromResult("served-" + PackName(pack)); }
+        Assert(TandemSwapAnswer("s1", "deep", t, Swap).Result == """{"id":"s1","ok":true,"model":"served-Flash Next"}"""
+            && TandemSwapAnswer("s2", "fast", t, Swap).Result == """{"id":"s2","ok":true,"model":"served-Qwen4"}"""
+            && asked.SequenceEqual([t.TandemDeepPack, t.TandemFastPack]), "a swap starts the asked pack and answers with the served model: " + string.Join("|", asked));
+        Assert(TandemSwapAnswer("s3", "deep", t, _ => throw new InvalidOperationException("out of memory")).Result == """{"id":"s3","ok":false,"error":"out of memory"}""", "a failed swap answers ok:false");
+        Assert(JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(t)) is { TandemMode: true, TandemAutoSwap: true, TandemDeepPack: @"W:\m\Flash Next.basalt" }
+            && JsonSerializer.Deserialize<AppSettings>("{}") is { TandemMode: false, TandemAutoSwap: true, TandemFastPack: "", TandemNextDeep: false }
+            && !JsonSerializer.Serialize(new AppSettings { TandemNextDeep = true }).Contains("TandemNextDeep"), "the Tandem settings round trip");
+        Assert(TandemLine("deep", "`npm test` failed twice after edits", "Flash Next") == "Switching to Flash Next: `npm test` failed twice after edits", "Tandem's status line");
     }
 }
