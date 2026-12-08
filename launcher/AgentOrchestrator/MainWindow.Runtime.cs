@@ -30,12 +30,20 @@ public partial class MainWindow
 
     // Above the app's version: the Strata and Basalt installs it starts ("Strata 0.2.28", "Basalt 0.6.2 (60e7b91)"); a missing one is
     // left out. Strata's is what `strata --version` names (as the updates check reads it), not the terminal's VERSION file, which
-    // `strata update` leaves behind; an older terminal that doesn't name its release is left out.
+    // `strata update` leaves behind; an older terminal that doesn't name its release falls back to that file.
     private async Task ShowEngineVersionsAsync()
     {
         var lines = new List<string>();
         var paths = ComponentPaths.For(_settings, null);
-        if (await ComponentUpdates.InstalledStrata(paths.StrataCommand, paths.StrataDataDir, "", "[]") is { } strata)
+        var strata = await ComponentUpdates.InstalledStrata(paths.StrataCommand, paths.StrataDataDir, "", "[]");
+        try // an older terminal that doesn't name its release: its VERSION file
+        {
+            var file = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Strata.Command(_settings.StrataCommand))) ?? "", "VERSION");
+            if (strata is null && File.Exists(file) && File.ReadAllText(file).Trim() is { Length: > 0 } s)
+                strata = s;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        if (strata is not null)
             lines.Add($"Strata {strata}");
         var exe = Basalt.Exe(_settings.BasaltExe);
         if (File.Exists(exe) && Path.GetDirectoryName(exe) is { } dir)
