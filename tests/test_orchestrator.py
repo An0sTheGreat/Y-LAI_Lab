@@ -5078,6 +5078,38 @@ class PiEngineTests(unittest.TestCase):
         self.assertTrue({"generate_image", "browser", "computer"}.isdisjoint(names), names)
         self.assertIn("run_checks", names)
 
+    def test_a_pi_grant_ends_the_turn_for_a_rerun(self):
+        # Pi's tools are fixed when it starts: a yes ends the turn (no reply saved) and the launcher sends the message again
+        ask = [("ask_for_tool", {"tool": "browser", "reason": "check the page"})]
+        for scope, allow in (("message", True), ("conversation", True), ("", False)):
+            with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": allow, "scope": scope}):
+                code, events, requests = self.turn([ask, "Checked."], [{"role": "user", "content": "check a.html"}],
+                                                   role_extra={"purpose": "coding"})  # coding drops browser in Code
+            self.assertEqual(code, 0)
+            self.assertIn("ask_for_tool", [t["function"]["name"] for t in requests[0]["tools"]])
+            said = [(e, d) for e, d in events if e in ("tool_rerun", "tool_granted", "code_reply")]
+            expected = {"message": [("tool_rerun", {"tool": "browser", "scope": "message"})],
+                        "conversation": [("tool_granted", {"tool": "browser"}), ("tool_rerun", {"tool": "browser", "scope": "conversation"})],
+                        "": [("code_reply", {"role": "planner", "text": "Checked."})]}[scope]  # a no: the turn goes on
+            self.assertEqual(said, expected, scope)
+        # the re-run turn carries the grant: Pi starts with the tool, and has nothing left to ask for
+        code, events, requests = self.turn(["Done."], [{"role": "user", "content": "check a.html"}],
+                                           role_extra={"purpose": "coding"}, granted_tools=["browser"])
+        names = [t["function"]["name"] for t in requests[0]["tools"]]
+        self.assertTrue("browser" in names and "ask_for_tool" not in names, names)
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Done."])
+
+    def test_a_pi_grant_from_a_workaround_command_ends_the_turn_too(self):
+        install = [("run_command", {"command": "pip install playwright", "shell": "cmd"})]
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"allow": True, "scope": "message"}):
+            code, events, _ = self.turn([install, "Installed."], [{"role": "user", "content": "check a.html"}],
+                                        role_extra={"purpose": "coding"})
+        self.assertEqual(code, 0)
+        self.assertIn(("tool_rerun", {"tool": "browser", "scope": "message"}), events)
+        self.assertNotIn("code_reply", [e for e, _ in events])
+        result = next(d["result"] for e, d in events if e == "tool" and d["name"] == "run_command")
+        self.assertNotIn("EXIT", result)  # not run
+
     def test_pi_gets_the_ponytail_prompt_when_on(self):
         with patch.dict(os.environ, {"AGENT_ORCHESTRATOR_PONYTAIL": "lite"}):
             code, _, requests = self.turn(["Done."], [{"role": "user", "content": "hi"}])

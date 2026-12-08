@@ -1078,12 +1078,12 @@ def purpose_handlers(handlers: dict[str, Any], purpose: dict[str, Any], surface:
 
 
 def purpose_extras(tools: list[dict[str, Any]], handlers: dict[str, Any], purpose: dict[str, Any], surface: str,
-                   notes: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                   notes: dict[str, str] | None = None, granted: Any = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """purpose_tools and purpose_handlers, plus ask_for_tool when the purpose drops a tool this turn has: the model asks the
     user for it (an approval of kind "tool"). A yes adds the kept-aside tool and handler to the returned list and dict, which
     code_loop reads each step, so the model can call it next; a yes for the conversation also emits tool_granted (the
     launcher saves it). A no, or nobody answering, is final for the turn. `notes`: a dropped tool's system note, told with
-    its grant."""
+    its grant. `granted(tool, scope)`, when given, hears of each yes (a Pi turn ends on it)."""
     drop = purpose_drops(purpose, surface)
     kept = {t["function"]["name"]: (t, handlers[t["function"]["name"]]) for t in tools
             if t["function"]["name"] in drop and t["function"]["name"] in handlers}
@@ -1100,6 +1100,8 @@ def purpose_extras(tools: list[dict[str, Any]], handlers: dict[str, Any], purpos
         GRANTED_TOOLS.add(tool)  # a lead rerun in this message (Review every turn) starts with it
         if scope == "conversation":
             emit("tool_granted", tool=tool)
+        if granted:
+            granted(tool, scope)
         return scope
     def ask_for_tool(tool: str, reason: str = "") -> str:
         tool = str(tool or "").strip()
@@ -6527,7 +6529,7 @@ def lead_loop(config: dict[str, Any], folders: list[dict[str, str]], messages: l
 
 
 def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: dict[str, Any], role: str, delegations: int | None = None,
-               read_only_commands: bool = False, purpose: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
+               read_only_commands: bool = False, purpose: dict[str, Any] | None = None, granted: Any = None) -> tuple[list[dict[str, Any]], dict[str, Any], str, list[str]]:
     """The lead's request extras (tools, system note) and every lead handler (file tools, todo, run_checks, delegate and
     the extras), shared by both Code engines and the project run; plus the skill folders, the bundled init-projMD and
     start-project included. `delegations` caps delegate (default: config max_delegations, 6); `read_only_commands` gives
@@ -6567,7 +6569,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
                     "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
     if purpose:  # a Code turn's purpose (the autonomous project run passes none)
-        tools, handlers = purpose_extras(tools, handlers, purpose, "code", {"generate_image": image_note})
+        tools, handlers = purpose_extras(tools, handlers, purpose, "code", {"generate_image": image_note}, granted)
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]
 
 
@@ -6809,7 +6811,7 @@ PI_EXTENSION = ROOT / "pi" / "agent_orchestrator.ts"
 PI_PACKAGE_CLI = Path("node_modules") / "@earendil-works" / "pi-coding-agent" / "dist" / "cli.js"
 PI_OWN_TOOLS = ["read", "edit", "write"]  # Pi's; its bash, grep, find and ls stay off (no grant checks inside them)
 PI_GATEWAY_TOOLS = ("list_files", "search_files", "todo", "run_checks", "run_command", "delegate", "start_project", "browser", "computer", "generate_image", "web_search", "fetch_page", "calculator",
-                    "current_time")
+                    "current_time", "ask_for_tool")
 PI_TOOL_RESULT_LIMIT = 6000
 
 
@@ -6875,6 +6877,11 @@ def pi_guard(raw: str, folders: list[dict[str, str]], write: bool, existing: boo
     if existing and not path.is_file():
         raise WorkflowError(f"file does not exist: {raw}")
     return path
+
+
+class PiRerun(Exception):
+    """A Pi turn ended on a tool grant (tool_rerun): Pi's tools are fixed when it starts, so the launcher sends the same
+    message again with the tool on. The turn saves no reply."""
 
 
 class PiGateway:
@@ -6991,8 +6998,27 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     if isinstance(request.get("image_gen"), dict) and request["image_gen"].get("unload_chat") is True and client.llama_port:
         request = {**request, "image_gen": None}  # Pi talks to this llama-server itself: it is never stopped mid-turn for a picture
     purpose = lead_purpose(config, role)
-    tools, handlers, note, skills = lead_setup(config, folders, request, role, purpose=purpose)
+    rerun: list[str] = []  # the tool a yes turned on: Pi cannot call it, so the turn ends there and the launcher re-runs it
+
+    def granted(tool: str, scope: str) -> None:
+        rerun.append(tool)
+        emit("tool_rerun", tool=tool, scope=scope)
+
+    tools, handlers, note, skills = lead_setup(config, folders, request, role, purpose=purpose, granted=granted)
     lead_delegate = handlers["delegate"]
+
+    def once(run: Any) -> Any:
+        """ask_for_tool or the run_command backstop, the two ways to a grant: one a turn, as the turn ends on it."""
+        def call(**args: Any) -> Any:
+            if rerun:
+                return f"Not done: this reply is stopping, and your message runs again with {rerun[0]} on."
+            result = run(**args)
+            return f"The user turned on {rerun[0]}: this reply stops here, and your message runs again with it." if rerun else result
+        return call
+
+    for name in ("ask_for_tool", "run_command"):
+        if name in handlers:
+            handlers[name] = once(handlers[name])
 
     def delegate(**args: Any) -> str:
         try:
@@ -7240,6 +7266,9 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                 args_by_call[event.get("toolCallId")] = event.get("args")
             elif kind == "tool_execution_end":
                 tooled = True
+                if rerun and not stopped:  # (from here, not the gateway: an abort during the call would cut its reply off)
+                    stopped, guarded = "a tool grant", True
+                    outbox.put({"type": "abort"})
                 if (kind_name := str(event.get("toolName"))) in ("edit", "write", "write_file", "replace_text"):
                     mark_edit(True)
                 elif kind_name in ("run_checks", "run_command"):
@@ -7275,7 +7304,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
             elif kind == "extension_error":
                 print(f"[pi] extension error in {event.get('event')}: {event.get('error')}")
             elif kind == "agent_settled":
-                if resume:  # the run ended on a reply that wrote nothing: a new prompt continues it
+                if resume and not rerun:  # the run ended on a reply that wrote nothing: a new prompt continues it
                     notes.append(resume)
                     outbox.put({"id": "turn", "type": "prompt", "message": resume})
                     resume = ""
@@ -7299,6 +7328,8 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
         gateway.close()
         shutil.rmtree(turn, ignore_errors=True)
         sys.stdout = stdout
+    if rerun:
+        raise PiRerun(rerun[0])
     if stopped:
         raise WorkflowError(f"{title} (Pi): {stopped}")
     answer = reported or answer
@@ -7477,6 +7508,8 @@ def _run() -> int:
         custom_workers(config, warn=True)
         try:
             return run_chat(config, args.chat) if args.chat else run_code(config, args.code)
+        except PiRerun:
+            return 0  # tool_rerun: the launcher sends the message again with the granted tool; this turn saves no reply
         finally:
             GRANTED_TOOLS.clear()  # one process runs one turn; a test process runs many
             REFUSED_TOOLS.clear()
