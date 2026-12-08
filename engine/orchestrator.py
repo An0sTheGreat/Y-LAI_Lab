@@ -5333,22 +5333,22 @@ class Tandem:
                 print(f"[tandem] could not switch back to {self.fast}; {self.deep} finishes the turn")
                 return None
             self.phase, self.fails, self.reason = "fast", {}, ""
-            emit("tandem", phase="fast", reason=f"`{check}` passes now", model=self.fast)
+            emit("tandem", phase="fast", reason=f"`{check}` passes now", model=self.fast, partner=self.deep)
             return {"role": self.fast_role, "model": answer.get("model"), "name": self.fast,
                     "note": TANDEM_BACK.format(deep=self.deep, check=check, fast=self.fast)}
         reason, check, self.reason, self.check = self.reason, self.check, "", ""
         if not reason:
             return None
         if self.phase == "deep":
-            emit("tandem", phase="stuck", reason=reason, model=self.deep)
+            emit("tandem", phase="stuck", reason=reason, model=self.deep, partner=self.fast)
             raise WorkflowError(f"Both models got stuck. {self.fast}: {self.first}. {self.deep}: {reason}.")
         if not self.auto:
             if not self.suggested:
                 self.suggested = True
-                emit("tandem", phase="suggest", reason=reason, model=self.fast)
+                emit("tandem", phase="suggest", reason=reason, model=self.fast, partner=self.deep)
             return None
         if self.handovers >= TANDEM_HANDOVERS:
-            emit("tandem", phase="stuck", reason=reason, model=self.fast)
+            emit("tandem", phase="stuck", reason=reason, model=self.fast, partner=self.deep)
             raise WorkflowError(f"{self.fast} got stuck again ({reason}) after {self.handovers} hand-overs to {self.deep}; "
                                 "stopping here.")
         answer = launcher_call("tandem_swap", agent=self.fast_role, to="deep", reason=reason)
@@ -5359,7 +5359,7 @@ class Tandem:
             raise WorkflowError(f"Tandem: could not switch to {self.deep}: {answer.get('error') or 'Basalt did not start'}")
         self.handovers, self.phase, self.fails, self.first = self.handovers + 1, "deep", {}, self.first or reason
         self.trigger = check
-        emit("tandem", phase="deep", reason=reason, model=self.deep)
+        emit("tandem", phase="deep", reason=reason, model=self.deep, partner=self.fast)
         confirm = (", and run run_checks to confirm the fix" if check == "run_checks" else
                    f", and run `{check}` to confirm the fix" if check else "")
         return {"role": self.deep_role, "model": answer.get("model"), "name": self.deep,
