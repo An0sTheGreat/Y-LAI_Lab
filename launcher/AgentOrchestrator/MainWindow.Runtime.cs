@@ -146,13 +146,18 @@ public partial class MainWindow
     // updates window's llama.cpp Update).
     private async void LlamaDownload_Click(object sender, RoutedEventArgs e) => await LlamaDownloadAsync();
 
+    // Why the download can't run now (one already at work, or a reply or run using the models), or null. The updates window's
+    // llama.cpp Update asks it before it asks to stop llama-server.
+    private string? LlamaRefusal() => _llamaDownload is not null ? "the llama.cpp download is already running"
+        : _process is not null || _chatBusy ? "Wait for the reply or run to finish" : null;
+
     private async Task<bool> LlamaDownloadAsync()
     {
         if (_llamaDownload is not null)
             return false;
-        if (_process is not null || _chatBusy)
+        if (LlamaRefusal() is { } why)
         {
-            Toast("Wait for the reply or run to finish", "#F7C873");
+            Toast(why, "#F7C873");
             return false;
         }
         if (LauncherLogic.RecordedLlamaServer(_llamaStateFile) is { } running)

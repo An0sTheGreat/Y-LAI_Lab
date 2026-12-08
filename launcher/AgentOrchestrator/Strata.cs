@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 namespace AgentOrchestrator;
 
 // Strata (docs/superpowers/specs/2026-12-01-start-strata-design.md): a separate local inference server on the primary PC, run
-// through its CLI. Commands run hidden, off the UI thread, one at a time; Runner is the self-test's and --strata-smoke's seam.
+// through its CLI. Commands run hidden, off the UI thread, one at a time (a start and an update aside); Runner is the self-test's and --strata-smoke's seam.
 internal static class Strata
 {
     public const string DefaultCommand = @"W:\Strata\terminal\current\bin\strata.cmd", KeyEnv = "STRATA_API_KEY", WorkerTitle = "Flash Next Fast",
@@ -46,9 +46,11 @@ internal static class Strata
     private static readonly SemaphoreSlim Gate = new(1, 1);
     // Each call's limit (status and presets, stop, start; --strata-smoke shortens them): then it fails and the gate is free again.
     public static TimeSpan ShortTimeout = TimeSpan.FromSeconds(30), StopTimeout = TimeSpan.FromSeconds(90), StartTimeout = TimeSpan.FromSeconds(15);
-    // `strata update` downloads an engine and test-starts it. ponytail: it holds the gate meanwhile (a status or a start waits); fine
-    // while Strata is stopped for it, which the updates window sees to.
+    // `strata update` downloads an engine and test-starts it, for up to an hour. It skips the gate (a status, a stop or Unload all runs
+    // meanwhile); Updating is set while it runs, and a start (`launch --preset`, from the pill or the phone) is refused then.
     public static TimeSpan UpdateTimeout = TimeSpan.FromMinutes(60);
+    public static volatile bool Updating;
+    public const string UpdatingMessage = "an update is running; start it once the update is done";
     // How long a model about to load waits for Strata's stop; then it goes ahead.
     public static TimeSpan MakeWayBound = TimeSpan.FromSeconds(90);
     // The start (`launch --preset ... --no-tui`) returns only once the model is ready, minutes later (Strata's runtime.start waits
@@ -63,11 +65,17 @@ internal static class Strata
     {
         if (args is ["launch", "--preset", ..])
         {
+            if (Updating)
+                return (-1, JsonSerializer.Serialize(new { ok = false, error = new { message = UpdatingMessage } }));
             var launch = Launch = Task.Run(() => Runner(command, dataDir, args, CancellationToken.None));
             return await Task.WhenAny(launch, Task.Delay(StartTimeout)).ConfigureAwait(false) == launch ? await launch.ConfigureAwait(false) : (StillLoading, "");
         }
-        var limit = args is ["runtime", "stop", ..] or ["launch", "--stop"] ? StopTimeout : args is ["update", ..] ? UpdateTimeout : ShortTimeout;
-        await Gate.WaitAsync().ConfigureAwait(false);
+        var update = args is ["update", ..];
+        var limit = args is ["runtime", "stop", ..] or ["launch", "--stop"] ? StopTimeout : update ? UpdateTimeout : ShortTimeout;
+        if (update)
+            Updating = true;
+        else
+            await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
             using var cancel = new CancellationTokenSource();
@@ -77,7 +85,13 @@ internal static class Strata
             cancel.Cancel(); // the real runner kills the process tree
             return (-1, JsonSerializer.Serialize(new { ok = false, error = new { message = $"strata {string.Join(' ', args.Take(2))} did not finish within {limit.TotalSeconds:0} s" } }));
         }
-        finally { Gate.Release(); }
+        finally
+        {
+            if (update)
+                Updating = false;
+            else
+                Gate.Release();
+        }
     }
 
     // Done when the process exits, not when its pipes close: a server it leaves running may hold them open. A failure's text is

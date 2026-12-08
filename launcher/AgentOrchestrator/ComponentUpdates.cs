@@ -29,10 +29,12 @@ internal sealed record ComponentPaths(string StrataCommand, string StrataDataDir
 
 // One Update press (the updates window's buttons; the self-test passes fakes). Strata: `strata update --yes` in its terminal (a hidden
 // run is never asked; with a model still loaded it changes nothing); llama.cpp and Pi: install(id, latest) (the window's download and npm
-// install); Basalt: only opens its building guide. A running Strata or llama-server is stopped only after ask says yes. True when the
-// component was updated; a failed Strata update throws with its reason. One at a time: a press while an update runs is ignored.
-internal sealed class ComponentUpdater(ComponentPaths paths, Func<string, bool> running, Func<ComponentUpdate, bool> ask, Func<string, Task> stop,
-    Func<string, string, Task<bool>> install, Action<string> open)
+// install); Basalt: only opens its building guide. refuse(id): why it can't update now (llama.cpp: a reply or run uses the models), or
+// null; checked before anything is asked or stopped. A running Strata or llama-server is stopped only after ask says yes; stop(id)
+// returns its error, or null. True when the component was updated; a refusal, a failed stop or a failed Strata update throws with its
+// reason. One at a time: a press while an update runs is ignored.
+internal sealed class ComponentUpdater(ComponentPaths paths, Func<string, string?> refuse, Func<string, Task<bool>> running, Func<ComponentUpdate, bool> ask,
+    Func<string, Task<string?>> stop, Func<string, string, Task<bool>> install, Action<string> open)
 {
     internal bool Busy { get; private set; }
 
@@ -50,11 +52,14 @@ internal sealed class ComponentUpdater(ComponentPaths paths, Func<string, bool> 
         Busy = true;
         try
         {
-            if (running(update.Id))
+            if (refuse(update.Id) is { } why)
+                throw new InvalidOperationException(why);
+            if (await running(update.Id))
             {
                 if (!ask(update))
                     return false;
-                await stop(update.Id);
+                if (await stop(update.Id) is { } error)
+                    throw new InvalidOperationException($"could not stop it: {error}");
             }
             if (update.Id != "strata")
                 return await install(update.Id, update.Latest);
@@ -88,6 +93,9 @@ internal static class ComponentUpdates
         return http;
     }
     internal static Task<string> HttpGet(string url) => Http.GetStringAsync(url);
+
+    // The list without a component (after its update): by id, since a later check's entry is a new instance.
+    internal static List<ComponentUpdate> Without(List<ComponentUpdate> list, string id) => list.Where(u => u.Id != id).ToList();
 
     // The components with something newer, in the order app, Strata, Basalt, llama.cpp, Pi.
     internal static async Task<List<ComponentUpdate>> CheckAsync(Func<string, Task<string>> get, ComponentPaths paths)
@@ -361,8 +369,10 @@ internal static class ComponentUpdates
             // Pi installs the registry's latest; Basalt opens its building guide; a press while one runs is ignored
             var log = new List<string>();
             var (isRunning, answer) = (true, false);
+            var (refusal, stopError) = ((string?)null, (string?)null);
             var pending = new TaskCompletionSource<bool>();
-            var updater = new ComponentUpdater(paths, id => isRunning, u => { log.Add("ask " + u.Id); return answer; }, id => { log.Add("stop " + id); return Task.CompletedTask; },
+            var updater = new ComponentUpdater(paths, id => refusal, id => Task.FromResult(isRunning), u => { log.Add("ask " + u.Id); return answer; },
+                id => { log.Add("stop " + id); return Task.FromResult(stopError); },
                 (id, version) => { log.Add($"install {id} {version}"); return id == "llama" ? pending.Task : Task.FromResult(true); }, url => log.Add("open " + url));
             Strata.Runner = (_, _, args, _) => { log.Add("strata " + string.Join(' ', args)); return Task.FromResult((0, "")); };
             bool Press(ComponentUpdate u) => Task.Run(() => updater.RunAsync(u)).GetAwaiter().GetResult();
@@ -381,6 +391,43 @@ internal static class ComponentUpdates
             Strata.Runner = (_, _, _, _) => Task.FromResult((7, "strata: a model is loaded; nothing was changed"));
             try { Press(all[0]); Check(false, "a failed Strata update throws"); }
             catch (InvalidOperationException x) when (x.Message.Contains("a model is loaded")) { }
+
+            // a llama.cpp update refused (a reply or run uses the models): nothing asked, nothing stopped
+            (isRunning, answer, refusal, log) = (true, true, "Wait for the reply or run to finish", []);
+            try { Press(all[2]); Check(false, "a refused llama.cpp update throws"); }
+            catch (InvalidOperationException x) when (x.Message == refusal) { }
+            Check(log.Count == 0 && !updater.Busy, "a refused llama.cpp update: no ask, no stop");
+            refusal = null;
+
+            // a failed Strata stop: no update runs, and the stop's error is the reason
+            (stopError, log) = ("strata exited with code 1", []);
+            Strata.Runner = (_, _, args, _) => { log.Add("strata " + string.Join(' ', args)); return Task.FromResult((0, "")); };
+            try { Press(all[0]); Check(false, "a failed Strata stop throws"); }
+            catch (InvalidOperationException x) when (x.Message.Contains("strata exited with code 1")) { }
+            Check(log.SequenceEqual(["ask strata", "stop strata"]), "a failed Strata stop: no update");
+            stopError = null;
+
+            // while `strata update` runs: a status runs (it holds no gate) and a start is refused with plain words; afterwards a start runs
+            (isRunning, log) = (false, []);
+            var updating = new TaskCompletionSource<(int, string)>();
+            Strata.Runner = (_, _, args, _) =>
+            {
+                lock (log) log.Add("strata " + string.Join(' ', args));
+                return args[0] == "update" ? updating.Task : Task.FromResult((0, ""));
+            };
+            var strataUpdate = Task.Run(() => updater.RunAsync(all[0]));
+            Check(SpinWait.SpinUntil(() => Strata.Updating, 5000), "Strata.Updating while strata update runs");
+            var start = Task.Run(() => Strata.RunAsync("strata.cmd", "", "launch", "--preset", "Best Speed")).GetAwaiter().GetResult();
+            Check(start.Code != 0 && Strata.Message(start.Output) == Strata.UpdatingMessage && !log.Any(l => l.StartsWith("strata launch --preset")),
+                "a Strata start is refused while an update runs");
+            Check(Task.Run(() => Strata.RunAsync("strata.cmd", "", "launch", "--status")).Wait(5000), "a Strata status runs while an update runs");
+            updating.SetResult((0, ""));
+            Check(strataUpdate.GetAwaiter().GetResult() && !Strata.Updating, "the update ends: Strata.Updating clears");
+            Check(Task.Run(() => Strata.RunAsync("strata.cmd", "", "launch", "--preset", "Best Speed")).GetAwaiter().GetResult().Code == 0, "a start after the update runs");
+
+            // the finished entry leaves the list by id (a later check's entry is a new instance, not equal to the button's)
+            var fresh = all.Select(u => u with { Notes = [.. u.Notes] }).ToList();
+            Check(Without(fresh, all[0].Id) is var left && left.Count == all.Count - 1 && left.All(u => u.Id != all[0].Id), "removal by id");
         }
         finally
         {

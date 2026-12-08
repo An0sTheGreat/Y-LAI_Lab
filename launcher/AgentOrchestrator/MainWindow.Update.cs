@@ -110,9 +110,11 @@ public partial class MainWindow
     // The window's Update presses (ComponentUpdater: asks before stopping a running Strata or llama-server, one at a time).
     private ComponentUpdater? _componentUpdater;
     private ComponentUpdater UpdatePresses => _componentUpdater ??= new ComponentUpdater(ComponentPaths.For(_settings, null),
-        id => id switch
+        id => id == "llama" ? LlamaRefusal() : null,
+        async id => id switch
         {
-            "strata" => _settings.ShareHost.Length == 0 && _strataState != "off",
+            // a Strata started here, or elsewhere (dist/Strata.bat, Strata's app, the command line): its status says so
+            "strata" => _settings.ShareHost.Length == 0 && (_strataState != "off" || await StrataStatusAsync() is { Down: false }),
             "llama" => LauncherLogic.RecordedLlamaServer(_llamaStateFile) is { } server && Disposed(server),
             _ => false,
         },
@@ -124,9 +126,10 @@ public partial class MainWindow
         async id =>
         {
             if (id == "strata")
-                await StrataStopHereAsync();
-            else if (id == "llama")
+                return await StrataStopHereAsync();
+            if (id == "llama")
                 StopLocalServer();
+            return null;
         },
         (id, version) => id == "pi" ? PiInstallAsync(version) : LlamaDownloadAsync(),
         url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }));
@@ -164,7 +167,7 @@ public partial class MainWindow
                 catch (InvalidOperationException x)
                 {
                     Log($"{update.Name} update failed: {x.Message}");
-                    Toast($"{update.Name} update failed; see the log", "#FF667A");
+                    Toast($"{update.Name} not updated: {x.Message}", "#FF667A");
                 }
                 (button.IsEnabled, button.Content) = (true, caption);
                 if (!done)
@@ -172,7 +175,7 @@ public partial class MainWindow
                 if (update.Id != "pi" && update.Id != "llama") // they toast their own
                     Toast($"{update.Name} updated");
                 ((Panel)section.Parent).Children.Remove(section);
-                ShowUpdates(_componentUpdates.Where(u => u != update).ToList());
+                ShowUpdates(ComponentUpdates.Without(_componentUpdates, update.Id));
                 cleared();
             };
             head.Children.Add(button);

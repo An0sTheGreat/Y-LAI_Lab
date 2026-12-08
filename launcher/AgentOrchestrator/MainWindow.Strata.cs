@@ -99,7 +99,7 @@ public partial class MainWindow
         var since = DateTime.Now - _strataSince;
         var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
         var speed = _strataTps > 0 ? $"{_strataTps:0} tok/s" : "";
-        StrataText.Text = _strataState switch { "starting" => "Strata " + clock, "running" when speed.Length > 0 => "Strata " + speed, _ => "Strata" };
+        StrataText.Text = _strataState switch { "starting" => "Strata " + clock, "running" when speed.Length > 0 => "Strata " + speed, "off" when Strata.Updating => "Strata updating…", _ => "Strata" };
         if (_strataState == "starting" || ChatStrataSpin.Visibility == Visibility.Visible)
             RefreshChatInput(); // the message box's spinner and clock
         StrataDot.Fill = _strataState switch { "starting" => StrataAmber, "running" => StrataGreen, _ => StrataGrey };
@@ -110,7 +110,7 @@ public partial class MainWindow
             StrataDot.BeginAnimation(OpacityProperty, pulse ? new DoubleAnimation(1, 0.3, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
         }
         AutomationProperties.SetName(StrataPill, _strataState switch { "starting" => "Strata: starting " + clock, "running" => "Strata: running" + (speed.Length > 0 ? ", " + speed : ""), _ => "Strata: off" });
-        StrataPill.ToolTip = _strataState == "off" ? "Start Strata on the primary PC" : "Strata on the primary PC: details and Stop";
+        StrataPill.ToolTip = _strataState != "off" ? "Strata on the primary PC: details and Stop" : Strata.Updating ? "Strata is updating; start it once the update is done" : "Start Strata on the primary PC";
         if (_strataPopover is { IsOpen: true })
             FillStrataPopover();
     }
@@ -155,7 +155,7 @@ public partial class MainWindow
         _strataTicks++;
         RefreshStrata();
         var connected = _settings.ShareHost.Length > 0;
-        if (!connected && !NoStrataWatch && !_strataPolling && _strataState == "off" && _strataTicks % 15 == 0)
+        if (!connected && !NoStrataWatch && !_strataPolling && _strataState == "off" && !Strata.Updating && _strataTicks % 15 == 0) // not the update's test start
         {
             _strataPolling = true;
             Forget(StrataWatchAsync());
@@ -786,6 +786,8 @@ public partial class MainWindow
     {
         if (_strataState != "off")
             return null;
+        if (Strata.Updating) // the updates window's Strata update (Strata.RunAsync refuses the launch too)
+            return Strata.UpdatingMessage;
         var gen = ++_strataGen;
         (_strataState, _strataError, _strataSince, _strataDown, _strataLaunch) = ("starting", "", DateTime.Now, 0, null);
         RefreshStrata();
