@@ -263,7 +263,7 @@ public partial class MainWindow
             await StrataActAsync(null);
         }
         if (want is not null && _strataState == "off" && _settings.ShareHost.Length == 0)
-            (_settings.StrataPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext, _settings.StrataEngine, _settings.StrataModel) =
+            (_settings.StrataUserPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext, _settings.StrataEngine, _settings.StrataModel) =
                 (want.Name, want.Vision, want.Projection, want.Context, new(want.Engine), want.Model);
         if (_strataState == "running")
             return null;
@@ -295,8 +295,8 @@ public partial class MainWindow
         }
     }
 
-    // The choices Strata runs with (or starts with next): the pill's saved ones.
-    private StrataUserPreset StrataChoices() => new() { Name = _settings.StrataPreset, Vision = _settings.StrataVision, Projection = _settings.StrataProjection,
+    // The choices Strata runs with (or starts with next): the pill's saved ones (Name its chosen preset, not StrataPreset, the launch preset).
+    private StrataUserPreset StrataChoices() => new() { Name = _settings.StrataUserPreset, Vision = _settings.StrataVision, Projection = _settings.StrataProjection,
         Context = _settings.StrataContext, Engine = new(_settings.StrataEngine), Model = _settings.StrataModel };
 
     private void StrataFailed(string message)
@@ -463,57 +463,12 @@ public partial class MainWindow
             body.Children.Add(PopoverHeadline(connected ? "Start Strata on the primary PC" : "Start Strata"));
             var presetRows = new StackPanel(); // the Preset rows, above the choices they set
             body.Children.Add(presetRows);
-            var model = _strataModelBox = new ComboBox { Tag = "Model", MinWidth = 140, MaxWidth = 300, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-            AutomationProperties.SetName(model, "Model");
-            FillStrataModels(model, _settings.StrataModel);
-            PopoverRow(body, model, "Model", "An installed model; Preset default starts the preset's own");
-            var (vision, projection, context) = StrataChoices(body);
-            // The Engine rows (Strata.EngineOptions), "" (the launch preset's own) first; a connected PC sends them with its start.
-            // Two columns, a pair to a grid row (the pair's lines level).
-            PopoverSection(body, "Engine");
-            var columns = new Grid { Tag = "Engine columns", ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() } };
-            body.Children.Add(columns);
-            var engine = new Dictionary<string, ComboBox>();
-            foreach (var (o, i) in Strata.EngineOptions.Select((o, i) => (o, i)))
-            {
-                if (i % 2 == 0)
-                    columns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var cell = new StackPanel { Margin = i % 2 == 0 ? new Thickness(0, 0, 12, 0) : new Thickness(12, 0, 0, 0) };
-                Grid.SetRow(cell, i / 2);
-                Grid.SetColumn(cell, i % 2);
-                columns.Children.Add(cell);
-                var box = engine[o.Key] = new ComboBox { Tag = o.Name, MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
-                AutomationProperties.SetName(box, o.Name);
-                box.Items.Add(new ComboBoxItem { Content = o.Default, Tag = "" });
-                foreach (var v in o.Values)
-                    box.Items.Add(new ComboBoxItem { Content = v, Tag = v });
-                PopoverRow(cell, box, o.Name, o.Hint);
-            }
-            foreach (var line in columns.Children.OfType<StackPanel>().SelectMany(c => c.Children.OfType<Border>()).Where(b => b.Height == 1))
-                line.Margin = new Thickness(0, 6, 0, 6); // the engine rows tighter, as Basalt's; within their column
-            void SetEngine(Dictionary<string, string> values)
-            {
-                foreach (var (key, box) in engine)
-                    box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == values.GetValueOrDefault(key, "")) ?? box.Items[0];
-            }
-            SetEngine(_settings.StrataEngine);
-            // What the controls show, as a preset: Save as preset… stores it, Start saves its engine rows as the next start's.
-            StrataUserPreset Shown(string name) => new()
-            {
-                Name = name, Vision = vision.IsChecked == true, Projection = projection.IsChecked == true, Context = (int)((ComboBoxItem)context.SelectedItem).Tag,
-                Engine = engine.Select(e => (e.Key, Value: (string)((ComboBoxItem)e.Value.SelectedItem).Tag)).Where(e => e.Value.Length > 0).ToDictionary(e => e.Key, e => e.Value),
-                Model = (string)((ComboBoxItem)model.SelectedItem).Tag,
-            };
+            // Shown: what the controls show, as a preset: Save as preset… stores it, Start saves its engine rows as the next start's.
+            var (model, vision, projection, context, apply, Shown, wire) = StrataRows(body, StrataChoices(), "An installed model; Preset default starts the preset's own");
+            _strataModelBox = model;
             // A preset sets Model, Vision, Projection, Context and every engine row; any of them changed by hand afterwards is Custom again.
             // This PC's presets, connected too: they only fill the controls.
-            var (chosen, byHand) = PopoverPresets(presetRows, _settings.StrataPresets, p => p.Name, p => p.Context, _settings.StrataUserPreset, "Saved choices", p =>
-            {
-                vision.IsChecked = p.Vision;
-                projection.IsChecked = p.Projection;
-                context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
-                SetEngine(p.Engine);
-                FillStrataModels(model, p.Model);
-            }, p =>
+            var (chosen, byHand) = PopoverPresets(presetRows, _settings.StrataPresets, p => p.Name, p => p.Context, _settings.StrataUserPreset, "Saved choices", apply, p =>
             {
                 if (PopoverAsk(_strataPopover!, "Delete preset", $"Delete the preset {p.Name}?", "Delete") is null)
                     return;
@@ -524,14 +479,7 @@ public partial class MainWindow
                 _strataPopoverState = null;
                 FillStrataPopover();
             });
-            foreach (var toggle in new[] { vision, projection })
-            {
-                toggle.Checked += (_, _) => byHand();
-                toggle.Unchecked += (_, _) => byHand();
-            }
-            foreach (var box in engine.Values.Prepend(context))
-                box.SelectionChanged += (_, _) => byHand();
-            model.SelectionChanged += (_, _) => { if (!_strataModelsFilling) byHand(); }; // the list coming in is not a change by hand
+            wire(byHand);
             var start = Action("Start", "Start Strata", primary: true);
             start.IsDefault = true;
             PopoverSaveBeside(start).Click += (_, _) =>
@@ -636,12 +584,79 @@ public partial class MainWindow
             live.Text = StrataLive(TimeSpan.Zero);
     }
 
-    // Vision, Projection and Context, from the saved choices, added to rows.
-    private (ToggleButton Vision, ToggleButton Projection, ComboBox Context) StrataChoices(StackPanel rows)
+    // The Strata rows the pill's popover and an agent's Start with (Model settings) share, set from `from`: Model, Vision, Projection,
+    // Context and the Engine rows (Strata.EngineOptions, "" the launch preset's own first; the pill two columns, form one). form: Model
+    // settings' look. Apply sets every row from a preset; Shown reads them as one; Wire hooks byHand to every row (the model list
+    // coming in is not a change by hand).
+    private (ComboBox Model, ToggleButton Vision, ToggleButton Projection, ComboBox Context, Action<StrataUserPreset> Apply, Func<string, StrataUserPreset> Shown, Action<Action> Wire)
+        StrataRows(StackPanel body, StrataUserPreset from, string modelHint, bool form = false)
     {
-        var vision = PopoverToggle(rows, "Vision", "On: pictures are read on the CPU", "Off: text only", _settings.StrataVision);
-        var projection = PopoverToggle(rows, "Projection", "On: experimental speed projection, layers 4-44", "Off", _settings.StrataProjection);
-        return (vision, projection, PopoverContext(rows, _settings.StrataContext));
+        var model = new ComboBox { Tag = "Model", MinWidth = 140, MaxWidth = 300, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        AutomationProperties.SetName(model, "Model");
+        FillStrataModels(model, from.Model);
+        PopoverRow(body, model, "Model", modelHint, form);
+        var vision = PopoverToggle(body, "Vision", "On: pictures are read on the CPU", "Off: text only", from.Vision, form);
+        var projection = PopoverToggle(body, "Projection", "On: experimental speed projection, layers 4-44", "Off", from.Projection, form);
+        var context = PopoverContext(body, from.Context, null, form);
+        PopoverSection(body, "Engine", form);
+        // the pill: two columns, a pair to a grid row (the pair's lines level)
+        var columns = new Grid { Tag = "Engine columns", ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() } };
+        if (!form)
+            body.Children.Add(columns);
+        var engine = new Dictionary<string, ComboBox>();
+        foreach (var (o, i) in Strata.EngineOptions.Select((o, i) => (o, i)))
+        {
+            var cell = body;
+            if (!form)
+            {
+                if (i % 2 == 0)
+                    columns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                cell = new StackPanel { Margin = i % 2 == 0 ? new Thickness(0, 0, 12, 0) : new Thickness(12, 0, 0, 0) };
+                Grid.SetRow(cell, i / 2);
+                Grid.SetColumn(cell, i % 2);
+                columns.Children.Add(cell);
+            }
+            var box = engine[o.Key] = new ComboBox { Tag = o.Name, MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            AutomationProperties.SetName(box, o.Name);
+            box.Items.Add(new ComboBoxItem { Content = o.Default, Tag = "" });
+            foreach (var v in o.Values)
+                box.Items.Add(new ComboBoxItem { Content = v, Tag = v });
+            PopoverRow(cell, box, o.Name, o.Hint, form);
+        }
+        foreach (var line in columns.Children.OfType<StackPanel>().SelectMany(c => c.Children.OfType<Border>()).Where(b => b.Height == 1))
+            line.Margin = new Thickness(0, 6, 0, 6); // the engine rows tighter, as Basalt's; within their column
+        void SetEngine(Dictionary<string, string> values)
+        {
+            foreach (var (key, box) in engine)
+                box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == values.GetValueOrDefault(key, "")) ?? box.Items[0];
+        }
+        SetEngine(from.Engine);
+        void Apply(StrataUserPreset p)
+        {
+            vision.IsChecked = p.Vision;
+            projection.IsChecked = p.Projection;
+            context.SelectedItem = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (int)i.Tag == p.Context) ?? context.SelectedItem;
+            SetEngine(p.Engine);
+            FillStrataModels(model, p.Model);
+        }
+        StrataUserPreset Shown(string name) => new()
+        {
+            Name = name, Vision = vision.IsChecked == true, Projection = projection.IsChecked == true, Context = (int)((ComboBoxItem)context.SelectedItem).Tag,
+            Engine = engine.Select(e => (e.Key, Value: (string)((ComboBoxItem)e.Value.SelectedItem).Tag)).Where(e => e.Value.Length > 0).ToDictionary(e => e.Key, e => e.Value),
+            Model = (string)((ComboBoxItem)model.SelectedItem).Tag,
+        };
+        void Wire(Action byHand)
+        {
+            foreach (var toggle in new[] { vision, projection })
+            {
+                toggle.Checked += (_, _) => byHand();
+                toggle.Unchecked += (_, _) => byHand();
+            }
+            foreach (var box in engine.Values.Prepend(context))
+                box.SelectionChanged += (_, _) => byHand();
+            model.SelectionChanged += (_, _) => { if (!_strataModelsFilling) byHand(); };
+        }
+        return (model, vision, projection, context, Apply, Shown, Wire);
     }
 
     // The popovers (Strata's, Basalt's) look as the Model Settings card: the panel shade, the large radius, sections in small
@@ -688,14 +703,23 @@ public partial class MainWindow
     private double BelowTitleBar(FrameworkElement pill) => TitleBar.ActualHeight - pill.TranslatePoint(new Point(0, pill.ActualHeight), TitleBar).Y + 6;
 
     // A popover row, a line above it: the name and a muted hint on the left, the control on the right.
-    private TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint)
+    // form: Model settings' look instead (the name, the control under it, the hint, no line).
+    private TextBlock PopoverRow(StackPanel rows, FrameworkElement control, string name, string hint, bool form = false)
     {
-        var hintText = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Text = hint, Margin = new Thickness(0, 3, 0, 0) };
+        var hintText = new TextBlock { FontSize = form ? 10.5 : 11.5, TextWrapping = TextWrapping.Wrap, Text = hint, Margin = new Thickness(0, 3, 0, 0) };
         hintText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         if (control is ComboBox)
         {
             control.SetResourceReference(Control.BackgroundProperty, "Field");
             control.SetResourceReference(Control.BorderBrushProperty, "Border");
+        }
+        if (form)
+        {
+            (control.Margin, control.HorizontalAlignment) = (new Thickness(0, 4, 0, 0), HorizontalAlignment.Left);
+            if (control is ComboBox)
+                (control.MinWidth, control.MaxWidth, control.Width) = (0, double.PositiveInfinity, 260);
+            rows.Children.Add(new StackPanel { Margin = new Thickness(0, 10, 0, 0), Children = { new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 12 }, control, hintText } });
+            return hintText;
         }
         DockPanel.SetDock(control, Dock.Right);
         rows.Children.Add(PopoverLine());
@@ -706,19 +730,30 @@ public partial class MainWindow
         return hintText;
     }
 
-    // A sub-header over the rows after it (the popovers' Engine), a line above it.
-    private void PopoverSection(StackPanel rows, string name)
+    // A sub-header over the rows after it (the popovers' Engine), a line above it; form: Model settings' line across the card and
+    // header (a TextBlock). The header returned.
+    private FrameworkElement PopoverSection(StackPanel rows, string name, bool form = false)
     {
-        rows.Children.Add(PopoverLine());
-        rows.Children.Add(PopoverHeadline(name));
+        if (!form)
+        {
+            rows.Children.Add(PopoverLine());
+            rows.Children.Add(PopoverHeadline(name));
+            return (FrameworkElement)rows.Children[^1];
+        }
+        var line = new Border { Height = 1, Margin = new Thickness(-20, 16, -20, 18) };
+        line.SetResourceReference(Border.BackgroundProperty, "Border");
+        var header = new TextBlock { Text = name.ToUpperInvariant(), Style = (Style)FindResource("SectionHeader") };
+        rows.Children.Add(line);
+        rows.Children.Add(header);
+        return header;
     }
 
     // A toggle row whose hint says what on and off mean.
-    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value)
+    private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, bool form = false)
     {
         var toggle = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = value, Tag = name, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(toggle, name);
-        var hint = PopoverRow(rows, toggle, name, "");
+        var hint = PopoverRow(rows, toggle, name, "", form);
         void Show() => hint.Text = toggle.IsChecked == true ? on : off;
         toggle.Checked += (_, _) => Show();
         toggle.Unchecked += (_, _) => Show();
@@ -729,7 +764,7 @@ public partial class MainWindow
     // The Context row (sizes: Strata.Contexts unless given), the saved size selected: a slider locking to each size (a tick at
     // each), the size large at the right. The returned dropdown, hidden, holds the choice: the slider moves its selection, so
     // the start, the presets and the smokes read and set it as before.
-    private ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null)
+    private ComboBox PopoverContext(StackPanel rows, int selected, int[]? sizes = null, bool form = false)
     {
         sizes ??= Strata.Contexts;
         var context = new ComboBox { Tag = "Context", Visibility = Visibility.Collapsed };
@@ -748,7 +783,7 @@ public partial class MainWindow
         Show();
         TextBlock End(string text)
         {
-            var t = new TextBlock { Text = text, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
+            var t = new TextBlock { Text = text, FontSize = form ? 10.5 : 11.5, Margin = new Thickness(0, 2, 0, 0) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             return t;
         }
@@ -756,8 +791,15 @@ public partial class MainWindow
         DockPanel.SetDock(last, Dock.Right);
         var hint = End("How much text it remembers. More leaves less graphics memory for experts, so answers can be slower");
         hint.TextWrapping = TextWrapping.Wrap;
-        rows.Children.Add(PopoverLine());
-        rows.Children.Add(new StackPanel { Children = { PopoverHeadline("Context", value), hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
+        var head = PopoverHeadline("Context", value);
+        if (form) // the name as Model settings' row labels
+        {
+            head.Children.RemoveAt(head.Children.Count - 1);
+            head.Children.Add(new TextBlock { Text = "Context", FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        }
+        else
+            rows.Children.Add(PopoverLine());
+        rows.Children.Add(new StackPanel { Margin = new Thickness(0, form ? 10 : 0, 0, 0), Children = { head, hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
         return context;
     }
 

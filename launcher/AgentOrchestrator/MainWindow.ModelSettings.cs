@@ -1069,7 +1069,9 @@ public partial class MainWindow
         scroll.SizeChanged += (_, e) => sections.Columns = cardBorder.Width >= threeColumnCard ? 3 : e.NewSize.Width >= 768 ? 2 : 1;
         foreach (var part in new UIElement[] { modelGrid, vramBlock, rows["max_seq_length"] })
             top.Children.Add(part);
-        top.Children.Insert(Math.Min(2, top.Children.Count), StartWithPanel(card, [modelGrid, vramBlock, rows["max_seq_length"]])); // easy to find: first under the header
+        var (startWith, serverSettings) = StartWithPanel(card, [modelGrid, vramBlock, rows["max_seq_length"]], SyncMode);
+        top.Children.Insert(Math.Min(2, top.Children.Count), startWith); // easy to find: first under the header
+        top.Children.Add(serverSettings); // BASALT / STRATA SETTINGS, below Context length
         // The worker's own sections under Model, a line above each (one above both prompt sections: one shows at a time); the
         // option groups as the grid's cells, in GridCells' order (Server and Request in one), any other group in a cell after.
         foreach (var (name, _) in SettingsGroups.Where(g => HeadGroups.Contains(g.Name) && blocks.ContainsKey(g.Name)))
@@ -1222,6 +1224,19 @@ public partial class MainWindow
                 hidden.Visibility = remote && (primaryLoad is null || hidden == rows["gguf_variant"]) ? Visibility.Collapsed : Visibility.Visible;
             foreach (var key in ModelOptions.ApiOnly.Where(rows.ContainsKey))
                 rows[key].Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
+            // Start with Basalt/Strata: the engine drops auto_load (the app's own llama-server) and sets timeout_seconds, so those
+            // rows hide, and the groups left empty; the Model block stays, greyed (StartWithPanel). Off: shown as above.
+            var started = _settings.StartWith.GetValueOrDefault(card.Role) is { Kind: "basalt" or "strata" };
+            foreach (var o in ModelOptions.All.Where(o => ServerIgnores(o) && rows.ContainsKey(o.Key)))
+                if (started)
+                    rows[o.Key].Visibility = Visibility.Collapsed;
+                else if (o.Target != "auto_load")
+                    rows[o.Key].Visibility = Visibility.Visible;
+            foreach (var (_, block) in blocks.Where(b => !HeadGroups.Contains(b.Key) && ModelOptions.All.Where(o => SettingsGroupOf(o.Key) == b.Key).All(ServerIgnores)))
+                if (started)
+                    block.Visibility = Visibility.Collapsed;
+                else if (!loadOnly.Contains(block))
+                    block.Visibility = Visibility.Visible;
             modelBox.IsEnabled = !remote || usePrimary;
             favBox.IsEnabled = !remote && _settings.LocalFavorites.Count > 0;
             if (advanced.IsChecked != true) // the Advanced switch shows the load and output groups; Sampling and the prompts always show
@@ -1937,6 +1952,11 @@ public partial class MainWindow
         ["Request"] = ["timeout_seconds"],
     };
     private static string SettingsGroupOf(string key) => SettingsGroupKeys.FirstOrDefault(g => g.Value.Contains(key)).Key ?? "Other";
+
+    // What a Start with agent's server ignores (orchestrator.py role_settings): the llama-server launch options and the timeout;
+    // the Model group's own (the model, its context) stay shown, greyed.
+    private static bool ServerIgnores(ModelOptions.Option o) =>
+        (o.Target == "auto_load" || o.Key == "timeout_seconds") && SettingsGroupOf(o.Key) != "Model";
 
     // --ui-smoke: the target chips' "Options…" opens the worker details column (expanding the rail) on the target's tab: Single
     // chat's target, the Code target, Multi's Planner. Save writes the worker and keeps the tab; leaving a tab with an unsaved
