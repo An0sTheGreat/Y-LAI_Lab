@@ -1980,7 +1980,12 @@ def request_defaults(client: ApiClient, sampling: dict[str, Any]) -> dict[str, A
 
 
 def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[str, Any]]:
-    """Client + sampling for a built-in role (with the Planner fallback), or for a custom worker when `role` is its id."""
+    """Client + sampling for a built-in role (with the Planner fallback), or for a custom worker when `role` is its id.
+    A role the request's role_agents gives to another agent runs on that agent's settings (the chat box picker's role columns)."""
+    if (agent := ROLE_AGENTS.get(role)) and agent != role and agent not in ROLE_AGENTS:
+        client, sampling = role_settings(config, agent)
+        client.role = role
+        return client, sampling
     settings = role_config(config, role) if role in (*TALK_ROLES, "voice") else (config.get("roles") or {}).get(role)
     if settings is None:
         settings = next((w for w in custom_workers(config) if w["id"] == role), None)
@@ -5284,6 +5289,7 @@ TANDEM_SWAPS = [0]  # swaps done this turn: a lead whose delegate swapped models
 
 ROLE_REMOTE: dict[str, dict[str, Any]] = {}  # the request's role_remote (load_tandem)
 PURPOSE_FROM: dict[str, str] = {}  # the request's purpose_from: the Tandem Partner -> its Lead (purpose_of)
+ROLE_AGENTS: dict[str, str] = {}  # the request's role_agents: "implementer"/"reviewer" -> the agent that plays it (role_settings)
 
 
 def load_tandem(request: dict[str, Any]) -> None:
@@ -5292,6 +5298,10 @@ def load_tandem(request: dict[str, Any]) -> None:
     PURPOSE_FROM.clear()
     if isinstance(request.get("purpose_from"), dict):
         PURPOSE_FROM.update({str(k): str(v) for k, v in request["purpose_from"].items() if str(v) and str(v) != str(k)})
+    ROLE_AGENTS.clear()
+    agents = request.get("role_agents")
+    if isinstance(agents, dict):
+        ROLE_AGENTS.update({str(k): str(v) for k, v in agents.items() if str(k) in ("implementer", "reviewer") and str(v) and str(v) != str(k)})
     ROLE_REMOTE.clear()
     remote = request.get("role_remote")
     if isinstance(remote, dict):

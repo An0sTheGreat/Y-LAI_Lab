@@ -881,9 +881,20 @@ public partial class MainWindow
             if (tc.Body?["tandem"]?["partner"]?.ToString() != "Phone worker" || (await Send("/api/composer", """{"tandemNext":1}""")).Status != 400 || _settings.TandemNextDeep
                 || (await Send("/api/composer", """{"tandemNext":true}""")).Body?["tandemNext"]?.GetValue<bool>() != true || !_settings.TandemNextDeep)
                 return Fail($"Next message: {tc.Status} {tc.Body?["tandem"]}");
-            // the Partner pick: not the Lead, then another listed agent; Start with: a bad preset refused, Strata Custom kept, off again
-            if ((await Send("/api/composer", """{"partner":"planner"}""")).Status != 400 || (await Send("/api/composer", $$"""{"partner":"{{custom}}"}""")).Status != 200 || _settings.ChatPartner != custom)
+            // the Partner pick: the Lead itself is Solo (no pair, so no Next message), an unknown agent refused, another listed agent
+            if ((await Send("/api/composer", """{"partner":"planner"}""")) is not { Status: 200 } solo || solo.Body?["tandem"] is not null || _settings.ChatPartner != "planner"
+                || (await Send("/api/composer", """{"partner":"nobody"}""")).Status != 400
+                || (await Send("/api/composer", $$"""{"partner":"{{custom}}"}""")).Status != 200 || _settings.ChatPartner != custom)
                 return Fail("the Partner pick");
+            // the picker's fields: the workflow and its order, the role picks, each agent's engine; Tandem's Automatic swaps
+            var pk = (await Send("/api/composer", "{}")).Body;
+            if (pk?["workflow"]?.ToString() != "tandem" || pk["workflows"]?.AsArray().Select(f => f?["id"]?.ToString()).FirstOrDefault() != "solo"
+                || pk["roles"]?["partner"]?.ToString() != custom || pk["roles"]?["lead"]?.ToString() != "planner"
+                || pk["workers"]?.AsArray().FirstOrDefault()?["engine"]?.ToString() is not ("Basalt" or "Strata" or "llama.cpp" or "API")
+                || (await Send("/api/composer", """{"tandemAuto":false}""")).Body?["tandemAuto"]?.GetValue<bool>() != false || _settings.TandemAuto
+                || (await Send("/api/composer", """{"tandemAuto":true}""")).Status != 200 || !_settings.TandemAuto
+                || (await Send("/api/composer", """{"reviewer":"nobody"}""")).Status != 400 || (await Send("/api/composer", """{"workflow":"nope"}""")).Status != 400)
+                return Fail($"the picker's fields: {pk?.ToJsonString()[..Math.Min(400, pk?.ToJsonString().Length ?? 0)]}");
             if ((await Send("/api/worker/planner/startwith", """{"kind":"basalt","preset":"no such preset"}""")).Status != 400
                 || await Send("/api/worker/planner/startwith", """{"kind":"strata","preset":""}""") is not { Status: 200 } sw || sw.Body?["startWith"]?["kind"]?.ToString() != "strata"
                 || AppSettings.Load().StartWith.GetValueOrDefault("planner") is not { Kind: "strata", Preset: "" }

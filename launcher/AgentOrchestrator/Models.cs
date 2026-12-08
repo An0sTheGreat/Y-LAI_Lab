@@ -453,6 +453,8 @@ internal sealed class AppSettings
     // for one turn; not kept across restarts.
     public bool TandemAuto { get; set; } = true;
     public string ChatPartner { get; set; } = Tandem.Partner;
+    // The chat box picker's helper-role picks: "reviewer"/"implementer" -> the agent that plays it (absent: the role's own worker)
+    public Dictionary<string, string> RoleAgents { get; set; } = [];
     public Dictionary<string, StartWith> StartWith { get; set; } = [];
     [JsonIgnore]
     public bool TandemNextDeep { get; set; }

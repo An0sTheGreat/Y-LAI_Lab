@@ -9283,6 +9283,21 @@ class TandemPartnerRoleTests(unittest.TestCase):
         config = {"roles": {"planner": self.PLANNER}}
         self.assertEqual(orchestrator.role_config(config, "partner"), self.PLANNER)
 
+    def test_role_agents_give_a_role_to_another_agent(self):
+        own = {"base_url": "http://reviewer", "api_key": "k", "expected_model_contains": "rev"}
+        config = {"roles": {"planner": self.PLANNER, "reviewer": own},
+                  "custom_workers": [{"id": "cw-ds", "title": "DeepSeek", "kind": "specialist", "description": "d", "system_prompt": "",
+                                      "base_url": "http://deepseek", "api_key": "k", "model": "ds"}]}
+        orchestrator.load_tandem({"role_agents": {"reviewer": "cw-ds", "planner": "cw-ds", "implementer": "implementer"}})
+        try:
+            self.assertEqual(orchestrator.ROLE_AGENTS, {"reviewer": "cw-ds"})  # only the helper roles; a role picking itself is its own
+            client, _ = orchestrator.role_settings(config, "reviewer")
+            self.assertEqual((client.base_url, client.role), ("http://deepseek", "reviewer"))
+        finally:
+            orchestrator.load_tandem({})
+        client, _ = orchestrator.role_settings(config, "reviewer")
+        self.assertEqual(client.base_url, "http://reviewer")  # its own settings are untouched
+
     def test_partner_is_no_custom_worker_id(self):
         config = {"roles": {"planner": self.PLANNER}, "custom_workers": [{"id": "partner", "title": "P", "base_url": "http://x"}]}
         self.assertEqual(orchestrator.custom_workers(config, warn=False), [])
