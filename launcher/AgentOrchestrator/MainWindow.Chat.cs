@@ -382,7 +382,7 @@ public partial class MainWindow
             }
         }
         // Tandem mode's manual hand-over: the next turn runs on the partner, once (Tandem.TurnStart uses it up)
-        if (TargetOf(c) is { } agent && Tandem.Of(_settings, agent.Role, AgentExists) is { } tandem && CardFor(tandem.Deep) is { } partner)
+        if (TargetOf(c) is { } agent && TandemPairFor(c, agent.Role) is var (_, partnerId) && CardFor(partnerId) is { } partner)
         {
             menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
             var next = new MenuItem { Header = $"Next message: {ChatName(partner, partner.Role)}", IsCheckable = true, IsChecked = _settings.TandemNextDeep, Tag = "TandemNext",
@@ -994,12 +994,11 @@ public partial class MainWindow
         Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false)
     {
         await LocalApiLoadDone();
-        string? tandemPack = null; // a re-run keeps its turn's agent (its request is the same); a connected PC keeps the primary's pack
-        if (!rerun)
+        if (!rerun) // a re-run keeps its turn's pair and agent (its request is the same)
         {
-            (role, tandemPack) = Tandem.TurnStart(_settings, role, AgentExists, BasaltWorker); // "Next message: <partner>": used up below once the turn starts
-            if (_settings.ShareHost.Length > 0)
-                tandemPack = null;
+            _tandemPair = TandemPairFor(c, role);
+            if (_settings.TandemNextDeep && _tandemPair is var (_, partner))
+                role = partner; // "Next message: Partner": used up below once the turn starts
         }
         if (_loadingRole is not null)
         {
@@ -1037,8 +1036,8 @@ public partial class MainWindow
         try
         {
             await RestoreNowAsync(); // pictures' wait still running: the model they displaced starts now
-            if ((StrataWorker(role) ? await StrataReadyForTurnAsync() : BasaltWorker(role) ? await BasaltReadyForTurnAsync(tandemPack) : null) is { } notReady)
-                throw new InvalidOperationException(notReady);
+            if (ServerAgent(role))
+                await ReadyAgentAsync(role); // throws why not
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
             c.Scratch ??= Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{(c.IsCode ? _codeConv?.Id : _chatConv?.Id) ?? Guid.NewGuid().ToString("N")}");

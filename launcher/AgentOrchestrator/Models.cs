@@ -241,7 +241,7 @@ internal sealed class AppSettings
     public string WorkflowMode { get; set; } = "dual";
     // The built-in roles the workflow shows; a role not in it runs as the planner ("same_as": "planner").
     [JsonIgnore]
-    public List<string> AddedRoles => WorkflowMode switch { "tri" => ["implementer", "reviewer"], "solo" => [], _ => ["reviewer"] };
+    public List<string> AddedRoles => WorkflowMode switch { "tri" => ["implementer", "reviewer"], "solo" => [], "tandem" => [Tandem.Partner], _ => ["reviewer"] };
     // Settings files from before WorkflowMode: the built-in roles added through "+". Read once by Load, never written.
     [JsonPropertyName("AddedRoles"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? OldAddedRoles { get; set; }
@@ -444,9 +444,12 @@ internal sealed class AppSettings
     public int BasaltVramReserve { get; set; }
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public string BasaltPreset { get; set; } = "";
-    // Tandem mode per agent id (a built-in role or a custom worker id): Tandem.cs. TandemNextDeep: the To: menu's "Next message:
-    // <partner>", for one turn; not kept across restarts.
-    public Dictionary<string, TandemSetting> Tandem { get; set; } = [];
+    // The Tandem workflow (Tandem.cs): Automatic swaps (off: a stuck Lead is only reported), the Chat's Partner pick (its Lead is
+    // ChatWorker), and each agent's Start with Basalt / Strata by agent id. TandemNextDeep: the picker's "Next message: Partner",
+    // for one turn; not kept across restarts.
+    public bool TandemAuto { get; set; } = true;
+    public string ChatPartner { get; set; } = Tandem.Partner;
+    public Dictionary<string, StartWith> StartWith { get; set; } = [];
     [JsonIgnore]
     public bool TandemNextDeep { get; set; }
 

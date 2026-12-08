@@ -18,6 +18,7 @@ internal sealed class ConversationStore
         public string Folder { get; set; } = ""; // "" for a chat
         public List<LauncherLogic.CodeFolder> Folders { get; set; } = new();
         public string Worker { get; set; } = "implementer";
+        public string Partner { get; set; } = ""; // the Tandem workflow's Partner pick ("": PARTNER, Tandem.Pair)
         public List<LauncherLogic.ChatMessage> Messages { get; set; } = new();
         public DateTime Created { get; set; }
         public DateTime Updated { get; set; }

@@ -577,8 +577,8 @@ public partial class MainWindow
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }).ToList(), // the options sheet's Purpose
             skills = AllSkills().Select(s => new { name = Path.GetFileName(s.Folder), on = HasSkill(s), description = s.Description, favorite = IsFavoriteSkill(s.Name) }).ToList(),
             favoritesOnly = _settings.SlashFavoritesOnly, // the / list's Show Favorites
-            // Tandem mode's "Next message: <partner>": shown while the target has Tandem on with a partner; tandemNext: the next turn runs on it
-            tandem = target is not null && Tandem.Of(_settings, target.Role, AgentExists) is { } tandem ? new { partner = ChatName(CardFor(tandem.Deep), tandem.Deep) } : null,
+            // The Tandem workflow's "Next message: <partner>" (the Chat's pair); tandemNext: the next turn runs on it
+            tandem = ChatTandemPair() is var (_, partner) ? new { partner = ChatName(CardFor(partner), partner) } : null,
             tandemNext = _settings.TandemNextDeep,
             granted = (_store.Get(id ?? "")?.GrantedTools ?? []).Select(t => new { tool = t, name = ToolPlain(t) }).ToList(),
             imageGen = new
@@ -662,8 +662,8 @@ public partial class MainWindow
         if (aspect.Length > 0 && aspect != "Custom" && !IsChatImageRatio(aspect))
             return (400, new { error = "No such aspect ratio" });
         if (body.TryGetProperty("tandemNext", out var next) && (next.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
-            || next.GetBoolean() && Tandem.Of(_settings, ChatTarget()?.Role ?? "", AgentExists) is null))
-            return (400, new { error = "Next message needs Tandem mode on for this agent, with a partner" });
+            || next.GetBoolean() && ChatTandemPair() is null))
+            return (400, new { error = "Next message needs the Tandem workflow" });
         var id = WebField(body, "id");
         if (WebField(body, "ungrant") is { Length: > 0 } ungrant && !(_store.Get(id) is { } conv && Ungrant(conv, ungrant))) // a grant chip's ×: from the next turn
             return (404, new { error = "That tool is not turned on in this conversation" });

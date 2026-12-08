@@ -88,6 +88,8 @@ public partial class MainWindow
 
     private bool BasaltWorker(string role)
     {
+        if (Tandem.StartSettings(_settings, role)?.Kind is { } kind)
+            return kind == "basalt"; // Start with: that server, whatever the agent's own model is
         var card = CardFor(role);
         if (card?.Title.Equals(Basalt.WorkerTitle, StringComparison.OrdinalIgnoreCase) == true)
             return true;
@@ -214,13 +216,13 @@ public partial class MainWindow
     // A turn to a Basalt worker while Basalt is off or starting: it starts with the saved choices and the turn waits until it is
     // ready; Stop ends the wait (Basalt keeps starting). Null when Basalt is ready, else why the message was not sent.
     private CancellationTokenSource? _basaltWaitCts;
-    // pack: Tandem mode's pack for this turn (Tandem.TurnStart) or a mid-turn swap's: a Basalt running or starting another is stopped
-    // and started with it (the other Basalt choices stay; the saved pack is not changed).
-    private async Task<string?> BasaltReadyForTurnAsync(string? pack = null)
+    // want: an agent's Start with settings, or a swap's: a Basalt running or starting with other settings (Tandem.SameStart) is stopped
+    // and started with them, which become the pill's saved choices.
+    private async Task<string?> BasaltReadyForTurnAsync(BasaltPreset? want = null)
     {
-        if (pack is not null && _basaltState != "off" && !pack.Equals(_basaltPack, StringComparison.OrdinalIgnoreCase))
+        if (want is not null && _basaltState != "off" && !Tandem.SameStart(want, BasaltChoices()))
         {
-            SetChatStatus($"Switching Basalt to {Basalt.PackName(pack)}…");
+            SetChatStatus($"Switching Basalt to {BasaltLabel(want)}…");
             await BasaltStopHereAsync();
         }
         if (_basaltState == "running")
@@ -232,7 +234,7 @@ public partial class MainWindow
             {
                 SetChatStatus("Basalt is off: starting it. The message goes when it is ready.");
                 Toast("Starting Basalt for this message");
-                await (pack is not null ? BasaltActAsync((pack, _settings.BasaltVision, null))
+                await (want is not null ? BasaltStartWithAsync(want)
                     : BasaltStartAsync(BasaltDefaultPack(BasaltPackList()), _settings.BasaltVision)); // a connected PC with no list yet: "", the primary's own
                 if (_basaltState == "off")
                     return "Basalt did not start" + (_basaltError.Length > 0 ? ": " + _basaltError : "");
@@ -254,41 +256,70 @@ public partial class MainWindow
         }
     }
 
-    // ---- Tandem mode (Tandem.cs): the agents, the request map, and the engine's "tandem_swap"
+    // ---- the Tandem workflow (Tandem.cs): the turn's pair, the request map, and the engine's "tandem_swap" and "tandem_ready"
 
+    private (string Lead, string Partner)? _tandemPair; // the running turn's pair; null outside the Tandem workflow
     private List<string> AgentIds() => _cards.Select(c => c.Role).ToList();
     private bool AgentExists(string id) => _cards.Any(c => c.Role == id);
-    private Dictionary<string, object>? TandemRequest() => Tandem.Request(_settings, AgentIds(), a => _settings.ShareHost.Length > 0 && BasaltWorker(a));
-    private string AgentKind(string id) => BasaltWorker(id) ? "basalt" : StrataWorker(id) ? "strata" : LocalWorker(id) ? "local" : "remote";
+    private bool ServerAgent(string id) => BasaltWorker(id) || StrataWorker(id);
 
-    // The asked side's agent made ready as for a turn, without holding up the window, then the answer.
+    // A conversation's pair in the Tandem workflow: its Lead (the turn's agent) and its Partner pick (Chat: ChatPartner; Code: the
+    // conversation's), with Tandem.Pair's fallbacks; null in the other workflows.
+    private (string Lead, string Partner)? TandemPairFor(Conversation c, string lead) => _settings.WorkflowMode != "tandem" ? null
+        : Tandem.Pair(_settings, lead, c.IsCode ? _codeConv?.Partner ?? "" : _settings.ChatPartner, AgentExists);
+
+    // The Chat's pair (its target leads), for the phone's composer.
+    private (string Lead, string Partner)? ChatTandemPair() => _settings.WorkflowMode == "tandem" && ChatTarget() is { } lead
+        ? Tandem.Pair(_settings, lead.Role, _settings.ChatPartner, AgentExists) : null;
+
+    // A connected PC asks the primary to start Basalt and Strata, so a pair with either side on them only suggests.
+    private Dictionary<string, object>? TandemRequest() => Tandem.Request(_settings, _tandemPair,
+        _settings.ShareHost.Length > 0 && _tandemPair is var (lead, partner) && (ServerAgent(lead) || ServerAgent(partner)));
+
+    // An agent made ready as for a turn (Start with: with its own settings), then the served model id (null: none is served); throws
+    // why not. model: the model a delegate's swap left running (tandem_ready), naming the pack a plain Basalt agent ran.
+    private async Task<string?> ReadyAgentAsync(string agent, string model = "")
+    {
+        if (StrataWorker(agent))
+            return await StrataReadyForTurnAsync(Tandem.StartSettings(_settings, agent)?.Strata) is { } error ? throw new InvalidOperationException(error) : _strataModel;
+        if (BasaltWorker(agent))
+        {
+            var want = Tandem.StartSettings(_settings, agent)?.Basalt ?? (Tandem.PackFor(model, BasaltPackList()) is { } pack ? BasaltChoices(pack) : null);
+            if (want is null)
+                return await BasaltReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _basaltModel;
+            return await Tandem.SwapStart(want, _basaltState != "off" ? BasaltChoices() : null, w => BasaltReadyForTurnAsync(w), () => _basaltModel, BasaltLabel);
+        }
+        if (LocalWorker(agent))
+            await FreeGpuForChatAsync(agent);
+        return null;
+    }
+
+    private static string BasaltLabel(BasaltPreset p) => p.Name.Length > 0 ? p.Name : Basalt.PackName(p.Pack);
+
+    // The choices Basalt runs with (or starts with next): the pill's saved ones, with this pack when given.
+    private BasaltPreset BasaltChoices(string? pack = null) => new()
+    {
+        Name = _settings.BasaltPreset, Pack = pack ?? (_basaltPack.Length > 0 ? _basaltPack : _settings.BasaltPack), Context = _settings.BasaltContext,
+        Kv = _settings.BasaltKv, Spec = _settings.BasaltSpec, Vision = _settings.BasaltVision, Uncensored = _settings.BasaltUncensored,
+        OneAtATime = _settings.BasaltOneAtATime, RamReserve = _settings.BasaltRamReserve, KvResident = _settings.BasaltKvResident,
+        ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve,
+    };
+
+    // The asked side made ready without holding up the window, then the answer.
     private async Task<string> AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker)
     {
-        var line = await Tandem.SwapAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "to"), _settings, AgentExists, AgentKind, TandemBasaltAsync,
-            TandemStrataAsync, FreeGpuForChatAsync);
+        var line = await Tandem.SwapAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "to"), _tandemPair, a => ReadyAgentAsync(a));
         ToTurn(asker, line);
         return line; // --basalt-smoke reads it
     }
 
-    // The engine's "tandem_ready": the lead made ready again as it was after a delegate's swap (a connected PC: whatever Basalt runs).
+    // The engine's "tandem_ready": the lead made ready again as it was after a delegate's swap.
     private async Task<string> AnswerTandemReadyAsync(JsonElement ev, System.Diagnostics.Process? asker)
     {
-        var line = await Tandem.ReadyAnswer(Str(ev, "id"), Str(ev, "agent"), Str(ev, "model"), _settings, AgentExists, AgentKind, BasaltPackList(),
-            BasaltDefaultPack(BasaltPackList()), pack => TandemBasaltAsync(_settings.ShareHost.Length > 0 ? "" : pack), TandemStrataAsync, FreeGpuForChatAsync);
+        var model = Str(ev, "model");
+        var line = await Tandem.ReadyAnswer(Str(ev, "id"), Str(ev, "agent"), AgentExists, a => ReadyAgentAsync(a, model));
         ToTurn(asker, line);
         return line; // --basalt-smoke reads it
-    }
-
-    private async Task<string> TandemStrataAsync() => await StrataReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _strataModel;
-
-    // Basalt running pack ("": whatever runs, or the default pack when off), stopped and started when another runs; when it does
-    // not start, the pack that ran before runs again (Tandem.BasaltSwap).
-    private Task<string> TandemBasaltAsync(string pack)
-    {
-        if (pack.Length > 0 && _settings.ShareHost.Length > 0)
-            throw new InvalidOperationException("Tandem's Basalt packs swap only on the PC Basalt runs on");
-        return Tandem.BasaltSwap(pack, _basaltState != "off" && _basaltPack.Length > 0 ? _basaltPack : null,
-            p => BasaltReadyForTurnAsync(p.Length > 0 ? p : null), () => _basaltModel);
     }
 
     private void BasaltFailed(string message)
@@ -333,6 +364,16 @@ public partial class MainWindow
     // (Basalt off) saves the choices as the next ones shown; a pack that is not in the list is not kept. preset: the chosen one's
     // name ("" = Custom: the saved kv and spec stay; null = the saved choice stays, a chat turn's start); here, a preset's kv, spec
     // and one-at-a-time are saved too (a connected PC sends the name: the primary uses its own).
+    // A start with these settings: a live preset by its name, else Custom with its settings saved as the pill's (a connected PC sends
+    // the pack, vision and name; the primary uses its own).
+    private Task BasaltStartWithAsync(BasaltPreset want)
+    {
+        var named = want.Name.Length > 0 && BasaltPresetNamed(BasaltPresetList(), want.Name) is { } live && Tandem.SameStart(live, want);
+        if (!named && _settings.ShareHost.Length == 0 && _basaltState == "off")
+            (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored) = (want.Context, want.Kv, want.Spec, want.OneAtATime, want.RamReserve, want.KvResident, want.ResidentGib, want.VramReserve, want.Uncensored);
+        return BasaltStartAsync(want.Pack, want.Vision, named ? want.Name : "");
+    }
+
     internal Task BasaltStartAsync(string pack, bool vision, string? preset = null)
     {
         if (_basaltState == "off")
@@ -1608,42 +1649,30 @@ public partial class MainWindow
                 return Fail($"31: the Uncensored start: spawns [{Spawns()}]");
             await BasaltStopHereAsync();
 
-            // 32. Tandem mode: the Tandem section on an agent's page shows Deep pack only for a Basalt partner and Fast pack only on
-            // the Basalt agent's page; a tandem_swap to the Basalt partner stops Basalt, starts the deep pack and answers with its model.
+            // 32. The Tandem workflow: a tandem_swap to a Partner set to Start with Basalt (Custom, pack one) stops Basalt, starts that
+            // pack and answers with its model; a swap asked by an agent that is not the pair's lead is refused.
             var helper = new RoleCard("cw-smoke-tandem", "Smoke helper", custom: true) { Config = new WorkerSetting { Id = "cw-smoke-tandem", Title = "Smoke helper", Custom = true } };
             _cards.Add(helper);
-            var tandemBefore = _settings.Tandem;
+            var (pairBefore, startBefore, modeBefore) = (_tandemPair, _settings.StartWith, _settings.WorkflowMode);
             try
             {
-                _settings.Tandem = new() { [helper.Role] = new() { On = true, Deep = worker.Role, DeepPack = one } };
-                bool Shown(FrameworkElement root, string tag) // the row and every panel around it up to the page
-                {
-                    FrameworkElement? at = SmokeFind<ComboBox>(root, c => tag.Equals(c.Tag));
-                    for (; at is not null && at != root; at = at.Parent as FrameworkElement)
-                        if (at.Visibility != Visibility.Visible)
-                            return false;
-                    return at is not null;
-                }
-                if (ModelSettingsBody(helper, () => { }, () => { }, "Close") is not { Body: var page32 } || !Shown(page32, "TandemPartner") || !Shown(page32, "TandemDeepPack") || Shown(page32, "TandemFastPack")
-                    || SmokeFind<ComboBox>(page32, c => "TandemDeepPack".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "one" } } deep32 || ((ComboBoxItem)deep32.Items[0]).Content as string != "Whatever Basalt runs")
-                    return Fail("32: the helper's Tandem section does not show its Basalt partner with Deep pack one and no Fast pack");
-                if (ModelSettingsBody(worker, () => { }, () => { }, "Close") is not { Body: var basaltPage } || Shown(basaltPage, "TandemPartner")
-                    || SmokeFind<ToggleButton>(basaltPage, t => "TandemOn".Equals(t.Tag)) is not { IsChecked: false } on32 || SmokeFind<ComboBox>(basaltPage, c => "TandemPartner".Equals(c.Tag)) is not { } partner32)
-                    return Fail("32: the Basalt agent's Tandem section is not off with its rows hidden");
-                on32.IsChecked = true;
-                SmokeClick(on32);
-                partner32.SelectedItem = partner32.Items.OfType<ComboBoxItem>().First(i => helper.Role.Equals(i.Tag));
-                if (!Shown(basaltPage, "TandemFastPack") || Shown(basaltPage, "TandemDeepPack"))
-                    return Fail($"32: the Basalt agent with a local partner: Fast pack {Shown(basaltPage, "TandemFastPack")}, Deep pack {Shown(basaltPage, "TandemDeepPack")}");
+                _settings.WorkflowMode = "tandem";
+                _settings.StartWith = new() { [helper.Role] = new StartWith { Kind = "basalt", Basalt = BasaltChoices(one) } };
+                _tandemPair = ("planner", helper.Role);
+                if (!BasaltWorker(helper.Role) || StrataWorker(helper.Role))
+                    return Fail("32: Start with Basalt does not make the helper a Basalt agent");
                 if (await Running() is { } e32) return Fail("32: " + e32);
-                using var swap = JsonDocument.Parse($$"""{"type":"tandem_swap","id":"t32","agent":"{{helper.Role}}","to":"deep","reason":"stuck"}""");
+                using var swap = JsonDocument.Parse("""{"type":"tandem_swap","id":"t32","agent":"planner","to":"deep","reason":"stuck"}""");
                 var answer32 = await AnswerTandemSwapAsync(swap.RootElement, null);
                 if (!Killed(4242) || !Spawns().Contains($"--model {one} ") || answer32 != """{"id":"t32","ok":true,"model":"smoke-basalt"}""")
                     return Fail($"32: the swap: killed [{string.Join(",", killed)}], spawns [{Spawns()}], answer {answer32}");
+                using var wrong = JsonDocument.Parse($$"""{"type":"tandem_swap","id":"w32","agent":"{{helper.Role}}","to":"deep","reason":"stuck"}""");
+                if (await AnswerTandemSwapAsync(wrong.RootElement, null) != $$"""{"id":"w32","ok":false,"error":"{{helper.Role}} has no Tandem partner"}""")
+                    return Fail("32: a swap asked by the Partner was answered");
                 await BasaltStopHereAsync();
                 // a send refused (a model still loading) keeps "Next message: <partner>" for the next one
                 (_settings.TandemNextDeep, _loadingRole) = (true, "planner");
-                var sent32 = await RunTurn(_chat, "hi", helper.Role, _ => "{}", LauncherLogic.BuildChatStartInfo, "Chat");
+                var sent32 = await RunTurn(_chat, "hi", "planner", _ => "{}", LauncherLogic.BuildChatStartInfo, "Chat");
                 (_loadingRole, var next32, _settings.TandemNextDeep) = (null, _settings.TandemNextDeep, false);
                 if (sent32 || !next32)
                     return Fail($"32: a refused send: sent {sent32}, Next message still set {next32}");
@@ -1651,7 +1680,7 @@ public partial class MainWindow
             finally
             {
                 _cards.Remove(helper);
-                _settings.Tandem = tandemBefore;
+                (_tandemPair, _settings.StartWith, _settings.WorkflowMode) = (pairBefore, startBefore, modeBefore);
             }
             return true;
         }

@@ -637,60 +637,6 @@ public partial class MainWindow
                 panel.Children.Add(part);
         }
 
-        // Tandem mode (Tandem.cs), on every agent's page: the partner it hands hard spots to, the Basalt packs, automatic swaps.
-        // The rows after the switch show while it is on; the pack rows only for a Basalt side. Save writes AppSettings.Tandem.
-        var tandemNow = _settings.Tandem.GetValueOrDefault(card.Role) ?? new TandemSetting();
-        ToggleButton Switch(bool on, string tag) => new() { Style = (Style)FindResource("ToggleSwitch"), IsChecked = on, Tag = tag, VerticalAlignment = VerticalAlignment.Center };
-        StackPanel SwitchRow(ToggleButton toggle, string label, string hint)
-        {
-            DockPanel.SetDock(toggle, Dock.Right);
-            var name = Label(label);
-            name.VerticalAlignment = VerticalAlignment.Center;
-            return new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { new DockPanel { Children = { toggle, name } }, Muted(hint) } };
-        }
-        ComboBox Picker(string tag, IEnumerable<(string Id, string Name)> items, string selected)
-        {
-            var box = new ComboBox { Tag = tag, Margin = new Thickness(0, 6, 0, 0) };
-            foreach (var (id, name) in items)
-                box.Items.Add(new ComboBoxItem { Content = name, Tag = id });
-            box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == selected);
-            return box;
-        }
-        StackPanel PickerRow(string label, ComboBox box) => new() { Margin = new Thickness(0, 12, 0, 0), Children = { Label(label), box } };
-        string TandemPick(ComboBox box) => (box.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-        var packs = BasaltPackList();
-        IEnumerable<(string, string)> Packs(string saved) => packs.Concat(saved.Length > 0 && !packs.Contains(saved) ? [saved] : []) // a saved pack not listed here stays
-            .Select(p => (p, Basalt.PackName(p))).Prepend(("", "Whatever Basalt runs"));
-        var tandemOn = Switch(tandemNow.On, "TandemOn");
-        var tandemAuto = Switch(tandemNow.Auto, "TandemAuto");
-        var partnerBox = Picker("TandemPartner", _cards.Where(c => c.Role != card.Role).Select(c => (c.Role, ChatName(c, c.Role))), tandemNow.Deep);
-        var deepPackBox = Picker("TandemDeepPack", Packs(tandemNow.DeepPack), tandemNow.DeepPack);
-        var fastPackBox = Picker("TandemFastPack", Packs(tandemNow.FastPack), tandemNow.FastPack);
-        var deepPackRow = PickerRow("Deep pack", deepPackBox);
-        var fastPackRow = PickerRow("Fast pack", fastPackBox);
-        var tandemRows = new StackPanel { Children = { PickerRow("Hand hard spots to", partnerBox), deepPackRow, fastPackRow, SwitchRow(tandemAuto, "Automatic swaps", "Off: it only suggests a hand-over") } };
-        void SyncTandem()
-        {
-            tandemRows.Visibility = tandemOn.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            deepPackRow.Visibility = BasaltWorker(TandemPick(partnerBox)) ? Visibility.Visible : Visibility.Collapsed;
-            fastPackRow.Visibility = BasaltWorker(card.Role) ? Visibility.Visible : Visibility.Collapsed;
-        }
-        tandemOn.Click += (_, _) => SyncTandem();
-        partnerBox.SelectionChanged += (_, _) => SyncTandem();
-        SyncTandem();
-        var tandemSection = Section("Tandem", "Two agents on one task: this one works, its partner takes the hard spots.");
-        tandemSection.Children.Add(SwitchRow(tandemOn, "Tandem mode", "This agent does the work and hands hard spots to its partner"));
-        tandemSection.Children.Add(tandemRows);
-        TandemSetting TandemShown() => new() { On = tandemOn.IsChecked == true, Deep = TandemPick(partnerBox), DeepPack = TandemPick(deepPackBox), FastPack = TandemPick(fastPackBox), Auto = tandemAuto.IsChecked == true };
-        void SaveTandem()
-        {
-            var shown = TandemShown();
-            if (JsonSerializer.Serialize(shown) == JsonSerializer.Serialize(tandemNow))
-                return;
-            _settings.Tandem[card.Role] = tandemNow = shown;
-            _settings.Save();
-        }
-
         TextBox? chatPrompt = null;
         var promptEdits = new List<(string File, TextBox Box)>(); // the editable workflow prompts (PromptEditor)
         if (!card.IsCustom)
@@ -1708,7 +1654,6 @@ public partial class MainWindow
                 return false;
             }
             // The primary PC's load options first (checked here with the rest); this Save runs again once it took them.
-            SaveTandem(); // app settings, apart from config.json: kept even when a model write below fails
             if (primaryLoad is not null && remoteMode() && ModelShare.LoadChanges(primaryLoad, primaryKeys.ToDictionary(k => k, k => fields[k])) is { Count: > 0 } changes)
             {
                 if (!ShowErrors(ModelOptions.Apply(new JsonObject { ["auto_load"] = new JsonObject { ["model_path"] = remoteNow!.Model } }, fields, includeLoad: true)))
@@ -1784,7 +1729,7 @@ public partial class MainWindow
         static string? StateOf(Control? c) => c switch { TextBox t => t.Text, ComboBox b => b.SelectedItem as string, RadioButton r => r.IsChecked.ToString(), _ => "" };
         List<string?> State() => editors.Values.Concat(new Control?[] { nameBox, description, prompt, chatPrompt }).Concat(kinds ?? [])
             .Concat(promptEdits.Select(p => p.Box))
-            .Select(StateOf).Append((Picked() is not null).ToString()).Append(toLocal.ToString()).Append(purpose).Append(JsonSerializer.Serialize(TandemShown())).ToList();
+            .Select(StateOf).Append((Picked() is not null).ToString()).Append(toLocal.ToString()).Append(purpose).ToList();
         clean = State();
         foreach (var editor in editors.Values)
             if (editor is TextBox box)

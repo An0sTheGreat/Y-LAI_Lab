@@ -139,6 +139,8 @@ public partial class MainWindow
 
     private bool StrataWorker(string role)
     {
+        if (Tandem.StartSettings(_settings, role)?.Kind is { } kind)
+            return kind == "strata"; // Start with: that server, whatever the agent's own model is
         var card = CardFor(role);
         if (card?.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase) == true)
             return true;
@@ -251,8 +253,18 @@ public partial class MainWindow
     // the primary) and the turn waits until it is ready, its reply and the message box saying so; Stop ends the wait (Strata keeps
     // starting). Null when Strata is ready, else why the message was not sent.
     private CancellationTokenSource? _strataWaitCts;
-    private async Task<string?> StrataReadyForTurnAsync()
+    // want: an agent's Start with settings: a Strata running or starting with others is stopped and started with them (they become the
+    // pill's saved choices).
+    private async Task<string?> StrataReadyForTurnAsync(StrataUserPreset? want = null)
     {
+        if (want is not null && _strataState != "off" && !Tandem.SameStart(want, StrataChoices()))
+        {
+            SetChatStatus($"Switching Strata to {(want.Name.Length > 0 ? want.Name : want.Model.Length > 0 ? want.Model : "its settings")}…");
+            await StrataActAsync(null);
+        }
+        if (want is not null && _strataState == "off" && _settings.ShareHost.Length == 0)
+            (_settings.StrataPreset, _settings.StrataVision, _settings.StrataProjection, _settings.StrataContext, _settings.StrataEngine, _settings.StrataModel) =
+                (want.Name, want.Vision, want.Projection, want.Context, new(want.Engine), want.Model);
         if (_strataState == "running")
             return null;
         using var wait = _strataWaitCts = new CancellationTokenSource();
@@ -282,6 +294,10 @@ public partial class MainWindow
             RefreshChatInput();
         }
     }
+
+    // The choices Strata runs with (or starts with next): the pill's saved ones.
+    private StrataUserPreset StrataChoices() => new() { Name = _settings.StrataPreset, Vision = _settings.StrataVision, Projection = _settings.StrataProjection,
+        Context = _settings.StrataContext, Engine = new(_settings.StrataEngine), Model = _settings.StrataModel };
 
     private void StrataFailed(string message)
     {
