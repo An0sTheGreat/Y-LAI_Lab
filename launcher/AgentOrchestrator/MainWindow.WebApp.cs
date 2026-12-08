@@ -162,10 +162,19 @@ public partial class MainWindow
     private static async Task<(bool Ok, string Output)> ServeOnTailnet(int? port, CancellationToken ct)
     {
         if (port is { } p)
-            return await Tailscale.ServeAsync(p, ct);
-        await Tailscale.ServeOffAsync(ct);
+        {
+            var result = await Tailscale.ServeAsync(p, ct);
+            if (result.Ok)
+                s_servedPort = p;
+            return result;
+        }
+        if (s_servedPort is { } mine) // never published by this copy: nothing of ours to turn off
+            await Tailscale.ServeOffAsync(mine, ct);
+        s_servedPort = null;
         return (true, "");
     }
+
+    private static int? s_servedPort; // the port this copy last published with Serve
 
     private void ArmWebRetry()
     {

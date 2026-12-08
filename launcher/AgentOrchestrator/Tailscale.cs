@@ -113,7 +113,31 @@ internal static class Tailscale
     public static string ServeFailure(string output) =>
         output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
 
-    public static Task ServeOffAsync(CancellationToken ct) => RunAsync(TimeSpan.FromSeconds(20), ct, "serve", "--https=443", "off");
+    // Serve's config is one per PC, not per app: turn 443 off only while it still proxies to `port`, so a quitting copy
+    // never takes down the phone app another running copy published (or a later publish replaced).
+    public static async Task ServeOffAsync(int port, CancellationToken ct)
+    {
+        var (code, status) = await RunAsync(TimeSpan.FromSeconds(10), ct, "serve", "status", "--json");
+        if (code == 0 && ServesPort(status, port))
+            await RunAsync(TimeSpan.FromSeconds(20), ct, "serve", "--https=443", "off");
+    }
+
+    // `tailscale serve status --json`: true when a :443 web handler proxies to http://127.0.0.1:<port> (or localhost).
+    public static bool ServesPort(string statusJson, int port)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(statusJson);
+            if (!doc.RootElement.TryGetProperty("Web", out var web) || web.ValueKind != JsonValueKind.Object)
+                return false;
+            string[] mine = [$"http://127.0.0.1:{port}", $"http://localhost:{port}"];
+            return web.EnumerateObject().Where(h => h.Name.EndsWith(":443") && h.Value.ValueKind == JsonValueKind.Object
+                    && h.Value.TryGetProperty("Handlers", out var hs) && hs.ValueKind == JsonValueKind.Object)
+                .SelectMany(h => h.Value.GetProperty("Handlers").EnumerateObject())
+                .Any(x => x.Value.ValueKind == JsonValueKind.Object && mine.Contains(Text(x.Value, "Proxy").TrimEnd('/')));
+        }
+        catch (JsonException) { return false; }
+    }
 
     // Null when the phone app can be published; else what the user has to do first.
     // `installed`: tailscale.exe exists; a null state with it means the service is not answering.
@@ -252,6 +276,9 @@ internal static class Tailscale
               ServeFailure(notEnabled) == "Serve is not enabled on your tailnet." &&
               ServeEnableUrl("Error: listener already exists for port 443") is null && ServeEnableUrl("visit https://evil.example/login.tailscale.com/f/serve") is null && ServeFailure("\r\nError: listener already exists\r\n") == "Error: listener already exists" &&
               ServeFailure("") == "", "why tailscale serve failed");
+        const string serving = """{"TCP":{"443":{"HTTPS":true}},"Web":{"home.tail1234.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8791"}}}}}""";
+        Check(ServesPort(serving, 8791) && !ServesPort(serving, 8792) && !ServesPort("{}", 8791) && !ServesPort("", 8791) && !ServesPort("garbage", 8791) &&
+              !ServesPort(serving.Replace(":443", ":8443"), 8791), "Serve off only while 443 still proxies to this copy's port");
         const string web = """
             {"BackendState":"Running","Self":{"UserID":111,"HostName":"home","DNSName":"home.tail1234.ts.net."},
              "CurrentTailnet":{"Name":"me@example.com","MagicDNSSuffix":"tail1234.ts.net","MagicDNSEnabled":true},
