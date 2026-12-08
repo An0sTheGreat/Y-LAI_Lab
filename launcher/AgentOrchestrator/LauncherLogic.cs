@@ -700,15 +700,7 @@ internal static class LauncherLogic
     public static string SandboxHome => Path.Combine(AppSettings.DataRoot, "sandbox"); // run_command's grant records and temp folders
 
     // The installed Pi's version (its package.json), or null when Pi is not installed.
-    public static string? InstalledPiVersion()
-    {
-        try
-        {
-            var package = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(PiCli)!)!, "package.json");
-            return File.Exists(PiCli) ? JsonNode.Parse(File.ReadAllText(package))?["version"]?.ToString() : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
-    }
+    public static string? InstalledPiVersion() => File.Exists(PiCli) ? ComponentUpdates.InstalledPi(PiFolder) : null;
 
     // "Version 1.1.0 (abc1234)": the csproj Version and the commit the SDK appends to the informational version.
     public static string VersionText(string? informational = null)
