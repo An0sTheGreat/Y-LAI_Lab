@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 
@@ -7,7 +7,7 @@ namespace AgentOrchestrator;
 // Start with Basalt / Start with Strata on an agent's Model section (Tandem.cs StartWith; spec 2026-12-08-tandem-workflow): two
 // switches, at most one on, then the server's presets and Custom; Custom shows the pill's main rows (the pill's own row builders),
 // its other settings taken from the pill's current choices. Saved at once, as the pill's choices are. While on, the agent's own
-// model controls are greyed: it runs on that server (BasaltWorker/StrataWorker, the request's role_remote).
+// model controls and Context length hide: it runs on that server (BasaltWorker/StrataWorker, the request's role_remote).
 public partial class MainWindow
 {
     private bool _basaltSettingsOpen = true, _strataSettingsOpen = true; // BASALT / STRATA SETTINGS expanded (this session)
@@ -15,12 +15,15 @@ public partial class MainWindow
     // shown: run after each change of the switches, so the page hides what the server ignores. Settings: BASALT or STRATA SETTINGS, the
     // page places it (below Context length): every row of the pill's popover (BasaltRows, StrataRows), a preset filling them, a row
     // changed by hand Custom.
-    private (StackPanel Panel, StackPanel Settings) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
+    // Preset: the hidden dropdown holding the agent's preset (the server's presets, then Custom) while on, else null; the presets
+    // band's Preset button lists and picks from it.
+    private (StackPanel Panel, StackPanel Settings, Func<ComboBox?> Preset) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
     {
         var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 6), Tag = "StartWith" };
         var section = new StackPanel { Tag = "BasaltSettings" };
         var switches = new StackPanel();
-        var detail = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var detail = new StackPanel { Visibility = Visibility.Collapsed };
+        ComboBox? current = null;
         panel.Children.Add(switches);
         panel.Children.Add(detail);
         var basaltOn = PopoverToggle(switches, "Start with Basalt", "This agent runs on Basalt, started with the settings below", "Runs on Basalt with these settings", false);
@@ -45,10 +48,13 @@ public partial class MainWindow
             basaltOn.IsChecked = w?.Kind == "basalt";
             strataOn.IsChecked = w?.Kind == "strata";
             foreach (var e in own)
-                (e.IsEnabled, e.Opacity) = (w is null, w is null ? 1 : 0.45);
+                e.Visibility = w is null ? Visibility.Visible : Visibility.Collapsed;
+            switches.Children[0].Visibility = own.Count > 0 && w is not null ? Visibility.Collapsed : Visibility.Visible; // the line over the first switch: the band's own line is above it
+            panel.Margin = new Thickness(0, w is null ? 10 : -8, 0, 6);
             detail.Children.Clear();
             section.Children.Clear();
             section.Visibility = w is null ? Visibility.Collapsed : Visibility.Visible;
+            current = null;
             showing = false;
             shown();
             if (w is null)
@@ -63,6 +69,8 @@ public partial class MainWindow
                 box.Items.Add(new ComboBoxItem { Content = $"{gone} (deleted): its settings are kept", Tag = gone });
             box.Items.Add(new ComboBoxItem { Content = "Custom", Tag = "" });
             box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == w.Preset) ?? box.Items[^1];
+            current = box;
+            shown(); // again, the dropdown set: the presets band shows its preset
             PopoverRow(detail, box, "Preset", basalt ? "A Basalt preset, or Custom" : "A Strata preset, or Custom");
             box.SelectionChanged += (_, _) =>
             {
@@ -119,7 +127,7 @@ public partial class MainWindow
             });
         }
         Show();
-        return (panel, section);
+        return (panel, section, () => current);
     }
 
     // An agent's Start with, from the switches or the phone. kind "": off. preset null: the pill's chosen preset when it has one, else
@@ -178,7 +186,7 @@ public partial class MainWindow
                     : basalt ? ($"http://127.0.0.1:{_settings.BasaltPort}/v1", Basalt.KeyEnv) : ($"http://127.0.0.1:{_strataPort}/v1", Strata.KeyEnv);
                 var model = basalt ? (_basaltState != "off" && start.Basalt!.Pack.Equals(_basaltPack, StringComparison.OrdinalIgnoreCase) && _basaltModel.Length > 0 ? _basaltModel : Basalt.PackName(start.Basalt!.Pack))
                     : start.Strata!.Model.Length > 0 ? start.Strata.Model : _strataModel.Length > 0 ? _strataModel : Strata.DefaultModel;
-                map[card.Role] = new { base_url = url, model, api_key_env = key, timeout_seconds = 600, send_extra_body = true }; // both servers take top_k, min_p, repetition_penalty and chat_template_kwargs
+                map[card.Role] = new { base_url = url, model, api_key_env = key, timeout_seconds = 600, send_extra_body = true, server = start.Kind }; // both servers take top_k, min_p, repetition_penalty and chat_template_kwargs
             }
         return map.Count > 0 ? map : null;
     }

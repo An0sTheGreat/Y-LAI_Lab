@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -255,6 +255,8 @@ internal sealed class AppSettings
     public Dictionary<string, string> ThemeAccents { get; set; } = new();
     public double DetailsWidth { get; set; } = 340;
     public bool PromptsExpanded { get; set; } // the worker settings' system prompts show (collapsed by default)
+    public bool ChatPromptCollapsed { get; set; } // the worker settings' SYSTEM PROMPT (CHAT) folded
+    public bool ModelSettingsCollapsed { get; set; } // the worker settings' SETTINGS groups folded
     public bool ModelAdvanced { get; set; } // the worker settings' Advanced switch: the Memory, Speed, Output and Server groups
     public string LastProject { get; set; } = "";
     public bool Once { get; set; } = true;

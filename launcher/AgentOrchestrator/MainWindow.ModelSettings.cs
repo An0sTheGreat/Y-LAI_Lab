@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -352,6 +352,26 @@ public partial class MainWindow
             return panel;
         }
 
+        // A header folding `fold` on a click, a chevron before its title; the choice kept across visits (collapsed/set).
+        void Foldable(TextBlock header, UIElement fold, Func<bool> collapsed, Action<bool> set, string tag)
+        {
+            var title = header.Text;
+            void Show()
+            {
+                fold.Visibility = collapsed() ? Visibility.Collapsed : Visibility.Visible;
+                header.Text = (collapsed() ? "▸  " : "▾  ") + title;
+            }
+            (header.Cursor, header.Tag) = (Cursors.Hand, tag);
+            header.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                set(!collapsed());
+                _settings.Save();
+                Show();
+            };
+            Show();
+        }
+
         var editors = new Dictionary<string, Control>();
         var fieldErrors = new Dictionary<string, TextBlock>();
         var hints = new Dictionary<string, TextBlock>();
@@ -647,8 +667,9 @@ public partial class MainWindow
             chatPrompt.FontFamily = AppFonts.Mono;
             var chat = Section("System prompt (Chat)", "Optional: added to this worker's instructions in the Chat view (roles." + card.Role + ".chat_system_prompt). Empty = none.");
             chat.Tag = card.Role == LauncherLogic.Voice ? "PromptSection" : "ChatPromptSection"; // VOICE's shows in both views
-            chat.Children.Add(PurposeLine());
-            chat.Children.Add(chatPrompt);
+            var chatBody = new StackPanel { Tag = "ChatPromptBody", Children = { PurposeLine(), chatPrompt } };
+            chat.Children.Add(chatBody);
+            Foldable((TextBlock)chat.Children[0], chatBody, () => _settings.ChatPromptCollapsed, v => _settings.ChatPromptCollapsed = v, "ChatPromptToggle");
             var workflow = Section("System prompt (workflow)", "The instructions this worker follows in Code conversations and project runs.");
             workflow.Tag = "WorkflowPromptSection";
             // Collapsed until its header is clicked (the prompts are long); the choice is kept (PromptsExpanded).
@@ -963,6 +984,7 @@ public partial class MainWindow
         var advancedRow = new StackPanel { Orientation = Orientation.Horizontal, Children = { advancedLabel, advanced }, ToolTip = "Memory, speed, output and server options" };
         DockPanel.SetDock(advancedRow, Dock.Right);
         settingsHead.Children.Insert(0, advancedRow);
+        Foldable(settingsHead.Children.OfType<TextBlock>().First(), sections, () => _settings.ModelSettingsCollapsed, v => _settings.ModelSettingsCollapsed = v, "SettingsToggle");
         // VOICE: whether it follows LEAD's model, and the way back to it.
         StackPanel? follow = null;
         if (LauncherLogic.FollowerRoles.Contains(card.Role))
@@ -1067,9 +1089,12 @@ public partial class MainWindow
         // grid two on a page 768 wide, one narrower.
         scroll.SizeChanged += (_, e) => LayOutModel(cardBorder.Width >= threeColumnCard);
         scroll.SizeChanged += (_, e) => sections.Columns = cardBorder.Width >= threeColumnCard ? 3 : e.NewSize.Width >= 768 ? 2 : 1;
-        foreach (var part in new UIElement[] { modelGrid, vramBlock, rows["max_seq_length"] })
+        var ownModel = new StackPanel { Tag = "OwnModel", Children = { modelGrid, vramBlock } }; // hidden while Start with is on
+        foreach (var part in new UIElement[] { ownModel, rows["max_seq_length"] })
             top.Children.Add(part);
-        var (startWith, serverSettings) = StartWithPanel(card, [modelGrid, vramBlock, rows["max_seq_length"]], SyncMode);
+        Action? syncBand = null; // the presets band follows Start with (set once the band is built)
+        // hidden while Start with is on: MODEL's header and note (Section's first two), the agent's own model; Context length by SyncMode
+        var (startWith, serverSettings, startPreset) = StartWithPanel(card, [top.Children[0], top.Children[1], ownModel], () => { SyncMode(); syncBand?.Invoke(); });
         top.Children.Insert(Math.Min(2, top.Children.Count), startWith); // easy to find: first under the header
         top.Children.Add(serverSettings); // BASALT / STRATA SETTINGS, below Context length
         // The worker's own sections under Model, a line above each (one above both prompt sections: one shows at a time); the
@@ -1225,14 +1250,20 @@ public partial class MainWindow
             foreach (var key in ModelOptions.ApiOnly.Where(rows.ContainsKey))
                 rows[key].Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
             // Start with Basalt/Strata: the engine drops auto_load (the app's own llama-server) and sets timeout_seconds, so those
-            // rows hide, and the groups left empty; the Model block stays, greyed (StartWithPanel). Off: shown as above.
+            // rows hide, and the groups left empty; the agent's own model and Context length hide (StartWithPanel), the thinking budget
+            // stays for Basalt. Off: shown as above.
             var started = _settings.StartWith.GetValueOrDefault(card.Role) is { Kind: "basalt" or "strata" };
-            foreach (var o in ModelOptions.All.Where(o => ServerIgnores(o) && rows.ContainsKey(o.Key)))
+            // Basalt takes the thinking budget with each request (the engine sends it as reasoning_budget)
+            var onBasalt = _settings.StartWith.GetValueOrDefault(card.Role) is { Kind: "basalt" };
+            bool Ignored(ModelOptions.Option o) => ServerIgnores(o) && !(onBasalt && o.Key == "reasoning_budget");
+            foreach (var o in ModelOptions.All.Where(o => Ignored(o) && rows.ContainsKey(o.Key)))
                 if (started)
                     rows[o.Key].Visibility = Visibility.Collapsed;
                 else if (o.Target != "auto_load")
                     rows[o.Key].Visibility = Visibility.Visible;
-            foreach (var (_, block) in blocks.Where(b => !HeadGroups.Contains(b.Key) && ModelOptions.All.Where(o => SettingsGroupOf(o.Key) == b.Key).All(ServerIgnores)))
+            if (started) // the server's settings have their own Context slider
+                rows["max_seq_length"].Visibility = Visibility.Collapsed;
+            foreach (var (_, block) in blocks.Where(b => !HeadGroups.Contains(b.Key) && ModelOptions.All.Where(o => SettingsGroupOf(o.Key) == b.Key).All(Ignored)))
                 if (started)
                     block.Visibility = Visibility.Collapsed;
                 else if (!loadOnly.Contains(block))
@@ -1306,6 +1337,12 @@ public partial class MainWindow
             ? _settings.ModelPresets.FirstOrDefault(p => Mine(p) && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) : null;
         void SyncSaveTo()
         {
+            if (startPreset() is { SelectedItem: ComboBoxItem { Content: string server } })
+            {
+                presetLabel.Text = server.Length > 18 ? server[..17] + "…" : server;
+                presets.ToolTip = "This agent's Basalt or Strata preset, or Custom";
+                return;
+            }
             var active = Active();
             presetLabel.Text = active is null ? "None" : active.Name.Length > 18 ? active.Name[..17] + "…" : active.Name;
             presets.ToolTip = active is null ? "Save these options as a preset, or fill them from one" : $"Preset: {active.Name}\nSave to it, save a new one, or fill the options from another";
@@ -1354,6 +1391,20 @@ public partial class MainWindow
         SyncSaveTo();
         presets.Click += async (_, _) =>
         {
+            // Start with Basalt/Strata: that server's presets and Custom (picked in StartWithPanel's dropdown)
+            if (startPreset() is { } server)
+            {
+                var serverMenu = new ContextMenu { PlacementTarget = presets, Placement = PlacementMode.Bottom };
+                foreach (var option in server.Items.OfType<ComboBoxItem>().ToList())
+                {
+                    var item = new MenuItem { Header = option.Content, IsCheckable = true, IsChecked = option == server.SelectedItem };
+                    item.Click += (_, _) => server.SelectedItem = option;
+                    serverMenu.Items.Add(item);
+                }
+                presets.ContextMenu = serverMenu;
+                serverMenu.IsOpen = true;
+                return;
+            }
             List<ModelPreset>? shared = null; // with Run on the primary PC: its presets, read now (read-only here)
             if (usePrimary)
                 try
@@ -1530,7 +1581,6 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Tag = "ModelBadge", MaxWidth = 272 };
         badge.SetResourceReference(Border.BackgroundProperty, "Hover");
         badge.SetResourceReference(Border.BorderBrushProperty, "Border");
-        modelBox.SelectionChanged += (_, _) => badgeText.Text = ShownModel();
         (cancel.Height, save.Height, cancel.Padding, save.Padding) = (30, 30, new Thickness(12, 0, 12, 0), new Thickness(16, 0, 16, 0));
         var barRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { cancel, save } };
         DockPanel.SetDock(barRight, Dock.Right);
@@ -1541,6 +1591,15 @@ public partial class MainWindow
         purposeLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var presetsCaption = new TextBlock { Text = "Preset", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontSize = 12 };
         presetsCaption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        // Start with Basalt/Strata: the chip names the server and the Preset button its presets (SyncSaveTo)
+        syncBand = () =>
+        {
+            var kind = _settings.StartWith.GetValueOrDefault(card.Role)?.Kind;
+            badgeText.Text = kind is "basalt" or "strata" ? (kind == "basalt" ? "Basalt" : "Strata") : ShownModel();
+            SyncSaveTo();
+        };
+        modelBox.SelectionChanged += (_, _) => syncBand();
+        syncBand();
         // A Grid (not a StackPanel, whose ActualWidth is its content's): its width is the room the band leaves it, which FitChip needs
         var barLeft = new Grid { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
         UIElement[] leftCells = { barLabel, badge, purposeLabel, purposeBox, presetsCaption, presets };

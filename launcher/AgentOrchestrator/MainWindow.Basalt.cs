@@ -834,6 +834,8 @@ public partial class MainWindow
             ram.SelectionChanged += (_, _) => Guard();
             budget.SelectionChanged += (_, _) => Guard();
             Guard();
+            if (form)
+                FormColumns(body, engineFrom, 2);
             if (!form)
                 foreach (var line in body.Children.Cast<UIElement>().Skip(engineFrom).OfType<Border>().Where(b => b.Height == 1))
                     line.Margin = new Thickness(-18, 6, -18, 6); // the engine rows tighter
@@ -1765,8 +1767,9 @@ public partial class MainWindow
                     return true;
                 }
                 Control Editor(string key) => SmokeFind<Control>(page36, c => key.Equals(c.Tag))!;
-                if (Shown(Editor("gpu_layers")) || Shown(Editor("timeout_seconds")) || Shown(Editor("cache_type_kv")) || !Shown(Editor("temperature")) || !Shown(Editor("max_tokens")))
-                    return Fail("36b: Start with on: the llama rows show, or the sampling ones hide");
+                if (Shown(Editor("gpu_layers")) || Shown(Editor("timeout_seconds")) || Shown(Editor("cache_type_kv")) || !Shown(Editor("temperature")) || !Shown(Editor("max_tokens"))
+                    || !Shown(Editor("reasoning_budget")) || Shown(Editor("max_seq_length")) || Shown(SmokeFind<StackPanel>(page36, p => "OwnModel".Equals(p.Tag))))
+                    return Fail("36b: Start with on: the llama rows, the agent's own model or Context length show, or the sampling ones or Basalt's thinking budget hide");
                 // 36c: BASALT SETTINGS below Context length, above System prompt (Chat), with the pill's rows; a row changed with a preset
                 // picked goes Custom and is saved; picking the preset again fills the rows; the header folds them.
                 int At(DependencyObject e, Panel p)
@@ -1875,6 +1878,13 @@ public partial class MainWindow
                     par36d.SelectedItem = par36d.Items.OfType<ComboBoxItem>().First(i => "4".Equals(i.Tag));
                     if (!Custom36d() || _settings.StartWith["planner"].Strata is not { Context: 65536 } e36 || e36.Engine.GetValueOrDefault("parallel") != "4")
                         return Fail("36d: an engine row changed with a preset picked is not saved as Custom");
+                    // any size, typed in the tokens box (the agent's own Context length hidden meanwhile)
+                    var tokens36d = SmokeFind<TextBox>(page36d, t => "Context tokens".Equals(t.Tag))!;
+                    tokens36d.Text = "70000";
+                    tokens36d.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+                    if (!Custom36d() || _settings.StartWith["planner"].Strata is not { Context: 70000 } || Tag36d("Context") != 70000
+                        || Shown(SmokeFind<Control>(page36d, c => "max_seq_length".Equals(c.Tag))!) || Shown(SmokeFind<Control>(page36d, c => "reasoning_budget".Equals(c.Tag))))
+                        return Fail("36d: a typed context of 70000 is not saved, or the agent's own Context length or the thinking budget (Basalt only) shows");
                     section36d = SmokeFind<StackPanel>(page36d, p => "StrataSettings".Equals(p.Tag))!;
                     var fold36d = SmokeFind<TextBlock>(section36d, t => "StrataSettingsToggle".Equals(t.Tag))!;
                     var rows36d = SmokeFind<StackPanel>(section36d, p => "StrataSettingsRows".Equals(p.Tag))!;

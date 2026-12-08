@@ -1989,8 +1989,12 @@ def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[st
     runs_as_lead = role in ("implementer", "reviewer", "voice", PARTNER) and (role not in roles or (roles[role] or {}).get("same_as") == "planner")
     remote = ROLE_REMOTE.get(role) or (ROLE_REMOTE.get("planner") if runs_as_lead else None)
     if settings is not None and remote:
+        budget = (settings.get("auto_load") or {}).get("reasoning_budget")
         settings = {**{k: v for k, v in settings.items() if k not in ("auto_load", "expected_model_contains", "api_key", "management_url", "same_as")},
                     **remote, "display_name": str(remote.get("model") or "")}
+        # Basalt takes the thinking budget with each request (0 off, N a cap); unset or -1 leaves it Basalt's own
+        if remote.get("server") == "basalt" and isinstance(budget, int) and not isinstance(budget, bool) and budget >= 0:
+            settings["sampling"] = {**(settings.get("sampling") or {}), "reasoning_budget": budget}
     if settings is None:
         raise WorkflowError(f"{role!r} is not configured (config roles needs at least the planner)")
     sampling = dict(settings.get("sampling", {}))

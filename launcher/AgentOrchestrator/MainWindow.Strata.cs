@@ -599,6 +599,7 @@ public partial class MainWindow
         var projection = PopoverToggle(body, "Projection", "On: experimental speed projection, layers 4-44", "Off", from.Projection, form);
         var context = PopoverContext(body, from.Context, null, form);
         PopoverSection(body, "Engine", form);
+        var engineFrom = body.Children.Count;
         // the pill: two columns, a pair to a grid row (the pair's lines level)
         var columns = new Grid { Tag = "Engine columns", ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() } };
         if (!form)
@@ -623,6 +624,8 @@ public partial class MainWindow
                 box.Items.Add(new ComboBoxItem { Content = v, Tag = v });
             PopoverRow(cell, box, o.Name, o.Hint, form);
         }
+        if (form)
+            FormColumns(body, engineFrom, 3);
         foreach (var line in columns.Children.OfType<StackPanel>().SelectMany(c => c.Children.OfType<Border>()).Where(b => b.Height == 1))
             line.Margin = new Thickness(0, 6, 0, 6); // the engine rows tighter, as Basalt's; within their column
         void SetEngine(Dictionary<string, string> values)
@@ -748,6 +751,23 @@ public partial class MainWindow
         return header;
     }
 
+    // Model settings' engine rows (form): the rows from `from` on moved into columns FormColumn wide, at most `max` across and
+    // left-aligned, fewer as the card narrows (a hidden row takes no cell).
+    private const double FormColumn = 330;
+    private static void FormColumns(StackPanel body, int from, int max)
+    {
+        var wrap = new WrapPanel { Tag = "Engine form columns", ItemWidth = FormColumn, MaxWidth = FormColumn * max, HorizontalAlignment = HorizontalAlignment.Left };
+        while (body.Children.Count > from)
+        {
+            var row = body.Children[from];
+            body.Children.RemoveAt(from);
+            if (row is FrameworkElement f)
+                f.Margin = new Thickness(f.Margin.Left, f.Margin.Top, 24, f.Margin.Bottom);
+            wrap.Children.Add(row);
+        }
+        body.Children.Add(wrap);
+    }
+
     // A toggle row whose hint says what on and off mean.
     private ToggleButton PopoverToggle(StackPanel rows, string name, string on, string off, bool value, bool form = false)
     {
@@ -776,9 +796,64 @@ public partial class MainWindow
         var slider = new Slider { Tag = "Context slider", Minimum = 0, Maximum = sizes.Length - 1, TickFrequency = 1, IsSnapToTickEnabled = true,
             TickPlacement = TickPlacement.BottomRight, Margin = new Thickness(0, 8, 0, 0) };
         AutomationProperties.SetName(slider, "Context");
-        slider.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new System.Windows.Data.Binding(nameof(ComboBox.SelectedIndex)) { Source = context, Mode = System.Windows.Data.BindingMode.TwoWay });
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        TextBox? tokens = null;
+        if (form)
+        {
+            // Model settings: any size, as the agent's own Context length: the slider in 1,024 steps up to the largest size, the box
+            // any number up to it. A size off the list gets its own entry in the dropdown (one at a time), so Shown and Wire read it as before.
+            (slider.Minimum, slider.Maximum, slider.TickFrequency, slider.TickPlacement, slider.SmallChange, slider.LargeChange) = (1024, sizes[^1], 1024, TickPlacement.None, 1024, 8192);
+            ComboBoxItem? own = null;
+            var syncing = false;
+            void Pick(int size)
+            {
+                var item = context.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i != own && (int)i.Tag == size);
+                var old = own;
+                if (item is null)
+                    context.Items.Add(item = own = new ComboBoxItem { Content = size.ToString("N0", inv), Tag = size });
+                else
+                    own = null;
+                context.SelectedItem = item;
+                if (old is not null && old != item)
+                    context.Items.Remove(old);
+            }
+            if (selected > 0 && !sizes.Contains(selected))
+                Pick(selected);
+            var box = tokens = new TextBox { Tag = "Context tokens", Width = 90, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 0, 8, 0) };
+            AutomationProperties.SetName(box, "Context tokens");
+            void FromChoice()
+            {
+                syncing = true;
+                var size = (int)((ComboBoxItem)context.SelectedItem).Tag;
+                slider.Value = size;
+                box.Text = size.ToString(inv);
+                syncing = false;
+            }
+            context.SelectionChanged += (_, _) => FromChoice();
+            slider.ValueChanged += (_, e) =>
+            {
+                if (!syncing)
+                    Pick((int)Math.Round(e.NewValue));
+            };
+            void FromBox()
+            {
+                if (int.TryParse(box.Text.Trim(), System.Globalization.NumberStyles.Integer, inv, out var n) && n >= 1024)
+                    Pick(Math.Min(n, sizes[^1]));
+                else
+                    FromChoice();
+            }
+            box.LostFocus += (_, _) => FromBox();
+            box.KeyDown += (_, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Enter)
+                    FromBox();
+            };
+            FromChoice();
+        }
+        else
+            slider.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty, new System.Windows.Data.Binding(nameof(ComboBox.SelectedIndex)) { Source = context, Mode = System.Windows.Data.BindingMode.TwoWay });
         var value = PopoverBig("");
-        void Show() => value.Text = $"{(int)((ComboBoxItem)context.SelectedItem).Tag / 1024}K";
+        void Show() => value.Text = (int)((ComboBoxItem)context.SelectedItem).Tag is var n && form ? n.ToString("N0", inv) : $"{n / 1024}K";
         context.SelectionChanged += (_, _) => Show();
         Show();
         TextBlock End(string text)
@@ -787,7 +862,7 @@ public partial class MainWindow
             t.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             return t;
         }
-        var last = End($"{sizes[^1] / 1024}K");
+        var last = End(form ? sizes[^1].ToString("N0", inv) : $"{sizes[^1] / 1024}K");
         DockPanel.SetDock(last, Dock.Right);
         var hint = End("How much text it remembers. More leaves less graphics memory for experts, so answers can be slower");
         hint.TextWrapping = TextWrapping.Wrap;
@@ -799,7 +874,16 @@ public partial class MainWindow
         }
         else
             rows.Children.Add(PopoverLine());
-        rows.Children.Add(new StackPanel { Margin = new Thickness(0, form ? 10 : 0, 0, 0), Children = { head, hint, slider, new DockPanel { Children = { last, End($"{sizes[0] / 1024}K") } }, context } });
+        var row = new StackPanel { Margin = new Thickness(0, form ? 10 : 0, 0, 0), Children = { head, hint, slider, new DockPanel { Children = { last, End(form ? "1,024" : $"{sizes[0] / 1024}K") } }, context } };
+        if (tokens is not null) // the box at the right, as the agent's own "tokens configured"
+        {
+            var configured = End("tokens configured");
+            (configured.VerticalAlignment, configured.Margin) = (VerticalAlignment.Center, new Thickness(0, 0, 8, 0));
+            tokens.SetResourceReference(Control.BackgroundProperty, "Field");
+            tokens.SetResourceReference(Control.BorderBrushProperty, "Border");
+            row.Children.Insert(1, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 4, 0, 0), Children = { configured, tokens } });
+        }
+        rows.Children.Add(row);
         return context;
     }
 

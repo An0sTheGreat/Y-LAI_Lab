@@ -9303,6 +9303,21 @@ class TandemPartnerRoleTests(unittest.TestCase):
             orchestrator.load_tandem({})
         self.assertEqual(orchestrator.ROLE_REMOTE, {})
 
+    def test_role_remote_sends_the_thinking_budget_to_basalt(self):  # Basalt reads reasoning_budget per request; -1 (no cap) is left to it
+        def sent(budget, server):
+            config = {"roles": {"planner": {"base_url": "http://127.0.0.1:8888/v1", "api_key": "k", "auto_load": {"model_path": "m", "reasoning_budget": budget},
+                                            "sampling": {"temperature": 0.3}}}}
+            orchestrator.load_tandem({"role_remote": {"planner": {"base_url": "http://127.0.0.1:8090/v1", "model": "Q", "api_key_env": "BASALT_KEY", "server": server}}})
+            try:
+                with patch.dict(os.environ, {"BASALT_KEY": "b"}):
+                    return orchestrator.role_settings(config, "planner")[1].get("reasoning_budget")
+            finally:
+                orchestrator.load_tandem({})
+        self.assertEqual(sent(2048, "basalt"), 2048)
+        self.assertEqual(sent(0, "basalt"), 0)
+        self.assertIsNone(sent(-1, "basalt"))
+        self.assertIsNone(sent(2048, "strata"))
+
     def test_the_partner_works_under_the_leads_purpose(self):
         config = {"roles": {"planner": {**self.PLANNER, "purpose": "images"}, "partner": {"same_as": "planner", "purpose": "coding"}}}
         self.assertEqual(orchestrator.purpose_of(config, "partner")["id"], "coding")
