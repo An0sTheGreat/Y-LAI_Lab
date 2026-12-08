@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """Bounded local-LLM planner/implementer/reviewer orchestrator.
 
 Uses only the Python standard library and an OpenAI-compatible chat API.
@@ -1992,8 +1992,8 @@ def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[st
         budget = (settings.get("auto_load") or {}).get("reasoning_budget")
         settings = {**{k: v for k, v in settings.items() if k not in ("auto_load", "expected_model_contains", "api_key", "management_url", "same_as")},
                     **remote, "display_name": str(remote.get("model") or "")}
-        # Basalt takes the thinking budget with each request (0 off, N a cap); unset or -1 leaves it Basalt's own
-        if remote.get("server") == "basalt" and isinstance(budget, int) and not isinstance(budget, bool) and budget >= 0:
+        # the server takes the thinking budget with each request (0 off, N a cap); unset or -1 leaves it the server's own
+        if remote.get("server") in ("basalt", "strata") and isinstance(budget, int) and not isinstance(budget, bool) and budget >= 0:
             settings["sampling"] = {**(settings.get("sampling") or {}), "reasoning_budget": budget}
     if settings is None:
         raise WorkflowError(f"{role!r} is not configured (config roles needs at least the planner)")

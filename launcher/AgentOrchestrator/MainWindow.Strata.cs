@@ -998,7 +998,7 @@ public partial class MainWindow
             return code != 0 ? Strata.Message(output) ?? $"strata exited with code {code}" : "no Strata launch preset found (strata launch --list-presets)";
         if (gen != _strataGen)
             return null; // stopped meanwhile
-        var size = context is { } c && Strata.Contexts.Contains(c) ? c : _settings.StrataContext; // a connected PC's choice, else this PC's
+        var size = context is { } c && c >= 1024 && c <= Strata.Contexts[^1] ? c : _settings.StrataContext; // the agent's or a connected PC's choice, else this PC's
         var launch = StrataRunAsync(Strata.LaunchArgs(StrataCommand, preset, vision, projection, size, _settings.StrataProjectionFile, engine ?? _settings.StrataEngine, model ?? _settings.StrataModel));
         (_strataLaunch, _strataContextSize) = (Strata.Launch, size); // before the StartTimeout wait: the polls meanwhile know a launch is at work
         (code, output) = await launch;

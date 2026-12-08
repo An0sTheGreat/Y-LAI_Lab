@@ -1094,7 +1094,7 @@ public partial class MainWindow
             top.Children.Add(part);
         Action? syncBand = null; // the presets band follows Start with (set once the band is built)
         // hidden while Start with is on: MODEL's header and note (Section's first two), the agent's own model; Context length by SyncMode
-        var (startWith, serverSettings, startPreset) = StartWithPanel(card, [top.Children[0], top.Children[1], ownModel], () => { SyncMode(); syncBand?.Invoke(); });
+        var (startWith, serverSettings, startPreset, startMenu) = StartWithPanel(card, [top.Children[0], top.Children[1], ownModel], () => { SyncMode(); syncBand?.Invoke(); });
         top.Children.Insert(Math.Min(2, top.Children.Count), startWith); // easy to find: first under the header
         top.Children.Add(serverSettings); // BASALT / STRATA SETTINGS, below Context length
         // The worker's own sections under Model, a line above each (one above both prompt sections: one shows at a time); the
@@ -1251,11 +1251,10 @@ public partial class MainWindow
                 rows[key].Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
             // Start with Basalt/Strata: the engine drops auto_load (the app's own llama-server) and sets timeout_seconds, so those
             // rows hide, and the groups left empty; the agent's own model and Context length hide (StartWithPanel), the thinking budget
-            // stays for Basalt. Off: shown as above.
+            // stays. Off: shown as above.
             var started = _settings.StartWith.GetValueOrDefault(card.Role) is { Kind: "basalt" or "strata" };
-            // Basalt takes the thinking budget with each request (the engine sends it as reasoning_budget)
-            var onBasalt = _settings.StartWith.GetValueOrDefault(card.Role) is { Kind: "basalt" };
-            bool Ignored(ModelOptions.Option o) => ServerIgnores(o) && !(onBasalt && o.Key == "reasoning_budget");
+            // the thinking budget goes to the server with each request (the engine sends it as reasoning_budget)
+            bool Ignored(ModelOptions.Option o) => ServerIgnores(o) && !(started && o.Key == "reasoning_budget");
             foreach (var o in ModelOptions.All.Where(o => Ignored(o) && rows.ContainsKey(o.Key)))
                 if (started)
                     rows[o.Key].Visibility = Visibility.Collapsed;
@@ -1391,16 +1390,10 @@ public partial class MainWindow
         SyncSaveTo();
         presets.Click += async (_, _) =>
         {
-            // Start with Basalt/Strata: that server's presets and Custom (picked in StartWithPanel's dropdown)
-            if (startPreset() is { } server)
+            // Start with Basalt/Strata: that server's presets (StartWithPanel's menu)
+            if (startMenu() is { } serverMenu)
             {
-                var serverMenu = new ContextMenu { PlacementTarget = presets, Placement = PlacementMode.Bottom };
-                foreach (var option in server.Items.OfType<ComboBoxItem>().ToList())
-                {
-                    var item = new MenuItem { Header = option.Content, IsCheckable = true, IsChecked = option == server.SelectedItem };
-                    item.Click += (_, _) => server.SelectedItem = option;
-                    serverMenu.Items.Add(item);
-                }
+                serverMenu.PlacementTarget = presets;
                 presets.ContextMenu = serverMenu;
                 serverMenu.IsOpen = true;
                 return;

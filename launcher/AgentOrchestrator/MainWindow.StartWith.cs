@@ -16,8 +16,8 @@ public partial class MainWindow
     // page places it (below Context length): every row of the pill's popover (BasaltRows, StrataRows), a preset filling them, a row
     // changed by hand Custom.
     // Preset: the hidden dropdown holding the agent's preset (the server's presets, then Custom) while on, else null; the presets
-    // band's Preset button lists and picks from it.
-    private (StackPanel Panel, StackPanel Settings, Func<ComboBox?> Preset) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
+    // band's Preset button lists and picks from it. Menu: that button's menu while on (ServerPresetMenu), else null.
+    private (StackPanel Panel, StackPanel Settings, Func<ComboBox?> Preset, Func<ContextMenu?> Menu) StartWithPanel(RoleCard card, IReadOnlyList<UIElement> own, Action shown)
     {
         var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 6), Tag = "StartWith" };
         var section = new StackPanel { Tag = "BasaltSettings" };
@@ -126,8 +126,133 @@ public partial class MainWindow
                 box.SelectedItem = box.Items[^1];
             });
         }
+        // The band's Preset menu while on, as its model presets': Save to the agent's preset, Save as preset…, then the server's
+        // presets and Custom to pick; one of this PC's own has an overwrite and a delete button (a connected PC's Basalt presets
+        // are the primary's: picked only).
+        ContextMenu? Menu()
+        {
+            if (_settings.StartWith.GetValueOrDefault(card.Role) is not { Kind: "basalt" or "strata" } w || current is not { } box)
+                return null;
+            var basalt = w.Kind == "basalt";
+            var editable = !basalt || _settings.ShareHost.Length == 0;
+            var names = (basalt ? BasaltPresetList().Select(p => p.Name) : _settings.StrataPresets.Select(p => p.Name)).ToList();
+            var menu = new ContextMenu { Placement = PlacementMode.Bottom };
+            MenuItem Item(string header, Action act)
+            {
+                var item = new MenuItem { Header = header };
+                item.Click += (_, _) => act();
+                return item;
+            }
+            // the agent's settings now as the preset `name` (replacing one of that name), then its preset
+            void Store(string name)
+            {
+                if (basalt)
+                {
+                    var p = Copy(w.Basalt ?? BasaltChoices());
+                    p.Name = name;
+                    var at = _settings.BasaltPresets.FindIndex(x => x.Name == name);
+                    if (at >= 0)
+                        _settings.BasaltPresets[at] = p;
+                    else
+                        _settings.BasaltPresets.Add(p);
+                }
+                else
+                {
+                    var p = Copy(w.Strata ?? StrataChoices());
+                    p.Name = name;
+                    var at = _settings.StrataPresets.FindIndex(x => x.Name == name);
+                    if (at >= 0)
+                        _settings.StrataPresets[at] = p;
+                    else
+                        _settings.StrataPresets.Add(p);
+                }
+                _settings.Save();
+                SetStartWith(card.Role, w.Kind, name);
+                Show();
+            }
+            void Delete(string name)
+            {
+                if (basalt)
+                {
+                    _settings.BasaltPresets.RemoveAll(p => p.Name == name);
+                    if (_settings.BasaltPreset == name)
+                        _settings.BasaltPreset = "";
+                }
+                else
+                {
+                    _settings.StrataPresets.RemoveAll(p => p.Name == name);
+                    if (_settings.StrataUserPreset == name)
+                        _settings.StrataUserPreset = "";
+                }
+                _settings.Save();
+                Show(); // the agent on it keeps its copy (StartOf: deleted)
+            }
+            if (editable && w.Preset.Length > 0 && names.Contains(w.Preset))
+                menu.Items.Add(Item($"Save to “{w.Preset}”", () => Store(w.Preset)));
+            if (editable)
+                menu.Items.Add(Item("Save as preset…", () =>
+                {
+                    if (SidebarAsk("Save preset", $"Name this set of {(basalt ? "Basalt" : "Strata")} settings. Names sharing the part before \" | \" are one entry in the pill's Preset, their sizes on its slider.",
+                            "Save", w.Preset)?.Trim() is not { Length: > 0 } name)
+                        return;
+                    if (names.Contains(name) && SidebarAsk("Replace preset", $"Replace the preset {name}?", "Replace") is null)
+                        return;
+                    Store(name);
+                }));
+            if (menu.Items.Count > 0)
+                menu.Items.Add(new Separator());
+            menu.Items.Add(new MenuItem { Header = basalt ? "BASALT PRESETS" : "STRATA PRESETS", IsEnabled = false, FontSize = 10.5 });
+            foreach (var option in box.Items.OfType<ComboBoxItem>().ToList())
+            {
+                var name = (string)option.Tag;
+                var item = new MenuItem { Header = option.Content, Tag = name, IsCheckable = true, IsChecked = option == box.SelectedItem, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                item.Click += (_, _) => box.SelectedItem = option;
+                if (editable && name.Length > 0 && names.Contains(name))
+                    item.Header = ServerPresetRow((string)option.Content, menu, () =>
+                    {
+                        if (SidebarAsk("Overwrite preset", $"Are you sure? The preset {name} gets this agent's settings now.", "Yes") is not null)
+                            Store(name);
+                    }, () =>
+                    {
+                        if (SidebarAsk("Delete preset", $"Delete the preset {name}?", "Delete") is not null)
+                            Delete(name);
+                    });
+                menu.Items.Add(item);
+            }
+            return menu;
+        }
+
         Show();
-        return (panel, section, () => current);
+        return (panel, section, () => current, Menu);
+    }
+
+    // A server preset's row in the band's menu, as a model preset's: its name, then overwrite and a red ✕ (each closes the menu, not
+    // picking the preset).
+    private Grid ServerPresetRow(string label, ContextMenu menu, Action overwrite, Action delete)
+    {
+        Button Glyph(string text, string tag, string tip, bool icon)
+        {
+            var b = new Button { Content = text, Tag = tag, ToolTip = tip, Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(icon ? 14 : 4, 0, 0, 0), FontSize = icon ? 12 : 11,
+                MinWidth = 0, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Focusable = false };
+            b.SetResourceReference(FrameworkElement.StyleProperty, "GhostButton");
+            b.Background = System.Windows.Media.Brushes.Transparent;
+            if (icon)
+                b.FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets");
+            else
+                b.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFF, 0x66, 0x7A));
+            return b;
+        }
+        var save = Glyph("\uE74E", "ServerPresetOverwrite", $"Overwrite the preset {label} with this agent's settings", true);
+        var remove = Glyph("\u2715", "ServerPresetDelete", $"Delete the preset {label}", false);
+        save.Click += (_, e) => { e.Handled = true; menu.IsOpen = false; overwrite(); };
+        remove.Click += (_, e) => { e.Handled = true; menu.IsOpen = false; delete(); };
+        Grid.SetColumn(save, 1);
+        Grid.SetColumn(remove, 2);
+        return new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }, save, remove },
+        };
     }
 
     // An agent's Start with, from the switches or the phone. kind "": off. preset null: the pill's chosen preset when it has one, else

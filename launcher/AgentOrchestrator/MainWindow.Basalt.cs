@@ -465,7 +465,7 @@ public partial class MainWindow
         var exe = Basalt.Exe(_settings.BasaltExe);
         if (!File.Exists(exe))
             return "Basalt not found at " + exe;
-        var size = context is { } c && Basalt.Contexts.Contains(c) ? c : _settings.BasaltContext;
+        var size = context is { } c && c >= 1024 && c <= Basalt.Contexts[^1] ? c : _settings.BasaltContext; // any size Model settings allows
         var log = Path.Combine(LogsRoot, $"basalt-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
         try
         {
@@ -1883,8 +1883,32 @@ public partial class MainWindow
                     tokens36d.Text = "70000";
                     tokens36d.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
                     if (!Custom36d() || _settings.StartWith["planner"].Strata is not { Context: 70000 } || Tag36d("Context") != 70000
-                        || Shown(SmokeFind<Control>(page36d, c => "max_seq_length".Equals(c.Tag))!) || Shown(SmokeFind<Control>(page36d, c => "reasoning_budget".Equals(c.Tag))))
-                        return Fail("36d: a typed context of 70000 is not saved, or the agent's own Context length or the thinking budget (Basalt only) shows");
+                        || Shown(SmokeFind<Control>(page36d, c => "max_seq_length".Equals(c.Tag))!))
+                        return Fail("36d: a typed context of 70000 is not saved, or the agent's own Context length still shows");
+                    // the band's Preset menu: Save as preset… stores the agent's settings and picks them; the row's ✕ deletes it (the agent keeps its copy)
+                    var band36d = SmokeFind<Button>(page36d, b => "ModelPresets".Equals(b.Tag))!;
+                    var ask36d = _codeChoice;
+                    _codeChoice = title => title == "Save preset" ? "Mine36" : "yes";
+                    MenuItem? Menu36d(Func<MenuItem, bool> which)
+                    {
+                        SmokeClick(band36d);
+                        var found = band36d.ContextMenu?.Items.OfType<MenuItem>().FirstOrDefault(which);
+                        band36d.ContextMenu!.IsOpen = false;
+                        return found;
+                    }
+                    try
+                    {
+                        Menu36d(i => "Save as preset…".Equals(i.Header))?.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                        if (_settings.StrataPresets.FirstOrDefault(p => p.Name == "Mine36") is not { Context: 70000 } || _settings.StartWith["planner"].Preset != "Mine36"
+                            || Menu36d(i => i.Header is string h && h.StartsWith("Save to")) is not { Header: "Save to “Mine36”" })
+                            return Fail("36d: Save as preset… in the band did not store the agent's Strata settings and pick them");
+                        if (Menu36d(i => "Mine36".Equals(i.Tag))?.Header is not Grid row36d || SmokeFind<Button>(row36d, b => "ServerPresetDelete".Equals(b.Tag)) is not { } del36d)
+                            return Fail("36d: the band's menu has no delete for the agent's own Strata preset");
+                        SmokeClick(del36d);
+                        if (_settings.StrataPresets.Any(p => p.Name == "Mine36") || StartOf("planner") is not { Deleted: true, Strata.Context: 70000 })
+                            return Fail("36d: deleting the preset in the band did not remove it, or the agent lost its settings");
+                    }
+                    finally { _codeChoice = ask36d; }
                     section36d = SmokeFind<StackPanel>(page36d, p => "StrataSettings".Equals(p.Tag))!;
                     var fold36d = SmokeFind<TextBlock>(section36d, t => "StrataSettingsToggle".Equals(t.Tag))!;
                     var rows36d = SmokeFind<StackPanel>(section36d, p => "StrataSettingsRows".Equals(p.Tag))!;
