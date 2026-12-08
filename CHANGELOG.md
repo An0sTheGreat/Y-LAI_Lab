@@ -6,6 +6,19 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 2a5fd8f — 2026-12-07
+### Desktop App
+- The update icon at the bottom of the left bar now lights up when anything has an update: the app, Strata, Basalt, llama.cpp or Pi. The number on it says how many.
+- The updates window lists each one with what you have and what's newest, and the full notes for every release in between. The app's own notes are split into Desktop App and Web App.
+- Each item has its own Update button. If that program is running, the app asks before stopping it, and No leaves it running. Basalt's button opens its rebuild guide.
+- While Strata updates, Strata can't be started; the Strata pill shows "Strata updating…".
+- The Strata pill's settings are in two columns, and there is a Model picker: choose any model Strata has installed, or keep the preset's own. Presets remember the model.
+- Settings shows the Strata version that's actually installed.
+
+### Web App
+- Settings > About lists the available updates (to read; updating is done on the PC).
+- The Strata sheet has the same Model picker.
+
 ## ec70cd7 — 2026-12-07
 - The app is now called Y-LAI Lab: the window, the tray, the phone app and the program file (Y-LAI Lab.exe). Your old shortcuts and taskbar pins still open it.
 - Your data moves to the Y-LAI Lab folder by itself on first start, with nothing to redo; the old folder name still leads to it. Start with Windows follows the new name.
