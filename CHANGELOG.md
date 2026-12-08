@@ -6,6 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 2dfdfac — 2026-12-07
+### Desktop App
+- The Basalt menu has an Uncensored switch for Flash Next: it removes the model's refusals while it runs, using the refusal-direction file in your models folder. It shows only for a Flash Next pack when that file is there, and presets remember it.
+
+### Web App
+- The phone's Basalt sheet has the same Uncensored switch.
+
 ## 2a5fd8f — 2026-12-07
 ### Desktop App
 - The update icon at the bottom of the left bar now lights up when anything has an update: the app, Strata, Basalt, llama.cpp or Pi. The number on it says how many.
