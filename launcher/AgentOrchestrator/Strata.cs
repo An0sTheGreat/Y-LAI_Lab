@@ -178,11 +178,12 @@ internal static class Strata
         return $"/d /s /c \"\"{command}\" {string.Join(' ', args.Select(Quote))} > \"{log}\" 2>&1\"";
     }
 
-    // The setting, else strata.cmd on PATH, else the default install.
+    // The setting, else strata.cmd on PATH, else the release zip's own (components\Strata), else the default install.
     public static string Command(string setting) =>
         setting.Trim().Length > 0 ? setting.Trim()
         : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).Select(d => Path.Combine(d.Trim(), "strata.cmd")).FirstOrDefault(File.Exists)
-          ?? DefaultCommand;
+          ?? LauncherLogic.Bundled(BundledCommand) ?? DefaultCommand;
+    public const string BundledCommand = @"Strata\terminal\current\bin\strata.cmd";
 
     // `strata profile list`: the first line's first word ("launch-iq3_xxs-128k  4a873be040381b8c").
     public static string? FirstProfile(string output) =>
@@ -397,6 +398,12 @@ internal static class Strata
             && ParseStatus(3, """{"ok": false, "error": {"message": "x"}}""") is { Down: true }, "which statuses are down");
         Assert(Command(" C:\\x\\strata.cmd ") == @"C:\x\strata.cmd", "the command setting wins");
 
+        var zip = Directory.CreateTempSubdirectory("ao-bundled-").FullName;
+        Directory.CreateDirectory(Path.Combine(zip, "components", "Strata", "terminal", "current", "bin"));
+        File.WriteAllText(Path.Combine(zip, "components", BundledCommand), "");
+        Assert(LauncherLogic.Bundled(BundledCommand, zip) == Path.Combine(zip, "components", BundledCommand) && LauncherLogic.Bundled(Basalt.BundledExe, zip) is null
+            && DataDir("", LauncherLogic.Bundled(BundledCommand, zip)!) == Path.Combine(zip, "components", "Strata"), "a release zip's own Strata");
+        Directory.Delete(zip, true);
         Assert(DataDir("", DefaultCommand) == @"W:\Strata" && DataDir(" D:\\S ", DefaultCommand) == @"D:\S" && DataDir("", "strata.cmd") == "", "the data folder");
         const string cmd = @"D:\St\terminal\current\bin\strata.cmd", tail = " --restart --no-tui";
         const string on = @" --set control-vector-scaled=D:\St\terminal\current\data\experimental-speed-projection\Qwen3.8-Flash-Next-experimental-speed-projection.gguf:1.0"

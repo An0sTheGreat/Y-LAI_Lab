@@ -31,6 +31,11 @@ internal static class LauncherLogic
         return null;
     }
 
+    // A release zip's own Strata or Basalt: <root>\components\<relative> (root: the app folder, FindWorkflowRoot), or null when
+    // that file isn't there (a git clone has no components folder).
+    public static string? Bundled(string relative, string? root = null) =>
+        (root ?? FindWorkflowRoot()) is { } r && Path.Combine(r, "components", relative) is var path && File.Exists(path) ? path : null;
+
     // An engine script or the engine's config.json (the worker config template): <root>\engine\<name>.
     public static string EngineFile(string workflowRoot, string name) => Path.Combine(workflowRoot, "engine", name);
 
@@ -2445,7 +2450,7 @@ internal static class LauncherLogic
         if (EngineVersion("v0.6.2-516-g60e7b913\n") != "0.6.2 (60e7b91)" || EngineVersion("v0.7.0") != "0.7.0" || EngineVersion("60e7b91") != "60e7b91")
             throw new InvalidOperationException("The engine version failed.");
         if (VersionText("1.1.0+0123456789abcdef") != "Version 1.1.0 (0123456)" || VersionText("1.1.0") != "Version 1.1.0" ||
-            !VersionText().StartsWith("Version 1.1.0"))
+            !VersionText().StartsWith("Version 1.0.0"))
             throw new InvalidOperationException("The version text failed.");
         if (!NodeVersionOk("v22.19.0") || !NodeVersionOk("v24.14.1") || !NodeVersionOk("v23.0.0-nightly") || NodeVersionOk("v22.18.9") ||
             NodeVersionOk("v20.11.1") || NodeVersionOk("") || NodeVersionOk("node"))

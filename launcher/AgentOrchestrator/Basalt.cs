@@ -63,11 +63,12 @@ internal static class Basalt
     };
     public static Action<int> Kill = Strata.KillTree;
 
-    // The setting, else basalt.exe on PATH, else the default build.
+    // The setting, else basalt.exe on PATH, else the release zip's own (components\Basalt), else the default build.
     public static string Exe(string setting) =>
         setting.Trim().Length > 0 ? setting.Trim()
         : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).Select(d => Path.Combine(d.Trim(), "basalt.exe")).FirstOrDefault(File.Exists)
-          ?? DefaultExe;
+          ?? LauncherLogic.Bundled(BundledExe) ?? DefaultExe;
+    public const string BundledExe = @"Basalt\basalt.exe";
 
     // Every pack (*.basalt) under the models folder, at any depth; none when the folder is missing.
     public static IReadOnlyList<string> FindPacks(string root) =>

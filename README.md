@@ -360,6 +360,8 @@ Finish with a short summary: what was installed, where the app is, and how to up
    ```
 
 2. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer.
+
+**Or download the release:** [Releases](https://github.com/An0sTheGreat/Y-LAI_Lab/releases) has a ready-to-run zip that also carries Strata and Basalt (in its `components` folder; the app finds them by itself). Unzip it, open `dist\Y-LAI Lab.exe`, and carry on from step 3. It is a git copy of the app, so the in-app update works with Git installed. Models are not included: Strata and Basalt download theirs when you start them.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.

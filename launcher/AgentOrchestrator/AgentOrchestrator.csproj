@@ -9,7 +9,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>Y-LAI Lab</AssemblyName>
     <!-- Shown at the bottom of Settings, with the git commit the SDK appends (+sha) -->
-    <Version>1.1.0</Version>
+    <Version>1.0.0</Version>
     <RootNamespace>AgentOrchestrator</RootNamespace>
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>

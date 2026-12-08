@@ -20,3 +20,6 @@ dist/Agent Orchestrator.exe
 dist/Strata.bat
 .ai_documents/
 project_preferences.md
+
+# A release zip's bundled Strata and Basalt (launcher: LauncherLogic.Bundled)
+components/
