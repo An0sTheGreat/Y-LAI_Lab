@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 
 namespace AgentOrchestrator;
@@ -180,7 +180,7 @@ public partial class MainWindow
             if (Json(await api("POST", new { action = "start", pack, context = 262144 })) is var started && !started.StartsWith("200 {\"state\":\"starting\"")
                 || !Spawns().Contains($"--model {pack} ") || !Spawns().Contains("--max-context 262144") || AppSettings.Load() is not { BasaltContext: 262144 } saved || saved.BasaltPack != pack)
                 return Fail($"POST start: {started}, spawns [{Spawns()}]");
-            if (EnsureBasaltWorker().Role is var bw && (AppSettings.Load() is not { } picked || picked.ChatWorker != bw || picked.CodeTalkWorker != bw || !picked.ChatCards.Contains(bw)))
+            if (EnsureBasaltWorker()!.Role is var bw && (AppSettings.Load() is not { } picked || picked.ChatWorker != bw || picked.CodeTalkWorker != bw || !picked.ChatCards.Contains(bw)))
                 return Fail("the phone's start did not pick the Basalt worker");
             await api("POST", new { action = "start", pack }); // already starting: no second press (it would stop Basalt)
             if (_basaltState != "starting" || spawns.Count != 1)

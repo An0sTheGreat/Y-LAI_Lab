@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Windows;
 
 namespace AgentOrchestrator;
@@ -134,7 +134,7 @@ public partial class MainWindow
         _settings.Save();
         if (Json(await api("POST", new { action = "start" })) is var started && !started.StartsWith("200 {\"state\":\"starting\"") || !StrataText.Text.StartsWith("Strata 0:"))
             return Fail($"POST start: {started}, the pill shows \"{StrataText.Text}\"");
-        if (EnsureStrataWorker().Role is var sw && (AppSettings.Load() is not { } picked || picked.ChatWorker != sw || picked.CodeTalkWorker != sw || !picked.ChatCards.Contains(sw)))
+        if (EnsureStrataWorker()!.Role is var sw && (AppSettings.Load() is not { } picked || picked.ChatWorker != sw || picked.CodeTalkWorker != sw || !picked.ChatCards.Contains(sw)))
             return Fail("the phone's start did not pick the Strata worker");
         await api("POST", new { action = "start" }); // already starting: no second press (it would stop Strata)
         if (_strataState != "starting")

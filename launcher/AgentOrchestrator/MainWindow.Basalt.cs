@@ -576,9 +576,13 @@ public partial class MainWindow
         _cards.FirstOrDefault(c => c.IsCustom && c.Config.Remote is { BaseUrl: var url } && BasaltUrl(url))
         ?? _cards.FirstOrDefault(c => c.IsCustom && c.Title.Equals(Basalt.WorkerTitle, StringComparison.OrdinalIgnoreCase));
 
-    private RoleCard EnsureBasaltWorker()
+    // Null when there is none and the user removed it (RemovedEngineWorkers): not made again.
+    private RoleCard? EnsureBasaltWorker()
     {
-        var card = FindBasaltWorker() ?? NewEngineWorker(Basalt.WorkerTitle);
+        var card = FindBasaltWorker();
+        if (card is null && _settings.RemovedEngineWorkers.Contains("basalt"))
+            return null;
+        card ??= NewEngineWorker(Basalt.WorkerTitle);
         var model = new[] { _basaltModel, Basalt.PackName(_basaltPack), Basalt.PackName(_settings.BasaltPack) }.FirstOrDefault(m => m.Length > 0) ?? "basalt";
         var (url, key) = _settings.ShareHost.Length > 0 // a connected PC: through the primary's share
             ? (ModelShare.ImagesUrl(_settings.ShareHost) + Basalt.Prefix.TrimEnd('/'), ModelShare.KeyEnv)
@@ -1948,6 +1952,20 @@ public partial class MainWindow
             finally
             {
                 _settings.StartWith = startsBefore;
+            }
+            // 37. Presets in alphanumeric order; the Basalt worker the app made, removed by the user, is not made again
+            if (NaturalOrder.Compare("Flash Next | 64K", "Flash Next | 128K") >= 0 || NaturalOrder.Compare("apple", "Banana") >= 0 || NaturalOrder.Compare("A 2", "A 2") != 0)
+                return Fail("37: preset names are not in alphanumeric order");
+            var removedBefore = _settings.RemovedEngineWorkers.ToList();
+            try
+            {
+                RemoveWorker(EnsureBasaltWorker()!);
+                if (FindBasaltWorker() is not null || EnsureBasaltWorker() is not null || !_settings.RemovedEngineWorkers.Contains("basalt"))
+                    return Fail("37: a removed Basalt worker was made again");
+            }
+            finally
+            {
+                _settings.RemovedEngineWorkers = removedBefore;
             }
             return true;
         }

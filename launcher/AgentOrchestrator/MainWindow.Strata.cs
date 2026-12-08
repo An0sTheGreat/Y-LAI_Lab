@@ -1164,9 +1164,13 @@ public partial class MainWindow
     // A custom worker goes to Strata: here, or on a connected PC through the primary's share. One already pointing at Strata
     // (whatever its name: the user may have renamed it, say "Qwen 3.8 Flash Next") is the one; "Flash Next Fast" is made only
     // when none does. Its other settings (timeout, limits) stay.
-    private RoleCard EnsureStrataWorker()
+    // Null when there is none and the user removed it (RemovedEngineWorkers): not made again.
+    private RoleCard? EnsureStrataWorker()
     {
-        var card = FindStrataWorker() ?? NewEngineWorker(Strata.WorkerTitle);
+        var card = FindStrataWorker();
+        if (card is null && _settings.RemovedEngineWorkers.Contains("strata"))
+            return null;
+        card ??= NewEngineWorker(Strata.WorkerTitle);
         var (url, key) = _settings.ShareHost.Length > 0 ? (ModelShare.ImagesUrl(_settings.ShareHost) + Strata.Prefix.TrimEnd('/'), ModelShare.KeyEnv)
             : ($"http://127.0.0.1:{_strataPort}/v1", Strata.KeyEnv);
         var remote = card.Config.Remote is { } r ? r with { BaseUrl = url, Model = _strataModel, KeyEnv = key } : new LauncherLogic.RemoteRole(url, _strataModel, key, "600");
@@ -1203,8 +1207,10 @@ public partial class MainWindow
 
     // Strata or Basalt started from its pill: its worker becomes the target in Chat and Code (the open Code conversation too, unless
     // a reply is running), shown in Chat if it was not.
-    private void SelectEngineWorker(RoleCard card)
+    private void SelectEngineWorker(RoleCard? card)
     {
+        if (card is null) // removed by the user: the server starts, Chat and Code keep their worker
+            return;
         if (!_settings.ChatCards.Contains(card.Role))
             _settings.ChatCards.Add(card.Role);
         (_settings.ChatWorker, _settings.CodeTalkWorker) = (card.Role, card.Role);

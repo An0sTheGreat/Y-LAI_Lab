@@ -61,7 +61,7 @@ public partial class MainWindow
                 return;
             var basalt = w.Kind == "basalt";
             // Preset: the server's presets, then Custom; a deleted preset stays listed while its copy is used
-            var presets = basalt ? BasaltPresetList().Select(p => p.Name).ToList() : _settings.StrataPresets.Select(p => p.Name).ToList();
+            var presets = (basalt ? BasaltPresetList().Select(p => p.Name) : _settings.StrataPresets.Select(p => p.Name)).Order(NaturalOrder).ToList();
             var box = new ComboBox { Tag = "StartWithPreset", MinWidth = 140, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             foreach (var name in presets)
                 box.Items.Add(new ComboBoxItem { Content = name, Tag = name });
@@ -166,6 +166,8 @@ public partial class MainWindow
                     else
                         _settings.StrataPresets.Add(p);
                 }
+                _settings.BasaltPresets.Sort((a, b) => NaturalOrder.Compare(a.Name, b.Name)); // kept in name order (the pills list them so too)
+                _settings.StrataPresets.Sort((a, b) => NaturalOrder.Compare(a.Name, b.Name));
                 _settings.Save();
                 SetStartWith(card.Role, w.Kind, name);
                 Show();
@@ -225,6 +227,19 @@ public partial class MainWindow
         Show();
         return (panel, section, () => current, Menu);
     }
+
+    // Names in alphanumeric order: digit runs compare as numbers ("Flash Next | 64K" before "| 128K"), the rest ignoring case.
+    private static readonly IComparer<string> NaturalOrder = Comparer<string>.Create((a, b) =>
+    {
+        var (x, y) = (System.Text.RegularExpressions.Regex.Split(a, @"(\d+)"), System.Text.RegularExpressions.Regex.Split(b, @"(\d+)"));
+        for (var i = 0; i < Math.Min(x.Length, y.Length); i++)
+        {
+            var c = i % 2 == 1 && long.TryParse(x[i], out var m) && long.TryParse(y[i], out var n) ? m.CompareTo(n) : string.Compare(x[i], y[i], StringComparison.OrdinalIgnoreCase);
+            if (c != 0)
+                return c;
+        }
+        return x.Length.CompareTo(y.Length);
+    });
 
     // A server preset's row in the band's menu, as a model preset's: its name, then overwrite and a red ✕ (each closes the menu, not
     // picking the preset).

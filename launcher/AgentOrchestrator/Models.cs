@@ -445,6 +445,7 @@ internal sealed class AppSettings
     public int BasaltResidentGib { get; set; }
     public int BasaltVramReserve { get; set; }
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
+    public List<string> RemovedEngineWorkers { get; set; } = []; // "basalt"/"strata": the user removed that engine's worker, so it is not made again
     public string BasaltPreset { get; set; } = "";
     // The Tandem workflow (Tandem.cs): Automatic swaps (off: a stuck Lead is only reported), the Chat's Partner pick (its Lead is
     // ChatWorker), and each agent's Start with Basalt / Strata by agent id. TandemNextDeep: the picker's "Next message: Partner",

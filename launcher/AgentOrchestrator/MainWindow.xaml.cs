@@ -6306,6 +6306,11 @@ public partial class MainWindow : Window
     {
         if (card.IsCustom)
         {
+            // the Basalt or Strata worker the app made: removed by the user, it stays removed (EnsureBasaltWorker, EnsureStrataWorker)
+            foreach (var (kind, engine) in new[] { ("basalt", FindBasaltWorker()), ("strata", FindStrataWorker()) })
+                if (engine == card && !_settings.RemovedEngineWorkers.Contains(kind))
+                    _settings.RemovedEngineWorkers.Add(kind);
+            _settings.Save();
             _cards.Remove(card);
             SaveWorkers();
             SyncCustomWorkers();
