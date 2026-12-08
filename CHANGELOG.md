@@ -6,7 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## f8c6adb — 2026-12-08
+## 2141435 — 2026-12-08
+### Desktop App
+- The README has fresh pictures (Tandem, Start with Basalt, the Basalt pill) and an Install section: the release or the source, each by hand or with your AI coding agent.
+- The repository history was rewritten again, to drop old screenshots. A copy cloned before this update cannot update in place: run `git fetch` then `git reset --hard origin/master` in its folder, or download the release again.
+
+## fccd66a — 2026-12-08
 ### Desktop App
 - Version 1.0.0, the first release on GitHub Releases: a ready-to-run zip that also carries Strata and Basalt. The app finds them in its components folder with no setup.
 - The repository history was rewritten to remove personal details. A copy cloned before 2026-12-08 cannot update in place: clone it again, or run `git fetch` then `git reset --hard origin/master` in its folder.
@@ -14,7 +19,7 @@ sections without the headings show as they are.
 ### Web App
 - A project run started from the phone in Tandem is refused with a note to pick another workflow, as on the desktop.
 
-## f1f9ec0 — 2026-12-08
+## 3034ea6 — 2026-12-08
 ### Desktop App
 - Tandem is now a workflow: Settings > Models & Agents > Workflow > Tandem (Lead + Partner), with Automatic swaps under it. When the Lead gets stuck, its Partner takes over until the problem is fixed, then hands back. Tandem has no project runs, so Start project is hidden.
 - A new PARTNER agent with its own model settings; in Tandem the agents read LEAD > PARTNER > VOICE. The Tandem section on each agent's page is gone.
@@ -28,7 +33,7 @@ sections without the headings show as they are.
 - Agent pages have Start with Basalt and Start with Strata, with the preset (Custom is set up on the PC).
 - In Tandem, the options menu's Send to shows the Lead and Partner columns.
 
-## ced9150 — 2026-12-08
+## 8982299 — 2026-12-08
 ### Desktop App
 - Tandem mode: on any agent's page you can pair it with a partner agent. When the agent gets stuck (a check keeps failing after its edits, it repeats itself, or it runs out of steps), the partner takes over the task, and once the problem is fixed the first agent carries on.
 - Any agent can be either side: local, Basalt, Strata or online. When both sides are Basalt, you pick a fast pack and a deep pack (for example Qwen4 and Flash Next), and Basalt swaps between them.
@@ -40,14 +45,14 @@ sections without the headings show as they are.
 - The phone's agent settings have the same Tandem rows.
 - The options menu has the one-message hand-over, and the chat shows the hand-over lines.
 
-## 502c6ec — 2026-12-07
+## b3f7766 — 2026-12-07
 ### Desktop App
 - The Basalt menu has an Uncensored switch for Flash Next: it removes the model's refusals while it runs, using the refusal-direction file in your models folder. It shows only for a Flash Next pack when that file is there, and presets remember it.
 
 ### Web App
 - The phone's Basalt sheet has the same Uncensored switch.
 
-## e1a4b28 — 2026-12-07
+## 313f22a — 2026-12-07
 ### Desktop App
 - The update icon at the bottom of the left bar now lights up when anything has an update: the app, Strata, Basalt, llama.cpp or Pi. The number on it says how many.
 - The updates window lists each one with what you have and what's newest, and the full notes for every release in between. The app's own notes are split into Desktop App and Web App.
@@ -60,7 +65,7 @@ sections without the headings show as they are.
 - Settings > About lists the available updates (to read; updating is done on the PC).
 - The Strata sheet has the same Model picker.
 
-## b8d7f08 — 2026-12-07
+## 9b8d334 — 2026-12-07
 - The app is now called Y-LAI Lab: the window, the tray, the phone app and the program file (Y-LAI Lab.exe). Your old shortcuts and taskbar pins still open it.
 - Your data moves to the Y-LAI Lab folder by itself on first start, with nothing to redo; the old folder name still leads to it. Start with Windows follows the new name.
 - Windows may ask once to let Y-LAI Lab through the firewall, because the program's name changed. Allow it so your other PCs and the phone can connect.
@@ -68,34 +73,34 @@ sections without the headings show as they are.
 - When a worker's purpose has turned off a tool your message needs (making pictures, the browser), the model asks, and you can turn it on for this message or for the whole conversation. Tools you turned on show as chips you can remove.
 - The worker menu (To: …) has a Purpose picker, as the phone has.
 
-## e74fe4b — 2026-12-07
+## 02f0896 — 2026-12-07
 - A new worker purpose, Images: the worker makes and edits pictures with your image model (an attached photo included) instead of trying to install software or download models.
 - The phone app's options menu (the sliders button) has a Purpose row: change what the chat's worker is for without opening its settings.
 
-## 521cc62 — 2026-12-07
+## 5c8d01c — 2026-12-07
 - A photo taken with the phone held upright shows the right way up in the chat, on the PC and to the model.
 - Your sent message on the phone shows only what you typed, with the photo underneath; tap the photo for full screen.
 - While a model works, the phone stays responsive: Stop, the message box and the header's buttons take a tap at once.
 - Reopening the phone app mid-reply shows all the thinking and work so far, instead of only the latest part.
 
-## c4b15ef — 2026-12-07
+## 8fc346e — 2026-12-07
 - On an iPad or a computer, the phone app's Images page is laid out like the desktop's: the settings on the left with the prompt filling the height and sliders for Steps and Guidance, the picture large on the right with 100%, Fit and Full size, and the gallery as a strip underneath. Held upright, the picture, the gallery and the settings stack. Phones are unchanged.
 
-## 568d724 — 2026-12-07
+## 84bb712 — 2026-12-07
 - The phone app's message box is shorter: on an iPad or a computer every control sits on one line with the mic and send; on a phone the camera, mic and send sit beside the text, and Research moves into the options sheet.
 - The message box's + is now a sliders button, since it opens all the options, not only attachments.
 - The phone app's PC switcher is the PC's name (★ for the primary). Each PC has a pencil to rename it on that phone or iPad.
 - Settings has a cog icon on the phone, and the panel's foot shows your profile name and picture from the PC.
 
-## 6bd8a73 — 2026-12-07
+## 1fcc48c — 2026-12-07
 - A picture you attach on the phone shows as a thumbnail, as on the PC, dimmed until it has uploaded.
 - On an iPad or a computer, attachments line up with the centred message box.
 
-## 7a2597e — 2026-12-07
+## 2f594e2 — 2026-12-07
 - On a phone, the camera button sits in the message box, left of the microphone and send.
 - Every dropdown in the phone app uses the dark theme, including the list that opens.
 
-## 2045aae — 2026-12-07
+## 382b282 — 2026-12-07
 - The phone app's chats and code chats live in the left panel, as on the PC, grouped and foldable, with your lifetime tokens at its foot. The app opens to a new empty chat.
 - On an iPad or a computer in landscape, a new chat shows "Start a conversation" with the message box centred; phones and portrait keep the box at the bottom.
 - The phone's PC switcher marks the primary PC with a ★.
@@ -103,7 +108,7 @@ sections without the headings show as they are.
 - The phone's back gesture on an open chat opens the panel and keeps the chat, as the header's back arrow does.
 - A picture from an earlier message can still be opened by the model later in the chat: its path stays in the message and the model opens it when needed.
 
-## 9b6bbb4 — 2026-12-07
+## ae06226 — 2026-12-07
 - The phone app has a new look: Geist type throughout, themed scroll bars, no line above the message box, and smooth iOS-style switches.
 - On an iPad or a computer in landscape, the phone app's sidebar is narrower and can be hidden, and the header lines meet the sidebar's as one straight line.
 - Chats and code chats on the phone share one Files, Browser and Terminal panel: a sheet in portrait, or a column beside the chat in landscape that you can widen by dragging its handle.
@@ -113,35 +118,35 @@ sections without the headings show as they are.
 - With Full access on, a chat's Files on the phone browses your home folder and every drive (never System32, .git folders or api_key.txt).
 - Fixed on the phone: the browser picture, read-aloud and dictation were blocked; the browser's ⋯ switches could not be turned on; and the panel kept polling the PC after its sheet closed.
 
-## 9916ebf — 2026-12-07
+## aa8c717 — 2026-12-07
 - Pictures a chat makes (a chart, a plot) show in the conversation where they belong, on the PC and the phone; several sit side by side with captions. A copy is kept, so it still shows if the original moves.
 - Headings and titles use the same sans font as the rest of the app, on the PC and the phone.
 - On an iPad or a computer in landscape, the phone app always shows the full chat box.
 - Strata, Basalt and models on your own PCs now get your memory (they were treated as hosted models).
 
-## 220c8c7 — 2026-12-07
+## 21a1099 — 2026-12-07
 - Starting Strata or Basalt from the phone app picks its worker in Chat and Code, as the PC's button does.
 
-## c5b27fa — 2026-12-07
+## 5bff7fc — 2026-12-07
 - The phone app's Start Strata and Start Basalt sheets match the PC popovers: pick, save and delete presets, and every Engine setting (for Basalt: KV, KV resident, draft tokens, one at a time, RAM reserve, RAM for experts and VRAM reserve).
 - The phone's sheets fill as they open, so a quick tap no longer shows an empty model list.
 
-## a23be33 — 2026-12-06
+## 701fc9f — 2026-12-06
 - The app comes with a Strata worker ("Flash Next Fast") and a Basalt worker, made at start when this PC (or the primary) has the engine and no worker points at it yet.
 - Starting Strata or Basalt from its button picks its worker in the Chat and Code message boxes, and shows it in Chat's worker list.
 - On the primary PC the Strata worker follows the running Strata's port and model, as the Basalt worker does.
 
-## 0637a12 — 2026-12-06
+## c0acb57 — 2026-12-06
 - Start Basalt shows every engine setting a preset carries: KV, KV resident, draft tokens, one at a time, RAM reserve, RAM for experts and VRAM reserve. Saving a preset keeps exactly what is shown, and each model starts from its own defaults on Custom.
 - With the RAM reserve off, Basalt always gets a cap on the RAM it takes for experts (35 GB unless you pick one).
 - Start Strata has an Engine section: KV, drafting, MTP, parallel, KV resident, VRAM reserve, draft tokens and confidence, expert cache, prefill, PCIe share, threads, prompt-cache spread and more, each "Preset default" until you set it. Presets save them all.
 - Load models lists only workers with a model of their own, and the chat's worker picker has a Load button beside each worker.
 
-## 0501133 — 2026-12-06
+## c9e732a — 2026-12-06
 - Start Basalt has KV and KV resident rows: KV lists only the formats the chosen model accepts (no fp8 for Flash Next or Qwen4, which refused it), and KV resident defaults to 32K for them so long chats keep room.
 - q4_0, k8v4 and k8v5 KV formats now reach Basalt instead of turning into int8.
 
-## 7090756 — 2026-12-06
+## 6f2cc35 — 2026-12-06
 - Profile opens as a pop-up window, like Settings.
 - The Strata and Basalt popovers open just under the title bar.
 - Context in both popovers is a slider that locks to each size, with a tick at every size.
@@ -149,17 +154,17 @@ sections without the headings show as they are.
 - A new Code conversation starts on the worker you last picked, not always the lead.
 - Basalt presets can keep VRAM free for the desktop (VramReserve, passed as --vram-reserve-mib).
 
-## c1e1f69 — 2026-12-06
+## a23205a — 2026-12-06
 - Start Basalt: the Preset dropdown lists each model once; pick one and a Context Preset slider snaps between its saved contexts.
 - The Strata and Basalt popovers have the Model Settings look: small-capitals headers, lines between rows, large values.
 - Profile opens as a full page: picture, name, credit, usage stats, a year of token activity and your PCs.
 
-## ba9e794 — 2026-12-06
+## 6fe7658 — 2026-12-06
 - Send now on a message that is still "Steering…" stops the reply and sends it next, as Enter does mid-reply.
 - In Code, the model crunches images and data with a Python script instead of slow PowerShell loops, and sets a timeout on long commands.
 - A layout glitch in a long reply no longer opens dozens of error windows: it is only logged, and only one error window shows at a time.
 
-## a7ab1d0 — 2026-12-06
+## 727b351 — 2026-12-06
 - Memory saves only when you ask: say "remember this", "don't forget", "keep in mind", "from now on" and the like, and the model saves it from the conversation. A "Saved to memory" notice shows each save. Nothing is saved automatically after every turn any more.
 - Every memory goes to the model on each message (up to about 3,000 characters), instead of a keyword search picking some.
 - Workers have a Purpose (General Communications, Research, Coding, Web Development, Program Development, Default) that tunes their prompt, tools and settings. A new custom worker asks what it's for first, and Model Settings has a Purpose dropdown in the Model Presets header, now one row with the Preset dropdown and Revert, Save and lock on the right.
@@ -167,22 +172,22 @@ sections without the headings show as they are.
 - In Code, the project's checks run by themselves after edits (up to two rounds).
 - "Drop files here" goes away when a dragged file leaves the window without being dropped.
 
-## c934606 — 2026-12-06
+## cafaca4 — 2026-12-06
 - Several pictures asked for in a chat are made in one go: Strata or Basalt comes back 10 seconds after the last picture, not between them.
 - After a batch of pictures, the next request for more makes them all again instead of one per reply.
 - Settings shows the Strata and Basalt versions in use above the app's version.
 - Basalt presets can keep part of the conversation memory on the GPU, cap the RAM used for experts, and turn the RAM guard off.
 
-## f7c793c — 2026-12-05
+## dc50893 — 2026-12-05
 - In-app updates: when a newer version is published, an update icon appears left of the call button. Click it to see what changed, then Update to close, update and reopen the app in the tray.
 - If an update can't finish, the app reopens on the version it had and shows why.
 - "Quit" from the command line now closes the copy it was run from, even when another copy is open.
 
-## a5ddba1 — 2026-12-05
+## 0bb461b — 2026-12-05
 - A picture made on the Images page (or by an app) no longer unloads the image model or restarts Strata or Basalt. A chat's own picture still brings them back afterwards.
 - Long Basalt chats on Flash Next no longer run out of GPU memory: older tool results are trimmed a step at a time, so Basalt can reuse the conversation instead of re-reading all of it.
 - Basalt presets have a RAM reserve setting, and there is a "Flash Next | 128K" preset.
 
-## 3ff0899 — 2026-12-05
+## 3fe9521 — 2026-12-05
 - "Thought for N seconds" counts up live while the model thinks.
 - The reply footer ends with how long the turn took, after the Task tokens.
