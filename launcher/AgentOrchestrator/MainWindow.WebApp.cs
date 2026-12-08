@@ -770,11 +770,18 @@ public partial class MainWindow
             return (404, new { error = "No such conversation" });
         // the open view's measure while it is shown (a turn updates it before saving), a parked Code reply's own, else the saved one
         var context = (id == _chatConv?.Id ? _chatContext : id == _codeConv?.Id ? _codeContext : _codeParked is { } p && p.Conv?.Id == id ? p.Context : null) ?? saved.Context;
+        // A chat whose Lead and Partner have separate context (ChatContextPair): one card each, as the desktop shows them; null: one.
+        var perRole = id == _chatConv?.Id ? _chatContexts : id == _parkedConv?.Id ? _parkedContexts : saved.Contexts;
+        var cards = saved.Kind == "chat" && ChatContextPair(saved.Worker, perRole) is var (lead, partner)
+            ? new[] { lead, partner }.Select(r => (Role: r, S: perRole!.GetValueOrDefault(r))).Select(c => new
+                { role = c.Role, title = ContextTitle(c.Role), context = c.S is { } s ? new { nCtx = s.NCtx, used = s.Used, fraction = s.Fraction, parts = s.Parts } : null }).ToList()
+            : null;
         return (200, new
         {
             id, title = ConversationStore.TitleOf(saved), kind = Kind(saved.Kind), worker = WebWorker(saved), busy, queued, queue = WebQueue(id), prompt, reply,
             todo = saved.Todo, // the model's last todo list (KeepWebTodo), chat or code: the phone's to-do card over the message box
             context = context is { } c ? new { nCtx = c.NCtx, used = c.Used, fraction = c.Fraction, parts = c.Parts } : null,
+            contexts = cards, // the Lead's then the Partner's card ({role, title, context}); null: the single context above
             messages = messages.Select(m => new
             {
                 role = m.Role, text = m.Role == "user" ? BubbleText(m.Content, m.Images?.Where(File.Exists)) : m.Content, time = m.Time, stats = m.Stats, worker = m.Role == "assistant" ? StatsWorker(m.Stats) : null,

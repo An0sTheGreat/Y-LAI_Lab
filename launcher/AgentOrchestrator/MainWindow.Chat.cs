@@ -54,6 +54,7 @@ public partial class MainWindow
     private Conversation? _parked;
     private ConversationStore.Conversation? _parkedConv;
     private ContextSnapshot? _parkedContext;
+    private Dictionary<string, ContextSnapshot> _parkedContexts = new(); // the parked chat's per-worker contexts (_chatContexts)
     private string _turnWorker = ""; // the Chat target when the turn started (opening another chat changes ChatWorker)
     private string _turnRole = ""; // the role the running turn went to (Chat or Code)
 
@@ -65,7 +66,7 @@ public partial class MainWindow
     private void ParkChatTurn()
     {
         var turn = _parked = _chat;
-        (_parkedConv, _parkedContext) = (_chatConv, _chatContext);
+        (_parkedConv, _parkedContext, _parkedContexts) = (_chatConv, _chatContext, new(_chatContexts));
         var panel = new StackPanel { Margin = turn.Panel.Margin, MaxWidth = turn.Panel.MaxWidth };
         _chat = new Conversation { IsCode = false, Panel = panel, Scroll = ChatScroll, Empty = ChatEmpty, Jump = ChatJumpPill, Send = ChatSend, Stop = ChatStop,
             Plus = ChatPlus, Chip = ChatTargetChip, Input = ChatInput, Hint = ChatHint, Busy = ChatBusyText };
@@ -83,8 +84,11 @@ public partial class MainWindow
         ChatScroll.Content = turn.Panel;
         ChatEmpty.Visibility = turn.Panel.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _chatConv = _parkedConv;
+        ShowContext(false, null);
+        foreach (var (role, s) in _parkedContexts)
+            _chatContexts[role] = s;
         ShowContext(false, _parkedContext);
-        (_parked, _parkedConv, _parkedContext) = (null, null, null);
+        (_parked, _parkedConv, _parkedContext, _parkedContexts) = (null, null, null, new());
         Jump(turn);
     }
 
@@ -92,7 +96,11 @@ public partial class MainWindow
     private void TurnContext(ContextSnapshot? s)
     {
         if (_turn == _parked)
+        {
             _parkedContext = s;
+            if (s?.Role is { } role)
+                _parkedContexts[role] = s;
+        }
         else if (ParkedOf(_turn) is not null) // a Code reply parked: kept with its view
         {
             if (s is not null)
@@ -177,6 +185,7 @@ public partial class MainWindow
         RefreshEffort();
         RefreshPresetButtons();
         RefreshVision();
+        RefreshContextPins(); // the Lead and Partner (and whether they get a card each) follow the chat's worker and pair
     }
 
     // The Code view talks to its conversation's worker (the lead unless a chat moved there): its chip names it; its model
@@ -855,6 +864,7 @@ public partial class MainWindow
         {
             (c.Worker, c.Messages) = (parked ? _turnWorker : _settings.ChatWorker, ui.History.ToList());
             c.Context = parked ? _parkedContext : _chatContext;
+            c.Contexts = new(parked ? _parkedContexts : _chatContexts);
             c.Tokens = ui.Tokens;
             (c.Summary, c.SummaryCovers) = (ui.Summary, ui.SummaryCovers);
             c.MemoryUsed |= ui.MemoryUsed; // never unmarked
@@ -895,6 +905,8 @@ public partial class MainWindow
                 _settings.ChatWorker = saved.Worker;
             _settings.Save();
             Replay(_chat, saved.Messages, ChatTarget()?.Role ?? "");
+            foreach (var (role, s) in saved.Contexts ?? []) // absent in chats saved before per-worker contexts
+                _chatContexts[role] = s;
             ShowContext(false, saved.Context);
             _chat.Tokens = saved.Tokens ?? 0;
             (_chat.Summary, _chat.SummaryCovers) = (saved.Summary, saved.SummaryCovers);
@@ -1735,7 +1747,7 @@ public partial class MainWindow
                 if (Str(ev, "e") == "history_compacted" && Str(ev, "summary") is { Length: > 0 } summary)
                     (_turn.Summary, _turn.SummaryCovers) = (summary, (int)Num(ev, "covers"));
                 // the ring drops now, not at the next call's context event; in Code, the compacted worker's card
-                if ((_turn == _parked ? _parkedContext : _turn.IsCode ? ContextsOf(_turn).GetValueOrDefault(role.Length > 0 ? role : CodeLead) : ContextOf(false)) is { } full)
+                if ((_turn == _parked ? _parkedContext : _turn.IsCode ? ContextsOf(_turn).GetValueOrDefault(role.Length > 0 ? role : CodeLead) : _chatContexts.GetValueOrDefault(role) ?? ContextOf(false)) is { } full)
                     TurnContext(full.Compacted((long)Num(ev, "after")));
                 EndChatBlock();
                 if (_reply is { } compactReply)
