@@ -1046,15 +1046,16 @@ TOOL_JOBS = {"generate_image": "make and edit pictures", "browser": "open and re
 
 
 WORKAROUNDS = {  # tool -> a command that works around the purpose having dropped it (installing its packages, fetching its models)
-    "generate_image": re.compile(r"\b(?:pip3?|uv)\b.*\binstall\b.*\b(?:diffusers|torch|xformers|comfyui)\b|\b(?:huggingface-cli|hf)\s+download\b"
-                                 r"|\.(?:safetensors|gguf|ckpt)\b", re.I),
-    "browser": re.compile(r"\b(?:playwright|puppeteer|selenium|chromedriver)\b", re.I),
+    "generate_image": re.compile(r"\b(?:pip3?|uv)\b.*\binstall\b.*\b(?:diffusers|stable-diffusion|comfyui)|\b(?:huggingface-cli|hf)\s+download\b"
+                                 r"|\b(?:curl|wget|iwr|Invoke-WebRequest|git\s+lfs)\b.*\.(?:safetensors|gguf|ckpt)\b", re.I),
+    "browser": re.compile(r"\b(?:pip3?|uv|npm|pnpm|yarn)\b.*\b(?:install|add|i)\b.*\b(?:playwright|puppeteer|selenium)\b"
+                          r"|\bnpx\s+playwright\s+install\b", re.I),
 }
 
 
 def workaround_for(command: str, dropped: set[str]) -> str:
-    """The dropped tool this command works around (see WORKAROUNDS), "" for none."""
-    return next((t for t in dropped if t in WORKAROUNDS and WORKAROUNDS[t].search(command)), "")
+    """The dropped tool this command works around (see WORKAROUNDS), "" for none; generate_image first."""
+    return next((t for t in WORKAROUNDS if t in dropped and WORKAROUNDS[t].search(command)), "")
 
 
 def purpose_drops(purpose: dict[str, Any], surface: str) -> set[str]:

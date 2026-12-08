@@ -2916,8 +2916,12 @@ class ChatTests(unittest.TestCase):
         for command, tool in [("pip install diffusers torch", "generate_image"), ("huggingface-cli download x/y", "generate_image"),
                               ("curl -LO https://h/m.safetensors", "generate_image"), ("wget m.gguf", "generate_image"),
                               ("pip install playwright", "browser"), ("npm i puppeteer", "browser"),
-                              ("pip install requests", ""), ("npm install", ""), ("git clone x", "")]:
+                              ("pip install requests", ""), ("npm install", ""), ("git clone x", ""),
+                              ("llama-server -m q.gguf", ""), ("ls models/*.gguf", ""), ("pip install torch", ""),
+                              ("npx playwright test", ""), ("npx playwright install", "browser"),
+                              ("pip install stable-diffusion-sdkit", "generate_image")]:
             self.assertEqual(orchestrator.workaround_for(command, both), tool, command)
+        self.assertEqual(orchestrator.workaround_for("pip install playwright diffusers", both), "generate_image")  # deterministic order
         self.assertEqual(orchestrator.workaround_for("pip install diffusers", {"browser"}), "")
         request = {"sandbox": {"full_access": True}}
         run = tool_call("run_command", command="pip install diffusers")
