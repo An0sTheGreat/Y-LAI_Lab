@@ -9146,8 +9146,8 @@ class TandemTests(unittest.TestCase):
                 return {"role": "assistant", "content": reply} if isinstance(reply, str) else reply
 
         def call(event, **data):
-            swaps.append(data["to"])
-            self.assertEqual((event, data["agent"]), ("tandem_swap", "planner"))
+            swaps.append(data["to"] if event == "tandem_swap" else event)
+            self.assertEqual(data["agent"], "planner")
             return answers.pop(0)
 
         handlers = handlers or {"run_command": lambda command, **_: outputs[command].pop(0),
@@ -9210,6 +9210,19 @@ class TandemTests(unittest.TestCase):
         for pairs in ({}, {"planner": {"deep": "planner"}}, {"reviewer": {"deep": "planner"}}):
             out, events, swaps, _ = self.run_loop(list(replies), {"pytest -q": [self.FAIL] * 3}, pairs=pairs)
             self.assertEqual((out, events, swaps), ("DONE", [], []), pairs)
+
+    def test_a_lead_whose_delegate_swapped_models_asks_for_its_own_back(self):  # final review I2
+        def delegate(**_):
+            orchestrator.TANDEM_SWAPS[0] += 1  # the worker's own Tandem swapped Basalt's pack
+            return "report"
+        handlers = {"delegate": delegate, "run_command": lambda **_: self.PASS}
+        replies = [tool_call("delegate", worker="implementer", brief="b"), self.TEST(), "DONE"]
+        out, _, swaps, used = self.run_loop(replies, {}, handlers=handlers, pairs={}, answers=[{"ok": True, "model": "qwen4-back"}])
+        self.assertEqual((out, swaps), ("DONE", ["tandem_ready"]))
+        self.assertEqual(used, ["planner-own", "qwen4-back", "qwen4-back"])
+        out, _, swaps, _ = self.run_loop([tool_call("delegate", worker="implementer", brief="b"), "DONE"], {},
+                                         handlers={"delegate": lambda **_: "report"}, pairs={})
+        self.assertEqual((out, swaps), ("DONE", []))  # no swap in the delegate: nothing asked
 
     def test_a_local_partner_loads_through_its_own_loader(self):  # no model in the answer: the partner's ensure_model
         replies = [self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), self.EDIT(), self.TEST(), "DONE"]

@@ -5260,6 +5260,7 @@ TANDEM_TEST_FAILED = re.compile(r"^FAILED \((?:failures|errors)=|\b[1-9]\d* (?:f
 
 
 TANDEM: dict[str, dict[str, Any]] = {}  # the request's "tandem": agent id -> {"deep": partner id, "auto"} (tandem_for)
+TANDEM_SWAPS = [0]  # swaps done this turn: a lead whose delegate swapped models asks for its own back (code_loop)
 
 
 def load_tandem(request: dict[str, Any]) -> None:
@@ -5344,6 +5345,7 @@ class Tandem:
                 print(f"[tandem] could not switch back to {self.fast}; {self.deep} finishes the turn")
                 return None
             self.phase, self.fails, self.reason = "fast", {}, ""
+            TANDEM_SWAPS[0] += 1
             emit("tandem", phase="fast", reason=passes, model=self.fast, partner=self.deep)
             return {"role": self.fast_role, "model": answer.get("model"), "name": self.fast,
                     "note": TANDEM_BACK.format(deep=self.deep, passes=passes, fast=self.fast)}
@@ -5369,6 +5371,7 @@ class Tandem:
         if not answer.get("ok"):
             raise WorkflowError(f"Tandem: could not switch to {self.deep}: {answer.get('error') or 'Basalt did not start'}")
         self.handovers, self.phase, self.fails, self.first = self.handovers + 1, "deep", {}, self.first or reason
+        TANDEM_SWAPS[0] += 1
         self.trigger = check
         emit("tandem", phase="deep", reason=reason, model=self.deep, partner=self.fast)
         confirm = (", and run run_checks to confirm the fix" if check == "run_checks" else
@@ -5406,8 +5409,8 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
 
     def switch_to(switch: dict[str, Any]) -> None:  # Tandem's hand-over or hand-back: the other agent's model, with its note
-        nonlocal client, sampling, model, name, last_run
-        client, sampling = role_settings(config, switch["role"])
+        nonlocal client, sampling, model, name, last_run, current
+        client, sampling, current = *role_settings(config, switch["role"]), switch["role"]
         model = switch.get("model") or client.ensure_model(switch["role"], False)  # (a local model loads here, per MultiModel)
         name, last_run = switch["name"], None
         repeats.clear()
@@ -5416,6 +5419,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
         else:
             messages.append({"role": "user", "content": switch["note"]})
 
+    current = role  # the agent this loop's model calls go to (Tandem's partner while handed over)
     step = -1
     while (step := step + 1) < max_steps:
         if tandem and step == max_steps - 1 and tandem.phase == "fast":  # the last step: the deep model gets a fresh budget
@@ -5489,7 +5493,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             nudges += 1
             messages.append({"role": "user", "content": nudge() if callable(nudge) else nudge})
             continue
-        nudges, results, images, acted, picture = 0, [], [], False, ""
+        nudges, results, images, acted, picture, swaps = 0, [], [], False, "", TANDEM_SWAPS[0]
         for call in calls:
             function = call.get("function") or {}
             tool = str(function.get("name") or "?")
@@ -5552,6 +5556,8 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 emit("steered", role=role, key=key)
         if {"delegate", "generate_image"} & {str((c.get("function") or {}).get("name")) for c in calls} and not getattr(client, "remote", False):
             model = client.ensure_model(role, False)  # (a remote model needs no load; Tandem's swapped id stays)
+        if TANDEM_SWAPS[0] != swaps and (back := launcher_call("tandem_ready", agent=current, model=model)) and back.get("ok"):
+            model = back.get("model") or client.ensure_model(current, False)  # a delegate's Tandem swapped models: ours back
         if tandem and (switch := tandem.act()):
             switch_to(switch)
         if stop and stop():
