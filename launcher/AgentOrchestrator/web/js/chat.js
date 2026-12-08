@@ -42,10 +42,10 @@ const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (L
 const card = c => ({ t: 'picture', width: c.width || 1, height: c.height || 1, text: c.text || '', progress: pct(c.progress), frame: c.frame || 0, open: true });
 
 // The line of the engine's `tandem` event (Tandem.Line on the desktop says the same).
-export function tandemLine({ phase, reason = '', model = '' }) {
+export function tandemLine({ phase, reason = '', model = '', partner = '' }) {
   if (phase === 'deep') return `Switching to ${model}: ${reason}`;
   if (phase === 'fast') return `Back to ${model}: ${reason}`;
-  if (phase === 'suggest') return `${model} looks stuck: ${reason}. Use Next message in the chat options to hand it over.`;
+  if (phase === 'suggest') return `${model} looks stuck: ${reason}. Use Next message${partner ? ': ' + partner : ''} in the options to hand it over.`;
   return `Both models got stuck on ${reason}`;
 }
 
