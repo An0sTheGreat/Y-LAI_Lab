@@ -50,7 +50,7 @@ public partial class MainWindow
             var box = new ComboBox { Tag = "StartWithPreset", MinWidth = 140, MaxWidth = 220, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             foreach (var name in presets)
                 box.Items.Add(new ComboBoxItem { Content = name, Tag = name });
-            if (Tandem.StartSettings(_settings, card.Role) is { Deleted: true, Label: var gone })
+            if (StartOf(card.Role) is { Deleted: true, Label: var gone })
                 box.Items.Add(new ComboBoxItem { Content = $"{gone} (deleted): its settings are kept", Tag = gone });
             box.Items.Add(new ComboBoxItem { Content = "Custom", Tag = "" });
             box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == w.Preset) ?? box.Items[^1];
@@ -143,7 +143,7 @@ public partial class MainWindow
             var live = BasaltPresetNamed(BasaltPresetList(), preset);
             if (preset.Length > 0 && live is null && preset != old?.Preset)
                 return "No such Basalt preset";
-            var b = Copy(live ?? (preset.Length > 0 ? old!.Basalt! : old?.Basalt ?? BasaltChoices(_settings.BasaltPack)));
+            var b = Copy(live ?? (old?.Basalt ?? BasaltChoices(_settings.BasaltPack)));
             if (preset.Length == 0)
                 b.Name = "";
             _settings.StartWith[role] = new StartWith { Kind = kind, Preset = preset, Basalt = b };
@@ -154,7 +154,7 @@ public partial class MainWindow
             var live = _settings.StrataPresets.FirstOrDefault(p => p.Name == preset);
             if (preset.Length > 0 && live is null && preset != old?.Preset)
                 return "No such Strata preset";
-            var t = Copy(live ?? (preset.Length > 0 ? old!.Strata! : old?.Strata ?? StrataChoices()));
+            var t = Copy(live ?? (old?.Strata ?? StrataChoices()));
             if (preset.Length == 0)
                 t.Name = "";
             _settings.StartWith[role] = new StartWith { Kind = kind, Preset = preset, Strata = t };
@@ -171,7 +171,7 @@ public partial class MainWindow
     {
         var map = new Dictionary<string, object>();
         foreach (var card in _cards)
-            if (Tandem.StartSettings(_settings, card.Role) is { } start)
+            if (StartOf(card.Role) is { } start)
             {
                 var basalt = start.Kind == "basalt";
                 var (url, key) = _settings.ShareHost.Length > 0

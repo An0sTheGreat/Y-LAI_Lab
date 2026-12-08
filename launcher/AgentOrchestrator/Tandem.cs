@@ -64,13 +64,13 @@ internal static class Tandem
                                                        Path.GetFileName(p).Equals(model, StringComparison.OrdinalIgnoreCase)));
 
     // The agent's Start with, as it applies now: the named preset while it exists, else the stored copy; null when off.
-    public static StartSetting? StartSettings(AppSettings s, string agent)
+    public static StartSetting? StartSettings(AppSettings s, string agent, IReadOnlyList<BasaltPreset>? basaltPresets = null)
     {
         if (!s.StartWith.TryGetValue(agent, out var w))
             return null;
         if (w.Kind == "basalt")
         {
-            var live = w.Preset.Length > 0 ? s.BasaltPresets.FirstOrDefault(p => p.Name == w.Preset) : null;
+            var live = w.Preset.Length > 0 ? (basaltPresets ?? s.BasaltPresets).FirstOrDefault(p => p.Name == w.Preset) : null;
             return (live ?? w.Basalt) is { } b ? new("basalt", b, null, w.Preset.Length > 0 ? w.Preset : AgentOrchestrator.Basalt.PackName(b.Pack), w.Preset.Length > 0 && live is null) : null;
         }
         if (w.Kind == "strata")

@@ -9314,6 +9314,16 @@ class TandemPartnerRoleTests(unittest.TestCase):
             orchestrator.load_tandem({})
         self.assertEqual(orchestrator.purpose_of(config, "partner")["id"], "coding")
 
+    def test_role_remote_follows_a_role_running_as_the_lead(self):  # a Reviewer on LEAD's model goes where LEAD goes
+        config = {"roles": {"planner": {"base_url": "http://127.0.0.1:8888/v1", "api_key": "k"}, "reviewer": {"same_as": "planner"}}}
+        orchestrator.load_tandem({"role_remote": {"planner": {"base_url": "http://127.0.0.1:8090/v1", "model": "Qwen4", "api_key_env": "BASALT_KEY"}}})
+        try:
+            with patch.dict(os.environ, {"BASALT_KEY": "b"}):
+                client, _ = orchestrator.role_settings(config, "reviewer")
+            self.assertEqual((client.base_url, client.model), ("http://127.0.0.1:8090/v1", "Qwen4"))
+        finally:
+            orchestrator.load_tandem({})
+
     def test_partner_is_not_a_delegate_target(self):
         self.assertNotIn("partner", orchestrator.DELEGATE_TOOL["function"]["parameters"]["properties"]["worker"]["enum"])
 

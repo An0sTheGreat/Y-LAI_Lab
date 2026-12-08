@@ -1984,9 +1984,13 @@ def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[st
     settings = role_config(config, role) if role in (*TALK_ROLES, "voice") else (config.get("roles") or {}).get(role)
     if settings is None:
         settings = next((w for w in custom_workers(config) if w["id"] == role), None)
-    if settings is not None and role in ROLE_REMOTE:  # Start with Basalt/Strata: that server, the agent's sampling kept
+    # Start with Basalt/Strata: that server, the agent's sampling kept; a role running as the planner goes where the planner goes
+    roles = config.get("roles") or {}
+    runs_as_lead = role in ("implementer", "reviewer", "voice", PARTNER) and (role not in roles or (roles[role] or {}).get("same_as") == "planner")
+    remote = ROLE_REMOTE.get(role) or (ROLE_REMOTE.get("planner") if runs_as_lead else None)
+    if settings is not None and remote:
         settings = {**{k: v for k, v in settings.items() if k not in ("auto_load", "expected_model_contains", "api_key", "management_url", "same_as")},
-                    **ROLE_REMOTE[role], "display_name": str(ROLE_REMOTE[role].get("model") or "")}
+                    **remote, "display_name": str(remote.get("model") or "")}
     if settings is None:
         raise WorkflowError(f"{role!r} is not configured (config roles needs at least the planner)")
     sampling = dict(settings.get("sampling", {}))

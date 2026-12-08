@@ -64,7 +64,7 @@ public partial class MainWindow
             foreach (var card in ListedWorkers(c))
             {
                 var name = ChatName(card, card.Role);
-                var detail = Tandem.StartSettings(_settings, card.Role) is { } start ? $"{start.Label} · {(start.Kind == "basalt" ? "Basalt" : "Strata")}" : card.ModelName;
+                var detail = StartOf(card.Role) is { } start ? $"{start.Label} · {(start.Kind == "basalt" ? "Basalt" : "Strata")}" : card.ModelName;
                 var item = new MenuItem
                 {
                     Header = new StackPanel { Children = { new TextBlock { Text = name }, Small(detail) } },

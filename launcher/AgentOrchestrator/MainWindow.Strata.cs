@@ -139,7 +139,7 @@ public partial class MainWindow
 
     private bool StrataWorker(string role)
     {
-        if (Tandem.StartSettings(_settings, role)?.Kind is { } kind)
+        if (StartOf(role)?.Kind is { } kind)
             return kind == "strata"; // Start with: that server, whatever the agent's own model is
         var card = CardFor(role);
         if (card?.Title.Equals(Strata.WorkerTitle, StringComparison.OrdinalIgnoreCase) == true)
@@ -257,7 +257,7 @@ public partial class MainWindow
     // pill's saved choices).
     private async Task<string?> StrataReadyForTurnAsync(StrataUserPreset? want = null)
     {
-        if (want is not null && _strataState != "off" && !Tandem.SameStart(want, StrataChoices()))
+        if (want is not null && _strataState != "off" && (_settings.ShareHost.Length > 0 ? want.Model.Length > 0 && want.Model != _strataModel : !Tandem.SameStart(want, StrataChoices())))
         {
             SetChatStatus($"Switching Strata to {(want.Name.Length > 0 ? want.Name : want.Model.Length > 0 ? want.Model : "its settings")}…");
             await StrataActAsync(null);
@@ -946,6 +946,8 @@ public partial class MainWindow
     // Whether role runs on a local model: a remote API worker (Flash Next Fast, which is Strata itself) never makes Strata leave.
     private bool LocalWorker(string role)
     {
+        if (StartOf(role) is not null)
+            return false; // Start with Basalt/Strata: that server, not its own local model
         if (CardFor(role) is { IsCustom: true } card)
             return card.Config.Remote is null;
         try

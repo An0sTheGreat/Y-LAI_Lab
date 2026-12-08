@@ -88,7 +88,7 @@ public partial class MainWindow
 
     private bool BasaltWorker(string role)
     {
-        if (Tandem.StartSettings(_settings, role)?.Kind is { } kind)
+        if (StartOf(role)?.Kind is { } kind)
             return kind == "basalt"; // Start with: that server, whatever the agent's own model is
         var card = CardFor(role);
         if (card?.Title.Equals(Basalt.WorkerTitle, StringComparison.OrdinalIgnoreCase) == true)
@@ -220,7 +220,8 @@ public partial class MainWindow
     // and started with them, which become the pill's saved choices.
     private async Task<string?> BasaltReadyForTurnAsync(BasaltPreset? want = null)
     {
-        if (want is not null && _basaltState != "off" && !Tandem.SameStart(want, BasaltChoices()))
+        if (want is not null && _basaltState != "off" && (_settings.ShareHost.Length > 0 ? !want.Pack.Equals(_basaltPack, StringComparison.OrdinalIgnoreCase)
+            : !Tandem.SameStart(want, BasaltChoices()))) // a connected PC: the primary keeps the other choices
         {
             SetChatStatus($"Switching Basalt to {BasaltLabel(want)}…");
             await BasaltStopHereAsync();
@@ -281,10 +282,10 @@ public partial class MainWindow
     private async Task<string?> ReadyAgentAsync(string agent, string model = "")
     {
         if (StrataWorker(agent))
-            return await StrataReadyForTurnAsync(Tandem.StartSettings(_settings, agent)?.Strata) is { } error ? throw new InvalidOperationException(error) : _strataModel;
+            return await StrataReadyForTurnAsync(StartOf(agent)?.Strata) is { } error ? throw new InvalidOperationException(error) : _strataModel;
         if (BasaltWorker(agent))
         {
-            var want = Tandem.StartSettings(_settings, agent)?.Basalt ?? (Tandem.PackFor(model, BasaltPackList()) is { } pack ? BasaltChoices(pack) : null);
+            var want = StartOf(agent)?.Basalt ?? (Tandem.PackFor(model, BasaltPackList()) is { } pack ? BasaltChoices(pack) : null);
             if (want is null)
                 return await BasaltReadyForTurnAsync() is { } error ? throw new InvalidOperationException(error) : _basaltModel;
             return await Tandem.SwapStart(want, _basaltState != "off" ? BasaltChoices() : null, w => BasaltReadyForTurnAsync(w), () => _basaltModel, BasaltLabel);
@@ -293,6 +294,9 @@ public partial class MainWindow
             await FreeGpuForChatAsync(agent);
         return null;
     }
+
+    // An agent's Start with as it applies now, with this PC's Basalt presets (a connected PC: the primary's).
+    private StartSetting? StartOf(string agent) => Tandem.StartSettings(_settings, agent, BasaltPresetList());
 
     private static string BasaltLabel(BasaltPreset p) => p.Name.Length > 0 ? p.Name : Basalt.PackName(p.Pack);
 
@@ -1674,8 +1678,8 @@ public partial class MainWindow
                 (_settings.TandemNextDeep, _loadingRole) = (true, "planner");
                 var sent32 = await RunTurn(_chat, "hi", "planner", _ => "{}", LauncherLogic.BuildChatStartInfo, "Chat");
                 (_loadingRole, var next32, _settings.TandemNextDeep) = (null, _settings.TandemNextDeep, false);
-                if (sent32 || !next32)
-                    return Fail($"32: a refused send: sent {sent32}, Next message still set {next32}");
+                if (sent32 || !next32 || _tandemPair != ("planner", helper.Role))
+                    return Fail($"32: a refused send: sent {sent32}, Next message still set {next32}, the running pair {_tandemPair}");
             }
             finally
             {
@@ -1701,6 +1705,21 @@ public partial class MainWindow
                 if (Spawns().Length > 0 || killed.Count > 0)
                     return Fail($"34: Basalt running LEAD's settings restarted: spawns [{Spawns()}]");
                 await BasaltStopHereAsync();
+                // 34b. a named preset whose context differs from the pill's: started once, then no restart
+                _settings.BasaltPresets.Add(new BasaltPreset { Name = "S34", Pack = q, Context = _settings.BasaltContext == 65536 ? 131072 : 65536, Vision = mine.Vision });
+                _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Preset = "S34", Basalt = Copy(_settings.BasaltPresets[^1]) };
+                await BasaltStopHereAsync();
+                lock (spawns) spawns.Clear();
+                await ReadyAgentAsync("planner");
+                var started34 = Spawns();
+                lock (spawns) spawns.Clear();
+                lock (killed) killed.Clear();
+                await ReadyAgentAsync("planner");
+                if (!started34.Contains($"--model {q} ") || Spawns().Length > 0 || killed.Count > 0)
+                    return Fail($"34b: a named preset restarted Basalt: first [{started34}], again [{Spawns()}]");
+                _settings.BasaltPresets.RemoveAt(_settings.BasaltPresets.Count - 1);
+                _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Basalt = mine };
+                await BasaltStopHereAsync();
                 if (await Running() is { } e35) return Fail("35: " + e35); // now running another pack
                                 await ReadyAgentAsync("planner");
                 if (!Killed(4242) || !Spawns().Contains($"--model {q} "))
@@ -1708,7 +1727,7 @@ public partial class MainWindow
                 if (RoleRemoteRequest() is not { } rr35 || JsonSerializer.Serialize(rr35) is var json35 && (!json35.Contains($"127.0.0.1:{_settings.BasaltPort}/v1") || !json35.Contains("\"planner\"")))
                     return Fail("35: the request does not point LEAD at Basalt");
                 _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Preset = "Gone preset", Basalt = mine };
-                if (Tandem.StartSettings(_settings, "planner") is not { Deleted: true, Basalt.Pack: var kept } || kept != q
+                if (StartOf("planner") is not { Deleted: true, Basalt.Pack: var kept } || kept != q
                     || ModelSettingsBody(CardFor("planner")!, () => { }, () => { }, "Close") is not { Body: var page36 }
                     || SmokeFind<ComboBox>(page36, c => "StartWithPreset".Equals(c.Tag)) is not { SelectedItem: ComboBoxItem { Content: "Gone preset (deleted): its settings are kept" } })
                     return Fail("36: a deleted preset: the copy and the page's line");

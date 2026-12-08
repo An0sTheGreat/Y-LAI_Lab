@@ -992,12 +992,9 @@ public partial class MainWindow
         Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false)
     {
         await LocalApiLoadDone();
-        if (!rerun) // a re-run keeps its turn's pair and agent (its request is the same)
-        {
-            _tandemPair = TandemPairFor(c, role);
-            if (_settings.TandemNextDeep && _tandemPair is var (_, partner))
-                role = partner; // "Next message: Partner": used up below once the turn starts
-        }
+        var pair = rerun ? _tandemPair : TandemPairFor(c, role); // a re-run keeps its turn's pair and agent (its request is the same)
+        if (!rerun && _settings.TandemNextDeep && pair is var (_, partner))
+            role = partner; // "Next message: Partner": used up below once the turn starts
         if (_loadingRole is not null)
         {
             Toast("Wait for the model to finish loading", "#F7C873");
@@ -1023,6 +1020,7 @@ public partial class MainWindow
         var exitCode = -1;
         string? failure = null;
         string? request = null;
+        _tandemPair = pair; // the running turn's pair, for its swaps (a refused send above leaves the running one alone)
         if (!rerun)
             _settings.TandemNextDeep = false; // the turn starts: "Next message: <partner>" is used up (a refused send above keeps it)
         StartTurn(c, text, role, queued, rerun);

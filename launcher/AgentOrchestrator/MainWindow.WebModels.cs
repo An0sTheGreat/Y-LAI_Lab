@@ -160,7 +160,7 @@ public partial class MainWindow
     // Start with Basalt / Strata (MainWindow.StartWith.cs): the kind, the preset ("": Custom), whether it was deleted, and the presets.
     private object WebStartWith(string role)
     {
-        var on = Tandem.StartSettings(_settings, role);
+        var on = StartOf(role);
         return new
         {
             kind = on?.Kind ?? "", preset = on is null ? "" : _settings.StartWith[role].Preset, deleted = on?.Deleted == true,
