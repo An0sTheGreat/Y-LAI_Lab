@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 1a15ca6 — 2026-12-08
+### Desktop App
+- Basalt's Vision switch is off and locked for a model file without a vision projector, and says so; it comes back when you pick a model that can read pictures.
+- Starting such a model with vision on (a preset, the phone or another PC) now starts it text only with a note, instead of Basalt failing with "no model passed its checks".
+
 ## 9f95323 — 2026-12-08
 ### Desktop App
 - The status bar's gauge and eye buttons are larger and easier to see; the bar keeps its height.
