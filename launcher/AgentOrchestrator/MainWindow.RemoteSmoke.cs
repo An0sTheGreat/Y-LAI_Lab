@@ -648,6 +648,28 @@ public partial class MainWindow
             Toggle(RemoteModeToggle);
             if (!_settings.RemoteMode || RemoteModeToggle.IsChecked != true || ModeRemote.Visibility != System.Windows.Visibility.Visible || _settings.SyncMode != "synced")
                 return Fail($"Remote mode on again: setting {_settings.RemoteMode}, the switch's Remote {ModeRemote.Visibility}, mode {_settings.SyncMode}");
+            // the row and its heading are for a PC that is not the primary
+            bool RowShown() => RemoteModeRow.Visibility == System.Windows.Visibility.Visible && RemoteModeTitle.Visibility == System.Windows.Visibility.Visible && RemoteModeHint.Visibility == System.Windows.Visibility.Visible;
+            var primaryBefore = _settings.ShareModels;
+            _settings.ShareModels = true;
+            RefreshModeSwitch();
+            var hiddenOnPrimary = !RowShown();
+            _settings.ShareModels = false;
+            RefreshModeSwitch();
+            if (!hiddenOnPrimary || !RowShown())
+                return Fail($"Remote mode row: hidden on the primary {hiddenOnPrimary}, shown when not {RowShown()}");
+            _settings.ShareModels = primaryBefore;
+            // the failed-save rollback: Frozen makes TrySave fail; the toggle off in Remote leaves both values as they were
+            _settings.SyncMode = "remote";
+            RefreshModeSwitch();
+            _settings.Frozen = true;
+            Toggle(RemoteModeToggle);
+            var rolledBack = _settings.RemoteMode && _settings.SyncMode == "remote" && RemoteModeToggle.IsChecked == true;
+            _settings.Frozen = false;
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            if (!rolledBack)
+                return Fail("Remote mode off with a failed save was not rolled back");
             if (await InRemoteList() is { } onAgain)
                 return Fail("Remote after Remote mode on again: " + onAgain);
             opened = opens;

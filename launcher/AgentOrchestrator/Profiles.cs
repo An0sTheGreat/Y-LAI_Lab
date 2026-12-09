@@ -250,6 +250,13 @@ internal static class Profiles
     // The starting SyncMode for settings from before modes (SyncMode ""): synced when connected to a primary, else local.
     public static string Decide(AppSettings s) => s.ShareHost != "" ? "synced" : "local";
 
+    // Remote mode off hides Remote, so a settings.json with both (only a hand edit) falls back to Synced.
+    public static void Normalize(AppSettings s)
+    {
+        if (!s.RemoteMode && s.SyncMode == "remote")
+            s.SyncMode = "synced";
+    }
+
     // The mode once pairing or a connection code sets ShareHost: Synced, unless the user ever chose Local (its profile exists).
     // A PC Decide put in Local only because it was not connected yet would otherwise stay there, its syncs stopped.
     // Remote is a choice too, though it writes no profile (a switch from Synced swaps none).
@@ -400,6 +407,11 @@ internal static class Profiles
             try { Directory.Delete(root, true); } catch (IOException) { }
         }
 
+        var hand = new AppSettings { RemoteMode = false, SyncMode = "remote" };
+        Normalize(hand);
+        var kept = new AppSettings { SyncMode = "remote" };
+        Normalize(kept);
+        Assert(hand.SyncMode == "synced" && kept.SyncMode == "remote", "Normalize: Remote mode off with SyncMode remote falls back to synced; on, it stays");
         Assert(Decide(new AppSettings { ShareHost = "100.1.1.1" }) == "synced" && Decide(new AppSettings()) == "local", "Decide: synced with a ShareHost, else local");
         Assert(AfterPairing("local", false) == "synced", "AfterPairing: an undecided PC moves to Synced");
         Assert(AfterPairing("local", true) == "local" && AfterPairing("synced", true) == "synced", "AfterPairing: a PC that chose Local stays as it is");

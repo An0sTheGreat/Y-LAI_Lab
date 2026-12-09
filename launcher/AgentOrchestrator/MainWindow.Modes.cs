@@ -33,6 +33,7 @@ public partial class MainWindow
         ModeRemote.IsEnabled = ConnectedToPrimary || mode == "remote";
         ModeRemote.Visibility = _settings.RemoteMode ? Visibility.Visible : Visibility.Collapsed;
         RemoteModeToggle.IsChecked = _settings.RemoteMode;
+        RemoteModeTitle.Visibility = RemoteModeRow.Visibility = RemoteModeHint.Visibility = primary ? Visibility.Collapsed : Visibility.Visible; // does nothing on the primary
         RefreshSyncStatus(); // MainWindow.Sync.cs
         RemoteFollowMode(); // MainWindow.RemoteChat.cs: the list and chat view follow a switch to or from Remote
     }
@@ -57,7 +58,7 @@ public partial class MainWindow
         if (!_settings.TrySave())
         {
             (_settings.RemoteMode, _settings.SyncMode) = before;
-            Toast(_switchUnfinished ?? (_settings.Frozen ? "Restart the app before switching again" : "Could not save: settings.json could not be written"), "#FF667A");
+            Toast(_switchUnfinished ?? (_settings.Frozen ? "Restart the app first" : "Could not save: settings.json could not be written"), "#FF667A");
         }
         RefreshModeSwitch();
     }
