@@ -2463,6 +2463,16 @@
                         </StackPanel>
                         <TextBlock Text="Only your own devices signed in to your Tailscale account can open it; no password needed."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <!-- File access password (MainWindow.FileAccess.cs, FileAccessLock.cs): the phone app's file routes need its token; device-only -->
+                        <DockPanel Margin="0,14,0,0">
+                            <Button x:Name="FilePasswordRemoveButton" DockPanel.Dock="Right" Content="Remove" Padding="11,6" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    Visibility="Collapsed" Click="FilePasswordRemove_Click" />
+                            <Button x:Name="FilePasswordButton" DockPanel.Dock="Right" Content="Set…" Padding="11,6" VerticalAlignment="Center" Click="FilePassword_Click"
+                                    AutomationProperties.Name="File access password" />
+                            <TextBlock Text="File access password" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Text="Asked each time the web app opens, before it can browse or change files"
+                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Share models (MainWindow.Share.cs, ModelShare.cs): llama-server on 127.0.0.1 behind the image server on the Tailscale IP; Connect on the other PC -->
                         <TextBlock x:Name="ShareTitleText" Text="This PC is the primary" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />

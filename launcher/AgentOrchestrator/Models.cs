@@ -412,6 +412,10 @@ internal sealed class AppSettings
     public string SyncMode { get; set; } = "";
     // Settings > Connections > Remote mode (MainWindow.Modes.cs): off hides Remote from this PC's mode switch. Device-only.
     public bool RemoteMode { get; set; } = true;
+    // Settings > Connections > File access password (FileAccessLock.cs, MainWindow.FileAccess.cs): its PBKDF2-SHA256 hash and salt,
+    // base64; null = no password, so the web app's file routes answer NoPassword. Device-only, never synced.
+    public string? FilePasswordHash { get; set; }
+    public string? FilePasswordSalt { get; set; }
     // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
     public string StrataCommand { get; set; } = "";
     public string StrataProfile { get; set; } = "";

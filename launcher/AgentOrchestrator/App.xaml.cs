@@ -125,6 +125,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.LearningPagesSelfTest();
             AgentOrchestrator.MainWindow.LearningPageSelfTest();
             AppRename.SelfTest();
+            FileAccessLock.SelfTest();
             Shutdown(0);
             return;
         }
