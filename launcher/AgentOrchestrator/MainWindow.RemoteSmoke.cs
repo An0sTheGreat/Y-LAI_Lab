@@ -320,6 +320,28 @@ public partial class MainWindow
             {"commands":[{"name":"stubcmd","help":"A stub command","args":[{"name":"alpha","help":"First"},{"name":"beta","help":"Second"}]}],
              "skills":[{"name":"stub-skill","help":"A stub skill"}]}
             """)!;
+        // the primary's composer (/api/composer): the chips' state, the bodies posted to it, and `refuseComposer` as the primary
+        // refusing a change (a reply running). Search and Tools start as this PC's, so a change written here would differ.
+        var (ownSearch, ownTools) = (_settings.UseSearch, _settings.UseTools);
+        var composer = JsonNode.Parse($$"""
+            {"search":{{(ownSearch ? "true" : "false")}},"research":false,"tools":{{(ownTools ? "true" : "false")}},"vision":true,"effort":"high","efforts":["off","low","high"],"worker":"planner",
+             "workers":[{"role":"planner","name":"Stub Lead"},{"role":"coder","name":"Stub Coder"}],"granted":[{"tool":"browser","name":"the browser"}]}
+            """)!.AsObject();
+        var (composerPosts, refuseComposer) = (new List<string>(), false);
+        (int, object) ComposerSet(byte[] body)
+        {
+            var change = JsonNode.Parse(body)!.AsObject();
+            lock (composerPosts)
+                composerPosts.Add(change.ToJsonString());
+            if (refuseComposer)
+                return (409, new { error = "Wait for the reply or run to finish" });
+            foreach (var (key, value) in change)
+                if (key == "ungrant")
+                    composer["granted"] = new JsonArray([.. composer["granted"]!.AsArray().Where(g => g!["tool"]!.ToString() != value!.ToString()).Select(g => g!.DeepClone())]);
+                else if (key != "id")
+                    composer[key] = value?.DeepClone();
+            return (200, composer);
+        }
         WebServer.WebApi api = (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
         {
             (_, "/api/conversations") => (200, list),
@@ -331,6 +353,8 @@ public partial class MainWindow
             ("POST", "/api/send") => Send(JsonNode.Parse(body) as JsonObject ?? []),
             ("POST", "/api/stop") => Stop(),
             ("POST", "/api/answer") => Answer(body),
+            ("POST", "/api/composer") => ComposerSet(body),
+            (_, "/api/composer") => (200, composer),
             _ => (404, (object)new { error = "No such conversation" }),
         });
         // a stub on `port` (a stopped WebServer cannot start again); its pings every 0.3 s, well inside the smoke's 1.5 s watchdog
@@ -539,6 +563,63 @@ public partial class MainWindow
             {
                 (_codeChoice, prompt) = (ask, null);
             }
+
+            // the composer chips show the primary's /api/composer (Image Gen hidden: its dropdown is this PC's image settings); a
+            // change posts the phone's body there and shows what the primary answers, a refusal toasts and reverts; this PC's
+            // settings are never touched, and a local chat shows them again
+            var settingsFile = Path.Combine(AppSettings.DataRoot, "settings.json");
+            var (settingsBefore, ownBefore) = (File.ReadAllBytes(settingsFile), (_settings.UseSearch, _settings.UseResearch, _settings.UseTools, _settings.UseVision, _settings.ChatEffort, _settings.ChatWorker));
+            string Chips() => $"search {ChatSearchToggle.IsChecked} research {ChatResearchToggle.IsChecked} tools {ChatToolsToggle.IsChecked} vision {ChatVisionToggle.IsChecked} " +
+                $"\"{ChatEffortChip.Content}\" \"{ChatTargetChip.Content}\" image {ChatImageGenToggle.Visibility} granted [{string.Join("|", ChatChipRow.Children.OfType<System.Windows.FrameworkElement>().Where(x => x.Tag is "granted").Select(x => (x as System.Windows.Controls.ContentControl)?.Content))}]";
+            string LastComposerPost() { lock (composerPosts) return composerPosts.LastOrDefault() ?? "null"; }
+            bool Posted(string json) => JsonNode.DeepEquals(JsonNode.Parse(LastComposerPost()), JsonNode.Parse(json));
+            static void Toggle(System.Windows.Controls.Primitives.ToggleButton t)
+            {
+                t.IsChecked = t.IsChecked != true; // as a click: the toggle flips, then Click
+                t.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            }
+            void Pick(System.Windows.Controls.Button chip, string header)
+            {
+                chip.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                var item = chip.ContextMenu?.Items.OfType<System.Windows.Controls.MenuItem>().FirstOrDefault(i => (i.Tag ?? i.Header)?.ToString() == header);
+                chip.ContextMenu!.IsOpen = false;
+                item?.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            }
+            var theirChips = $"search {ownSearch} research False tools {ownTools} vision True \"{EffortChip("high")}\" \"To: Stub Lead  ▾\" image Collapsed granted [the browser  ✕]";
+            if (!await Until(() => Chips() == theirChips))
+                return Fail($"the chips in a remote chat: {Chips()}, not the primary's: {theirChips}");
+            Toggle(ChatSearchToggle);
+            if (!await Until(() => Posted(new JsonObject { ["search"] = !ownSearch, ["id"] = "r1" }.ToJsonString()) && ChatSearchToggle.IsChecked == !ownSearch))
+                return Fail($"Search off: posted {LastComposerPost()}, chips {Chips()}");
+            Pick(ChatEffortChip, "Low");
+            if (!await Until(() => Posted("""{"effort":"low","id":"r1"}""") && (string)ChatEffortChip.Content == EffortChip("low")))
+                return Fail($"Effort Low: posted {LastComposerPost()}, chips {Chips()}");
+            Pick(ChatTargetChip, "Stub Coder");
+            if (!await Until(() => Posted("""{"worker":"coder","id":"r1"}""") && (string)ChatTargetChip.Content == "To: Stub Coder  ▾"))
+                return Fail($"the worker: posted {LastComposerPost()}, chips {Chips()}");
+            ChatChipRow.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().First(x => x.Tag is "granted")
+                .RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (!await Until(() => Posted("""{"ungrant":"browser","id":"r1"}""") && Chips().EndsWith("granted []")))
+                return Fail($"the granted chip's ✕: posted {LastComposerPost()}, chips {Chips()}");
+            refuseComposer = true;
+            Toggle(ChatToolsToggle);
+            if (!await Until(() => Posted(new JsonObject { ["tools"] = !ownTools, ["id"] = "r1" }.ToJsonString()) && Toasted("Wait for the reply or run to finish") && ChatToolsToggle.IsChecked == ownTools))
+                return Fail($"a refused change: posted {LastComposerPost()}, toast {Toasted("Wait for the reply or run to finish")}, chips {Chips()}");
+            refuseComposer = false;
+            stream.Publish("r1", """{"e":"state","busy":false,"research":true}"""); // a state event with a composer field: the chip follows it
+            if (!await Until(() => ChatResearchToggle.IsChecked == true))
+                return Fail($"a state event's research: chips {Chips()}");
+            OpenChatConversation(mine.Id);
+            var ownChips = $"search {_settings.UseSearch} research {_settings.UseResearch} tools {_settings.UseTools} vision {_settings.UseVision}";
+            if (!Chips().StartsWith(ownChips + " ") || ChatImageGenToggle.Visibility != System.Windows.Visibility.Visible || !Chips().EndsWith("granted []"))
+                return Fail($"the chips in a local chat: {Chips()}, not this PC's {ownChips} with Image Gen");
+            if (!File.ReadAllBytes(settingsFile).SequenceEqual(settingsBefore) ||
+                (_settings.UseSearch, _settings.UseResearch, _settings.UseTools, _settings.UseVision, _settings.ChatEffort, _settings.ChatWorker) != ownBefore)
+                return Fail("a remote chip changed this PC's settings");
+            opened = opens;
+            OpenRemoteChat("r1");
+            if (!await Until(() => opens == opened + 1))
+                return Fail("r1 again after the chips");
 
             // the primary goes away mid-stream: the banner shows, the composer greys and keeps its text, nothing is sent and the
             // mode stays Remote

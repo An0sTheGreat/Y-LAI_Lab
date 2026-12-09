@@ -376,6 +376,11 @@ public partial class MainWindow
     {
         var chip = (Button)sender;
         var c = ConvOf(sender);
+        if (chip == ChatTargetChip && _remote is { } r) // a remote chat: the primary's workers, picked there
+        {
+            (chip.ContextMenu = RemoteComposerMenu(chip, "worker", RemoteWorkers(r.Composer))).IsOpen = true;
+            return;
+        }
         (chip.ContextMenu = BuildPicker(chip, c)).IsOpen = true; // every workflow: its role columns (MainWindow.TandemPicker.cs)
     }
 

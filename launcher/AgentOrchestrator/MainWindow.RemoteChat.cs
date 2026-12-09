@@ -20,6 +20,8 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public bool CommandsFetching { get; set; }
     public JsonObject? Prompt { get; set; } // the primary's permission prompt (hello's and state's `prompt`); null: none
     public string? Answered { get; set; } // the nonce of the prompt answered here: its card stays gone until the primary drops it
+    public JsonObject? Composer { get; set; } // the primary's composer (/api/composer) the chips show; null until read
+    public int ComposerReads { get; set; } // only the latest read applies
 }
 
 // Remote mode's sidebar and chat view (SYNCED-BUILD.md 5): the list is the primary's /api/conversations, kept in memory only and
@@ -39,6 +41,7 @@ public partial class MainWindow
             _remoteChat?.Pump?.Cancel();
             EndRemoteLive();
             _remoteChat = value;
+            RemoteComposerFollow(value);
         }
     }
     private RemoteChat? _remoteChat;
@@ -355,6 +358,12 @@ public partial class MainWindow
         }
         if (e["e"]?.ToString() is "hello" or "state")
             r.Prompt = e["prompt"] as JsonObject;
+        if (e["e"]?.ToString() == "state" && r.Composer is { } composer && ComposerFields.Where(e.ContainsKey).ToList() is { Count: > 0 } fields)
+        {
+            foreach (var key in fields)
+                composer[key] = e[key]?.DeepClone();
+            ShowRemoteComposer();
+        }
         ShowRemotePrompt(r); // after the history, which wipes the view
         if (!busy)
             EndRemoteLive();
@@ -411,6 +420,98 @@ public partial class MainWindow
         }
         _chat.Panel.Children.Add(card);
         _chat.Empty.Visibility = Visibility.Collapsed;
+    }
+
+    // ---- the Chat composer's chips in a remote chat: the primary's /api/composer, read on open and after each change; a change
+    // posts there as the phone does. This PC's settings are never touched: a local chat (or leaving Remote) shows them again.
+    // Image Gen is hidden: its dropdown edits this PC's image settings.
+    private static readonly string[] ComposerFields = ["search", "research", "tools", "vision", "effort", "efforts", "worker", "workers", "granted"];
+
+    private void RemoteComposerFollow(RemoteChat? r)
+    {
+        if (r is not null)
+        {
+            ShowRemoteComposer();
+            _ = ReadRemoteComposer(r);
+            return;
+        }
+        ChatImageGenToggle.Visibility = Visibility.Visible;
+        RefreshExtras();
+        RefreshChatTarget();
+        RefreshGrantedChips();
+    }
+
+    private async Task ReadRemoteComposer(RemoteChat r)
+    {
+        var mine = ++r.ComposerReads;
+        try
+        {
+            var composer = await r.Client.ComposerAsync(r.Id.Length > 0 ? r.Id : null);
+            if (mine == r.ComposerReads)
+                r.Composer = composer;
+        }
+        catch (RemoteUnavailableException) { RemoteReached(false); }
+        catch (HttpRequestException) { }
+        if (_remote == r)
+            ShowRemoteComposer();
+    }
+
+    // The change, with the chat's id, as the phone posts it; a refusal toasts its text and the chips go back to the primary's state.
+    private async void SetRemoteComposer(JsonObject change)
+    {
+        if (_remote is not { } r)
+            return;
+        change["id"] = r.Id;
+        try
+        {
+            var (status, body) = await r.Client.SetComposerAsync(change);
+            if (status != 200)
+                Toast(body["error"]?.ToString() ?? $"{r.Name} refused the change ({status})", "#FF667A");
+        }
+        catch (RemoteUnavailableException) { RemoteReached(false); }
+        catch (Exception x) when (x is HttpRequestException or IOException) { Toast(x.Message, "#FF667A"); }
+        ShowRemoteComposer();
+        await ReadRemoteComposer(r);
+    }
+
+    private static IEnumerable<(string Value, string Label)> RemoteWorkers(JsonObject? c) =>
+        c?["workers"]?.AsArray().OfType<JsonObject>().Select(w => (w["role"]?.ToString() ?? "", w["name"]?.ToString() ?? w["role"]?.ToString() ?? "")) ?? [];
+
+    private static string[] RemoteEfforts(JsonObject? c) => c?["efforts"]?.AsArray().Select(e => e?.ToString() ?? "").ToArray() ?? [];
+
+    // The chips over what the local refreshes set (each calls this last); nothing while the chat is this PC's.
+    private void ShowRemoteComposer()
+    {
+        if (_remote is not { } r || ChatChipRow is null)
+            return;
+        var c = r.Composer;
+        ChatImageGenToggle.Visibility = Visibility.Collapsed;
+        foreach (var (toggle, key) in new[] { (ChatSearchToggle, "search"), (ChatResearchToggle, "research"), (ChatToolsToggle, "tools"), (ChatVisionToggle, "vision") })
+            (toggle.IsChecked, toggle.IsEnabled) = (c?[key]?.GetValue<bool>() == true, c is not null);
+        var worker = c?["worker"]?.ToString() ?? "";
+        (ChatEffortChip.Content, ChatEffortChip.IsEnabled, ChatEffortChip.ToolTip) = (EffortChip(c?["effort"]?.ToString() ?? ""), RemoteEfforts(c).Length > 0, $"How much the worker on {r.Name} thinks before it answers");
+        (ChatTargetChip.Content, ChatTargetChip.IsEnabled) = ($"To: {(c is null ? "…" : RemoteWorkers(c).FirstOrDefault(w => w.Value == worker).Label ?? worker)}  ▾", c is not null);
+        foreach (var old in ChatChipRow.Children.OfType<FrameworkElement>().Where(x => x.Tag is "granted").ToList())
+            ChatChipRow.Children.Remove(old);
+        foreach (var g in c?["granted"]?.AsArray().OfType<JsonObject>() ?? [])
+        {
+            var tool = g["tool"]?.ToString() ?? "";
+            ChatChipRow.Children.Add(GrantedChip(g["name"]?.ToString() ?? tool, $"Turned on for this chat on {r.Name}", () => SetRemoteComposer(new JsonObject { ["ungrant"] = tool })));
+        }
+    }
+
+    // The effort or worker chip's menu in a remote chat: the primary's choices; a pick posts {key: value}.
+    private ContextMenu RemoteComposerMenu(FrameworkElement chip, string key, IEnumerable<(string Value, string Label)> choices)
+    {
+        var menu = NewPresetMenu(chip);
+        menu.Placement = PlacementMode.Top;
+        foreach (var (value, label) in choices)
+        {
+            var item = PresetItem(label, () => SetRemoteComposer(new JsonObject { [key] = value }));
+            item.IsChecked = value == _remote?.Composer?[key]?.ToString();
+            menu.Items.Add(item);
+        }
+        return menu;
     }
 
     // The primary's turn as a local one streams (StartTurn's reply and busy state, with no message of its own: the history shows it).
