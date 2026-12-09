@@ -60,6 +60,7 @@ public partial class MainWindow
             return ImageShare.Error(400, refused);
         if (asked!.Changes.Any(c => c.Kind == "skill"))
             await ScanSkillsAsync(TimeSpan.FromSeconds(10)); // inside the client's 30 s timeout
+        EndHold([]); // MainWindow.SyncApply.cs: a PC that became the primary this session records what it held
         SeedSetup(); // MainWindow.SyncApply.cs: the primary's untouched setup, before a joining device pulls
         var taken = new List<SyncRecord>();
         var reply = _sync.Exchange(asked!, Environment.MachineName, taken); // a newer protocol: HttpError 426, answered by the server
@@ -104,6 +105,7 @@ public partial class MainWindow
                 if (!await KeepLocalAsync())
                     return; // never apply the primary's over a setup not kept
                 _sync.Forget(FirstJoinKinds); // memory, skills and feeds stay: they merge as a union
+                (_syncedSettings, _syncedRoles) = (SettingsJson(), ReadRoles()); // nor what a hold kept (EndHold): none of this PC's own setup goes
             }
             var taken = new List<SyncRecord>(); // also the rounds' before a failure
             _syncTaking = taken; // merged before ApplyRecords hands them on: a feed scan meanwhile leaves them alone
@@ -113,6 +115,7 @@ public partial class MainWindow
                     JsonSerializer.Deserialize<SyncReply>(await ImageShare.SyncAsync(http, primary, key, JsonSerializer.Serialize(sent, SyncStore.Web), CancellationToken.None), SyncStore.Web)
                         is { Primary: not null, Changes: not null } reply ? reply : throw new JsonException("The primary PC's sync reply is not a SyncReply"), taken);
                 (_syncOffline, _syncNeedsUpdate, _syncedAt, _syncLastChanges) = (false, false, DateTime.UtcNow, taken);
+                EndHold(taken); // MainWindow.SyncApply.cs: this session's first pull ends the hold, before its records apply
             }
             catch (Exception x) when (x is HttpRequestException or TaskCanceledException || x is InvalidOperationException { Message: ImageShare.CannotReach })
             {
@@ -140,7 +143,7 @@ public partial class MainWindow
         }
     }
     // A first join never sends this PC's own setup: the primary's applies over it (kept as the Local profile).
-    private static readonly HashSet<string> FirstJoinKinds = ["setting", "role", .. SettingsRecords.Lists.Values.Select(l => l.Kind)];
+    private static readonly HashSet<string> FirstJoinKinds = ["setting", "role", .. SettingsRecords.ItemKinds];
 
     // A first join, or this PC becoming the primary (MainWindow.Share.cs): its own setup is kept as its Local profile - settings and
     // workers in local.json, a copy of its memory, skills and feeds in StoreFolder("local") - each only if Local has none yet.

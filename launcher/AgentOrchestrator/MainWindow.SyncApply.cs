@@ -29,6 +29,7 @@ public partial class MainWindow
     {
         _syncedSettings = SettingsJson(); // the first snapshot: nothing recorded
         _syncedRoles = ReadRoles();
+        _heldUntilPull = !_settings.ShareModels;
         _settings.Saved += RecordSettings;
         _tailnetTimer.Tick += (_, _) => ApplyPendingRecords();
     }
@@ -78,7 +79,33 @@ public partial class MainWindow
 
     // Settings, workers, presets and roles are not recorded when Frozen, not syncing or applying, nor on a device while its primary
     // is too old to sync (404): its first join has not run, so its own setup must not wait in the outbox for the primary's update.
-    private bool NotRecordingSetup => _settings.Frozen || !SyncsRecords || _applying || _syncNeedsUpdate && !_settings.ShareModels && _sync.Epoch.Length == 0 && !_sync.Forgot; // a joined device keeps recording
+    private bool NotRecordingSetup => _settings.Frozen || !SyncsRecords || _applying || _heldUntilPull
+        || _syncNeedsUpdate && !_settings.ShareModels && _sync.Epoch.Length == 0 && !_sync.Forgot; // a joined device keeps recording
+
+    // A PC that starts as a device holds its setup changes (they stay in the snapshot's diff) until this session's first pull
+    // (EndHold): its settings may be days behind the primary's, and a save stamped now would beat newer edits made elsewhere.
+    // ponytail: held changes live in memory; a restart before the primary answers drops them from sync (the PC keeps them).
+    private bool _heldUntilPull;
+
+    // The first pull's records are taken (about to be applied), or this PC answered a device as the primary: what was held is
+    // recorded now, except the keys the pull brought, which take the primary's (ApplyRecords).
+    private void EndHold(IReadOnlyList<SyncRecord> pulled)
+    {
+        if (!_heldUntilPull)
+            return;
+        _heldUntilPull = false;
+        if (NotRecordingSetup)
+            return;
+        var keys = pulled.Select(r => (r.Kind, r.Id)).ToHashSet();
+        var (settings, roles) = (SettingsJson(), ReadRoles());
+        var held = SettingsRecords.HeldChanges(_syncedSettings ?? settings, settings, keys);
+        (_syncedSettings, var rolesBefore, _syncedRoles) = (settings, _syncedRoles, roles);
+        foreach (var (kind, id, payload) in held)
+            RecordChange(kind, id, payload is null ? null : JsonSerializer.SerializeToElement(payload));
+        foreach (var (role, text) in roles)
+            if (rolesBefore.GetValueOrDefault(role) != text && !keys.Contains(("role", role)))
+                RecordChange("role", role, JsonSerializer.Deserialize<JsonElement>(text));
+    }
 
     private void RecordSettings()
     {
@@ -282,7 +309,7 @@ public partial class MainWindow
                 ImageGen.SetQuant(id, main);
         RefreshPresetButtons();
         RefreshSidebarList();
-        if (kinds.Contains("worker") || kinds.Contains("role") || kinds.Contains("WorkflowMode"))
+        if (kinds.Contains("worker") || kinds.Contains("role") || kinds.Contains("WorkflowMode") || kinds.Contains("start-with")) // Start with gives a custom agent its model
             ReloadSyncedWorkers();
         RefreshSettingsControls();
     }
@@ -721,6 +748,7 @@ public partial class MainWindow
         try
         {
             _sync = SyncStore.Open(scratch);
+            _heldUntilPull = false; // as the primary, until the hold's own checks below
             _settings.ShareModels = false; // the set-up, not syncing (this smoke runs in Local mode): nothing recorded
             _settings.Theme = "Graphite";
             _settings.Workers.Add(new WorkerSetting { Id = "smoke-sync-w", Title = "A", Custom = true, ModelPath = @"C:\m\a.gguf" });
@@ -794,10 +822,24 @@ public partial class MainWindow
             _settings.Frozen = false;
             if (_settings.Theme != "Flat" || !Disk().SequenceEqual(disk))
                 return Fail($"a frozen window applies nothing ({_settings.Theme})");
+
+            // A device before this session's first pull: saves are held; the pull's keys take the primary's, the rest are recorded.
+            (_heldUntilPull, _syncedSettings) = (true, SettingsJson());
+            var (waitingBefore, emojiNow) = (_sync.Waiting, _settings.Emoji == "less" ? "more" : "less");
+            (_settings.Theme, _settings.Emoji) = ("Glass", emojiNow); // the stale copy's Theme, and an edit nobody else made
+            _settings.Save();
+            if (_sync.Waiting != waitingBefore || _sync.Get("setting", "Theme")?.Device != "OTHER")
+                return Fail($"a save before the first pull records nothing ({_sync.Waiting} waiting, was {waitingBefore})");
+            var pulled = R("setting", "Theme", "Oled");
+            EndHold([pulled]);
+            ApplyRecords([pulled]);
+            if (_heldUntilPull || _settings.Theme != "Oled" || _sync.Get("setting", "Theme")?.Device != "OTHER"
+                || _sync.Get("setting", "Emoji") is not { Payload: { } e } || e.GetString() != emojiNow || _sync.Get("setting", "Emoji")!.Device == "OTHER")
+                return Fail($"after the first pull the primary's Theme stands and the held Emoji is recorded (Theme {_settings.Theme}, {_sync.Get("setting", "Theme")?.Device})");
         }
         finally
         {
-            (_chatBusy, _settings.Frozen, _syncPending) = (false, false, []);
+            (_chatBusy, _settings.Frozen, _syncPending, _heldUntilPull) = (false, false, [], false);
             _applying = true; // the restore is not an edit
             (_settings.Theme, _settings.ShareModels, _settings.Workers, _settings.CenterChat, _settings.Emoji) = (theme, primary, workers, center, emoji);
             _settings.Save();
@@ -863,7 +905,7 @@ public partial class MainWindow
         {
             // A first join forgets only the setup kinds: memory, feed, skill, profile and usage records stay, to merge as a union.
             var forget = SyncStore.Open(Path.Combine(area, "F"));
-            string[] kinds = ["memory-item", "feed", "skill", "profile", "usage", "setting", "role", .. SettingsRecords.Lists.Values.Select(l => l.Kind)];
+            string[] kinds = ["memory-item", "feed", "skill", "profile", "usage", "setting", "role", .. SettingsRecords.ItemKinds];
             foreach (var kind in kinds)
                 forget.Put(kind, "smoke", JsonSerializer.SerializeToElement("x"), "SMOKE-F", DateTime.UtcNow);
             forget.Forget(FirstJoinKinds);

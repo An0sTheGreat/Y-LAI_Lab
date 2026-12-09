@@ -19,7 +19,19 @@ internal static class SettingsRecords
         ["ChatPresets"] = ("chat-preset", p => Text(p["Name"])),
         // the app keeps presets of the same name and model apart by quant (MainWindow.ModelSettings PresetOtherQuant)
         ["ModelPresets"] = ("model-preset", p => JsonSerializer.Serialize(new[] { Text(p["Name"]), Text(p["Model"]), Text(p["Quant"]) })),
+        ["BasaltPresets"] = ("basalt-preset", p => Text(p["Name"])),
+        ["StrataPresets"] = ("strata-preset", p => Text(p["Name"])),
     };
+
+    // Dictionary members that sync one record per key (id = the key): an edit to one agent's Start with carries only that agent's.
+    public static readonly Dictionary<string, string> Maps = new() { ["StartWith"] = "start-with" };
+
+    // Every per-item kind (Lists' and Maps').
+    public static IEnumerable<string> ItemKinds => Lists.Values.Select(l => l.Kind).Concat(Maps.Values);
+
+    // A member synced per item. Its whole-value "setting" record (an app before 2026-12-09 sent BasaltPresets, StrataPresets and
+    // StartWith so) is ignored on Apply, so a PC not yet updated cannot replace every item with its own copy.
+    static bool PerItem(string member) => Lists.ContainsKey(member) || Maps.ContainsKey(member);
 
     // Members that travel in a record of their own kind, never as a "setting": the profile's name and time ("profile", MainWindow.SyncApply.cs).
     public static readonly HashSet<string> OwnRecord = ["ProfileName", "ProfileChanged"];
@@ -32,8 +44,10 @@ internal static class SettingsRecords
         {
             if (Profiles.DeviceOnly.Contains(name) || OwnRecord.Contains(name))
                 continue;
-            if (Lists.TryGetValue(name, out var list))
+            if (Lists.TryGetValue(name, out var list) || Maps.ContainsKey(name))
             {
+                if (list.Kind is null)
+                    list = (Maps[name], _ => "");
                 var old = Items(before[name], list.Id);
                 var now = Items(value, list.Id);
                 foreach (var (id, item) in now)
@@ -52,6 +66,10 @@ internal static class SettingsRecords
         return changes;
     }
 
+    // A device's changes held until its first pull (MainWindow.SyncApply.cs EndHold): those the pull did not bring.
+    public static List<(string Kind, string Id, JsonNode? Payload)> HeldChanges(JsonObject before, JsonObject after, IReadOnlySet<(string Kind, string Id)> pulled) =>
+        Diff(before, after).Where(c => !pulled.Contains((c.Kind, c.Id))).ToList();
+
     // current with the records' values. DeviceOnly members and nested device paths keep current's; existing list items keep their
     // positions, new ones are appended. Unknown kinds, DeviceOnly members and setting tombstones are ignored.
     public static JsonObject Apply(JsonObject current, IEnumerable<SyncRecord> records)
@@ -61,12 +79,22 @@ internal static class SettingsRecords
         {
             if (r.Kind == "setting")
             {
-                if (r.Deleted || r.Payload is not { } p || Profiles.DeviceOnly.Contains(r.Id) || OwnRecord.Contains(r.Id) || Lists.ContainsKey(r.Id))
+                if (r.Deleted || r.Payload is not { } p || Profiles.DeviceOnly.Contains(r.Id) || OwnRecord.Contains(r.Id) || PerItem(r.Id))
                     continue;
                 var value = JsonNode.Parse(p.GetRawText());
                 if (value is not null)
                     Paths("setting", r.Id, value, result[r.Id]);
                 result[r.Id] = value;
+                continue;
+            }
+            if (Maps.FirstOrDefault(m => m.Value == r.Kind).Key is { } map)
+            {
+                if (result[map] is not JsonObject entries)
+                    result[map] = entries = [];
+                if (r.Deleted || r.Payload is null)
+                    entries.Remove(r.Id);
+                else
+                    entries[r.Id] = JsonNode.Parse(r.Payload.Value.GetRawText());
                 continue;
             }
             var (member, list) = Lists.FirstOrDefault(l => l.Value.Kind == r.Kind);
@@ -216,6 +244,10 @@ internal static class SettingsRecords
             foreach (var item in a)
                 if (item is not null)
                     items[id(item)] = item;
+        if (list is JsonObject map) // a Maps member: by key
+            foreach (var (key, item) in map)
+                if (item is not null)
+                    items[key] = item;
         return items;
     }
 
@@ -319,6 +351,25 @@ internal static class SettingsRecords
             "local_settings.auto_load for another model drops the path");
         d = Diff(O("""{"ChatPresets":[]}"""), O("""{"ChatPresets":[{"Name":"C","Roles":{"lead":"{\"auto_load\":{\"model_path\":\"C:\\\\a.gguf\",\"ctx\":2}}"}}]}"""));
         Assert(d.Count == 1 && d[0].Kind == "chat-preset" && Text(d[0].Payload!["Roles"]!["lead"]) == """{"auto_load":{"ctx":2}}""", "a new chat preset records without its path");
+
+        // Start with and the Basalt/Strata presets sync per entry: one edit carries only its entry, and a whole-value record from an
+        // app that is not updated yet changes nothing.
+        const string sw = """{"StartWith":{"a":{"Kind":"basalt","Preset":"Q"},"b":{"Kind":"strata","Preset":""}},"BasaltPresets":[{"Name":"Q","Context":1},{"Name":"R","Context":2}],"StrataPresets":[{"Name":"T"}]}""";
+        d = Diff(O(sw), O(sw.Replace("\"Preset\":\"\"", "\"Preset\":\"T\"").Replace("\"Context\":2", "\"Context\":3")));
+        Assert(d.Count == 2 && d.Any(c => c is ("start-with", "b", not null)) && d.Any(c => c is ("basalt-preset", "R", not null)),
+            "one Start with or Basalt preset edit is one record of that entry: " + string.Join(",", d.Select(c => c.Kind + "/" + c.Id)));
+        d = Diff(O(sw), O(sw.Replace(""","b":{"Kind":"strata","Preset":""}""", "")));
+        Assert(d.Count == 1 && d[0] is ("start-with", "b", null), "an agent's Start with turned off is that entry's tombstone");
+        applied = Apply(O(sw), [R("start-with", "b", """{"Kind":"basalt","Preset":"R"}"""), R("start-with", "a", null, deleted: true), R("strata-preset", "U", """{"Name":"U"}""")]);
+        Assert(applied["StartWith"]!.ToJsonString() == """{"b":{"Kind":"basalt","Preset":"R"}}""" && applied["StrataPresets"]!.AsArray().Count == 2,
+            "a Start with record sets or removes only its agent; a new Strata preset is added");
+        applied = Apply(O(sw), [R("setting", "StartWith", """{"z":{"Kind":"basalt"}}"""), R("setting", "BasaltPresets", "[]"), R("setting", "StrataPresets", "[]")]);
+        Assert(JsonNode.DeepEquals(applied, O(sw)), "an older app's whole-value StartWith or preset list record changes nothing");
+
+        // A device's changes held until its first pull: the keys the pull brought take the primary's; the rest are recorded.
+        var held = HeldChanges(O(sw), O(sw.Replace("\"Preset\":\"Q\"", "\"Preset\":\"R\"").Replace("\"Preset\":\"\"", "\"Preset\":\"T\"")),
+            new HashSet<(string, string)> { ("start-with", "a") });
+        Assert(held.Count == 1 && held[0] is ("start-with", "b", not null), "a held change the first pull also brought is dropped, the others kept");
 
         // Round trip: B's records applied over A give B, less what stays on each PC.
         var a = O("""
