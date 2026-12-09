@@ -66,13 +66,13 @@ public partial class MainWindow
     // A view with messages still queued queues the next one too (between a turn's end and SendQueued), so none jumps ahead.
     // interrupts (Enter, Send): in the running turn's view, InterruptWith; steers (Ctrl+Enter): queued and steered into it at once
     // (queued only when it takes none). Neither for a command: a turn of its own, it queues.
-    // remote: RemoteSend's (RunLocalCommand answers in the conversation).
+    // remote: the primary's own RemoteSend (RunLocalCommand answers in the conversation).
     private void SendOrQueue(Conversation c, bool interrupts = false, bool steers = false, bool remote = false)
     {
         StopDictation(); // the phrase in progress still lands in the box, after this message
         if (InRemote && !c.IsCode && !remote) // the primary's chat, slash commands too (MainWindow.RemoteChat.cs)
         {
-            RemoteSend();
+            Forget(SendToPrimary());
             return;
         }
         if (RunLocalCommand(c, remote))

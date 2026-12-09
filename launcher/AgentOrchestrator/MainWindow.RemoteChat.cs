@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net.Http;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -13,6 +14,7 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public string Name { get; } = name;
     public PrimaryClient Client { get; } = client;
     public string Id { get; set; } = id;
+    public CancellationTokenSource? Pump { get; set; } // its event pump (StartRemotePump)
 }
 
 // Remote mode's sidebar and chat view (SYNCED-BUILD.md 5): the list is the primary's /api/conversations, kept in memory only and
@@ -20,7 +22,22 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
 // it is written to this PC's store.
 public partial class MainWindow
 {
-    private RemoteChat? _remote; // the primary's chat the Chat view shows; null: this PC's own (or none in Remote yet)
+    // The primary's chat the Chat view shows; null: this PC's own (or none in Remote yet). Another one (or none) stops the
+    // old one's event pump and ends its live display.
+    private RemoteChat? _remote
+    {
+        get => _remoteChat;
+        set
+        {
+            if (value == _remoteChat)
+                return;
+            _remoteChat?.Pump?.Cancel();
+            EndRemoteLive();
+            _remoteChat = value;
+        }
+    }
+    private RemoteChat? _remoteChat;
+    private bool _remoteLive, _remoteSending; // _remoteLive: the primary's turn streams into the Chat view (_chatBusy with no process)
 
     // The primary: its name and client. The smoke points it at a loopback stub.
     internal Func<Task<(string Name, PrimaryClient Client)?>> _remoteFind = null!;
@@ -159,16 +176,174 @@ public partial class MainWindow
         }
         if (_remote != remote) // another opened meanwhile
             return;
-        var messages = (conv["messages"]?.AsArray().OfType<JsonObject>() ?? []).Select(m => new LauncherLogic.ChatMessage(
-            m["role"]?.ToString() ?? "", m["text"]?.ToString() ?? "", DateTimeOffset.TryParse(m["time"]?.ToString(), out var t) ? t : null,
-            Stats: m["stats"]?.ToString())).ToList();
-        Replay(_chat, messages, ChatTarget()?.Role ?? "");
+        ShowRemoteHistory(conv);
+        StartRemotePump(remote);
     }
 
-    // Remote's send (SendOrQueue): Remote mode slice 4b sends through _remote's client (a new chat: Id "" takes the returned id).
-    // Until then nothing is sent, and never into this PC's store.
-    private void RemoteSend()
+    private void ShowRemoteHistory(JsonObject conv)
     {
-        Toast(_remote is null ? "The primary isn't reachable" : $"Sending to {_remote.Name} is not built yet", "#F7C873");
+        ClearConversation(_chat);
+        Replay(_chat, (conv["messages"]?.AsArray().OfType<JsonObject>() ?? []).Select(m => new LauncherLogic.ChatMessage(
+            m["role"]?.ToString() ?? "", m["text"]?.ToString() ?? "", DateTimeOffset.TryParse(m["time"]?.ToString(), out var t) ? t : null,
+            Stats: m["stats"]?.ToString())).ToList(), ChatTarget()?.Role ?? "");
+    }
+
+    // Remote's send (SendOrQueue): the attachments uploaded, then the text, to _remote's chat (a new chat, Id "", takes the
+    // returned id and its pump starts). A refusal is its text in a toast and the composer keeps the message; a slash command's
+    // notice shows in the view until the history is next shown, never in the history. Nothing goes into this PC's store.
+    private async Task SendToPrimary()
+    {
+        if (_remote is not { } r)
+        {
+            Toast("The primary isn't reachable", "#F7C873");
+            return;
+        }
+        var (text, files) = (ChatInput.Text.Trim(), AttachmentsOf(_chat).ToList());
+        if (text.Length == 0 && files.Count == 0 || _remoteSending)
+            return;
+        _remoteSending = true; // a second Enter while the first is on its way sends nothing twice
+        try
+        {
+            var uploaded = new List<string>();
+            foreach (var file in files)
+                uploaded.Add(await r.Client.UploadAsync(file));
+            var (status, body) = await r.Client.SendAsync(r.Id, text, uploaded);
+            if (status != 200)
+            {
+                Toast(body["error"]?.ToString() is { Length: > 0 } why ? why : $"{r.Name} did not take it (HTTP {status})", "#FF667A");
+                return;
+            }
+            if (ChatInput.Text.Trim() == text)
+                ChatInput.Clear();
+            AttachmentsOf(_chat).RemoveAll(files.Contains);
+            RefreshAttachments(_chat);
+            if (_remote != r)
+                return;
+            if (body["notice"]?.ToString() is { Length: > 0 } notice)
+            {
+                var line = new TextBlock { Text = notice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 6, 0, 6), Tag = "RemoteNotice" };
+                line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                _chat.Panel.Children.Add(line);
+                _chat.Empty.Visibility = Visibility.Collapsed;
+            }
+            if (r.Id.Length == 0 && body["id"]?.ToString() is { Length: > 0 } id)
+            {
+                r.Id = id;
+                StartRemotePump(r);
+                RefreshSidebarList();
+                _ = RefreshRemoteListAsync();
+            }
+        }
+        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException or IOException)
+        {
+            Toast($"Could not send to {r.Name}: {x.Message}", "#FF667A");
+        }
+        finally
+        {
+            _remoteSending = false;
+        }
+    }
+
+    // StopWork_Click while the primary's turn streams here.
+    private async Task StopPrimary(RemoteChat r)
+    {
+        try { await r.Client.StopAsync(r.Id); }
+        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException)
+        {
+            Toast($"Could not stop it on {r.Name}: {x.Message}", "#FF667A");
+        }
+    }
+
+    // What of the primary's events reaches the chat view (through _lines and DrainLines, as a local turn's). The rest (approval,
+    // browser, image, computer, tandem_swap, usage, memory_saved, ...) would act on this PC's own tools, models and files.
+    private static readonly HashSet<string> RemoteShown = ["delta", "tool", "chat_stage", "status", "done", "tandem", "compacted", "slimmed"];
+
+    private void StartRemotePump(RemoteChat r)
+    {
+        r.Pump?.Cancel();
+        var pump = r.Pump = new CancellationTokenSource();
+        _ = Task.Run(() => PumpRemoteAsync(r, pump.Token));
+    }
+
+    // The open chat's events, on a pool thread; each applied on the UI thread in order. Busy comes from them alone: hello's and
+    // state's busy, saved (the turn's end), and shown output (deltas can come before the state poll's busy). The history is
+    // fetched again on hello, at a turn's start (it holds the sent message) and at its end (it holds the saved reply).
+    private async Task PumpRemoteAsync(RemoteChat r, CancellationToken ct)
+    {
+        var live = false;
+        try
+        {
+            await foreach (var e in r.Client.EventsAsync(r.Id, ct))
+            {
+                var kind = e["e"]?.ToString() ?? "";
+                var shown = RemoteShown.Contains(kind);
+                if (!shown && kind is not ("hello" or "state" or "saved"))
+                    continue;
+                var busy = kind is "hello" or "state" ? e["busy"]?.GetValue<bool>() == true : kind != "saved" && (live || kind != "done");
+                var history = kind is "hello" or "saved" || busy && !live ? await r.Client.ConversationAsync(r.Id, ct) : null;
+                live = busy;
+                await Dispatcher.InvokeAsync(() => RemoteEvent(r, e, busy, history));
+            }
+        }
+        // 4c: a RemoteUnavailableException (the primary went away) lands here; today the pump just ends
+        catch (Exception x) when (x is OperationCanceledException or RemoteUnavailableException or HttpRequestException) { }
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_remote == r)
+                EndRemoteLive();
+        });
+    }
+
+    private void RemoteEvent(RemoteChat r, JsonObject e, bool busy, JsonObject? history)
+    {
+        if (_remote != r) // another chat opened meanwhile
+            return;
+        if (history is not null)
+        {
+            EndRemoteLive();
+            ShowRemoteHistory(history);
+        }
+        if (!busy)
+            EndRemoteLive();
+        else if (!_remoteLive && !_chatBusy) // _chatBusy: a turn of this PC's (parked) has the chat machinery
+            BeginRemoteLive();
+        if (!_remoteLive)
+            return;
+        foreach (var node in e["e"]?.ToString() == "hello" ? e["events"]?.AsArray() ?? [] : [e]) // hello: the turn's events so far
+            if (node is JsonObject ev && RemoteShown.Contains(ev["e"]?.ToString() ?? ""))
+                _lines.Enqueue(LauncherLogic.EventPrefix + ev.ToJsonString());
+    }
+
+    // The primary's turn as a local one streams (StartTurn's reply and busy state, with no message of its own: the history shows it).
+    private void BeginRemoteLive()
+    {
+        _remoteLive = true;
+        (_turn, _pendingUser, _chatError, _chatStopRequested) = (_chat, null, null, false);
+        _activeRole = null;
+        _reply = AddReply(ChatTarget()?.Role ?? "");
+        SetChatBusy(true);
+        StartPump();
+    }
+
+    // Its end, as FinishChatTurn's display part; never FinishChatTurn itself, which saves to this PC's store.
+    private void EndRemoteLive()
+    {
+        if (!_remoteLive)
+            return;
+        StopPump();
+        DrainLines();
+        FlushMarkdown();
+        EndChatBlock();
+        if (_reply is { } reply)
+            reply.Status.Visibility = Visibility.Collapsed;
+        foreach (var card in _cards)
+        {
+            card.ClearLive();
+            card.IsActive = false;
+            card.Status = "Idle";
+        }
+        _activeRole = null;
+        _remoteLive = false;
+        SetChatBusy(false);
     }
 }

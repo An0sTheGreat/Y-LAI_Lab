@@ -61,7 +61,7 @@ public partial class MainWindow
     // The saved conversation a reply or project run is using (null: none): it cannot be deleted meanwhile.
     private string? RunningId => _process is not null ? CodeConvOf(RunConv)?.Id : !_chatBusy ? null : _turn.IsCode ? CodeConvOf(_turn)?.Id : _parked is not null ? _parkedConv?.Id : _chatConv?.Id;
 
-    private bool ChatTurnShown => _chatBusy && !_turn.IsCode && _turn == _chat;
+    private bool ChatTurnShown => _chatBusy && !_remoteLive && !_turn.IsCode && _turn == _chat; // the primary's turn is never parked here
 
     private void ParkChatTurn()
     {
@@ -764,7 +764,9 @@ public partial class MainWindow
     {
         InterruptCall(); // in a call, the stop icon stops its speech too
         StopSpeaking();
-        if (_process is not null)
+        if (_remoteLive && _remote is { } remote) // the primary's turn (MainWindow.RemoteChat.cs)
+            Forget(StopPrimary(remote));
+        else if (_process is not null)
             Stop_Click(sender, e);
         else
             StopTurn();

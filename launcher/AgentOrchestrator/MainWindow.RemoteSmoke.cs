@@ -221,7 +221,10 @@ public partial class MainWindow
     // Part 2, Remote mode's sidebar and chat view against a loopback stub primary: in Remote the list holds only the stub's
     // chats (a group's, a recent, a project) under the "Running on" strip, and the 5 s refresh runs; a row opens its history in
     // the Chat view; a turn end's save while it shows writes nothing; New chat is a new chat there; this PC's store is unchanged
-    // throughout; Synced shows this PC's own list again, and Remote the stub's.
+    // throughout; Synced shows this PC's own list again, and Remote the stub's. Then a turn there: a send shows its message and
+    // streams its deltas here as to a second subscriber (the phone); events not shown (a notice, the final reply) act on nothing
+    // here; a switch to Synced meanwhile is refused; Stop ends it for both and the saved reply shows; a refused send keeps its
+    // text in the composer; a command's notice shows and is not in the history.
     private async Task<bool> RemoteListSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: remote mode: {what}"); return false; }
@@ -255,11 +258,45 @@ public partial class MainWindow
             {"id":"r1","title":"Primary recent","messages":[{"role":"user","text":"Stub question","time":"2026-12-09T10:00:00+00:00"},
              {"role":"assistant","text":"Stub answer","stats":"Lead · 9 tok/s"}]}
             """)!;
-        var server = new WebServer(() => "smoke@example.com", () => [], (_, path, _, _, _, _) => Task.FromResult<(int, object)>(path switch
+        // r1's turn: a send adds the message and turns busy (state), deltas are published by hand, stop saves the reply
+        var stream = new WebEvents();
+        var (busy, dialog, sent, opens) = (false, false, new List<string>(), 0); // opens: event streams opened (a closed one's subscription lingers until a ping)
+        var r1 = history["messages"]!.AsArray();
+        (int, object) Send(JsonObject b)
         {
-            "/api/conversations" => (200, list),
-            "/api/conversation/r1" => (200, history),
-            _ => (404, new { error = "No such conversation" }),
+            if (dialog) // the primary's DesktopDialogOpen
+                return (409, new { error = "The app is showing a dialog on the PC." });
+            var text = b["text"]?.ToString() ?? "";
+            sent.Add(text);
+            if (text.StartsWith('/'))
+                return (200, new { id = "r1", queued = false, notice = "Ponytail ultra: on from the next message" });
+            r1.Add(new JsonObject { ["role"] = "user", ["text"] = text });
+            busy = true;
+            stream.Publish("r1", """{"e":"state","busy":true}""");
+            return (200, new { id = "r1", queued = false });
+        }
+        (int, object) Stop()
+        {
+            busy = false;
+            r1.Add(new JsonObject { ["role"] = "assistant", ["text"] = "Hi there" });
+            stream.Publish("r1", """{"e":"state","busy":false}""");
+            stream.Publish("r1", """{"e":"saved"}""");
+            return (200, new { ok = true });
+        }
+        (int, object) Events()
+        {
+            var life = new CancellationTokenSource();
+            Interlocked.Increment(ref opens);
+            return (200, new WebServer.EventStream(new JsonObject { ["e"] = "hello", ["busy"] = busy }.ToJsonString(), stream.Subscribe("r1", life.Token), life));
+        }
+        var server = new WebServer(() => "smoke@example.com", () => [], (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
+        {
+            (_, "/api/conversations") => (200, list),
+            (_, "/api/conversation/r1") => (200, history),
+            (_, "/api/conversation/r1/events") => Events(),
+            ("POST", "/api/send") => Send(JsonNode.Parse(body) as JsonObject ?? []),
+            ("POST", "/api/stop") => Stop(),
+            _ => (404, (object)new { error = "No such conversation" }),
         }));
         if (!server.Start(Random.Shared.Next(20000, 60000)))
             return Fail("no free port");
@@ -307,6 +344,60 @@ public partial class MainWindow
                 return Fail($"back in Synced: [{string.Join(" ", Rows())}] (was [{string.Join(" ", local)}]), strip {RemoteStrip.Visibility}, remote {_remote?.Id}");
             if (await InRemoteList() is { } again)
                 return Fail("Remote again: " + again);
+
+            // a turn on the primary, watched here and by a second subscriber (the phone)
+            var opened = opens;
+            await OpenRemoteChat("r1");
+            if (!await Until(() => opens == opened + 1))
+                return Fail($"the open chat's events: {opens - opened} opened");
+            using var phoneEnd = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var phone = new List<string>();
+            var phoneRead = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var e in stub.EventsAsync("r1", phoneEnd.Token))
+                        lock (phone)
+                            phone.Add(e["e"] + ":" + (e["text"] ?? e["busy"]));
+                }
+                catch (OperationCanceledException) { }
+            });
+            string Phone() { lock (phone) return string.Join(" ", phone); }
+            if (!await Until(() => opens == opened + 2))
+                return Fail("the second subscriber");
+            ChatInput.Text = "Hello primary";
+            SendOrQueue(_chat);
+            if (!await Until(() => _chatBusy && ChatInput.Text == "" && _chat.History.Any(m => m.Content == "Hello primary")))
+                return Fail($"the send: busy {_chatBusy}, composer \"{ChatInput.Text}\", sent [{string.Join(" | ", sent)}], {_chat.History.Count} messages");
+            stream.Publish("r1", """{"e":"delta","role":"planner","kind":"text","text":"Hi "}""");
+            stream.Publish("r1", """{"e":"notice","text":"LEAK"}"""); // not shown events: they would act here (a toast, the final reply)
+            stream.Publish("r1", """{"e":"chat_reply","role":"planner","text":"LEAK"}""");
+            stream.Publish("r1", """{"e":"delta","role":"planner","kind":"text","text":"there"}""");
+            if (!await Until(() => _reply?.AnswerText.ToString() == "Hi there" && Phone().Contains("delta:Hi ") && Phone().Contains("delta:there")))
+                return Fail($"the deltas: shown \"{_reply?.AnswerText}\", the phone [{Phone()}]");
+            if (Toasted("LEAK") || _reply?.Final == "LEAK")
+                return Fail($"a not-shown event acted here: toast {Toasted("LEAK")}, final {_reply?.Final}");
+            SwitchMode("synced");
+            if (_settings.SyncMode != "remote" || !Toasted("Wait for the reply or run to finish, then switch"))
+                return Fail($"a switch during the primary's turn: {_settings.SyncMode}");
+            StopWork_Click(this, new System.Windows.RoutedEventArgs());
+            if (!await Until(() => !_chatBusy && Phone().Contains("state:false") && _chat.History.Select(m => m.Content).SequenceEqual(["Stub question", "Stub answer", "Hello primary", "Hi there"])))
+                return Fail($"stop: busy {_chatBusy}, the phone [{Phone()}], [{string.Join(" | ", _chat.History.Select(m => m.Content))}]");
+
+            dialog = true;
+            ChatInput.Text = "Blocked";
+            SendOrQueue(_chat);
+            if (!await Until(() => Toasted("The app is showing a dialog on the PC.")) || ChatInput.Text != "Blocked")
+                return Fail($"a refused send: composer \"{ChatInput.Text}\"");
+            dialog = false;
+            ChatInput.Text = "/ponytail ultra";
+            SendOrQueue(_chat);
+            const string notice = "Ponytail ultra: on from the next message";
+            if (!await Until(() => ChatInput.Text == "" && _chat.Panel.Children.OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == notice)) ||
+                _chat.History.Any(m => m.Content.Contains(notice)) || _chatBusy)
+                return Fail($"a command's notice: composer \"{ChatInput.Text}\", busy {_chatBusy}");
+            phoneEnd.Cancel();
+            await phoneRead;
             return Snapshot() == before || Fail("this PC's store changed");
         }
         catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException or IOException)
@@ -315,6 +406,7 @@ public partial class MainWindow
         }
         finally
         {
+            ChatInput.Text = "";
             (_settings.SyncMode, _remoteFind) = (mode, find);
             RefreshModeSwitch();
             server.Stop();
