@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 518a630 — 2026-12-08
+### Web App
+- On an iPad, swipe right and pull to refresh work again (they were off whenever the sidebar was pinned); a swipe right also brings back a slid-away sidebar.
+
 ## c2e7a8c — 2026-12-08
 ### Web App
 - The phone app's model picker has a Load button on each agent in the Lead column (not on API agents), to load its model before the first message.
