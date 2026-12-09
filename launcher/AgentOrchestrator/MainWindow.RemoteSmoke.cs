@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
+using System.Windows;
 
 namespace AgentOrchestrator;
 
@@ -15,7 +16,126 @@ public partial class MainWindow
     // keepalive pings dropped); stop ends the turn; the commands list ponytail; an upload lands in pasted\; a closed port and a
     // host that never answers a GET are RemoteUnavailableException (at once, by the GET's deadline), a POST waits for its caller, and
     // tailscale serve's 502 is unavailable too.
-    internal async Task<bool> RemoteSmoke() => await RemoteClientSmoke() && await RemoteListSmoke() && await RemoteRoundSmoke() && await RemoteCodeSmoke();
+    internal async Task<bool> RemoteSmoke()
+    {
+        if (!await RemoteClientSmoke() || !await RemoteWebSmoke())
+            return false;
+        _remoteNative = true; // the native Remote views' checks, kept while they stay in the code (MainWindow.RemoteWeb.cs)
+        try { return await RemoteListSmoke() && await RemoteRoundSmoke() && await RemoteCodeSmoke(); }
+        finally { _remoteNative = false; }
+    }
+
+    // Remote shows the primary's web app (MainWindow.RemoteWeb.cs), here a loopback page: entering makes the web view, which loads
+    // the page, with the sidebar and MainView hidden and the mode switch in the strip; leaving disposes it (the field null, the
+    // control out of the tree, its browser process gone) and brings the sidebar back. No primary, or a page that fails, shows the
+    // message and Retry with the mode unchanged; Retry then loads it. This PC's chats and settings stay untouched throughout.
+    private async Task<bool> RemoteWebSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: web view: {what}"); return false; }
+        static async Task<bool> Until(Func<bool> done, int ms = 20000)
+        {
+            for (var waited = 0; waited < ms && !done(); waited += 50)
+                await Task.Delay(50);
+            return done();
+        }
+        static string Snapshot() => string.Join("\n", Directory.GetFiles(AppSettings.DataRoot, "*", SearchOption.AllDirectories)
+            .Where(f => f.Contains(Path.DirectorySeparatorChar + "conversations" + Path.DirectorySeparatorChar) || Path.GetFileName(f) is "sidebar.json" or "settings.json")
+            .Order().Select(f => f + " " + Convert.ToBase64String(File.ReadAllBytes(f))));
+        static bool Shown(UIElement e) => e.Visibility == Visibility.Visible;
+
+        var page = new TcpListener(IPAddress.Loopback, 0); // the stub primary's web app: one tiny page for every request
+        page.Start();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var c = await page.AcceptTcpClientAsync();
+                    _ = Task.Run(async () => // each on its own: the browser may open a connection it never sends on
+                    {
+                        using (c)
+                            try
+                            {
+                                var s = c.GetStream();
+                                var head = new List<byte>();
+                                var one = new byte[1];
+                                while (!System.Text.Encoding.ASCII.GetString([.. head]).EndsWith("\r\n\r\n") && await s.ReadAsync(one) == 1)
+                                    head.Add(one[0]);
+                                var body = "<!doctype html><html><head><title>Stub primary</title></head><body>stub</body></html>"u8.ToArray();
+                                await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"));
+                                await s.WriteAsync(body);
+                            }
+                            catch (Exception x) when (x is SocketException or ObjectDisposedException or IOException) { }
+                    });
+                }
+            }
+            catch (Exception x) when (x is SocketException or ObjectDisposedException or IOException) { } // stopped
+        });
+        var closed = new TcpListener(IPAddress.Loopback, 0);
+        closed.Start();
+        var closedPort = ((IPEndPoint)closed.LocalEndpoint).Port;
+        closed.Stop();
+        var url = $"http://127.0.0.1:{((IPEndPoint)page.LocalEndpoint).Port}/";
+        using var http = new HttpClient();
+        Func<Task<(string, PrimaryClient)?>> At(string at) => () => Task.FromResult<(string, PrimaryClient)?>(("STUB", new PrimaryClient(new Uri(at), http)));
+        bool Loaded() => _remoteWeb?.CoreWebView2 is { DocumentTitle: "Stub primary" } core && core.Source == url && Shown(_remoteWeb) && !Shown(RemoteWebMessage);
+        bool Message(string text) => Shown(RemoteWebMessage) && RemoteWebMessageText.Text == text && RemoteWebRetry.IsVisible
+            && _settings.SyncMode == "remote" && ModeRemote.IsChecked == true && (_remoteWeb is null || !_remoteWeb.IsVisible);
+        void Retry() => RemoteWebRetry.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        var (mode, find) = (_settings.SyncMode, _remoteFind);
+        var before = Snapshot();
+        try
+        {
+            _remoteFind = At(url);
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            _settings.SyncMode = "remote"; // as SwitchMode's live Synced <-> Remote switch, which saves it and calls this
+            RefreshModeSwitch();
+            if (!await Until(Loaded))
+                return Fail($"entering Remote: the web view {(_remoteWeb is null ? "is missing" : $"shows {_remoteWeb.CoreWebView2?.Source} \"{_remoteWeb.CoreWebView2?.DocumentTitle}\"")}, not the stub's page {url}");
+            if (SidePane.IsVisible || MainView.IsVisible || !RemoteWebHost.IsVisible)
+                return Fail($"in Remote: sidebar {SidePane.Visibility}, MainView {MainView.Visibility}, web host {RemoteWebHost.Visibility}");
+            if (ModeSwitch.Parent != RemoteWebStrip || !ModeSwitch.IsVisible || RemoteWebName.Text != "Running on STUB")
+                return Fail($"the strip: mode switch in {(ModeSwitch.Parent as FrameworkElement)?.Name}, visible {ModeSwitch.IsVisible}, \"{RemoteWebName.Text}\"");
+
+            var web = _remoteWeb!;
+            var browser = Process.GetProcessById((int)web.CoreWebView2.BrowserProcessId);
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            if (_remoteWeb is not null || web.Parent is not null || System.Windows.Media.VisualTreeHelper.GetParent(web) is not null)
+                return Fail($"leaving Remote kept the web view: field {_remoteWeb is not null}, parent {web.Parent}");
+            if (!SidePane.IsVisible || !MainView.IsVisible || RemoteWebHost.IsVisible || ModeSwitch.Parent == RemoteWebStrip)
+                return Fail($"back in Synced: sidebar {SidePane.Visibility}, MainView {MainView.Visibility}, web host {RemoteWebHost.Visibility}, mode switch in {(ModeSwitch.Parent as FrameworkElement)?.Name}");
+            if (!await Until(() => browser.HasExited))
+                return Fail($"the web view's browser process ({browser.Id}) is still running after leaving Remote");
+
+            _remoteFind = () => Task.FromResult<(string, PrimaryClient)?>(null); // no primary answers
+            _settings.SyncMode = "remote";
+            RefreshModeSwitch();
+            if (!await Until(() => Message("The primary isn't reachable")))
+                return Fail($"no primary: \"{RemoteWebMessageText.Text}\", message {RemoteWebMessage.Visibility}, mode {_settings.SyncMode}, web view {_remoteWeb is not null}");
+            _remoteFind = At($"http://127.0.0.1:{closedPort}/"); // found, but its page fails
+            Retry();
+            if (!await Until(() => Message("Turn on the phone app on the primary")))
+                return Fail($"a page that fails: \"{RemoteWebMessageText.Text}\", message {RemoteWebMessage.Visibility}, mode {_settings.SyncMode}");
+            _remoteFind = At(url);
+            Retry();
+            if (!await Until(Loaded))
+                return Fail($"Retry: the web view shows {_remoteWeb?.CoreWebView2?.Source}, message {RemoteWebMessage.Visibility}");
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            if (_remoteWeb is not null || !SidePane.IsVisible)
+                return Fail("leaving Remote after Retry kept the web view");
+            return Snapshot() == before || Fail("this PC's chats or settings changed in Remote");
+        }
+        finally
+        {
+            (_settings.SyncMode, _remoteFind) = (mode, find);
+            RefreshModeSwitch();
+            page.Stop();
+        }
+    }
 
     private async Task<bool> RemoteClientSmoke()
     {

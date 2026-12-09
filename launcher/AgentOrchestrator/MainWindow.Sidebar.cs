@@ -76,9 +76,10 @@ public partial class MainWindow
         _sidebarMenus.Clear();
         _sidebarDrops.Clear();
         _sections.Clear();
-        if (InRemote) // the primary's chats only (MainWindow.RemoteChat.cs)
+        if (InRemote) // the primary's chats only (MainWindow.RemoteChat.cs); none under the web app (MainWindow.RemoteWeb.cs)
         {
-            AddRemoteList();
+            if (_remoteNative)
+                AddRemoteList();
             return;
         }
         var view = _store.View();

@@ -2603,6 +2603,22 @@
             </Border>
         </Grid>
 
+        <!-- Remote mode (MainWindow.RemoteWeb.cs): the primary's own web app in place of the sidebar and MainView. The strip holds the
+             mode switch (moved here while it shows) and the primary's name; the area its WebView2, or a message with Retry. -->
+        <Grid x:Name="RemoteWebHost" Grid.Row="2" Grid.Column="1" Visibility="Collapsed">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+            <Grid x:Name="RemoteWebStrip" Height="40" Background="{DynamicResource NavBackground}">
+                <TextBlock x:Name="RemoteWebName" VerticalAlignment="Center" Margin="14,0,0,0" FontSize="12" Foreground="{DynamicResource Muted}" />
+            </Grid>
+            <Grid x:Name="RemoteWebArea" Grid.Row="1">
+                <StackPanel x:Name="RemoteWebMessage" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock x:Name="RemoteWebMessageText" FontSize="14" HorizontalAlignment="Center" Foreground="{DynamicResource TextPrimary}" />
+                    <Button x:Name="RemoteWebRetry" Style="{StaticResource GhostButton}" Content="Retry" FontWeight="SemiBold" HorizontalAlignment="Center" Padding="14,5"
+                            Margin="0,10,0,0" Click="RemoteWebRetry_Click" AutomationProperties.Name="Retry" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
         <!-- Server stats (MainWindow.ServerStats): rises from the status bar; the page and the toasts make room. A console per
              running server (the Terminal page's xterm.js); the body stretches with the panel, as a native view can't be clipped. -->
         <Border x:Name="StatsPanel" Grid.Row="2" Grid.Column="1" VerticalAlignment="Bottom" Height="0" Visibility="Collapsed" ClipToBounds="True"
