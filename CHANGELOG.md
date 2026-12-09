@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 79eef86 — 2026-12-09
 ### Desktop App
 - A long chat on a Basalt model no longer stops with "exceeded the model's context length": Basalt fits the reply into the room left, and the app compacts sooner when it runs short.
 - Settings > Connections has a Remote mode switch: off hides Remote from the mode switch on this PC.
