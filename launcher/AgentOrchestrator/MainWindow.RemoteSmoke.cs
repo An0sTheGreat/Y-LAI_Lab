@@ -452,6 +452,9 @@ public partial class MainWindow
             SwitchMode("synced");
             if (_settings.SyncMode != "remote" || !Toasted("Wait for the reply or run to finish, then switch"))
                 return Fail($"a switch during the primary's turn: {_settings.SyncMode}");
+            Toggle(RemoteModeToggle); // Settings > Connections: Remote mode off during the primary's turn is refused, as a switch is
+            if (_settings.SyncMode != "remote" || !_settings.RemoteMode || RemoteModeToggle.IsChecked != true || !_chatBusy)
+                return Fail($"Remote mode off during the primary's turn: mode {_settings.SyncMode}, setting {_settings.RemoteMode}, toggle {RemoteModeToggle.IsChecked}, busy {_chatBusy}");
             StopWork_Click(this, new System.Windows.RoutedEventArgs());
             if (!await Until(() => !_chatBusy && Phone().Contains("state:false") && _chat.History.Select(m => m.Content).SequenceEqual(["Stub question", "Stub answer", "Hello primary", "Hi there"])))
                 return Fail($"stop: busy {_chatBusy}, the phone [{Phone()}], [{string.Join(" | ", _chat.History.Select(m => m.Content))}]");
@@ -626,6 +629,32 @@ public partial class MainWindow
             if (!await Until(() => opens == opened + 1))
                 return Fail("r1 again after the chips");
 
+            // Settings > Connections: Remote mode off while in Remote is the user's switch to Synced (no restart): r1's pump stops,
+            // this PC's list is back, Remote leaves the mode switch and a switch to it is refused; on again, Remote is back
+            var pump = _remote?.Pump;
+            Toggle(RemoteModeToggle);
+            if (_settings.SyncMode != "synced" || InRemote || _settings.RemoteMode || RemoteModeToggle.IsChecked == true || _settings.Frozen
+                || pump is not { IsCancellationRequested: true } || _remote is not null || _remoteTimer?.IsEnabled == true)
+                return Fail($"Remote mode off in Remote: mode {_settings.SyncMode}, setting {_settings.RemoteMode}, pump cancelled {pump?.IsCancellationRequested}, remote {_remote?.Id}, timer {_remoteTimer?.IsEnabled}");
+            if (!Rows().Contains(mine.Id) || Rows().Any(r => r.StartsWith("remote:")) || RemoteStrip.Visibility == System.Windows.Visibility.Visible)
+                return Fail($"Remote mode off in Remote: the list is [{string.Join(" ", Rows())}], not this PC's");
+            if (ModeRemote.Visibility == System.Windows.Visibility.Visible || ModeSynced.Visibility != System.Windows.Visibility.Visible)
+                return Fail($"Remote mode off: the switch's Remote is {ModeRemote.Visibility}");
+            if (!await Until(() => live == 0))
+                return Fail($"Remote mode off: r1's event stream is still open on the primary ({live})");
+            SwitchMode("remote");
+            if (_settings.SyncMode != "synced" || !Toasted("Remote mode is off (Settings > Connections)"))
+                return Fail($"a switch to Remote while Remote mode is off: mode {_settings.SyncMode}");
+            Toggle(RemoteModeToggle);
+            if (!_settings.RemoteMode || RemoteModeToggle.IsChecked != true || ModeRemote.Visibility != System.Windows.Visibility.Visible || _settings.SyncMode != "synced")
+                return Fail($"Remote mode on again: setting {_settings.RemoteMode}, the switch's Remote {ModeRemote.Visibility}, mode {_settings.SyncMode}");
+            if (await InRemoteList() is { } onAgain)
+                return Fail("Remote after Remote mode on again: " + onAgain);
+            opened = opens;
+            OpenRemoteChat("r1");
+            if (!await Until(() => opens == opened + 1))
+                return Fail("r1 again after Remote mode on again");
+
             // the primary goes away mid-stream: the banner shows, the composer greys and keeps its text, nothing is sent and the
             // mode stays Remote
             ChatInput.Text = "Kept while offline";
@@ -671,6 +700,7 @@ public partial class MainWindow
         {
             ChatInput.Text = "";
             (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry, _skillCompletionTest) = (mode, find, silence, retry, completionTest);
+            _settings.RemoteMode = true;
             CloseSkillCompletion();
             RefreshModeSwitch();
             server.Stop();

@@ -2491,6 +2491,14 @@
                         ToolTip="Copy the primary PC's model presets for its shared models, named &quot;… (Primary PC)&quot;" />
                         <TextBlock Text="Connected, the Remote API page lists the primary PC's models under Primary PC, for any agent."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <!-- Remote mode (MainWindow.Modes.cs RemoteModeToggle_Click): this PC's own Remote position in the mode switch; device-only -->
+                        <DockPanel Margin="0,22,0,0">
+                            <ToggleButton x:Name="RemoteModeToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="RemoteModeToggle_Click" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Remote mode" />
+                            <TextBlock Text="Remote mode" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Text="Lets this PC run the primary's chats in Remote mode. Off hides Remote from the mode switch."
+                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Local API (MainWindow.LocalApi.cs, LocalApi.cs): an OpenAI-compatible server on 127.0.0.1 for this PC's own programs -->
                         <TextBlock Text="Local API for my apps" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />

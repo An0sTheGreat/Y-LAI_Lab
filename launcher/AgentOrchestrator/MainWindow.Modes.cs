@@ -31,8 +31,35 @@ public partial class MainWindow
         ModeRemote.IsChecked = mode == "remote";
         ModeSynced.IsEnabled = ConnectedToPrimary || mode == "synced";
         ModeRemote.IsEnabled = ConnectedToPrimary || mode == "remote";
+        ModeRemote.Visibility = _settings.RemoteMode ? Visibility.Visible : Visibility.Collapsed;
+        RemoteModeToggle.IsChecked = _settings.RemoteMode;
         RefreshSyncStatus(); // MainWindow.Sync.cs
         RemoteFollowMode(); // MainWindow.RemoteChat.cs: the list and chat view follow a switch to or from Remote
+    }
+
+    // Settings > Connections > Remote mode (device-only): off hides Remote from the switch and SwitchRefusal refuses it. Off while
+    // in Remote is the user's own switch to Synced (as SwitchMode's: no swap, no restart; RemoteFollowMode closes the remote
+    // chat); refused, the toggle staying on, while a turn runs. It governs only this PC's Remote, never other PCs' use of its API.
+    private void RemoteModeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var (on, before) = (RemoteModeToggle.IsChecked == true, (_settings.RemoteMode, _settings.SyncMode));
+        if (!on && InRemote)
+        {
+            if (SwitchWorking)
+            {
+                Toast(Profiles.WaitToSwitch, "#F7C873");
+                RefreshModeSwitch(); // the toggle back on
+                return;
+            }
+            _settings.SyncMode = "synced";
+        }
+        _settings.RemoteMode = on;
+        if (!_settings.TrySave())
+        {
+            (_settings.RemoteMode, _settings.SyncMode) = before;
+            Toast(_switchUnfinished ?? (_settings.Frozen ? "Restart the app before switching again" : "Could not save: settings.json could not be written"), "#FF667A");
+        }
+        RefreshModeSwitch();
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
@@ -41,11 +68,12 @@ public partial class MainWindow
         SwitchMode((string)((FrameworkElement)sender).Tag);
     }
 
+    // Whenever OnClosing would ask "Task running", which can keep this window open, Frozen, after the swap (a turn of the primary's too)
+    private bool SwitchWorking => ModelsWorking || _chatProcess is { HasExited: false } || _process is { HasExited: false };
+
     private void SwitchMode(string to)
     {
-        // working: whenever OnClosing would ask "Task running", which can keep this window open, Frozen, after the swap
-        var working = ModelsWorking || _chatProcess is { HasExited: false } || _process is { HasExited: false };
-        if (Profiles.SwitchRefusal(_settings.SyncMode, to, _settings.ShareModels, ConnectedToPrimary, working) is { } refused)
+        if (Profiles.SwitchRefusal(_settings.SyncMode, to, _settings.ShareModels, ConnectedToPrimary, SwitchWorking, _settings.RemoteMode) is { } refused)
         {
             Toast(refused, "#F7C873");
             return;
