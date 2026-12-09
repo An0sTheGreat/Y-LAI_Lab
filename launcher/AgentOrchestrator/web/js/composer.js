@@ -281,6 +281,7 @@ if (typeof document !== 'undefined') {
 
   // The / list: the PC's commands, then SKILLS (FAVORITE SKILLS with Show Favorites on), and the Show Favorites chip at the bottom left.
   function drawPop() {
+    if (!commands.length) loadCommands(); // the first fetch failed: try again, the next keystroke redraws
     const p = slashPop(box.value, opts, commands);
     pop.classList.toggle('hidden', !p || !p.commands.length && !p.skills.length && !p.on);
     if (!p) return;

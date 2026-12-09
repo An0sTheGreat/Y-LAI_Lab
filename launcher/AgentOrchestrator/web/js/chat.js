@@ -636,10 +636,9 @@ if (typeof document !== 'undefined') {
     draw(true);
   };
   sent = (ok, queued, notice) => {
-    if (!outbox) return;
-    if (!ok || queued || notice) { outbox = null; draw(false); } // failed (the text stays in the box) or queued (the queue chip says it)
-    if (notice) { msgs.append(h('p', { class: 'cmdnotice' }, notice)); msgs.scrollTop = msgs.scrollHeight; }
-    if (!ok || queued || notice) return;
+    if (outbox && (!ok || queued || notice)) { outbox = null; draw(false); } // failed (the text stays in the box) or queued (the queue chip says it)
+    if (notice) { msgs.append(h('p', { class: 'cmdnotice' }, notice)); msgs.scrollTop = msgs.scrollHeight; } // a new chat has no outbox, the notice still shows
+    if (!outbox || !ok || queued || notice) return;
     load(gen, null, true);
   };
 
