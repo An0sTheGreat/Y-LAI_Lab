@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 9f86220 — 2026-12-09
 ### Desktop App
 - Remote mode now shows the primary's web app inside the app: chats, code, Images, Skills, Memory, Basalt and Strata, files, browser and terminal, all on the primary. Switching back to Synced or Local closes it and frees its memory.
 
