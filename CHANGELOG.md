@@ -9,6 +9,7 @@ sections without the headings show as they are.
 ## Next publish
 ### Desktop App
 - A long chat on a Basalt model no longer stops with "exceeded the model's context length": Basalt fits the reply into the room left, and the app compacts sooner when it runs short.
+- Settings > Connections has a Remote mode switch: off hides Remote from the mode switch on this PC.
 
 ## 53295ba — 2026-12-09
 ### Desktop App

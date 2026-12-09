@@ -59,6 +59,7 @@ public partial class MainWindow : Window
             _settings.SyncMode = Profiles.Decide(_settings);
             _settings.Save();
         }
+        Profiles.Normalize(_settings); // Remote mode off with SyncMode "remote" (a hand edit)
         foreach (var (id, main) in _settings.ImageQuants)
             ImageGen.SetQuant(id, main); // the image models' picked quants
         InitializeComponent();

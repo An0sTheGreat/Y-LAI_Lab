@@ -211,6 +211,7 @@ public partial class MainWindow
         ["ShareToggle"] = "ShareModels", ["ShareCodeInput"] = "ShareHost", ["WebAppToggle"] = "WebAppOn", ["LocalApiToggle"] = "LocalApi",
         ["ModelsFoldersList"] = "ModelsFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
         ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork", ["MultiModelOptions"] = "MultiModel",
+        ["RemoteModeToggle"] = "RemoteMode",
     };
 
     // DeviceOnly members with no control in Settings (the self-test: every member is mapped above or listed here).

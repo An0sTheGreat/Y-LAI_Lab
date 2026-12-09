@@ -410,6 +410,8 @@ internal sealed class AppSettings
     public string ShareHost { get; set; } = "";
     // The mode this PC runs in (Profiles.cs): "local", "synced" or "remote"; "" = not decided yet (MainWindow sets it once with Profiles.Decide).
     public string SyncMode { get; set; } = "";
+    // Settings > Connections > Remote mode (MainWindow.Modes.cs): off hides Remote from this PC's mode switch. Device-only.
+    public bool RemoteMode { get; set; } = true;
     // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
     public string StrataCommand { get; set; } = "";
     public string StrataProfile { get; set; } = "";
