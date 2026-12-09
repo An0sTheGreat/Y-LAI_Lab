@@ -1249,3 +1249,6 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 :is(#workerpop, #workerchips) .pchip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent-light); }
 :is(#workerpop, #workerchips) .pickfoot { display: block; width: 100%; text-align: left; padding: 10px 8px 6px; font-size: 13px; color: var(--muted); }
 :is(#workerpop, #workerchips) .pickfoot:hover { color: var(--text); }
+
+/* a slash command's answer (chat.js sent): muted, gone at the next redraw */
+.cmdnotice { color: var(--muted); font-size: 13px; text-align: center; margin: 6px 0; }

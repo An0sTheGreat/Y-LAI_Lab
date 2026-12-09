@@ -66,10 +66,21 @@ public partial class MainWindow
     // A view with messages still queued queues the next one too (between a turn's end and SendQueued), so none jumps ahead.
     // interrupts (Enter, Send): in the running turn's view, InterruptWith; steers (Ctrl+Enter): queued and steered into it at once
     // (queued only when it takes none). Neither for a command: a turn of its own, it queues.
-    private void SendOrQueue(Conversation c, bool interrupts = false, bool steers = false)
+    // remote: the primary's own RemoteSend (RunLocalCommand answers in the conversation).
+    private void SendOrQueue(Conversation c, bool interrupts = false, bool steers = false, bool remote = false)
     {
         StopDictation(); // the phrase in progress still lands in the box, after this message
-        if (RunLocalCommand(c))
+        if (InRemote && !remote) // the primary's chat, slash commands too (MainWindow.RemoteChat.cs); nothing runs or saves on this PC
+        {
+            if (!c.IsCode && _remote is { Code: true })
+                ClearChatConversation(); // the Chat view is blank while a code chat shows: this is a new chat there
+            if (!c.IsCode || _remote is { Code: true })
+                Forget(SendToPrimary());
+            else // the Code view with none of the primary's code chats open: nothing here to send to
+                Toast($"Click to start a code chat on {_remotePrimary?.Name ?? "the primary"}, or open one of its code chats in the sidebar", "#F7C873", NewRemoteCodeChat);
+            return;
+        }
+        if (RunLocalCommand(c, remote))
             return;
         var behind = QueueOf(c).Count > 0;
         if (!Queues && !behind)

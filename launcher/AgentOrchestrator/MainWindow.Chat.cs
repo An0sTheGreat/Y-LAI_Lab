@@ -61,7 +61,7 @@ public partial class MainWindow
     // The saved conversation a reply or project run is using (null: none): it cannot be deleted meanwhile.
     private string? RunningId => _process is not null ? CodeConvOf(RunConv)?.Id : !_chatBusy ? null : _turn.IsCode ? CodeConvOf(_turn)?.Id : _parked is not null ? _parkedConv?.Id : _chatConv?.Id;
 
-    private bool ChatTurnShown => _chatBusy && !_turn.IsCode && _turn == _chat;
+    private bool ChatTurnShown => _chatBusy && !_remoteLive && !_turn.IsCode && _turn == _chat; // the primary's turn is never parked here
 
     private void ParkChatTurn()
     {
@@ -241,7 +241,9 @@ public partial class MainWindow
             c.Chip.IsEnabled = !_chatBusy; // typing (and attaching) stays open: Send queues while the models work
             c.Stop.Visibility = _chatBusy || runActive ? Visibility.Visible : Visibility.Collapsed;
             var hasInput = c.Input.Text.Trim().Length > 0 || AttachmentsOf(c).Count > 0;
-            c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput;
+            var away = _remoteOffline; // Remote with the primary away: greyed, the text kept (MainWindow.RemoteChat.cs)
+            c.Input.IsEnabled = !away;
+            c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput && !away;
             c.Send.Visibility = hasInput ? Visibility.Visible : Visibility.Collapsed;
             c.Send.ToolTip = mine ? "Interrupt (Enter): stops the reply and sends this, then it carries on; Ctrl+Enter steers it in instead"
                 : Queues ? "Queue (Enter): sent when the current reply finishes" : "Send (Enter)";
@@ -293,13 +295,14 @@ public partial class MainWindow
         LoadModelsButton.IsEnabled = !_chatBusy && !runActive && _loadingRole is null;
         CodeFoldersList.IsEnabled = AddCodeFolderButton.IsEnabled = !_chatBusy && !runActive;
         var hasMd = HasProjectMd();
-        var runs = IsProjectShown && _settings.WorkflowMode != "tandem"; // projects only, and no project runs in Tandem
+        var runs = IsProjectShown && _settings.WorkflowMode != "tandem" && !InRemote; // projects only, no project runs in Tandem, none on this PC in Remote
+        CodeChipBar.Visibility = InRemote ? Visibility.Collapsed : Visibility.Visible; // Remote: every Code chip is this PC's (settings, permissions, workers)
         CodeStartButton.Visibility = runs ? Visibility.Visible : Visibility.Collapsed;
         CodeStartButton.IsEnabled = !_chatBusy && !runActive && _workflowRoot is not null && hasMd && runs; // off: Ctrl+Enter starts nothing
         CodeProjectButton.Content = IsProjectShown ? "Project  \u25BE" : "Folders…";
         CodeStartButton.ToolTip = hasMd ? "Start or resume the project run in this folder (Ctrl+Enter)"
             : "This folder has no PROJECT.md: create one with a model or add one to start the project";
-        CodeProjectButton.IsEnabled = !_chatBusy && !runActive && SelectedProjectPath().Length > 0;
+        CodeProjectButton.IsEnabled = !_chatBusy && !runActive && SelectedProjectPath().Length > 0 && !InRemote;
     }
 
     // ---- worker menu (+ button and target chip)
@@ -374,6 +377,11 @@ public partial class MainWindow
     {
         var chip = (Button)sender;
         var c = ConvOf(sender);
+        if (chip == ChatTargetChip && _remote is { } r) // a remote chat: the primary's workers, picked there
+        {
+            (chip.ContextMenu = RemoteComposerMenu(chip, "worker", RemoteWorkers(r.Composer))).IsOpen = true;
+            return;
+        }
         (chip.ContextMenu = BuildPicker(chip, c)).IsOpen = true; // every workflow: its role columns (MainWindow.TandemPicker.cs)
     }
 
@@ -764,7 +772,9 @@ public partial class MainWindow
     {
         InterruptCall(); // in a call, the stop icon stops its speech too
         StopSpeaking();
-        if (_process is not null)
+        if (_remoteLive && _remote is { } remote) // the primary's turn (MainWindow.RemoteChat.cs)
+            Forget(StopPrimary(remote));
+        else if (_process is not null)
             Stop_Click(sender, e);
         else
             StopTurn();
@@ -824,6 +834,7 @@ public partial class MainWindow
         ClearConversation(_chat);
         _chatConv = null;
         _newChatGroup = null;
+        _remote = InRemote && _remotePrimary is { } p ? new(p.Name, p.Client, "") : null; // Remote: a new chat on the primary
         RefreshSidebarList();
     }
 
@@ -835,6 +846,11 @@ public partial class MainWindow
     {
         var parked = _parked is not null && _turn == _parked; // a turn's end while the user is in another chat
         var ui = parked ? _parked! : _chat;
+        if (!parked && _remote is not null) // the primary's chat: it saves there, never here
+        {
+            RefreshSidebarList();
+            return;
+        }
         if (!parked && _chatConv is null)
             StoreDo(() => _chatConv = NewStoredChat());
         if ((parked ? _parkedConv : _chatConv) is { } c)
@@ -862,6 +878,7 @@ public partial class MainWindow
     // While a chat replies, its view is parked and comes back when its chat is opened again.
     private void OpenChatConversation(string id)
     {
+        _remote = null; // this PC's own chat
         _newReplies.Remove(id); // its new reply is seen
         if (_chatConv?.Id != id)
             EndCall(); // another conversation: the call's chat is left as saved
@@ -1513,6 +1530,8 @@ public partial class MainWindow
     // partial: the reply's text so far (saved again while it streams, and when the app closes), kept before the note.
     private void SavePendingTurn(Conversation c, string text, string partial = "")
     {
+        if (c == _chat && _remote is not null) // the primary's chat: never saved here
+            return;
         _pendingSaved = Environment.TickCount64;
         var reply = partial.Trim().Length > 0 ? $"{partial.TrimEnd()}\n\n{InterruptedReply}" : InterruptedReply;
         var pending = new List<LauncherLogic.ChatMessage>(c.History);
@@ -1714,9 +1733,11 @@ public partial class MainWindow
                     DetachAnswer(toolReply);
                 Activate(role, "Using tools");
                 SetChatStatus($"{name} is working…"); // the tool has run (its result is shown); the model reads it next
-                BrowserFollowTool(Str(ev, "name"), ev.TryGetProperty("args", out var shown) && shown.ValueKind != JsonValueKind.String ? shown.GetRawText() : Str(ev, "args"), Str(ev, "result"));
+                if (!_remoteLive) // the primary's tool call is a line here: never this PC's browser, files or call step
+                    BrowserFollowTool(Str(ev, "name"), ev.TryGetProperty("args", out var shown) && shown.ValueKind != JsonValueKind.String ? shown.GetRawText() : Str(ev, "args"), Str(ev, "result"));
                 AddCodeTool(Str(ev, "name"), ev.TryGetProperty("args", out var args) && args.ValueKind != JsonValueKind.String ? args.GetRawText() : Str(ev, "args"), Str(ev, "result"));
-                CallStepDone(Str(ev, "name"), args.ValueKind is JsonValueKind.String or JsonValueKind.Undefined ? Str(ev, "args") : args.GetRawText(), Str(ev, "result"));
+                if (!_remoteLive)
+                    CallStepDone(Str(ev, "name"), args.ValueKind is JsonValueKind.String or JsonValueKind.Undefined ? Str(ev, "args") : args.GetRawText(), Str(ev, "result"));
                 break;
             // compacted: the engine summarized earlier steps to fit the context window; history_compacted: earlier messages,
             // before the turn (the summary is kept, so later turns send it in their place). Their print lines are in the log.

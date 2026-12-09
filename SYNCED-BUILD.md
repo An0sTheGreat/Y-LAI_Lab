@@ -1,11 +1,11 @@
 # Synced build: Local, Synced and Remote modes
 
-Status as of 2026-12-07: design approved by the owner (2026-12-04). Approach chosen: **1, one sync system run by the primary PC**.
+Status as of 2026-12-09: design approved by the owner (2026-12-04). Approach chosen: **1, one sync system run by the primary PC**.
 This document is the reference for the whole build. **Steps 1-3 are built and published** (section 13): records and
 `POST /share/sync`, the Local | Synced switch with its profiles, the primary badge and sync indicator, and settings, workers,
-presets, memory, skills, Knowledge feeds and the profile syncing through records. **Steps 4-6 are open**: Remote mode (the
-switch refuses it with "Remote mode comes in a later update"), synced inference routing as a whole, and the phone's
-Local/Synced picker (the phone lists and switches PCs only). Plans: `docs/superpowers/plans/2026-12-04-synced-build-part1.md`
+presets, memory, skills, Knowledge feeds and the profile syncing through records. **Step 5, Remote mode, is built**
+(plan `docs/superpowers/plans/2026-12-09-remote-mode.md`). **Steps 4 and 6 are open**: synced inference routing as a whole,
+and the phone's Local/Synced picker (the phone lists and switches PCs only). Plans: `docs/superpowers/plans/2026-12-04-synced-build-part1.md`
 (steps 1-2) and `2026-12-04-synced-build-step3.md`. For what the app does today, see the README.
 
 ## 1. Why
@@ -197,12 +197,12 @@ Each step leaves the app working and publishable - *my call*. Status as of 2026-
 
 1. **DONE.** **Records and the sync endpoint**: record store on every device, `POST /share/sync`, newest-wins merge, outbox,
    tests and a two-store smoke.
-2. **DONE.** **Profiles and the mode switch** (Local | Synced; Remote is refused until step 5): Local and Synced profiles (settings, workers, presets split by profile), the switch,
+2. **DONE.** **Profiles and the mode switch** (Local | Synced; Remote came in step 5): Local and Synced profiles (settings, workers, presets split by profile), the switch,
    first-join migration, the primary label, the sync indicator and panel.
 3. **DONE** (old endpoints still served, see 5.3). **Move the existing syncs onto records**: presets, workers, settings, then memory, skills, feeds, profile; remove the old
    endpoints once nothing uses them.
 4. **OPEN** (the pieces that exist, models, images and Strata shared from the primary, predate this build). **Synced inference routing**: workers, images and Strata on the primary; tools stay local; device-only list enforced.
-5. **OPEN, not started.** **Remote mode**: the remote chats design narrowed to the primary, the primary's chat list, the header strip.
+5. **DONE (2026-12-09).** **Remote mode**: the remote chats design narrowed to the primary, the primary's chat list, the header strip.
 6. **OPEN, not started** (the phone has no mode picker; only the Phone app additions in `docs/phone-app.md` exist). **Phone/tablet**: the device picker plus that device's Local/Synced choice (9a), primary label, sync state, any web
    endpoints the new records replace.
 

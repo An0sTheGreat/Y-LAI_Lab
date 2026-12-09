@@ -410,6 +410,7 @@ public partial class MainWindow
             ("POST", project + "rename" or project + "delete") => WebNotFound, // no id
             ("POST", _) when path.StartsWith(project) && path.EndsWith("/rename") => await Dispatcher.InvokeAsync(() => WebRenameProject(path[project.Length..^"/rename".Length], WebBody(body))),
             ("POST", _) when path.StartsWith(project) && path.EndsWith("/delete") => await Dispatcher.InvokeAsync(() => WebDeleteProject(path[project.Length..^"/delete".Length])),
+            ("GET", "/api/commands") => await Dispatcher.InvokeAsync(WebCommands),
             ("GET", "/api/skills") => await await Dispatcher.InvokeAsync(WebSkillsAsync),
             ("GET", "/api/skill") => await Dispatcher.InvokeAsync(() => WebSkill(query.GetValueOrDefault("key"))),
             ("POST", "/api/skills/set") => await Dispatcher.InvokeAsync(() => WebSetSkill(WebBody(body))),
@@ -768,13 +769,26 @@ public partial class MainWindow
     // ponytail: the peers are those of the last status read (at start and every 5 minutes); a PC added since shows up at the next.
     private async Task<object> WebPcs()
     {
-        var (tailnet, probe) = (_webTailnet, _webProbe);
-        var peers = tailnet?.MyWindowsPcs.Where(p => p.DnsName.Length > 0).ToList() ?? [];
-        var answers = await Task.WhenAll(peers.Select(p => probe(p.DnsName, CancellationToken.None)));
-        return peers.Select((p, i) => new { pc = (answers[i] as JsonObject)?["pc"]?.ToString() ?? p.Name, dnsName = p.DnsName, online = answers[i] is JsonObject, self = false,
-                primary = (answers[i] as JsonObject)?["primary"]?.GetValueKind() == System.Text.Json.JsonValueKind.True })
+        var tailnet = _webTailnet;
+        return (await ProbePcs(tailnet)).Select(p => new { pc = PcName(p), dnsName = p.Pc.DnsName, online = p.Hello is not null, self = false, primary = IsPrimary(p.Hello) })
             .Prepend(new { pc = Environment.MachineName, dnsName = tailnet?.DnsName ?? "", online = true, self = true, primary = _settings.ShareModels }).ToList();
     }
+
+    // The owner's other Windows PCs on the tailnet, each with its /api/hello (null: no answer), all asked at once.
+    private async Task<List<(Tailscale.Device Pc, JsonObject? Hello)>> ProbePcs(Tailscale.State? tailnet)
+    {
+        var probe = _webProbe;
+        var peers = tailnet?.MyWindowsPcs.Where(p => p.DnsName.Length > 0).ToList() ?? [];
+        var answers = await Task.WhenAll(peers.Select(p => probe(p.DnsName, CancellationToken.None)));
+        return peers.Select((p, i) => (p, answers[i] as JsonObject)).ToList();
+    }
+
+    private static string PcName((Tailscale.Device Pc, JsonObject? Hello) p) => p.Hello?["pc"]?.ToString() ?? p.Pc.Name;
+    private static bool IsPrimary(JsonObject? hello) => hello?["primary"]?.GetValueKind() == System.Text.Json.JsonValueKind.True;
+
+    // Remote mode's host: the PC whose hello says primary (the tailnet as this PC's phone app last read it, else read now); null when none answers so.
+    internal async Task<(string Name, string DnsName)?> FindPrimaryAsync() =>
+        (await ProbePcs(_webTailnet ?? await _webStatus())).Where(p => IsPrimary(p.Hello)).Select(p => ((string, string)?)(PcName(p), p.Pc.DnsName)).FirstOrDefault();
 
     private (int, object) WebConversations()
     {
@@ -951,6 +965,15 @@ public partial class MainWindow
     // ready (no HTTPS certificates), the switch stays on with the reason and nothing runs; ready, on starts the server on a free
     // loopback port, publishes that port, saves WebAppOn and shows the address and its QR code; the owner gets the page, anyone
     // else 403, and a same-tailnet origin reaches the API; off stops the server, turns Serve off and saves WebAppOn off.
+    // GET /api/commands: the "/" list of this PC's own message box (its commands with their words, then its skills), for the
+    // phone and another PC's desktop.
+    private (int, object) WebCommands() => (200, new
+    {
+        commands = Commands.Select(c => new { name = c.Name, help = c.Help, args = c.Args.Select(a => new { name = a.Name, help = a.Help }).ToList() }).ToList(),
+        skills = AllSkills().DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(s => new { name = s.Name, help = s.Description }).ToList(),
+    });
+
     internal async Task<bool> WebAppSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: {what}"); return false; }
@@ -1151,62 +1174,6 @@ public partial class MainWindow
             _settings.Save();
             RefreshWebApp();
         }
-    }
-
-    // An events stream read off a raw socket, so the framing is checked as sent: chunked, one `data:` frame or keepalive per chunk.
-    private sealed class SseClient : IDisposable
-    {
-        private readonly System.Net.Sockets.TcpClient _tcp = new();
-        private Stream _stream = Stream.Null;
-        public string Head = "";
-        public int KeepAlives;
-        public static readonly TimeSpan Within = TimeSpan.FromSeconds(10); // every read's deadline: keepalives never extend it
-
-        // `post`: a POST instead, whose Content-Length promises more than `post`, all it sends (WebApiSmoke: a body never read).
-        public static async Task<SseClient> Open(int port, string path, string? login = "smoke@example.com", string? site = null, string? post = null)
-        {
-            var c = new SseClient();
-            await c._tcp.ConnectAsync(System.Net.IPAddress.Loopback, port);
-            c._stream = c._tcp.GetStream();
-            var request = $"{(post is null ? "GET" : "POST")} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n" + (login is null ? "" : $"Tailscale-User-Login: {login}\r\n") +
-                (site is null ? "" : $"Sec-Fetch-Site: {site}\r\n") + (post is null ? "" : $"Content-Type: application/json\r\nContent-Length: {post.Length + 1000}\r\n") + "\r\n" + post;
-            await c._stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(request));
-            using var deadline = new CancellationTokenSource(Within);
-            for (string line; (line = await c.Line(deadline.Token)).Length > 0;)
-                c.Head += line + "\r\n";
-            return c;
-        }
-
-        private async Task<string> Line(CancellationToken deadline)
-        {
-            var bytes = new List<byte>();
-            var one = new byte[1];
-            while (await _stream.ReadAsync(one, deadline) == 1 && one[0] != '\n')
-                bytes.Add(one[0]);
-            return System.Text.Encoding.ASCII.GetString(bytes.ToArray()).TrimEnd('\r');
-        }
-
-        // The next event by the deadline (keepalives counted and skipped); throws when a chunk is not exactly one frame.
-        public async Task<JsonNode> Next(CancellationToken deadline)
-        {
-            while (true)
-            {
-                var size = Convert.ToInt32(await Line(deadline), 16);
-                var data = new byte[size + 2];
-                await _stream.ReadExactlyAsync(data, deadline);
-                var text = System.Text.Encoding.UTF8.GetString(data, 0, size);
-                if (text == WebServer.PingFrame)
-                {
-                    KeepAlives++;
-                    continue;
-                }
-                if (!text.StartsWith("data: ") || !text.EndsWith("\n\n") || text[..^2].Contains('\n'))
-                    throw new InvalidDataException($"not one frame: {text}");
-                return JsonNode.Parse(text[6..^2])!;
-            }
-        }
-
-        public void Dispose() => _tcp.Dispose();
     }
 
     // Live events (WebAppSmoke, while on), a chat turn on a stand-in engine whose deltas wait for gate files: the stream is
@@ -1446,7 +1413,7 @@ public partial class MainWindow
     // Sending (WebAppSmoke, while on), the window hidden, then minimized, and never shown by a route: a PNG uploaded into
     // pasted\ under a unique safe name and sent with "describe this" to a new chat on a stand-in engine (the reply in the stream,
     // the user message holding the picture); a second send leaves the minimized window minimized; 26 MB is 413 with its message;
-    // a file type Attach refuses is 400 and deleted; an attachment outside pasted\ and an empty message are 400; /compact goes and another slash command is 400; stop routes;
+    // a file type Attach refuses is 400 and deleted; an attachment outside pasted\ and an empty message are 400; every slash command runs (its answer the send's notice, its refusal a 409), and GET /api/commands lists them; stop routes;
     // the composer is read and written (saved, the desktop toggles following); send while a PC dialog is open is 409.
     private async Task<bool> WebSendSmoke(int port)
     {
@@ -1576,11 +1543,57 @@ public partial class MainWindow
                     return Fail($"{bad} was attached");
             if (await PostJson("/api/send", new { id, text = "  " }) is not (400, _) || _store.Get(id)?.Messages.Count != 4)
                 return Fail("an empty message, or a refused one, was sent");
-            // /compact summarizes this conversation and changes no setting: it goes; another slash command stays at the PC
+            // every slash command runs as typed at the PC: /compact goes to the engine; /ponytail sets the level, and what the PC
+            // shows as a toast is answered in the conversation (no popup left at the PC); the "/" list is the PC's own
             if (await PostJson("/api/send", new { id, text = "/compact keep the colours" }) is not (200, _) || !await Until(() => !_chatBusy))
                 return Fail("/compact was not sent");
-            if (await PostJson("/api/send", new { id, text = "/ponytail ultra" }) is not (400, { } slash) || slash["error"]?.ToString() != "Slash commands only work at the PC.")
-                return Fail("/ponytail ultra was not refused");
+            var level = _settings.Ponytail;
+            var keptCount = _store.Get(id)?.Messages.Count;
+            async Task<string?> LastSaid() => JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/conversation/{id}"))?["messages"]?.AsArray().LastOrDefault()?["text"]?.ToString();
+            // the answer is the 200's notice, never history (as a toast at the PC)
+            var ultra = await PostJson("/api/send", new { id, text = "/ponytail ultra" });
+            if (ultra is not (200, { } u2) || u2["notice"]?.ToString() != "Ponytail ultra: on from the next message" || _settings.Ponytail != "ultra" || AppSettings.Load().Ponytail != "ultra" ||
+                _store.Get(id)?.Messages.Count != keptCount)
+                return Fail($"/ponytail ultra: {ultra.Status} {ultra.Body?.ToJsonString()}, setting {_settings.Ponytail}, {_store.Get(id)?.Messages.Count} messages (were {keptCount}), last {await LastSaid()}");
+            // a refusal is the send's 409 with the PC's reason, nothing in the conversation
+            if (await PostJson("/api/send", new { id, text = "/ponytail loud" }) is not (409, { } loud) || loud["error"]?.ToString() != "Use /ponytail off, lite, full or ultra" ||
+                OwnedWindows.OfType<DialogShell>().Any() || _settings.Ponytail != "ultra" || _store.Get(id)?.Messages.Count != keptCount)
+                return Fail($"/ponytail loud: popups {OwnedWindows.OfType<DialogShell>().Count()}, last message {await LastSaid()}");
+            if (await PostJson("/api/send", new { id, text = $"/ponytail {(level is "" ? "off" : level)}" }) is not (200, _) || _settings.Ponytail != level)
+                return Fail($"/ponytail did not restore {level}: {_settings.Ponytail}");
+            // so is one while the conversation's own reply runs (/image waits for the GPU)
+            File.Delete(LauncherLogic.EngineFile(engine, "go"));
+            if (await PostJson("/api/send", new { id, text = "a long one" }) is not (200, _) || !await Until(() => _chatBusy))
+                return Fail("the long reply did not start");
+            var busyImage = await PostJson("/api/send", new { id, text = "/image cat" });
+            File.WriteAllText(LauncherLogic.EngineFile(engine, "go"), "");
+            if (!await Until(() => !_chatBusy) || busyImage is not (409, { } bi) ||
+                bi["error"]?.ToString() is not ("A reply or run is using the GPU: try /image when it finishes" or "Choose an image model in the Image Gen menu first"))
+                return Fail($"/image during the reply: {busyImage.Status} {busyImage.Body?.ToJsonString()}");
+            // /clear in a Code conversation whose reply runs, with unsaved worker edits at the PC: refused, never a popup at the PC
+            if (_store.Create("") is not { } coding)
+                return Fail("no Code conversation for /clear");
+            var (dirty, shownWorker, turn) = (_workerDirty, _shownWorker, _turn);
+            try
+            {
+                OpenCodeConversation(coding.Id);
+                (_shownWorker, _workerDirty, _turn, _chatBusy) = (_cards.First(), () => true, _code, true); // a Code reply running, as /clear sees it
+                var clear = await PostJson("/api/send", new { id = coding.Id, text = "/clear" });
+                if (clear is not (409, { } cl) || cl["error"]?.ToString() != "The PC has unsaved worker changes: save or discard them there, then /clear again" ||
+                    OwnedWindows.OfType<DialogShell>().Any() || _codeConv?.Id != coding.Id)
+                    return Fail($"/clear with unsaved worker edits: {clear.Status} {clear.Body?.ToJsonString()}, popups {OwnedWindows.OfType<DialogShell>().Count()}");
+            }
+            finally
+            {
+                (_shownWorker, _workerDirty, _turn, _chatBusy) = (shownWorker, dirty, turn, false);
+                CloseCodeConversation();
+                _store.Delete(coding.Id);
+            }
+            var catalog = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/commands"));
+            if (catalog?["commands"]?.AsArray().FirstOrDefault(c => c?["name"]?.ToString() == "ponytail") is not { } listed ||
+                listed["args"]?.AsArray().Select(a => a?["name"]?.ToString()).SequenceEqual(["off", "lite", "full", "ultra"]) != true || listed["help"]?.ToString() is not { Length: > 0 } ||
+                catalog["skills"] is not JsonArray)
+                return Fail($"the command catalog: {catalog?.ToJsonString()}");
             if (await PostJson("/api/stop", new { id }) is not (409, { } idle) || idle["error"]?.ToString() != "Nothing is running there.")
                 return Fail("stop while idle");
 

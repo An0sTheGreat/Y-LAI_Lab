@@ -207,7 +207,8 @@ export const follow = id => replaceScreen('chat', { id });
 let tap = null;
 export const tapEvents = fn => { tap = fn; };
 export let showIn = () => {};
-// The composer's send (composer.js): outgoing(id, text, paths) shows the message at once; sent(ok, queued) settles it.
+// The composer's send (composer.js): outgoing(id, text, paths) shows the message at once; sent(ok, queued, notice) settles it
+// (notice: a slash command's answer, a muted line until the chat is drawn again; never history).
 export let outgoing = () => {}, sent = () => {};
 
 if (typeof document !== 'undefined') {
@@ -634,9 +635,10 @@ if (typeof document !== 'undefined') {
     outbox = { message: { role: 'user', text, time: new Date().toISOString(), images: paths.map(picture) }, after: saved.length };
     draw(true);
   };
-  sent = (ok, queued) => {
-    if (!outbox) return;
-    if (!ok || queued) { outbox = null; draw(false); return; } // failed (the text stays in the box) or queued (the queue chip says it)
+  sent = (ok, queued, notice) => {
+    if (outbox && (!ok || queued || notice)) { outbox = null; draw(false); } // failed (the text stays in the box) or queued (the queue chip says it)
+    if (notice) { msgs.append(h('p', { class: 'cmdnotice' }, notice)); msgs.scrollTop = msgs.scrollHeight; } // a new chat has no outbox, the notice still shows
+    if (!outbox || !ok || queued || notice) return;
     load(gen, null, true);
   };
 

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -45,11 +46,26 @@ public partial class MainWindow
     // /clear: a new conversation where this one is (its folder and sidebar project), as the "+" buttons start one.
     // /ponytail [off|lite|full|ultra]: the global level (Settings > Ponytail); no word means full.
     // /image <prompt>: ImageCommand.
-    private bool RunLocalCommand(Conversation c)
+    // remote (RemoteSend: the phone or another PC): never a dialog at the PC. What the PC shows as a toast is also the send's
+    // notice (_remoteNotice), and a refusal is the send's 409 (_remoteRefused).
+    private bool RunLocalCommand(Conversation c, bool remote = false)
     {
+        void Tell(string text)
+        {
+            if (remote)
+                _remoteNotice = text;
+            Toast(text);
+        }
+        void Refuse(string text)
+        {
+            if (remote)
+                _remoteRefused = text;
+            else
+                Toast(text, "#F7C873");
+        }
         if (Regex.Match(c.Input.Text, @"\A\s*/image(?:\s+(.*))?\z", RegexOptions.IgnoreCase | RegexOptions.Singleline) is { Success: true } image)
         {
-            ImageCommand(c, image.Groups[1].Value.Trim());
+            ImageCommand(c, image.Groups[1].Value.Trim(), Refuse);
             return true;
         }
         var m = Regex.Match(c.Input.Text, @"\A\s*/(clear|ponytail)(?:\s+(\w*))?\s*\z", RegexOptions.IgnoreCase);
@@ -60,11 +76,11 @@ public partial class MainWindow
         {
             if (arg is not ("" or "off" or "lite" or "full" or "ultra"))
             {
-                Toast("Use /ponytail off, lite, full or ultra", "#F7C873");
+                Refuse("Use /ponytail off, lite, full or ultra");
                 return true;
             }
             c.Input.Clear();
-            SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg);
+            Tell(SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg));
             return true;
         }
         if (arg.Length > 0)
@@ -112,6 +128,8 @@ public partial class MainWindow
             }
             RefreshChatTarget();
         }
+        else if (remote && WorkerEditsUnsaved) // a new conversation would ask at the PC to discard them
+            Refuse("The PC has unsaved worker changes: save or discard them there, then /clear again");
         else if (_codeConv is { } busy) // a run or reply is using it: a new conversation beside it, as before
             NewCodeConversation(busy.Folder, _store.GroupOf(busy.Id));
         else
@@ -123,19 +141,23 @@ public partial class MainWindow
     // not asked. A turn of its own: the user's line, then a reply with the picture whose saved text is the ChatResult line (shown as
     // its caption), so later turns know the picture. Refused, as other commands run at once, while a reply or a run uses the GPU.
     // Painted on this PC with Keep both off: the chat model is unloaded first, as a turn's end does with Keep loaded off.
-    private void ImageCommand(Conversation c, string prompt)
+    private void ImageCommand(Conversation c, string prompt, Action<string> refuse)
     {
         if (prompt.Length == 0)
-            Toast("Use /image <prompt>", "#F7C873");
+            refuse("Use /image <prompt>");
         else if (ImageGen.ChatModel(_settings.ChatImage) is null)
-            Toast("Choose an image model in the Image Gen menu first", "#F7C873");
+            refuse("Choose an image model in the Image Gen menu first");
         else if (_chatBusy || _process is not null || _loadingRole is not null)
-            Toast("A reply or run is using the GPU: try /image when it finishes", "#F7C873");
+            refuse("A reply or run is using the GPU: try /image when it finishes");
         else if (ImageBusy)
-            Toast("The image generator is busy", "#F7C873");
+            refuse("The image generator is busy");
         else if (!c.IsCode || EnsureCodeConversation(SelectedProjectPath()))
             Forget(ImageTurn(c, c.Input.Text.Trim(), prompt));
     }
+
+    // RemoteSend's answer for a remote command (RunLocalCommand): its 200's notice (_remoteNotice) or its 409 (_remoteRefused).
+    // Neither goes into the conversation: as at the PC, a command's answer is never history.
+    private string? _remoteNotice, _remoteRefused;
 
     private async Task ImageTurn(Conversation c, string text, string prompt)
     {
@@ -177,15 +199,16 @@ public partial class MainWindow
     private void Ponytail_Checked(object sender, RoutedEventArgs e)
     {
         if (!_ponytailShowing && sender is RadioButton { Tag: string level } && level != _settings.Ponytail)
-            SetPonytail(level);
+            Toast(SetPonytail(level));
     }
 
-    private void SetPonytail(string level)
+    // Saves the level; what to tell the user.
+    private string SetPonytail(string level)
     {
         _settings.Ponytail = level;
         _settings.Save();
         RefreshPonytailSetting();
-        Toast(level.Length == 0 ? "Ponytail off" : $"Ponytail {level}: on from the next message");
+        return level.Length == 0 ? "Ponytail off" : $"Ponytail {level}: on from the next message";
     }
 
     // The matching commands and skills for the word at the caret, with what each does and which section it is in ("command",
@@ -193,12 +216,23 @@ public partial class MainWindow
     // (AppSettings.SlashFavoritesOnly) keeps only starred skills; hidden: how many matching skills it left out.
     private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret) => SkillMatches(text, caret, out _);
 
-    private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret, out int hidden)
+    // remote: the primary's list (RemoteCommands) in place of this PC's commands and skills.
+    private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret, out int hidden, JsonObject? remote = null)
     {
         hidden = 0;
-        if (CompletionToken(text, caret) is not var (start, _, head, typed))
+        if (CompletionToken(text, caret, ArgCommands(remote)) is not var (start, _, head, typed))
             return [];
         bool Fits(string n) => n.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && !n.Equals(typed, StringComparison.OrdinalIgnoreCase);
+        if (remote is not null)
+        {
+            static (string Name, string Help) Item(JsonObject o) => (o["name"]?.ToString() ?? "", o["help"]?.ToString() ?? "");
+            var cmds = Items(remote["commands"]);
+            if (head.Length > 1)
+                return Items(cmds.FirstOrDefault(c => head.Equals($"/{c["name"]} ", StringComparison.OrdinalIgnoreCase))?["args"])
+                    .Select(Item).Where(a => Fits(a.Name)).Select(a => (a.Name, a.Help, "")).ToList();
+            var theirs = head == "/" && start == 0 ? cmds.Select(Item).Where(c => Fits(c.Name)).Select(c => (c.Name, c.Help, "command")).ToList() : [];
+            return [.. theirs, .. Items(remote["skills"]).Select(Item).Where(s => Fits(s.Name)).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(s => (s.Name, s.Help, "skill"))];
+        }
         if (head.Length > 1) // a command's argument; the level on now is marked
             return Commands.First(c => head == $"/{c.Name} ").Args.Where(a => Fits(a.Name))
                 .Select(a => (a.Name, a.Help + (a.Name == (_settings.Ponytail is "" ? "off" : _settings.Ponytail) && head == "/ponytail " ? " (on now)" : ""), "")).ToList();
@@ -217,22 +251,24 @@ public partial class MainWindow
     // What completion replaces, for the caret at `caret`: text[Start..End] is the head ("/", "$" or "/command ") and the
     // whole word under the caret, Typed the part of it before the caret; null when the caret is not in or just after a
     // "/name" or "$name" that starts the text or follows whitespace, or a "/command arg" that starts the text.
-    internal static (int Start, int End, string Head, string Typed)? CompletionToken(string text, int caret)
+    // argCommands: the commands that take args (null: this PC's).
+    internal static (int Start, int End, string Head, string Typed)? CompletionToken(string text, int caret, IEnumerable<string>? argCommands = null)
     {
         caret = Math.Clamp(caret, 0, text.Length);
         var end = caret + Regex.Match(text[caret..], @"\A[\w.-]*").Length;
         if (SkillToken.Match(text[..caret]) is { Success: true } m)
             return (m.Index, end, m.Groups[1].Value, m.Groups[2].Value);
-        if (ArgToken.Match(text[..caret]) is { Success: true } a && Commands.Any(c => c.Name == a.Groups[1].Value.ToLowerInvariant() && c.Args.Length > 0))
+        if (ArgToken.Match(text[..caret]) is { Success: true } a &&
+            (argCommands ?? Commands.Where(c => c.Args.Length > 0).Select(c => c.Name)).Contains(a.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
             return (0, caret + Regex.Match(text[caret..], @"\A\w*").Length, $"/{a.Groups[1].Value.ToLowerInvariant()} ", a.Groups[2].Value);
         return null;
     }
 
     // The text with the word at the caret completed to `name` and one space after it (an existing one is kept), the rest
     // untouched, and the caret after that space; null when there is nothing to complete.
-    internal static (string Text, int Caret)? CompleteToken(string text, int caret, string name)
+    internal static (string Text, int Caret)? CompleteToken(string text, int caret, string name, IEnumerable<string>? argCommands = null)
     {
-        if (CompletionToken(text, caret) is not var (start, end, head, _))
+        if (CompletionToken(text, caret, argCommands) is not var (start, end, head, _))
             return null;
         var rest = text[end..];
         var done = text[..start] + head + name + " ";
@@ -273,6 +309,42 @@ public partial class MainWindow
         Check(CompleteToken("src/app", 7, "x") is null, "nothing to complete");
     }
 
+    private static IEnumerable<JsonObject> Items(JsonNode? items) => (items as JsonArray)?.OfType<JsonObject>() ?? [];
+
+    // The primary's commands that take args, for a remote list; null: this PC's.
+    private static IEnumerable<string>? ArgCommands(JsonObject? remote) =>
+        remote is null ? null : Items(remote["commands"]).Where(c => Items(c["args"]).Any()).Select(c => c["name"]?.ToString() ?? "");
+
+    // The Chat view's "/" list while a remote chat is open: the primary's /api/commands, fetched once per open chat and again
+    // while it is empty (as the phone); empty until it lands or when the fetch fails, never this PC's. Null: this PC's own list.
+    private JsonObject? RemoteCommands(TextBox input)
+    {
+        if (!InRemote || _remote is not { } r || input != ChatInput && !(input == CodeInput && r.Code)) // the Code view too, in a remote code chat
+            return null;
+        if (!r.CommandsFetching && !Items(r.Commands?["commands"]).Any() && !Items(r.Commands?["skills"]).Any())
+            _ = FetchRemoteCommands(r);
+        return r.Commands ?? new JsonObject();
+    }
+
+    private async Task FetchRemoteCommands(RemoteChat r)
+    {
+        r.CommandsFetching = true;
+        try
+        {
+            r.Commands = await r.Client.CommandsAsync();
+        }
+        catch (Exception) // the primary unreachable or a bad answer: no list, fetched again on the next "/"
+        {
+            return;
+        }
+        finally
+        {
+            r.CommandsFetching = false;
+        }
+        if (_remote == r && (ChatInput.IsKeyboardFocusWithin || _skillCompletionTest is not null))
+            RefreshSkillCompletion(ChatInput); // a "/" typed while it was fetching lists it now
+    }
+
     private void RefreshSkillCompletion(TextBox input)
     {
         if (_skillWatched.Add(input))
@@ -281,7 +353,7 @@ public partial class MainWindow
             // Moving the caret refilters or closes an open list; only typing opens one (so arrowing through lines does not).
             input.SelectionChanged += (_, _) => { if (_skillInput == input) RefreshSkillCompletion(input); };
         }
-        var names = SkillMatches(input.Text, input.CaretIndex, out var hidden);
+        var names = SkillMatches(input.Text, input.CaretIndex, out var hidden, RemoteCommands(input));
         // Show Favorites hiding every match still opens the list: its switch is there to turn off
         if (names.Count == 0 && hidden == 0 || !input.IsKeyboardFocusWithin && _skillCompletionTest is null)
         {
@@ -392,7 +464,7 @@ public partial class MainWindow
     private void CompleteSkill(TextBox input, string name)
     {
         CloseSkillCompletion();
-        if (CompleteToken(input.Text, input.CaretIndex, name) is not var (text, caret))
+        if (CompleteToken(input.Text, input.CaretIndex, name, ArgCommands(RemoteCommands(input))) is not var (text, caret))
             return;
         input.Text = text;
         input.CaretIndex = caret;

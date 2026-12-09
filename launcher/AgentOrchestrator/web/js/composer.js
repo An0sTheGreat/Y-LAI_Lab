@@ -6,19 +6,26 @@ import { h, icon } from './h.js';
 import { aspectOptions, flipRatio } from './util.js';
 
 /* ---------- pure ---------- */
-// The app's commands the / list offers besides the skills (the PC takes /compact from the phone).
-export const COMMANDS = [{ name: 'compact', help: 'Summarise this conversation now', insert: '/compact ' }];
-
 // The / pop-up's rows for the box's text: a "/" word alone at the start (a space closes it), prefix-matched; null = closed.
-// As the PC's list: COMMANDS first, then SKILLS by name (kind says which); favoritesOnly (Show Favorites) keeps only starred skills.
-// A skill is listed as /name but inserts $name (the desktop's other skill syntax): the PC refuses /name from the phone.
-export function slashMatches(text, skills, favoritesOnly = false) {
+// As the PC's list: its commands (GET /api/commands) first, then SKILLS by name (kind says which); favoritesOnly (Show
+// Favorites) keeps only starred skills. A skill is listed as /name but inserts $name (the desktop's other skill syntax).
+export function slashMatches(text, skills, favoritesOnly = false, commands = []) {
   const m = /^\/([\w.-]*)$/.exec(text);
   if (!m) return null;
   const q = m[1].toLowerCase(), fits = r => r.name.toLowerCase().startsWith(q);
   const listed = skills.filter(s => !favoritesOnly || s.favorite).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  return [...COMMANDS.filter(fits).map(c => ({ ...c, kind: 'command' })),
+  return [...commands.map(c => ({ name: c.name, help: c.help, insert: '/' + c.name + ' ', kind: 'command' })).filter(fits),
     ...listed.map(s => ({ name: s.name, help: s.description || (s.on ? 'Skill, on for this turn' : 'Skill'), insert: '$' + s.name + ' ', kind: 'skill' })).filter(fits)];
+}
+
+// The / pop-up's sections for the box's text, the composer's options (null: not loaded) and the PC's commands; null = closed.
+// hidden: the matching skills Show Favorites (on) leaves out.
+export function slashPop(text, opts, commands) {
+  const rows = opts && slashMatches(text, opts.skills, opts.favoritesOnly, commands);
+  if (!rows) return null;
+  const on = !!opts.favoritesOnly, skills = rows.filter(r => r.kind === 'skill');
+  return { on, commands: rows.filter(r => r.kind === 'command'), skills,
+    hidden: on ? slashMatches(text, opts.skills).filter(r => r.kind === 'skill').length - skills.length : 0 };
 }
 
 // The ↑↓ swap: the ratio flipped (portrait ⇄ landscape) and the typed boxes swapped.
@@ -94,10 +101,12 @@ if (typeof document !== 'undefined') {
   const chat = await import('./chat.js');
   const $ = s => document.querySelector(s);
   const box = $('#chatbox'), pop = $('#skillpop'), picker = $('#photoinput'), strip = $('#attachrow'), sendBtn = $('#sendbtn');
-  let opts = null, photos = [], sending = false; // photos: {name, path, url} (path null while uploading; url: a picture's local preview)
+  let opts = null, commands = [], photos = [], sending = false; // photos: {name, path, url} (path null while uploading; url: a picture's local preview)
   const drop = list => list.forEach(p => p.url && URL.revokeObjectURL(p.url)); // frees the previews
 
   // id: the open conversation, for its granted tools (none for a new one)
+  const loadCommands = () => api.get('/api/commands').then(c => { commands = c.commands; }, () => {}); // the / list's commands: the PC's own
+  loadCommands(); // once a page load, and again for another PC (ao:pc)
   const refresh = () => api.get('/api/composer' + (chat.chatId ? '?id=' + encodeURIComponent(chat.chatId) : '')).then(draw, () => {}); // quiet: the screens show the PC's own errors
   const set = body => api.post('/api/composer', { ...body, id: chat.chatId || '' }).then(draw, err => { fail(err); if (opts) draw(opts); });
 
@@ -270,20 +279,19 @@ if (typeof document !== 'undefined') {
     drawStrip();
   }
 
-  // The / list: COMMANDS, then SKILLS (FAVORITE SKILLS with Show Favorites on), and the Show Favorites chip at the bottom left.
+  // The / list: the PC's commands, then SKILLS (FAVORITE SKILLS with Show Favorites on), and the Show Favorites chip at the bottom left.
   function drawPop() {
-    const rows = opts && slashMatches(box.value, opts.skills, opts.favoritesOnly);
-    const on = !!opts?.favoritesOnly;
-    pop.classList.toggle('hidden', !rows || !rows.length && !on);
-    if (!rows) return;
+    if (!commands.length) loadCommands(); // the first fetch failed: try again, the next keystroke redraws
+    const p = slashPop(box.value, opts, commands);
+    pop.classList.toggle('hidden', !p || !p.commands.length && !p.skills.length && !p.on);
+    if (!p) return;
+    const { on, skills, hidden } = p;
     const pick = r => h('button', { onclick: () => { box.value = r.insert; box.focus(); box.dispatchEvent(new Event('input')); } }, h('b', null, '/' + r.name), h('small', null, r.help));
-    const commands = rows.filter(r => r.kind === 'command'), skills = rows.filter(r => r.kind === 'skill');
-    const hidden = on ? slashMatches(box.value, opts.skills).filter(r => r.kind === 'skill').length - skills.length : 0;
     const favs = h('button', { class: 'chip skillfav' + (on ? ' on' : ''), 'aria-pressed': String(on),
       onpointerdown: e => e.preventDefault(), // the box keeps its focus (and the list stays)
       onclick: () => set({ favoritesOnly: !on }).then(drawPop) }, icon('star', 'ic sm'), ' Show Favorites');
     pop.replaceChildren(
-      ...(commands.length ? [h('p', { class: 'skillpop-head' }, 'Commands'), ...commands.map(pick)] : []),
+      ...(p.commands.length ? [h('p', { class: 'skillpop-head' }, 'Commands'), ...p.commands.map(pick)] : []),
       ...(skills.length ? [h('p', { class: 'skillpop-head' }, on ? 'Favorite skills' : 'Skills'), ...skills.map(pick)]
         : on ? [h('p', { class: 'skillpop-none' }, opts.skills.some(s => s.favorite) ? `No favourite matches (${hidden} other skill${hidden === 1 ? '' : 's'})` : 'No favourites yet: star skills on the Skills page')] : []),
       h('div', { class: 'skillpop-foot' }, favs));
@@ -314,7 +322,7 @@ if (typeof document !== 'undefined') {
       fail(err);
       if (!box.value.trim()) { box.value = sentText; box.dispatchEvent(new Event('input')); }
       if (own) { photos = [...sentPhotos, ...photos]; drawStrip(); }
-    } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued); }
+    } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued, r?.notice); }
   }
 
   box.addEventListener('input', drawPop);
@@ -354,6 +362,6 @@ if (typeof document !== 'undefined') {
   document.querySelectorAll('[data-camera]').forEach(b => b.addEventListener('click', () => { closeOverlays(); camera.click(); }));
   camera.addEventListener('change', () => { upload([...camera.files]); camera.value = ''; });
   // A PC switch (main.js usePc): the options and the uploaded photos belong to the old PC.
-  document.addEventListener('ao:pc', () => { opts = null; drop(photos); photos = []; drawStrip(); });
+  document.addEventListener('ao:pc', () => { opts = null; commands = []; loadCommands(); drop(photos); photos = []; drawStrip(); });
   refresh();
 }

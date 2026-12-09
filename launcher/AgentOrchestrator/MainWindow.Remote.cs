@@ -88,8 +88,6 @@ public partial class MainWindow
                 mine.Add(path);
         if (text.Trim().Length == 0 && mine.Count == 0)
             return (400, new { error = "Empty message" });
-        if (text.TrimStart().StartsWith('/') && !System.Text.RegularExpressions.Regex.IsMatch(text, @"\A\s*/(image|compact)(\s|\z)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) // a slash command changes settings (RunLocalCommand): those stay at the PC; /image paints, /compact summarizes this conversation
-            return (400, new { error = "Slash commands only work at the PC." });
         if (DesktopDialogOpen())
             return DialogOpen;
         Conversation c;
@@ -114,14 +112,17 @@ public partial class MainWindow
         AttachmentsOf(c).Clear();
         AttachmentsOf(c).AddRange(mine);
         c.Input.Text = text;
-        SendOrQueue(c);
+        (_remoteNotice, _remoteRefused) = (null, null);
+        SendOrQueue(c, remote: true); // a slash command runs as typed at the PC: its answer is the 200's notice, its refusal a 409
         var sent = c.Input.Text != text || text.Length == 0 && AttachmentsOf(c).Count == 0; // sent or queued: the composer took it
         c.Input.Text = draft;
         AttachmentsOf(c).RemoveAll(mine.Contains); // not taken: they never stay in the desktop's composer
         if (AttachmentsOf(c).Count == 0)
             AttachmentsOf(c).AddRange(files);
         RefreshAttachments(c);
-        return sent ? (200, new { id = (c.IsCode ? _codeConv : _chatConv)?.Id, queued = QueueOf(c).Count > 0 })
+        if (_remoteRefused is { } refused)
+            return (409, new { error = refused });
+        return sent ? (200, new { id = (c.IsCode ? _codeConv : _chatConv)?.Id, queued = QueueOf(c).Count > 0, notice = _remoteNotice })
             : (409, new { error = "The app did not send it; see the desktop for why." });
     }
 

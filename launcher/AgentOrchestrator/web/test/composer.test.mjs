@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted, pickerModel, engineClass } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, slashPop, sendPayload, swapBody, drawGranted, pickerModel, engineClass } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -17,38 +17,45 @@ test('the size boxes show the box values (0 = empty), the effective size only as
   assert.deepEqual(sizeBoxes({ width: 0, height: 0, size: '' }), { width: '', height: '', hintWidth: '', hintHeight: '' });
 });
 
+const commands = [{ name: 'compact', help: 'Summarize this conversation now', args: [] }];
+const match = (text, list, favoritesOnly = false) => slashMatches(text, list, favoritesOnly, commands);
 const skills = [{ name: 'review', on: true }, { name: 'debug', on: false }, { name: 'Ponytail', on: false }];
 
 test("a lone / lists /compact first, then the skills by name, as the PC's list", () => {
-  assert.deepEqual(slashMatches('/', skills).map(r => r.name), ['compact', 'debug', 'Ponytail', 'review']);
-  assert.deepEqual(slashMatches('/', skills).map(r => r.kind), ['command', 'skill', 'skill', 'skill']);
+  assert.deepEqual(match('/', skills).map(r => r.name), ['compact', 'debug', 'Ponytail', 'review']);
+  assert.deepEqual(match('/', skills).map(r => r.kind), ['command', 'skill', 'skill', 'skill']);
+});
+
+test("the / list's commands are the PC's (GET /api/commands), none without it", () => {
+  assert.deepEqual(slashMatches('/p', [], false, [{ name: 'ponytail', help: 'Ponytail', args: [{ name: 'ultra', help: '' }] }]).map(r => [r.name, r.insert, r.kind]), [['ponytail', '/ponytail ', 'command']]);
+  assert.deepEqual(slashMatches('/', skills).map(r => r.kind), ['skill', 'skill', 'skill']);
 });
 
 test('a skill picked from the / list inserts $name; /compact inserts itself', () => {
-  assert.deepEqual(slashMatches('/', skills).map(r => r.insert), ['/compact ', '$debug ', '$Ponytail ', '$review ']);
+  assert.deepEqual(match('/', skills).map(r => r.insert), ['/compact ', '$debug ', '$Ponytail ', '$review ']);
 });
 
 test('Show Favorites keeps only starred skills; commands always show', () => {
   const starred = [{ name: 'review', favorite: true }, { name: 'debug' }];
-  assert.deepEqual(slashMatches('/', starred, true).map(r => r.name), ['compact', 'review']);
-  assert.deepEqual(slashMatches('/d', starred, true), []);
+  assert.deepEqual(match('/', starred, true).map(r => r.name), ['compact', 'review']);
+  assert.deepEqual(match('/d', starred, true), []);
 });
 
 test('a skill row shows its description when it has one', () => {
-  assert.deepEqual(slashMatches('/b', [{ name: 'blender', on: true, description: 'Drive Blender' }, { name: 'bare', on: false, description: '' }]).map(r => r.help),
+  assert.deepEqual(match('/b', [{ name: 'blender', on: true, description: 'Drive Blender' }, { name: 'bare', on: false, description: '' }]).map(r => r.help),
     ['Skill', 'Drive Blender']);
 });
 
 test('the / list filters by prefix, ignoring case', () => {
-  assert.deepEqual(slashMatches('/p', skills).map(r => r.name), ['Ponytail']);
-  assert.deepEqual(slashMatches('/co', skills).map(r => r.name), ['compact']);
-  assert.deepEqual(slashMatches('/zz', skills), []);
+  assert.deepEqual(match('/p', skills).map(r => r.name), ['Ponytail']);
+  assert.deepEqual(match('/co', skills).map(r => r.name), ['compact']);
+  assert.deepEqual(match('/zz', skills), []);
 });
 
 test('the / list is only for a / word at the start of the box', () => {
-  assert.equal(slashMatches('hi /re', skills), null);
-  assert.equal(slashMatches('/review now', skills), null);
-  assert.equal(slashMatches('', skills), null);
+  assert.equal(match('hi /re', skills), null);
+  assert.equal(match('/review now', skills), null);
+  assert.equal(match('', skills), null);
 });
 
 test('the send payload: a new chat sends id "", the text trimmed, the uploaded paths', () => {
@@ -142,4 +149,11 @@ test('Load: only the Lead column, and never on an API agent (as the PC)', () => 
 
 test("an engine's badge class", () => {
   assert.deepEqual(['Basalt', 'Strata', 'llama.cpp', 'API'].map(engineClass), ['eng basalt', 'eng strata', 'eng llamacpp', 'eng api']);
+});
+
+test("the / pop-up's sections: the PC's commands, then skills; closed until the options load", () => {
+  const p = slashPop('/', { skills, favoritesOnly: false }, commands);
+  assert.deepEqual([p.commands.map(r => r.name), p.skills.map(r => r.name), p.on, p.hidden], [['compact'], ['debug', 'Ponytail', 'review'], false, 0]);
+  assert.equal(slashPop('/', null, commands), null);
+  assert.deepEqual(slashPop('/', { skills: [{ name: 'review', favorite: true }, { name: 'debug' }], favoritesOnly: true }, commands).hidden, 1);
 });

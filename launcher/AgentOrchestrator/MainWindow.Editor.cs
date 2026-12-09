@@ -33,6 +33,11 @@ public partial class MainWindow
 
     private void Editor_Click(object sender, RoutedEventArgs e)
     {
+        if (_remote is { Code: true }) // the primary's files are read there, read-only (MainWindow.RemoteCode.cs)
+        {
+            ToggleRemoteCodePanel();
+            return;
+        }
         if (EditorPanel.IsVisible)
             ShowWorkerRail();
         else

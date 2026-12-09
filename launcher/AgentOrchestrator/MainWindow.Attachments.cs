@@ -43,7 +43,8 @@ public partial class MainWindow
         folder.ToolTip = c.IsCode ? "A folder the lead may read and edit, besides the project folder"
             : works ? "Work in a folder: the lead reads and edits it and the chat moves to Code" : "Its text files go with your message";
         menu.Items.Add(files);
-        menu.Items.Add(folder);
+        if (!InRemote) // Remote runs the primary's chats: a folder here would be this PC's
+            menu.Items.Add(folder);
         return menu;
     }
 

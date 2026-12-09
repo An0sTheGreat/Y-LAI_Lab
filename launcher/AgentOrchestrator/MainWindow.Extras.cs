@@ -39,6 +39,7 @@ public partial class MainWindow
         ChatResearchToggle.IsChecked = _settings.UseResearch;
         RefreshImageChip();
         RefreshVision();
+        ShowRemoteComposer(); // a remote chat's chips are the primary's
     }
 
     // The missing-tool prompt's grants. A tool's plain name, as the engine's TOOL_PLAIN (any other: its name, spaced).
@@ -58,15 +59,18 @@ public partial class MainWindow
             foreach (var old in row.Children.OfType<FrameworkElement>().Where(x => x.Tag is "granted").ToList())
                 row.Children.Remove(old);
             foreach (var tool in conv?.GrantedTools ?? [])
-            {
-                var name = ToolPlain(tool);
-                var chip = new ToggleButton { Content = name + "  ✕", IsChecked = true, Tag = "granted", ToolTip = $"Turned on for this conversation. Click to turn {name} off from the next message." };
-                chip.SetResourceReference(StyleProperty, "ChipToggle");
-                System.Windows.Automation.AutomationProperties.SetName(chip, "Turn off " + name);
-                chip.Click += (_, _) => Ungrant(conv!, tool);
-                row.Children.Add(chip);
-            }
+                row.Children.Add(GrantedChip(ToolPlain(tool), "Turned on for this conversation", () => Ungrant(conv!, tool)));
         }
+        ShowRemoteComposer();
+    }
+
+    private ToggleButton GrantedChip(string name, string on, Action off)
+    {
+        var chip = new ToggleButton { Content = name + "  ✕", IsChecked = true, Tag = "granted", ToolTip = $"{on}. Click to turn {name} off from the next message." };
+        chip.SetResourceReference(StyleProperty, "ChipToggle");
+        System.Windows.Automation.AutomationProperties.SetName(chip, "Turn off " + name);
+        chip.Click += (_, _) => off();
+        return chip;
     }
 
     // Removes a grant from the conversation and saves it: its next turn goes without the tool. False: it had none.
@@ -81,6 +85,11 @@ public partial class MainWindow
 
     private void ExtraToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (_remote is not null && ChatChipRow.Children.Contains((UIElement)sender)) // the primary's, never this PC's settings
+        {
+            SetRemoteComposer(new JsonObject { [(string)((FrameworkElement)sender).Tag] = ((ToggleButton)sender).IsChecked == true });
+            return;
+        }
         var on = ((ToggleButton)sender).IsChecked == true;
         switch (((FrameworkElement)sender).Tag as string)
         {
@@ -127,6 +136,7 @@ public partial class MainWindow
             toggle.ToolTip = sees ? "Send attached images and browser screenshots to the model" : "Vision is not supported for the selected model(s).";
         }
         FollowLeadVision(leads[0]?.Role ?? "", seeing[0]);
+        ShowRemoteComposer();
     }
 
     // The message box's Vision follows the Lead's own vision setting: set to it whenever the Lead or its setting changes; a click
@@ -239,9 +249,12 @@ public partial class MainWindow
                 : $"How much {EffortTarget(card!)} thinks before it answers" +
                   (sent != _settings.ChatEffort ? $" ({EffortLabel(_settings.ChatEffort)} is not one of its levels: it gets Default)" : "");
         }
+        ShowRemoteComposer();
     }
 
-    private void Effort_Click(object sender, RoutedEventArgs e) => BuildEffortMenu((FrameworkElement)sender).IsOpen = true;
+    private void Effort_Click(object sender, RoutedEventArgs e) =>
+        (sender == ChatEffortChip && _remote is { } r ? ChatEffortChip.ContextMenu = RemoteComposerMenu(ChatEffortChip, "effort", EffortChoices(RemoteEfforts(r.Composer)))
+            : BuildEffortMenu((FrameworkElement)sender)).IsOpen = true;
 
     // Only the levels the target's saved model takes, under a line naming it.
     private ContextMenu BuildEffortMenu(FrameworkElement target)

@@ -1335,20 +1335,19 @@
                                 </ToggleButton>
                             </StackPanel>
                         </Border>
-                        <!-- The mode this PC runs in (MainWindow.Modes.cs): a switch restarts the app with the other profile. The primary has no modes: its badge instead. -->
+                        <!-- The mode this PC runs in (MainWindow.Modes.cs): a switch restarts the app with the other profile (Synced and Remote share one). The primary has no modes: its badge instead. -->
                         <Border x:Name="ModeSwitch" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Padding="2" Background="{DynamicResource Card}"
                                 BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}">
                             <StackPanel Orientation="Horizontal">
                                 <ToggleButton x:Name="ModeLocal" Style="{StaticResource SegToggle}" Padding="9,4" Content="Local" Tag="local" Click="Mode_Click" AutomationProperties.Name="Local" />
                                 <ToggleButton x:Name="ModeSynced" Style="{StaticResource SegToggle}" Padding="9,4" Content="Synced" Tag="synced" Click="Mode_Click" AutomationProperties.Name="Synced" />
-                                <ToggleButton x:Name="ModeRemote" Style="{StaticResource SegToggle}" Padding="9,4" Content="Remote" Tag="remote" Click="Mode_Click" IsEnabled="False"
-                                              ToolTipService.ShowOnDisabled="True" ToolTip="Remote mode comes in a later update" AutomationProperties.Name="Remote" />
+                                <ToggleButton x:Name="ModeRemote" Style="{StaticResource SegToggle}" Padding="9,4" Content="Remote" Tag="remote" Click="Mode_Click" AutomationProperties.Name="Remote" />
                             </StackPanel>
                         </Border>
                         <TextBlock x:Name="PrimaryBadge" Text="★ Primary" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
                                    FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" ToolTip="This PC is the primary: its setup is the synced one" />
                     </Grid>
-                    <!-- The sync status (MainWindow.Sync.cs): the primary, the indicator (its panel on a click), and a banner while the primary is offline in Synced mode. -->
+                    <!-- The sync status (MainWindow.Sync.cs): the primary, the indicator (its panel on a click), and a banner while the primary is offline in Synced or Remote mode. -->
                     <StackPanel Grid.Row="1" Margin="12,0,12,4">
                         <TextBlock x:Name="PrimaryLineText" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="6,0,6,0" TextTrimming="CharacterEllipsis" />
                         <Button x:Name="SyncIndicator" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="6,3" Margin="0,2,0,0" Click="SyncIndicator_Click"
@@ -1374,6 +1373,8 @@
                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,12,12">
                             <!-- The saved Code conversations, built by RefreshSidebarList (MainWindow.Sidebar.cs). -->
+                            <!-- Remote mode (MainWindow.RemoteChat.cs): whose chats the list shows. -->
+                            <TextBlock x:Name="RemoteStrip" Visibility="Collapsed" FontSize="11" TextWrapping="Wrap" Margin="8,2,8,6" Foreground="{DynamicResource Muted}" />
                             <Grid x:Name="SidebarHost">
                                 <Border x:Name="SidebarGlide" Background="{DynamicResource HoverStrong}" CornerRadius="{DynamicResource ControlRadius}" VerticalAlignment="Top"
                                         Opacity="0" IsHitTestVisible="False" Height="0"><Border.RenderTransform><TranslateTransform /></Border.RenderTransform></Border>
@@ -1773,7 +1774,7 @@
                                     <TextBlock Text="&#xE74A;" Style="{StaticResource RailGlyph}" FontSize="14" Foreground="{DynamicResource Panel}" />
                                 </Button>
                             </Grid>
-                            <DockPanel Grid.Row="2" Margin="4,6,2,0">
+                            <DockPanel x:Name="CodeChipBar" Grid.Row="2" Margin="4,6,2,0"> <!-- hidden in Remote: every chip here is this PC's -->
                                 <Button x:Name="CodeTargetChip" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Background="{DynamicResource Hover}"
                                         Foreground="{DynamicResource TextPrimary}" FontSize="11" Padding="11,3" Cursor="Hand" Click="ChatTarget_Click" ToolTip="The lead (the Planner) answers and hands parts to your other workers; Options opens its model settings" />
                                 <Button x:Name="CodeEffortChip" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Background="{DynamicResource Hover}" Margin="0,0,6,0"
@@ -1941,6 +1942,33 @@
                             <TextBlock x:Name="TerminalMessage" Margin="12" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Visibility="Collapsed" />
                         </Grid>
                     </Border>
+                </DockPanel>
+            </Border>
+            <!-- A remote code chat's files, changes and run log, read from the primary (MainWindow.RemoteCode.cs); read-only, as the phone's -->
+            <Border x:Name="RemoteCodePanel" Grid.Column="3" Background="{DynamicResource Panel}" Visibility="Collapsed">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="17,17,17,8">
+                        <Button DockPanel.Dock="Left" Style="{StaticResource GhostButton}" Width="26" Height="26" Padding="0" Margin="-6,0,4,0"
+                                Click="RemoteCodeClose_Click" ToolTip="Close (back to the worker rail)" AutomationProperties.Name="Close the primary's files">
+                            <TextBlock Text="&#xE76C;" Style="{StaticResource RailGlyph}" FontSize="12" />
+                        </Button>
+                        <TextBlock x:Name="RemoteCodeTitle" Text="ON THE PRIMARY" Style="{StaticResource SectionHeader}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="10,0,10,10">
+                        <StackPanel Margin="7,0">
+                            <TextBlock x:Name="RemoteCodeNote" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8" Visibility="Collapsed" />
+                            <TextBlock Text="FILES" Style="{StaticResource SectionHeader}" Margin="0,4,0,4" />
+                            <TextBlock x:Name="RemoteFilesDir" FontSize="11.5" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
+                            <StackPanel x:Name="RemoteFilesList" />
+                            <TextBlock Text="CHANGES" Style="{StaticResource SectionHeader}" Margin="0,12,0,4" />
+                            <StackPanel x:Name="RemoteChangesList" />
+                            <TextBlock x:Name="RemoteViewTitle" Style="{StaticResource SectionHeader}" Margin="0,12,0,4" Visibility="Collapsed" />
+                            <TextBox x:Name="RemoteViewText" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="NoWrap" MaxHeight="420"
+                                     HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" />
+                            <TextBlock Text="RUN LOG" Style="{StaticResource SectionHeader}" Margin="0,12,0,4" />
+                            <TextBox x:Name="RemoteRunLog" IsReadOnly="True" IsReadOnlyCaretVisible="False" TextWrapping="Wrap" MaxHeight="320" VerticalScrollBarVisibility="Auto" />
+                        </StackPanel>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
             <!-- The right column (the browser aside): one activity dot per visible worker; hovering a dot shows its card (MainWindow.WorkerRail.cs) -->

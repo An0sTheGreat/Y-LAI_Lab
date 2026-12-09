@@ -7,12 +7,19 @@ using System.Windows;
 namespace AgentOrchestrator;
 
 // The mode switch at the top of the sidebar (SYNCED-BUILD.md): Local runs this device's own setup, Synced the one shared with the
-// primary (Remote comes later). Each mode's setup is a profile (Profiles.cs); a switch saves the outgoing one, writes the incoming
-// one into settings.json and the worker configs, and restarts the app on it. The primary has no modes: "★ Primary" instead.
+// primary, and Remote works inside the primary. Each mode's setup is a profile (Profiles.cs); a switch saves the outgoing one, writes
+// the incoming one into settings.json and the worker configs, and restarts the app on it. Synced and Remote share one profile, so a
+// switch between them only changes SyncMode. The primary has no modes: "★ Primary" instead.
 public partial class MainWindow
 {
-    // Connected to a primary: its host and the key to reach it (FeedsConnected adds "not in Local mode").
+    // Connected to a primary: its host and the key to reach it (FeedsConnected adds "uses the primary").
     private bool ConnectedToPrimary => !_settings.ShareModels && _settings.ShareHost.Length > 0 && WebKey(ModelShare.KeyEnv) is not null;
+
+    // Synced or Remote: this PC uses the primary (its syncs, its offline banner); both run on the synced profile.
+    private bool UsesPrimary => _settings.SyncMode is "synced" or "remote";
+
+    // Remote mode: chats, files and tools are the primary's (read again by each caller; no event).
+    private bool InRemote => !_settings.ShareModels && _settings.SyncMode == "remote";
 
     private void RefreshModeSwitch()
     {
@@ -23,7 +30,9 @@ public partial class MainWindow
         ModeSynced.IsChecked = mode == "synced";
         ModeRemote.IsChecked = mode == "remote";
         ModeSynced.IsEnabled = ConnectedToPrimary || mode == "synced";
+        ModeRemote.IsEnabled = ConnectedToPrimary || mode == "remote";
         RefreshSyncStatus(); // MainWindow.Sync.cs
+        RemoteFollowMode(); // MainWindow.RemoteChat.cs: the list and chat view follow a switch to or from Remote
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
@@ -43,6 +52,18 @@ public partial class MainWindow
         }
         if (_settings.SyncMode == to)
             return;
+        if (UsesPrimary && to is "synced" or "remote") // one profile (SYNCED-BUILD.md 2): no swap, no restart
+        {
+            var from = _settings.SyncMode;
+            _settings.SyncMode = to;
+            if (!_settings.TrySave()) // Frozen (a switch made, the restart pending), unreadable at start, or locked
+            {
+                _settings.SyncMode = from;
+                Toast(_switchUnfinished ?? (_settings.Frozen ? "Restart the app before switching again" : "Could not switch: settings.json could not be written"), "#FF667A");
+            }
+            RefreshModeSwitch();
+            return;
+        }
         if (to == "local" && !File.Exists(Profiles.PathOf("local")) &&
             AskDialog("Switch to Local", "Your synced setup is kept; Local uses this device's own", "Switch") is null)
             return;
@@ -154,9 +175,9 @@ public partial class MainWindow
             var next = AppSettings.Parse(Profiles.Overlay(current, settings).ToJsonString());
             next.Workers = workers.Workers;
             next.SyncMode = to;
-            // Back to Synced: the first feeds and skills syncs are a first join again (a union), so what Local added stays and what it
+            // Back to Synced or Remote: the first feeds and skills syncs are a first join again (a union), so what Local added stays and what it
             // deleted is not deleted on the primary (SkillsSynced only counts while SkillsSyncedHost is the primary's).
-            if (to == "synced")
+            if (to is "synced" or "remote")
             {
                 next.FeedsSyncedHost = "";
                 next.SkillsSyncedHost = "";
@@ -216,16 +237,17 @@ public partial class MainWindow
         return true;
     }
 
-    // --ui-smoke: the switch on a fresh data folder (no ShareHost): Local, Synced unavailable, Remote not yet. Then, in that scratch
-    // folder, the badge on a primary, and the swap: Synced (Gold) to Local, Oled there, back to Synced. Synchronous: no tick runs a
-    // sync against the made-up primary meanwhile. A Synced skill deleted in Local is still there back in Synced.
+    // --ui-smoke: the switch on a fresh data folder (no ShareHost): Local, Synced and Remote unavailable. Then, in that scratch
+    // folder, the badge on a primary, Synced to Remote and back (no swap), and the swap: Synced (Gold) to Local, Oled there, to Remote
+    // and back, then back to Synced. Synchronous: no tick runs a sync against the made-up primary meanwhile. A Synced skill deleted in
+    // Local is still there back in Synced.
     private bool ModeSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: mode switch: {what}"); return false; }
         if (ModeLocal is null || ModeSynced is null || ModeRemote is null)
             return Fail("ModeLocal, ModeSynced and ModeRemote exist");
         if (ModeRemote.IsEnabled)
-            return Fail("Remote is not enabled");
+            return Fail("a fresh folder (not connected): Remote is unavailable");
         if (ModeLocal.IsChecked != true || ModeSynced.IsEnabled)
             return Fail($"a fresh folder is Local with Synced unavailable (local {ModeLocal.IsChecked}, synced enabled {ModeSynced.IsEnabled})");
         if (SyncIndicatorText.Text != "Local mode · not syncing" || SyncIndicator.Visibility != Visibility.Visible)
@@ -255,6 +277,24 @@ public partial class MainWindow
             RefreshModeSwitch();
             if (ModeSynced.IsChecked != true || !ModeSynced.IsEnabled || !FeedsConnected)
                 return Fail("connected in Synced: Synced shows and the memory, feeds and skills syncs run");
+            if (!ModeRemote.IsEnabled)
+                return Fail("connected: Remote is available");
+            // Synced and Remote share the synced profile: a switch between them only changes SyncMode, with no swap and no restart
+            string[] Entries() => Directory.Exists(Profiles.Folder) ? Directory.GetFileSystemEntries(Profiles.Folder, "*", SearchOption.AllDirectories) : [];
+            var entries = Entries();
+            _syncOffline = true; // the primary not answering
+            RefreshSyncStatus();
+            var syncedBanner = PrimaryOfflineBanner.Visibility == Visibility.Visible;
+            SwitchMode("remote");
+            if (_settings.SyncMode != "remote" || !InRemote || !UsesPrimary || _settings.Frozen || Saved("SyncMode") != "remote" || ModeRemote.IsChecked != true
+                || !FeedsConnected || !Entries().SequenceEqual(entries) || !File.Exists(skill))
+                return Fail($"Synced to Remote changes only SyncMode (mode {_settings.SyncMode}, saved {Saved("SyncMode")}, frozen {_settings.Frozen}): no profile swap, no restart, the syncs run");
+            if (!syncedBanner || PrimaryOfflineBanner.Visibility != Visibility.Visible)
+                return Fail($"the primary offline banner shows in Remote as in Synced (synced {syncedBanner}, remote {PrimaryOfflineBanner.Visibility})");
+            _syncOffline = false;
+            SwitchMode("synced");
+            if (_settings.SyncMode != "synced" || InRemote || _settings.Frozen || Saved("SyncMode") != "synced" || ModeSynced.IsChecked != true || !Entries().SequenceEqual(entries))
+                return Fail("Remote back to Synced changes only SyncMode");
             if (!SwapProfiles("local") || !_settings.Frozen || Saved("Theme") != "Gold" || Saved("SyncMode") != "local" || Saved("ShareHost") != "100.64.0.1")
                 return Fail("the first switch to Local starts from the synced setup and keeps ShareHost");
             if (!File.Exists(skill) || !File.Exists(Path.Combine(Profiles.StoreFolder("synced"), "skills", "smoke-mode-skill", "SKILL.md")))
@@ -271,6 +311,20 @@ public partial class MainWindow
             _storesOne.Release(); // a switch keeps the stores' lock: this window closes
             if (FeedsConnected)
                 return Fail("Local mode stops the memory, feeds and skills syncs");
+            // Local to Remote swaps the synced profile in (synced.json and its stores), as Local to Synced does; Remote to Local swaps it out
+            if (!SwapProfiles("remote") || !_settings.Frozen || Saved("Theme") != "Gold" || Saved("ShareHost") != "100.64.0.1" || Saved("SyncMode") != "remote")
+                return Fail($"Local to Remote: the synced profile's Gold and the ShareHost (theme {Saved("Theme")}, host {Saved("ShareHost")}, mode {Saved("SyncMode")})");
+            if (Saved("FeedsSyncedHost") != "" || Saved("SkillsSyncedHost") != "")
+                return Fail("Local to Remote: the feeds and skills syncs start as a first join");
+            if (!File.Exists(skill) || File.ReadAllText(skill) != "synced skill" || File.Exists(Path.Combine(Profiles.Folder, "remote.json")))
+                return Fail("Local to Remote brings the synced stores back, with no remote profile of its own");
+            (_settings.Frozen, _settings.SyncMode, _settings.Theme) = (false, "remote", "Gold"); // the restarted app, in Remote
+            _storesOne.Release();
+            if (!SwapProfiles("local") || Saved("Theme") != "Oled" || Saved("SyncMode") != "local" || File.Exists(skill)
+                || !File.Exists(Path.Combine(Profiles.StoreFolder("synced"), "skills", "smoke-mode-skill", "SKILL.md")) || Directory.Exists(Path.Combine(Profiles.Folder, "remote")))
+                return Fail($"Remote to Local: Local's Oled, and the synced stores kept in StoreFolder(synced) (theme {Saved("Theme")})");
+            (_settings.Frozen, _settings.SyncMode, _settings.Theme) = (false, "local", "Oled"); // the restarted app, in Local again
+            _storesOne.Release();
             if (!SwapProfiles("synced") || Saved("Theme") != "Gold" || Saved("ShareHost") != "100.64.0.1" || Saved("SyncMode") != "synced")
                 return Fail($"back to Synced: its own Gold and the ShareHost (theme {Saved("Theme")}, host {Saved("ShareHost")})");
             if (Saved("FeedsSyncedHost") != "" || Saved("SkillsSyncedHost") != "")
@@ -320,7 +374,7 @@ public partial class MainWindow
                 _storesOne.Release();
             loadFailed.SetValue(_settings, false);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
-            _settings.Frozen = false;
+            (_settings.Frozen, _syncOffline) = (false, false);
             (_settings.Theme, _settings.ShareHost, _settings.SyncMode, _settings.ShareModels, _settings.FeedsSyncedHost, _settings.SkillsSyncedHost) = saved;
             _settings.Save();
             try { Directory.Delete(Profiles.Folder, true); } catch (IOException) { }

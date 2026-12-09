@@ -388,9 +388,8 @@ public partial class MainWindow
             CloseCodeConversation();
         RefreshCodeFolders();
         var usable = LauncherLogic.FolderUsable(shown);
-        CodeFolderText.Text = shown.Length == 0 ? "No folder" : Path.GetFileName(shown.TrimEnd('\\', '/')) is { Length: > 0 } name ? name : shown;
-        CodeFolderText.ToolTip = shown.Length == 0 ? null : shown;
-        CodeAddFolder.Visibility = shown.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowCodeFolderName(_remote is { Code: true } remote ? remote.Folder : shown); // a code chat of the primary's: its folder there
+        CodeAddFolder.Visibility = shown.Length == 0 && !InRemote ? Visibility.Visible : Visibility.Collapsed;
         // a folder that is gone: the conversation still opens and chats without it until another is chosen
         CodeFolderMissingText.Text = $"Folder not found: {shown}";
         CodeFolderMissingBar.Visibility = shown.Length > 0 && !usable ? Visibility.Visible : Visibility.Collapsed;
@@ -405,9 +404,18 @@ public partial class MainWindow
         CodeEmptyInfo.ToolTip = noMd ? CodeEmptyText.Text : null;
         CodeEmptyInfo.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyText.Visibility = noMd ? Visibility.Collapsed : Visibility.Visible;
+        if (InRemote) // no folder of this PC's: the primary's (BrowseRemoteFolders)
+            (CodeEmptyTitle.Text, CodeEmptyText.Text) = ("New code chat", $"Code chats run on {_remotePrimary?.Name ?? "the primary"} in Remote: pick one of its folders, or open one of its code chats in the sidebar.");
+        CodeEmptyChoose.Content = InRemote ? "New code chat…" : "Add a folder…";
         CodeEmptyChoose.Visibility = !usable ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         RefreshChatInput(); // the Project menu needs a folder; Start project needs PROJECT.md
+    }
+
+    private void ShowCodeFolderName(string folder)
+    {
+        CodeFolderText.Text = folder.Length == 0 ? "No folder" : Path.GetFileName(folder.TrimEnd('\\', '/')) is { Length: > 0 } name ? name : folder;
+        CodeFolderText.ToolTip = folder.Length == 0 ? null : folder;
     }
 
     // The open conversation is a project (+ New Project) and Settings has Projects on: only then the project UI (Start
@@ -420,7 +428,13 @@ public partial class MainWindow
     // A cheap check, repeated on every refresh: the user may add or delete the file outside the app.
     private bool HasProjectMd() => SelectedProjectPath() is { Length: > 0 } folder && File.Exists(Path.Combine(folder, "PROJECT.md"));
 
-    private void CodeChooseFolder_Click(object sender, RoutedEventArgs e) => ChooseCodeFolder();
+    private void CodeChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (InRemote) // never this PC's folder dialog: the primary's folders
+            NewRemoteCodeChat();
+        else
+            ChooseCodeFolder();
+    }
 
     // Add a folder (CodeAddFolder, the empty state's) or Choose a folder (CodeFolderMissing): the open conversation works
     // in the picked folder from now on, with its tools, PROJECT.md and Start project.
@@ -954,7 +968,7 @@ public partial class MainWindow
     // without one nothing starts and no model is asked to write it; the user adds it (with a model, Add PROJECT.md… or the template).
     private void StartCodeProject()
     {
-        if (!IsProjectShown || _settings.WorkflowMode == "tandem") // a regular chat, Projects off or Tandem: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
+        if (InRemote || !IsProjectShown || _settings.WorkflowMode == "tandem") // Remote (runs are the primary's), a regular chat, Projects off or Tandem: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
             return;
         if (_startProjectHook is { } hook)
         {
