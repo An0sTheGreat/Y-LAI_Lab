@@ -49,6 +49,8 @@ public partial class MainWindow
 
     private void Browser_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteWorkspace("browser"))
+            return;
         if (BrowserPanel.IsVisible)
             CloseBrowser();
         else

@@ -33,6 +33,8 @@ public partial class MainWindow
 
     private void Editor_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteWorkspace("files"))
+            return;
         if (_remote is { Code: true }) // the primary's files are read there, read-only (MainWindow.RemoteCode.cs)
         {
             ToggleRemoteCodePanel();

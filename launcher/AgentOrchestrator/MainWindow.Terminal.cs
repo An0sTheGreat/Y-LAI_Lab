@@ -26,6 +26,8 @@ public partial class MainWindow
 
     private void Terminal_Click(object sender, RoutedEventArgs e)
     {
+        if (RemoteWorkspace("terminal"))
+            return;
         if (TerminalPanel.IsVisible)
             ShowWorkerRail();
         else

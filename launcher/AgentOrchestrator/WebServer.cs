@@ -259,11 +259,12 @@ internal sealed class WebServer
     // The page may call (connect-src) and show pictures from (img-src: another PC's /api/file) the owner's PCs, no other site;
     // blob: is the page's own object URLs (the browser pane's screenshot is fetched, then shown as one). 'self' never covers blob:.
     // media-src: read-aloud plays each clip as a blob: URL and unlocks the player with a data: one. Scripts stay 'self' only
-    // (the dictation worklet is a file, web/js/dictate-worklet.js).
+    // (the dictation worklet is a file, web/js/dictate-worklet.js). style-src-elem 'unsafe-inline': xterm.js (the wide terminal)
+    // draws its colours and cell sizes through <style> elements it writes.
     internal static string Csp(IReadOnlyList<string> origins)
     {
         var sources = string.Join(' ', origins.Prepend("'self'"));
-        return "default-src 'self'; style-src-attr 'unsafe-inline'" + (origins.Count == 0 ? "" : $"; connect-src {sources}") + $"; img-src {sources} blob:; media-src 'self' blob: data:";
+        return "default-src 'self'; style-src-attr 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline'" + (origins.Count == 0 ? "" : $"; connect-src {sources}") + $"; img-src {sources} blob:; media-src 'self' blob: data:";
     }
 
     // The embedded file for a request path ("/" is index.html) and its content type; null for anything not embedded.
@@ -271,7 +272,8 @@ internal sealed class WebServer
     {
         if (!path.StartsWith('/') || path.Contains("..") || path.Contains('\\'))
             return null;
-        var resource = "web" + (path == "/" ? "/index.html" : path);
+        // the desktop terminal panel's xterm.js, served as is for the web app's wide terminal (tools.js loads it on first show)
+        var resource = path is "/vendor/xterm.js" or "/vendor/xterm.css" or "/vendor/addon-fit.js" ? path[8..] : "web" + (path == "/" ? "/index.html" : path);
         return typeof(WebServer).Assembly.GetManifestResourceInfo(resource) is null ? null : (resource, ContentType(resource));
     }
 
@@ -335,7 +337,9 @@ internal sealed class WebServer
         Check(Asset("/") is ("web/index.html", var html) && html.StartsWith("text/html") && Asset("/styles.css") is (_, var css) && css.StartsWith("text/css") &&
             Asset("/assets/fonts/Geist-Variable.woff2") is (_, "font/woff2") && Asset("/manifest.webmanifest") is (_, "application/manifest+json") &&
             Asset("/icons/icon-192.png") is (_, "image/png") && ContentType("x.json") == "application/json" &&
-            Asset("/sw.js") is (_, var sw) && sw.StartsWith("text/javascript"), "assets");
+            Asset("/sw.js") is (_, var sw) && sw.StartsWith("text/javascript") && Asset("/vendor/xterm.js") is ("xterm.js", var xjs) && xjs.StartsWith("text/javascript") &&
+            Asset("/vendor/xterm.css") is ("xterm.css", var xcss) && xcss.StartsWith("text/css") && Asset("/vendor/addon-fit.js") is ("addon-fit.js", _) &&
+            Asset("/vendor/AgentOrchestrator.g.resources") is null && Csp([]).Contains("style-src-elem 'self' 'unsafe-inline'"), "assets");
         Check(AllowHeaders.Split(", ").Order().SequenceEqual(["Content-Type", "X-File-Name"]), "preflight headers: " + AllowHeaders);
         (string, byte[])[] files = [("web/a.js", [1, 2]), ("web/b.css", [3])], edited = [("web/a.js", [1, 2]), ("web/b.css", [4])];
         Check(ShellHash(files) == ShellHash(files.Reverse()) && ShellHash(files) != ShellHash(edited) &&

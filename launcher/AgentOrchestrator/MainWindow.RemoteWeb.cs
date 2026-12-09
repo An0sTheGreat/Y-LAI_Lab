@@ -28,6 +28,9 @@ public partial class MainWindow
             return;
         SidePane.Visibility = MainView.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
         RemoteWebHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        TerminalButton.ToolTip = on ? "The primary's terminal" : "Terminal: PowerShell in the chat's folder"; // as in MainWindow.xaml
+        EditorButton.ToolTip = on ? "The primary's files" : "Editor: files from the replies open here";
+        BrowserButton.ToolTip = on ? "The primary's browser" : "Browser: links and the pages the model reads open here";
         if (on && ModeSwitch.Parent is Panel home)
         {
             _modeSwitchHome = (home, home.Children.IndexOf(ModeSwitch));
@@ -90,6 +93,18 @@ public partial class MainWindow
         _remoteWeb = null;
         RemoteWebArea.Children.Remove(web);
         web.Dispose(); // its browser process and the web app's event streams close
+    }
+
+    // The title bar's Terminal, Editor and Browser in Remote (true: handled here): the web app's workspace tab ('terminal', 'files',
+    // 'browser'; web/js/tools.js aoOpenWorkspace), or nothing while no page shows (the message and Retry). This PC's own panels
+    // stay hidden with MainView.
+    private bool RemoteWorkspace(string tab)
+    {
+        if (!InRemote || _remoteNative)
+            return false;
+        if (_remoteWeb?.CoreWebView2 is { } core && RemoteWebMessage.Visibility != Visibility.Visible)
+            _ = core.ExecuteScriptAsync($"window.aoOpenWorkspace?.('{tab}')");
+        return true;
     }
 
     private void RemoteWebRetry_Click(object sender, RoutedEventArgs e)
