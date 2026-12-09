@@ -72,10 +72,12 @@ public partial class MainWindow
         StopDictation(); // the phrase in progress still lands in the box, after this message
         if (InRemote && !remote) // the primary's chat, slash commands too (MainWindow.RemoteChat.cs); nothing runs or saves on this PC
         {
-            if (!c.IsCode)
+            if (!c.IsCode && _remote is { Code: true })
+                ClearChatConversation(); // the Chat view is blank while a code chat shows: this is a new chat there
+            if (!c.IsCode || _remote is { Code: true })
                 Forget(SendToPrimary());
-            else // ponytail: the primary's code chats are not opened here yet (Task 5 items 2-3), so a Code-view send is refused
-                Toast($"Code chats run on {_remotePrimary?.Name ?? "the primary"} in Remote, and this PC can't open them yet", "#F7C873");
+            else // the Code view with none of the primary's code chats open: nothing here to send to
+                Toast($"Open one of {_remotePrimary?.Name ?? "the primary"}'s code chats in the sidebar to send here", "#F7C873");
             return;
         }
         if (RunLocalCommand(c, remote))

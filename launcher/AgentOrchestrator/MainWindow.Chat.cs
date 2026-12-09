@@ -241,7 +241,7 @@ public partial class MainWindow
             c.Chip.IsEnabled = !_chatBusy; // typing (and attaching) stays open: Send queues while the models work
             c.Stop.Visibility = _chatBusy || runActive ? Visibility.Visible : Visibility.Collapsed;
             var hasInput = c.Input.Text.Trim().Length > 0 || AttachmentsOf(c).Count > 0;
-            var away = _remoteOffline && !c.IsCode; // Remote with the primary away: greyed, the text kept (MainWindow.RemoteChat.cs)
+            var away = _remoteOffline; // Remote with the primary away: greyed, the text kept (MainWindow.RemoteChat.cs)
             c.Input.IsEnabled = !away;
             c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput && !away;
             c.Send.Visibility = hasInput ? Visibility.Visible : Visibility.Collapsed;
@@ -295,13 +295,14 @@ public partial class MainWindow
         LoadModelsButton.IsEnabled = !_chatBusy && !runActive && _loadingRole is null;
         CodeFoldersList.IsEnabled = AddCodeFolderButton.IsEnabled = !_chatBusy && !runActive;
         var hasMd = HasProjectMd();
-        var runs = IsProjectShown && _settings.WorkflowMode != "tandem"; // projects only, and no project runs in Tandem
+        var runs = IsProjectShown && _settings.WorkflowMode != "tandem" && !InRemote; // projects only, no project runs in Tandem, none on this PC in Remote
+        CodeChipBar.Visibility = InRemote ? Visibility.Collapsed : Visibility.Visible; // Remote: every Code chip is this PC's (settings, permissions, workers)
         CodeStartButton.Visibility = runs ? Visibility.Visible : Visibility.Collapsed;
         CodeStartButton.IsEnabled = !_chatBusy && !runActive && _workflowRoot is not null && hasMd && runs; // off: Ctrl+Enter starts nothing
         CodeProjectButton.Content = IsProjectShown ? "Project  \u25BE" : "Folders…";
         CodeStartButton.ToolTip = hasMd ? "Start or resume the project run in this folder (Ctrl+Enter)"
             : "This folder has no PROJECT.md: create one with a model or add one to start the project";
-        CodeProjectButton.IsEnabled = !_chatBusy && !runActive && SelectedProjectPath().Length > 0;
+        CodeProjectButton.IsEnabled = !_chatBusy && !runActive && SelectedProjectPath().Length > 0 && !InRemote;
     }
 
     // ---- worker menu (+ button and target chip)

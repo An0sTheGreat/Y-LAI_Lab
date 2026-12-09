@@ -1774,7 +1774,7 @@
                                     <TextBlock Text="&#xE74A;" Style="{StaticResource RailGlyph}" FontSize="14" Foreground="{DynamicResource Panel}" />
                                 </Button>
                             </Grid>
-                            <DockPanel Grid.Row="2" Margin="4,6,2,0">
+                            <DockPanel x:Name="CodeChipBar" Grid.Row="2" Margin="4,6,2,0"> <!-- hidden in Remote: every chip here is this PC's -->
                                 <Button x:Name="CodeTargetChip" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Background="{DynamicResource Hover}"
                                         Foreground="{DynamicResource TextPrimary}" FontSize="11" Padding="11,3" Cursor="Hand" Click="ChatTarget_Click" ToolTip="The lead (the Planner) answers and hands parts to your other workers; Options opens its model settings" />
                                 <Button x:Name="CodeEffortChip" DockPanel.Dock="Right" Style="{StaticResource GhostButton}" Background="{DynamicResource Hover}" Margin="0,0,6,0"

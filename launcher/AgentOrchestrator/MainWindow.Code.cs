@@ -390,7 +390,7 @@ public partial class MainWindow
         var usable = LauncherLogic.FolderUsable(shown);
         CodeFolderText.Text = shown.Length == 0 ? "No folder" : Path.GetFileName(shown.TrimEnd('\\', '/')) is { Length: > 0 } name ? name : shown;
         CodeFolderText.ToolTip = shown.Length == 0 ? null : shown;
-        CodeAddFolder.Visibility = shown.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CodeAddFolder.Visibility = shown.Length == 0 && !InRemote ? Visibility.Visible : Visibility.Collapsed;
         // a folder that is gone: the conversation still opens and chats without it until another is chosen
         CodeFolderMissingText.Text = $"Folder not found: {shown}";
         CodeFolderMissingBar.Visibility = shown.Length > 0 && !usable ? Visibility.Visible : Visibility.Collapsed;
@@ -405,7 +405,7 @@ public partial class MainWindow
         CodeEmptyInfo.ToolTip = noMd ? CodeEmptyText.Text : null;
         CodeEmptyInfo.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyText.Visibility = noMd ? Visibility.Collapsed : Visibility.Visible;
-        CodeEmptyChoose.Visibility = !usable ? Visibility.Visible : Visibility.Collapsed;
+        CodeEmptyChoose.Visibility = !usable && !InRemote ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         RefreshChatInput(); // the Project menu needs a folder; Start project needs PROJECT.md
     }
@@ -954,7 +954,7 @@ public partial class MainWindow
     // without one nothing starts and no model is asked to write it; the user adds it (with a model, Add PROJECT.md… or the template).
     private void StartCodeProject()
     {
-        if (!IsProjectShown || _settings.WorkflowMode == "tandem") // a regular chat, Projects off or Tandem: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
+        if (InRemote || !IsProjectShown || _settings.WorkflowMode == "tandem") // Remote (runs are the primary's), a regular chat, Projects off or Tandem: nothing starts (before the smoke's hook, so ProjectSmoke checks it)
             return;
         if (_startProjectHook is { } hook)
         {

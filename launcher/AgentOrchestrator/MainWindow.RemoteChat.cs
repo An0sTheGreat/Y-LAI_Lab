@@ -14,6 +14,7 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public string Name { get; } = name;
     public PrimaryClient Client { get; } = client;
     public string Id { get; set; } = id;
+    public bool Code { get; init; } // a code chat: the Code view shows it (ViewOf)
     public CancellationTokenSource? Pump { get; set; } // its event pump (StartRemotePump)
     public TimeSpan? CloseWait { get; set; } // the wait before reopening a stream the primary keeps closing right after hello
     public JsonObject? Commands { get; set; } // the primary's "/" list (/api/commands); null until fetched (RemoteCommands)
@@ -40,11 +41,25 @@ public partial class MainWindow
                 return;
             _remoteChat?.Pump?.Cancel();
             EndRemoteLive();
+            if (_remoteChat is { Code: true }) // only the open remote chat's view shows one: the Code view goes blank
+                ClearConversation(_code);
             _remoteChat = value;
             RemoteComposerFollow(value);
         }
     }
     private RemoteChat? _remoteChat;
+    private Conversation ViewOf(RemoteChat r) => r.Code ? _code : _chat; // the view that shows it
+
+    // Remote entered, or a code chat of the primary's opening: the Code view lets go of this PC's conversation and folder without
+    // closing it (CloseCodeConversation writes the store), so Start project, the folder and the chips have nothing here to act on.
+    private void DetachLocalCode()
+    {
+        _codeConv = null;
+        ClearConversation(_code);
+        CodeExtraFolders.Clear();
+        RefreshCodeFolders();
+        ProjectPath = ""; // refreshes the header and composer (RefreshCodeFolder); no settings write
+    }
     private bool _remoteLive, _remoteSending; // _remoteLive: the primary's turn streams into the Chat view (_chatBusy with no process)
 
     // The primary: its name and client. The smoke points it at a loopback stub.
@@ -113,6 +128,10 @@ public partial class MainWindow
         if (ChatTurnShown)
             ParkChatTurn(); // a turn of this PC's carries on, parked
         ClearChatConversation(); // the list follows InRemote
+        if (InRemote)
+            DetachLocalCode();
+        else
+            ProjectPath = StartupProject(); // this PC's last folder again, as at startup
         RemoteTimerFollow();
         if (InRemote) // after the caller's work: a switch there and straight back fetches nothing
             Dispatcher.InvokeAsync(() => _ = RefreshRemoteListAsync(), DispatcherPriority.Background);
@@ -189,13 +208,13 @@ public partial class MainWindow
             Tag = "remote:" + id, IsChecked = _remote?.Id == id, Padding = new Thickness(14, 6, 30, 6), Margin = new Thickness(indent ? 12 : 0, 0, 0, 1),
         };
         row.SetResourceReference(StyleProperty, "NavToggle");
-        row.Click += (_, _) => OpenRemoteChat(id);
+        row.Click += (_, _) => OpenRemoteChat(id, code: item["kind"]?.ToString() == "code");
         return row;
     }
 
     // A row of the primary's: its history in the Chat view (user and assistant text; pictures, tool chips and contexts are not
     // shown), fetched once, by its event pump on hello.
-    internal void OpenRemoteChat(string id)
+    internal void OpenRemoteChat(string id, bool code = false)
     {
         if (_remotePrimary is not { } p)
             return;
@@ -203,15 +222,17 @@ public partial class MainWindow
         if (ChatTurnShown)
             ParkChatTurn();
         ClearChatConversation();
-        StartRemotePump(_remote = new RemoteChat(p.Name, p.Client, id));
-        ShowView(chat: true);
+        if (code && _codeConv is not null) // one of this PC's (opened from Search) leaves the view
+            DetachLocalCode();
+        StartRemotePump(_remote = new RemoteChat(p.Name, p.Client, id) { Code = code });
+        ShowView(chat: !code);
         RefreshSidebarList(); // its row highlighted
     }
 
-    private void ShowRemoteHistory(JsonObject conv)
+    private void ShowRemoteHistory(RemoteChat r, JsonObject conv)
     {
-        ClearConversation(_chat);
-        Replay(_chat, (conv["messages"]?.AsArray().OfType<JsonObject>() ?? []).Select(m => new LauncherLogic.ChatMessage(
+        ClearConversation(ViewOf(r));
+        Replay(ViewOf(r), (conv["messages"]?.AsArray().OfType<JsonObject>() ?? []).Select(m => new LauncherLogic.ChatMessage(
             m["role"]?.ToString() ?? "", m["text"]?.ToString() ?? "", DateTimeOffset.TryParse(m["time"]?.ToString(), out var t) ? t : null,
             Stats: m["stats"]?.ToString())).ToList(), ChatTarget()?.Role ?? "");
     }
@@ -226,7 +247,8 @@ public partial class MainWindow
             Toast("The primary isn't reachable", "#F7C873");
             return;
         }
-        var (text, files) = (ChatInput.Text.Trim(), AttachmentsOf(_chat).ToList());
+        var view = ViewOf(r);
+        var (text, files) = (view.Input.Text.Trim(), AttachmentsOf(view).ToList());
         if (text.Length == 0 && files.Count == 0 || _remoteSending || _remoteOffline) // offline: the text waits in the greyed composer
             return;
         _remoteSending = true; // a second Enter while the first is on its way sends nothing twice
@@ -242,18 +264,18 @@ public partial class MainWindow
                 Toast(body["error"]?.ToString() is { Length: > 0 } why ? why : $"{r.Name} did not take it (HTTP {status})", "#FF667A");
                 return;
             }
-            if (ChatInput.Text.Trim() == text)
-                ChatInput.Clear();
-            AttachmentsOf(_chat).RemoveAll(files.Contains);
-            RefreshAttachments(_chat);
+            if (view.Input.Text.Trim() == text)
+                view.Input.Clear();
+            AttachmentsOf(view).RemoveAll(files.Contains);
+            RefreshAttachments(view);
             if (_remote != r)
                 return;
             if (body["notice"]?.ToString() is { Length: > 0 } notice)
             {
                 var line = new TextBlock { Text = notice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 6, 0, 6), Tag = "RemoteNotice" };
                 line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                _chat.Panel.Children.Add(line);
-                _chat.Empty.Visibility = Visibility.Collapsed;
+                view.Panel.Children.Add(line);
+                view.Empty.Visibility = Visibility.Collapsed;
             }
             if (r.Id.Length == 0 && body["id"]?.ToString() is { Length: > 0 } id)
             {
@@ -358,7 +380,7 @@ public partial class MainWindow
         if (history is not null)
         {
             EndRemoteLive();
-            ShowRemoteHistory(history);
+            ShowRemoteHistory(r, history);
         }
         if (e["e"]?.ToString() is "hello" or "state")
             r.Prompt = e["prompt"] as JsonObject;
@@ -372,7 +394,7 @@ public partial class MainWindow
         if (!busy)
             EndRemoteLive();
         else if (!_remoteLive && !_chatBusy && _process is null) // _chatBusy: a turn of this PC's (parked) has the chat machinery; _process: a project run has _lines and the pump
-            BeginRemoteLive();
+            BeginRemoteLive(r);
         if (!_remoteLive)
             return;
         foreach (var node in e["e"]?.ToString() == "hello" ? e["events"]?.AsArray() ?? [] : [e]) // hello: the turn's events so far
@@ -386,10 +408,11 @@ public partial class MainWindow
     private void ShowRemotePrompt(RemoteChat r)
     {
         var nonce = r.Prompt?["nonce"]?.ToString() is { } n && n != r.Answered ? n : null;
-        var old = _chat.Panel.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "RemoteApproval"));
+        var view = ViewOf(r);
+        var old = view.Panel.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "RemoteApproval"));
         if (old is not null && Equals(old.DataContext, nonce))
             return;
-        _chat.Panel.Children.Remove(old);
+        view.Panel.Children.Remove(old);
         if (nonce is null)
             return;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
@@ -414,7 +437,7 @@ public partial class MainWindow
                 {
                     await r.Client.AnswerAsync(new JsonObject { ["id"] = r.Id, ["nonce"] = nonce, ["choice"] = value });
                     r.Answered = nonce;
-                    _chat.Panel.Children.Remove(card);
+                    view.Panel.Children.Remove(card);
                 }
                 catch (RemoteUnavailableException) { RemoteReached(false); }
                 catch (Exception x) when (x is HttpRequestException or IOException) { Toast(x.Message, "#FF667A"); } // the primary's 409 text
@@ -422,8 +445,8 @@ public partial class MainWindow
             };
             buttons.Children.Add(button);
         }
-        _chat.Panel.Children.Add(card);
-        _chat.Empty.Visibility = Visibility.Collapsed;
+        view.Panel.Children.Add(card);
+        view.Empty.Visibility = Visibility.Collapsed;
     }
 
     // ---- the Chat composer's chips in a remote chat: the primary's /api/composer, read on open and after each change; a change
@@ -522,10 +545,10 @@ public partial class MainWindow
     }
 
     // The primary's turn as a local one streams (StartTurn's reply and busy state, with no message of its own: the history shows it).
-    private void BeginRemoteLive()
+    private void BeginRemoteLive(RemoteChat r)
     {
         _remoteLive = true;
-        (_turn, _pendingUser, _chatError, _chatStopRequested) = (_chat, null, null, false);
+        (_turn, _pendingUser, _chatError, _chatStopRequested) = (ViewOf(r), null, null, false);
         _activeRole = null;
         _reply = AddReply(ChatTarget()?.Role ?? "");
         SetChatBusy(true);

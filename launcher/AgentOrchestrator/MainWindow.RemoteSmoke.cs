@@ -783,9 +783,18 @@ public partial class MainWindow
         static string Snapshot() => string.Join("\n", Directory.GetFiles(AppSettings.DataRoot, "*", SearchOption.AllDirectories)
             .Where(f => f.Contains(Path.DirectorySeparatorChar + "conversations" + Path.DirectorySeparatorChar) || Path.GetFileName(f) == "sidebar.json")
             .Order().Select(f => f + " " + Convert.ToBase64String(File.ReadAllBytes(f))));
-        WebServer.WebApi api = (method, path, _, _, _, _) => Task.FromResult<(int, object)>(path switch
+        var stream = new WebEvents();
+        var (sent, stops) = ((JsonObject?)null, 0);
+        (int, object) Stop() { Interlocked.Increment(ref stops); return (200, new { }); }
+        WebServer.WebApi api = (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
         {
-            "/api/conversations" => (200, new { projects = Array.Empty<object>(), recents = Array.Empty<object>(), projectChats = Array.Empty<object>(), archived = Array.Empty<object>() }),
+            (_, "/api/conversations") => (200, JsonNode.Parse("""{"projects":[],"recents":[{"id":"k1","title":"Code there","kind":"code"}],"projectChats":[],"archived":[]}""")!),
+            (_, "/api/commands") => (200, new { commands = Array.Empty<object>(), skills = Array.Empty<object>() }),
+            (_, "/api/composer") => (200, new { search = false, research = false, tools = false, vision = false, effort = "", efforts = Array.Empty<object>(), worker = "", workers = Array.Empty<object>(), granted = Array.Empty<object>() }),
+            (_, "/api/conversation/k1") => (200, JsonNode.Parse("""{"id":"k1","title":"Code there","messages":[{"role":"user","text":"edit it"},{"role":"assistant","text":"edited"}]}""")!),
+            (_, "/api/conversation/k1/events") => (200, new WebServer.EventStream("""{"e":"hello","busy":false}""", stream.Subscribe("k1", CancellationToken.None), new CancellationTokenSource())),
+            ("POST", "/api/send") => ((sent = JsonNode.Parse(body) as JsonObject) is not null ? 200 : 400, new { id = "k1" }),
+            ("POST", "/api/stop") => Stop(),
             _ => (404, (object)new { error = "No such conversation" }),
         });
         var server = new WebServer(() => "smoke@example.com", () => [], api) { KeepAlive = TimeSpan.FromMilliseconds(300) };
@@ -812,14 +821,51 @@ public partial class MainWindow
             await Task.Delay(500);
             if (_process is not null || _chatProcess is not null || _chatBusy || _codeConv is not null || _code.Panel.Children.Count != shown || CodeInput.Text != "make a file" || ToastStack.Children.Count == toasts)
                 return Fail($"a Code-view send in Remote ran here: process {_process is not null}, chat process {_chatProcess is not null}, busy {_chatBusy}, conversation {_codeConv?.Id}, panel {shown}->{_code.Panel.Children.Count}, input \"{CodeInput.Text}\", no toast {ToastStack.Children.Count == toasts}");
+
+            // 5a-2: Start project and the local-only chips are not offered in Remote
+            if (CodeStartButton.IsVisible || CodeStartButton.IsEnabled || CodeProjectButton.IsEnabled || CodeAddFolder.IsVisible || CodeChipBar.IsVisible)
+                return Fail($"this PC's project controls in Remote: start {CodeStartButton.IsVisible}/{CodeStartButton.IsEnabled}, project {CodeProjectButton.IsEnabled}, add folder {CodeAddFolder.IsVisible}, chips {CodeChipBar.IsVisible}");
+            // a code chat of the primary's opens in the Code view, from its sidebar row
+            for (var waited = 0; waited < 5000 && !SidebarList.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Any(b => Equals(b.Tag, "remote:k1")); waited += 50)
+                await Task.Delay(50);
+            ShowView(chat: true);
+            if (SidebarList.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().FirstOrDefault(b => Equals(b.Tag, "remote:k1")) is not { } row)
+                return Fail("the stub's code chat is not in the sidebar");
+            row.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            for (var waited = 0; waited < 5000 && _code.History.Count < 2; waited += 50)
+                await Task.Delay(50);
+            if (_remote is not { Code: true, Id: "k1" } || NavCode.IsChecked != true || _code.History.Count != 2 || _chat.History.Count != 0 || _codeConv is not null)
+                return Fail($"the code chat opened: remote {_remote?.Id} code {_remote?.Code}, Code view {NavCode.IsChecked}, code history {_code.History.Count}, chat history {_chat.History.Count}, local conversation {_codeConv?.Id}");
+            CodeInput.Text = "add a test";
+            SendOrQueue(_code);
+            for (var waited = 0; waited < 5000 && sent is null; waited += 50)
+                await Task.Delay(50);
+            if (sent?["id"]?.ToString() != "k1" || sent["text"]?.ToString() != "add a test" || CodeInput.Text.Length != 0)
+                return Fail($"the Code-view send: posted {sent?.ToJsonString() ?? "nothing"}, input \"{CodeInput.Text}\"");
+            stream.Publish("k1", """{"e":"state","busy":true}""");
+            stream.Publish("k1", """{"e":"delta","role":"planner","kind":"text","text":"working"}""");
+            for (var waited = 0; waited < 5000 && _reply?.AnswerText.ToString() != "working"; waited += 50)
+                await Task.Delay(50);
+            if (!_remoteLive || _turn != _code || _reply?.AnswerText.ToString() != "working" || CodeStartButton.IsVisible)
+                return Fail($"the stream: live {_remoteLive}, into Code {_turn == _code}, shown \"{_reply?.AnswerText}\", start {CodeStartButton.IsVisible}");
+            StopWork_Click(CodeStop, new System.Windows.RoutedEventArgs());
+            for (var waited = 0; waited < 5000 && stops == 0; waited += 50)
+                await Task.Delay(50);
+            if (stops != 1)
+                return Fail($"Stop posted {stops} stops");
+            stream.Publish("k1", """{"e":"saved"}""");
+            for (var waited = 0; waited < 5000 && _remoteLive; waited += 50)
+                await Task.Delay(50);
+            if (_process is not null || _chatProcess is not null || _remoteLive || _codeConv is not null)
+                return Fail($"after the turn: process {_process is not null}, chat process {_chatProcess is not null}, live {_remoteLive}, local conversation {_codeConv?.Id}");
             return Snapshot() == before || Fail("this PC's store changed");
         }
         finally
         {
             (_settings.SyncMode, _remoteFind) = (mode, find);
             CodeInput.Clear();
-            ProjectPath = folder;
             RefreshModeSwitch();
+            ProjectPath = folder;
             server.Stop();
         }
     }
