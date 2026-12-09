@@ -63,7 +63,11 @@ public partial class MainWindow
         RemoteWebName.Text = $"Running on {primary.Name}";
         var web = _remoteWeb = new WebView2 { CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = Path.Combine(AppSettings.DataRoot, "webview-remote") } };
         web.CoreWebView2InitializationCompleted += (_, a) => { if (!a.IsSuccess && web == _remoteWeb) RemoteWebFail($"The web view could not start: {a.InitializationException?.Message}"); };
-        web.NavigationCompleted += (_, a) => { if ((!a.IsSuccess || a.HttpStatusCode >= 400) && web == _remoteWeb) RemoteWebFail("Turn on the phone app on the primary"); };
+        web.NavigationCompleted += (_, a) => // a navigation the page itself cancelled or superseded (its reload) is no failure
+        {
+            if ((!a.IsSuccess && a.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled || a.HttpStatusCode >= 400) && web == _remoteWeb)
+                RemoteWebFail("Turn on the phone app on the primary");
+        };
         web.Source = primary.Client.BaseUri; // starts the WebView2 once it is in the tree
         RemoteWebArea.Children.Insert(0, web);
     }

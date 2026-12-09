@@ -5738,6 +5738,8 @@ public partial class MainWindow : Window
     // A Ctrl shortcut (Ctrl held, Alt not): true when it did something. OnPreviewKeyDown.
     private bool WindowShortcut(Key key, bool shift)
     {
+        if (InRemote && !_remoteNative && key != Key.D3) // the primary's web app has the keys; Ctrl+3 (this PC's Settings) still opens
+            return false;
         switch (key)
         {
             case Key.Enter when !shift && CodeStartButton.IsEnabled && !ChatView.IsVisible && !TtsView.IsVisible: // the Studio speaks on Ctrl+Enter
