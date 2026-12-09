@@ -1268,10 +1268,11 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(sum(1 for _, b in sent if b["messages"][0]["content"] == summary), 1)
 
     def test_a_reply_cut_off_near_the_window_compacts_before_the_next_call(self):
-        cut = {"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}], "usage": {"prompt_tokens": 0}}
+        cut = {"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}], "usage": {"prompt_tokens": 0, "completion_tokens": 100}}
         summary = orchestrator.summary_system(orchestrator.COMPACT_PROMPT)
-        # n_ctx 2000, max_tokens 100: the history's estimate (~1150) is under the 1800 trigger either way
-        for used, compacts in ((1950, True), (1500, False)):  # the server's prompt count + max_tokens over the window, or not
+        # n_ctx 2000, max_tokens 100: the history's estimate (~1150) is under the 1800 trigger either way. The next prompt holds
+        # the cut-off reply too: 1850 + its 100 + max_tokens 100 is over the window; 1400 + 100 + 100 is not
+        for used, compacts in ((1850, True), (1400, False)):
             cut["usage"]["prompt_tokens"] = used
             messages = self._long_history()
             client, sent = self._compacting_client(2000, "SUMMARY", lambda n: cut if n == 1 else self.OK_REPLY)
@@ -1282,6 +1283,16 @@ class OrchestratorTests(unittest.TestCase):
                 client.complete("m", messages, {"max_tokens": 100})
             self.assertEqual([b["messages"][0]["content"] == summary for _, b in sent], [False, True, False] if compacts else [False, False], used)
             self.assertEqual(orchestrator.COMPACT_MARK in messages[1]["content"], compacts)
+
+    def test_a_finished_reply_near_the_window_does_not_compact_early(self):
+        done = {"choices": [{"message": {"content": "whole"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1850, "completion_tokens": 100}}
+        messages = self._long_history()
+        client, sent = self._compacting_client(2000, "SUMMARY", lambda n: done if n == 1 else self.OK_REPLY)
+        with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+            client.complete("m", messages, {"max_tokens": 100})
+            client.complete("m", messages, {"max_tokens": 100})
+        self.assertEqual(len(sent), 2)  # only a cut-off reply compacts ahead of the estimate
+        self.assertNotIn(orchestrator.COMPACT_MARK, messages[1]["content"])
 
     def test_prompt_text_takes_a_non_blank_override(self):
         with tempfile.TemporaryDirectory() as folder:

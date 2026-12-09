@@ -380,7 +380,7 @@ class ApiClient:
         self.title = ""  # human-readable name for log lines (a custom worker's title); events keep `role`
         self.thinking_off = False  # set once a thinking-truncation fallback worked; later requests skip the wasted attempt
         self.cut_off = False  # the last reply stopped at max_tokens
-        self.prompt_used = 0  # the last reply's usage.prompt_tokens (0: not reported)
+        self.prompt_used = 0  # the last call's prompt + reply tokens from its usage (0: not reported)
         self.slimmed: int | None = None  # results the last request left out (slim_notice); None before the first
         self.llama_port = 0  # set by role_settings when this role runs on our llama-server (a role with auto_load)
         self.llama_base = 0  # the configured llama_port; llama_ensure moves llama_port to the server that serves the role
@@ -547,7 +547,8 @@ class ApiClient:
                 )
             self.cut_off = choice.get("finish_reason") == "length"
             self.cut_limit = body.get("max_tokens")  # what the cut-off note names (final_reply)
-            self.prompt_used = int((payload.get("usage") or {}).get("prompt_tokens") or 0)
+            usage = payload.get("usage") or {}
+            self.prompt_used = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)  # the next prompt holds this reply too
             if self.cut_off:
                 print(f"[{self.title or self.role}] reply cut off at the output limit (max_tokens={body.get('max_tokens', '?')})")
             if EVENTS:
