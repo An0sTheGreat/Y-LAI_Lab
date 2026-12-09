@@ -497,6 +497,8 @@ public partial class MainWindow
             CompleteSkill(ChatInput, "beta");
             if (ChatInput.Text != "/stubcmd beta ")
                 return Fail($"completing a remote command's arg: \"{ChatInput.Text}\"");
+            if (PlusMenu(new System.Windows.Controls.Button(), _chat).Items.OfType<System.Windows.Controls.MenuItem>().Any(m => m.Header as string == "Add folder"))
+                return Fail("the Plus menu offers Add folder in Remote (this PC's folder)");
             OpenChatConversation(mine.Id);
             if (Slash("/") is var localList && (!localList.Contains("clear") || localList.Contains("stubcmd") || localList.Contains("stub-skill")))
                 return Fail($"the '/' list in a local chat: [{string.Join(" ", localList)}], not this PC's");
@@ -532,6 +534,9 @@ public partial class MainWindow
                 if (!await Until(() => Choices().Count == 2) || string.Join("|", Choices().Select(b => b.Content)) != "Allow|Deny" ||
                     !All(Card()!).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == "npm install"))
                     return Fail($"the primary's prompt: card {Card() is not null}, choices [{string.Join("|", Choices().Select(b => b.Content))}]");
+                var primary = FindResource("PrimaryButton");
+                if (Choices()[0].Style == primary || Choices()[1].Style != primary)
+                    return Fail("the card's default (solid) button is not the last choice, as the phone's");
                 refuse = true; // answered on the phone first: the refusal's text shows and the card stays
                 Click(Choices()[0]);
                 if (!await Until(() => Toasted("That request was already answered.") && Choices() is [{ IsEnabled: true }, { IsEnabled: true }]))
@@ -766,6 +771,8 @@ public partial class MainWindow
             RefreshModeSwitch();
             if (!await Until(() => toggles.All(t => t.IsEnabled) && ChatTargetChip.IsEnabled))
                 return Fail($"after leaving Remote: search {ChatSearchToggle.IsEnabled} research {ChatResearchToggle.IsEnabled} tools {ChatToolsToggle.IsEnabled} to {ChatTargetChip.IsEnabled}");
+            if (!await Until(() => ChatEffortChip.IsEnabled == EffortLevels(ChatTarget()).Length > 0))
+                return Fail($"after leaving Remote the Effort chip is {ChatEffortChip.IsEnabled}, this PC's model has {EffortLevels(ChatTarget()).Length} levels");
             return true;
         }
         finally
@@ -826,7 +833,7 @@ public partial class MainWindow
             ("POST", "/api/code/new") => CodeNew(body),
             (_, "/api/conversation/k2") => (200, JsonNode.Parse("""{"id":"k2","title":"New code chat","messages":[]}""")!),
             (_, "/api/conversation/k2/events") => (200, new WebServer.EventStream("""{"e":"hello","busy":false}""", stream.Subscribe("k2", CancellationToken.None), new CancellationTokenSource())),
-            (_, "/api/commands") => (200, new { commands = Array.Empty<object>(), skills = Array.Empty<object>() }),
+            (_, "/api/commands") => (200, new { commands = new[] { new { name = "stubcmd", help = "stub", args = Array.Empty<object>() } }, skills = Array.Empty<object>() }),
             (_, "/api/composer") => (200, new { search = false, research = false, tools = false, vision = false, effort = "", efforts = Array.Empty<object>(), worker = "", workers = Array.Empty<object>(), granted = Array.Empty<object>() }),
             (_, "/api/conversation/k1") => (200, JsonNode.Parse("""{"id":"k1","title":"Code there","messages":[{"role":"user","text":"edit it"},{"role":"assistant","text":"edited"}]}""")!),
             (_, "/api/conversation/k1/events") => (200, new WebServer.EventStream("""{"e":"hello","busy":false}""", stream.Subscribe("k1", CancellationToken.None), new CancellationTokenSource())),
@@ -919,6 +926,29 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (Tags(RemoteFilesList) != $"dir:{there}|file:{Path.Combine(src, "main.py")}")
                 return Fail($"the primary's src folder: [{Tags(RemoteFilesList)}]");
+            // the Code view's "/" list is the primary's too, and its Plus menu has no Add folder
+            var slashTest = _skillCompletionTest;
+            _skillCompletionTest = () => true;
+            List<string> CodeSlash()
+            {
+                CodeInput.Text = "/";
+                CodeInput.CaretIndex = 1;
+                RefreshSkillCompletion(CodeInput);
+                return _skillPopup is { IsOpen: true } ? SkillRowList().Select(r => r.Tag as string ?? "").ToList() : [];
+            }
+            var codeSlash = CodeSlash();
+            for (var waited = 0; waited < 5000 && !codeSlash.Contains("stubcmd"); waited += 50)
+            {
+                await Task.Delay(50); // the primary's list is fetched on the first "/"
+                codeSlash = CodeSlash();
+            }
+            CodeInput.Clear();
+            CloseSkillCompletion();
+            _skillCompletionTest = slashTest;
+            if (!codeSlash.Contains("stubcmd") || codeSlash.Contains("clear"))
+                return Fail($"the '/' list in a remote code chat: [{string.Join(" ", codeSlash)}], not the primary's");
+            if (PlusMenu(new System.Windows.Controls.Button(), _code).Items.OfType<System.Windows.Controls.MenuItem>().Any(m => m.Header as string == "Add folder"))
+                return Fail("the Code view's Plus menu offers Add folder in Remote");
             // read-only: no editable box, no button but the rows and Close; the title bar's Editor shows these panels, never this PC's editor
             EditorButton.RaiseEvent(click);
             var hid = WorkerRail.Visibility == System.Windows.Visibility.Visible;

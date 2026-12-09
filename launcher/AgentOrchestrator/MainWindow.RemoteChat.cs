@@ -550,7 +550,7 @@ public partial class MainWindow
         {
             var value = choice["value"]?.ToString() ?? "";
             var button = new Button { Content = choice["label"]?.ToString(), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0) };
-            if (buttons.Children.Count == 0) // the first is the default, as Choose's
+            if (buttons.Children.Count == (r.Prompt["choices"]?.AsArray().Count ?? 0) - 1) // the last is the default, as the phone's (an "Allow" first is never it)
                 button.Style = (Style)FindResource("PrimaryButton");
             button.Click += async (_, _) =>
             {

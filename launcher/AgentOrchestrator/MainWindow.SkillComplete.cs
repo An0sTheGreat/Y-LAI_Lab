@@ -319,7 +319,7 @@ public partial class MainWindow
     // while it is empty (as the phone); empty until it lands or when the fetch fails, never this PC's. Null: this PC's own list.
     private JsonObject? RemoteCommands(TextBox input)
     {
-        if (input != ChatInput || !InRemote || _remote is not { } r)
+        if (!InRemote || _remote is not { } r || input != ChatInput && !(input == CodeInput && r.Code)) // the Code view too, in a remote code chat
             return null;
         if (!r.CommandsFetching && !Items(r.Commands?["commands"]).Any() && !Items(r.Commands?["skills"]).Any())
             _ = FetchRemoteCommands(r);
