@@ -1456,7 +1456,7 @@ public partial class MainWindow
     // Sending (WebAppSmoke, while on), the window hidden, then minimized, and never shown by a route: a PNG uploaded into
     // pasted\ under a unique safe name and sent with "describe this" to a new chat on a stand-in engine (the reply in the stream,
     // the user message holding the picture); a second send leaves the minimized window minimized; 26 MB is 413 with its message;
-    // a file type Attach refuses is 400 and deleted; an attachment outside pasted\ and an empty message are 400; every slash command runs (its answer in the chat), and GET /api/commands lists them; stop routes;
+    // a file type Attach refuses is 400 and deleted; an attachment outside pasted\ and an empty message are 400; every slash command runs (its answer the send's notice, its refusal a 409), and GET /api/commands lists them; stop routes;
     // the composer is read and written (saved, the desktop toggles following); send while a PC dialog is open is 409.
     private async Task<bool> WebSendSmoke(int port)
     {
@@ -1591,13 +1591,16 @@ public partial class MainWindow
             if (await PostJson("/api/send", new { id, text = "/compact keep the colours" }) is not (200, _) || !await Until(() => !_chatBusy))
                 return Fail("/compact was not sent");
             var level = _settings.Ponytail;
+            var keptCount = _store.Get(id)?.Messages.Count;
             async Task<string?> LastSaid() => JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/conversation/{id}"))?["messages"]?.AsArray().LastOrDefault()?["text"]?.ToString();
-            if (await PostJson("/api/send", new { id, text = "/ponytail ultra" }) is not (200, _) || _settings.Ponytail != "ultra" || AppSettings.Load().Ponytail != "ultra" ||
-                await LastSaid() != "Ponytail ultra: on from the next message")
-                return Fail($"/ponytail ultra: setting {_settings.Ponytail}, last message {await LastSaid()}");
+            // the answer is the 200's notice, never history (as a toast at the PC)
+            var ultra = await PostJson("/api/send", new { id, text = "/ponytail ultra" });
+            if (ultra is not (200, { } u2) || u2["notice"]?.ToString() != "Ponytail ultra: on from the next message" || _settings.Ponytail != "ultra" || AppSettings.Load().Ponytail != "ultra" ||
+                _store.Get(id)?.Messages.Count != keptCount)
+                return Fail($"/ponytail ultra: {ultra.Status} {ultra.Body?.ToJsonString()}, setting {_settings.Ponytail}, {_store.Get(id)?.Messages.Count} messages (were {keptCount}), last {await LastSaid()}");
             // a refusal is the send's 409 with the PC's reason, nothing in the conversation
             if (await PostJson("/api/send", new { id, text = "/ponytail loud" }) is not (409, { } loud) || loud["error"]?.ToString() != "Use /ponytail off, lite, full or ultra" ||
-                OwnedWindows.OfType<DialogShell>().Any() || _settings.Ponytail != "ultra" || await LastSaid() != "Ponytail ultra: on from the next message")
+                OwnedWindows.OfType<DialogShell>().Any() || _settings.Ponytail != "ultra" || _store.Get(id)?.Messages.Count != keptCount)
                 return Fail($"/ponytail loud: popups {OwnedWindows.OfType<DialogShell>().Count()}, last message {await LastSaid()}");
             if (await PostJson("/api/send", new { id, text = $"/ponytail {(level is "" ? "off" : level)}" }) is not (200, _) || _settings.Ponytail != level)
                 return Fail($"/ponytail did not restore {level}: {_settings.Ponytail}");

@@ -45,16 +45,15 @@ public partial class MainWindow
     // /clear: a new conversation where this one is (its folder and sidebar project), as the "+" buttons start one.
     // /ponytail [off|lite|full|ultra]: the global level (Settings > Ponytail); no word means full.
     // /image <prompt>: ImageCommand.
-    // remote (RemoteSend: the phone or another PC): never a dialog at the PC. What the PC shows as a toast is answered in the
-    // conversation (Notice), and a refusal is the send's 409 (_remoteRefused).
+    // remote (RemoteSend: the phone or another PC): never a dialog at the PC. What the PC shows as a toast is also the send's
+    // notice (_remoteNotice), and a refusal is the send's 409 (_remoteRefused).
     private bool RunLocalCommand(Conversation c, bool remote = false)
     {
         void Tell(string text)
         {
             if (remote)
-                Notice(c, text);
-            else
-                Toast(text);
+                _remoteNotice = text;
+            Toast(text);
         }
         void Refuse(string text)
         {
@@ -79,10 +78,8 @@ public partial class MainWindow
                 Refuse("Use /ponytail off, lite, full or ultra");
                 return true;
             }
-            var said = SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg);
-            if (!remote)
-                c.Input.Clear();
-            Tell(said);
+            c.Input.Clear();
+            Tell(SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg));
             return true;
         }
         if (arg.Length > 0)
@@ -157,37 +154,9 @@ public partial class MainWindow
             Forget(ImageTurn(c, c.Input.Text.Trim(), prompt));
     }
 
-    // A command's answer to the phone or another PC (RunLocalCommand remote), which the PC shows as a toast: the command and the
-    // answer are saved into the conversation as a turn of their own, so the sender sees it there. The command is taken either way.
-    // ponytail: a conversation whose reply or run is going gets the toast (its turn is writing the messages); queue the notice
-    // behind the turn if senders miss it. Refusals never come here (_remoteRefused).
-    private string? _remoteRefused; // RemoteSend's 409: why a remote command was refused (RunLocalCommand)
-
-    private void Notice(Conversation c, string text)
-    {
-        var command = c.Input.Text.Trim();
-        c.Input.Clear();
-        if ((c.IsCode ? CodeWorking : ChatTurnShown) || c.IsCode && !EnsureCodeConversation(SelectedProjectPath()))
-        {
-            Toast(text);
-            return;
-        }
-        var now = Now();
-        Replay(c, [new("user", command, now), new("assistant", text, now)], (c.IsCode ? CodeTarget() : ChatTarget())?.Role ?? "");
-        if (c.IsCode)
-            SaveCodeConversation(c);
-        else
-        {
-            if (_chatConv is null)
-                StoreDo(() => _chatConv = NewStoredChat());
-            if (_chatConv is { } saved)
-            {
-                (saved.Worker, saved.Messages) = (_settings.ChatWorker, c.History.ToList());
-                StoreDo(() => _store.Save(saved));
-            }
-            RefreshSidebarList();
-        }
-    }
+    // RemoteSend's answer for a remote command (RunLocalCommand): its 200's notice (_remoteNotice) or its 409 (_remoteRefused).
+    // Neither goes into the conversation: as at the PC, a command's answer is never history.
+    private string? _remoteNotice, _remoteRefused;
 
     private async Task ImageTurn(Conversation c, string text, string prompt)
     {

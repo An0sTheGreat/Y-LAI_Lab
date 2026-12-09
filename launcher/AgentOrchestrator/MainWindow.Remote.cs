@@ -112,8 +112,8 @@ public partial class MainWindow
         AttachmentsOf(c).Clear();
         AttachmentsOf(c).AddRange(mine);
         c.Input.Text = text;
-        _remoteRefused = null;
-        SendOrQueue(c, remote: true); // a slash command runs as typed at the PC, its answer in the conversation or its refusal a 409
+        (_remoteNotice, _remoteRefused) = (null, null);
+        SendOrQueue(c, remote: true); // a slash command runs as typed at the PC: its answer is the 200's notice, its refusal a 409
         var sent = c.Input.Text != text || text.Length == 0 && AttachmentsOf(c).Count == 0; // sent or queued: the composer took it
         c.Input.Text = draft;
         AttachmentsOf(c).RemoveAll(mine.Contains); // not taken: they never stay in the desktop's composer
@@ -122,7 +122,7 @@ public partial class MainWindow
         RefreshAttachments(c);
         if (_remoteRefused is { } refused)
             return (409, new { error = refused });
-        return sent ? (200, new { id = (c.IsCode ? _codeConv : _chatConv)?.Id, queued = QueueOf(c).Count > 0 })
+        return sent ? (200, new { id = (c.IsCode ? _codeConv : _chatConv)?.Id, queued = QueueOf(c).Count > 0, notice = _remoteNotice })
             : (409, new { error = "The app did not send it; see the desktop for why." });
     }
 

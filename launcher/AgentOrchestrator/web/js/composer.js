@@ -321,7 +321,7 @@ if (typeof document !== 'undefined') {
       fail(err);
       if (!box.value.trim()) { box.value = sentText; box.dispatchEvent(new Event('input')); }
       if (own) { photos = [...sentPhotos, ...photos]; drawStrip(); }
-    } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued); }
+    } finally { sending = sendBtn.disabled = false; chat.sent(ok, !!r?.queued, r?.notice); }
   }
 
   box.addEventListener('input', drawPop);
