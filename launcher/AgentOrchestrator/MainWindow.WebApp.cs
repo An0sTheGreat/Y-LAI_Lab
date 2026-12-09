@@ -769,13 +769,26 @@ public partial class MainWindow
     // ponytail: the peers are those of the last status read (at start and every 5 minutes); a PC added since shows up at the next.
     private async Task<object> WebPcs()
     {
-        var (tailnet, probe) = (_webTailnet, _webProbe);
-        var peers = tailnet?.MyWindowsPcs.Where(p => p.DnsName.Length > 0).ToList() ?? [];
-        var answers = await Task.WhenAll(peers.Select(p => probe(p.DnsName, CancellationToken.None)));
-        return peers.Select((p, i) => new { pc = (answers[i] as JsonObject)?["pc"]?.ToString() ?? p.Name, dnsName = p.DnsName, online = answers[i] is JsonObject, self = false,
-                primary = (answers[i] as JsonObject)?["primary"]?.GetValueKind() == System.Text.Json.JsonValueKind.True })
+        var tailnet = _webTailnet;
+        return (await ProbePcs(tailnet)).Select(p => new { pc = PcName(p), dnsName = p.Pc.DnsName, online = p.Hello is not null, self = false, primary = IsPrimary(p.Hello) })
             .Prepend(new { pc = Environment.MachineName, dnsName = tailnet?.DnsName ?? "", online = true, self = true, primary = _settings.ShareModels }).ToList();
     }
+
+    // The owner's other Windows PCs on the tailnet, each with its /api/hello (null: no answer), all asked at once.
+    private async Task<List<(Tailscale.Device Pc, JsonObject? Hello)>> ProbePcs(Tailscale.State? tailnet)
+    {
+        var probe = _webProbe;
+        var peers = tailnet?.MyWindowsPcs.Where(p => p.DnsName.Length > 0).ToList() ?? [];
+        var answers = await Task.WhenAll(peers.Select(p => probe(p.DnsName, CancellationToken.None)));
+        return peers.Select((p, i) => (p, answers[i] as JsonObject)).ToList();
+    }
+
+    private static string PcName((Tailscale.Device Pc, JsonObject? Hello) p) => p.Hello?["pc"]?.ToString() ?? p.Pc.Name;
+    private static bool IsPrimary(JsonObject? hello) => hello?["primary"]?.GetValueKind() == System.Text.Json.JsonValueKind.True;
+
+    // Remote mode's host: the PC whose hello says primary (the tailnet as this PC's phone app last read it, else read now); null when none answers so.
+    internal async Task<(string Name, string DnsName)?> FindPrimaryAsync() =>
+        (await ProbePcs(_webTailnet ?? await _webStatus())).Where(p => IsPrimary(p.Hello)).Select(p => ((string, string)?)(PcName(p), p.Pc.DnsName)).FirstOrDefault();
 
     private (int, object) WebConversations()
     {
@@ -1161,62 +1174,6 @@ public partial class MainWindow
             _settings.Save();
             RefreshWebApp();
         }
-    }
-
-    // An events stream read off a raw socket, so the framing is checked as sent: chunked, one `data:` frame or keepalive per chunk.
-    private sealed class SseClient : IDisposable
-    {
-        private readonly System.Net.Sockets.TcpClient _tcp = new();
-        private Stream _stream = Stream.Null;
-        public string Head = "";
-        public int KeepAlives;
-        public static readonly TimeSpan Within = TimeSpan.FromSeconds(10); // every read's deadline: keepalives never extend it
-
-        // `post`: a POST instead, whose Content-Length promises more than `post`, all it sends (WebApiSmoke: a body never read).
-        public static async Task<SseClient> Open(int port, string path, string? login = "smoke@example.com", string? site = null, string? post = null)
-        {
-            var c = new SseClient();
-            await c._tcp.ConnectAsync(System.Net.IPAddress.Loopback, port);
-            c._stream = c._tcp.GetStream();
-            var request = $"{(post is null ? "GET" : "POST")} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n" + (login is null ? "" : $"Tailscale-User-Login: {login}\r\n") +
-                (site is null ? "" : $"Sec-Fetch-Site: {site}\r\n") + (post is null ? "" : $"Content-Type: application/json\r\nContent-Length: {post.Length + 1000}\r\n") + "\r\n" + post;
-            await c._stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(request));
-            using var deadline = new CancellationTokenSource(Within);
-            for (string line; (line = await c.Line(deadline.Token)).Length > 0;)
-                c.Head += line + "\r\n";
-            return c;
-        }
-
-        private async Task<string> Line(CancellationToken deadline)
-        {
-            var bytes = new List<byte>();
-            var one = new byte[1];
-            while (await _stream.ReadAsync(one, deadline) == 1 && one[0] != '\n')
-                bytes.Add(one[0]);
-            return System.Text.Encoding.ASCII.GetString(bytes.ToArray()).TrimEnd('\r');
-        }
-
-        // The next event by the deadline (keepalives counted and skipped); throws when a chunk is not exactly one frame.
-        public async Task<JsonNode> Next(CancellationToken deadline)
-        {
-            while (true)
-            {
-                var size = Convert.ToInt32(await Line(deadline), 16);
-                var data = new byte[size + 2];
-                await _stream.ReadExactlyAsync(data, deadline);
-                var text = System.Text.Encoding.UTF8.GetString(data, 0, size);
-                if (text == WebServer.PingFrame)
-                {
-                    KeepAlives++;
-                    continue;
-                }
-                if (!text.StartsWith("data: ") || !text.EndsWith("\n\n") || text[..^2].Contains('\n'))
-                    throw new InvalidDataException($"not one frame: {text}");
-                return JsonNode.Parse(text[6..^2])!;
-            }
-        }
-
-        public void Dispose() => _tcp.Dispose();
     }
 
     // Live events (WebAppSmoke, while on), a chat turn on a stand-in engine whose deltas wait for gate files: the stream is

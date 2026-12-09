@@ -173,10 +173,11 @@ public partial class App : Application
         var strataSmoke = e.Args.Contains("--strata-smoke", StringComparer.OrdinalIgnoreCase); // Start Strata with a fake CLI (MainWindow.Strata.cs)
         var basaltSmoke = e.Args.Contains("--basalt-smoke", StringComparer.OrdinalIgnoreCase); // Start Basalt with fake seams (MainWindow.Basalt.cs)
         var scriptSmoke = e.Args.Contains("--browser-script-smoke", StringComparer.OrdinalIgnoreCase); // the browser tool's 'script' (MainWindow.BrowserScriptSmoke.cs)
+        var remoteSmoke = e.Args.Contains("--remote-smoke", StringComparer.OrdinalIgnoreCase); // PrimaryClient and FindPrimaryAsync (MainWindow.RemoteSmoke.cs)
         // --mem-report <file>: the memory after each page opens, written to <file> (MainWindow.MemReport.cs)
         var memReport = Array.FindIndex(e.Args, a => a.Equals("--mem-report", StringComparison.OrdinalIgnoreCase)) is var mem and >= 0 && mem + 1 < e.Args.Length
             ? System.IO.Path.GetFullPath(e.Args[mem + 1]) : null;
-        if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || basaltSmoke || scriptSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
+        if (webAppSmoke || remoteSmoke || ttsSmoke || runSmoke || strataSmoke || basaltSmoke || scriptSmoke || memReport is not null || e.Args.Contains("--ui-smoke", StringComparer.OrdinalIgnoreCase))
         {
             SweepOldSmokeFolders();
             var data = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-smoke-{Guid.NewGuid():N}");
@@ -201,15 +202,15 @@ public partial class App : Application
             };
             window.Show();
             KeepBehind();
-            if (webAppSmoke || ttsSmoke || runSmoke || strataSmoke || basaltSmoke || scriptSmoke) // a check that never ends fails the run instead of hanging it
-                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : strataSmoke ? "strata" : basaltSmoke ? "basalt" : scriptSmoke ? "browser-script" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
+            if (webAppSmoke || remoteSmoke || ttsSmoke || runSmoke || strataSmoke || basaltSmoke || scriptSmoke) // a check that never ends fails the run instead of hanging it
+                _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine((ttsSmoke ? "tts" : runSmoke ? "run" : strataSmoke ? "strata" : basaltSmoke ? "basalt" : scriptSmoke ? "browser-script" : remoteSmoke ? "remote" : "webapp") + "-smoke: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             if (memReport is not null) // about 2 minutes of waits and checks
                 _ = Task.Delay(TimeSpan.FromMinutes(3)).ContinueWith(_ => { Console.Error.WriteLine("mem-report: still running after 3 minutes"); DeleteSmokeData(data); Environment.Exit(1); });
             window.Dispatcher.InvokeAsync(async () =>
             {
                 var ok = false;
                 // An exception here would stay inside InvokeAsync's Task and hang the run, so report it.
-                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.ServerStatsSmoke() && await window.BasaltSmoke() && await window.WebBasaltSmoke() : webAppSmoke ? await window.WebAppSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
+                try { ok = memReport is not null ? await window.MemReport(memReport) : ttsSmoke ? await window.TtsSmoke() : runSmoke ? await window.RunSmoke() && await window.ProjectSmoke() && await window.CodeParkSmoke() && await window.DimSmoke() : strataSmoke ? await window.StrataSmoke() && await window.WebStrataSmoke() && await window.WebUnloadSmoke() : basaltSmoke ? await window.ServerStatsSmoke() && await window.BasaltSmoke() && await window.WebBasaltSmoke() : webAppSmoke ? await window.WebAppSmoke() : remoteSmoke ? await window.RemoteSmoke() : scriptSmoke ? await window.BrowserScriptSmoke() : await window.RunUiSmokeAsync(); }
                 catch (Exception exception) { Console.Error.WriteLine(exception); }
                 window.Close();
                 DeleteSmokeData(data);
