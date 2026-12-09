@@ -76,6 +76,11 @@ public partial class MainWindow
         _sidebarMenus.Clear();
         _sidebarDrops.Clear();
         _sections.Clear();
+        if (InRemote) // the primary's chats only (MainWindow.RemoteChat.cs)
+        {
+            AddRemoteList();
+            return;
+        }
         var view = _store.View();
         if (AppSettings.Unified) // the test build: no Chat/Code switch; Chat's section on top, Code's below, each with its own lists
         {

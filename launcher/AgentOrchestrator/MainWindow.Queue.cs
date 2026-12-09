@@ -70,6 +70,11 @@ public partial class MainWindow
     private void SendOrQueue(Conversation c, bool interrupts = false, bool steers = false, bool remote = false)
     {
         StopDictation(); // the phrase in progress still lands in the box, after this message
+        if (InRemote && !c.IsCode && !remote) // the primary's chat, slash commands too (MainWindow.RemoteChat.cs)
+        {
+            RemoteSend();
+            return;
+        }
         if (RunLocalCommand(c, remote))
             return;
         var behind = QueueOf(c).Count > 0;

@@ -824,6 +824,7 @@ public partial class MainWindow
         ClearConversation(_chat);
         _chatConv = null;
         _newChatGroup = null;
+        _remote = InRemote && _remotePrimary is { } p ? new(p.Name, p.Client, "") : null; // Remote: a new chat on the primary
         RefreshSidebarList();
     }
 
@@ -835,6 +836,11 @@ public partial class MainWindow
     {
         var parked = _parked is not null && _turn == _parked; // a turn's end while the user is in another chat
         var ui = parked ? _parked! : _chat;
+        if (!parked && _remote is not null) // the primary's chat: it saves there, never here
+        {
+            RefreshSidebarList();
+            return;
+        }
         if (!parked && _chatConv is null)
             StoreDo(() => _chatConv = NewStoredChat());
         if ((parked ? _parkedConv : _chatConv) is { } c)
@@ -862,6 +868,7 @@ public partial class MainWindow
     // While a chat replies, its view is parked and comes back when its chat is opened again.
     private void OpenChatConversation(string id)
     {
+        _remote = null; // this PC's own chat
         _newReplies.Remove(id); // its new reply is seen
         if (_chatConv?.Id != id)
             EndCall(); // another conversation: the call's chat is left as saved
@@ -1513,6 +1520,8 @@ public partial class MainWindow
     // partial: the reply's text so far (saved again while it streams, and when the app closes), kept before the note.
     private void SavePendingTurn(Conversation c, string text, string partial = "")
     {
+        if (c == _chat && _remote is not null) // the primary's chat: never saved here
+            return;
         _pendingSaved = Environment.TickCount64;
         var reply = partial.Trim().Length > 0 ? $"{partial.TrimEnd()}\n\n{InterruptedReply}" : InterruptedReply;
         var pending = new List<LauncherLogic.ChatMessage>(c.History);

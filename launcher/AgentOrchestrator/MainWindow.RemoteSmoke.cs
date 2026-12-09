@@ -15,7 +15,9 @@ public partial class MainWindow
     // keepalive pings dropped); stop ends the turn; the commands list ponytail; an upload lands in pasted\; a closed port and a
     // host that never answers a GET are RemoteUnavailableException (at once, by the GET's deadline), a POST waits for its caller, and
     // tailscale serve's 502 is unavailable too.
-    internal async Task<bool> RemoteSmoke()
+    internal async Task<bool> RemoteSmoke() => await RemoteClientSmoke() && await RemoteListSmoke();
+
+    private async Task<bool> RemoteClientSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: {what}"); return false; }
         static async Task<bool> Until(Func<bool> done)
@@ -213,6 +215,109 @@ public partial class MainWindow
             server.Stop();
             _webApp = null;
             (_workflowRoot, _projectPath, _codeChoice, _notifyHook, _dialogsQuiet) = (root, projectPath, choice, notify, quiet);
+        }
+    }
+
+    // Part 2, Remote mode's sidebar and chat view against a loopback stub primary: in Remote the list holds only the stub's
+    // chats (a group's, a recent, a project) under the "Running on" strip, and the 5 s refresh runs; a row opens its history in
+    // the Chat view; a turn end's save while it shows writes nothing; New chat is a new chat there; this PC's store is unchanged
+    // throughout; Synced shows this PC's own list again, and Remote the stub's.
+    private async Task<bool> RemoteListSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: remote mode: {what}"); return false; }
+        static async Task<bool> Until(Func<bool> done)
+        {
+            for (var waited = 0; waited < 5000 && !done(); waited += 50)
+                await Task.Delay(50);
+            return done();
+        }
+        static IEnumerable<object> All(object o) => (o is System.Windows.DependencyObject d ? System.Windows.LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(All) : []).Prepend(o);
+        List<string> Rows() => All(SidebarList).OfType<System.Windows.Controls.Primitives.ToggleButton>().Select(b => b.Tag as string ?? "").ToList();
+        static string Snapshot() => string.Join("\n", Directory.GetFiles(AppSettings.DataRoot, "*", SearchOption.AllDirectories)
+            .Where(f => f.Contains(Path.DirectorySeparatorChar + "conversations" + Path.DirectorySeparatorChar) || Path.GetFileName(f) == "sidebar.json")
+            .Order().Select(f => f + " " + Convert.ToBase64String(File.ReadAllBytes(f))));
+
+        var mine = _store.Create("", "chat")!;
+        (mine.Title, mine.Messages) = ("Local only", [new("user", "Local question"), new("assistant", "Local answer")]);
+        _store.Save(mine);
+        RefreshSidebarList();
+        var local = Rows();
+        if (!local.Contains(mine.Id))
+            return Fail($"this PC's chat is not listed in Synced: [{string.Join(" ", local)}]");
+        var before = Snapshot();
+
+        var list = JsonNode.Parse("""
+            {"projects":[{"id":"g1","name":"Stub group","kind":"","items":[{"id":"p1","title":"In a group","kind":"chat"}]}],
+             "recents":[{"id":"r1","title":"Primary recent","kind":"chat"}],
+             "projectChats":[{"id":"j1","title":"A project","kind":"chat","project":true}],"archived":[]}
+            """)!;
+        var history = JsonNode.Parse("""
+            {"id":"r1","title":"Primary recent","messages":[{"role":"user","text":"Stub question","time":"2026-12-09T10:00:00+00:00"},
+             {"role":"assistant","text":"Stub answer","stats":"Lead · 9 tok/s"}]}
+            """)!;
+        var server = new WebServer(() => "smoke@example.com", () => [], (_, path, _, _, _, _) => Task.FromResult<(int, object)>(path switch
+        {
+            "/api/conversations" => (200, list),
+            "/api/conversation/r1" => (200, history),
+            _ => (404, new { error = "No such conversation" }),
+        }));
+        if (!server.Start(Random.Shared.Next(20000, 60000)))
+            return Fail("no free port");
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
+        var stub = new PrimaryClient(new Uri($"http://127.0.0.1:{server.Port}/"), http);
+        var (mode, find) = (_settings.SyncMode, _remoteFind);
+        try
+        {
+            _remoteFind = () => Task.FromResult<(string, PrimaryClient)?>(("STUB", stub));
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            string[] theirs = ["remote:p1", "remote:r1", "remote:j1"];
+            async Task<string?> InRemoteList()
+            {
+                _settings.SyncMode = "remote"; // as SwitchMode's live Synced <-> Remote switch, which saves it and calls this
+                RefreshModeSwitch();
+                if (!await Until(() => Rows().Contains("remote:r1")) || !Rows().ToHashSet().SetEquals(theirs))
+                    return $"the list in Remote is [{string.Join(" ", Rows())}], not the stub's [{string.Join(" ", theirs)}]";
+                if (RemoteStrip.Visibility != System.Windows.Visibility.Visible || RemoteStrip.Text != "Running on STUB: files and tools are that PC's")
+                    return $"the strip: {RemoteStrip.Visibility} \"{RemoteStrip.Text}\"";
+                return _remoteTimer?.IsEnabled != true ? "the 5 s refresh is not running in Remote" : null;
+            }
+            if (await InRemoteList() is { } first)
+                return Fail(first);
+            if (_remote is not { Id: "", Name: "STUB" })
+                return Fail($"the chat view in Remote is not a new chat on the primary: {_remote?.Name} {_remote?.Id}");
+
+            await OpenRemoteChat("r1");
+            var texts = _chat.History.Select(m => $"{m.Role}:{m.Content}").ToList();
+            if (_remote is not { Id: "r1" } || !texts.SequenceEqual(["user:Stub question", "assistant:Stub answer"]) || _chat.Panel.Children.Count < 2 || NavChat.IsChecked != true)
+                return Fail($"the opened chat: {_remote?.Id}, [{string.Join(" | ", texts)}], {_chat.Panel.Children.Count} shown");
+            if (All(SidebarList).OfType<System.Windows.Controls.Primitives.ToggleButton>().FirstOrDefault(b => Equals(b.Tag, "remote:r1"))?.IsChecked != true)
+                return Fail("the opened chat's row is not highlighted");
+            SaveChatConversation(); // a turn's end, while the primary's chat shows
+            NewSidebarChat();
+            if (_remote is not { Id: "" } || _chat.History.Count > 0)
+                return Fail($"New chat in Remote: {_remote?.Id}, {_chat.History.Count} messages");
+            if (Snapshot() != before)
+                return Fail("this PC's store changed in Remote");
+
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            if (!Rows().SequenceEqual(local) || RemoteStrip.Visibility == System.Windows.Visibility.Visible || _remote is not null || _remoteTimer?.IsEnabled == true)
+                return Fail($"back in Synced: [{string.Join(" ", Rows())}] (was [{string.Join(" ", local)}]), strip {RemoteStrip.Visibility}, remote {_remote?.Id}");
+            if (await InRemoteList() is { } again)
+                return Fail("Remote again: " + again);
+            return Snapshot() == before || Fail("this PC's store changed");
+        }
+        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException or IOException)
+        {
+            return Fail(x.Message);
+        }
+        finally
+        {
+            (_settings.SyncMode, _remoteFind) = (mode, find);
+            RefreshModeSwitch();
+            server.Stop();
         }
     }
 }

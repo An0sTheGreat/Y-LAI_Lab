@@ -1373,6 +1373,8 @@
                     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="12,4,12,12">
                             <!-- The saved Code conversations, built by RefreshSidebarList (MainWindow.Sidebar.cs). -->
+                            <!-- Remote mode (MainWindow.RemoteChat.cs): whose chats the list shows. -->
+                            <TextBlock x:Name="RemoteStrip" Visibility="Collapsed" FontSize="11" TextWrapping="Wrap" Margin="8,2,8,6" Foreground="{DynamicResource Muted}" />
                             <Grid x:Name="SidebarHost">
                                 <Border x:Name="SidebarGlide" Background="{DynamicResource HoverStrong}" CornerRadius="{DynamicResource ControlRadius}" VerticalAlignment="Top"
                                         Opacity="0" IsHitTestVisible="False" Height="0"><Border.RenderTransform><TranslateTransform /></Border.RenderTransform></Border>

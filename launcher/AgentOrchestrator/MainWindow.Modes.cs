@@ -32,6 +32,7 @@ public partial class MainWindow
         ModeSynced.IsEnabled = ConnectedToPrimary || mode == "synced";
         ModeRemote.IsEnabled = ConnectedToPrimary || mode == "remote";
         RefreshSyncStatus(); // MainWindow.Sync.cs
+        RemoteFollowMode(); // MainWindow.RemoteChat.cs: the list and chat view follow a switch to or from Remote
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
