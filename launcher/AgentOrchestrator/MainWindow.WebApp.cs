@@ -1595,11 +1595,40 @@ public partial class MainWindow
             if (await PostJson("/api/send", new { id, text = "/ponytail ultra" }) is not (200, _) || _settings.Ponytail != "ultra" || AppSettings.Load().Ponytail != "ultra" ||
                 await LastSaid() != "Ponytail ultra: on from the next message")
                 return Fail($"/ponytail ultra: setting {_settings.Ponytail}, last message {await LastSaid()}");
-            if (await PostJson("/api/send", new { id, text = "/ponytail loud" }) is not (200, _) || OwnedWindows.OfType<DialogShell>().Any() || _settings.Ponytail != "ultra" ||
-                await LastSaid() != "Use /ponytail off, lite, full or ultra")
+            // a refusal is the send's 409 with the PC's reason, nothing in the conversation
+            if (await PostJson("/api/send", new { id, text = "/ponytail loud" }) is not (409, { } loud) || loud["error"]?.ToString() != "Use /ponytail off, lite, full or ultra" ||
+                OwnedWindows.OfType<DialogShell>().Any() || _settings.Ponytail != "ultra" || await LastSaid() != "Ponytail ultra: on from the next message")
                 return Fail($"/ponytail loud: popups {OwnedWindows.OfType<DialogShell>().Count()}, last message {await LastSaid()}");
             if (await PostJson("/api/send", new { id, text = $"/ponytail {(level is "" ? "off" : level)}" }) is not (200, _) || _settings.Ponytail != level)
                 return Fail($"/ponytail did not restore {level}: {_settings.Ponytail}");
+            // so is one while the conversation's own reply runs (/image waits for the GPU)
+            File.Delete(LauncherLogic.EngineFile(engine, "go"));
+            if (await PostJson("/api/send", new { id, text = "a long one" }) is not (200, _) || !await Until(() => _chatBusy))
+                return Fail("the long reply did not start");
+            var busyImage = await PostJson("/api/send", new { id, text = "/image cat" });
+            File.WriteAllText(LauncherLogic.EngineFile(engine, "go"), "");
+            if (!await Until(() => !_chatBusy) || busyImage is not (409, { } bi) ||
+                bi["error"]?.ToString() is not ("A reply or run is using the GPU: try /image when it finishes" or "Choose an image model in the Image Gen menu first"))
+                return Fail($"/image during the reply: {busyImage.Status} {busyImage.Body?.ToJsonString()}");
+            // /clear in a Code conversation whose reply runs, with unsaved worker edits at the PC: refused, never a popup at the PC
+            if (_store.Create("") is not { } coding)
+                return Fail("no Code conversation for /clear");
+            var (dirty, shownWorker, turn) = (_workerDirty, _shownWorker, _turn);
+            try
+            {
+                OpenCodeConversation(coding.Id);
+                (_shownWorker, _workerDirty, _turn, _chatBusy) = (_cards.First(), () => true, _code, true); // a Code reply running, as /clear sees it
+                var clear = await PostJson("/api/send", new { id = coding.Id, text = "/clear" });
+                if (clear is not (409, { } cl) || cl["error"]?.ToString() != "The PC has unsaved worker changes: save or discard them there, then /clear again" ||
+                    OwnedWindows.OfType<DialogShell>().Any() || _codeConv?.Id != coding.Id)
+                    return Fail($"/clear with unsaved worker edits: {clear.Status} {clear.Body?.ToJsonString()}, popups {OwnedWindows.OfType<DialogShell>().Count()}");
+            }
+            finally
+            {
+                (_shownWorker, _workerDirty, _turn, _chatBusy) = (shownWorker, dirty, turn, false);
+                CloseCodeConversation();
+                _store.Delete(coding.Id);
+            }
             var catalog = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/commands"));
             if (catalog?["commands"]?.AsArray().FirstOrDefault(c => c?["name"]?.ToString() == "ponytail") is not { } listed ||
                 listed["args"]?.AsArray().Select(a => a?["name"]?.ToString()).SequenceEqual(["off", "lite", "full", "ultra"]) != true || listed["help"]?.ToString() is not { Length: > 0 } ||

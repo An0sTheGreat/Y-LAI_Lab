@@ -45,19 +45,27 @@ public partial class MainWindow
     // /clear: a new conversation where this one is (its folder and sidebar project), as the "+" buttons start one.
     // /ponytail [off|lite|full|ultra]: the global level (Settings > Ponytail); no word means full.
     // /image <prompt>: ImageCommand.
-    // remote (RemoteSend: the phone or another PC): what the PC shows as a toast is answered in the conversation (Notice).
+    // remote (RemoteSend: the phone or another PC): never a dialog at the PC. What the PC shows as a toast is answered in the
+    // conversation (Notice), and a refusal is the send's 409 (_remoteRefused).
     private bool RunLocalCommand(Conversation c, bool remote = false)
     {
-        void Tell(string text, string? color = null)
+        void Tell(string text)
         {
             if (remote)
-                Notice(c, text, color);
+                Notice(c, text);
             else
-                Toast(text, color);
+                Toast(text);
+        }
+        void Refuse(string text)
+        {
+            if (remote)
+                _remoteRefused = text;
+            else
+                Toast(text, "#F7C873");
         }
         if (Regex.Match(c.Input.Text, @"\A\s*/image(?:\s+(.*))?\z", RegexOptions.IgnoreCase | RegexOptions.Singleline) is { Success: true } image)
         {
-            ImageCommand(c, image.Groups[1].Value.Trim(), Tell);
+            ImageCommand(c, image.Groups[1].Value.Trim(), Refuse);
             return true;
         }
         var m = Regex.Match(c.Input.Text, @"\A\s*/(clear|ponytail)(?:\s+(\w*))?\s*\z", RegexOptions.IgnoreCase);
@@ -68,7 +76,7 @@ public partial class MainWindow
         {
             if (arg is not ("" or "off" or "lite" or "full" or "ultra"))
             {
-                Tell("Use /ponytail off, lite, full or ultra", "#F7C873");
+                Refuse("Use /ponytail off, lite, full or ultra");
                 return true;
             }
             var said = SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg);
@@ -122,6 +130,8 @@ public partial class MainWindow
             }
             RefreshChatTarget();
         }
+        else if (remote && WorkerEditsUnsaved) // a new conversation would ask at the PC to discard them
+            Refuse("The PC has unsaved worker changes: save or discard them there, then /clear again");
         else if (_codeConv is { } busy) // a run or reply is using it: a new conversation beside it, as before
             NewCodeConversation(busy.Folder, _store.GroupOf(busy.Id));
         else
@@ -133,16 +143,16 @@ public partial class MainWindow
     // not asked. A turn of its own: the user's line, then a reply with the picture whose saved text is the ChatResult line (shown as
     // its caption), so later turns know the picture. Refused, as other commands run at once, while a reply or a run uses the GPU.
     // Painted on this PC with Keep both off: the chat model is unloaded first, as a turn's end does with Keep loaded off.
-    private void ImageCommand(Conversation c, string prompt, Action<string, string?> tell)
+    private void ImageCommand(Conversation c, string prompt, Action<string> refuse)
     {
         if (prompt.Length == 0)
-            tell("Use /image <prompt>", "#F7C873");
+            refuse("Use /image <prompt>");
         else if (ImageGen.ChatModel(_settings.ChatImage) is null)
-            tell("Choose an image model in the Image Gen menu first", "#F7C873");
+            refuse("Choose an image model in the Image Gen menu first");
         else if (_chatBusy || _process is not null || _loadingRole is not null)
-            tell("A reply or run is using the GPU: try /image when it finishes", "#F7C873");
+            refuse("A reply or run is using the GPU: try /image when it finishes");
         else if (ImageBusy)
-            tell("The image generator is busy", "#F7C873");
+            refuse("The image generator is busy");
         else if (!c.IsCode || EnsureCodeConversation(SelectedProjectPath()))
             Forget(ImageTurn(c, c.Input.Text.Trim(), prompt));
     }
@@ -150,14 +160,16 @@ public partial class MainWindow
     // A command's answer to the phone or another PC (RunLocalCommand remote), which the PC shows as a toast: the command and the
     // answer are saved into the conversation as a turn of their own, so the sender sees it there. The command is taken either way.
     // ponytail: a conversation whose reply or run is going gets the toast (its turn is writing the messages); queue the notice
-    // behind the turn if senders miss it.
-    private void Notice(Conversation c, string text, string? color)
+    // behind the turn if senders miss it. Refusals never come here (_remoteRefused).
+    private string? _remoteRefused; // RemoteSend's 409: why a remote command was refused (RunLocalCommand)
+
+    private void Notice(Conversation c, string text)
     {
         var command = c.Input.Text.Trim();
         c.Input.Clear();
         if ((c.IsCode ? CodeWorking : ChatTurnShown) || c.IsCode && !EnsureCodeConversation(SelectedProjectPath()))
         {
-            Toast(text, color);
+            Toast(text);
             return;
         }
         var now = Now();

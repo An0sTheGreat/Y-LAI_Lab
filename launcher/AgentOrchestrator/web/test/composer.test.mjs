@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, sendPayload, swapBody, drawGranted, pickerModel, engineClass } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, slashPop, sendPayload, swapBody, drawGranted, pickerModel, engineClass } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -149,4 +149,11 @@ test('Load: only the Lead column, and never on an API agent (as the PC)', () => 
 
 test("an engine's badge class", () => {
   assert.deepEqual(['Basalt', 'Strata', 'llama.cpp', 'API'].map(engineClass), ['eng basalt', 'eng strata', 'eng llamacpp', 'eng api']);
+});
+
+test("the / pop-up's sections: the PC's commands, then skills; closed until the options load", () => {
+  const p = slashPop('/', { skills, favoritesOnly: false }, commands);
+  assert.deepEqual([p.commands.map(r => r.name), p.skills.map(r => r.name), p.on, p.hidden], [['compact'], ['debug', 'Ponytail', 'review'], false, 0]);
+  assert.equal(slashPop('/', null, commands), null);
+  assert.deepEqual(slashPop('/', { skills: [{ name: 'review', favorite: true }, { name: 'debug' }], favoritesOnly: true }, commands).hidden, 1);
 });
