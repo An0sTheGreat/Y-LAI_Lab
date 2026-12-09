@@ -88,8 +88,6 @@ public partial class MainWindow
                 mine.Add(path);
         if (text.Trim().Length == 0 && mine.Count == 0)
             return (400, new { error = "Empty message" });
-        if (text.TrimStart().StartsWith('/') && !System.Text.RegularExpressions.Regex.IsMatch(text, @"\A\s*/(image|compact)(\s|\z)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) // a slash command changes settings (RunLocalCommand): those stay at the PC; /image paints, /compact summarizes this conversation
-            return (400, new { error = "Slash commands only work at the PC." });
         if (DesktopDialogOpen())
             return DialogOpen;
         Conversation c;
@@ -114,7 +112,7 @@ public partial class MainWindow
         AttachmentsOf(c).Clear();
         AttachmentsOf(c).AddRange(mine);
         c.Input.Text = text;
-        SendOrQueue(c);
+        SendOrQueue(c, remote: true); // a slash command runs as typed at the PC, its answer in the conversation
         var sent = c.Input.Text != text || text.Length == 0 && AttachmentsOf(c).Count == 0; // sent or queued: the composer took it
         c.Input.Text = draft;
         AttachmentsOf(c).RemoveAll(mine.Contains); // not taken: they never stay in the desktop's composer

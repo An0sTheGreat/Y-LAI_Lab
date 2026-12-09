@@ -45,11 +45,19 @@ public partial class MainWindow
     // /clear: a new conversation where this one is (its folder and sidebar project), as the "+" buttons start one.
     // /ponytail [off|lite|full|ultra]: the global level (Settings > Ponytail); no word means full.
     // /image <prompt>: ImageCommand.
-    private bool RunLocalCommand(Conversation c)
+    // remote (RemoteSend: the phone or another PC): what the PC shows as a toast is answered in the conversation (Notice).
+    private bool RunLocalCommand(Conversation c, bool remote = false)
     {
+        void Tell(string text, string? color = null)
+        {
+            if (remote)
+                Notice(c, text, color);
+            else
+                Toast(text, color);
+        }
         if (Regex.Match(c.Input.Text, @"\A\s*/image(?:\s+(.*))?\z", RegexOptions.IgnoreCase | RegexOptions.Singleline) is { Success: true } image)
         {
-            ImageCommand(c, image.Groups[1].Value.Trim());
+            ImageCommand(c, image.Groups[1].Value.Trim(), Tell);
             return true;
         }
         var m = Regex.Match(c.Input.Text, @"\A\s*/(clear|ponytail)(?:\s+(\w*))?\s*\z", RegexOptions.IgnoreCase);
@@ -60,11 +68,13 @@ public partial class MainWindow
         {
             if (arg is not ("" or "off" or "lite" or "full" or "ultra"))
             {
-                Toast("Use /ponytail off, lite, full or ultra", "#F7C873");
+                Tell("Use /ponytail off, lite, full or ultra", "#F7C873");
                 return true;
             }
-            c.Input.Clear();
-            SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg);
+            var said = SetPonytail(arg is "off" ? "" : arg is "" ? "full" : arg);
+            if (!remote)
+                c.Input.Clear();
+            Tell(said);
             return true;
         }
         if (arg.Length > 0)
@@ -123,18 +133,48 @@ public partial class MainWindow
     // not asked. A turn of its own: the user's line, then a reply with the picture whose saved text is the ChatResult line (shown as
     // its caption), so later turns know the picture. Refused, as other commands run at once, while a reply or a run uses the GPU.
     // Painted on this PC with Keep both off: the chat model is unloaded first, as a turn's end does with Keep loaded off.
-    private void ImageCommand(Conversation c, string prompt)
+    private void ImageCommand(Conversation c, string prompt, Action<string, string?> tell)
     {
         if (prompt.Length == 0)
-            Toast("Use /image <prompt>", "#F7C873");
+            tell("Use /image <prompt>", "#F7C873");
         else if (ImageGen.ChatModel(_settings.ChatImage) is null)
-            Toast("Choose an image model in the Image Gen menu first", "#F7C873");
+            tell("Choose an image model in the Image Gen menu first", "#F7C873");
         else if (_chatBusy || _process is not null || _loadingRole is not null)
-            Toast("A reply or run is using the GPU: try /image when it finishes", "#F7C873");
+            tell("A reply or run is using the GPU: try /image when it finishes", "#F7C873");
         else if (ImageBusy)
-            Toast("The image generator is busy", "#F7C873");
+            tell("The image generator is busy", "#F7C873");
         else if (!c.IsCode || EnsureCodeConversation(SelectedProjectPath()))
             Forget(ImageTurn(c, c.Input.Text.Trim(), prompt));
+    }
+
+    // A command's answer to the phone or another PC (RunLocalCommand remote), which the PC shows as a toast: the command and the
+    // answer are saved into the conversation as a turn of their own, so the sender sees it there. The command is taken either way.
+    // ponytail: a conversation whose reply or run is going gets the toast (its turn is writing the messages); queue the notice
+    // behind the turn if senders miss it.
+    private void Notice(Conversation c, string text, string? color)
+    {
+        var command = c.Input.Text.Trim();
+        c.Input.Clear();
+        if ((c.IsCode ? CodeWorking : ChatTurnShown) || c.IsCode && !EnsureCodeConversation(SelectedProjectPath()))
+        {
+            Toast(text, color);
+            return;
+        }
+        var now = Now();
+        Replay(c, [new("user", command, now), new("assistant", text, now)], (c.IsCode ? CodeTarget() : ChatTarget())?.Role ?? "");
+        if (c.IsCode)
+            SaveCodeConversation(c);
+        else
+        {
+            if (_chatConv is null)
+                StoreDo(() => _chatConv = NewStoredChat());
+            if (_chatConv is { } saved)
+            {
+                (saved.Worker, saved.Messages) = (_settings.ChatWorker, c.History.ToList());
+                StoreDo(() => _store.Save(saved));
+            }
+            RefreshSidebarList();
+        }
     }
 
     private async Task ImageTurn(Conversation c, string text, string prompt)
@@ -177,15 +217,16 @@ public partial class MainWindow
     private void Ponytail_Checked(object sender, RoutedEventArgs e)
     {
         if (!_ponytailShowing && sender is RadioButton { Tag: string level } && level != _settings.Ponytail)
-            SetPonytail(level);
+            Toast(SetPonytail(level));
     }
 
-    private void SetPonytail(string level)
+    // Saves the level; what to tell the user.
+    private string SetPonytail(string level)
     {
         _settings.Ponytail = level;
         _settings.Save();
         RefreshPonytailSetting();
-        Toast(level.Length == 0 ? "Ponytail off" : $"Ponytail {level}: on from the next message");
+        return level.Length == 0 ? "Ponytail off" : $"Ponytail {level}: on from the next message";
     }
 
     // The matching commands and skills for the word at the caret, with what each does and which section it is in ("command",

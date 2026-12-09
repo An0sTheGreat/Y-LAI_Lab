@@ -410,6 +410,7 @@ public partial class MainWindow
             ("POST", project + "rename" or project + "delete") => WebNotFound, // no id
             ("POST", _) when path.StartsWith(project) && path.EndsWith("/rename") => await Dispatcher.InvokeAsync(() => WebRenameProject(path[project.Length..^"/rename".Length], WebBody(body))),
             ("POST", _) when path.StartsWith(project) && path.EndsWith("/delete") => await Dispatcher.InvokeAsync(() => WebDeleteProject(path[project.Length..^"/delete".Length])),
+            ("GET", "/api/commands") => await Dispatcher.InvokeAsync(WebCommands),
             ("GET", "/api/skills") => await await Dispatcher.InvokeAsync(WebSkillsAsync),
             ("GET", "/api/skill") => await Dispatcher.InvokeAsync(() => WebSkill(query.GetValueOrDefault("key"))),
             ("POST", "/api/skills/set") => await Dispatcher.InvokeAsync(() => WebSetSkill(WebBody(body))),
@@ -951,6 +952,15 @@ public partial class MainWindow
     // ready (no HTTPS certificates), the switch stays on with the reason and nothing runs; ready, on starts the server on a free
     // loopback port, publishes that port, saves WebAppOn and shows the address and its QR code; the owner gets the page, anyone
     // else 403, and a same-tailnet origin reaches the API; off stops the server, turns Serve off and saves WebAppOn off.
+    // GET /api/commands: the "/" list of this PC's own message box (its commands with their words, then its skills), for the
+    // phone and another PC's desktop.
+    private (int, object) WebCommands() => (200, new
+    {
+        commands = Commands.Select(c => new { name = c.Name, help = c.Help, args = c.Args.Select(a => new { name = a.Name, help = a.Help }).ToList() }).ToList(),
+        skills = AllSkills().DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(s => new { name = s.Name, help = s.Description }).ToList(),
+    });
+
     internal async Task<bool> WebAppSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: {what}"); return false; }
@@ -1446,7 +1456,7 @@ public partial class MainWindow
     // Sending (WebAppSmoke, while on), the window hidden, then minimized, and never shown by a route: a PNG uploaded into
     // pasted\ under a unique safe name and sent with "describe this" to a new chat on a stand-in engine (the reply in the stream,
     // the user message holding the picture); a second send leaves the minimized window minimized; 26 MB is 413 with its message;
-    // a file type Attach refuses is 400 and deleted; an attachment outside pasted\ and an empty message are 400; /compact goes and another slash command is 400; stop routes;
+    // a file type Attach refuses is 400 and deleted; an attachment outside pasted\ and an empty message are 400; every slash command runs (its answer in the chat), and GET /api/commands lists them; stop routes;
     // the composer is read and written (saved, the desktop toggles following); send while a PC dialog is open is 409.
     private async Task<bool> WebSendSmoke(int port)
     {
@@ -1576,11 +1586,25 @@ public partial class MainWindow
                     return Fail($"{bad} was attached");
             if (await PostJson("/api/send", new { id, text = "  " }) is not (400, _) || _store.Get(id)?.Messages.Count != 4)
                 return Fail("an empty message, or a refused one, was sent");
-            // /compact summarizes this conversation and changes no setting: it goes; another slash command stays at the PC
+            // every slash command runs as typed at the PC: /compact goes to the engine; /ponytail sets the level, and what the PC
+            // shows as a toast is answered in the conversation (no popup left at the PC); the "/" list is the PC's own
             if (await PostJson("/api/send", new { id, text = "/compact keep the colours" }) is not (200, _) || !await Until(() => !_chatBusy))
                 return Fail("/compact was not sent");
-            if (await PostJson("/api/send", new { id, text = "/ponytail ultra" }) is not (400, { } slash) || slash["error"]?.ToString() != "Slash commands only work at the PC.")
-                return Fail("/ponytail ultra was not refused");
+            var level = _settings.Ponytail;
+            async Task<string?> LastSaid() => JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/conversation/{id}"))?["messages"]?.AsArray().LastOrDefault()?["text"]?.ToString();
+            if (await PostJson("/api/send", new { id, text = "/ponytail ultra" }) is not (200, _) || _settings.Ponytail != "ultra" || AppSettings.Load().Ponytail != "ultra" ||
+                await LastSaid() != "Ponytail ultra: on from the next message")
+                return Fail($"/ponytail ultra: setting {_settings.Ponytail}, last message {await LastSaid()}");
+            if (await PostJson("/api/send", new { id, text = "/ponytail loud" }) is not (200, _) || OwnedWindows.OfType<DialogShell>().Any() || _settings.Ponytail != "ultra" ||
+                await LastSaid() != "Use /ponytail off, lite, full or ultra")
+                return Fail($"/ponytail loud: popups {OwnedWindows.OfType<DialogShell>().Count()}, last message {await LastSaid()}");
+            if (await PostJson("/api/send", new { id, text = $"/ponytail {(level is "" ? "off" : level)}" }) is not (200, _) || _settings.Ponytail != level)
+                return Fail($"/ponytail did not restore {level}: {_settings.Ponytail}");
+            var catalog = JsonNode.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/commands"));
+            if (catalog?["commands"]?.AsArray().FirstOrDefault(c => c?["name"]?.ToString() == "ponytail") is not { } listed ||
+                listed["args"]?.AsArray().Select(a => a?["name"]?.ToString()).SequenceEqual(["off", "lite", "full", "ultra"]) != true || listed["help"]?.ToString() is not { Length: > 0 } ||
+                catalog["skills"] is not JsonArray)
+                return Fail($"the command catalog: {catalog?.ToJsonString()}");
             if (await PostJson("/api/stop", new { id }) is not (409, { } idle) || idle["error"]?.ToString() != "Nothing is running there.")
                 return Fail("stop while idle");
 
