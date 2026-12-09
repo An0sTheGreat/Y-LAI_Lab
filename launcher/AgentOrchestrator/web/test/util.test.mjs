@@ -139,6 +139,13 @@ test('swipeIntent: a quick flat swipe right, a pull down from the top; diagonals
   assert.equal(g({ dx: -90, dy: 0 }), null);
 });
 
+test('the swipe and the pull work on an iPad too: a pinned drawer does not block them; the resize grip does', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  const blocked = src.slice(src.indexOf('blocked: '), src.indexOf('}, { passive: true });', src.indexOf('blocked: ')));
+  assert.doesNotMatch(blocked, /pinned/);
+  assert.match(blocked, /\.wsgrip/);
+});
+
 test("strata/basalt sheets: the preset name offered, the KV kept, the RAM guard's cap, as the PC's popovers", async () => {
   const { presetName, kvPick, guardCap } = await import('../js/util.js');
   assert.equal(presetName('Flash Next | 128K', 'x', 65536), 'Flash Next | 64K');

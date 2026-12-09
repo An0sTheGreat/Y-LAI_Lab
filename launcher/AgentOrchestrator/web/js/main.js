@@ -415,7 +415,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 /* ---------- gestures: a swipe right goes back (at the root it opens the drawer), a pull down from the top reloads the app ---------- */
 // Never where a swipe is the page's own: a sheet, the drawer, the viewer, the composer, a field, or anything scrolling sideways
-// (a wide table, a code block, the chips). Off while the drawer is pinned. In Safari (not the installed app) a touch from the
+// (a wide table, a code block, the chips), the open drawer, or the workspace column's resize grip. On an iPad (the drawer pinned)
+// too: a swipe right at the root brings back a slid-away sidebar (openPanel). In Safari (not the installed app) a touch from the
 // very left edge is Safari's own back swipe.
 {
   const pull = h('div', { class: 'pullhint', 'aria-hidden': 'true' });
@@ -433,8 +434,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const t = e.touches[0], target = e.target;
     start = e.touches.length !== 1 ? null : {
       x: t.clientX, y: t.clientY, at: Date.now(), startedAtTop: atTop(target),
-      blocked: pinned.matches || $('#drawer').classList.contains('open') || !$('#viewer').hidden || $('.sheet.open') != null
-        || !!target.closest('.sheet,.viewer,.composer,input,textarea,select,[contenteditable],.drawer') || sideways(target)
+      blocked: $('#drawer').classList.contains('open') || !$('#viewer').hidden || $('.sheet.open') != null
+        || !!target.closest('.sheet,.viewer,.composer,input,textarea,select,[contenteditable],.drawer,.wsgrip') || sideways(target)
         || (!standalone && t.clientX < 24),
     };
   }, { passive: true });
