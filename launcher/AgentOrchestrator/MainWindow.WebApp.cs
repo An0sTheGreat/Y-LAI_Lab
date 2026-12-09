@@ -437,6 +437,8 @@ public partial class MainWindow
             ("GET", "/api/fs/dirs") => WebFsDirs(query.GetValueOrDefault("path")),
             ("GET", "/api/files/state") => (200, WebFilesState()),
             ("POST", "/api/files/unlock") => WebFilesUnlock(WebBody(body)),
+            _ when path.StartsWith("/api/files/") && FilesGate(query) is { } refusedFiles => refusedFiles,
+            ("GET", _) when path.StartsWith("/api/files/") => WebFilesGet(path["/api/files/".Length..], query),
             ("GET", "/api/pc/files" or "/api/pc/file") when FilesGate(query) is { } refused => refused,
             ("GET", "/api/pc/files") => await Dispatcher.InvokeAsync(() => WebPcFiles(query.GetValueOrDefault("dir") ?? "")),
             ("GET", "/api/pc/file") => await Dispatcher.InvokeAsync(() => WebPcFile(query.GetValueOrDefault("path") ?? "")),
@@ -891,10 +893,11 @@ public partial class MainWindow
     }
 
     // ponytail: the last 64 smaller copies in memory, flushed whole; a disk cache if galleries make the PC re-encode often.
-    private static readonly Dictionary<(string, DateTime, int), byte[]> WebSmall = [];
-    private static byte[]? WebSmaller(string full, int width)
+    // always: a JPEG even when the picture is not wider (the explorer's thumbnails), at its own width then.
+    private static readonly Dictionary<(string, DateTime, int, bool), byte[]> WebSmall = [];
+    private static byte[]? WebSmaller(string full, int width, bool always = false)
     {
-        var key = (full, File.GetLastWriteTimeUtc(full), width);
+        var key = (full, File.GetLastWriteTimeUtc(full), width, always);
         lock (WebSmall)
             if (WebSmall.TryGetValue(key, out var kept))
                 return kept;
@@ -902,13 +905,13 @@ public partial class MainWindow
         {
             var bytes = File.ReadAllBytes(full);
             var first = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
-            if (first.PixelWidth <= width)
+            if (first.PixelWidth <= width && !always)
                 return null; // not wider: the file itself (a browser turns it by its orientation)
             var orientation = ExifOrientation(first);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.StreamSource = new MemoryStream(bytes);
-            bitmap.DecodePixelWidth = width;
+            bitmap.DecodePixelWidth = Math.Min(width, first.PixelWidth);
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.EndInit();
             bitmap.Freeze();
@@ -1038,7 +1041,7 @@ public partial class MainWindow
                 await Get("/api/none", "smoke@example.com", "POST", "https://home.tail0000.ts.net") != 404 ||
                 await Get("/api/none", "smoke@example.com", "POST", "https://evil.example") != 403)
                 return Fail("the owner, others, and the tailnet's origins");
-            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await FileLockSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
+            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await FileLockSmoke(bound) || !await FilesReadSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);

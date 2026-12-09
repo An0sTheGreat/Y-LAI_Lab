@@ -356,12 +356,16 @@ public partial class MainWindow
     // or UnauthorizedAccessException.
     private static List<object> WebEntries(string full, bool hide)
     {
-        bool Shown(FileSystemInfo i) => !hide || (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && i.Name.ToLowerInvariant() is not (".git" or "api_key.txt");
+        bool Shown(FileSystemInfo i) => !hide || WebShown(i);
         var info = new DirectoryInfo(full);
         var dirs = info.EnumerateDirectories().Where(Shown).OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).Select(d => new { name = d.Name, path = d.FullName, dir = true, size = (long?)null });
         var files = info.EnumerateFiles().Where(Shown).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => new { name = f.Name, path = f.FullName, dir = false, size = (long?)f.Length });
         return dirs.Concat(files).ToList<object>();
     }
+
+    // Not hidden or system, and not a name the PC routes refuse (.git, api_key.txt): the folder browser's listings and the explorer's zips.
+    internal static bool WebShown(FileSystemInfo i) =>
+        (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && i.Name.ToLowerInvariant() is not (".git" or "api_key.txt");
 
     private static (int, object) WebListing(string full, bool hide)
     {
@@ -378,12 +382,14 @@ public partial class MainWindow
             if (size > WebCodeMaxBytes)
                 return (413, new { error = "Too large to show" });
             var text = File.ReadAllText(full);
-            if (text.AsSpan(0, Math.Min(text.Length, 8000)).Contains('\0'))
+            if (WebNotText(text))
                 return (415, new { error = "Not a text file" });
             return (200, new { path = full, text, language = LanguageOf(full), size });
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
     }
+
+    private static bool WebNotText(string text) => text.AsSpan(0, Math.Min(text.Length, 8000)).Contains('\0');
 
     /* a chat's Files (GET /api/pc/files, /api/pc/file): the whole PC, but only while Full access is on, which gives the model the same
        reach, and with the file access token (FilesGate). It opens at the home folder, with Home and every local drive as places. The model's limits hold here too

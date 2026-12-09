@@ -1,8 +1,11 @@
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace AgentOrchestrator;
 
@@ -14,16 +17,7 @@ public partial class MainWindow
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: file lock: {what}"); return false; }
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        async Task<WebSmokeReply> Send(string path, object? json = null)
-        {
-            using var request = new HttpRequestMessage(json is null ? HttpMethod.Get : HttpMethod.Post, $"http://127.0.0.1:{port}{path}")
-                { Content = json is null ? null : new StringContent(JsonSerializer.Serialize(json), Encoding.UTF8, "application/json") };
-            request.Headers.Add("Tailscale-User-Login", "smoke@example.com");
-            using var response = await http.SendAsync(request);
-            var text = await response.Content.ReadAsStringAsync();
-            try { return new((int)response.StatusCode, text.Length > 0 ? JsonNode.Parse(text) : null); }
-            catch (JsonException) { return new((int)response.StatusCode, null); }
-        }
+        Task<WebSmokeReply> Send(string path, object? json = null) => FilesSmokeSend(http, port, path, json);
         static string? Error(WebSmokeReply r) => r.Body?["error"]?.ToString();
         var dir = "/api/pc/files?dir=" + Uri.EscapeDataString(Path.GetTempPath().TrimEnd('\\'));
         var fullAccess = _settings.FullAccess;
@@ -64,6 +58,121 @@ public partial class MainWindow
         {
             _settings.FullAccess = fullAccess;
             SetFilePassword(null);
+        }
+    }
+
+    // The owner's request to the running server; json: a POST with that body.
+    private static async Task<HttpResponseMessage> FilesSmokeCall(HttpClient http, int port, string path, object? json = null)
+    {
+        using var request = new HttpRequestMessage(json is null ? HttpMethod.Get : HttpMethod.Post, $"http://127.0.0.1:{port}{path}")
+            { Content = json is null ? null : new StringContent(JsonSerializer.Serialize(json), Encoding.UTF8, "application/json") };
+        request.Headers.Add("Tailscale-User-Login", "smoke@example.com");
+        return await http.SendAsync(request);
+    }
+
+    private static async Task<WebSmokeReply> FilesSmokeSend(HttpClient http, int port, string path, object? json = null)
+    {
+        using var response = await FilesSmokeCall(http, port, path, json);
+        var text = await response.Content.ReadAsStringAsync();
+        try { return new((int)response.StatusCode, text.Length > 0 ? JsonNode.Parse(text) : null); }
+        catch (JsonException) { return new((int)response.StatusCode, null); }
+    }
+
+    // The explorer's reading routes over a temporary tree (WebAppSmoke, while on): list, places, thumb, text, download, zip, and
+    // refused paths. Leaves no password, Full access as it found it, and no tree.
+    private async Task<bool> FilesReadSmoke(int port)
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: files read: {what}"); return false; }
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        var root = Path.Combine(Path.GetTempPath(), "ao-files-smoke-" + Guid.NewGuid().ToString("N")[..8]);
+        var fullAccess = _settings.FullAccess;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "sub", ".git"));
+            File.WriteAllText(Path.Combine(root, "a.txt"), "hello files");
+            File.WriteAllText(Path.Combine(root, "sub", "b.txt"), "b");
+            File.WriteAllText(Path.Combine(root, "sub", ".git", "x"), "x");
+            File.WriteAllText(Path.Combine(root, "sub", "api_key.txt"), "secret");
+            var big = new byte[30 << 20];
+            new Random(7).NextBytes(big);
+            File.WriteAllBytes(Path.Combine(root, "big.bin"), big);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(64, 64, 96, 96, PixelFormats.Gray8, null, new byte[64 * 64], 64)));
+            using (var file = File.Create(Path.Combine(root, "pic.png")))
+                png.Save(file);
+
+            _settings.FullAccess = true;
+            SetFilePassword("smoke horse");
+            if (await FilesSmokeSend(http, port, "/api/files/unlock", new { password = "smoke horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { } token)
+                return Fail("no token");
+            var ft = "&ft=" + Uri.EscapeDataString(token);
+            string Q(string p) => Uri.EscapeDataString(p);
+            Task<WebSmokeReply> Send(string path) => FilesSmokeSend(http, port, path + ft);
+            if ((await FilesSmokeSend(http, port, "/api/files/list?dir=" + Q(root))).Status != 401)
+                return Fail("list without the token is not 401");
+
+            if (await Send("/api/files/list?dir=" + Q(root)) is not { Status: 200, Body: { } list } || list["items"]?.AsArray() is not { } items ||
+                items.FirstOrDefault(i => i?["name"]?.ToString() == "a.txt") is not { } a || a["size"]?.GetValue<long>() != 11 || a["dir"]?.GetValue<bool>() != false ||
+                a["mtime"]?.GetValue<long>() is not > 0 || a["type"]?.ToString() != "TXT file" ||
+                items.FirstOrDefault(i => i?["name"]?.ToString() == "sub") is not { } subItem || subItem["dir"]?.GetValue<bool>() != true)
+                return Fail($"list of the tree: {(await Send("/api/files/list?dir=" + Q(root))).Body}");
+            if (await Send("/api/files/list?dir=" + Q(Path.Combine(root, "sub"))) is not { Status: 200, Body: { } subList } ||
+                subList["items"]?.AsArray().Select(i => i?["name"]?.ToString()).ToList() is not ["b.txt"])
+                return Fail("list of sub shows .git or api_key.txt");
+            if (await Send("/api/files/list?dir=") is not { Status: 200, Body: { } drives } || drives["items"]?.AsArray().Count is not > 0)
+                return Fail("no dir does not list the drives");
+            if (await Send("/api/files/places?x=1") is not { Status: 200, Body: { } places } || places["home"]?.ToString() != Home ||
+                places["drives"]?.AsArray() is not { Count: > 0 } placeDrives || placeDrives.Any(d => d?["total"]?.GetValue<long>() is not > 0))
+                return Fail("places: no home or drives with a total");
+
+            using (var thumb = await FilesSmokeCall(http, port, "/api/files/thumb?path=" + Q(Path.Combine(root, "pic.png")) + ft))
+            {
+                var bytes = await thumb.Content.ReadAsByteArrayAsync();
+                if ((int)thumb.StatusCode != 200 || thumb.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
+                    BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0].PixelWidth is not (> 0 and <= 256))
+                    return Fail($"thumb: {(int)thumb.StatusCode} {thumb.Content.Headers.ContentType}");
+            }
+            if ((await Send("/api/files/thumb?path=" + Q(Path.Combine(root, "a.txt")))).Status != 404)
+                return Fail("a thumb of a text file is not 404");
+
+            if (await Send("/api/files/text?path=" + Q(Path.Combine(root, "a.txt"))) is not { Status: 200, Body: { } text } || text["text"]?.ToString() != "hello files" ||
+                text["mtime"]?.GetValue<long>() != a["mtime"]?.GetValue<long>() ||
+                text["mtime"]?.GetValue<long>() != new DateTimeOffset(File.GetLastWriteTimeUtc(Path.Combine(root, "a.txt"))).ToUnixTimeMilliseconds())
+                return Fail($"text of a.txt: {(await Send("/api/files/text?path=" + Q(Path.Combine(root, "a.txt")))).Body}");
+            if (await Send("/api/files/text?path=" + Q(Path.Combine(root, "pic.png"))) is not { Status: 415, Body: { } notText } || notText["error"]?.ToString() != "NotText")
+                return Fail("text of pic.png is not 415 NotText");
+
+            using (var download = await FilesSmokeCall(http, port, "/api/files/download?path=" + Q(Path.Combine(root, "big.bin")) + ft))
+            {
+                var bytes = await download.Content.ReadAsByteArrayAsync();
+                if ((int)download.StatusCode != 200 || !bytes.AsSpan().SequenceEqual(big) ||
+                    download.Content.Headers.ContentDisposition is not { DispositionType: "attachment", FileNameStar: "big.bin" })
+                    return Fail($"download of 30 MB: {(int)download.StatusCode}, {bytes.Length} bytes, {download.Content.Headers.ContentDisposition}");
+            }
+
+            using (var zipped = await FilesSmokeCall(http, port, "/api/files/zip?paths=" + Q(Path.Combine(root, "sub")) + ft))
+            {
+                var bytes = await zipped.Content.ReadAsByteArrayAsync();
+                if ((int)zipped.StatusCode != 200 || zipped.Content.Headers.ContentDisposition is not { DispositionType: "attachment", FileNameStar: "sub.zip" })
+                    return Fail($"zip: {(int)zipped.StatusCode} {zipped.Content.Headers.ContentDisposition}");
+                using var archive = new ZipArchive(new MemoryStream(bytes));
+                var names = archive.Entries.Select(e => e.FullName).ToList();
+                if (!names.Contains("sub/b.txt") || names.Any(n => n.Contains(".git") || n.Contains("api_key.txt")) ||
+                    new StreamReader(archive.GetEntry("sub/b.txt")!.Open()).ReadToEnd() != "b")
+                    return Fail("zip of sub: " + string.Join(", ", names));
+            }
+
+            foreach (var bad in new[] { @"..\x", @"\\server\x" })
+                foreach (var route in new[] { "list?dir=", "thumb?path=", "text?path=", "download?path=", "zip?paths=" })
+                    if (await Send("/api/files/" + route + Q(bad)) is not { Status: 400 } refused || refused.Body?["error"]?.ToString() != "BadPath")
+                        return Fail($"{route}{bad} is not 400 BadPath");
+            return true;
+        }
+        finally
+        {
+            _settings.FullAccess = fullAccess;
+            SetFilePassword(null);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
 }
