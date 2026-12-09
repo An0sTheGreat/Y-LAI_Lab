@@ -241,7 +241,9 @@ public partial class MainWindow
             c.Chip.IsEnabled = !_chatBusy; // typing (and attaching) stays open: Send queues while the models work
             c.Stop.Visibility = _chatBusy || runActive ? Visibility.Visible : Visibility.Collapsed;
             var hasInput = c.Input.Text.Trim().Length > 0 || AttachmentsOf(c).Count > 0;
-            c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput;
+            var away = _remoteOffline && !c.IsCode; // Remote with the primary away: greyed, the text kept (MainWindow.RemoteChat.cs)
+            c.Input.IsEnabled = !away;
+            c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput && !away;
             c.Send.Visibility = hasInput ? Visibility.Visible : Visibility.Collapsed;
             c.Send.ToolTip = mine ? "Interrupt (Enter): stops the reply and sends this, then it carries on; Ctrl+Enter steers it in instead"
                 : Queues ? "Queue (Enter): sent when the current reply finishes" : "Send (Enter)";

@@ -50,20 +50,32 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
         return Ok((response.Status, await Body(response.Message, ct)))["path"]!.ToString();
     }
 
+    // An event stream with nothing on it (no event, no ping) for this long is the primary gone: 3x its 15 s ping. The smoke shortens it.
+    internal static TimeSpan Silence { get; set; } = TimeSpan.FromSeconds(45);
+
     // The conversation's live events (hello first), as the phone gets them; the keepalive pings dropped. Ends when the primary
-    // closes the stream; a dropped connection is a RemoteUnavailableException.
+    // closes the stream; a dropped connection or a Silence without a frame is a RemoteUnavailableException. A cancel closes the
+    // connection at once.
     public async IAsyncEnumerable<JsonObject> EventsAsync(string id, [EnumeratorCancellation] CancellationToken ct = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, $"api/conversation/{Uri.EscapeDataString(id)}/events"));
         using var response = await Send(request, Deadline, ct);
         if (response.Status != 200)
             Ok((response.Status, await Body(response.Message, ct)));
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct); // the caller's cancel, or the watchdog's
+        using var close = idle.Token.Register(response.Dispose);
         using var reader = new StreamReader(await response.Message.Content.ReadAsStreamAsync(ct), Encoding.UTF8);
         while (true)
         {
             string? line;
-            try { line = await reader.ReadLineAsync(ct); }
-            catch (Exception x) when (x is IOException or HttpRequestException) { throw new RemoteUnavailableException($"{baseUri.Host}: the event stream dropped", x); }
+            idle.CancelAfter(Silence); // pings count: any line restarts it
+            try { line = await reader.ReadLineAsync(idle.Token); }
+            catch (Exception x) when (x is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException)
+            {
+                ct.ThrowIfCancellationRequested();
+                throw new RemoteUnavailableException(idle.IsCancellationRequested ? $"{baseUri.Host}: the event stream went silent" : $"{baseUri.Host}: the event stream dropped", x);
+            }
+            idle.CancelAfter(Timeout.InfiniteTimeSpan); // the caller's time with an event is not silence
             if (line is null)
                 yield break;
             if (line.StartsWith("data: ") && Event(line[6..]) is { } e && e["e"]?.ToString() != "ping")

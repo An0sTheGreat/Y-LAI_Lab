@@ -228,9 +228,9 @@ public partial class MainWindow
     private async Task<bool> RemoteListSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: remote mode: {what}"); return false; }
-        static async Task<bool> Until(Func<bool> done)
+        static async Task<bool> Until(Func<bool> done, int ms = 5000)
         {
-            for (var waited = 0; waited < 5000 && !done(); waited += 50)
+            for (var waited = 0; waited < ms && !done(); waited += 50)
                 await Task.Delay(50);
             return done();
         }
@@ -260,7 +260,7 @@ public partial class MainWindow
             """)!;
         // r1's turn: a send adds the message and turns busy (state), deltas are published by hand, stop saves the reply
         var stream = new WebEvents();
-        var (busy, dialog, sent, opens) = (false, false, new List<string>(), 0); // opens: event streams opened (a closed one's subscription lingers until a ping)
+        var (busy, dialog, sent, opens, live, fetches) = (false, false, new List<string>(), 0, 0, 0); // opens: event streams opened; live: still subscribed; fetches: r1's history GETs
         var r1 = history["messages"]!.AsArray();
         (int, object) Send(JsonObject b)
         {
@@ -287,19 +287,32 @@ public partial class MainWindow
         {
             var life = new CancellationTokenSource();
             Interlocked.Increment(ref opens);
+            Interlocked.Increment(ref live);
+            life.Token.Register(() => Interlocked.Decrement(ref live)); // the server ends it when a write (a ping) fails
             return (200, new WebServer.EventStream(new JsonObject { ["e"] = "hello", ["busy"] = busy }.ToJsonString(), stream.Subscribe("r1", life.Token), life));
         }
-        var server = new WebServer(() => "smoke@example.com", () => [], (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
+        (int, object) History()
+        {
+            Interlocked.Increment(ref fetches);
+            return (200, history);
+        }
+        WebServer.WebApi api = (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
         {
             (_, "/api/conversations") => (200, list),
-            (_, "/api/conversation/r1") => (200, history),
+            (_, "/api/conversation/r1") => History(),
             (_, "/api/conversation/r1/events") => Events(),
             ("POST", "/api/send") => Send(JsonNode.Parse(body) as JsonObject ?? []),
             ("POST", "/api/stop") => Stop(),
             _ => (404, (object)new { error = "No such conversation" }),
-        }));
+        });
+        // a stub on `port` (a stopped WebServer cannot start again); its pings every 0.3 s, well inside the smoke's 1.5 s watchdog
+        WebServer Stub(TimeSpan ping) => new(() => "smoke@example.com", () => [], api) { KeepAlive = ping };
+        var server = Stub(TimeSpan.FromMilliseconds(300));
         if (!server.Start(Random.Shared.Next(20000, 60000)))
             return Fail("no free port");
+        var port = server.Port!.Value;
+        var (silence, retry) = (PrimaryClient.Silence, _remoteRetry);
+        (PrimaryClient.Silence, _remoteRetry) = (TimeSpan.FromSeconds(1.5), TimeSpan.FromMilliseconds(250));
         using var http = new HttpClient();
         http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
         var stub = new PrimaryClient(new Uri($"http://127.0.0.1:{server.Port}/"), http);
@@ -325,16 +338,23 @@ public partial class MainWindow
             if (_remote is not { Id: "", Name: "STUB" })
                 return Fail($"the chat view in Remote is not a new chat on the primary: {_remote?.Name} {_remote?.Id}");
 
-            await OpenRemoteChat("r1");
-            var texts = _chat.History.Select(m => $"{m.Role}:{m.Content}").ToList();
-            if (_remote is not { Id: "r1" } || !texts.SequenceEqual(["user:Stub question", "assistant:Stub answer"]) || _chat.Panel.Children.Count < 2 || NavChat.IsChecked != true)
-                return Fail($"the opened chat: {_remote?.Id}, [{string.Join(" | ", texts)}], {_chat.Panel.Children.Count} shown");
+            var fetched = fetches;
+            OpenRemoteChat("r1");
+            List<string> Texts() => _chat.History.Select(m => $"{m.Role}:{m.Content}").ToList();
+            await Until(() => Texts().Count == 2);
+            await Task.Delay(500); // a second fetch (the hello's after the open's own) would come within this
+            if (_remote is not { Id: "r1" } || !Texts().SequenceEqual(["user:Stub question", "assistant:Stub answer"]) || _chat.Panel.Children.Count < 2 || NavChat.IsChecked != true)
+                return Fail($"the opened chat: {_remote?.Id}, [{string.Join(" | ", Texts())}], {_chat.Panel.Children.Count} shown");
+            if (fetches != fetched + 1)
+                return Fail($"opening a chat fetched its history {fetches - fetched} times, not once");
             if (All(SidebarList).OfType<System.Windows.Controls.Primitives.ToggleButton>().FirstOrDefault(b => Equals(b.Tag, "remote:r1"))?.IsChecked != true)
                 return Fail("the opened chat's row is not highlighted");
             SaveChatConversation(); // a turn's end, while the primary's chat shows
             NewSidebarChat();
             if (_remote is not { Id: "" } || _chat.History.Count > 0)
                 return Fail($"New chat in Remote: {_remote?.Id}, {_chat.History.Count} messages");
+            if (!await Until(() => live == 0))
+                return Fail($"the closed chat's event stream is still open on the primary ({live})");
             if (Snapshot() != before)
                 return Fail("this PC's store changed in Remote");
 
@@ -347,7 +367,7 @@ public partial class MainWindow
 
             // a turn on the primary, watched here and by a second subscriber (the phone)
             var opened = opens;
-            await OpenRemoteChat("r1");
+            OpenRemoteChat("r1");
             if (!await Until(() => opens == opened + 1))
                 return Fail($"the open chat's events: {opens - opened} opened");
             using var phoneEnd = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -398,6 +418,42 @@ public partial class MainWindow
                 return Fail($"a command's notice: composer \"{ChatInput.Text}\", busy {_chatBusy}");
             phoneEnd.Cancel();
             await phoneRead;
+
+            // the primary goes away mid-stream: the banner shows, the composer greys and keeps its text, nothing is sent and the
+            // mode stays Remote
+            ChatInput.Text = "Kept while offline";
+            var sends = sent.Count;
+            server.Stop();
+            if (!await Until(() => PrimaryOfflineBanner.Visibility == System.Windows.Visibility.Visible && !ChatInput.IsEnabled && ChatInput.Text == "Kept while offline"))
+                return Fail($"the primary gone: banner {PrimaryOfflineBanner.Visibility}, composer enabled {ChatInput.IsEnabled} \"{ChatInput.Text}\"");
+            SendOrQueue(_chat);
+            await Task.Delay(300);
+            if (sent.Count != sends || ChatInput.Text != "Kept while offline" || _settings.SyncMode != "remote" || !InRemote)
+                return Fail($"while offline: {sent.Count - sends} sent, composer \"{ChatInput.Text}\", mode {_settings.SyncMode}");
+            // back (a new server on the same port): the history is fetched fresh (it changed meanwhile), the pump runs again
+            r1.Add(new JsonObject { ["role"] = "user", ["text"] = "While away" });
+            (opened, fetched) = (opens, fetches);
+            server = Stub(TimeSpan.FromMilliseconds(300));
+            if (!server.Start(port) || server.Port != port)
+                return Fail($"the stub could not come back on port {port}");
+            if (!await Until(() => PrimaryOfflineBanner.Visibility != System.Windows.Visibility.Visible && ChatInput.IsEnabled && opens > opened && fetches > fetched
+                && _chat.History.LastOrDefault()?.Content == "While away", 10000))
+                return Fail($"back: banner {PrimaryOfflineBanner.Visibility}, composer enabled {ChatInput.IsEnabled}, {opens - opened} opened, {fetches - fetched} fetched, last \"{_chat.History.LastOrDefault()?.Content}\"");
+            if (ChatInput.Text != "Kept while offline")
+                return Fail($"back: the composer lost its text: \"{ChatInput.Text}\"");
+
+            // a stream held open with nothing on it (no event, no ping) ends as the primary gone within the watchdog's window
+            server.Stop();
+            server = Stub(TimeSpan.FromHours(1));
+            if (!server.Start(port) || server.Port != port)
+                return Fail($"the silent stub could not start on port {port}");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using var silentEnd = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Exception? silent = null;
+            try { await foreach (var _ in stub.EventsAsync("r1", silentEnd.Token)) { } }
+            catch (Exception x) { silent = x; }
+            if (silent is not RemoteUnavailableException || watch.Elapsed > TimeSpan.FromSeconds(5))
+                return Fail($"a silent stream: {silent?.GetType().Name ?? "it ended cleanly"} after {watch.Elapsed.TotalSeconds:0.0} s");
             return Snapshot() == before || Fail("this PC's store changed");
         }
         catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException or IOException)
@@ -407,7 +463,7 @@ public partial class MainWindow
         finally
         {
             ChatInput.Text = "";
-            (_settings.SyncMode, _remoteFind) = (mode, find);
+            (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry) = (mode, find, silence, retry);
             RefreshModeSwitch();
             server.Stop();
         }

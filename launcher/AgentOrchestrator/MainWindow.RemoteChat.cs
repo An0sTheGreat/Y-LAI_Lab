@@ -45,6 +45,30 @@ public partial class MainWindow
     private JsonObject? _remoteList; // its last /api/conversations (memory only)
     private bool _remoteShown, _remoteFetching;
     private DispatcherTimer? _remoteTimer;
+    // The primary stopped answering a call or the event pump (PrimaryOfflineBanner, the composer greyed) until one answers again.
+    private bool _remoteOffline;
+    internal TimeSpan _remoteRetry = TimeSpan.FromSeconds(3); // the first retry while it is away, doubling to 30 s; the smoke shortens it
+    private TimeSpan? _remoteWait; // the list refresh's current backoff; null: it answers (every 5 s)
+
+    // A call to the primary answered (true) or found it away (false): the banner, the composer and the refresh's pace follow.
+    // The mode never changes by itself.
+    private void RemoteReached(bool reached)
+    {
+        reached |= !InRemote;
+        _remoteWait = reached ? null : _remoteWait is { } w ? TimeSpan.FromTicks(Math.Min(w.Ticks * 2, TimeSpan.FromSeconds(30).Ticks)) : _remoteRetry;
+        RemoteTimerPace(_remoteWait ?? TimeSpan.FromSeconds(5));
+        if (_remoteOffline == !reached)
+            return;
+        _remoteOffline = !reached;
+        RefreshSyncStatus();
+        RefreshChatInput();
+    }
+
+    private void RemoteTimerPace(TimeSpan next)
+    {
+        if (_remoteTimer is { } t && t.Interval != next)
+            t.Interval = next;
+    }
 
     private void InitRemote()
     {
@@ -72,6 +96,7 @@ public partial class MainWindow
             return;
         _remoteShown = InRemote;
         (_remotePrimary, _remoteList) = (null, null);
+        RemoteReached(true); // a fresh start: no banner until a call finds it away
         RemoteStrip.Visibility = InRemote ? Visibility.Visible : Visibility.Collapsed;
         RemoteStrip.Text = "Looking for the primary…";
         if (ChatTurnShown)
@@ -90,8 +115,7 @@ public partial class MainWindow
         var before = _remoteList?.ToJsonString();
         try
         {
-            // ponytail: no primary means a fresh FindPrimaryAsync probe every refresh; 4c's offline handling backs off
-            _remotePrimary ??= await _remoteFind();
+            _remotePrimary ??= await _remoteFind(); // with none, the refresh's backoff spaces FindPrimaryAsync's probes
             _remoteList = _remotePrimary is { } p ? await p.Client.ConversationsAsync() : null;
         }
         catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException)
@@ -104,6 +128,9 @@ public partial class MainWindow
         }
         if (!InRemote)
             return;
+        RemoteReached(_remoteList is not null);
+        if (_remote is { Id.Length: > 0, Pump: null } back && _remoteList is not null)
+            StartRemotePump(back); // the primary answers again: the open chat's pump, whose hello shows its history fresh
         RemoteStrip.Text = _remotePrimary is { } primary ? $"Running on {primary.Name}: files and tools are that PC's" : "The primary isn't reachable";
         if (_remote is null && _chatConv is null && _remotePrimary is { } found) // the blank chat view is a new chat there
             _remote = new(found.Name, found.Client, "");
@@ -151,12 +178,13 @@ public partial class MainWindow
             Tag = "remote:" + id, IsChecked = _remote?.Id == id, Padding = new Thickness(14, 6, 30, 6), Margin = new Thickness(indent ? 12 : 0, 0, 0, 1),
         };
         row.SetResourceReference(StyleProperty, "NavToggle");
-        row.Click += (_, _) => _ = OpenRemoteChat(id);
+        row.Click += (_, _) => OpenRemoteChat(id);
         return row;
     }
 
-    // A row of the primary's: its history in the Chat view (user and assistant text; pictures, tool chips and contexts are not shown).
-    internal async Task OpenRemoteChat(string id)
+    // A row of the primary's: its history in the Chat view (user and assistant text; pictures, tool chips and contexts are not
+    // shown), fetched once, by its event pump on hello.
+    internal void OpenRemoteChat(string id)
     {
         if (_remotePrimary is not { } p)
             return;
@@ -164,20 +192,9 @@ public partial class MainWindow
         if (ChatTurnShown)
             ParkChatTurn();
         ClearChatConversation();
-        var remote = _remote = new RemoteChat(p.Name, p.Client, id);
+        StartRemotePump(_remote = new RemoteChat(p.Name, p.Client, id));
         ShowView(chat: true);
         RefreshSidebarList(); // its row highlighted
-        JsonObject conv;
-        try { conv = await p.Client.ConversationAsync(id); }
-        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException)
-        {
-            Toast($"Could not open the chat on {p.Name}: {x.Message}", "#FF667A");
-            return;
-        }
-        if (_remote != remote) // another opened meanwhile
-            return;
-        ShowRemoteHistory(conv);
-        StartRemotePump(remote);
     }
 
     private void ShowRemoteHistory(JsonObject conv)
@@ -199,7 +216,7 @@ public partial class MainWindow
             return;
         }
         var (text, files) = (ChatInput.Text.Trim(), AttachmentsOf(_chat).ToList());
-        if (text.Length == 0 && files.Count == 0 || _remoteSending)
+        if (text.Length == 0 && files.Count == 0 || _remoteSending || _remoteOffline) // offline: the text waits in the greyed composer
             return;
         _remoteSending = true; // a second Enter while the first is on its way sends nothing twice
         try
@@ -208,6 +225,7 @@ public partial class MainWindow
             foreach (var file in files)
                 uploaded.Add(await r.Client.UploadAsync(file));
             var (status, body) = await r.Client.SendAsync(r.Id, text, uploaded);
+            RemoteReached(true);
             if (status != 200)
             {
                 Toast(body["error"]?.ToString() is { Length: > 0 } why ? why : $"{r.Name} did not take it (HTTP {status})", "#FF667A");
@@ -234,7 +252,11 @@ public partial class MainWindow
                 _ = RefreshRemoteListAsync();
             }
         }
-        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException or IOException)
+        catch (RemoteUnavailableException)
+        {
+            RemoteReached(false); // the banner says it; the composer keeps the text
+        }
+        catch (Exception x) when (x is HttpRequestException or IOException)
         {
             Toast($"Could not send to {r.Name}: {x.Message}", "#FF667A");
         }
@@ -248,7 +270,8 @@ public partial class MainWindow
     private async Task StopPrimary(RemoteChat r)
     {
         try { await r.Client.StopAsync(r.Id); }
-        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException)
+        catch (RemoteUnavailableException) { RemoteReached(false); }
+        catch (HttpRequestException x)
         {
             Toast($"Could not stop it on {r.Name}: {x.Message}", "#FF667A");
         }
@@ -267,10 +290,13 @@ public partial class MainWindow
 
     // The open chat's events, on a pool thread; each applied on the UI thread in order. Busy comes from them alone: hello's and
     // state's busy, saved (the turn's end), and shown output (deltas can come before the state poll's busy). The history is
-    // fetched again on hello, at a turn's start (it holds the sent message) and at its end (it holds the saved reply).
+    // fetched on hello (so once on opening, and fresh on a reconnect), at a turn's start (it holds the sent message) and at its
+    // end (it holds the saved reply). Its end leaves r.Pump null, and the list refresh starts it again once the primary answers;
+    // the primary gone (a dropped or silent stream) shows the banner at once.
     private async Task PumpRemoteAsync(RemoteChat r, CancellationToken ct)
     {
         var live = false;
+        Exception? end = null;
         try
         {
             await foreach (var e in r.Client.EventsAsync(r.Id, ct))
@@ -285,12 +311,23 @@ public partial class MainWindow
                 await Dispatcher.InvokeAsync(() => RemoteEvent(r, e, busy, history));
             }
         }
-        // 4c: a RemoteUnavailableException (the primary went away) lands here; today the pump just ends
-        catch (Exception x) when (x is OperationCanceledException or RemoteUnavailableException or HttpRequestException) { }
+        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException) { end = x; }
+        catch (OperationCanceledException) { }
         await Dispatcher.InvokeAsync(() =>
         {
-            if (_remote == r)
-                EndRemoteLive();
+            if (_remote != r || r.Pump?.Token != ct) // closed (the setter ended its display), or another pump took over
+                return;
+            EndRemoteLive();
+            if (end is HttpRequestException gone) // a refusal (a 404: the chat is gone there): r.Pump stays, so no retry
+            {
+                Toast($"Could not open the chat on {r.Name}: {gone.Message}", "#FF667A");
+                return;
+            }
+            r.Pump = null;
+            if (end is not null)
+                RemoteReached(false);
+            else if (_remoteWait is null) // the primary closed it (its app quitting?): the refresh soon finds which
+                RemoteTimerPace(_remoteRetry);
         });
     }
 
@@ -298,6 +335,8 @@ public partial class MainWindow
     {
         if (_remote != r) // another chat opened meanwhile
             return;
+        if (e["e"]?.ToString() == "hello")
+            RemoteReached(true);
         if (history is not null)
         {
             EndRemoteLive();
