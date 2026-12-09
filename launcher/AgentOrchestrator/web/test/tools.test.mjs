@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, containRect, barUrl, typedUrl, wsClamp, WS_MIN } from '../js/tools.js';
+import { termEmpty, termFeed, termText, termMerge, TERM_LINES, shotPoint, containRect, barUrl, typedUrl, wsClamp, WS_MIN, folderName, inputQueue, ringWrapped } from '../js/tools.js';
 
 const feed = (...chunks) => termText(chunks.reduce(termFeed, termEmpty()));
 
@@ -95,4 +95,30 @@ test('a [data-switch] flips in the capture phase, before its own click handlers 
 test('the workspace leaving an open sheet (a rotation) closes the sheet', () => {
   const place = src('tools.js').match(/const place = \(\) => \{[\s\S]*?\r?\n  \};/)[0];
   assert.match(place, /closeOverlays\(\)/);
+});
+
+test('folderName: the last folder of a Windows or posix path, trailing slash ignored', () => {
+  assert.equal(folderName('C:\\Users\\x\\proj'), 'proj');
+  assert.equal(folderName('C:\\Users\\x\\proj\\'), 'proj');
+  assert.equal(folderName('/home/x/proj'), 'proj');
+});
+
+test('inputQueue: one post in flight; keys typed meanwhile go together, in order', async () => {
+  const posts = [], gates = [];
+  const q = inputQueue(d => { posts.push(d); return new Promise(r => gates.push(r)); });
+  q.add('a'); q.add('b'); q.add('c');
+  assert.deepEqual(posts, ['a']);
+  gates.shift()(); await new Promise(r => setImmediate(r));
+  assert.deepEqual(posts, ['a', 'bc']);
+  q.add('d');
+  assert.deepEqual(posts, ['a', 'bc']);
+  gates.shift()(); await new Promise(r => setImmediate(r));
+  gates.shift()(); await new Promise(r => setImmediate(r));
+  assert.deepEqual(posts, ['a', 'bc', 'd']);
+});
+
+test('ringWrapped: more bytes passed than came back means the ring wrapped', () => {
+  assert.equal(ringWrapped(110, 100, '0123456789'), false);
+  assert.equal(ringWrapped(5000, 100, 'x'.repeat(1000)), true);
+  assert.equal(ringWrapped(100, 100, ''), false);
 });

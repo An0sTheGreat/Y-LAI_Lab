@@ -360,6 +360,7 @@ body.landscape .drawer { padding-top: 0; }
 #pane-terminal.xt #termnote, #pane-terminal.xt.idle #termcard > .pad { grid-area: 2 / 1 / 3 / 3; z-index: 1; justify-self: center; text-align: center; }
 #pane-terminal.xt.idle #termcard > .pad { margin-top: 64px; }
 #termxt { flex: 1; min-width: 0; min-height: 0; }
+#pane-terminal:not(.xt) #termxt { display: none; }
 .keys { margin-top: 8px; }
 .folder-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .folder-card b { font-size: 13.5px; font-weight: 600; display: block; }

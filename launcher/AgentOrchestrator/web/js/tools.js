@@ -43,6 +43,26 @@ export function termMerge(t, since, r) {
   return { t: termFeed(seq < since ? termEmpty() : t, r?.text || ''), since: seq };
 }
 
+// The last folder of the PC's working directory (either slash), for the header.
+export const folderName = cwd => String(cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+
+// Keystrokes to the PC: one post in flight at a time, keys typed meanwhile wait and go together as the next post, so their order
+// can never flip. `post(data)` returns a promise.
+export function inputQueue(post) {
+  let buf = '', busy = false;
+  const flush = async () => {
+    if (busy || !buf) return;
+    const data = buf; buf = ''; busy = true;
+    try { await post(data); } finally { busy = false; }
+    flush();
+  };
+  return { add(d, now = true) { buf += d; if (now) return flush(); }, flush };
+}
+
+// The raw terminal's answer {seq, text} after we read up to `since`: more bytes passed than came back, so the PC's ring wrapped
+// while the page was hidden and the window must start over from the ring.
+export const ringWrapped = (seq, since, text) => seq - since > String(text || '').length;
+
 // Where a w × h picture shown `object-fit: contain` in `box` ({left, top, width, height}) is drawn: scaled to fit, centred,
 // the rest of the box letterboxed.
 export function containRect(box, w, h) {
@@ -132,14 +152,14 @@ if (typeof document !== 'undefined') {
       x.loadAddon(fit);
       $('#termcard .term').append(box);
       x.open(box);
-      // Ctrl+C copies when text is selected (else ^C goes to the PC); Ctrl+V is left to the browser's paste, which xterm.js takes
+      // Ctrl+C copies when text is selected (xterm.js does the copy; else ^C goes to the PC); Ctrl+V is left to the browser's paste, which xterm.js takes
       x.attachCustomKeyEventHandler(e => {
         if (e.type !== 'keydown' || !e.ctrlKey || e.shiftKey || e.altKey) return true;
-        if (e.key === 'c' && x.hasSelection()) { navigator.clipboard?.writeText(x.getSelection()); x.clearSelection(); return false; }
-        return e.key !== 'v';
+        if (e.code === 'KeyC' && x.hasSelection()) { setTimeout(() => x.clearSelection()); return false; } // xterm's own copy runs first
+        return e.code !== 'KeyV';
       });
-      let keys = '', timer = 0; // keystrokes batched over ~30 ms: one post per burst
-      x.onData(d => { keys += d; timer ||= setTimeout(() => { timer = 0; const data = keys; keys = ''; send(data); }, 30); });
+      let timer = 0; // keystrokes batched over ~30 ms, then queued: one post in flight
+      x.onData(d => { q.add(d, false); timer ||= setTimeout(() => { timer = 0; q.flush(); }, 30); });
       new ResizeObserver(() => { try { fit.fit(); } catch {} }).observe(box);
       return x;
     };
@@ -157,13 +177,13 @@ if (typeof document !== 'undefined') {
       const before = termText(t);
       if (on) { // raw: xterm.js draws the colours and the cursor moves itself; a seq behind ours is a fresh terminal
         const seq = Number(r.seq) || 0;
-        if (seq < since) xt.reset();
+        if (seq < since || ringWrapped(seq, since, r.text)) xt.reset();
         since = seq;
         if (r.text) xt.write(r.text);
       } else ({ t, since } = termMerge(t, since, r));
       running = !!r.running;
       $('#termcwd').textContent = running && r.cwd ? r.cwd + '>' : '';
-      $('#termhead').textContent = 'TERMINAL · PowerShell' + (r.cwd ? ' in ' + r.cwd.replace(/[\/]+$/, '').split(/[\/]/).pop() : '');
+      $('#termhead').textContent = 'TERMINAL · PowerShell' + (r.cwd ? ' in ' + folderName(r.cwd) : '');
       $('#termnew').textContent = running ? 'New' : 'Start';
       $('#termnote').hidden = running;
       pane.classList.toggle('idle', !running);
@@ -177,10 +197,11 @@ if (typeof document !== 'undefined') {
     }
     // typing into the window: polled every 160 ms for a quick echo, else every 700 ms
     const poll = poller($('#termcard'), () => shown && xt.element.contains(document.activeElement) ? 160 : 700, pull);
-    async function send(data) {
+    const q = inputQueue(async data => {
       try { await api.post('/api/terminal/input', { data }); } catch (err) { fail(err); return; }
       poll.now();
-    }
+    });
+    const send = data => q.add(data);
     input.addEventListener('keydown', e => {
       if (e.key !== 'Enter' || e.isComposing) return;
       e.preventDefault();
