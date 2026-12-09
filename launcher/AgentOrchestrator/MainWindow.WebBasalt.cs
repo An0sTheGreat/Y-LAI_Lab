@@ -195,7 +195,7 @@ public partial class MainWindow
             if ((await api("POST", new { action = "start", preset = "Nope" })).Item1 != 400 || spawns.Count > 0)
                 return Fail($"an unknown preset: spawns [{Spawns()}]");
             if (Json(await api("POST", new { action = "start", preset = "Web" })) is var preset && !preset.Contains("\"preset\":\"Web\"")
-                || Spawns() != $"serve --model {pack} --port {_settings.BasaltPort} --max-context 65536 --kv fp16 --vision off --ram-reserve-mib 4096"
+                || Spawns() != $"serve --model {pack} --port {_settings.BasaltPort} --max-context 65536 --kv fp16 --fit-max-tokens --vision off --ram-reserve-mib 4096"
                 || AppSettings.Load() is not { BasaltPreset: "Web", BasaltKv: "fp16", BasaltSpec: 0 })
                 return Fail($"POST start with a preset: {preset}, spawns [{Spawns()}]");
             await api("POST", new { action = "stop" });
@@ -208,7 +208,7 @@ public partial class MainWindow
             if ((await api("POST", new { action = "start", pack, kv = "nope" })).Item1 != 400 || (await api("POST", new { action = "start", pack, spec = 3 })).Item1 != 400 || spawns.Count > 0)
                 return Fail($"a value not offered: spawns [{Spawns()}]");
             if (Json(await api("POST", new { action = "start", pack, context = 65536, kv = "fp16", spec = 2, oneAtATime = false, kvResident = 20480, ramReserve = 0, residentGib = 0, vramReserve = 1024 })) is var custom
-                && !custom.StartsWith("200 {\"state\":\"starting\"") || !Spawns().Contains("--kv fp16 --kv-resident 20480 --spec 2") || !Spawns().Contains("--ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 1024")
+                && !custom.StartsWith("200 {\"state\":\"starting\"") || !Spawns().Contains("--kv fp16 --fit-max-tokens --kv-resident 20480 --spec 2") || !Spawns().Contains("--ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 1024")
                 || AppSettings.Load() is not { BasaltKv: "fp16", BasaltSpec: 2, BasaltOneAtATime: false, BasaltResidentGib: 35, BasaltVramReserve: 1024, BasaltPreset: "" })
                 return Fail($"POST start with engine rows: {custom}, spawns [{Spawns()}]");
             await api("POST", new { action = "stop" });

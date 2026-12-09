@@ -213,7 +213,8 @@ internal static class Basalt
 
     public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0, string? refusalFile = null)
     {
-        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(kv) ? kv : "int8" };
+        // --fit-max-tokens: a max_tokens over the room the prompt leaves is shortened to it, not refused with a 400
+        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(kv) ? kv : "int8", "--fit-max-tokens" };
         if (kvResident > 0)
             args.AddRange(["--kv-resident", kvResident.ToString()]);
         if (oneAtATime)
@@ -309,18 +310,18 @@ internal static class Basalt
         }
         Assert(Contexts[^3..] is [393216, 524288, 1048576] && Contexts.Contains(Strata.DefaultContext), "the context sizes");
         var on = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true));
-        Assert(on == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --max-running 1 --spec 4 --vision dynamic --ram-reserve-mib 4096", "the serve args: " + on);
+        Assert(on == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --fit-max-tokens --max-running 1 --spec 4 --vision dynamic --ram-reserve-mib 4096", "the serve args: " + on);
         var off = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, false, false));
-        Assert(off == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --spec 4 --vision off --ram-reserve-mib 4096", "the serve args, vision off, many at a time: " + off);
+        Assert(off == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --fit-max-tokens --spec 4 --vision off --ram-reserve-mib 4096", "the serve args, vision off, many at a time: " + off);
         var fp8 = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 98304, true, true, "fp8", 0));
-        Assert(fp8 == @"serve --model W:\m\a b.basalt --port 8090 --max-context 98304 --kv fp8 --max-running 1 --vision dynamic --ram-reserve-mib 4096", "the serve args, kv fp8, spec 0: " + fp8);
+        Assert(fp8 == @"serve --model W:\m\a b.basalt --port 8090 --max-context 98304 --kv fp8 --fit-max-tokens --max-running 1 --vision dynamic --ram-reserve-mib 4096", "the serve args, kv fp8, spec 0: " + fp8);
         var bogus = string.Join(' ', ServeArgs("p", 1, 2, false, false, "bogus", 2));
-        Assert(bogus == "serve --model p --port 1 --max-context 2 --kv int8 --spec 2 --vision off --ram-reserve-mib 4096", "an unknown kv is int8: " + bogus);
+        Assert(bogus == "serve --model p --port 1 --max-context 2 --kv int8 --fit-max-tokens --spec 2 --vision off --ram-reserve-mib 4096", "an unknown kv is int8: " + bogus);
         var ram = string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 10240));
         Assert(ram.EndsWith("--ram-reserve-mib 10240") && ServeArgs("p", 1, 2, false, false, "int8", 0, 0)[^1] == "0"
             && ServeArgs("p", 1, 2, false, false, "int8", 0, -1)[^1] == "4096", "the ram reserve: " + ram);
         var resident = string.Join(' ', ServeArgs("p", 1, 131072, false, true, "int8", 4, 0, 32768, 32));
-        Assert(resident == "serve --model p --port 1 --max-context 131072 --kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 32", "kv resident: " + resident);
+        Assert(resident == "serve --model p --port 1 --max-context 131072 --kv int8 --fit-max-tokens --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 32", "kv resident: " + resident);
         Assert(string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 0, 0, 0, 1536)).EndsWith("--vram-reserve-mib 1536") && !string.Join(' ', ServeArgs("p", 1, 2, false, false)).Contains("vram"), "the vram reserve");
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
         var unc = ServeArgs("p", 1, 2, false, false, refusalFile: @"W:\m s\Flash-Next-refusal-direction.gguf");

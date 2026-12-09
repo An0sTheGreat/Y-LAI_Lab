@@ -1172,7 +1172,7 @@ public partial class MainWindow
                 return Fail($"2: a dismissal: state {_basaltState}, spawns [{Spawns()}]");
             // 3. Start with Two, Vision off, 256k: the serve line, the amber clock, the choices saved.
             if (!await PressStart(true, "Two", false, 262144)
-                || Spawns() != $@"{exe} serve --model {two} --port 18090 --max-context 262144 --kv int8 --max-running 1 --spec 4 --vision off --ram-reserve-mib 4096"
+                || Spawns() != $@"{exe} serve --model {two} --port 18090 --max-context 262144 --kv int8 --fit-max-tokens --max-running 1 --spec 4 --vision off --ram-reserve-mib 4096"
                 || !BasaltText.Text.StartsWith("Basalt 0:0") || BasaltDot.Fill != StrataAmber)
                 return Fail($"3: after Start: \"{BasaltText.Text}\", spawns [{Spawns()}]");
             if (AppSettings.Load() is not { BasaltVision: false, BasaltContext: 262144 } saved || saved.BasaltPack != two)
@@ -1517,7 +1517,7 @@ public partial class MainWindow
                 new() { Name = "Gone", Pack = Path.Combine(tmp, "gone.basalt") }];
             (_settings.BasaltPreset, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltContext, _settings.BasaltPack, _settings.BasaltVision) = ("", "int8", 4, 131072, one, true);
             lock (spawns) spawns.Clear();
-            var fast = $"--port 18090 --max-context 98304 --kv fp8 --vision off --ram-reserve-mib 10240";
+            var fast = $"--port 18090 --max-context 98304 --kv fp8 --fit-max-tokens --vision off --ram-reserve-mib 10240";
             if (!await PressStart(true, preset: "Fast") || Spawns() != $"{exe} serve --model {two} {fast}")
                 return Fail($"26: the preset's start: spawns [{Spawns()}]");
             if (AppSettings.Load() is not { BasaltPreset: "Fast", BasaltKv: "fp8", BasaltSpec: 0, BasaltOneAtATime: false, BasaltContext: 98304, BasaltVision: false, BasaltRamReserve: 10240 } saved26 || saved26.BasaltPack != two)
@@ -1670,7 +1670,7 @@ public partial class MainWindow
                 return Fail("29: a qwen4exp pack with a saved fp8 does not show KV int8 without fp8 and KV resident 32K");
             lock (spawns) spawns.Clear();
             SmokeClick(SmokeFind<Button>(card29, b => b.Content as string == "Start")!);
-            if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--kv int8 --kv-resident 32768 ") || AppSettings.Load() is not { BasaltKv: "int8", BasaltKvResident: 32768 })
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--kv int8 --fit-max-tokens --kv-resident 32768 ") || AppSettings.Load() is not { BasaltKv: "int8", BasaltKvResident: 32768 })
                 return Fail($"29: the start: spawns [{Spawns()}]");
             await BasaltStopHereAsync();
             SmokeClick(BasaltPill);
@@ -1719,7 +1719,7 @@ public partial class MainWindow
             Box30("VRAM reserve").SelectedItem = Box30("VRAM reserve").Items.OfType<ComboBoxItem>().First(i => (int)i.Tag == 2048);
             lock (spawns) spawns.Clear();
             SmokeClick(SmokeFind<Button>(_basaltPopover!.Child, b => b.Content as string == "Start")!);
-            if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--kv int8 --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 2048")
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().Contains("--kv int8 --fit-max-tokens --kv-resident 32768 --max-running 1 --spec 4 --vision off --ram-reserve-mib 0 --resident-budget-gib 35 --vram-reserve-mib 2048")
                 || AppSettings.Load() is not { BasaltPreset: "", BasaltSpec: 4, BasaltOneAtATime: true, BasaltRamReserve: 0, BasaltResidentGib: 35, BasaltVramReserve: 2048, BasaltKvResident: 32768 })
                 return Fail($"30: the Custom start: spawns [{Spawns()}]");
             await BasaltStopHereAsync();
