@@ -10,6 +10,10 @@ sections without the headings show as they are.
 ### Desktop App
 - Custom agents set to Start with Basalt or Strata are no longer greyed out as "no model assigned" in the Lead and Partner lists, and now take part in chats and runs.
 - Sync no longer lets a PC that was offline for a while overwrite newer settings on the primary. Each agent's Start with and each Basalt or Strata preset now syncs on its own. A synced PC waits until it has the primary's latest settings before it sends its own changes.
+- Remote mode: the mode switch's third position. On another PC, the sidebar lists the primary's chats and code chats, and opening or starting one runs it on the primary, in this PC's own chat and Code views and live alongside the phone. Nothing is stored or run on this PC. Switching between Synced and Remote needs no restart.
+- Slash commands work when sent from another PC or the phone: the answer comes back to the sender instead of showing only at the PC.
+### Web App
+- The / list shows the PC's own commands, and a command's answer shows in the chat.
 
 ## a3e3dbc — 2026-12-09
 ### Desktop App
