@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 271dcce — 2026-12-08
+### Desktop App
+- The model picker sits just above the message box, as wide as it, like the phone app's; on a new chat the two are centred together.
+- Picking a workflow at the top of the picker keeps it open, showing that workflow's columns.
+
 ## 518a630 — 2026-12-08
 ### Web App
 - On an iPad, swipe right and pull to refresh work again (they were off whenever the sidebar was pinned); a swipe right also brings back a slid-away sidebar.
