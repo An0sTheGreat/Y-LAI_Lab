@@ -115,7 +115,7 @@ public partial class MainWindow
     private void RemoteTimerFollow()
     {
         if (_remoteTimer is not null)
-            _remoteTimer.IsEnabled = InRemote && IsVisible && WindowState != WindowState.Minimized;
+            _remoteTimer.IsEnabled = RemoteNativeShown && IsVisible && WindowState != WindowState.Minimized; // off under the web app (MainWindow.RemoteWeb.cs)
     }
 
     // RefreshModeSwitch: Remote entered or left (a live Synced <-> Remote switch too). The view and list change sides.
@@ -126,6 +126,7 @@ public partial class MainWindow
         if (InRemote == _remoteShown)
             return;
         _remoteShown = InRemote;
+        RemoteWebShow(InRemote && !_remoteNative); // the primary's web app in place of these views (MainWindow.RemoteWeb.cs)
         (_remotePrimary, _remoteList) = (null, null);
         RemoteReached(true); // a fresh start: no banner until a call finds it away
         RemoteStrip.Visibility = InRemote ? Visibility.Visible : Visibility.Collapsed;
@@ -145,7 +146,7 @@ public partial class MainWindow
 
     internal async Task RefreshRemoteListAsync()
     {
-        if (!InRemote || _remoteFetching)
+        if (!RemoteNativeShown || _remoteFetching) // none under the web app (MainWindow.RemoteWeb.cs)
             return;
         _remoteFetching = true;
         var before = _remoteList?.ToJsonString();

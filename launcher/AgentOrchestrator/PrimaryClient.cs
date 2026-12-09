@@ -22,6 +22,7 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
     private static readonly HttpClient Shared = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(3) }) { Timeout = Timeout.InfiniteTimeSpan };
 
     public static PrimaryClient For(string dnsName) => new(new Uri($"https://{dnsName}/"), Shared);
+    public Uri BaseUri => baseUri; // Remote's web view opens the primary's web app here (MainWindow.RemoteWeb.cs)
 
     public Task<JsonObject> ConversationsAsync(CancellationToken ct = default) => Get("api/conversations", ct);
     public Task<JsonObject> ConversationAsync(string id, CancellationToken ct = default) => Get($"api/conversation/{Uri.EscapeDataString(id)}", ct);

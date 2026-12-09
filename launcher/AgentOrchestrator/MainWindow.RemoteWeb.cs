@@ -1,0 +1,96 @@
+using System.IO;
+using System.Net.Http;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace AgentOrchestrator;
+
+// Remote mode (docs/superpowers/specs/2026-12-09-remote-parity-design.md): the primary's own web app (https://<primary>/, the
+// phone's, vouched for by tailscale serve) in a WebView2 in place of the sidebar and MainView, under a strip with the mode switch
+// (moved there while it shows) and the primary's name. Leaving disposes the WebView2, and its browser process and connections go
+// with it; entering again makes a fresh one. The native Remote views (MainWindow.RemoteChat.cs, RemoteCode.cs) stay in the code
+// for this test build, shown only with _remoteNative (the smoke's checks of them); their list refresh and timer stay off otherwise.
+public partial class MainWindow
+{
+    internal WebView2? _remoteWeb;
+    internal bool _remoteNative; // test only: Remote shows the native views instead of the web app
+    private int _remoteWebOpen; // each open's number: a leave or a newer open makes an older one's late answer stale
+    private (Panel Home, int At)? _modeSwitchHome; // where the mode switch sits in the sidebar, while the strip has it
+
+    private bool RemoteNativeShown => InRemote && _remoteNative;
+
+    // RemoteFollowMode: Remote entered (on) or left.
+    private void RemoteWebShow(bool on)
+    {
+        if (on == (RemoteWebHost.Visibility == Visibility.Visible))
+            return;
+        SidePane.Visibility = MainView.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        RemoteWebHost.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (on && ModeSwitch.Parent is Panel home)
+        {
+            _modeSwitchHome = (home, home.Children.IndexOf(ModeSwitch));
+            home.Children.Remove(ModeSwitch);
+            RemoteWebStrip.Children.Add(ModeSwitch);
+            RemoteWebOpen();
+        }
+        else if (!on && _modeSwitchHome is { } back)
+        {
+            RemoteWebClose();
+            RemoteWebStrip.Children.Remove(ModeSwitch);
+            back.Home.Children.Insert(back.At, ModeSwitch);
+            _modeSwitchHome = null;
+        }
+    }
+
+    private async void RemoteWebOpen()
+    {
+        var open = ++_remoteWebOpen;
+        RemoteWebMessage.Visibility = Visibility.Collapsed;
+        RemoteWebName.Text = "Looking for the primary…";
+        (string Name, PrimaryClient Client)? found;
+        try { found = await _remoteFind(); }
+        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException) { found = null; }
+        if (open != _remoteWebOpen) // left, or opened again, meanwhile
+            return;
+        if (found is not { } primary)
+        {
+            RemoteWebName.Text = "";
+            RemoteWebFail("The primary isn't reachable");
+            return;
+        }
+        RemoteWebName.Text = $"Running on {primary.Name}";
+        var web = _remoteWeb = new WebView2 { CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = Path.Combine(AppSettings.DataRoot, "webview-remote") } };
+        web.CoreWebView2InitializationCompleted += (_, a) => { if (!a.IsSuccess && web == _remoteWeb) RemoteWebFail($"The web view could not start: {a.InitializationException?.Message}"); };
+        web.NavigationCompleted += (_, a) => { if ((!a.IsSuccess || a.HttpStatusCode >= 400) && web == _remoteWeb) RemoteWebFail("Turn on the phone app on the primary"); };
+        web.Source = primary.Client.BaseUri; // starts the WebView2 once it is in the tree
+        RemoteWebArea.Children.Insert(0, web);
+    }
+
+    // The message and Retry in place of the page; the WebView2 waits hidden until Retry or a leave disposes it. The mode stays.
+    private void RemoteWebFail(string message)
+    {
+        if (_remoteWeb is { } web)
+            web.Visibility = Visibility.Collapsed;
+        RemoteWebMessageText.Text = message;
+        RemoteWebMessage.Visibility = Visibility.Visible;
+    }
+
+    private void RemoteWebClose()
+    {
+        _remoteWebOpen++;
+        RemoteWebMessage.Visibility = Visibility.Collapsed;
+        if (_remoteWeb is not { } web)
+            return;
+        _remoteWeb = null;
+        RemoteWebArea.Children.Remove(web);
+        web.Dispose(); // its browser process and the web app's event streams close
+    }
+
+    private void RemoteWebRetry_Click(object sender, RoutedEventArgs e)
+    {
+        RemoteWebClose();
+        RemoteWebOpen();
+    }
+}
