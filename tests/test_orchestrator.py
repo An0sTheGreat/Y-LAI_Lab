@@ -1213,6 +1213,87 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(messages, original)
         self.assertEqual(len(sent), 1)  # no summary call
 
+    # Basalt's 400 when prompt + max_tokens passes the window (W:/Basalt/source/serve/prompt.py overflow_error)
+    FIT = ("implementer: API 400 from http://x/v1/chat/completions: {\"error\": \"request exceeds the context window: prompt (99692 tokens) "
+           "+ max tokens (32768) exceeds the context (131072); requests are never truncated. Send a smaller max_tokens (at most {n} "
+           "here), or start the server with --fit-max-tokens\"}")
+
+    def test_reply_room_reads_the_room_a_context_error_names(self):
+        self.assertEqual(orchestrator.reply_room(self.FIT.replace("{n}", "31372")), 31372)
+        self.assertEqual(orchestrator.reply_room("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens "
+                                                 "(5000 in the messages, 4000 in the completion)."), 3192)  # OpenAI, older vLLM
+        self.assertEqual(orchestrator.reply_room("'max_tokens' is too large: 4000. This model's maximum context length is 4096 tokens "
+                                                 "and your request has 1000 input tokens (4000 > 4096 - 1000)."), 3096)  # vLLM
+        self.assertEqual(orchestrator.reply_room('{"error":{"message":"the request exceeds the available context size","n_prompt_tokens":5000,'
+                                                 '"n_ctx":4096}}'), -904)  # llama-server: the prompt alone does not fit
+        self.assertIsNone(orchestrator.reply_room(self.OVERFLOW))
+
+    def test_context_error_naming_the_room_retries_once_with_that_max_tokens(self):
+        def fit_first(n):
+            if n == 1:
+                raise orchestrator.WorkflowError(self.FIT.replace("{n}", "31372"))
+            return self.OK_REPLY
+
+        messages = self._long_history()
+        client, sent = self._compacting_client(None, "SUMMARY", fit_first)
+        with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(client.complete("m", messages, {"max_tokens": 32768})["content"], "ok")
+        self.assertEqual([b["max_tokens"] for _, b in sent], [32768, 31372])  # no summary call: the reply fits the room
+        self.assertEqual(client.cut_limit, 31372)
+        self.assertNotIn(orchestrator.COMPACT_MARK, messages[1]["content"])
+
+    def test_context_error_with_too_little_room_compacts(self):
+        def fit_first(n):
+            if n == 1:
+                raise orchestrator.WorkflowError(self.FIT.replace("{n}", "200"))  # under the 1024 floor
+            return self.OK_REPLY
+
+        messages = self._long_history()
+        client, sent = self._compacting_client(None, "SUMMARY", fit_first)
+        with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(client.complete("m", messages, {"max_tokens": 32768})["content"], "ok")
+        self.assertEqual(len(sent), 3)  # failed request, summary, retry with the reply size unchanged
+        self.assertEqual(sent[1][1]["messages"][0]["content"], orchestrator.summary_system(orchestrator.COMPACT_PROMPT))
+        self.assertEqual(sent[2][1]["max_tokens"], 32768)
+        self.assertIn(orchestrator.COMPACT_MARK + "SUMMARY", messages[1]["content"])
+
+    def test_context_error_after_fitting_and_compacting_still_raises(self):
+        client, sent = self._compacting_client(None, "SUMMARY", lambda n: (_ for _ in ()).throw(orchestrator.WorkflowError(self.FIT.replace("{n}", "31372"))))
+        with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(orchestrator.WorkflowError) as ctx:
+                client.complete("m", self._long_history(), {"max_tokens": 32768})
+        self.assertIn("exceeded the model's context length", str(ctx.exception))
+        summary = orchestrator.summary_system(orchestrator.COMPACT_PROMPT)
+        self.assertEqual([b["max_tokens"] for _, b in sent if b["messages"][0]["content"] != summary], [32768, 31372, 31372])  # fit once
+        self.assertEqual(sum(1 for _, b in sent if b["messages"][0]["content"] == summary), 1)
+
+    def test_a_reply_cut_off_near_the_window_compacts_before_the_next_call(self):
+        cut = {"choices": [{"message": {"content": "partial"}, "finish_reason": "length"}], "usage": {"prompt_tokens": 0, "completion_tokens": 100}}
+        summary = orchestrator.summary_system(orchestrator.COMPACT_PROMPT)
+        # n_ctx 2000, max_tokens 100: the history's estimate (~1150) is under the 1800 trigger either way. The next prompt holds
+        # the cut-off reply too: 1850 + its 100 + max_tokens 100 is over the window; 1400 + 100 + 100 is not
+        for used, compacts in ((1850, True), (1400, False)):
+            cut["usage"]["prompt_tokens"] = used
+            messages = self._long_history()
+            client, sent = self._compacting_client(2000, "SUMMARY", lambda n: cut if n == 1 else self.OK_REPLY)
+            with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+                client.complete("m", messages, {"max_tokens": 100})
+                self.assertTrue(client.cut_off)
+                self.assertEqual(len(sent), 1)
+                client.complete("m", messages, {"max_tokens": 100})
+            self.assertEqual([b["messages"][0]["content"] == summary for _, b in sent], [False, True, False] if compacts else [False, False], used)
+            self.assertEqual(orchestrator.COMPACT_MARK in messages[1]["content"], compacts)
+
+    def test_a_finished_reply_near_the_window_does_not_compact_early(self):
+        done = {"choices": [{"message": {"content": "whole"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1850, "completion_tokens": 100}}
+        messages = self._long_history()
+        client, sent = self._compacting_client(2000, "SUMMARY", lambda n: done if n == 1 else self.OK_REPLY)
+        with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+            client.complete("m", messages, {"max_tokens": 100})
+            client.complete("m", messages, {"max_tokens": 100})
+        self.assertEqual(len(sent), 2)  # only a cut-off reply compacts ahead of the estimate
+        self.assertNotIn(orchestrator.COMPACT_MARK, messages[1]["content"])
+
     def test_prompt_text_takes_a_non_blank_override(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "lead.txt").write_text("MY LEAD", encoding="utf-8")

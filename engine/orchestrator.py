@@ -380,6 +380,7 @@ class ApiClient:
         self.title = ""  # human-readable name for log lines (a custom worker's title); events keep `role`
         self.thinking_off = False  # set once a thinking-truncation fallback worked; later requests skip the wasted attempt
         self.cut_off = False  # the last reply stopped at max_tokens
+        self.prompt_used = 0  # the last call's prompt + reply tokens from its usage (0: not reported)
         self.slimmed: int | None = None  # results the last request left out (slim_notice); None before the first
         self.llama_port = 0  # set by role_settings when this role runs on our llama-server (a role with auto_load)
         self.llama_base = 0  # the configured llama_port; llama_ensure moves llama_port to the server that serves the role
@@ -480,10 +481,12 @@ class ApiClient:
         tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         n_ctx = self.context_size()
-        if n_ctx:  # compact before the window fills
-            if estimate_tokens(slim_tool_results(messages, n_ctx), tools) > compact_limit(n_ctx, sampling):
-                self._compact(model, messages, sampling, tools)
-        compacted_on_error = False
+        if n_ctx:  # compact before the window fills, or (forced) after a reply cut off with the prompt near the window
+            size = estimate_tokens(slim_tool_results(messages, n_ctx), tools)  # the server's count, when known, is larger
+            near = self.cut_off and max(size, self.prompt_used) + int(sampling.get("max_tokens") or 0) > n_ctx
+            if near or size > compact_limit(n_ctx, sampling):
+                self._compact(model, messages, sampling, tools, force=near)
+        compacted_on_error = fitted = False
         sent = slim_tool_results(messages, n_ctx or DEFAULT_WINDOW)
         self.slimmed = slim_notice(self.slimmed, messages, sent, self.role)
         body: dict[str, Any] = {"model": model, "messages": with_ponytail(with_images(sent)),
@@ -511,6 +514,12 @@ class ApiClient:
                     body.pop("reasoning")
                     continue
                 if "api 400 " in text and "context" in text and re.search(r"length|exceed|too long|too many tokens", text):
+                    room = reply_room(str(exc))
+                    if not fitted and room is not None and min(1024, (n_ctx or 8192) // 8) <= room < int(body.get("max_tokens") or 0):
+                        fitted = True  # once: the reply gets the room the server named
+                        print(f"[{self.title or self.role}] the reply did not fit the context; retrying with max_tokens={room}")
+                        body["max_tokens"] = room
+                        continue
                     if not compacted_on_error and self._compact(model, messages, sampling, tools, force=True):
                         compacted_on_error = True  # retry once with the compacted history
                         body["messages"] = with_ponytail(with_images(slim_tool_results(messages, n_ctx or DEFAULT_WINDOW)))
@@ -538,6 +547,8 @@ class ApiClient:
                 )
             self.cut_off = choice.get("finish_reason") == "length"
             self.cut_limit = body.get("max_tokens")  # what the cut-off note names (final_reply)
+            usage = payload.get("usage") or {}
+            self.prompt_used = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)  # the next prompt holds this reply too
             if self.cut_off:
                 print(f"[{self.title or self.role}] reply cut off at the output limit (max_tokens={body.get('max_tokens', '?')})")
             if EVENTS:
@@ -867,6 +878,16 @@ REPLY_FLOOR = 4096
 def compact_limit(n_ctx: int, sampling: dict[str, Any]) -> int:
     """The prompt size above which a history is compacted."""
     return int(min(COMPACT_AT * n_ctx, n_ctx - min(int(sampling.get("max_tokens") or REPLY_FLOOR), REPLY_FLOOR)))
+
+
+def reply_room(error: str) -> int | None:
+    """The reply size a context-length error says fits: Basalt's "at most N here", else the window less the prompt (OpenAI,
+    vLLM, llama-server's n_ctx and n_prompt_tokens; negative when the prompt alone overflows). None when it names neither."""
+    if most := re.search(r"at most (\d+) here", error):
+        return int(most[1])
+    window = re.search(r"maximum context length is (\d+) tokens|\"n_ctx\":\s*(\d+)", error, re.I)
+    prompt = re.search(r"(\d+) in the messages|(\d+) input tokens|\"n_prompt_tokens\":\s*(\d+)", error, re.I)
+    return int(window[1] or window[2]) - int(prompt[1] or prompt[2] or prompt[3]) if window and prompt else None
 
 # Images attached to the turn's message (the request's "images": absolute file paths): (the message's text, data URLs).
 # They join that message only in the request body (with_images), so history, compaction and token estimates stay text.
