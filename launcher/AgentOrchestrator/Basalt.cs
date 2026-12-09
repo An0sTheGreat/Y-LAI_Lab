@@ -276,6 +276,30 @@ internal static class Basalt
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }
     }
 
+    // After a stop, Windows takes several seconds to hand back the RAM the last server had page-locked (Flash Next: up to 39 GiB).
+    // A start that plans its experts' RAM copy before then copies less and reads the rest from the SSD, slow until restarted. So a
+    // start soon after a stop (RecentStop) waits until free RAM stops climbing: less than SettleStep over a SettleWindow, at most
+    // MaxSettle. FreeRam is the seam the self-test and --basalt-smoke replace.
+    public static Func<long> FreeRam = SystemStats.AvailableRam;
+    public static TimeSpan RecentStop = TimeSpan.FromSeconds(60), SettleWindow = TimeSpan.FromSeconds(1.5), MaxSettle = TimeSpan.FromSeconds(15);
+    public const long SettleStep = 256L << 20;
+
+    // The seconds waited.
+    public static async Task<double> SettleRamAsync()
+    {
+        var started = DateTime.UtcNow;
+        var last = FreeRam();
+        while (DateTime.UtcNow - started < MaxSettle)
+        {
+            await Task.Delay(SettleWindow).ConfigureAwait(false); // off the UI thread: the self-test waits on it there
+            var free = FreeRam();
+            if (free - last < SettleStep)
+                break;
+            last = free;
+        }
+        return (DateTime.UtcNow - started).TotalSeconds;
+    }
+
     public static void SelfTest()
     {
         static void Assert(bool ok, string what)
@@ -350,6 +374,19 @@ internal static class Basalt
         Assert(JsonSerializer.Deserialize<BasaltPreset>(JsonSerializer.Serialize(new BasaltPreset { Name = "u", Uncensored = true })) is { Uncensored: true }
             && JsonSerializer.Deserialize<BasaltPreset>("""{"Name":"old","Pack":"p","Vision":false}""") is { Uncensored: false, Vision: false }
             && JsonSerializer.Deserialize<AppSettings>("{}") is { BasaltUncensored: false }, "the presets' Uncensored");
+        // SettleRam: waits while free RAM climbs by a step or more each window, stops once it levels; MaxSettle bounds a climb
+        var (freeRam, window, most) = (FreeRam, SettleWindow, MaxSettle);
+        try
+        {
+            (SettleWindow, MaxSettle) = (TimeSpan.FromMilliseconds(1), TimeSpan.FromSeconds(5));
+            var reads = new Queue<long>([10L << 30, 20L << 30, 30L << 30, (30L << 30) + 1, 99L << 30]);
+            FreeRam = () => reads.Count > 0 ? reads.Dequeue() : 0;
+            SettleRamAsync().GetAwaiter().GetResult();
+            Assert(reads.Count == 1, $"settle stops once free RAM levels: {reads.Count} reads left");
+            (MaxSettle, FreeRam) = (TimeSpan.FromMilliseconds(30), () => DateTime.UtcNow.Ticks * 1000);
+            Assert(SettleRamAsync().GetAwaiter().GetResult() < 2, "settle gives up after MaxSettle");
+        }
+        finally { (FreeRam, SettleWindow, MaxSettle) = (freeRam, window, most); }
         Assert(PackName(@"W:\m\Qwen.basalt") == "Qwen" && Exe(" C:\\b\\basalt.exe ") == @"C:\b\basalt.exe", "the pack's name and the exe setting");
         var head = Strata.ForwardHead(["POST /basalt/v1/chat/completions HTTP/1.1", "Host: a", "Authorization: Bearer share"], "", Prefix);
         Assert(string.Join("|", head!) == "POST /v1/chat/completions HTTP/1.1|Host: a", "the forwarded head: " + string.Join("|", head!));

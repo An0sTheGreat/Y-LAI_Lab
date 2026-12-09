@@ -67,6 +67,13 @@ internal static class SystemStats
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx status);
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 
+    // The physical RAM free now (Windows' available memory), in bytes; 0 when it cannot be read.
+    public static long AvailableRam()
+    {
+        var mem = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        return GlobalMemoryStatusEx(ref mem) ? (long)mem.AvailPhys : 0;
+    }
+
     // A CPU delta over a longer gap (the first sample, or the page opened again) is not shown: it would be an average over hours.
     public static readonly TimeSpan CpuGap = TimeSpan.FromSeconds(10);
     private static (long Idle, long Total) _lastCpu;

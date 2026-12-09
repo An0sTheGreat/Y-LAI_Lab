@@ -494,6 +494,13 @@ public partial class MainWindow
         await StrataMakeWayAsync("Basalt");
         if (gen != _basaltGen)
             return null; // stopped meanwhile
+        if (DateTime.UtcNow - _basaltStoppedAt < Basalt.RecentStop) // a quick restart: the last server's locked RAM comes back first
+        {
+            var waited = await Basalt.SettleRamAsync();
+            Log($"Basalt: waited {waited:0.0} s for the last server's RAM to come back");
+            if (gen != _basaltGen)
+                return null;
+        }
         var refusal = uncensored ? Basalt.RefusalFile(pack) : null; // always found here, never taken from a request
         var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram, resident, budget, vramReserve, refusal), log);
         Forget(BasaltEndedAsync(server, gen));
@@ -503,9 +510,12 @@ public partial class MainWindow
 
     // The server started here ended by itself once ready (a crash, out of memory): the pill goes off and says why. A stop moves
     // _basaltGen first; a server that ends while loading is BasaltPollAsync's.
+    private DateTime _basaltStoppedAt = DateTime.MinValue; // the last Basalt stop (or crash): a quick restart waits for its RAM
+
     private async Task BasaltEndedAsync(Task<int> server, int gen)
     {
         await server;
+        _basaltStoppedAt = DateTime.UtcNow;
         if (gen == _basaltGen && _basaltState == "running")
             BasaltFailed(Basalt.LastLine(_basaltLog) is { Length: > 0 } last ? last : "Basalt stopped");
     }
@@ -536,7 +546,11 @@ public partial class MainWindow
                 return found;
             });
         }
-        finally { _basaltStopping--; }
+        finally
+        {
+            _basaltStopping--;
+            _basaltStoppedAt = DateTime.UtcNow; // a start within Basalt.RecentStop waits for its RAM (BasaltStartAsync)
+        }
     }
 
     // The Basalt a picture pushed off the GPU (its pack, vision and context; null: none): it starts again after the last image
@@ -1089,6 +1103,7 @@ public partial class MainWindow
         Basalt.Probe = _ => { Interlocked.Increment(ref probes); return Task.FromResult(health); };
         Basalt.Leftovers = () => server is { Task.IsCompleted: false } ? [(4242, "basalt")] : [];
         Basalt.Kill = pid => { lock (killed) killed.Add(pid); server?.TrySetResult(0); };
+        (Basalt.FreeRam, Basalt.SettleWindow) = (() => 0, TimeSpan.FromMilliseconds(10)); // a restart's RAM wait: level at once, short
         const string Ready = """{"status":"ok","model":"smoke-basalt","loaded":true,"loading":false}""";
         string Spawns() { lock (spawns) return string.Join("|", spawns); }
         async Task<bool> Until(Func<bool> done)
