@@ -200,7 +200,7 @@ generation counter bumped by `Reset()`), the wrong-count returned from `Unlock`,
 - Routes renamed: `GET /api/lock/state` → `{locked: bool (WebLock on), passwordSet, pcName}`; `POST /api/unlock {password}` (same
   answers as Task 1's unlock). Remove `/api/files/state` and `/api/files/unlock`.
 - One `WebLockGate(method, path, query)` before the switch: when `WebLock` is on and the path is not exempt → NoPassword / Locked.
-  Exempt: `/api/hello`, `/api/lock/state`, `/api/unlock`, static assets, and every PC-to-PC route (find them: the share / sync /
+  Exempt: `/api/hello`, `/api/lock/state`, `/api/unlock`, `/api/profile/picture`, static assets, and every PC-to-PC route (find them: the share / sync /
   records / probe routes Synced and model sharing use; list them in the report).
 - `FilesGate` keeps only the Full access check (the token is the global gate's job).
 - Token expiry becomes sliding: 8 hours since its last use.
@@ -211,8 +211,11 @@ generation counter bumped by `Reset()`), the wrong-count returned from `Unlock`,
   lock on; turning the lock on with no password is refused. Self-test: an unlock racing a password change gets no token; a token
   used at +7h59m is still valid at +15h (sliding), and an unused one dies at +8h.
 - [ ] **Step 2: Run** `--webapp-smoke`, `--self-test`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Connections: the switch "Require a password to open the web app", hint "Asked once each time the web
-  app opens, in Remote mode or on the phone", above the password row. Turning it on with no password opens the set dialog first.
+- [ ] **Step 3: Implement.** A new Settings tab **Security** (follow how the existing tabs are built and listed): the switch
+  "Require a password to open the web app" (hint "Asked once each time the web app opens, in Remote mode or on the phone"), the
+  password row moved here from Connections, and Full access moved here from System (update the ui-smoke check that pins it on
+  System). Turning the switch on with no password opens the set dialog first. `/api/lock/state` also returns `name` (the profile
+  name) for the sign-in screen.
 - [ ] **Step 4: Run** `--webapp-smoke`, `--self-test`, `--remote-smoke`, and the Synced smoke if one exists. Expected: exit 0.
   Negative gate: exempt `/api/terminal` by mistake, see `LockSmoke` fail, restore.
 - [ ] **Step 5: Commit** "Web app lock: one password opens the whole session; optional".
@@ -256,9 +259,11 @@ generation counter bumped by `Reset()`), the wrong-count returned from `Unlock`,
   Opened from the Files tab ("Open explorer"), the drawer item "Files", and `aoOpenWorkspace('files')`. Phones get the concept's
   phone layout.
 - [ ] **Step 4: The sign-in screen.** At start the web app calls `/api/lock/state`; when locked it shows a full-screen themed
-  sign-in (emblem, "Enter the password for {pcName}", password field, Unlock; "Wrong password"; 429 → "Too many tries — wait N s")
-  before anything else loads. `api.js` adds `ft` to every request, EventSource and built URL (pictures, thumbnails, downloads).
-  A 401 `Locked` mid-session shows the sign-in again and retries. Lock off → no screen. The explorer itself has no password UI.
+  sign-in before anything else loads, like signing in to Windows: the profile picture (`/api/profile/picture`, open while
+  locked), "Hello, {name}", and under it the password field with a go-arrow button; Enter or the arrow signs in. Wrong password →
+  the field shakes and "Wrong password"; 429 → "Too many tries — wait N s". `api.js` adds `ft` to every request, EventSource and
+  built URL (pictures, thumbnails, downloads). A 401 `Locked` mid-session shows the sign-in again and retries. Lock off → no
+  screen. The explorer itself has no password UI.
 - [ ] **Step 5: Run** the Node tests, `--webapp-smoke` and `--self-test`. Expected: pass.
 - [ ] **Step 6: Commit:** "Web app: an Explorer-style file browser (Details, List, Thumbnails, full management)".
 

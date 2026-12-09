@@ -109,11 +109,10 @@ Deletes, moves and writes are allowed **anywhere** on real drives: no list of pr
 This replaces both the per-feature file password and its later extension. It works like signing in to Windows: when the web app
 opens (entering Remote mode on the desktop, or opening the phone app), the owner types the password **once**, and that unlocks the
 whole session: chats, code, files, the terminal, settings, everything.
-- A switch in Settings > Connections: **"Require a password to open the web app"**, device-only, **off by default**. Turning it
+- A switch in Settings > Security: **"Require a password to open the web app"**, device-only, **off by default**. Turning it
   on asks for the password if none is set; it can't be on without one. Set, change and remove work as before (Task 1).
 - **Off:** everything works as it did before the lock existed; file routes still need Full access.
-- **On:** the web app opens to a themed sign-in screen (the app's emblem, "Enter the password for {PC name}", a password field,
-  Unlock). Every `/api/*` route answers 401 `Locked` without the token, except `GET /api/hello`, `GET /api/lock/state`,
+- **On:** the web app opens to a themed sign-in screen (see "The sign-in screen" below). Every `/api/*` route answers 401 `Locked` without the token, except `GET /api/hello`, `GET /api/lock/state`,
   `POST /api/unlock` and static assets. **PC-to-PC routes (sync, share, the Synced and model-sharing paths) are never locked:**
   they keep their own pairing rules, or Synced mode would break.
 - The token lives in the page's memory only. Closing or reloading the page, leaving Remote mode, or a cold start of the phone app
@@ -122,6 +121,12 @@ whole session: chats, code, files, the terminal, settings, everything.
 - The web app adds the token to every request, event stream and URL it builds (pictures, downloads, thumbnails). A 401 `Locked`
   mid-session (expired) brings back the sign-in screen and resumes where the owner was.
 - Lockout and the hash rules are unchanged from Task 1.
+- **The sign-in screen** looks like a themed sign-in, as on Windows: the owner's profile picture, **"Hello, {profile name}"**,
+  and under it the password field with a **go arrow** button beside it. Enter or the arrow signs in. A wrong password shakes the
+  field and shows "Wrong password"; the lockout shows "Too many tries — wait N s".
+- **A new Settings tab, Security,** on the desktop holds the security items: the switch "Require a password to open the web app",
+  the password (Set / Change / Remove), and Full access (moved from System, *my call*: it decides what the web app and the models
+  may reach on this PC).
 
 ## Decisions for the builder
 
