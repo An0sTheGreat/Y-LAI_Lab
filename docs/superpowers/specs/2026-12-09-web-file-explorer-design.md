@@ -88,7 +88,7 @@ current routes hide (`.git`, `api_key.txt`) stay hidden. The routes cover:
 Route names and JSON shapes follow the `/api/pc/...` style and are left to the builder. The existing `/api/pc/files` and
 `/api/fs/dirs` keep working for their current callers.
 
-## The file access password (the owner's decision)
+## The file access password (superseded by "The lock" below)
 
 Deletes, moves and writes are allowed **anywhere** on real drives: no list of protected folders. Instead, the file system is behind a
 **password set on the PC** (the primary, in Remote), asked for **every time the web app is opened**, on the phone or in the app.
@@ -104,19 +104,24 @@ Deletes, moves and writes are allowed **anywhere** on real drives: no list of pr
 - Hidden names (`.git`, `api_key.txt`) stay hidden in listings and are left out of zip downloads; deleting, moving or copying a whole
   folder takes everything inside it, as Explorer does. Renaming something to a hidden name is refused (*my call*).
 
-## Protection is the owner's choice, and covers every way to the files (owner, 2026-12-09)
+## The lock: one password for the whole web app (owner, 2026-12-09)
 
-- A switch in Settings > Connections: **"Require a password for files and the terminal"**, device-only, **off by default**.
-  Turning it on asks for the password if none is set; it can't be on without one.
-- **Off:** the explorer and every route below work as before the password existed (Full access still required for the file
-  routes, the terminal and folder routes as today); no token is needed and the page never asks.
-- **On:** one unlock per page open covers all of them; without the token they answer 401 `Locked`:
-  - every `/api/files/*` route and `/api/pc/files`, `/api/pc/file`;
-  - the terminal: `GET /api/terminal`, `POST /api/terminal/input`, `POST /api/terminal/new`;
-  - every route that takes a folder from the client: `/api/fs/dirs`, `POST /api/code/new` with a folder,
-    `POST /api/code/{id}/folder`, `POST /api/code/{id}/folders/add`.
-- The web app appends the token to every request once it has one, and any 401 `Locked` from any route shows the unlock sheet
-  and retries the request after a good password.
+This replaces both the per-feature file password and its later extension. It works like signing in to Windows: when the web app
+opens (entering Remote mode on the desktop, or opening the phone app), the owner types the password **once**, and that unlocks the
+whole session: chats, code, files, the terminal, settings, everything.
+- A switch in Settings > Connections: **"Require a password to open the web app"**, device-only, **off by default**. Turning it
+  on asks for the password if none is set; it can't be on without one. Set, change and remove work as before (Task 1).
+- **Off:** everything works as it did before the lock existed; file routes still need Full access.
+- **On:** the web app opens to a themed sign-in screen (the app's emblem, "Enter the password for {PC name}", a password field,
+  Unlock). Every `/api/*` route answers 401 `Locked` without the token, except `GET /api/hello`, `GET /api/lock/state`,
+  `POST /api/unlock` and static assets. **PC-to-PC routes (sync, share, the Synced and model-sharing paths) are never locked:**
+  they keep their own pairing rules, or Synced mode would break.
+- The token lives in the page's memory only. Closing or reloading the page, leaving Remote mode, or a cold start of the phone app
+  asks again. On the PC a token expires after **8 hours without use** (each request extends it), and every token dies when the
+  password changes or the switch is turned off and on.
+- The web app adds the token to every request, event stream and URL it builds (pictures, downloads, thumbnails). A 401 `Locked`
+  mid-session (expired) brings back the sign-in screen and resumes where the owner was.
+- Lockout and the hash rules are unchanged from Task 1.
 
 ## Decisions for the builder
 

@@ -187,29 +187,35 @@ Recycle Bin, `System.IO.Compression.ZipArchive` for zips, and `Rfc2898DeriveByte
   and watch "save with an old mtime" fail. Restore and rebuild.
 - [ ] **Step 5: Commit:** "Files: save, new folder, rename, move, copy, Recycle Bin delete, chunked upload".
 
-### Task 3b: Protection switch; the terminal and folder routes behind the password
+### Task 3b: The lock covers the whole web app, and is optional
 
-**Files:** Modify `Models.cs`/`Profiles.cs` (device-only `FileProtect` bool, default false), `MainWindow.FileAccess.cs`
-(`FilesGate` semantics, the Connections switch), `MainWindow.WebApp.cs`, `MainWindow.WebTools.cs`, `MainWindow.WebCode.cs`,
-`MainWindow.WebFilesSmoke.cs`, `MainWindow.xaml`. Also fix the Task 1 deferred minor: an unlock must not mint a token after a
-password change (a generation counter bumped by `Reset()`, checked before issuing), and return the wrong-count from `Unlock`.
+Spec section "The lock: one password for the whole web app" is binding and replaces the per-route token rule of Task 1.
+
+**Files:** `Models.cs`/`Profiles.cs` (device-only `WebLock` bool, default false), `MainWindow.FileAccess.cs`,
+`MainWindow.WebApp.cs` (one gate before the `WebApi` switch), `WebServer.cs` only if the gate belongs there,
+`MainWindow.WebFilesSmoke.cs`, `MainWindow.xaml`. Also the Task 1 deferred minors: no token minted after a password change (a
+generation counter bumped by `Reset()`), the wrong-count returned from `Unlock`, `Check` not blocked by PBKDF2.
 
 **Interfaces:**
-- `FilesGate(query)` now: FullAccessOff check as before; then, **only when `FileProtect` is on**, NoPassword and Locked.
-- New `private (int, object)? ProtectGate(IReadOnlyDictionary<string,string> query)`: null when `FileProtect` is off, else
-  NoPassword/Locked (no Full access check) — for the terminal and folder routes, which keep their own existing rules.
-- `GET /api/files/state` → `{protect, passwordSet, fullAccess}`.
+- Routes renamed: `GET /api/lock/state` → `{locked: bool (WebLock on), passwordSet, pcName}`; `POST /api/unlock {password}` (same
+  answers as Task 1's unlock). Remove `/api/files/state` and `/api/files/unlock`.
+- One `WebLockGate(method, path, query)` before the switch: when `WebLock` is on and the path is not exempt → NoPassword / Locked.
+  Exempt: `/api/hello`, `/api/lock/state`, `/api/unlock`, static assets, and every PC-to-PC route (find them: the share / sync /
+  records / probe routes Synced and model sharing use; list them in the report).
+- `FilesGate` keeps only the Full access check (the token is the global gate's job).
+- Token expiry becomes sliding: 8 hours since its last use.
 
-- [ ] **Step 1: Failing smoke `ProtectSmoke`:** protect off → `/api/files/list` with no `ft` → 200, `/api/terminal` → 200;
-  protect on (password set) → `/api/terminal`, `/api/terminal/input`, `/api/terminal/new`, `/api/fs/dirs`, `/api/code/new` with a
-  folder, `/api/code/{id}/folder`, `/api/code/{id}/folders/add` all → 401 Locked without `ft` and pass with it; turning protect on
-  with no password is refused by the settings path; an unlock started before a password change gets no token (self-test).
+- [ ] **Step 1: Failing checks.** `LockSmoke`: lock off → `/api/conversations`, `/api/files/list`, `/api/terminal` answer without
+  `ft`; lock on → those, plus `/api/fs/dirs`, `/api/code/new`, an SSE `/api/conversation/{id}/events`, return 401 Locked without
+  `ft` and work with it; `/api/hello` and `/api/lock/state` stay open; a PC-to-PC route the Synced smoke uses still works with the
+  lock on; turning the lock on with no password is refused. Self-test: an unlock racing a password change gets no token; a token
+  used at +7h59m is still valid at +15h (sliding), and an unused one dies at +8h.
 - [ ] **Step 2: Run** `--webapp-smoke`, `--self-test`. Expected: FAIL.
-- [ ] **Step 3: Implement.** The switch sits above the password row: "Require a password for files and the terminal", hint "The
-  web app asks for it each time it opens". Turning it on without a password opens the set-password dialog first.
-- [ ] **Step 4: Run** `--webapp-smoke`, `--self-test`, `--remote-smoke`. Expected: exit 0. Negative gate: drop `ProtectGate` from
-  `/api/terminal/input`, see the smoke fail, restore.
-- [ ] **Step 5: Commit** "Files: the password is optional, and covers the terminal and folder routes".
+- [ ] **Step 3: Implement.** Connections: the switch "Require a password to open the web app", hint "Asked once each time the web
+  app opens, in Remote mode or on the phone", above the password row. Turning it on with no password opens the set dialog first.
+- [ ] **Step 4: Run** `--webapp-smoke`, `--self-test`, `--remote-smoke`, and the Synced smoke if one exists. Expected: exit 0.
+  Negative gate: exempt `/api/terminal` by mistake, see `LockSmoke` fail, restore.
+- [ ] **Step 5: Commit** "Web app lock: one password opens the whole session; optional".
 
 ### Task 4: The explorer in the web app
 
@@ -249,15 +255,10 @@ password change (a generation counter bumped by `Reset()`, checked before issuin
 
   Opened from the Files tab ("Open explorer"), the drawer item "Files", and `aoOpenWorkspace('files')`. Phones get the concept's
   phone layout.
-- [ ] **Step 4: The unlock flow (all routes).** `api.js` appends `ft` to every request once a token exists; any 401 `Locked`
-  from any route (files, terminal, folder picker) shows the unlock sheet and retries the request after a good password. With
-  `protect` off the page never asks.
-  - The first file route in a page calls `state`.
-  - No password set → the "Set a file access password…" card.
-  - Full access off → the existing FullAccessOff text.
-  - Otherwise a sheet: "Enter the file access password", a password field and Unlock. A wrong password shows "Wrong password"; 429
-    shows "Too many tries — wait N s".
-  - The token is held in a module variable. Any 401 `Locked` clears it and shows the sheet again.
+- [ ] **Step 4: The sign-in screen.** At start the web app calls `/api/lock/state`; when locked it shows a full-screen themed
+  sign-in (emblem, "Enter the password for {pcName}", password field, Unlock; "Wrong password"; 429 → "Too many tries — wait N s")
+  before anything else loads. `api.js` adds `ft` to every request, EventSource and built URL (pictures, thumbnails, downloads).
+  A 401 `Locked` mid-session shows the sign-in again and retries. Lock off → no screen. The explorer itself has no password UI.
 - [ ] **Step 5: Run** the Node tests, `--webapp-smoke` and `--self-test`. Expected: pass.
 - [ ] **Step 6: Commit:** "Web app: an Explorer-style file browser (Details, List, Thumbnails, full management)".
 
