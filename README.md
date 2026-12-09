@@ -450,6 +450,10 @@ Finish with a short summary: what was installed, where the app is, and how to up
 - [Phone app](docs/phone-app.md): what it needs, how it's secured, and what stays on the PC
 - **Ideas:** [Discussions > Ideas](https://github.com/An0sTheGreat/Y-LAI_Lab/discussions/categories/ideas) · **Bugs:** [open an issue](https://github.com/An0sTheGreat/Y-LAI_Lab/issues/new/choose) · **Questions:** [Discussions](https://github.com/An0sTheGreat/Y-LAI_Lab/discussions)
 
+## License
+
+Y-LAI Lab is open source under the [MIT License](LICENSE). Strata and Basalt, bundled in the release zip, keep their own licenses (both MIT), and the fonts and icons below keep theirs.
+
 <details>
 <summary><b>Credits and screenshots</b></summary>
 
