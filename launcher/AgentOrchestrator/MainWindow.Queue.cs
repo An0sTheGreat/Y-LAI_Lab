@@ -70,9 +70,12 @@ public partial class MainWindow
     private void SendOrQueue(Conversation c, bool interrupts = false, bool steers = false, bool remote = false)
     {
         StopDictation(); // the phrase in progress still lands in the box, after this message
-        if (InRemote && !c.IsCode && !remote) // the primary's chat, slash commands too (MainWindow.RemoteChat.cs)
+        if (InRemote && !remote) // the primary's chat, slash commands too (MainWindow.RemoteChat.cs); nothing runs or saves on this PC
         {
-            Forget(SendToPrimary());
+            if (!c.IsCode)
+                Forget(SendToPrimary());
+            else // ponytail: the primary's code chats are not opened here yet (Task 5 items 2-3), so a Code-view send is refused
+                Toast($"Code chats run on {_remotePrimary?.Name ?? "the primary"} in Remote, and this PC can't open them yet", "#F7C873");
             return;
         }
         if (RunLocalCommand(c, remote))

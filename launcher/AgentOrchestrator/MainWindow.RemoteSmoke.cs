@@ -15,7 +15,7 @@ public partial class MainWindow
     // keepalive pings dropped); stop ends the turn; the commands list ponytail; an upload lands in pasted\; a closed port and a
     // host that never answers a GET are RemoteUnavailableException (at once, by the GET's deadline), a POST waits for its caller, and
     // tailscale serve's 502 is unavailable too.
-    internal async Task<bool> RemoteSmoke() => await RemoteClientSmoke() && await RemoteListSmoke() && await RemoteRoundSmoke();
+    internal async Task<bool> RemoteSmoke() => await RemoteClientSmoke() && await RemoteListSmoke() && await RemoteRoundSmoke() && await RemoteCodeSmoke();
 
     private async Task<bool> RemoteClientSmoke()
     {
@@ -771,6 +771,54 @@ public partial class MainWindow
         finally
         {
             (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry, _settings.BrowserFollow) = (mode, find, silence, retry, follow);
+            RefreshModeSwitch();
+            server.Stop();
+        }
+    }
+
+    // Slice 5a: in Remote the Code view never runs or saves on this PC; a send there is refused with a toast and nothing local starts.
+    private async Task<bool> RemoteCodeSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: code: {what}"); return false; }
+        static string Snapshot() => string.Join("\n", Directory.GetFiles(AppSettings.DataRoot, "*", SearchOption.AllDirectories)
+            .Where(f => f.Contains(Path.DirectorySeparatorChar + "conversations" + Path.DirectorySeparatorChar) || Path.GetFileName(f) == "sidebar.json")
+            .Order().Select(f => f + " " + Convert.ToBase64String(File.ReadAllBytes(f))));
+        WebServer.WebApi api = (method, path, _, _, _, _) => Task.FromResult<(int, object)>(path switch
+        {
+            "/api/conversations" => (200, new { projects = Array.Empty<object>(), recents = Array.Empty<object>(), projectChats = Array.Empty<object>(), archived = Array.Empty<object>() }),
+            _ => (404, (object)new { error = "No such conversation" }),
+        });
+        var server = new WebServer(() => "smoke@example.com", () => [], api) { KeepAlive = TimeSpan.FromMilliseconds(300) };
+        if (!server.Start(Random.Shared.Next(20000, 60000)))
+            return Fail("no free port");
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
+        var stub = new PrimaryClient(new Uri($"http://127.0.0.1:{server.Port}/"), http);
+        var (mode, find, before, folder) = (_settings.SyncMode, _remoteFind, Snapshot(), ProjectPath);
+        try
+        {
+            _remoteFind = () => Task.FromResult<(string, PrimaryClient)?>(("STUB", stub));
+            _settings.SyncMode = "remote";
+            RefreshModeSwitch();
+            for (var waited = 0; waited < 5000 && _remotePrimary is null; waited += 50)
+                await Task.Delay(50);
+            if (_remotePrimary is null)
+                return Fail("the stub was never found");
+            ShowView();
+            ProjectPath = ""; // folderless: this PC's own path would otherwise answer at once (a chat in no folder), not refuse the workflow root
+            CodeInput.Text = "make a file";
+            var (shown, toasts) = (_code.Panel.Children.Count, ToastStack.Children.Count);
+            SendOrQueue(_code);
+            await Task.Delay(500);
+            if (_process is not null || _chatProcess is not null || _chatBusy || _codeConv is not null || _code.Panel.Children.Count != shown || CodeInput.Text != "make a file" || ToastStack.Children.Count == toasts)
+                return Fail($"a Code-view send in Remote ran here: process {_process is not null}, chat process {_chatProcess is not null}, busy {_chatBusy}, conversation {_codeConv?.Id}, panel {shown}->{_code.Panel.Children.Count}, input \"{CodeInput.Text}\", no toast {ToastStack.Children.Count == toasts}");
+            return Snapshot() == before || Fail("this PC's store changed");
+        }
+        finally
+        {
+            (_settings.SyncMode, _remoteFind) = (mode, find);
+            CodeInput.Clear();
+            ProjectPath = folder;
             RefreshModeSwitch();
             server.Stop();
         }
