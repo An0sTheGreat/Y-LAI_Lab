@@ -283,13 +283,24 @@ public partial class MainWindow
             stream.Publish("r1", """{"e":"saved"}""");
             return (200, new { ok = true });
         }
+        JsonObject? prompt = null;
         (int, object) Events()
         {
             var life = new CancellationTokenSource();
             Interlocked.Increment(ref opens);
             Interlocked.Increment(ref live);
             life.Token.Register(() => Interlocked.Decrement(ref live)); // the server ends it when a write (a ping) fails
-            return (200, new WebServer.EventStream(new JsonObject { ["e"] = "hello", ["busy"] = busy }.ToJsonString(), stream.Subscribe("r1", life.Token), life));
+            return (200, new WebServer.EventStream(new JsonObject { ["e"] = "hello", ["busy"] = busy, ["prompt"] = prompt?.DeepClone() }.ToJsonString(),
+                stream.Subscribe("r1", life.Token), life));
+        }
+        // the primary's permission prompt (hello's and state's `prompt`) and the answers it was sent; `refuse`: as the primary
+        // when the phone answered first
+        var (answers, refuse) = (new List<string>(), false);
+        (int, object) Answer(byte[] body)
+        {
+            lock (answers)
+                answers.Add(System.Text.Encoding.UTF8.GetString(body));
+            return refuse ? (409, new { error = "That request was already answered." }) : (200, new { ok = true });
         }
         var closes = 0; // c1's event streams opened: the stub closes each cleanly right after hello
         (int, object) ClosingEvents()
@@ -319,6 +330,7 @@ public partial class MainWindow
             (_, "/api/conversation/c1/events") => ClosingEvents(),
             ("POST", "/api/send") => Send(JsonNode.Parse(body) as JsonObject ?? []),
             ("POST", "/api/stop") => Stop(),
+            ("POST", "/api/answer") => Answer(body),
             _ => (404, (object)new { error = "No such conversation" }),
         });
         // a stub on `port` (a stopped WebServer cannot start again); its pings every 0.3 s, well inside the smoke's 1.5 s watchdog
@@ -471,6 +483,62 @@ public partial class MainWindow
             OpenRemoteChat("r1");
             if (!await Until(() => opens == opened + 1))
                 return Fail("r1 again after the closing chat");
+
+            // the primary's permission prompt shows as a card in the chat (the raw `approval` event is not answerable: no nonce);
+            // a click answers the primary with its nonce, never this PC's own approval path (Choose: a leak would open a modal,
+            // so _codeChoice catches it, and a hard exit ends a hang). It goes when answered here or when a state drops it.
+            var (ask, leaked) = (_codeChoice, (string?)null);
+            _codeChoice = title => { leaked = title; return null; };
+            using var hung = new System.Threading.Timer(_ => { Console.Error.WriteLine("remote-smoke: remote mode: approval hung (a modal?)"); Environment.Exit(1); },
+                null, 30000, Timeout.Infinite);
+            try
+            {
+                System.Windows.Controls.Border? Card() => _chat.Panel.Children.OfType<System.Windows.Controls.Border>().FirstOrDefault(b => Equals(b.Tag, "RemoteApproval"));
+                List<System.Windows.Controls.Button> Choices() => Card() is { } c ? All(c).OfType<System.Windows.Controls.Button>().ToList() : [];
+                static void Click(System.Windows.Controls.Button b) => b.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                void State(JsonObject? p, bool busyNow = true) => stream.Publish("r1", new JsonObject { ["e"] = "state", ["busy"] = busyNow, ["prompt"] = p?.DeepClone() }.ToJsonString());
+                JsonObject Prompt(string nonce) => new()
+                {
+                    ["title"] = "Allow network access?", ["message"] = "npm install", ["nonce"] = nonce,
+                    ["choices"] = new JsonArray(new JsonObject { ["label"] = "Allow", ["value"] = "allow" }, new JsonObject { ["label"] = "Deny", ["value"] = "deny" }),
+                };
+                prompt = Prompt("n1");
+                stream.Publish("r1", """{"e":"approval","id":"a1","kind":"network","detail":"npm install"}""");
+                State(prompt);
+                if (!await Until(() => Choices().Count == 2) || string.Join("|", Choices().Select(b => b.Content)) != "Allow|Deny" ||
+                    !All(Card()!).OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text == "npm install"))
+                    return Fail($"the primary's prompt: card {Card() is not null}, choices [{string.Join("|", Choices().Select(b => b.Content))}]");
+                refuse = true; // answered on the phone first: the refusal's text shows and the card stays
+                Click(Choices()[0]);
+                if (!await Until(() => Toasted("That request was already answered.") && Choices() is [{ IsEnabled: true }, { IsEnabled: true }]))
+                    return Fail($"a refused answer: toast {Toasted("That request was already answered.")}, card {Card() is not null}, {answers.Count} posted");
+                refuse = false;
+                Click(Choices()[0]);
+                if (!await Until(() => Card() is null))
+                    return Fail("the card stays after its answer");
+                string last;
+                lock (answers)
+                    last = answers.LastOrDefault() ?? "";
+                if (!JsonNode.DeepEquals(JsonNode.Parse(last.Length > 0 ? last : "null"), JsonNode.Parse("""{"id":"r1","nonce":"n1","choice":"allow"}""")) || answers.Count != 2)
+                    return Fail($"the answer the primary got: {last} ({answers.Count} posted)");
+                State(prompt); // the primary has not dropped it yet: the answered card does not come back
+                await Task.Delay(300);
+                if (Card() is not null)
+                    return Fail("an answered prompt came back");
+                State(prompt = Prompt("n2")); // a new prompt, then answered elsewhere: a later state without it removes the card
+                if (!await Until(() => Choices().Count == 2))
+                    return Fail("a second prompt (a new nonce) shows no card");
+                prompt = null;
+                State(null, false);
+                if (!await Until(() => Card() is null && !_chatBusy))
+                    return Fail($"a prompt answered elsewhere: card {Card() is not null}, busy {_chatBusy}");
+                if (leaked is not null)
+                    return Fail($"this PC's own approval path ran: \"{leaked}\"");
+            }
+            finally
+            {
+                (_codeChoice, prompt) = (ask, null);
+            }
 
             // the primary goes away mid-stream: the banner shows, the composer greys and keeps its text, nothing is sent and the
             // mode stays Remote

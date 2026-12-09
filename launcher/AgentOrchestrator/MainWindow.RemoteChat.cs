@@ -18,6 +18,8 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public TimeSpan? CloseWait { get; set; } // the wait before reopening a stream the primary keeps closing right after hello
     public JsonObject? Commands { get; set; } // the primary's "/" list (/api/commands); null until fetched (RemoteCommands)
     public bool CommandsFetching { get; set; }
+    public JsonObject? Prompt { get; set; } // the primary's permission prompt (hello's and state's `prompt`); null: none
+    public string? Answered { get; set; } // the nonce of the prompt answered here: its card stays gone until the primary drops it
 }
 
 // Remote mode's sidebar and chat view (SYNCED-BUILD.md 5): the list is the primary's /api/conversations, kept in memory only and
@@ -351,6 +353,9 @@ public partial class MainWindow
             EndRemoteLive();
             ShowRemoteHistory(history);
         }
+        if (e["e"]?.ToString() is "hello" or "state")
+            r.Prompt = e["prompt"] as JsonObject;
+        ShowRemotePrompt(r); // after the history, which wipes the view
         if (!busy)
             EndRemoteLive();
         else if (!_remoteLive && !_chatBusy) // _chatBusy: a turn of this PC's (parked) has the chat machinery
@@ -360,6 +365,52 @@ public partial class MainWindow
         foreach (var node in e["e"]?.ToString() == "hello" ? e["events"]?.AsArray() ?? [] : [e]) // hello: the turn's events so far
             if (node is JsonObject ev && RemoteShown.Contains(ev["e"]?.ToString() ?? ""))
                 _lines.Enqueue(LauncherLogic.EventPrefix + ev.ToJsonString());
+    }
+
+    // The primary's permission prompt as a card in the chat, as the phone shows it: a choice answers the primary with its nonce.
+    // Never this PC's own approval path (AnswerApproval, Choose): its modal could not close when the phone or the primary answers
+    // first. The card goes when answered here or when the prompt leaves the primary's state; a new nonce replaces it.
+    private void ShowRemotePrompt(RemoteChat r)
+    {
+        var nonce = r.Prompt?["nonce"]?.ToString() is { } n && n != r.Answered ? n : null;
+        var old = _chat.Panel.Children.OfType<Border>().FirstOrDefault(b => Equals(b.Tag, "RemoteApproval"));
+        if (old is not null && Equals(old.DataContext, nonce))
+            return;
+        _chat.Panel.Children.Remove(old);
+        if (nonce is null)
+            return;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        var body = new StackPanel();
+        body.Children.Add(new TextBlock { Text = r.Prompt!["title"]?.ToString(), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = r.Prompt["message"]?.ToString(), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        body.Children.Add(buttons);
+        var card = new Border { Tag = "RemoteApproval", DataContext = nonce, Child = body, Padding = new Thickness(12), Margin = new Thickness(0, 6, 0, 6),
+            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1) };
+        card.SetResourceReference(Border.BackgroundProperty, "Card");
+        card.SetResourceReference(Border.BorderBrushProperty, "BorderStrong");
+        foreach (var choice in r.Prompt["choices"]?.AsArray().OfType<JsonObject>() ?? [])
+        {
+            var value = choice["value"]?.ToString() ?? "";
+            var button = new Button { Content = choice["label"]?.ToString(), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0) };
+            if (buttons.Children.Count == 0) // the first is the default, as Choose's
+                button.Style = (Style)FindResource("PrimaryButton");
+            button.Click += async (_, _) =>
+            {
+                buttons.IsEnabled = false;
+                try
+                {
+                    await r.Client.AnswerAsync(new JsonObject { ["id"] = r.Id, ["nonce"] = nonce, ["choice"] = value });
+                    r.Answered = nonce;
+                    _chat.Panel.Children.Remove(card);
+                }
+                catch (RemoteUnavailableException) { RemoteReached(false); }
+                catch (Exception x) when (x is HttpRequestException or IOException) { Toast(x.Message, "#FF667A"); } // the primary's 409 text
+                finally { buttons.IsEnabled = true; }
+            };
+            buttons.Children.Add(button);
+        }
+        _chat.Panel.Children.Add(card);
+        _chat.Empty.Visibility = Visibility.Collapsed;
     }
 
     // The primary's turn as a local one streams (StartTurn's reply and busy state, with no message of its own: the history shows it).
