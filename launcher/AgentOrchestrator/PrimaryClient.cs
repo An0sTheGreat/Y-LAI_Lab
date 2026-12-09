@@ -113,7 +113,10 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
             return new((int)response.StatusCode, response);
         }
         catch (HttpRequestException x) { throw new RemoteUnavailableException($"{baseUri.Host} did not answer: {x.Message}", x); }
-        catch (OperationCanceledException x) when (!ct.IsCancellationRequested) { throw new RemoteUnavailableException($"{baseUri.Host} did not answer within {deadline?.TotalSeconds:0} s", x); }
+        catch (OperationCanceledException x) when (!ct.IsCancellationRequested) // our deadline, else the handler's connect timeout
+        {
+            throw new RemoteUnavailableException(limit.IsCancellationRequested ? $"{baseUri.Host} did not answer within {deadline?.TotalSeconds:0} s" : $"{baseUri.Host} did not connect", x);
+        }
     }
 
     private async Task<JsonObject> Body(HttpResponseMessage response, CancellationToken ct)

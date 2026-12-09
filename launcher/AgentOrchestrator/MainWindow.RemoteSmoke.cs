@@ -106,12 +106,16 @@ public partial class MainWindow
                 return Fail(refused);
             if (await Unavailable("a host that never answers", () => At(silentPort).ConversationsAsync(), PrimaryClient.Deadline + TimeSpan.FromMilliseconds(500)) is { } hung)
                 return Fail(hung);
-            using (var gaveUp = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+            using (var gaveUp = new CancellationTokenSource())
             {
                 var post = At(silentPort).SendAsync("", "hi", null, gaveUp.Token);
-                await Task.WhenAny(post, Task.Delay(TimeSpan.FromSeconds(8)));
+                await Task.WhenAny(post, Task.Delay(PrimaryClient.Deadline + TimeSpan.FromSeconds(1))); // past a GET's deadline: still waiting
+                if (post.IsCompleted)
+                    return Fail($"a send to a host that never answers ended by itself: {post.Status} {post.Exception?.InnerException?.GetType().Name} (only its caller gives up)");
+                gaveUp.Cancel();
+                await Task.WhenAny(post, Task.Delay(TimeSpan.FromSeconds(3)));
                 if (!post.IsCanceled)
-                    return Fail($"a send to a host that never answers: {post.Status} {post.Exception?.InnerException?.GetType().Name} (only its caller gives up)");
+                    return Fail($"a send whose caller gave up: {post.Status} {post.Exception?.InnerException?.GetType().Name}");
             }
             if ((await Unavailable("a GET answered 502", () => At(gatewayPort).CommandsAsync(), TimeSpan.FromSeconds(3)) ??
                 await Unavailable("a send answered 502", () => At(gatewayPort).SendAsync("", "hi"), TimeSpan.FromSeconds(3)) ??
