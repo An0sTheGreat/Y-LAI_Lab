@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Custom agents set to Start with Basalt or Strata are no longer greyed out as "no model assigned" in the Lead and Partner lists, and now take part in chats and runs.
+
 ## a3e3dbc — 2026-12-09
 ### Desktop App
 - The Updates window no longer offers the version you already run.

@@ -279,6 +279,7 @@ public partial class MainWindow
         {
             _settings.StartWith.Remove(role);
             _settings.Save();
+            SyncCustomWorkers(); // a custom agent's model may have come from it
             return null;
         }
         if (kind is not ("basalt" or "strata"))
@@ -307,6 +308,7 @@ public partial class MainWindow
             _settings.StartWith[role] = new StartWith { Kind = kind, Preset = preset, Strata = t };
         }
         _settings.Save();
+        SyncCustomWorkers(); // a custom agent started there has a model now (its card warning, config.json)
         return null;
     }
 

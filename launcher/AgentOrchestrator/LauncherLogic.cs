@@ -1853,6 +1853,8 @@ internal static class LauncherLogic
     // CustomProblems. An empty description or system prompt is fine: the kind's default is written instead.
     public static string? CustomWorkerProblem(WorkerSetting w)
     {
+        if (w.StartLabel is not null)
+            return null; // Start with Basalt/Strata: its model is that server's
         if (w.Remote is { } remote)
             return ValidateRemoteRole(remote);
         if (string.IsNullOrWhiteSpace(w.ModelPath))
@@ -2004,10 +2006,14 @@ internal static class LauncherLogic
                 if (local?[key] is { } value)
                     entry[key] = value.DeepClone();
             Inherit(entry, implementer, local);
-            entry["expected_model_contains"] = w.ModelExpected ?? w.ModelId ?? "";
-            entry["display_name"] = w.ModelId ?? w.ModelExpected ?? "";
+            string Or(string s) => string.IsNullOrWhiteSpace(s) ? w.StartLabel ?? "" : s; // the engine needs a model to expect
+            entry["expected_model_contains"] = Or(w.ModelExpected ?? w.ModelId ?? "");
+            entry["display_name"] = Or(w.ModelId ?? w.ModelExpected ?? "");
             var load = (JsonObject)entry["auto_load"]!;
-            load["model_path"] = w.ModelPath;
+            if (string.IsNullOrWhiteSpace(w.ModelPath)) // Start with Basalt/Strata and no model of its own: role_remote names the server's
+                load.Remove("model_path");
+            else
+                load["model_path"] = w.ModelPath;
             if (string.IsNullOrEmpty(w.ModelVariant))
                 load.Remove("gguf_variant");
             else
@@ -3159,6 +3165,13 @@ internal static class LauncherLogic
             if (titledSkipped.Length != 3 || !titledSkipped[0].Contains("already used") || !titledSkipped[1].Contains("reserved") || !titledSkipped[2].Contains("reserved") ||
                 titledWritten.Count != 2 || (string)titledWritten[0]!["id"]! != "t1" || (string)titledWritten[1]!["id"]! != "t5")
                 throw new InvalidOperationException("Custom workers: duplicate and reserved titles must not be written.");
+            // Start with Basalt/Strata and no model of its own: it has a model (the server's), so it is listed and written,
+            // expecting the start's model and with no model_path (role_remote points it at the server)
+            var started = new WorkerSetting { Id = "sw1", Title = "Basalt | Qwen", Custom = true, Kind = "reviewer", SystemPrompt = "p", StartLabel = "Qwen 3.8 FN" };
+            if (CustomProblems([started], true)[0] is not null || WriteCustomWorkers(cwConfig, [started]).Length != 0
+                || JsonNode.Parse(File.ReadAllText(cwConfig))!["custom_workers"]!.AsArray() is not [JsonObject sw]
+                || (string?)sw["expected_model_contains"] != "Qwen 3.8 FN" || sw["auto_load"]!["model_path"] is not null)
+                throw new InvalidOperationException("Custom workers: an agent that starts with Basalt or Strata has a model.");
             var noUrlConfig = Path.Combine(testArea, "nourl.json");
             File.WriteAllText(noUrlConfig, "{\"roles\":{\"implementer\":{}}}");
             if (ImplementerHasBaseUrl(noUrlConfig) || !ImplementerHasBaseUrl(cwConfig) || WriteCustomWorkers(noUrlConfig, [Ok("u1", "Docs")]) is not [var noUrl] || !noUrl.Contains("base_url") ||

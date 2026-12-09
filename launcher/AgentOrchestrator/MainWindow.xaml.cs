@@ -5837,6 +5837,7 @@ public partial class MainWindow : Window
         w.Custom = c.IsCustom;
         w.ModelId = c.ModelId;
         w.ModelVariant = c.ModelVariant;
+        w.StartLabel = StartOf(c.Role)?.Label;
         return w;
     }).ToList();
 

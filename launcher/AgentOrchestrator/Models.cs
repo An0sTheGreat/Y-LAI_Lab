@@ -550,6 +550,9 @@ internal sealed class WorkerSetting
     public string? ModelPath { get; set; }
     public string? ModelExpected { get; set; }
     public string? GgufFile { get; set; } // auto_load.gguf_file: a llama.cpp model file outside the Hugging Face cache
+    // Start with Basalt/Strata as it applies now (Tandem.StartSettings' Label; null: off). Not saved: CurrentWorkers sets it.
+    // Such a worker has its model there: the request's role_remote points the engine at that server.
+    [JsonIgnore] public string? StartLabel { get; set; }
     public LauncherLogic.RemoteRole? Remote { get; set; } // custom workers only: a remote API model (the Remote API page) instead of ModelPath
     // Custom workers only, while Remote is set: the local ModelId and ModelVariant it had, which Switch to Local restores.
     public string? LocalModelId { get; set; }
