@@ -23,7 +23,7 @@ internal static class Updater
         logOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => line.Split('\x1f'))
             .Where(f => f.Length == 3 && f[1].StartsWith(PublishSubject, StringComparison.Ordinal))
-            .Select(f => new UpdateVersion(f[0], f[1][PublishSubject.Length..].Trim().ToLowerInvariant(), f[2]))
+            .Select(f => new UpdateVersion(f[0], f[1][PublishSubject.Length..].Trim().Split(' ', 2)[0].ToLowerInvariant(), f[2])) // the sha, not "(what changed)" after it
             .Where(v => !(v.BuiltFrom.Length >= 7 && stamp.StartsWith(v.BuiltFrom, StringComparison.OrdinalIgnoreCase))) // subjects name the short sha
             .ToList();
 
@@ -162,6 +162,9 @@ internal static class Updater
         // real publish subjects name the 7-character sha: the running one is still recognised
         var real = NewerVersions($"p2\u001fPublish the launcher built from {b[..7]}\u001f2026-12-05\np1\u001fPublish the launcher built from {a[..7]}\u001f2026-12-04", a);
         Check(real.Count == 1 && real[0].BuiltFrom == b[..7], "short sha");
+        // subjects end with what changed in brackets: the running build is still recognised by its sha alone
+        var noted = NewerVersions($"p1Publish the launcher built from {a[..7]} (Vision follows the Lead)2026-12-08", a);
+        Check(noted.Count == 0, "subject with a note");
         var md = $"# Changelog\n\n## {c[..7]} — 2026-12-06\n- Third\n\n## {a[..7]} — 2026-12-04\n- First\n";
         var s = Sections(md, newer);
         Check(s.Count == 2 && s[0].Notes == "- Third" && s[1].Notes == NoNotes, "sections");
