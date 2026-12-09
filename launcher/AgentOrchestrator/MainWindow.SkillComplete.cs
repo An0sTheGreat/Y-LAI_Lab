@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -215,12 +216,23 @@ public partial class MainWindow
     // (AppSettings.SlashFavoritesOnly) keeps only starred skills; hidden: how many matching skills it left out.
     private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret) => SkillMatches(text, caret, out _);
 
-    private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret, out int hidden)
+    // remote: the primary's list (RemoteCommands) in place of this PC's commands and skills.
+    private List<(string Name, string Help, string Section)> SkillMatches(string text, int caret, out int hidden, JsonObject? remote = null)
     {
         hidden = 0;
-        if (CompletionToken(text, caret) is not var (start, _, head, typed))
+        if (CompletionToken(text, caret, ArgCommands(remote)) is not var (start, _, head, typed))
             return [];
         bool Fits(string n) => n.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && !n.Equals(typed, StringComparison.OrdinalIgnoreCase);
+        if (remote is not null)
+        {
+            static (string Name, string Help) Item(JsonObject o) => (o["name"]?.ToString() ?? "", o["help"]?.ToString() ?? "");
+            var cmds = Items(remote["commands"]);
+            if (head.Length > 1)
+                return Items(cmds.FirstOrDefault(c => head.Equals($"/{c["name"]} ", StringComparison.OrdinalIgnoreCase))?["args"])
+                    .Select(Item).Where(a => Fits(a.Name)).Select(a => (a.Name, a.Help, "")).ToList();
+            var theirs = head == "/" && start == 0 ? cmds.Select(Item).Where(c => Fits(c.Name)).Select(c => (c.Name, c.Help, "command")).ToList() : [];
+            return [.. theirs, .. Items(remote["skills"]).Select(Item).Where(s => Fits(s.Name)).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(s => (s.Name, s.Help, "skill"))];
+        }
         if (head.Length > 1) // a command's argument; the level on now is marked
             return Commands.First(c => head == $"/{c.Name} ").Args.Where(a => Fits(a.Name))
                 .Select(a => (a.Name, a.Help + (a.Name == (_settings.Ponytail is "" ? "off" : _settings.Ponytail) && head == "/ponytail " ? " (on now)" : ""), "")).ToList();
@@ -239,22 +251,24 @@ public partial class MainWindow
     // What completion replaces, for the caret at `caret`: text[Start..End] is the head ("/", "$" or "/command ") and the
     // whole word under the caret, Typed the part of it before the caret; null when the caret is not in or just after a
     // "/name" or "$name" that starts the text or follows whitespace, or a "/command arg" that starts the text.
-    internal static (int Start, int End, string Head, string Typed)? CompletionToken(string text, int caret)
+    // argCommands: the commands that take args (null: this PC's).
+    internal static (int Start, int End, string Head, string Typed)? CompletionToken(string text, int caret, IEnumerable<string>? argCommands = null)
     {
         caret = Math.Clamp(caret, 0, text.Length);
         var end = caret + Regex.Match(text[caret..], @"\A[\w.-]*").Length;
         if (SkillToken.Match(text[..caret]) is { Success: true } m)
             return (m.Index, end, m.Groups[1].Value, m.Groups[2].Value);
-        if (ArgToken.Match(text[..caret]) is { Success: true } a && Commands.Any(c => c.Name == a.Groups[1].Value.ToLowerInvariant() && c.Args.Length > 0))
+        if (ArgToken.Match(text[..caret]) is { Success: true } a &&
+            (argCommands ?? Commands.Where(c => c.Args.Length > 0).Select(c => c.Name)).Contains(a.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
             return (0, caret + Regex.Match(text[caret..], @"\A\w*").Length, $"/{a.Groups[1].Value.ToLowerInvariant()} ", a.Groups[2].Value);
         return null;
     }
 
     // The text with the word at the caret completed to `name` and one space after it (an existing one is kept), the rest
     // untouched, and the caret after that space; null when there is nothing to complete.
-    internal static (string Text, int Caret)? CompleteToken(string text, int caret, string name)
+    internal static (string Text, int Caret)? CompleteToken(string text, int caret, string name, IEnumerable<string>? argCommands = null)
     {
-        if (CompletionToken(text, caret) is not var (start, end, head, _))
+        if (CompletionToken(text, caret, argCommands) is not var (start, end, head, _))
             return null;
         var rest = text[end..];
         var done = text[..start] + head + name + " ";
@@ -295,6 +309,42 @@ public partial class MainWindow
         Check(CompleteToken("src/app", 7, "x") is null, "nothing to complete");
     }
 
+    private static IEnumerable<JsonObject> Items(JsonNode? items) => (items as JsonArray)?.OfType<JsonObject>() ?? [];
+
+    // The primary's commands that take args, for a remote list; null: this PC's.
+    private static IEnumerable<string>? ArgCommands(JsonObject? remote) =>
+        remote is null ? null : Items(remote["commands"]).Where(c => Items(c["args"]).Any()).Select(c => c["name"]?.ToString() ?? "");
+
+    // The Chat view's "/" list while a remote chat is open: the primary's /api/commands, fetched once per open chat and again
+    // while it is empty (as the phone); empty until it lands or when the fetch fails, never this PC's. Null: this PC's own list.
+    private JsonObject? RemoteCommands(TextBox input)
+    {
+        if (input != ChatInput || !InRemote || _remote is not { } r)
+            return null;
+        if (!r.CommandsFetching && !Items(r.Commands?["commands"]).Any() && !Items(r.Commands?["skills"]).Any())
+            _ = FetchRemoteCommands(r);
+        return r.Commands ?? new JsonObject();
+    }
+
+    private async Task FetchRemoteCommands(RemoteChat r)
+    {
+        r.CommandsFetching = true;
+        try
+        {
+            r.Commands = await r.Client.CommandsAsync();
+        }
+        catch (Exception) // the primary unreachable or a bad answer: no list, fetched again on the next "/"
+        {
+            return;
+        }
+        finally
+        {
+            r.CommandsFetching = false;
+        }
+        if (_remote == r && (ChatInput.IsKeyboardFocusWithin || _skillCompletionTest is not null))
+            RefreshSkillCompletion(ChatInput); // a "/" typed while it was fetching lists it now
+    }
+
     private void RefreshSkillCompletion(TextBox input)
     {
         if (_skillWatched.Add(input))
@@ -303,7 +353,7 @@ public partial class MainWindow
             // Moving the caret refilters or closes an open list; only typing opens one (so arrowing through lines does not).
             input.SelectionChanged += (_, _) => { if (_skillInput == input) RefreshSkillCompletion(input); };
         }
-        var names = SkillMatches(input.Text, input.CaretIndex, out var hidden);
+        var names = SkillMatches(input.Text, input.CaretIndex, out var hidden, RemoteCommands(input));
         // Show Favorites hiding every match still opens the list: its switch is there to turn off
         if (names.Count == 0 && hidden == 0 || !input.IsKeyboardFocusWithin && _skillCompletionTest is null)
         {
@@ -414,7 +464,7 @@ public partial class MainWindow
     private void CompleteSkill(TextBox input, string name)
     {
         CloseSkillCompletion();
-        if (CompleteToken(input.Text, input.CaretIndex, name) is not var (text, caret))
+        if (CompleteToken(input.Text, input.CaretIndex, name, ArgCommands(RemoteCommands(input))) is not var (text, caret))
             return;
         input.Text = text;
         input.CaretIndex = caret;

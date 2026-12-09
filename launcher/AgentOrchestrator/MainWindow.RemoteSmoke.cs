@@ -304,9 +304,15 @@ public partial class MainWindow
             Interlocked.Increment(ref fetches);
             return (200, history);
         }
+        // the primary's "/" list: a command and a skill this PC does not have, the command with its own args
+        var commands = JsonNode.Parse("""
+            {"commands":[{"name":"stubcmd","help":"A stub command","args":[{"name":"alpha","help":"First"},{"name":"beta","help":"Second"}]}],
+             "skills":[{"name":"stub-skill","help":"A stub skill"}]}
+            """)!;
         WebServer.WebApi api = (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
         {
             (_, "/api/conversations") => (200, list),
+            (_, "/api/commands") => (200, commands),
             (_, "/api/conversation/r1") => History(),
             (_, "/api/conversation/r1/events") => Events(),
             (_, "/api/conversation/c1") => (200, new { id = "c1", title = "Closes", messages = Array.Empty<object>() }),
@@ -326,7 +332,7 @@ public partial class MainWindow
         using var http = new HttpClient();
         http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
         var stub = new PrimaryClient(new Uri($"http://127.0.0.1:{server.Port}/"), http);
-        var (mode, find) = (_settings.SyncMode, _remoteFind);
+        var (mode, find, completionTest) = (_settings.SyncMode, _remoteFind, _skillCompletionTest);
         try
         {
             _remoteFind = () => Task.FromResult<(string, PrimaryClient)?>(("STUB", stub));
@@ -436,6 +442,31 @@ public partial class MainWindow
             var reopened = closes;
             if (reopened is < 2 or > 4 || PrimaryOfflineBanner.Visibility == System.Windows.Visibility.Visible)
                 return Fail($"a stream closed right after hello: opened {reopened} times in 2 s (2 to 4 when backing off), banner {PrimaryOfflineBanner.Visibility}");
+            // the "/" list in a remote chat is the primary's (its commands, skills and args), none of this PC's; a local chat's
+            // is this PC's again
+            _skillCompletionTest = () => true;
+            List<string> Slash(string text)
+            {
+                ChatInput.Text = text;
+                ChatInput.CaretIndex = text.Length;
+                RefreshSkillCompletion(ChatInput);
+                return _skillPopup is { IsOpen: true } ? SkillRowList().Select(r => r.Tag as string ?? "").ToList() : [];
+            }
+            await Until(() => Slash("/").Count > 0);
+            if (Slash("/") is not ["stubcmd", "stub-skill"] and var remoteList)
+                return Fail($"the '/' list in a remote chat: [{string.Join(" ", remoteList)}], not the primary's [stubcmd stub-skill]");
+            if (Slash("/stubcmd ") is not ["alpha", "beta"] and var remoteArgs)
+                return Fail($"a remote command's args: [{string.Join(" ", remoteArgs)}], not the primary's [alpha beta]");
+            Slash("/stubcmd b");
+            CompleteSkill(ChatInput, "beta");
+            if (ChatInput.Text != "/stubcmd beta ")
+                return Fail($"completing a remote command's arg: \"{ChatInput.Text}\"");
+            OpenChatConversation(mine.Id);
+            if (Slash("/") is var localList && (!localList.Contains("clear") || localList.Contains("stubcmd") || localList.Contains("stub-skill")))
+                return Fail($"the '/' list in a local chat: [{string.Join(" ", localList)}], not this PC's");
+            ChatInput.Text = "";
+            _skillCompletionTest = completionTest;
+
             opened = opens;
             OpenRemoteChat("r1");
             if (!await Until(() => opens == opened + 1))
@@ -485,7 +516,8 @@ public partial class MainWindow
         finally
         {
             ChatInput.Text = "";
-            (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry) = (mode, find, silence, retry);
+            (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry, _skillCompletionTest) = (mode, find, silence, retry, completionTest);
+            CloseSkillCompletion();
             RefreshModeSwitch();
             server.Stop();
         }

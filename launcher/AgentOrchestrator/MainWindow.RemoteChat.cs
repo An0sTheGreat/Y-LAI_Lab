@@ -16,6 +16,8 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public string Id { get; set; } = id;
     public CancellationTokenSource? Pump { get; set; } // its event pump (StartRemotePump)
     public TimeSpan? CloseWait { get; set; } // the wait before reopening a stream the primary keeps closing right after hello
+    public JsonObject? Commands { get; set; } // the primary's "/" list (/api/commands); null until fetched (RemoteCommands)
+    public bool CommandsFetching { get; set; }
 }
 
 // Remote mode's sidebar and chat view (SYNCED-BUILD.md 5): the list is the primary's /api/conversations, kept in memory only and
