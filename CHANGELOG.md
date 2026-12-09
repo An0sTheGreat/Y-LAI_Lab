@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## a3e3dbc — 2026-12-09
+### Desktop App
+- The Updates window no longer offers the version you already run.
+- Pi's updates show each version's release notes, from its GitHub releases.
+
 ## 1c1e970 — 2026-12-08
 ### Desktop App
 - The message box's Vision switch follows the Lead's own vision setting (including a Basalt or Strata start's), so pictures reach a Lead that can see them.
