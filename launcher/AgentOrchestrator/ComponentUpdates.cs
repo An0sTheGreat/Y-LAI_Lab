@@ -74,14 +74,14 @@ internal sealed class ComponentUpdater(ComponentPaths paths, Func<string, string
 // installs anything. get fetches a URL's text (HttpGet; tests pass fixture JSON); a component whose check fails is left out.
 internal static class ComponentUpdates
 {
-    internal const string StrataRepo = "Niko1221/Strata", BasaltRepo = "jesdga95/basalt", LlamaRepo = "ggml-org/llama.cpp",
+    internal const string StrataRepo = "Niko1221/Strata", BasaltRepo = "jesdga95/basalt", LlamaRepo = "ggml-org/llama.cpp", PiRepo = "earendil-works/pi",
         PiRegistryUrl = "https://registry.npmjs.org/@earendil-works%2fpi-coding-agent";
     internal static string ReleasesUrl(string repo) => $"https://api.github.com/repos/{repo}/releases?per_page=30";
-    // Where a component's notes are read in full (a link beside them; Pi's npm versions carry none); null for the app (its CHANGELOG).
+    // Where a component's notes are read in full (a link beside them); null for the app (its CHANGELOG).
     internal static string? NotesPage(string id) => id switch
     {
         "strata" => $"https://github.com/{StrataRepo}/releases", "basalt" => $"https://github.com/{BasaltRepo}/releases",
-        "llama" => $"https://github.com/{LlamaRepo}/releases", "pi" => "https://www.npmjs.com/package/@earendil-works/pi-coding-agent", _ => null,
+        "llama" => $"https://github.com/{LlamaRepo}/releases", "pi" => $"https://github.com/{PiRepo}/releases", _ => null,
     };
 
     // Unauthenticated, with the app's generic name as the User-Agent (GitHub requires one): no keys, nothing about the user.
@@ -150,8 +150,17 @@ internal static class ComponentUpdates
         InstalledLlama(paths.LlamaDir) is { } installed
             ? Entry("llama", "llama.cpp", installed, NotesBetween(installed, await get(LauncherLogic.LlamaReleaseUrl), firstLineOnly: true, prereleases: true), "update") : null;
 
-    private static async Task<ComponentUpdate?> PiUpdate(Func<string, Task<string>> get, ComponentPaths paths) =>
-        InstalledPi(paths.PiDir) is { } installed ? Entry("pi", "Pi", installed, PiNotesBetween(installed, await get(PiRegistryUrl)), "update") : null;
+    // The versions come from npm (what an update installs), their notes from the GitHub releases; notes left blank when GitHub fails.
+    private static async Task<ComponentUpdate?> PiUpdate(Func<string, Task<string>> get, ComponentPaths paths)
+    {
+        if (InstalledPi(paths.PiDir) is not { } installed)
+            return null;
+        var registry = await get(PiRegistryUrl);
+        string releases;
+        try { releases = await get(ReleasesUrl(PiRepo)); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { releases = "[]"; }
+        return Entry("pi", "Pi", installed, PiNotesBetween(installed, registry, releases), "update");
+    }
 
     private static ComponentUpdate? Entry(string id, string name, string installed, List<ReleaseNote> notes, string action) =>
         notes.Count > 0 ? new(id, name, installed, notes[0].Version, notes, action) : null;
@@ -244,9 +253,11 @@ internal static class ComponentUpdates
             .Select(r => new ReleaseNote(r.Version, r.Date, firstLineOnly ? FirstLine(r.Body) : r.Body)).ToList();
     }
 
-    // Pi's versions after the installed one up to the registry's latest (no prereleases), newest first. The registry carries no notes.
-    internal static List<ReleaseNote> PiNotesBetween(string installed, string registryJson)
+    // Pi's versions after the installed one up to the registry's latest (no prereleases), newest first, each with its GitHub
+    // release's notes ("v1.8.0"); "" for a version with no release.
+    internal static List<ReleaseNote> PiNotesBetween(string installed, string registryJson, string releasesJson = "[]")
     {
+        var notes = Releases(releasesJson).GroupBy(r => r.Version).ToDictionary(g => g.Key, g => g.First().Body);
         var doc = JsonNode.Parse(registryJson);
         if (ParseVersion(installed) is not { } from || doc?["dist-tags"]?["latest"]?.ToString() is not { } latest || ParseVersion(latest) is not { } to)
             return [];
@@ -254,7 +265,7 @@ internal static class ComponentUpdates
         return (doc["versions"]?.AsObject().Select(v => v.Key) ?? [])
             .Where(v => !v.Contains('-') && ParseVersion(v) is { } p && p > from && p <= to)
             .OrderByDescending(v => ParseVersion(v))
-            .Select(v => new ReleaseNote(v, time?[v]?.ToString() is { Length: >= 10 } t ? t[..10] : "", "")).ToList();
+            .Select(v => new ReleaseNote(v, time?[v]?.ToString() is { Length: >= 10 } t ? t[..10] : "", notes.GetValueOrDefault(v, ""))).ToList();
     }
 
     internal static void SelfTest()
@@ -301,6 +312,8 @@ internal static class ComponentUpdates
             """;
         Check(PiNotesBetween("1.4.0", pi).SequenceEqual([new ReleaseNote("1.6.0", "2026-12-01", ""), new ReleaseNote("1.5.0", "2026-11-20", "")]), "pi notes");
         Check(PiNotesBetween("1.6.0", pi).Count == 0, "pi up to date");
+        var piReleases = "[" + Release("v1.6.0", "2026-12-01", "## Fixes\r\n- Faster.") + "]";
+        Check(PiNotesBetween("1.4.0", pi, piReleases).SequenceEqual([new ReleaseNote("1.6.0", "2026-12-01", "## Fixes\n- Faster."), new ReleaseNote("1.5.0", "2026-11-20", "")]), "pi notes from GitHub releases");
 
         // CheckAsync over a fake install and fake network: the strata --version line, BUILD.json, version.txt, package.json
         var root = Path.Combine(Path.GetTempPath(), "ao-component-updates-" + Guid.NewGuid().ToString("N"));
@@ -323,7 +336,7 @@ internal static class ComponentUpdates
             var paths = new ComponentPaths(command, "", control, Path.Combine(root, "basalt"), Path.Combine(root, "llama.cpp"), Path.Combine(root, "pi"));
             var web = new Dictionary<string, string>
             {
-                [ReleasesUrl(StrataRepo)] = strata, [ReleasesUrl(BasaltRepo)] = basalt, [LauncherLogic.LlamaReleaseUrl] = llama, [PiRegistryUrl] = pi,
+                [ReleasesUrl(StrataRepo)] = strata, [ReleasesUrl(BasaltRepo)] = basalt, [LauncherLogic.LlamaReleaseUrl] = llama, [PiRegistryUrl] = pi, [ReleasesUrl(PiRepo)] = piReleases,
             };
             var asked = new List<string>();
             Task<string> Get(string url)
@@ -341,7 +354,7 @@ internal static class ComponentUpdates
             Check(all.Select(u => u.Id).SequenceEqual(["strata", "basalt", "llama", "pi"]) && versionArgs is ["--version"], "all components");
             Check(all[0] is { Installed: "0.2.26", Latest: "0.2.28", Action: "update", Notes.Count: 2 }, "strata from --version");
             Check(all[1] is { Installed: "0.6.2 (60e7b91)", Latest: "0.7.1", Action: "steps", Notes.Count: 2 }, "basalt entry");
-            Check(all[2] is { Installed: "b6100", Latest: "b6102", Notes.Count: 2 } && all[3] is { Installed: "1.4.0", Latest: "1.6.0" }, "llama and pi entries");
+            Check(all[2] is { Installed: "b6100", Latest: "b6102", Notes.Count: 2 } && all[3] is { Installed: "1.4.0", Latest: "1.6.0", Notes: [{ Body: "## Fixes\n- Faster." }, _] }, "llama and pi entries");
 
             // --version unreadable (an older terminal): the active Control build mapped through the release notes
             printed = "strata 0.1.70\n";
