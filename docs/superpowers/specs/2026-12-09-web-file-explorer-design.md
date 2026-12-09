@@ -1,6 +1,6 @@
 # Web app file explorer
 
-Status: design, 2026-12-09, for the owner's approval.
+Status: design, 2026-12-09, for the owner's approval. Interactive concept: `docs/concepts/web-file-explorer-concept.html`.
 
 ## Why
 
@@ -74,8 +74,8 @@ button open it. On phones it's a single column with the same actions.
 
 ## The routes on the PC
 
-All are owner-only, through the existing web gate, and require the PC's **Full access** setting (the same 403 `FullAccessOff` as
-today). Every path goes through the existing `WebPcPath` rule: fully qualified, no UNC or `\\?\` forms, no `..`. The names the
+All are owner-only, through the existing web gate, require the PC's **Full access** setting (the same 403 `FullAccessOff` as
+today), and require the file access token (below). Every path goes through the existing `WebPcPath` rule: fully qualified, no UNC or `\\?\` forms, no `..`. The names the
 current routes hide (`.git`, `api_key.txt`) stay hidden. The routes cover:
 - listing a folder with name, kind, size, modified time and type;
 - the drives and special folders for Quick access;
@@ -87,6 +87,31 @@ current routes hide (`.git`, `api_key.txt`) stay hidden. The routes cover:
 
 Route names and JSON shapes follow the `/api/pc/...` style and are left to the builder. The existing `/api/pc/files` and
 `/api/fs/dirs` keep working for their current callers.
+
+## The file access password (the owner's decision)
+
+Deletes, moves and writes are allowed **anywhere** on real drives: no list of protected folders. Instead, the file system is behind a
+**password set on the PC** (the primary, in Remote), asked for **every time the web app is opened**, on the phone or in the app.
+- Set in Settings > Connections on the PC: "File access password" (set, change, remove). Stored device-only as a salted hash
+  (PBKDF2), never synced, never sent anywhere. With no password set, the explorer shows "Set a file access password on the primary
+  (Settings > Connections)" and no file route answers. Full access must also be on, as today.
+- Opening the explorer the first time in a page asks for the password. `POST /api/files/unlock {password}` returns a token the page
+  keeps **in memory only** (no storage), so a reload, a new tab, reopening the phone app or entering Remote again asks again. The
+  server forgets a token after 8 hours, or when the password changes.
+- Every file route (the explorer's, and the existing `/api/pc/files` and `/api/pc/file`) requires the token; without it they answer
+  401 `Locked`, and the page asks for the password again.
+- Wrong passwords: after 5 in a row, unlock is refused for 1 minute, doubling each time, and the PC logs it.
+- Hidden names (`.git`, `api_key.txt`) stay hidden in listings and are left out of zip downloads; deleting, moving or copying a whole
+  folder takes everything inside it, as Explorer does. Renaming something to a hidden name is refused (*my call*).
+
+## Decisions for the builder
+
+- **Transport:** extending `WebServer.Response` and the `WebApi` result to carry bytes with a content type and file name, streamed,
+  is in scope. Downloads and zips have no size cap; uploads go in chunks under the existing body limit.
+- **Folder clashes:** Replace on a folder merges into it, and file clashes inside ask again with "Do this for all" (*my call*, as
+  Explorer). A file against a folder of the same name offers Keep both or Skip.
+- **Where it opens:** from a chat or code chat, in that chat's folder, with a "This chat" entry in the sidebar; from the drawer or the
+  Remote title-bar button with no chat, in Home and without that entry.
 
 ## Not in this
 
