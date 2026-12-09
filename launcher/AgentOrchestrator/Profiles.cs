@@ -35,10 +35,12 @@ internal static class Profiles
     ];
 
     public static string Folder => Path.Combine(AppSettings.DataRoot, "profiles");
-    public static string PathOf(string profile) => Path.Combine(Folder, profile + ".json");
+    // Synced and Remote share one profile, as both use the primary: "remote" is the synced profile, its file and its stores.
+    private static string Of(string mode) => mode == "remote" ? "synced" : mode;
+    public static string PathOf(string profile) => Path.Combine(Folder, Of(profile) + ".json");
     // A mode's own memory, skills and Knowledge feeds while another mode runs (SwapStores). <data>\sync\skills-here.json is not
     // among them: it describes the Synced skills folder, and Local never scans, so it stays with Synced.
-    public static string StoreFolder(string profile) => Path.Combine(Folder, profile);
+    public static string StoreFolder(string profile) => Path.Combine(Folder, Of(profile));
     // On disk ({"from","to","time"}) from before a swap's first copy or move until the switch is whole: written by SwapStores,
     // deleted by it after a complete move-back, else by SwapProfiles once settings.json is written or the stores are swapped back.
     public static string SwappingPath => Path.Combine(Folder, "swapping");
@@ -58,7 +60,7 @@ internal static class Profiles
                 (from, to) = (m["from"]?.ToString() ?? from, m["to"]?.ToString() ?? to);
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { }
-        return $"A mode switch from {from} to {to} didn't finish; your data is safe in {Path.Combine(folder, from)}, {Path.Combine(folder, to)}, "
+        return $"A mode switch from {from} to {to} didn't finish; your data is safe in {Path.Combine(folder, Of(from))}, {Path.Combine(folder, Of(to))}, "
             + $"{AppSettings.SkillsRoot} and {LauncherLogic.LearningFolder}. Syncing is off: put each mode's memory, skills and feeds back, then delete {marker} and restart.";
     }
 
@@ -112,7 +114,7 @@ internal static class Profiles
     // SwappingPath marker is left for the caller to delete once the switch is whole. A marker there before (a swap back) is kept.
     public static string? SwapStores(string dataRoot, string learning, string from, string to)
     {
-        if (from == to)
+        if (Of(from) == Of(to))
             return null;
         var live = Live(dataRoot, learning);
         var (outgoing, incoming) = (StoreFolder(from), StoreFolder(to));
@@ -260,8 +262,7 @@ internal static class Profiles
         from == to ? null
         : working ? "Wait for the reply or run to finish, then switch"
         : primary ? "This PC is the primary: its setup is the synced one"
-        : to == "remote" ? "Remote mode comes in a later update"
-        : to == "synced" && !connected ? "Connect to the primary first (Settings > Connections)"
+        : to is "synced" or "remote" && !connected ? "Connect to the primary first (Settings > Connections)"
         : null;
 
     public static void SelfTest()
@@ -411,7 +412,9 @@ internal static class Profiles
         Assert(SwitchRefusal("local", "synced", false, true, true) == "Wait for the reply or run to finish, then switch", "refused while working");
         Assert(SwitchRefusal("synced", "local", true, false, false) == "This PC is the primary: its setup is the synced one", "refused on the primary");
         Assert(SwitchRefusal("local", "synced", false, false, false) == "Connect to the primary first (Settings > Connections)", "refused to synced while not connected");
-        Assert(SwitchRefusal("local", "remote", false, true, false) == "Remote mode comes in a later update", "refused to remote");
+        Assert(SwitchRefusal("local", "remote", false, true, false) is null, "local to remote while connected: allowed");
+        Assert(SwitchRefusal("synced", "remote", false, false, false) == "Connect to the primary first (Settings > Connections)", "refused to remote while not connected");
+        Assert(SwitchRefusal("remote", "synced", false, true, true) == "Wait for the reply or run to finish, then switch", "remote to synced refused while working");
         Assert(SwitchRefusal("synced", "synced", false, false, false) is null, "no switch: allowed");
         Assert(SwitchRefusal("local", "synced", false, true, false) is null, "local to synced while connected: allowed");
     }

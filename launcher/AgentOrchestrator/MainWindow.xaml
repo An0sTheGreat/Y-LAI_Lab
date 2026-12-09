@@ -1335,14 +1335,13 @@
                                 </ToggleButton>
                             </StackPanel>
                         </Border>
-                        <!-- The mode this PC runs in (MainWindow.Modes.cs): a switch restarts the app with the other profile. The primary has no modes: its badge instead. -->
+                        <!-- The mode this PC runs in (MainWindow.Modes.cs): a switch restarts the app with the other profile (Synced and Remote share one). The primary has no modes: its badge instead. -->
                         <Border x:Name="ModeSwitch" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Padding="2" Background="{DynamicResource Card}"
                                 BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="{DynamicResource ControlRadius}">
                             <StackPanel Orientation="Horizontal">
                                 <ToggleButton x:Name="ModeLocal" Style="{StaticResource SegToggle}" Padding="9,4" Content="Local" Tag="local" Click="Mode_Click" AutomationProperties.Name="Local" />
                                 <ToggleButton x:Name="ModeSynced" Style="{StaticResource SegToggle}" Padding="9,4" Content="Synced" Tag="synced" Click="Mode_Click" AutomationProperties.Name="Synced" />
-                                <ToggleButton x:Name="ModeRemote" Style="{StaticResource SegToggle}" Padding="9,4" Content="Remote" Tag="remote" Click="Mode_Click" IsEnabled="False"
-                                              ToolTipService.ShowOnDisabled="True" ToolTip="Remote mode comes in a later update" AutomationProperties.Name="Remote" />
+                                <ToggleButton x:Name="ModeRemote" Style="{StaticResource SegToggle}" Padding="9,4" Content="Remote" Tag="remote" Click="Mode_Click" AutomationProperties.Name="Remote" />
                             </StackPanel>
                         </Border>
                         <TextBlock x:Name="PrimaryBadge" Text="★ Primary" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"

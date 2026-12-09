@@ -65,12 +65,12 @@ public partial class MainWindow
     // Synced and still connected (so its primary is not answering): refused, or there would be two primaries.
     private async Task<bool> FreshPrimaryStoreAsync(string? folder = null)
     {
-        if (_settings.SyncMode != "local" && ConnectedToPrimary)
+        if (UsesPrimary && ConnectedToPrimary)
         {
             Toast($"{PrimaryLabel} (the primary) isn't answering. Make this PC the primary once it's back, or disconnect from it first.", "#F7C873");
             return false;
         }
-        if (_settings.SyncMode != "local" || _sync.PrimaryName.Length == 0 || _sync.PrimaryName == Environment.MachineName)
+        if (UsesPrimary || _sync.PrimaryName.Length == 0 || _sync.PrimaryName == Environment.MachineName)
             return true;
         folder ??= Path.Combine(AppSettings.DataRoot, "sync");
         if (!await _syncOne.WaitAsync(TimeSpan.FromSeconds(10)))
@@ -114,7 +114,7 @@ public partial class MainWindow
 
     private async Task<bool> TakeOverPrimaryAsync(bool confirmed = false)
     {
-        if (_settings.SyncMode == "local")
+        if (!UsesPrimary)
         {
             Toast("Switch this PC to Synced first, then make it the primary", "#F7C873");
             return false;

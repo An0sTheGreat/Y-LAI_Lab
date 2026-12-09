@@ -286,7 +286,7 @@ public partial class MainWindow
         SyncIndicatorDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(
             mode == "local" ? "#667085" : _syncNeedsUpdate || _syncing ? "#F7C873" : _syncOffline ? "#FF667A" // SyncLine's order
             : _sync.Waiting > 0 || _syncedAt is null ? "#F7C873" : "#5BD6A2"));
-        var offline = !primary && mode == "synced" && _syncOffline;
+        var offline = !primary && UsesPrimary && _syncOffline;
         PrimaryOfflineBanner.Visibility = offline ? Visibility.Visible : Visibility.Collapsed;
         SwitchUnfinishedBanner.Visibility = _switchUnfinished is null ? Visibility.Collapsed : Visibility.Visible; // MainWindow.Modes.cs
         SwitchUnfinishedText.Text = _switchUnfinished ?? "";
