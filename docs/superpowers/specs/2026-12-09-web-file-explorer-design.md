@@ -124,6 +124,12 @@ whole session: chats, code, files, the terminal, settings, everything.
 - **The sign-in screen** looks like a themed sign-in, as on Windows: the owner's profile picture, **"Hello, {profile name}"**,
   and under it the password field with a **go arrow** button beside it. Enter or the arrow signs in. A wrong password shakes the
   field and shows "Wrong password"; the lockout shows "Too many tries — wait N s".
+- **Password or PIN, as on the Windows lock screen.** The owner can set a password, a PIN of **4 to 8 digits**, or both
+  (Security tab: Set / Change / Remove for each). The lock needs at least one. On the sign-in screen the PIN box shows first when a
+  PIN is set (a numeric keypad on phones), with **"Sign-in options"** under it to switch between PIN and password; with only one
+  set, only that one shows. Enter or the go arrow signs in either way. The PIN is stored the same way as the password (its own
+  salted PBKDF2 hash, device-only), and both share one lockout counter, so a 4-digit PIN can't be guessed by trying them all
+  (5 tries, then 1, 2, 4… minute waits). Changing or removing either ends every session.
 - **A new Settings tab, Security,** on the desktop holds the security items: the switch "Require a password to open the web app",
   the password (Set / Change / Remove), and Full access (moved from System, *my call*: it decides what the web app and the models
   may reach on this PC).

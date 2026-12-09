@@ -196,6 +196,12 @@ Spec section "The lock: one password for the whole web app" is binding and repla
 `MainWindow.WebFilesSmoke.cs`, `MainWindow.xaml`. Also the Task 1 deferred minors: no token minted after a password change (a
 generation counter bumped by `Reset()`), the wrong-count returned from `Unlock`, `Check` not blocked by PBKDF2.
 
+**PIN (owner, 2026-12-09):** besides the password, an optional PIN of 4-8 digits (`^[0-9]{4,8}$`, refused otherwise), stored as
+device-only `PinHash`/`PinSalt` with the same PBKDF2 rules. `Unlock` accepts the secret if it matches either; one shared lockout
+counter. The lock switch needs at least one of the two. The Security tab has Set / Change / Remove for the PIN beside the
+password's. `/api/lock/state` adds `pin: bool, password: bool`. Changing or removing either calls `Reset()`. Add self-test cases:
+the PIN unlocks, "123" and "12345a" are refused at set time, wrong PINs count toward the same lockout as wrong passwords.
+
 **Interfaces:**
 - Routes renamed: `GET /api/lock/state` → `{locked: bool (WebLock on), passwordSet, pcName}`; `POST /api/unlock {password}` (same
   answers as Task 1's unlock). Remove `/api/files/state` and `/api/files/unlock`.
@@ -259,7 +265,9 @@ generation counter bumped by `Reset()`), the wrong-count returned from `Unlock`,
   Opened from the Files tab ("Open explorer"), the drawer item "Files", and `aoOpenWorkspace('files')`. Phones get the concept's
   phone layout.
 - [ ] **Step 4: The sign-in screen.** At start the web app calls `/api/lock/state`; when locked it shows a full-screen themed
-  sign-in before anything else loads, like signing in to Windows: the profile picture (`/api/profile/picture`, open while
+  sign-in before anything else loads, like signing in to Windows: when a PIN is set the PIN box shows first
+  (`inputmode="numeric"`, digits only, max 8) with "Sign-in options" below to switch to the password (only the set ones show);
+  the profile picture (`/api/profile/picture`, open while
   locked), "Hello, {name}", and under it the password field with a go-arrow button; Enter or the arrow signs in. Wrong password →
   the field shakes and "Wrong password"; 429 → "Too many tries — wait N s". `api.js` adds `ft` to every request, EventSource and
   built URL (pictures, thumbnails, downloads). A 401 `Locked` mid-session shows the sign-in again and retries. Lock off → no
