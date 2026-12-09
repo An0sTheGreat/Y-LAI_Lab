@@ -39,10 +39,11 @@ public partial class MainWindow
         if (empty.Visibility == Visibility.Visible && panel is { Children.Count: 0 } && empty.Parent is FrameworkElement area)
         {
             var (rows, text, height) = (area.ActualHeight, empty.ActualHeight, box.ActualHeight);
+            var picker = _pickerBox == box ? _pickerHeight : 0; // the open picker sits on the box: centred with it
             var below = box.Margin.Top; // the gap between the rows and the box
             var space = rows + below + height; // the conversation's rows and the box under them
-            var top = (space - (text + LandingGap + height)) / 2; // the pair's top, centred in that space
-            boxY = Math.Min(0, top + text + LandingGap - (rows + below));
+            var top = (space - (text + LandingGap + picker + height)) / 2; // the group's top, centred in that space
+            boxY = Math.Min(0, top + text + LandingGap + picker - (rows + below));
             textY = top - (rows - text) / 2;
         }
         lift.Y = textY;

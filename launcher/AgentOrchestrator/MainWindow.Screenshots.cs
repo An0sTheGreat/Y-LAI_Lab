@@ -182,23 +182,31 @@ public partial class MainWindow
             basaltAt.X = Math.Min(basaltAt.X, ActualWidth - basaltCard.ActualWidth - 8);
             Save("basalt-pill", Crop(Shot(basaltCard, basaltAt), new Rect(Math.Max(0, basaltAt.X - 300), 0, 960, basaltAt.Y + Math.Max(basaltCard.ActualHeight, 200) + 60)));
             _basaltPopover.IsOpen = false;
-            // The message box's picker in each workflow (its role columns), opened above the chip.
+            // The message box's picker in each workflow (its role columns), on the message box: opened once, then each workflow's
+            // segment clicked, which keeps it open.
             var flowBefore = _settings.WorkflowMode;
+            if (_settings.WorkflowMode != "tandem")
+                SetWorkflow("tandem");
+            await Settle();
+            ChatTarget_Click(ChatTargetChip, new RoutedEventArgs());
             foreach (var flow in new[] { "tandem", "solo", "dual", "tri" })
             {
-                if (_settings.WorkflowMode != flow)
-                    SetWorkflow(flow);
+                if (ChatTargetChip.ContextMenu is not { } picker)
+                    break;
+                if (flow != "tandem" && SmokeFind<System.Windows.Controls.Primitives.ToggleButton>(picker, t => ("workflow:" + flow).Equals(t.Tag)) is { } seg)
+                    seg.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 await Settle();
-                ChatTarget_Click(ChatTargetChip, new RoutedEventArgs());
-                await Settle();
-                if (ChatTargetChip.ContextMenu is { IsOpen: true } picker)
+                if (!picker.IsOpen)
                 {
-                    var chipAt = ChatTargetChip.TranslatePoint(new Point(), this);
-                    var pickerAt = new Point(Math.Max(0, Math.Min(chipAt.X, ActualWidth - picker.ActualWidth - 8)), Math.Max(0, chipAt.Y - picker.ActualHeight));
-                    Save(flow == "tandem" ? "tandem-picker" : $"picker-{flow}", Crop(Shot(picker, pickerAt), new Rect(Math.Max(0, pickerAt.X - 40), Math.Max(0, pickerAt.Y - 20), picker.ActualWidth + 80, picker.ActualHeight + ChatTargetChip.ActualHeight + 60)));
-                    picker.IsOpen = false;
+                    Console.Error.WriteLine($"screenshots: the picker closed on the {flow} segment");
+                    break;
                 }
+                var boxAt = ChatComposer.TranslatePoint(new Point(), this); // the picker sits on the message box, as wide as it
+                var pickerAt = new Point(boxAt.X, Math.Max(0, boxAt.Y - picker.ActualHeight));
+                Save(flow == "tandem" ? "tandem-picker" : $"picker-{flow}", Crop(Shot(picker, pickerAt), new Rect(Math.Max(0, pickerAt.X - 40), Math.Max(0, pickerAt.Y - 20), picker.ActualWidth + 80, picker.ActualHeight + ChatComposer.ActualHeight + 60)));
             }
+            if (ChatTargetChip.ContextMenu is { } open)
+                open.IsOpen = false;
             if (_settings.WorkflowMode != flowBefore)
                 SetWorkflow(flowBefore);
             // A popup over the window: the app behind it blurred and dimmed (MainWindow.Dim.cs).

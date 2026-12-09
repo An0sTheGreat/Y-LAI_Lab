@@ -152,10 +152,39 @@ public partial class MainWindow
 
     private ContextMenu BuildTandemMenu(Button chip, Conversation c) => BuildPicker(chip, c);
 
+    // The message box of a conversation, its empty text and scroller (MainWindow.Landing.cs).
+    private (FrameworkElement Box, FrameworkElement Empty, ScrollViewer Scroll) ComposerOf(Conversation c) =>
+        c.IsCode ? (CodeComposer, CodeEmpty, CodeScroll) : (ChatComposer, ChatEmpty, ChatScroll);
+
+    private double _pickerHeight; // the open picker's height: an empty conversation centres it and the box together (PlaceComposer)
+    private FrameworkElement? _pickerBox;
+
+    // The picker sits on the message box, as wide as it, with no gap; an empty conversation centres the two together.
     private ContextMenu BuildPicker(Button chip, Conversation c)
     {
+        var (box, empty, scroll) = ComposerOf(c);
+        var menu = new ContextMenu { PlacementTarget = box, Placement = PlacementMode.Top, Tag = "Picker", Style = (Style)FindResource("PickerMenu"), Width = Math.Max(420, box.ActualWidth), VerticalOffset = -2 };
+        void Fit()
+        {
+            (_pickerHeight, _pickerBox) = (menu.ActualHeight, box);
+            PlaceComposer(box, empty, scroll.Content as Panel, animate: false);
+            menu.VerticalOffset = menu.VerticalOffset == -2 ? -2.01 : -2; // a new offset re-places the popup on the moved box
+        }
+        menu.Opened += (_, _) => Dispatcher.BeginInvoke(Fit, System.Windows.Threading.DispatcherPriority.Loaded);
+        menu.Closed += (_, _) =>
+        {
+            (_pickerHeight, _pickerBox) = (0, null);
+            PlaceComposer(box, empty, scroll.Content as Panel, animate: true);
+        };
+        FillPicker(menu, c, () => Dispatcher.BeginInvoke(Fit, System.Windows.Threading.DispatcherPriority.Loaded));
+        return menu;
+    }
+
+    // The picker's rows; refit: after a workflow pick rebuilds them in place (the picker stays open).
+    private void FillPicker(ContextMenu menu, Conversation c, Action refit)
+    {
         RefreshSetupProblems();
-        var menu = new ContextMenu { PlacementTarget = chip, Placement = PlacementMode.Top, Tag = "Picker", Style = (Style)FindResource("PickerMenu") };
+        menu.Items.Clear();
         var mode = _settings.WorkflowMode is "tandem" or "dual" or "tri" ? _settings.WorkflowMode : "solo";
         Separator Line() => new() { Style = (Style)FindResource("MenuSeparator"), Margin = new Thickness(0, 6, 0, 2) };
         TextBlock Muted(string text, double size = 11, string brush = "Muted")
@@ -176,7 +205,13 @@ public partial class MainWindow
         {
             var seg = new ToggleButton { Content = w.Name, IsChecked = mode == w.Id, ToolTip = w.Hint, Tag = "workflow:" + w.Id, Style = (Style)FindResource("HeaderSeg"), FontSize = 12, Padding = new Thickness(10, 5, 10, 5) };
             System.Windows.Automation.AutomationProperties.SetName(seg, "Workflow: " + w.Name);
-            seg.Click += (_, _) => { seg.IsChecked = mode == w.Id; menu.IsOpen = false; PickWorkflow(w.Id); };
+            seg.Click += (_, _) =>
+            {
+                seg.IsChecked = mode == w.Id;
+                PickWorkflow(w.Id);
+                FillPicker(menu, c, refit); // stays open: the new workflow's columns
+                refit();
+            };
             segments.Children.Add(seg);
         }
         track.Child = segments;
@@ -193,7 +228,7 @@ public partial class MainWindow
 
         // The role columns: every agent in each (a helper role's own worker first, so its own settings can be picked back)
         var columns = WorkflowRoles(mode);
-        var grid = new Grid { Tag = "RoleColumns", MinWidth = columns.Length switch { 1 => 420, 2 => 600, _ => 760 } };
+        var grid = new Grid { Tag = "RoleColumns" };
         var listed = ListedWorkers(c).ToList();
         for (var i = 0; i < columns.Length; i++)
         {
@@ -303,6 +338,5 @@ public partial class MainWindow
         var options = new MenuItem { Header = "Model settings…", Tag = "Options", ToolTip = "Model settings for these agents" };
         options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
         menu.Items.Add(options);
-        return menu;
     }
 }
