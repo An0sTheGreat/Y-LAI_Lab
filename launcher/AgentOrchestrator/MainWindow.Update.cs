@@ -248,7 +248,7 @@ public partial class MainWindow
             _componentUpdates = [new("pi", "Pi", "1.4.0", "1.6.0", [new("1.6.0", "2026-12-01", ""), new("1.5.0", "2026-11-20", "")], "update")];
             var (status, body) = await WebApi("GET", "/api/updates", new Dictionary<string, string>(), [], "", null);
             var json = System.Text.Json.JsonSerializer.Serialize(body);
-            return status == 200 && json == """{"items":[{"id":"pi","name":"Pi","installed":"1.4.0","latest":"1.6.0","page":"https://www.npmjs.com/package/@earendil-works/pi-coding-agent","notes":[{"version":"1.6.0","date":"2026-12-01","body":""},{"version":"1.5.0","date":"2026-11-20","body":""}]}]}"""
+            return status == 200 && json == """{"items":[{"id":"pi","name":"Pi","installed":"1.4.0","latest":"1.6.0","page":"https://github.com/earendil-works/pi/releases","notes":[{"version":"1.6.0","date":"2026-12-01","body":""},{"version":"1.5.0","date":"2026-11-20","body":""}]}]}"""
                 ? null : $"GET /api/updates: {status} {json}";
         }
         finally { _componentUpdates = kept; }
