@@ -156,6 +156,7 @@ public partial class MainWindow
     private (FrameworkElement Box, FrameworkElement Empty, ScrollViewer Scroll) ComposerOf(Conversation c) =>
         c.IsCode ? (CodeComposer, CodeEmpty, CodeScroll) : (ChatComposer, ChatEmpty, ChatScroll);
 
+    private const double PickerGap = 8; // between the picker and the message box
     private double _pickerHeight; // the open picker's height: an empty conversation centres it and the box together (PlaceComposer)
     private FrameworkElement? _pickerBox;
 
@@ -163,12 +164,12 @@ public partial class MainWindow
     private ContextMenu BuildPicker(Button chip, Conversation c)
     {
         var (box, empty, scroll) = ComposerOf(c);
-        var menu = new ContextMenu { PlacementTarget = box, Placement = PlacementMode.Top, Tag = "Picker", Style = (Style)FindResource("PickerMenu"), Width = Math.Max(420, box.ActualWidth), VerticalOffset = -2 };
+        var menu = new ContextMenu { PlacementTarget = box, Placement = PlacementMode.Top, Tag = "Picker", Style = (Style)FindResource("PickerMenu"), Width = Math.Max(420, box.ActualWidth), VerticalOffset = -PickerGap };
         void Fit()
         {
-            (_pickerHeight, _pickerBox) = (menu.ActualHeight, box);
+            (_pickerHeight, _pickerBox) = (menu.ActualHeight + PickerGap, box);
             PlaceComposer(box, empty, scroll.Content as Panel, animate: false);
-            menu.VerticalOffset = menu.VerticalOffset == -2 ? -2.01 : -2; // a new offset re-places the popup on the moved box
+            menu.VerticalOffset = menu.VerticalOffset == -PickerGap ? -PickerGap - 0.01 : -PickerGap; // a new offset re-places the popup on the moved box
         }
         menu.Opened += (_, _) => Dispatcher.BeginInvoke(Fit, System.Windows.Threading.DispatcherPriority.Loaded);
         menu.Closed += (_, _) =>
