@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 1c1e970 — 2026-12-08
+### Desktop App
+- The message box's Vision switch follows the Lead's own vision setting (including a Basalt or Strata start's), so pictures reach a Lead that can see them.
+- Starting Basalt soon after stopping it waits a few seconds for the last run's RAM to come back, so the model no longer starts slow until restarted.
+
 ## 271dcce — 2026-12-08
 ### Desktop App
 - The model picker sits just above the message box, as wide as it, like the phone app's; on a new chat the two are centred together.
