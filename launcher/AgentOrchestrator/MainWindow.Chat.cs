@@ -1732,9 +1732,11 @@ public partial class MainWindow
                     DetachAnswer(toolReply);
                 Activate(role, "Using tools");
                 SetChatStatus($"{name} is working…"); // the tool has run (its result is shown); the model reads it next
-                BrowserFollowTool(Str(ev, "name"), ev.TryGetProperty("args", out var shown) && shown.ValueKind != JsonValueKind.String ? shown.GetRawText() : Str(ev, "args"), Str(ev, "result"));
+                if (!_remoteLive) // the primary's tool call is a line here: never this PC's browser, files or call step
+                    BrowserFollowTool(Str(ev, "name"), ev.TryGetProperty("args", out var shown) && shown.ValueKind != JsonValueKind.String ? shown.GetRawText() : Str(ev, "args"), Str(ev, "result"));
                 AddCodeTool(Str(ev, "name"), ev.TryGetProperty("args", out var args) && args.ValueKind != JsonValueKind.String ? args.GetRawText() : Str(ev, "args"), Str(ev, "result"));
-                CallStepDone(Str(ev, "name"), args.ValueKind is JsonValueKind.String or JsonValueKind.Undefined ? Str(ev, "args") : args.GetRawText(), Str(ev, "result"));
+                if (!_remoteLive)
+                    CallStepDone(Str(ev, "name"), args.ValueKind is JsonValueKind.String or JsonValueKind.Undefined ? Str(ev, "args") : args.GetRawText(), Str(ev, "result"));
                 break;
             // compacted: the engine summarized earlier steps to fit the context window; history_compacted: earlier messages,
             // before the turn (the summary is kept, so later turns send it in their place). Their print lines are in the log.

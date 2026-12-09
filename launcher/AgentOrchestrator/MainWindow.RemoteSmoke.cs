@@ -15,7 +15,7 @@ public partial class MainWindow
     // keepalive pings dropped); stop ends the turn; the commands list ponytail; an upload lands in pasted\; a closed port and a
     // host that never answers a GET are RemoteUnavailableException (at once, by the GET's deadline), a POST waits for its caller, and
     // tailscale serve's 502 is unavailable too.
-    internal async Task<bool> RemoteSmoke() => await RemoteClientSmoke() && await RemoteListSmoke();
+    internal async Task<bool> RemoteSmoke() => await RemoteClientSmoke() && await RemoteListSmoke() && await RemoteRoundSmoke();
 
     private async Task<bool> RemoteClientSmoke()
     {
@@ -667,6 +667,110 @@ public partial class MainWindow
             ChatInput.Text = "";
             (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry, _skillCompletionTest) = (mode, find, silence, retry, completionTest);
             CloseSkillCompletion();
+            RefreshModeSwitch();
+            server.Stop();
+        }
+    }
+
+    // Part 3, the fix round: against a stub primary, (1) its `tool` event (a fetch_page, with Browser follow on) is a line in the
+    // chat and nothing more here: no browser opens; (2) leaving Remote from a chat whose composer read failed re-enables Search,
+    // Research, Tools and the To chip; (3) a state whose busy is not a bool ends the pump (busy off, a switch allowed) rather than
+    // faulting it; (4) a 500 on the events open is retried (only a 404 is permanent).
+    private async Task<bool> RemoteRoundSmoke()
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: fix round: {what}"); return false; }
+        static async Task<bool> Until(Func<bool> done, int ms = 5000)
+        {
+            for (var waited = 0; waited < ms && !done(); waited += 50)
+                await Task.Delay(50);
+            return done();
+        }
+        var list = JsonNode.Parse("""{"projects":[],"recents":[{"id":"r2","title":"Tool","kind":"chat"},{"id":"r3","title":"Bad","kind":"chat"},{"id":"r4","title":"Five hundred","kind":"chat"},{"id":"r5","title":"No composer","kind":"chat"}],"projectChats":[],"archived":[]}""")!;
+        var stream = new WebEvents();
+        var (opens4, fail500, failComposer) = (0, 1, false);
+        (int, object) Events(string id)
+        {
+            if (id == "r4" && Interlocked.Decrement(ref fail500) >= 0)
+                return (500, new { error = "boom" });
+            if (id == "r4")
+                Interlocked.Increment(ref opens4);
+            var life = new CancellationTokenSource();
+            return (200, new WebServer.EventStream("""{"e":"hello","busy":false}""", stream.Subscribe(id, life.Token), life));
+        }
+        WebServer.WebApi api = (method, path, _, _, _, _) => Task.FromResult<(int, object)>(path switch
+        {
+            "/api/conversations" => (200, list),
+            "/api/commands" => (200, new { commands = Array.Empty<object>(), skills = Array.Empty<object>() }),
+            "/api/composer" => failComposer ? (500, new { error = "no composer" }) : (200, new { search = true, research = true, tools = true, vision = false, effort = "off", efforts = new[] { "off" }, worker = "", workers = Array.Empty<object>(), granted = Array.Empty<object>() }),
+            _ when path.StartsWith("/api/conversation/") && path.EndsWith("/events") => Events(path.Split('/')[3]),
+            _ when path.StartsWith("/api/conversation/") => (200, new { id = path.Split('/')[3], title = "x", messages = Array.Empty<object>() }),
+            _ => (404, (object)new { error = "No such conversation" }),
+        });
+        var server = new WebServer(() => "smoke@example.com", () => [], api) { KeepAlive = TimeSpan.FromMilliseconds(300) };
+        if (!server.Start(Random.Shared.Next(20000, 60000)))
+            return Fail("no free port");
+        var (silence, retry) = (PrimaryClient.Silence, _remoteRetry);
+        (PrimaryClient.Silence, _remoteRetry) = (TimeSpan.FromSeconds(1.5), TimeSpan.FromMilliseconds(250));
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
+        var stub = new PrimaryClient(new Uri($"http://127.0.0.1:{server.Port}/"), http);
+        var (mode, find, follow) = (_settings.SyncMode, _remoteFind, _settings.BrowserFollow);
+        try
+        {
+            _remoteFind = () => Task.FromResult<(string, PrimaryClient)?>(("STUB", stub));
+            _settings.SyncMode = "remote";
+            RefreshModeSwitch();
+            if (!await Until(() => _remotePrimary is not null && _remoteList is not null))
+                return Fail("the stub's list never arrived");
+
+            // 1. the tool event
+            _settings.BrowserFollow = true;
+            var (tabs, followTabs, browser) = (_tabs.Count, _followTabs.Count, BrowserPanel.IsVisible);
+            OpenRemoteChat("r2");
+            await Task.Delay(500); // hello
+            stream.Publish("r2", """{"e":"state","busy":true}""");
+            if (!await Until(() => _remoteLive))
+                return Fail("r2's turn did not start");
+            stream.Publish("r2", $$"""{"e":"tool","name":"fetch_page","args":{"url":"http://127.0.0.1:{{server.Port}}/x"},"result":"page"}""");
+            if (!await Until(() => _reply?.ToolCalls == 1))
+                return Fail("the tool line is not in the chat");
+            await Task.Delay(300);
+            if (_tabs.Count != tabs || _followTabs.Count != followTabs || BrowserPanel.IsVisible != browser)
+                return Fail($"the primary's fetch_page drove this PC's browser: tabs {_tabs.Count} (was {tabs}), follow {_followTabs.Count} (was {followTabs}), panel {BrowserPanel.IsVisible}");
+            stream.Publish("r2", """{"e":"state","busy":false}""");
+            if (!await Until(() => !_remoteLive))
+                return Fail("r2's turn did not end");
+
+            // 3. busy that is not a bool
+            OpenRemoteChat("r3");
+            await Task.Delay(500);
+            stream.Publish("r3", """{"e":"state","busy":true}""");
+            if (!await Until(() => _chatBusy))
+                return Fail("r3's turn did not start");
+            stream.Publish("r3", """{"e":"state","busy":"yes"}""");
+            if (!await Until(() => !_chatBusy && !_remoteLive && !ModelsWorking))
+                return Fail($"a state with busy \"yes\": busy {_chatBusy}, live {_remoteLive}, a switch is refused");
+
+            // 4. a 500 on the events open, then normal
+            OpenRemoteChat("r4");
+            if (!await Until(() => opens4 == 1 && _remote?.Pump is not null, 8000))
+                return Fail($"a 500 on the events open was not retried: {opens4} good opens");
+
+            // 2. the composer read fails, then Synced
+            failComposer = true;
+            OpenRemoteChat("r5");
+            System.Windows.Controls.Primitives.ToggleButton[] toggles = [ChatSearchToggle, ChatResearchToggle, ChatToolsToggle];
+            if (!await Until(() => toggles.All(t => !t.IsEnabled) && !ChatTargetChip.IsEnabled))
+                return Fail("with no composer read the chips are not disabled (the check's own setup)");
+            _settings.SyncMode = "synced";
+            RefreshModeSwitch();
+            if (!await Until(() => toggles.All(t => t.IsEnabled) && ChatTargetChip.IsEnabled))
+                return Fail($"after leaving Remote: search {ChatSearchToggle.IsEnabled} research {ChatResearchToggle.IsEnabled} tools {ChatToolsToggle.IsEnabled} to {ChatTargetChip.IsEnabled}");
+            return true;
+        }
+        finally
+        {
+            (_settings.SyncMode, _remoteFind, PrimaryClient.Silence, _remoteRetry, _settings.BrowserFollow) = (mode, find, silence, retry, follow);
             RefreshModeSwitch();
             server.Stop();
         }

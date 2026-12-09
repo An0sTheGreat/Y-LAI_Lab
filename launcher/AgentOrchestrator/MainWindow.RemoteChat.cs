@@ -307,7 +307,7 @@ public partial class MainWindow
     private async Task PumpRemoteAsync(RemoteChat r, CancellationToken ct)
     {
         var (live, more) = (false, false); // more: an event came after hello
-        Exception? end = null;
+        Exception? end = null, crash = null;
         try
         {
             await foreach (var e in r.Client.EventsAsync(r.Id, ct))
@@ -323,14 +323,18 @@ public partial class MainWindow
                 await Dispatcher.InvokeAsync(() => RemoteEvent(r, e, busy, history));
             }
         }
-        catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException) { end = x; }
+        catch (RemoteUnavailableException x) { end = x; }
+        catch (HttpRequestException x) when (x.StatusCode == System.Net.HttpStatusCode.NotFound) { end = x; }
         catch (OperationCanceledException) { }
+        catch (Exception x) { crash = x; } // a malformed event (a busy that is no bool): the pump ends through the tail, which retries
         await Dispatcher.InvokeAsync(() =>
         {
             if (_remote != r || r.Pump?.Token != ct) // closed (the setter ended its display), or another pump took over
                 return;
             EndRemoteLive();
-            if (end is HttpRequestException gone) // a refusal (a 404: the chat is gone there): r.Pump stays, so no retry
+            if (crash is not null)
+                Log($"Remote chat events from {r.Name}: {crash.GetType().Name}: {crash.Message}");
+            if (end is HttpRequestException gone) // a 404 (the chat is gone there): r.Pump stays, so no retry; any other status retries below
             {
                 Toast($"Could not open the chat on {r.Name}: {gone.Message}", "#FF667A");
                 return;
@@ -367,7 +371,7 @@ public partial class MainWindow
         ShowRemotePrompt(r); // after the history, which wipes the view
         if (!busy)
             EndRemoteLive();
-        else if (!_remoteLive && !_chatBusy) // _chatBusy: a turn of this PC's (parked) has the chat machinery
+        else if (!_remoteLive && !_chatBusy && _process is null) // _chatBusy: a turn of this PC's (parked) has the chat machinery; _process: a project run has _lines and the pump
             BeginRemoteLive();
         if (!_remoteLive)
             return;
@@ -436,6 +440,9 @@ public partial class MainWindow
             return;
         }
         ChatImageGenToggle.Visibility = Visibility.Visible;
+        foreach (var t in new[] { ChatSearchToggle, ChatResearchToggle, ChatToolsToggle }) // ShowRemoteComposer greyed them when the read failed
+            t.IsEnabled = true;
+        ChatTargetChip.IsEnabled = true;
         RefreshExtras();
         RefreshChatTarget();
         RefreshGrantedChips();
