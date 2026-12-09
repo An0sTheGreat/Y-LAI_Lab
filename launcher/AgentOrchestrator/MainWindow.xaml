@@ -1347,7 +1347,7 @@
                         <TextBlock x:Name="PrimaryBadge" Text="★ Primary" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,14,0"
                                    FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" ToolTip="This PC is the primary: its setup is the synced one" />
                     </Grid>
-                    <!-- The sync status (MainWindow.Sync.cs): the primary, the indicator (its panel on a click), and a banner while the primary is offline in Synced mode. -->
+                    <!-- The sync status (MainWindow.Sync.cs): the primary, the indicator (its panel on a click), and a banner while the primary is offline in Synced or Remote mode. -->
                     <StackPanel Grid.Row="1" Margin="12,0,12,4">
                         <TextBlock x:Name="PrimaryLineText" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="6,0,6,0" TextTrimming="CharacterEllipsis" />
                         <Button x:Name="SyncIndicator" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="6,3" Margin="0,2,0,0" Click="SyncIndicator_Click"

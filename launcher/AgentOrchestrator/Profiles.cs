@@ -252,7 +252,8 @@ internal static class Profiles
 
     // The mode once pairing or a connection code sets ShareHost: Synced, unless the user ever chose Local (its profile exists).
     // A PC Decide put in Local only because it was not connected yet would otherwise stay there, its syncs stopped.
-    public static string AfterPairing(string mode, bool chose) => chose ? mode : "synced";
+    // Remote is a choice too, though it writes no profile (a switch from Synced swaps none).
+    public static string AfterPairing(string mode, bool chose) => chose || mode == "remote" ? mode : "synced";
 
     // The user has switched modes at least once: a switch writes the profile it leaves, so either file means a choice was made.
     public static bool Chose(string folder) => File.Exists(Path.Combine(folder, "local.json")) || File.Exists(Path.Combine(folder, "synced.json"));
@@ -399,6 +400,7 @@ internal static class Profiles
         Assert(Decide(new AppSettings { ShareHost = "100.1.1.1" }) == "synced" && Decide(new AppSettings()) == "local", "Decide: synced with a ShareHost, else local");
         Assert(AfterPairing("local", false) == "synced", "AfterPairing: an undecided PC moves to Synced");
         Assert(AfterPairing("local", true) == "local" && AfterPairing("synced", true) == "synced", "AfterPairing: a PC that chose Local stays as it is");
+        Assert(AfterPairing("remote", false) == "remote", "AfterPairing: a PC in Remote (no profile written: Synced to Remote swaps none) stays in Remote");
         var chosen = Path.Combine(Path.GetTempPath(), "ao-profiles-chose-" + Guid.NewGuid().ToString("N"));
         try
         {
