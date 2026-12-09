@@ -7,7 +7,8 @@ using System.Text.Json.Nodes;
 
 namespace AgentOrchestrator;
 
-// The primary did not answer: no connection, or no answer within PrimaryClient.Deadline.
+// The primary did not answer: no connection, no answer to a GET within PrimaryClient.Deadline, or tailscale serve's 502-504 (AO or
+// its phone app is off there).
 internal sealed class RemoteUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
 
 // The desktop's client for the primary PC's phone web API (https://<primary>/api/..., through tailscale serve, which vouches for
@@ -15,9 +16,10 @@ internal sealed class RemoteUnavailableException(string message, Exception? inne
 // (int, JsonObject) calls return it with the body ({error}), the others throw an HttpRequestException with it and that error.
 internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
 {
-    // Until the answer starts, as the /api/pcs probe; an upload's body and an event stream have none.
-    internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(3);
-    private static readonly HttpClient Shared = new(new SocketsHttpHandler { ConnectTimeout = Deadline }) { Timeout = Timeout.InfiniteTimeSpan };
+    // A GET's answer must start within Deadline (/api/composer may wait 5 s for the shared image models); a POST waits as long as it
+    // takes, since a POST given up on may still have run there (a send resent would run twice). Every call connects within 3 s.
+    internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
+    private static readonly HttpClient Shared = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(3) }) { Timeout = Timeout.InfiniteTimeSpan };
 
     public static PrimaryClient For(string dnsName) => new(new Uri($"https://{dnsName}/"), Shared);
 
@@ -27,8 +29,8 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
     public Task<JsonObject> ComposerAsync(string? id = null, CancellationToken ct = default) => Get("api/composer" + Query(("id", id)), ct);
     public Task<JsonObject> DirsAsync(string path, CancellationToken ct = default) => Get("api/fs/dirs" + Query(("path", path)), ct);
     // A code chat: its snapshot (part ""), or "files" (dir), "file" (path), "changes", "diff" (path, msg), "runlog".
-    public Task<JsonObject> CodeAsync(string id, string part = "", CancellationToken ct = default, params (string, string?)[] query) =>
-        Get($"api/code/{Uri.EscapeDataString(id)}{(part.Length > 0 ? "/" + part : "")}{Query(query)}", ct);
+    public Task<JsonObject> CodeAsync(string id, string part = "", IReadOnlyList<(string, string?)>? query = null, CancellationToken ct = default) =>
+        Get($"api/code/{Uri.EscapeDataString(id)}{(part.Length > 0 ? "/" + part : "")}{Query([.. query ?? []])}", ct);
 
     // id "" starts a new chat; uploadedFiles: UploadAsync's paths. 200 {id, queued, notice}, or the refusal's {error}.
     public Task<(int Status, JsonObject Body)> SendAsync(string id, string text, IReadOnlyList<string>? uploadedFiles = null, CancellationToken ct = default) =>
@@ -44,7 +46,7 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, "api/upload")) { Content = new StreamContent(File.OpenRead(localPath)) };
         request.Headers.Add("X-File-Name", Uri.EscapeDataString(Path.GetFileName(localPath)));
-        using var response = await Send(request, false, ct);
+        using var response = await Send(request, null, ct);
         return Ok((response.Status, await Body(response.Message, ct)))["path"]!.ToString();
     }
 
@@ -53,7 +55,7 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
     public async IAsyncEnumerable<JsonObject> EventsAsync(string id, [EnumeratorCancellation] CancellationToken ct = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, $"api/conversation/{Uri.EscapeDataString(id)}/events"));
-        using var response = await Send(request, true, ct);
+        using var response = await Send(request, Deadline, ct);
         if (response.Status != 200)
             Ok((response.Status, await Body(response.Message, ct)));
         using var reader = new StreamReader(await response.Message.Content.ReadAsStreamAsync(ct), Encoding.UTF8);
@@ -64,22 +66,28 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
             catch (Exception x) when (x is IOException or HttpRequestException) { throw new RemoteUnavailableException($"{baseUri.Host}: the event stream dropped", x); }
             if (line is null)
                 yield break;
-            if (line.StartsWith("data: ") && JsonNode.Parse(line[6..]) is JsonObject e && e["e"]?.ToString() != "ping")
+            if (line.StartsWith("data: ") && Event(line[6..]) is { } e && e["e"]?.ToString() != "ping")
                 yield return e;
         }
+    }
+
+    private static JsonObject? Event(string json)
+    {
+        try { return JsonNode.Parse(json) as JsonObject; }
+        catch (JsonException) { return null; } // a garbled frame is skipped; the stream goes on
     }
 
     private async Task<JsonObject> Get(string path, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri, path));
-        using var response = await Send(request, true, ct);
+        using var response = await Send(request, Deadline, ct);
         return Ok((response.Status, await Body(response.Message, ct)));
     }
 
     private async Task<(int, JsonObject)> Post(string path, JsonObject body, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUri, path)) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
-        using var response = await Send(request, true, ct);
+        using var response = await Send(request, null, ct);
         return (response.Status, await Body(response.Message, ct));
     }
 
@@ -88,19 +96,24 @@ internal sealed class PrimaryClient(Uri baseUri, HttpClient http)
         public void Dispose() => Message.Dispose();
     }
 
-    // The response by its headers; `deadline`: they must start within Deadline (else, as with no connection, unavailable).
-    private async Task<Answer> Send(HttpRequestMessage request, bool deadline, CancellationToken ct)
+    // The response by its headers, which must start within `deadline` if one is given (else, as with no connection, unavailable).
+    private async Task<Answer> Send(HttpRequestMessage request, TimeSpan? deadline, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if (deadline)
-            limit.CancelAfter(Deadline);
+        if (deadline is { } d)
+            limit.CancelAfter(d);
         try
         {
             var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            if ((int)response.StatusCode is 502 or 503 or 504) // tailscale serve with nothing behind it: the primary is off, not refusing
+            {
+                response.Dispose();
+                throw new RemoteUnavailableException($"{baseUri.Host} is not serving (HTTP {(int)response.StatusCode})");
+            }
             return new((int)response.StatusCode, response);
         }
         catch (HttpRequestException x) { throw new RemoteUnavailableException($"{baseUri.Host} did not answer: {x.Message}", x); }
-        catch (OperationCanceledException x) when (!ct.IsCancellationRequested) { throw new RemoteUnavailableException($"{baseUri.Host} did not answer within {Deadline.TotalSeconds:0} s", x); }
+        catch (OperationCanceledException x) when (!ct.IsCancellationRequested) { throw new RemoteUnavailableException($"{baseUri.Host} did not answer within {deadline?.TotalSeconds:0} s", x); }
     }
 
     private async Task<JsonObject> Body(HttpResponseMessage response, CancellationToken ct)

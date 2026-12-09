@@ -13,7 +13,8 @@ public partial class MainWindow
     // against this window's own web API on a loopback port (this PC stands in for the primary) with a stand-in engine whose delta
     // waits for a gate file: a send to a new chat returns its id and the chat is listed; its events are hello then the delta (the
     // keepalive pings dropped); stop ends the turn; the commands list ponytail; an upload lands in pasted\; a closed port and a
-    // host that never answers are RemoteUnavailableException by the 3 s deadline.
+    // host that never answers a GET are RemoteUnavailableException (at once, by the GET's deadline), a POST waits for its caller, and
+    // tailscale serve's 502 is unavailable too.
     internal async Task<bool> RemoteSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"remote-smoke: {what}"); return false; }
@@ -59,28 +60,68 @@ public partial class MainWindow
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan }; // the client's own deadline is under test
         http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com"); // what tailscale serve adds
 
-        // unreachable: a closed port, and a host that takes the connection and never answers
+        // unreachable: a closed port at once; a host that takes the connection and never answers by a GET's deadline, while a POST
+        // (a send may still run there) waits on; tailscale serve's 502 (AO off there) for a GET, a send and the events
         var closed = new TcpListener(IPAddress.Loopback, 0);
         closed.Start();
         var closedPort = ((IPEndPoint)closed.LocalEndpoint).Port;
         closed.Stop();
         var silent = new TcpListener(IPAddress.Loopback, 0);
         silent.Start(); // never accepted: its backlog completes the connect, nothing answers
+        var gateway = new TcpListener(IPAddress.Loopback, 0);
+        gateway.Start();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    using var c = await gateway.AcceptTcpClientAsync();
+                    var s = c.GetStream();
+                    var head = new List<byte>();
+                    var one = new byte[1];
+                    while (!System.Text.Encoding.ASCII.GetString([.. head]).EndsWith("\r\n\r\n") && await s.ReadAsync(one) == 1)
+                        head.Add(one[0]);
+                    var length = System.Text.RegularExpressions.Regex.Match(System.Text.Encoding.ASCII.GetString([.. head]), @"(?im)^Content-Length: *(\d+)") is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0;
+                    await s.ReadExactlyAsync(new byte[length]); // the whole request read, so the 502 is what the client sees, not a reset
+                    await s.WriteAsync("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+                }
+            }
+            catch (Exception x) when (x is SocketException or ObjectDisposedException or IOException) { } // stopped
+        });
         try
         {
-            foreach (var (what, port) in new[] { ("a closed port", closedPort), ("a host that never answers", ((IPEndPoint)silent.LocalEndpoint).Port) })
+            async Task<string?> Unavailable(string what, Func<Task> call, TimeSpan within)
             {
                 var watch = Stopwatch.StartNew();
-                var call = new PrimaryClient(new Uri($"http://127.0.0.1:{port}/"), http).ConversationsAsync();
-                if (await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(8))) != call)
-                    return Fail($"{what}: no answer after 8 s");
-                if (call.Exception?.InnerException is not RemoteUnavailableException || watch.Elapsed > PrimaryClient.Deadline + TimeSpan.FromMilliseconds(500))
-                    return Fail($"{what}: {call.Status} {call.Exception?.InnerException?.GetType().Name} after {watch.Elapsed.TotalSeconds:0.0} s");
+                var task = call();
+                if (await Task.WhenAny(task, Task.Delay(within + TimeSpan.FromSeconds(5))) != task)
+                    return $"{what}: no answer after {(within + TimeSpan.FromSeconds(5)).TotalSeconds} s";
+                return task.Exception?.InnerException is not RemoteUnavailableException || watch.Elapsed > within
+                    ? $"{what}: {task.Status} {task.Exception?.InnerException?.GetType().Name} after {watch.Elapsed.TotalSeconds:0.0} s" : null;
             }
+            PrimaryClient At(int port) => new(new Uri($"http://127.0.0.1:{port}/"), http);
+            var (silentPort, gatewayPort) = (((IPEndPoint)silent.LocalEndpoint).Port, ((IPEndPoint)gateway.LocalEndpoint).Port);
+            if (await Unavailable("a closed port", () => At(closedPort).ConversationsAsync(), TimeSpan.FromSeconds(3)) is { } refused)
+                return Fail(refused);
+            if (await Unavailable("a host that never answers", () => At(silentPort).ConversationsAsync(), PrimaryClient.Deadline + TimeSpan.FromMilliseconds(500)) is { } hung)
+                return Fail(hung);
+            using (var gaveUp = new CancellationTokenSource(TimeSpan.FromSeconds(4)))
+            {
+                var post = At(silentPort).SendAsync("", "hi", null, gaveUp.Token);
+                await Task.WhenAny(post, Task.Delay(TimeSpan.FromSeconds(8)));
+                if (!post.IsCanceled)
+                    return Fail($"a send to a host that never answers: {post.Status} {post.Exception?.InnerException?.GetType().Name} (only its caller gives up)");
+            }
+            if ((await Unavailable("a GET answered 502", () => At(gatewayPort).CommandsAsync(), TimeSpan.FromSeconds(3)) ??
+                await Unavailable("a send answered 502", () => At(gatewayPort).SendAsync("", "hi"), TimeSpan.FromSeconds(3)) ??
+                await Unavailable("events answered 502", async () => { await foreach (var _ in At(gatewayPort).EventsAsync("x")) { } }, TimeSpan.FromSeconds(3))) is { } gatewayFail)
+                return Fail(gatewayFail);
         }
         finally
         {
             silent.Stop();
+            gateway.Stop();
         }
 
         var (root, projectPath, choice, notify, quiet) = (_workflowRoot, _projectPath, _codeChoice, _notifyHook, _dialogsQuiet);
