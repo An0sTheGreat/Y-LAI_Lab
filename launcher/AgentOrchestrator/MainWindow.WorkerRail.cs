@@ -55,8 +55,8 @@ public partial class MainWindow
         ArmWebIdle();
     }
 
-    // The pages that take the right column in place of the rail: the browser, the editor and the terminal.
-    private FrameworkElement[] ColumnPages => [BrowserPanel, EditorPanel, TerminalPanel];
+    // The pages that take the right column in place of the rail: the browser, the editor, the terminal and a remote code chat's panels.
+    private FrameworkElement[] ColumnPages => [BrowserPanel, EditorPanel, TerminalPanel, RemoteCodePanel];
 
     // Shows one of them: from the rail the column slides open; from another of them the pages swap in place.
     private void ShowColumnPage(FrameworkElement page)

@@ -805,8 +805,22 @@ public partial class MainWindow
             created = true;
             return (200, new { id = "k2" });
         }
+        // 5b: k1's folder on the primary (an empty folder here: nothing may be written into it) and its read-only panels' routes
+        var there = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-remote-code-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(there);
+        string appPy = Path.Combine(there, "app.py"), src = Path.Combine(there, "src");
+        (int, object) Files(string? dir) => (dir ?? "") == "" || dir == there
+            ? (200, new { dir = there, entries = new object[] { new { name = "src", path = src, dir = true, size = (long?)null }, new { name = "app.py", path = appPy, dir = false, size = (long?)16 } } })
+            : dir == src ? (200, new { dir = src, entries = new object[] { new { name = "main.py", path = Path.Combine(src, "main.py"), dir = false, size = (long?)3 } } })
+            : (404, new { error = "No such folder" });
         WebServer.WebApi api = (method, path, query, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
         {
+            ("GET", "/api/code/k1") => (200, new { id = "k1", title = "Code there", folder = there }),
+            ("GET", "/api/code/k1/files") => Files(query.GetValueOrDefault("dir")),
+            ("GET", "/api/code/k1/file") => query.GetValueOrDefault("path") == appPy ? (200, new { path = appPy, text = "print('primary')" }) : (415, new { error = "Not a text file" }),
+            ("GET", "/api/code/k1/changes") => (200, new { files = new[] { new { path = appPy, added = 1, removed = 0, msg = (string?)null } } }),
+            ("GET", "/api/code/k1/diff") => (200, new { path = appPy, lines = new[] { new { kind = "+", num = 1, text = "print('primary')" } } }),
+            ("GET", "/api/code/k1/runlog") => (200, new { text = "RUN started on the primary" }),
             (_, "/api/conversations") => (200, JsonNode.Parse($$"""{"projects":[],"recents":[{{(created ? """{"id":"k2","title":"New code chat","kind":"code"},""" : "")}}{"id":"k1","title":"Code there","kind":"code"}],"projectChats":[],"archived":[]}""")!),
             ("GET", "/api/fs/dirs") => Dirs(query.GetValueOrDefault("path")),
             ("POST", "/api/code/new") => CodeNew(body),
@@ -826,7 +840,7 @@ public partial class MainWindow
         using var http = new HttpClient();
         http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
         var stub = new PrimaryClient(new Uri($"http://127.0.0.1:{server.Port}/"), http);
-        var (mode, find, before, folder) = (_settings.SyncMode, _remoteFind, Snapshot(), ProjectPath);
+        var (mode, find, before, folder, editorFile) = (_settings.SyncMode, _remoteFind, Snapshot(), ProjectPath, _editorFile);
         try
         {
             _remoteFind = () => Task.FromResult<(string, PrimaryClient)?>(("STUB", stub));
@@ -876,6 +890,43 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (_remote is not { Code: true, Id: "k1" } || NavCode.IsChecked != true || _code.History.Count != 2 || _chat.History.Count != 0 || _codeConv is not null)
                 return Fail($"the code chat opened: remote {_remote?.Id} code {_remote?.Code}, Code view {NavCode.IsChecked}, code history {_code.History.Count}, chat history {_chat.History.Count}, local conversation {_codeConv?.Id}");
+            // 5b: its panels read the primary (files, changes, a diff, a file, the run log, the header's folder), read-only
+            static string Tags(System.Windows.Controls.Panel p) => string.Join("|", p.Children.OfType<System.Windows.Controls.Button>().Select(b => b.Tag));
+            static IEnumerable<object> Under(object o) => o is System.Windows.DependencyObject d
+                ? System.Windows.LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(c => Under(c).Prepend(c)) : [];
+            for (var waited = 0; waited < 5000 && (RemoteFilesList.Children.Count == 0 || RemoteChangesList.Children.Count == 0 || RemoteRunLog.Text.Length == 0); waited += 50)
+                await Task.Delay(50);
+            if (Tags(RemoteFilesList) != $"dir:{src}|file:{appPy}" || Tags(RemoteChangesList) != $"change:{appPy}" || RemoteCodePanel.Visibility != System.Windows.Visibility.Visible)
+                return Fail($"the primary's files: [{Tags(RemoteFilesList)}], changes [{Tags(RemoteChangesList)}], panel {RemoteCodePanel.Visibility}");
+            if (RemoteRunLog.Text != "RUN started on the primary")
+                return Fail($"the primary's run log: \"{RemoteRunLog.Text}\"");
+            if (CodeFolderText.Text != Path.GetFileName(there) || CodeFolderText.ToolTip as string != there)
+                return Fail($"the Code header: \"{CodeFolderText.Text}\" ({CodeFolderText.ToolTip}), not the primary's folder");
+            async Task<string> Viewed(System.Windows.Controls.Panel list, string tag)
+            {
+                RemoteViewText.Clear();
+                list.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault(b => Equals(b.Tag, tag))?.RaiseEvent(click);
+                for (var waited = 0; waited < 5000 && RemoteViewText.Text.Length == 0; waited += 50)
+                    await Task.Delay(50);
+                return RemoteViewText.Text;
+            }
+            if (await Viewed(RemoteChangesList, $"change:{appPy}") is var diff && diff != "+ 1\tprint('primary')")
+                return Fail($"the primary's diff: \"{diff}\"");
+            if (await Viewed(RemoteFilesList, $"file:{appPy}") is var file && file != "print('primary')")
+                return Fail($"the primary's file: \"{file}\"");
+            RemoteFilesList.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault(b => Equals(b.Tag, $"dir:{src}"))?.RaiseEvent(click);
+            for (var waited = 0; waited < 5000 && !Tags(RemoteFilesList).Contains("main.py"); waited += 50)
+                await Task.Delay(50);
+            if (Tags(RemoteFilesList) != $"dir:{there}|file:{Path.Combine(src, "main.py")}")
+                return Fail($"the primary's src folder: [{Tags(RemoteFilesList)}]");
+            // read-only: no editable box, no button but the rows and Close; the title bar's Editor shows these panels, never this PC's editor
+            EditorButton.RaiseEvent(click);
+            var hid = WorkerRail.Visibility == System.Windows.Visibility.Visible;
+            EditorButton.RaiseEvent(click);
+            if (Under(RemoteCodePanel).OfType<System.Windows.Controls.TextBox>().Any(t => !t.IsReadOnly) ||
+                Under(RemoteCodePanel).OfType<System.Windows.Controls.Primitives.ButtonBase>().Count(b => b.Tag is not string t || !t.StartsWith("dir:") && !t.StartsWith("file:") && !t.StartsWith("change:")) != 1 ||
+                !hid || RemoteCodePanel.Visibility != System.Windows.Visibility.Visible || EditorPanel.Visibility == System.Windows.Visibility.Visible || EditorSaveButton.IsVisible || _editorFile != editorFile)
+                return Fail($"the panels are not read-only: editable {Under(RemoteCodePanel).OfType<System.Windows.Controls.TextBox>().Count(t => !t.IsReadOnly)}, Editor toggles them {hid}/{RemoteCodePanel.Visibility}, this PC's editor {EditorPanel.Visibility} (save {EditorSaveButton.IsVisible}, file {_editorFile})");
             CodeInput.Text = "add a test";
             SendOrQueue(_code);
             for (var waited = 0; waited < 5000 && sent is null; waited += 50)
@@ -888,6 +939,11 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (!_remoteLive || _turn != _code || _reply?.AnswerText.ToString() != "working" || CodeStartButton.IsVisible)
                 return Fail($"the stream: live {_remoteLive}, into Code {_turn == _code}, shown \"{_reply?.AnswerText}\", start {CodeStartButton.IsVisible}");
+            stream.Publish("k1", """{"e":"message","role":"planner","text":"step two done\nand more"}"""); // 5b: a run's event reaches the run log
+            for (var waited = 0; waited < 5000 && !RemoteRunLog.Text.Contains("RESPONSE step two done"); waited += 50)
+                await Task.Delay(50);
+            if (RemoteRunLog.Text != "RUN started on the primary\nRESPONSE step two done" || _reply?.AnswerText.ToString() != "working")
+                return Fail($"the streamed run event: run log \"{RemoteRunLog.Text}\", reply \"{_reply?.AnswerText}\"");
             StopWork_Click(CodeStop, new System.Windows.RoutedEventArgs());
             for (var waited = 0; waited < 5000 && stops == 0; waited += 50)
                 await Task.Delay(50);
@@ -937,11 +993,14 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (!SidebarList.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Any(b => Equals(b.Tag, "remote:k2") && b.IsChecked == true))
                 return Fail("the new code chat is not in the sidebar, highlighted");
+            if (Directory.EnumerateFileSystemEntries(there).Any() || _editorFile != editorFile)
+                return Fail($"a file of the primary's was written or opened here: [{string.Join(", ", Directory.EnumerateFileSystemEntries(there))}], editor {_editorFile}");
             return Snapshot() == before || Fail("this PC's store changed");
         }
         finally
         {
             (_settings.SyncMode, _remoteFind, _codeFolderPick, _remoteFoldersHook) = (mode, find, null, null);
+            try { Directory.Delete(there, true); } catch (IOException) { }
             CodeInput.Clear();
             RefreshModeSwitch();
             ProjectPath = folder;

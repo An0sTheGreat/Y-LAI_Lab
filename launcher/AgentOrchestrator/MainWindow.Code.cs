@@ -388,8 +388,7 @@ public partial class MainWindow
             CloseCodeConversation();
         RefreshCodeFolders();
         var usable = LauncherLogic.FolderUsable(shown);
-        CodeFolderText.Text = shown.Length == 0 ? "No folder" : Path.GetFileName(shown.TrimEnd('\\', '/')) is { Length: > 0 } name ? name : shown;
-        CodeFolderText.ToolTip = shown.Length == 0 ? null : shown;
+        ShowCodeFolderName(_remote is { Code: true } remote ? remote.Folder : shown); // a code chat of the primary's: its folder there
         CodeAddFolder.Visibility = shown.Length == 0 && !InRemote ? Visibility.Visible : Visibility.Collapsed;
         // a folder that is gone: the conversation still opens and chats without it until another is chosen
         CodeFolderMissingText.Text = $"Folder not found: {shown}";
@@ -411,6 +410,12 @@ public partial class MainWindow
         CodeEmptyChoose.Visibility = !usable ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         RefreshChatInput(); // the Project menu needs a folder; Start project needs PROJECT.md
+    }
+
+    private void ShowCodeFolderName(string folder)
+    {
+        CodeFolderText.Text = folder.Length == 0 ? "No folder" : Path.GetFileName(folder.TrimEnd('\\', '/')) is { Length: > 0 } name ? name : folder;
+        CodeFolderText.ToolTip = folder.Length == 0 ? null : folder;
     }
 
     // The open conversation is a project (+ New Project) and Settings has Projects on: only then the project UI (Start

@@ -15,6 +15,8 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public PrimaryClient Client { get; } = client;
     public string Id { get; set; } = id;
     public bool Code { get; init; } // a code chat: the Code view shows it (ViewOf)
+    public string Folder { get; set; } = ""; // a code chat's folder on the primary (its /api/code/{id}); "" until read
+    public string Dir { get; set; } = ""; // the folder its files panel shows; "": its own folder
     public CancellationTokenSource? Pump { get; set; } // its event pump (StartRemotePump)
     public TimeSpan? CloseWait { get; set; } // the wait before reopening a stream the primary keeps closing right after hello
     public JsonObject? Commands { get; set; } // the primary's "/" list (/api/commands); null until fetched (RemoteCommands)
@@ -41,9 +43,12 @@ public partial class MainWindow
                 return;
             _remoteChat?.Pump?.Cancel();
             EndRemoteLive();
-            if (_remoteChat is { Code: true }) // only the open remote chat's view shows one: the Code view goes blank
+            var wasCode = _remoteChat is { Code: true };
+            if (wasCode) // only the open remote chat's view shows one: the Code view goes blank
                 ClearConversation(_code);
             _remoteChat = value;
+            if (wasCode)
+                RemoteCodeClosed(); // its panels too
             RemoteComposerFollow(value);
         }
     }
@@ -226,7 +231,10 @@ public partial class MainWindow
         ClearChatConversation();
         if (code && _codeConv is not null) // one of this PC's (opened from Search) leaves the view
             DetachLocalCode();
-        StartRemotePump(_remote = new RemoteChat(p.Name, p.Client, id) { Code = code });
+        _remote = new RemoteChat(p.Name, p.Client, id) { Code = code };
+        if (code)
+            RemoteCodeOpened(); // its files, changes and run log beside it, read on its hello
+        StartRemotePump(_remote);
         ShowView(chat: !code);
         RefreshSidebarList(); // its row highlighted
     }
@@ -444,6 +452,11 @@ public partial class MainWindow
             {
                 var kind = e["e"]?.ToString() ?? "";
                 more |= kind != "hello";
+                if (RemoteRunEvents.Contains(kind)) // a run's: the run log's line only, never _lines (MainWindow.RemoteCode.cs)
+                {
+                    await Dispatcher.InvokeAsync(() => RemoteCodeEvent(r, e));
+                    continue;
+                }
                 var shown = RemoteShown.Contains(kind);
                 if (!shown && kind is not ("hello" or "state" or "saved"))
                     continue;
@@ -490,6 +503,7 @@ public partial class MainWindow
             EndRemoteLive();
             ShowRemoteHistory(r, history);
         }
+        RemoteCodeEvent(r, e); // the run log's line; hello, done and saved read the panels again
         if (e["e"]?.ToString() is "hello" or "state")
             r.Prompt = e["prompt"] as JsonObject;
         if (e["e"]?.ToString() == "state" && r.Composer is { } composer && ComposerFields.Where(e.ContainsKey).ToList() is { Count: > 0 } fields)
