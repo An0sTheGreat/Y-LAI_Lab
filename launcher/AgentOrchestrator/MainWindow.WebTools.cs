@@ -319,6 +319,18 @@ public partial class MainWindow
                 return Fail("since=seq is not empty");
             if ((await Send("/api/terminal/input", new { data = new string('a', WebTermInputMax + 1) })).Status != 413)
                 return Fail("a too-long input is not 413");
+            // the wide terminal: the desktop panel's xterm.js served under /vendor/, and the terminal module loading it in the wide layout
+            if (await Send("/vendor/xterm.js") is not (200, _, "text/javascript") || await Send("/vendor/addon-fit.js") is not (200, _, "text/javascript") ||
+                await Send("/vendor/xterm.css") is not (200, _, "text/css"))
+                return Fail($"the xterm.js files: {(await Send("/vendor/xterm.js")).Status} {(await Send("/vendor/xterm.css")).Type}");
+            using (var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/js/tools.js"))
+            {
+                request.Headers.Add("Tailscale-User-Login", "smoke@example.com");
+                var js = await (await http.SendAsync(request)).Content.ReadAsStringAsync();
+                if (!js.Contains("matchMedia('(min-width: 768px) and (min-height: 561px)')") || !js.Contains("import('/vendor/xterm.js')") ||
+                    !js.Contains("new Terminal(") || !js.Contains("window.aoOpenWorkspace = "))
+                    return Fail("tools.js does not load xterm.js in the wide layout or has no aoOpenWorkspace");
+            }
 
             // the browser
             if (await Send("/api/browser") is not { Status: 200, Body: { } b0 } || b0["tabs"] is not JsonArray || b0["follow"] is null || b0["input"] is null || b0["open"] is null)

@@ -88,13 +88,14 @@ export let mountWs = () => {};
 
 /* ---------- the DOM part ---------- */
 if (typeof document !== 'undefined') {
-  const { fail, confirmSheet, openSheet, closeOverlays, pinned, landscape } = await import('./main.js');
+  const { fail, confirmSheet, openSheet, closeOverlays, pinned, landscape, openRoot } = await import('./main.js');
   const $ = s => document.querySelector(s);
   let pc = 0; // bumped on a PC switch: answers from the earlier PC are dropped
   document.addEventListener('ao:pc', () => { pc++; term.stop(); term.reset(); page.stop(); });
 
-  // A poller: `fn` now and every `ms` while `el` is on screen and the phone shows the page.
+  // A poller: `fn` now and every `ms` (a number, or a function giving it) while `el` is on screen and the phone shows the page.
   function poller(el, ms, fn) {
+    const every = typeof ms === 'function' ? ms : () => ms;
     let timer = 0, seen = false;
     // The observer ignores visibility: a closed sheet (centred and hidden on an iPad in portrait) still counts as on screen, so
     // inside one the poll only checks back (cheaply, every 300 ms) until the sheet opens.
@@ -103,7 +104,7 @@ if (typeof document !== 'undefined') {
       if (!seen) return;
       const live = !document.hidden && !el.closest('.sheet:not(.open)');
       if (live) fn();
-      timer = setTimeout(run, live ? ms : 300);
+      timer = setTimeout(run, live ? every() : 300);
     };
     const io = new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; if (seen) run(); else clearTimeout(timer); });
     io.observe(el);
@@ -111,33 +112,71 @@ if (typeof document !== 'undefined') {
     return { now: run, stop: () => { clearTimeout(timer); seen = false; io.unobserve(el); io.observe(el); } }; // observing again reports the element's state: still on screen restarts the poll
   }
 
-  /* the terminal card */
+  /* the terminal: a card on a phone; on a large screen (the wide layout) an xterm.js window filling the pane, typed into
+     directly, fed the PC's raw output. xterm.js loads (from /vendor/, the desktop panel's own copy) the first time it shows. */
   const term = (() => {
-    const out = $('#termtext'), input = $('#terminput');
-    let t = termEmpty(), since = 0, running = false, busy = false;
+    const out = $('#termtext'), input = $('#terminput'), pane = $('#pane-terminal');
+    const wide = matchMedia('(min-width: 768px) and (min-height: 561px)');
+    let t = termEmpty(), since = 0, running = false, busy = false, xt = null, shown = false; // xt: null not loaded yet, false not loadable
+    // ponytail: the window is never sized to the PC's terminal (it is shared with the primary's desktop panel), so a width that
+    // differs only re-wraps the output here; resize the pty from the phone if the two ever need to agree.
+    const load = async () => {
+      document.head.append(h('link', { rel: 'stylesheet', href: '/vendor/xterm.css' }));
+      await import('/vendor/xterm.js'); // UMD: in a module it sets globalThis.Terminal / FitAddon
+      await import('/vendor/addon-fit.js');
+      await document.fonts.ready; // the mono font's cell size, measured once
+      const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+      const x = new Terminal({ fontFamily: css('--mono'), fontSize: 12.5, cursorBlink: true, scrollback: 5000, allowTransparency: true,
+        theme: { background: '#00000000', foreground: css('--text'), cursor: css('--accent'), cursorAccent: css('--deep'), selectionBackground: css('--accent') + '55' } });
+      const fit = new FitAddon.FitAddon(), box = h('div', { id: 'termxt' });
+      x.loadAddon(fit);
+      $('#termcard .term').append(box);
+      x.open(box);
+      // Ctrl+C copies when text is selected (else ^C goes to the PC); Ctrl+V is left to the browser's paste, which xterm.js takes
+      x.attachCustomKeyEventHandler(e => {
+        if (e.type !== 'keydown' || !e.ctrlKey || e.shiftKey || e.altKey) return true;
+        if (e.key === 'c' && x.hasSelection()) { navigator.clipboard?.writeText(x.getSelection()); x.clearSelection(); return false; }
+        return e.key !== 'v';
+      });
+      let keys = '', timer = 0; // keystrokes batched over ~30 ms: one post per burst
+      x.onData(d => { keys += d; timer ||= setTimeout(() => { timer = 0; const data = keys; keys = ''; send(data); }, 30); });
+      new ResizeObserver(() => { try { fit.fit(); } catch {} }).observe(box);
+      return x;
+    };
     async function pull() {
       if (busy) return;
       busy = true;
       const mine = pc;
+      if (wide.matches && xt === null) xt = await load().catch(() => false); // false: xterm.js would not load, the card stays
+      const on = wide.matches && !!xt;
+      if (on !== shown) { shown = on; pane.classList.toggle('xt', on); t = termEmpty(); since = 0; out.textContent = ''; if (on) xt.reset(); } // the other view starts from the PC's whole buffer
       let r;
       try { r = await api.get('/api/terminal?since=' + since); } catch (err) { busy = false; if (mine === pc && err.status !== 404) fail(err); return; }
       busy = false;
-      if (mine !== pc) return;
+      if (mine !== pc || on !== shown) return;
       const before = termText(t);
-      ({ t, since } = termMerge(t, since, r));
+      if (on) { // raw: xterm.js draws the colours and the cursor moves itself; a seq behind ours is a fresh terminal
+        const seq = Number(r.seq) || 0;
+        if (seq < since) xt.reset();
+        since = seq;
+        if (r.text) xt.write(r.text);
+      } else ({ t, since } = termMerge(t, since, r));
       running = !!r.running;
       $('#termcwd').textContent = running && r.cwd ? r.cwd + '>' : '';
-      $('#termhead').textContent = 'TERMINAL · PowerShell' + (r.cwd ? ' in ' + r.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() : '');
+      $('#termhead').textContent = 'TERMINAL · PowerShell' + (r.cwd ? ' in ' + r.cwd.replace(/[\/]+$/, '').split(/[\/]/).pop() : '');
       $('#termnew').textContent = running ? 'New' : 'Start';
       $('#termnote').hidden = running;
+      pane.classList.toggle('idle', !running);
       input.disabled = !running;
+      if (on) return;
       const text = termText(t);
       if (text === before) return;
       const stick = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
       out.textContent = text;
       if (stick) out.scrollTop = out.scrollHeight;
     }
-    const poll = poller($('#termcard'), 700, pull);
+    // typing into the window: polled every 160 ms for a quick echo, else every 700 ms
+    const poll = poller($('#termcard'), () => shown && xt.element.contains(document.activeElement) ? 160 : 700, pull);
     async function send(data) {
       try { await api.post('/api/terminal/input', { data }); } catch (err) { fail(err); return; }
       poll.now();
@@ -162,7 +201,7 @@ if (typeof document !== 'undefined') {
     $('#termnew').addEventListener('click', () => running
       ? confirmSheet('New terminal', 'End the running PowerShell on the PC and start a new one?', () => start(true), 'New')
       : start(false));
-    return { stop: poll.stop, reset() { t = termEmpty(); since = 0; out.textContent = ''; } };
+    return { stop: poll.stop, reset() { t = termEmpty(); since = 0; out.textContent = ''; if (xt) xt.reset(); } };
   })();
 
   /* the browser pane */
@@ -311,6 +350,13 @@ if (typeof document !== 'undefined') {
     const open = e.target.closest('[data-wsopen]');
     if (open) { tab(open.dataset.wsopen); openSheet('sheet-ws'); }
   });
+  // The desktop's title bar in Remote (MainWindow.RemoteWeb.cs) opens a tab here: 'terminal', 'files' or 'browser'. With no chat or
+  // code on screen, a new chat holds the workspace.
+  window.aoOpenWorkspace = name => {
+    if (!host?.classList.contains('on')) { openRoot('chat', { id: null }); mountWs($('#view-chat'), 'chat'); }
+    tab(name);
+    if (ws.parentElement === host) { ws.classList.remove('collapsed'); sync(); } else openSheet('sheet-ws');
+  };
   addEventListener('resize', place);
   for (const q of [pinned, landscape]) q.addEventListener('change', place); // a rotation: resize fires before body.pinned/.landscape change
   // Dragging the grab bar resizes the column.

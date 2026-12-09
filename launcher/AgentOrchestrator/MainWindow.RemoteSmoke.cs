@@ -62,7 +62,7 @@ public partial class MainWindow
                                 var one = new byte[1];
                                 while (!System.Text.Encoding.ASCII.GetString([.. head]).EndsWith("\r\n\r\n") && await s.ReadAsync(one) == 1)
                                     head.Add(one[0]);
-                                var body = "<!doctype html><html><head><title>Stub primary</title></head><body>stub</body></html>"u8.ToArray();
+                                var body = "<!doctype html><html><head><title>Stub primary</title><script>window.aoOpenWorkspace = t => (window.opened ??= []).push(t)</script></head><body>stub</body></html>"u8.ToArray();
                                 await s.WriteAsync(System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"));
                                 await s.WriteAsync(body);
                             }
@@ -99,6 +99,20 @@ public partial class MainWindow
             if (ModeSwitch.Parent != RemoteWebStrip || !ModeSwitch.IsVisible || RemoteWebName.Text != "Running on STUB")
                 return Fail($"the strip: mode switch in {(ModeSwitch.Parent as FrameworkElement)?.Name}, visible {ModeSwitch.IsVisible}, \"{RemoteWebName.Text}\"");
 
+            // the title bar's Terminal, Editor and Browser open the web app's workspace tabs (its aoOpenWorkspace), not this PC's panels
+            var opened = "";
+            void Title(Action<object, RoutedEventArgs> click) => click(this, new RoutedEventArgs());
+            Title(Terminal_Click); Title(Editor_Click); Title(Browser_Click);
+            for (var i = 0; i < 100 && opened != "[\"terminal\",\"files\",\"browser\"]"; i++)
+            {
+                await Task.Delay(50);
+                opened = System.Text.Json.JsonSerializer.Deserialize<string>(await _remoteWeb!.CoreWebView2.ExecuteScriptAsync("JSON.stringify(window.opened ?? [])")) ?? "";
+            }
+            if (opened != "[\"terminal\",\"files\",\"browser\"]" || TerminalPanel.Visibility == Visibility.Visible || BrowserPanel.Visibility == Visibility.Visible)
+                return Fail($"the title bar's buttons in Remote: the page got {opened}, terminal panel {TerminalPanel.Visibility}, browser panel {BrowserPanel.Visibility}");
+            if (TerminalButton.ToolTip as string != "The primary's terminal" || EditorButton.ToolTip as string != "The primary's files" || BrowserButton.ToolTip as string != "The primary's browser")
+                return Fail($"the title bar's tooltips in Remote: {TerminalButton.ToolTip}, {EditorButton.ToolTip}, {BrowserButton.ToolTip}");
+
             var web = _remoteWeb!;
             var browser = Process.GetProcessById((int)web.CoreWebView2.BrowserProcessId);
             _settings.SyncMode = "synced";
@@ -119,6 +133,10 @@ public partial class MainWindow
             Retry();
             if (!await Until(() => Message("Turn on the phone app on the primary")))
                 return Fail($"a page that fails: \"{RemoteWebMessageText.Text}\", message {RemoteWebMessage.Visibility}, mode {_settings.SyncMode}");
+            var panels = (TerminalPanel.Visibility, BrowserPanel.Visibility, _pty);
+            Title(Terminal_Click); Title(Editor_Click); Title(Browser_Click); // no page: the buttons do nothing
+            if ((TerminalPanel.Visibility, BrowserPanel.Visibility, _pty) != panels || !Message("Turn on the phone app on the primary"))
+                return Fail($"the title bar's buttons with no page: terminal panel {TerminalPanel.Visibility}, browser panel {BrowserPanel.Visibility}");
             _remoteFind = At(url);
             Retry();
             if (!await Until(Loaded))
