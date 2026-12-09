@@ -112,15 +112,38 @@ public partial class MainWindow
             return;
         var mine = ++_visionRead;
         var (folder, hub) = (_settings.ModelsFolder ?? "", LauncherLogic.HubCache());
-        var loads = new[] { ChatTarget(), CardFor("planner") }.Select(card => card is null ? null : VisionLoad(card)).ToArray();
+        var leads = new[] { ChatTarget(), CardFor("planner") };
+        var loads = leads.Select(card => card is null ? null : VisionLoad(card)).ToArray();
         var seeing = await Task.Run(() => loads.Select(load => LauncherLogic.CanSee(load, folder, hub)).ToArray());
         if (mine != _visionRead)
             return;
+        // An agent set to Start with Basalt or Strata sees by that start's Vision switch, not its own model's
+        for (var i = 0; i < leads.Length; i++)
+            if (leads[i] is { } lead && StartOf(lead.Role) is { } start)
+                seeing[i] = start.Basalt?.Vision ?? start.Strata?.Vision ?? seeing[i];
         foreach (var (toggle, sees) in new[] { (ChatVisionToggle, seeing[0]), (CodeVisionToggle, seeing[1]) })
         {
             toggle.IsEnabled = sees;
             toggle.ToolTip = sees ? "Send attached images and browser screenshots to the model" : "Vision is not supported for the selected model(s).";
         }
+        FollowLeadVision(leads[0]?.Role ?? "", seeing[0]);
+    }
+
+    // The message box's Vision follows the Lead's own vision setting: set to it whenever the Lead or its setting changes; a click
+    // between changes still turns it on or off for the turns after.
+    private string? _visionFollowed;
+
+    private void FollowLeadVision(string lead, bool sees)
+    {
+        var key = $"{lead}|{sees}";
+        if (key == _visionFollowed)
+            return;
+        _visionFollowed = key;
+        if (_settings.UseVision == sees)
+            return;
+        _settings.UseVision = sees;
+        _settings.Save();
+        ChatVisionToggle.IsChecked = CodeVisionToggle.IsChecked = sees;
     }
 
     // The auto_load a card's model loads with (a custom worker's from its settings), or null for a remote role or none.
