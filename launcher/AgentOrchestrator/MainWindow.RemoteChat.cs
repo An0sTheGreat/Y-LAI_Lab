@@ -132,6 +132,7 @@ public partial class MainWindow
             DetachLocalCode();
         else
             ProjectPath = StartupProject(); // this PC's last folder again, as at startup
+        RefreshCodeFolder(); // the empty state's button: New code chat (the primary's) or Add a folder (this PC's)
         RemoteTimerFollow();
         if (InRemote) // after the caller's work: a switch there and straight back fetches nothing
             Dispatcher.InvokeAsync(() => _ = RefreshRemoteListAsync(), DispatcherPriority.Background);
@@ -173,6 +174,7 @@ public partial class MainWindow
     private void AddRemoteList()
     {
         SidebarList.Children.Add(SidebarAction("", "New chat", NewSidebarChat));
+        SidebarList.Children.Add(SidebarAction("", "New code chat", NewRemoteCodeChat));
         if (_remoteList is not { } list)
             return;
         IEnumerable<JsonObject> Items(JsonNode? items) => items?.AsArray().OfType<JsonObject>() ?? [];
@@ -227,6 +229,112 @@ public partial class MainWindow
         StartRemotePump(_remote = new RemoteChat(p.Name, p.Client, id) { Code = code });
         ShowView(chat: !code);
         RefreshSidebarList(); // its row highlighted
+    }
+
+    // New code chat in Remote (the sidebar's, the Code view's, the Code-view send's toast): the phone's folder browser
+    // (web/js/code.js drawDirs/pickFolder) on the primary's /api/fs/dirs, never this PC's folder dialog. "Use this folder" posts
+    // {folder} to /api/code/new: the new chat opens in the Code view; a refusal (the workflow root's 409) shows its text and the
+    // browser stays open. Nothing is saved here.
+    private Func<RemoteFolders, Task>? _remoteFoldersHook; // --remote-smoke drives the browser in place of showing it
+
+    private void NewRemoteCodeChat() => Forget(BrowseRemoteFolders());
+
+    private async Task BrowseRemoteFolders()
+    {
+        if (_remotePrimary is not { } p)
+            return;
+        var b = new RemoteFolders(this, p.Name, p.Client);
+        await b.Go("");
+        if (_remoteFoldersHook is { } hook)
+        {
+            await hook(b);
+            return;
+        }
+        var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
+        cancel.Click += (_, _) => b.Dialog?.Close();
+        (b.Use.Style, b.Use.Padding, b.Use.Margin) = ((Style)FindResource("PrimaryButton"), new Thickness(14, 5, 14, 5), new Thickness(8, 0, 0, 0));
+        var panel = new StackPanel { Width = 440, Children =
+        {
+            b.Where, b.Error,
+            new ScrollViewer { Content = b.List, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) },
+            new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0), Children = { b.Use, cancel } },
+        } };
+        b.Dialog = new DialogShell(this, $"New code chat on {p.Name}: pick a folder", panel) { ShowActivated = !_dialogsQuiet };
+        b.Dialog.ShowDialog();
+    }
+
+    private sealed class RemoteFolders
+    {
+        private readonly MainWindow _w;
+        private readonly string _name;
+        private readonly PrimaryClient _client;
+        public string Folder { get; private set; } = ""; // the shown one; "" = the drives (no "Use this folder")
+        public List<string> Rows { get; } = []; // as shown: ".." (or "Drives") when inside a folder, then each folder's name
+        public StackPanel List { get; } = new();
+        public TextBlock Where { get; } = new() { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        public TextBlock Error { get; } = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        public Button Use { get; } = new() { Content = "Use this folder", Visibility = Visibility.Collapsed };
+        public Task Pending { get; private set; } = Task.CompletedTask; // the last row's or Use's call
+        public bool Opened { get; private set; } // the new chat opened (and the browser closed)
+        public DialogShell? Dialog { get; set; }
+
+        public RemoteFolders(MainWindow w, string name, PrimaryClient client)
+        {
+            (_w, _name, _client) = (w, name, client);
+            Error.SetResourceReference(TextBlock.ForegroundProperty, "WipAmber");
+            Use.Click += (_, _) => Pending = Pick();
+        }
+
+        public async Task Go(string folder)
+        {
+            JsonObject r;
+            try { r = await _client.DirsAsync(folder); }
+            catch (Exception x) when (x is RemoteUnavailableException or HttpRequestException) { Show(x.Message); return; }
+            Folder = r["path"]?.ToString() ?? "";
+            Where.Text = Folder.Length > 0 ? Folder : _name;
+            Use.Visibility = Folder.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Rows.Clear();
+            List.Children.Clear();
+            var parent = r["parent"]?.ToString() ?? "";
+            if (Folder.Length > 0)
+                Add(parent.Length > 0 ? ".." : "Drives", parent);
+            foreach (var d in r["dirs"]?.AsArray().OfType<JsonObject>() ?? [])
+                Add(d["name"]?.ToString() ?? "", d["path"]?.ToString() ?? "");
+            Show(null);
+        }
+
+        private void Add(string label, string folder)
+        {
+            var row = new Button { Content = label, Tag = label, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 1) };
+            row.SetResourceReference(FrameworkElement.StyleProperty, "SidebarRow");
+            row.Click += (_, _) => Pending = Go(folder);
+            Rows.Add(label);
+            List.Children.Add(row);
+        }
+
+        private async Task Pick()
+        {
+            if (Folder.Length == 0)
+                return;
+            (int Status, JsonObject Body) answer;
+            try { answer = await _client.CodeNewAsync(Folder); }
+            catch (RemoteUnavailableException x) { Show(x.Message); return; }
+            if (answer.Status is >= 200 and < 300 && answer.Body["id"]?.ToString() is { Length: > 0 } id)
+            {
+                Opened = true;
+                Dialog?.Close();
+                _w.OpenRemoteChat(id, code: true);
+                Forget(_w.RefreshRemoteListAsync()); // its row, once the primary lists it
+                return;
+            }
+            Show(answer.Body["error"]?.ToString() is { Length: > 0 } error ? error : $"{_name} refused it (HTTP {answer.Status})");
+        }
+
+        private void Show(string? error)
+        {
+            Error.Text = error ?? "";
+            Error.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
 
     private void ShowRemoteHistory(RemoteChat r, JsonObject conv)

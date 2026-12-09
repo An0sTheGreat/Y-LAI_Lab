@@ -405,7 +405,10 @@ public partial class MainWindow
         CodeEmptyInfo.ToolTip = noMd ? CodeEmptyText.Text : null;
         CodeEmptyInfo.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyText.Visibility = noMd ? Visibility.Collapsed : Visibility.Visible;
-        CodeEmptyChoose.Visibility = !usable && !InRemote ? Visibility.Visible : Visibility.Collapsed;
+        if (InRemote) // no folder of this PC's: the primary's (BrowseRemoteFolders)
+            (CodeEmptyTitle.Text, CodeEmptyText.Text) = ("New code chat", $"Code chats run on {_remotePrimary?.Name ?? "the primary"} in Remote: pick one of its folders, or open one of its code chats in the sidebar.");
+        CodeEmptyChoose.Content = InRemote ? "New code chat…" : "Add a folder…";
+        CodeEmptyChoose.Visibility = !usable ? Visibility.Visible : Visibility.Collapsed;
         CodeEmptyInit.Visibility = CodeEmptyAddMd.Visibility = noMd ? Visibility.Visible : Visibility.Collapsed;
         RefreshChatInput(); // the Project menu needs a folder; Start project needs PROJECT.md
     }
@@ -420,7 +423,13 @@ public partial class MainWindow
     // A cheap check, repeated on every refresh: the user may add or delete the file outside the app.
     private bool HasProjectMd() => SelectedProjectPath() is { Length: > 0 } folder && File.Exists(Path.Combine(folder, "PROJECT.md"));
 
-    private void CodeChooseFolder_Click(object sender, RoutedEventArgs e) => ChooseCodeFolder();
+    private void CodeChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (InRemote) // never this PC's folder dialog: the primary's folders
+            NewRemoteCodeChat();
+        else
+            ChooseCodeFolder();
+    }
 
     // Add a folder (CodeAddFolder, the empty state's) or Choose a folder (CodeFolderMissing): the open conversation works
     // in the picked folder from now on, with its tools, PROJECT.md and Start project.

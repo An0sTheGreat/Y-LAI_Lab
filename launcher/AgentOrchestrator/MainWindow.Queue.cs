@@ -77,7 +77,7 @@ public partial class MainWindow
             if (!c.IsCode || _remote is { Code: true })
                 Forget(SendToPrimary());
             else // the Code view with none of the primary's code chats open: nothing here to send to
-                Toast($"Open one of {_remotePrimary?.Name ?? "the primary"}'s code chats in the sidebar to send here", "#F7C873");
+                Toast($"Click to start a code chat on {_remotePrimary?.Name ?? "the primary"}, or open one of its code chats in the sidebar", "#F7C873", NewRemoteCodeChat);
             return;
         }
         if (RunLocalCommand(c, remote))

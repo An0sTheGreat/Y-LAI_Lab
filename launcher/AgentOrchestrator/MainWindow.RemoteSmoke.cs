@@ -786,9 +786,32 @@ public partial class MainWindow
         var stream = new WebEvents();
         var (sent, stops) = ((JsonObject?)null, 0);
         (int, object) Stop() { Interlocked.Increment(ref stops); return (200, new { }); }
-        WebServer.WebApi api = (method, path, _, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
+        // 5a-3: the primary's folders (P:\ holds work and the workflow root Y-LAI) and /api/code/new, which refuses the workflow root
+        var (news, created) = (new System.Collections.Concurrent.ConcurrentQueue<string>(), false);
+        static (int, object) Dirs(string? at) => (at ?? "") switch
         {
-            (_, "/api/conversations") => (200, JsonNode.Parse("""{"projects":[],"recents":[{"id":"k1","title":"Code there","kind":"code"}],"projectChats":[],"archived":[]}""")!),
+            "" => (200, new { path = "", parent = "", dirs = new[] { new { name = "P:\\", path = "P:\\" } } }),
+            "P:\\" => (200, new { path = "P:\\", parent = "", dirs = new[] { new { name = "work", path = "P:\\work" }, new { name = "Y-LAI", path = "P:\\Y-LAI" } } }),
+            "P:\\Y-LAI" => (200, new { path = "P:\\Y-LAI", parent = "P:\\", dirs = Array.Empty<object>() }),
+            "P:\\work" => (200, new { path = "P:\\work", parent = "P:\\", dirs = new[] { new { name = "app", path = "P:\\work\\app" } } }),
+            _ => (404, new { error = "No such folder" }),
+        };
+        (int, object) CodeNew(byte[] body)
+        {
+            var text = System.Text.Encoding.UTF8.GetString(body);
+            news.Enqueue(text);
+            if (JsonNode.Parse(text)?["folder"]?.ToString() == "P:\\Y-LAI")
+                return (409, new { error = "That folder is the workflow root" });
+            created = true;
+            return (200, new { id = "k2" });
+        }
+        WebServer.WebApi api = (method, path, query, body, _, _) => Task.FromResult<(int, object)>((method, path) switch
+        {
+            (_, "/api/conversations") => (200, JsonNode.Parse($$"""{"projects":[],"recents":[{{(created ? """{"id":"k2","title":"New code chat","kind":"code"},""" : "")}}{"id":"k1","title":"Code there","kind":"code"}],"projectChats":[],"archived":[]}""")!),
+            ("GET", "/api/fs/dirs") => Dirs(query.GetValueOrDefault("path")),
+            ("POST", "/api/code/new") => CodeNew(body),
+            (_, "/api/conversation/k2") => (200, JsonNode.Parse("""{"id":"k2","title":"New code chat","messages":[]}""")!),
+            (_, "/api/conversation/k2/events") => (200, new WebServer.EventStream("""{"e":"hello","busy":false}""", stream.Subscribe("k2", CancellationToken.None), new CancellationTokenSource())),
             (_, "/api/commands") => (200, new { commands = Array.Empty<object>(), skills = Array.Empty<object>() }),
             (_, "/api/composer") => (200, new { search = false, research = false, tools = false, vision = false, effort = "", efforts = Array.Empty<object>(), worker = "", workers = Array.Empty<object>(), granted = Array.Empty<object>() }),
             (_, "/api/conversation/k1") => (200, JsonNode.Parse("""{"id":"k1","title":"Code there","messages":[{"role":"user","text":"edit it"},{"role":"assistant","text":"edited"}]}""")!),
@@ -825,6 +848,23 @@ public partial class MainWindow
             // 5a-2: Start project and the local-only chips are not offered in Remote
             if (CodeStartButton.IsVisible || CodeStartButton.IsEnabled || CodeProjectButton.IsEnabled || CodeAddFolder.IsVisible || CodeChipBar.IsVisible)
                 return Fail($"this PC's project controls in Remote: start {CodeStartButton.IsVisible}/{CodeStartButton.IsEnabled}, project {CodeProjectButton.IsEnabled}, add folder {CodeAddFolder.IsVisible}, chips {CodeChipBar.IsVisible}");
+            // 5a-3: New code chat browses the primary's folders (the Code view's button here, the sidebar's below), never this PC's dialog
+            var localPicks = 0;
+            _codeFolderPick = () => { localPicks++; return null; };
+            var click = new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
+            static string Rows(RemoteFolders b) => $"{b.Folder}:{string.Join("|", b.Rows)}";
+            async Task Into(RemoteFolders b, string name)
+            {
+                b.List.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault(r => Equals(r.Tag, name))?.RaiseEvent(click);
+                await b.Pending;
+            }
+            string? listed = null; // the Code view's New code chat: the drives, then closed without a pick
+            _remoteFoldersHook = b => { listed = Rows(b); return Task.CompletedTask; };
+            CodeEmptyChoose.RaiseEvent(click);
+            for (var waited = 0; waited < 5000 && listed is null; waited += 50)
+                await Task.Delay(50);
+            if (listed != ":P:\\" || !CodeEmptyChoose.IsVisible || localPicks != 0)
+                return Fail($"the Code view's New code chat: listed \"{listed ?? "nothing"}\", shown {CodeEmptyChoose.IsVisible}, this PC's folder dialog {localPicks}");
             // a code chat of the primary's opens in the Code view, from its sidebar row
             for (var waited = 0; waited < 5000 && !SidebarList.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Any(b => Equals(b.Tag, "remote:k1")); waited += 50)
                 await Task.Delay(50);
@@ -858,11 +898,50 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (_process is not null || _chatProcess is not null || _remoteLive || _codeConv is not null)
                 return Fail($"after the turn: process {_process is not null}, chat process {_chatProcess is not null}, live {_remoteLive}, local conversation {_codeConv?.Id}");
+
+            // 5a-3: New code chat from the sidebar: the folder browser, a refusal, then the new chat in the Code view
+            var (steps, refused) = (new List<string>(), "");
+            _remoteFoldersHook = async b =>
+            {
+                steps.Add(Rows(b));
+                await Into(b, "P:\\");
+                steps.Add(Rows(b));
+                await Into(b, "work");
+                steps.Add(Rows(b));
+                await Into(b, "..");
+                steps.Add(Rows(b));
+                await Into(b, "Y-LAI");
+                b.Use.RaiseEvent(click);
+                await b.Pending;
+                refused = $"{b.Error.Text}|{b.Error.Visibility}|opened {b.Opened}|{_remote?.Id}";
+                await Into(b, "..");
+                await Into(b, "work");
+                b.Use.RaiseEvent(click);
+                await b.Pending;
+            };
+            if (SidebarList.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault(b => Equals(b.Tag, "+New code chat")) is not { } newCode)
+                return Fail("no New code chat in the sidebar");
+            newCode.RaiseEvent(click);
+            for (var waited = 0; waited < 5000 && _remote?.Id != "k2"; waited += 50)
+                await Task.Delay(50);
+            const string browsed = ":P:\\ / P:\\:Drives|work|Y-LAI / P:\\work:..|app / P:\\:Drives|work|Y-LAI";
+            if (string.Join(" / ", steps) != browsed)
+                return Fail($"the folder browser showed [{string.Join(" / ", steps)}], not [{browsed}]");
+            if (refused != "That folder is the workflow root|Visible|opened False|k1")
+                return Fail($"the workflow root's refusal: {refused}");
+            if (string.Join(" ", news) != """{"folder":"P:\\Y-LAI"} {"folder":"P:\\work"}""")
+                return Fail($"posted to /api/code/new: {string.Join(" ", news)}");
+            if (_remote is not { Code: true, Id: "k2" } || NavCode.IsChecked != true || _codeConv is not null || localPicks != 0 || _process is not null || _chatProcess is not null)
+                return Fail($"the new code chat: remote {_remote?.Id} code {_remote?.Code}, Code view {NavCode.IsChecked}, local conversation {_codeConv?.Id}, this PC's folder dialog {localPicks}, process {_process is not null}/{_chatProcess is not null}");
+            for (var waited = 0; waited < 5000 && !SidebarList.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Any(b => Equals(b.Tag, "remote:k2")); waited += 50)
+                await Task.Delay(50);
+            if (!SidebarList.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Any(b => Equals(b.Tag, "remote:k2") && b.IsChecked == true))
+                return Fail("the new code chat is not in the sidebar, highlighted");
             return Snapshot() == before || Fail("this PC's store changed");
         }
         finally
         {
-            (_settings.SyncMode, _remoteFind) = (mode, find);
+            (_settings.SyncMode, _remoteFind, _codeFolderPick, _remoteFoldersHook) = (mode, find, null, null);
             CodeInput.Clear();
             RefreshModeSwitch();
             ProjectPath = folder;
