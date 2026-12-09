@@ -15,6 +15,7 @@ internal sealed class RemoteChat(string name, PrimaryClient client, string id)
     public PrimaryClient Client { get; } = client;
     public string Id { get; set; } = id;
     public CancellationTokenSource? Pump { get; set; } // its event pump (StartRemotePump)
+    public TimeSpan? CloseWait { get; set; } // the wait before reopening a stream the primary keeps closing right after hello
 }
 
 // Remote mode's sidebar and chat view (SYNCED-BUILD.md 5): the list is the primary's /api/conversations, kept in memory only and
@@ -55,7 +56,7 @@ public partial class MainWindow
     private void RemoteReached(bool reached)
     {
         reached |= !InRemote;
-        _remoteWait = reached ? null : _remoteWait is { } w ? TimeSpan.FromTicks(Math.Min(w.Ticks * 2, TimeSpan.FromSeconds(30).Ticks)) : _remoteRetry;
+        _remoteWait = reached ? null : Backoff(_remoteWait);
         RemoteTimerPace(_remoteWait ?? TimeSpan.FromSeconds(5));
         if (_remoteOffline == !reached)
             return;
@@ -63,6 +64,9 @@ public partial class MainWindow
         RefreshSyncStatus();
         RefreshChatInput();
     }
+
+    // The next wait after `wait`: _remoteRetry first, then doubling to 30 s.
+    private TimeSpan Backoff(TimeSpan? wait) => wait is { } w ? TimeSpan.FromTicks(Math.Min(w.Ticks * 2, TimeSpan.FromSeconds(30).Ticks)) : _remoteRetry;
 
     private void RemoteTimerPace(TimeSpan next)
     {
@@ -295,13 +299,14 @@ public partial class MainWindow
     // the primary gone (a dropped or silent stream) shows the banner at once.
     private async Task PumpRemoteAsync(RemoteChat r, CancellationToken ct)
     {
-        var live = false;
+        var (live, more) = (false, false); // more: an event came after hello
         Exception? end = null;
         try
         {
             await foreach (var e in r.Client.EventsAsync(r.Id, ct))
             {
                 var kind = e["e"]?.ToString() ?? "";
+                more |= kind != "hello";
                 var shown = RemoteShown.Contains(kind);
                 if (!shown && kind is not ("hello" or "state" or "saved"))
                     continue;
@@ -326,8 +331,10 @@ public partial class MainWindow
             r.Pump = null;
             if (end is not null)
                 RemoteReached(false);
-            else if (_remoteWait is null) // the primary closed it (its app quitting?): the refresh soon finds which
-                RemoteTimerPace(_remoteRetry);
+            // the primary closed it (its app quitting?): the refresh soon finds which. Closed right after hello again and again, it
+            // waits longer each time, with no banner (the primary answers)
+            else if (_remoteWait is null)
+                RemoteTimerPace((r.CloseWait = more ? null : Backoff(r.CloseWait)) ?? _remoteRetry);
         });
     }
 

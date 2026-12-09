@@ -291,6 +291,14 @@ public partial class MainWindow
             life.Token.Register(() => Interlocked.Decrement(ref live)); // the server ends it when a write (a ping) fails
             return (200, new WebServer.EventStream(new JsonObject { ["e"] = "hello", ["busy"] = busy }.ToJsonString(), stream.Subscribe("r1", life.Token), life));
         }
+        var closes = 0; // c1's event streams opened: the stub closes each cleanly right after hello
+        (int, object) ClosingEvents()
+        {
+            Interlocked.Increment(ref closes);
+            var none = System.Threading.Channels.Channel.CreateUnbounded<string>();
+            none.Writer.Complete();
+            return (200, new WebServer.EventStream("""{"e":"hello","busy":false}""", none.Reader, new CancellationTokenSource()));
+        }
         (int, object) History()
         {
             Interlocked.Increment(ref fetches);
@@ -301,6 +309,8 @@ public partial class MainWindow
             (_, "/api/conversations") => (200, list),
             (_, "/api/conversation/r1") => History(),
             (_, "/api/conversation/r1/events") => Events(),
+            (_, "/api/conversation/c1") => (200, new { id = "c1", title = "Closes", messages = Array.Empty<object>() }),
+            (_, "/api/conversation/c1/events") => ClosingEvents(),
             ("POST", "/api/send") => Send(JsonNode.Parse(body) as JsonObject ?? []),
             ("POST", "/api/stop") => Stop(),
             _ => (404, (object)new { error = "No such conversation" }),
@@ -418,6 +428,18 @@ public partial class MainWindow
                 return Fail($"a command's notice: composer \"{ChatInput.Text}\", busy {_chatBusy}");
             phoneEnd.Cancel();
             await phoneRead;
+
+            // a stream the primary closes cleanly right after hello opens again on a growing wait (0.25, 0.5, 1 s, ...) rather
+            // than every retry, and the primary still answers, so no banner
+            OpenRemoteChat("c1");
+            await Task.Delay(2000);
+            var reopened = closes;
+            if (reopened is < 2 or > 4 || PrimaryOfflineBanner.Visibility == System.Windows.Visibility.Visible)
+                return Fail($"a stream closed right after hello: opened {reopened} times in 2 s (2 to 4 when backing off), banner {PrimaryOfflineBanner.Visibility}");
+            opened = opens;
+            OpenRemoteChat("r1");
+            if (!await Until(() => opens == opened + 1))
+                return Fail("r1 again after the closing chat");
 
             // the primary goes away mid-stream: the banner shows, the composer greys and keeps its text, nothing is sent and the
             // mode stays Remote
