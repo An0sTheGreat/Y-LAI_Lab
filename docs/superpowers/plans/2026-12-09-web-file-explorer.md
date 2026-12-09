@@ -187,6 +187,30 @@ Recycle Bin, `System.IO.Compression.ZipArchive` for zips, and `Rfc2898DeriveByte
   and watch "save with an old mtime" fail. Restore and rebuild.
 - [ ] **Step 5: Commit:** "Files: save, new folder, rename, move, copy, Recycle Bin delete, chunked upload".
 
+### Task 3b: Protection switch; the terminal and folder routes behind the password
+
+**Files:** Modify `Models.cs`/`Profiles.cs` (device-only `FileProtect` bool, default false), `MainWindow.FileAccess.cs`
+(`FilesGate` semantics, the Connections switch), `MainWindow.WebApp.cs`, `MainWindow.WebTools.cs`, `MainWindow.WebCode.cs`,
+`MainWindow.WebFilesSmoke.cs`, `MainWindow.xaml`. Also fix the Task 1 deferred minor: an unlock must not mint a token after a
+password change (a generation counter bumped by `Reset()`, checked before issuing), and return the wrong-count from `Unlock`.
+
+**Interfaces:**
+- `FilesGate(query)` now: FullAccessOff check as before; then, **only when `FileProtect` is on**, NoPassword and Locked.
+- New `private (int, object)? ProtectGate(IReadOnlyDictionary<string,string> query)`: null when `FileProtect` is off, else
+  NoPassword/Locked (no Full access check) — for the terminal and folder routes, which keep their own existing rules.
+- `GET /api/files/state` → `{protect, passwordSet, fullAccess}`.
+
+- [ ] **Step 1: Failing smoke `ProtectSmoke`:** protect off → `/api/files/list` with no `ft` → 200, `/api/terminal` → 200;
+  protect on (password set) → `/api/terminal`, `/api/terminal/input`, `/api/terminal/new`, `/api/fs/dirs`, `/api/code/new` with a
+  folder, `/api/code/{id}/folder`, `/api/code/{id}/folders/add` all → 401 Locked without `ft` and pass with it; turning protect on
+  with no password is refused by the settings path; an unlock started before a password change gets no token (self-test).
+- [ ] **Step 2: Run** `--webapp-smoke`, `--self-test`. Expected: FAIL.
+- [ ] **Step 3: Implement.** The switch sits above the password row: "Require a password for files and the terminal", hint "The
+  web app asks for it each time it opens". Turning it on without a password opens the set-password dialog first.
+- [ ] **Step 4: Run** `--webapp-smoke`, `--self-test`, `--remote-smoke`. Expected: exit 0. Negative gate: drop `ProtectGate` from
+  `/api/terminal/input`, see the smoke fail, restore.
+- [ ] **Step 5: Commit** "Files: the password is optional, and covers the terminal and folder routes".
+
 ### Task 4: The explorer in the web app
 
 **Files:**
@@ -225,7 +249,9 @@ Recycle Bin, `System.IO.Compression.ZipArchive` for zips, and `Rfc2898DeriveByte
 
   Opened from the Files tab ("Open explorer"), the drawer item "Files", and `aoOpenWorkspace('files')`. Phones get the concept's
   phone layout.
-- [ ] **Step 4: The unlock flow.**
+- [ ] **Step 4: The unlock flow (all routes).** `api.js` appends `ft` to every request once a token exists; any 401 `Locked`
+  from any route (files, terminal, folder picker) shows the unlock sheet and retries the request after a good password. With
+  `protect` off the page never asks.
   - The first file route in a page calls `state`.
   - No password set → the "Set a file access password…" card.
   - Full access off → the existing FullAccessOff text.

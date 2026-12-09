@@ -104,6 +104,20 @@ Deletes, moves and writes are allowed **anywhere** on real drives: no list of pr
 - Hidden names (`.git`, `api_key.txt`) stay hidden in listings and are left out of zip downloads; deleting, moving or copying a whole
   folder takes everything inside it, as Explorer does. Renaming something to a hidden name is refused (*my call*).
 
+## Protection is the owner's choice, and covers every way to the files (owner, 2026-12-09)
+
+- A switch in Settings > Connections: **"Require a password for files and the terminal"**, device-only, **off by default**.
+  Turning it on asks for the password if none is set; it can't be on without one.
+- **Off:** the explorer and every route below work as before the password existed (Full access still required for the file
+  routes, the terminal and folder routes as today); no token is needed and the page never asks.
+- **On:** one unlock per page open covers all of them; without the token they answer 401 `Locked`:
+  - every `/api/files/*` route and `/api/pc/files`, `/api/pc/file`;
+  - the terminal: `GET /api/terminal`, `POST /api/terminal/input`, `POST /api/terminal/new`;
+  - every route that takes a folder from the client: `/api/fs/dirs`, `POST /api/code/new` with a folder,
+    `POST /api/code/{id}/folder`, `POST /api/code/{id}/folders/add`.
+- The web app appends the token to every request once it has one, and any 401 `Locked` from any route shows the unlock sheet
+  and retries the request after a good password.
+
 ## Decisions for the builder
 
 - **Transport:** extending `WebServer.Response` and the `WebApi` result to carry bytes with a content type and file name, streamed,
