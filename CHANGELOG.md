@@ -7,6 +7,8 @@ with the first 7 characters of the commit the publish was built from (the commit
 sections without the headings show as they are.
 
 ## Next publish
+### Desktop App
+- Chats now compact by the loaded model's own token count (Basalt, Strata and others), so a long chat compacts before it fills the context instead of being refused.
 ### Web App
 - The file browser can show hidden files (Sort > Hidden items).
 - The web app sign-in now survives a refresh, and asks again only after an hour of not using the app.
