@@ -412,7 +412,7 @@ internal sealed class AppSettings
     public string SyncMode { get; set; } = "";
     // Settings > Connections > Remote mode (MainWindow.Modes.cs): off hides Remote from this PC's mode switch. Device-only.
     public bool RemoteMode { get; set; } = true;
-    // Settings > Connections > File access password (FileAccessLock.cs, MainWindow.FileAccess.cs): its PBKDF2-SHA256 hash and salt,
+    // Settings > Security > Password (FileAccessLock.cs, MainWindow.FileAccess.cs): its PBKDF2-SHA256 hash and salt,
     // base64; null = no password, so the web app's file routes answer NoPassword. Device-only, never synced.
     public string? FilePasswordHash { get; set; }
     public string? FilePasswordSalt { get; set; }

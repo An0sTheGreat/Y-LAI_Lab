@@ -4381,11 +4381,11 @@ public partial class MainWindow : Window
                 await Settle();
                 if (((SolidColorBrush)settings.Frame.Background).Color != background)
                     return Fail();
-                // The tabs' order, and the phone app, the sandbox and the model runtime on their own tabs (Connections, System).
+                // The tabs' order, and the phone app, Full access and the model runtime on their own tabs (Connections, Security, System).
                 var tabOrder = string.Join(",", SettingsTabs.Children.OfType<RadioButton>().Select(t => t.Tag));
                 string? PageOf(Visual control) => SettingsPages.Children.OfType<FrameworkElement>().FirstOrDefault(p => control.IsDescendantOf(p))?.Tag as string;
-                if (tabOrder != "General,System,Appearance,Models,Connections,Controls,Plugins"
-                    || PageOf(WebAppToggle) != "Connections" || PageOf(FullAccessToggle) != "System" || PageOf(LlamaDownloadButton) != "System")
+                if (tabOrder != "General,System,Appearance,Models,Connections,Security,Controls,Plugins"
+                    || PageOf(WebAppToggle) != "Connections" || PageOf(FullAccessToggle) != "Security" || PageOf(LlamaDownloadButton) != "System")
                 {
                     Console.Error.WriteLine($"ui-smoke: settings tabs {tabOrder}; phone app on {PageOf(WebAppToggle)}, Full access on {PageOf(FullAccessToggle)}, llama-server on {PageOf(LlamaDownloadButton)}");
                     return Fail();

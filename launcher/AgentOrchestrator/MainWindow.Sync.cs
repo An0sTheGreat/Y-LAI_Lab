@@ -211,7 +211,7 @@ public partial class MainWindow
         ["ShareToggle"] = "ShareModels", ["ShareCodeInput"] = "ShareHost", ["WebAppToggle"] = "WebAppOn", ["LocalApiToggle"] = "LocalApi",
         ["ModelsFoldersList"] = "ModelsFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
         ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork", ["MultiModelOptions"] = "MultiModel",
-        ["RemoteModeToggle"] = "RemoteMode", ["FilePasswordButton"] = "FilePasswordHash",
+        ["RemoteModeToggle"] = "RemoteMode", ["FilePasswordButton"] = "FilePasswordHash", ["WebLockToggle"] = "WebLock", ["PinButton"] = "PinHash",
     };
 
     // DeviceOnly members with no control in Settings (the self-test: every member is mapped above or listed here).
@@ -225,8 +225,7 @@ public partial class MainWindow
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices", // voice pages
         "SuperAccess", "CommandPermissions", // no Settings control
-        "FilePasswordSalt", // beside FilePasswordHash, whose button has the chip
-        "WebLock", "PinHash", "PinSalt", // the web app lock: no Settings control yet (the Security tab)
+        "FilePasswordSalt", "PinSalt", // beside FilePasswordHash and PinHash, whose buttons have the chip
         "BasaltExe", "BasaltModelsDir", "BasaltPack", // set from the Basalt pill, not a Settings control
     ];
 

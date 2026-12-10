@@ -41,7 +41,7 @@ public partial class MainWindow
                     return Fail($"{path} with the lock off is {(await Send(path)).Status}, not 200");
             if (await Send("/api/unlock", new { password = "x" }) is not { Status: 409 } none || Error(none) != "NoPassword")
                 return Fail("unlock with no secret set is not 409 NoPassword");
-            if (SetWebLock(true) || _settings.WebLock || AppSettings.Load().WebLock)
+            if (SetWebLock(true) || _settings.WebLock || AppSettings.Load().WebLock || WebLockToggle.IsChecked == true)
                 return Fail("the lock turned on with no password or PIN");
 
             if (!SetFilePassword("right horse") || FilePasswordButton.Content as string != "Change…")
@@ -51,11 +51,11 @@ public partial class MainWindow
                 return Fail("a wrong password is not 401 WrongPassword, logged");
             if (SetPin("123") || SetPin("12345a") || _settings.PinHash is not null)
                 return Fail("a PIN of 3 digits or with a letter was taken");
-            if (!SetPin("2468") || await Send("/api/lock/state") is not { Body: { } both } || both["pin"]?.GetValue<bool>() != true || both["password"]?.GetValue<bool>() != true ||
+            if (!SetPin("2468") || PinButton.Content as string != "Change…" || PinRemoveButton.Visibility != System.Windows.Visibility.Visible || await Send("/api/lock/state") is not { Body: { } both } || both["pin"]?.GetValue<bool>() != true || both["password"]?.GetValue<bool>() != true ||
                 both["passwordSet"]?.GetValue<bool>() != true || both["locked"]?.GetValue<bool>() != false)
                 return Fail($"state with a password and a PIN: {(await Send("/api/lock/state")).Body}");
-            if (!SetWebLock(true) || !AppSettings.Load().WebLock)
-                return Fail("the lock did not turn on with a password set");
+            if (!SetWebLock(true) || !AppSettings.Load().WebLock || WebLockToggle.IsChecked != true)
+                return Fail("the lock did not turn on with a password set, in Settings too");
 
             if (_store.Create("", "chat") is not { } conv)
                 return Fail("no chat for the stream");
