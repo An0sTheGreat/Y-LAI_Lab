@@ -587,9 +587,11 @@ public partial class MainWindow
                 return Fail($"the deltas: shown \"{_reply?.AnswerText}\", the phone [{Phone()}]");
             if (Toasted("LEAK") || _reply?.Final == "LEAK")
                 return Fail($"a not-shown event acted here: toast {Toasted("LEAK")}, final {_reply?.Final}");
-            SwitchMode("synced");
-            if (_settings.SyncMode != "remote" || !Toasted("Wait for the reply or run to finish, then switch"))
-                return Fail($"a switch during the primary's turn: {_settings.SyncMode}");
+            SwitchMode("synced"); // Synced and Remote swap during a turn (no restart): never refused for the turn, which carries on
+            var away = _settings.SyncMode;
+            SwitchMode("remote");
+            if (Toasted(Profiles.WaitToSwitch) || _settings.SyncMode != "remote" || !_chatBusy)
+                return Fail($"a switch to Synced and back during the primary's turn: {away}, then {_settings.SyncMode}, busy {_chatBusy}, refused for the turn {Toasted(Profiles.WaitToSwitch)}");
             Toggle(RemoteModeToggle); // Settings > Connections: Remote mode off during the primary's turn is refused, as a switch is
             if (_settings.SyncMode != "remote" || !_settings.RemoteMode || RemoteModeToggle.IsChecked != true || !_chatBusy)
                 return Fail($"Remote mode off during the primary's turn: mode {_settings.SyncMode}, setting {_settings.RemoteMode}, toggle {RemoteModeToggle.IsChecked}, busy {_chatBusy}");

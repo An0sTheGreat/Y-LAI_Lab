@@ -270,7 +270,7 @@ internal static class Profiles
     public static string? SwitchRefusal(string from, string to, bool primary, bool connected, bool working, bool remoteOn = true) =>
         from == to ? null
         : to == "remote" && !remoteOn ? "Remote mode is off (Settings > Connections)"
-        : working ? WaitToSwitch
+        : working && !(from is "synced" or "remote" && to is "synced" or "remote") ? WaitToSwitch // Synced <-> Remote never restarts: a running reply carries on
         : primary ? "This PC is the primary: its setup is the synced one"
         : to is "synced" or "remote" && !connected ? "Connect to the primary first (Settings > Connections)"
         : null;
@@ -432,7 +432,8 @@ internal static class Profiles
         Assert(SwitchRefusal("local", "synced", false, false, false) == "Connect to the primary first (Settings > Connections)", "refused to synced while not connected");
         Assert(SwitchRefusal("local", "remote", false, true, false) is null, "local to remote while connected: allowed");
         Assert(SwitchRefusal("synced", "remote", false, false, false) == "Connect to the primary first (Settings > Connections)", "refused to remote while not connected");
-        Assert(SwitchRefusal("remote", "synced", false, true, true) == "Wait for the reply or run to finish, then switch", "remote to synced refused while working");
+        Assert(SwitchRefusal("remote", "synced", false, true, true) is null && SwitchRefusal("synced", "remote", false, true, true) is null, "synced and remote swap while working (no restart)");
+        Assert(SwitchRefusal("remote", "local", false, true, true) == WaitToSwitch && SwitchRefusal("synced", "local", false, true, true) == WaitToSwitch, "to local waits: it restarts the app");
         Assert(SwitchRefusal("synced", "synced", false, false, false) is null, "no switch: allowed");
         Assert(SwitchRefusal("local", "synced", false, true, false) is null, "local to synced while connected: allowed");
         Assert(SwitchRefusal("synced", "remote", false, true, false, remoteOn: false) == "Remote mode is off (Settings > Connections)", "refused to remote while Remote mode is off");

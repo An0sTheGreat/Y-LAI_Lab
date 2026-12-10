@@ -313,6 +313,18 @@ public partial class App : Application
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) => LogCrash(args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { LogCrash(args.Exception); args.SetObserved(); };
+        // already running from this location (in the tray or not): show that copy instead of starting a second one; a --tray start
+        // (Start with Windows) just leaves. The running copy may take the foreground: this launch holds it, so it hands it over.
+        if (EventWaitHandle.TryOpenExisting(AgentOrchestrator.MainWindow.ShowEvent, out var running))
+        {
+            using (running)
+                if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase))
+                {
+                    AllowSetForegroundWindow(-1); // ASFW_ANY
+                    running.Set();
+                }
+            Environment.Exit(0);
+        }
         var main = new MainWindow { LaunchStartsWebApp = true };
         // --update-failed <file>: the updater's pull failed (MainWindow.Update.cs): start visible and show why
         if (Array.FindIndex(e.Args, a => a.Equals("--update-failed", StringComparison.OrdinalIgnoreCase)) is var updateFailed and >= 0 && updateFailed + 1 < e.Args.Length)
@@ -400,6 +412,7 @@ public partial class App : Application
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);

@@ -6,6 +6,14 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Updates are checked as soon as the app starts (then every 6 hours), so a new version shows right away.
+- Opening the app while it sits in the tray (the taskbar or Start menu) brings that window back instead of starting a second copy.
+- Synced and Remote can be switched while a reply is running; the reply carries on. Local still waits, since it restarts the app.
+### Web App
+- A picture opened full screen from a chat or Images now fits the screen instead of being cut off.
+
 ## 1324fba — 2026-12-10
 ### Desktop App
 - Profile has the same layout as the web app's: picture, name and credit in one row, usage across, the year of activity centred, and your PCs in two columns, all without scrolling.

@@ -15,6 +15,9 @@ public partial class MainWindow
     // One per exe location: a smoke or a worktree build never takes the published app's --quit (an auto-reset event wakes one waiter).
     internal static readonly string QuitEvent = QuitEventFor(Environment.ProcessPath ?? "");
     internal const string LegacyQuitEvent = "AgentOrchestrator-Quit-"; // + user name: builds before this one listen here
+    // A second launch from the same location (a taskbar or Start menu click while the app sits in the tray) sets this and exits;
+    // the running copy shows its window (App.xaml.cs).
+    internal static readonly string ShowEvent = QuitEvent.Replace("-Quit-", "-Show-");
     internal static string QuitEventFor(string exe) => $"AgentOrchestrator-Quit-{Environment.UserName}-" +
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(exe.ToLowerInvariant())))[..16];
     private bool _trayTold; // the first hide this session says where the app went
@@ -40,6 +43,9 @@ public partial class MainWindow
         var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEvent);
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => Dispatcher.BeginInvoke(Quit), null, Timeout.Infinite, executeOnlyOnce: false);
         Closed += (_, _) => quit.Dispose();
+        var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEvent);
+        ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Dispatcher.BeginInvoke(ShowFromTray), null, Timeout.Infinite, executeOnlyOnce: false);
+        Closed += (_, _) => show.Dispose();
         if (hidden) // shown minimized and unfocused (so it loads), then hidden; the tray restores the saved size
         {
             (_trayRestore, ShowActivated, WindowState) = (WindowState, false, WindowState.Minimized);

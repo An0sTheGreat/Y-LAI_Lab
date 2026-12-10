@@ -1161,11 +1161,12 @@ body.pinned #imggallery .imgthumb.on { border-color: var(--accent); }
   body.pinned .imggal { grid-row: 2; }
 }
 /* the picture viewer (viewer.js): three slides side by side, the middle one shown; the finger moves the track, pinch scales the picture */
-.viewer { position: absolute; inset: 0; z-index: 42; background: #000; display: flex; flex-direction: column; touch-action: none; padding-top: env(safe-area-inset-top); }
+.viewer { position: fixed; inset: 0; z-index: 42; background: #000; display: flex; flex-direction: column; touch-action: none; padding-top: env(safe-area-inset-top); }
 .vframe { flex: 1; min-height: 0; overflow: hidden; position: relative; }
 .vtrack { display: flex; width: 300%; height: 100%; will-change: transform; }
-.vslide { width: calc(100% / 3); height: 100%; display: grid; place-items: center; overflow: hidden; }
-.vslide img { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; user-select: none; transform-origin: center; will-change: transform; }
+.vslide { width: calc(100% / 3); height: 100%; position: relative; overflow: hidden; }
+/* out of the flow, so the picture can't size its slide (a grid row grew to the picture's own height and cut it off): it fits the frame */
+.vslide img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; -webkit-user-drag: none; user-select: none; transform-origin: center; will-change: transform; }
 .viewer-bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
 .viewer-bar .btn { margin-top: 0; }
 

@@ -8,7 +8,7 @@ using System.Windows.Threading;
 
 namespace AgentOrchestrator;
 
-// Updates (docs/superpowers/specs/2026-12-07-updates-center-and-strata-popover-design.md, Part 1): 30 s after start and every 6 hours
+// Updates (docs/superpowers/specs/2026-12-07-updates-center-and-strata-popover-design.md, Part 1): at start and every 6 hours
 // ComponentUpdates checks the app (the published app, dist\ in a git checkout, against origin/master), Strata, Basalt, llama.cpp and
 // Pi; when any has something newer, the accent icon left of the call button shows their count and opens their notes and Update
 // buttons (ComponentUpdater; the PC only). The app's Update closes it (OnClosing asks first when a task or reply is running) and a hidden helper pulls and restarts (Updater.cs).
@@ -22,14 +22,15 @@ public partial class MainWindow
 
     internal void InitUpdates()
     {
-        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        _updateTimer.Tick += async (_, _) =>
+        async Task Check()
         {
-            _updateTimer.Interval = TimeSpan.FromHours(6);
             var paths = ComponentPaths.For(_settings, AppUpdateAsync);
             ShowUpdates(await Task.Run(() => ComponentUpdates.CheckAsync(ComponentUpdates.HttpGet, paths, _componentUpdates)));
-        };
+        }
+        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+        _updateTimer.Tick += async (_, _) => await Check();
         _updateTimer.Start();
+        Dispatcher.BeginInvoke(async () => await Check(), DispatcherPriority.ApplicationIdle); // at startup, once the window is up
         if (UpdateFailedFile is { } file)
             Dispatcher.BeginInvoke(() => ShowUpdateFailed(file), DispatcherPriority.ApplicationIdle);
     }
