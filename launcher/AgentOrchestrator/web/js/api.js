@@ -83,7 +83,8 @@ export async function send(path, init) {
   return res;
 }
 
-async function call(path, init) {
+// send() that resolves to the JSON answer and throws a refusal as an Error (.status, .body); `init` as fetch's (a raw body, a signal).
+export async function call(path, init) {
   const res = await send(path, init);
   const body = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.status, body });

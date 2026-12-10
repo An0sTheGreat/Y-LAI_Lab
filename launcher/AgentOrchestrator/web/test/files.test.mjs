@@ -210,9 +210,47 @@ test('the clash question is a dialog inside #view-files', () => {
   assert.match(rule('#view-files .ask'), /position: absolute/);
 });
 
-test('the toolbar shows New folder; Upload waits for 4b-2c', () => {
+test('the toolbar shows New folder and Upload; Upload is an action', () => {
   assert.match(view(), /<button [^>]*data-act="newfolder"(?![^>]*hidden)[^>]*>/);
-  assert.match(view(), /<button [^>]*data-act="upload"[^>]*hidden[^>]*>/);
+  assert.match(view(), /<button [^>]*data-act="upload"(?![^>]*hidden)[^>]*>/);
+  assert.match(js, /\n {4}upload: /); // an ACTS entry: the button, the menu's "Upload files…" (menuItems' upload) and keys reach it
+});
+
+test('opener: pictures preview, text and code (and no extension) edit, folders open, anything else downloads', () => {
+  const { opener } = files;
+  assert.equal(opener({ name: 'a', dir: true }), 'folder');
+  for (const n of ['a.PNG', 'b.jpg', 'c.webp', 'd.svg']) assert.equal(opener({ name: n }), 'image', n);
+  for (const n of ['a.txt', 'b.MD', 'c.js', 'd.json', 'e.log', 'f.csv', 'README', '.gitignore']) assert.equal(opener({ name: n }), 'text', n);
+  for (const n of ['a.pdf', 'b.zip', 'c.exe', 'd.docx', 'e.mp4']) assert.equal(opener({ name: n }), 'download', n);
+});
+
+test('uploadPath: the chunk route with every field encoded', () => {
+  const { uploadPath } = files;
+  assert.equal(uploadPath('C:\\My files', 'a & b#1.txt', 8388608, 9000000, 'both'),
+    '/api/files/upload?dir=C%3A%5CMy%20files&name=a%20%26%20b%231.txt&offset=8388608&total=9000000&clash=both');
+  assert.match(uploadPath('C:\\', 'x', 0, 0), /&offset=0&total=0&clash=ask$/);
+});
+
+test('saveText: saves; on 409 Stale Overwrite resends with the mtime on disk, Reload says reload, dismissed sends nothing', async () => {
+  const { saveText } = files;
+  const stale = Object.assign(new Error('Stale'), { status: 409, body: { error: 'Stale', mtime: 7 } });
+  let sent = [];
+  const post = b => { sent.push(b); if (b.mtime === 5) throw stale; return { mtime: 9 }; };
+  assert.deepEqual(await saveText('C:\\a.txt', 'hi', 3, post, async () => 'overwrite'), { mtime: 9 }); // not stale: no question
+  assert.deepEqual(sent, [{ path: 'C:\\a.txt', text: 'hi', mtime: 3 }]);
+  sent = [];
+  assert.deepEqual(await saveText('C:\\a.txt', 'hi', 5, post, async () => 'overwrite'), { mtime: 9 });
+  assert.deepEqual(sent.map(b => b.mtime), [5, 7]);
+  sent = [];
+  assert.equal(await saveText('C:\\a.txt', 'hi', 5, post, async () => 'reload'), 'reload');
+  assert.equal(await saveText('C:\\a.txt', 'hi', 5, post, async () => null), null);
+  assert.deepEqual(sent.map(b => b.mtime), [5, 5]);
+  const other = Object.assign(new Error('BadPath'), { status: 400 });
+  await assert.rejects(saveText('x', '', 1, () => { throw other; }, async () => 'overwrite'), other);
+});
+
+test('api.js exports call: a raw body with an AbortSignal and the lock token, its errors as the other requests\'', () => {
+  assert.match(read('../js/api.js'), /\nexport async function call\(path, init\)/);
 });
 
 test('the breadcrumb keeps its end in view when it is too narrow (it clipped the current folder)', () => {

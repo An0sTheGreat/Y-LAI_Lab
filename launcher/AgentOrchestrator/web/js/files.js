@@ -1,7 +1,7 @@
 // The explorer: the PC's files in Details, List and Thumbnails (the /api/files/* routes, behind Full access and the web app lock).
 // The pure helpers below are Node-tested; the explorer's DOM part loads only in a page. Details view, navigation and the
-// sidebar here, with List and Thumbnails, selection and keys (4b-2a), the menu and the actions (4b-2b); 4b-2c adds transfers, the editor
-// and the preview.
+// sidebar here, with List and Thumbnails, selection and keys (4b-2a), the menu and the actions (4b-2b), uploads, the editor and the
+// preview (4b-2c).
 
 /* ---------- pure ---------- */
 // Folders first, then by `key` ('name', 'date', 'type' or 'size'), `dir` 1 up or -1 down; names compare numerically (file2 < file10).
@@ -40,11 +40,20 @@ export const joinPath = (dir, name) => dir ? dir.replace(/[\\/]+$/, '') + '\\' +
 // An item's icon and colour class, by its extension.
 const KINDS = [['codefile', 'fi-code', 'js mjs cjs ts tsx jsx cs py json html css xml ps1 sh bat cmd c cpp h java go rs yml yaml toml ini sql'],
   ['image', 'fi-img', 'png jpg jpeg gif webp bmp svg ico'], ['doc', 'fi-doc', 'txt md pdf doc docx rtf log csv xlsx'], ['zip', 'fi-zip', 'zip 7z rar tar gz']];
+const extOf = name => /\.([^.]+)$/.exec(name)?.[1].toLowerCase();
 export function fileKind(item) {
   if (item.dir) return ['folder', 'fi-dir'];
-  const ext = /\.([^.]+)$/.exec(item.name)?.[1].toLowerCase();
+  const ext = extOf(item.name);
   const k = KINDS.find(([, , exts]) => exts.split(' ').includes(ext));
   return k ? [k[0], k[1]] : ['file', 'fi-other'];
+}
+// How an item opens: 'folder' in place, 'image' in the preview, 'text' in the editor (code, plain text, and no extension: the PC
+// answers 415 NotText for a binary one, which then downloads), else 'download'.
+const TEXT = ['txt', 'md', 'log', 'csv', 'tsv', 'gitignore', 'env'];
+export function opener(item) {
+  if (item.dir) return 'folder';
+  const kind = fileKind(item)[0], ext = extOf(item.name);
+  return kind === 'image' ? 'image' : kind === 'codefile' || !ext || TEXT.includes(ext) ? 'text' : 'download';
 }
 
 // Bytes as Explorer shows them: "0 B", "1.5 KB", "12 MB".
@@ -156,6 +165,20 @@ export async function retryClash(run, ask) {
 
 // An upload's progress in whole percents; an empty file is done.
 export const percent = (sent, total) => total ? Math.floor(sent / total * 100) : 100;
+// The route for an upload's chunk at `offset` of `total` bytes, `clash` 'ask' (at offset 0), 'replace', 'skip' or 'both'.
+export const uploadPath = (dir, name, offset, total, clash = 'ask') =>
+  `/api/files/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}&offset=${offset}&total=${total}&clash=${clash}`;
+
+// The editor's save (post(body) sends /api/files/save, which answers {mtime}). On 409 Stale (the file changed on the PC since
+// `mtime`), ask() for 'overwrite' (sent again with the mtime on disk) or 'reload'. Resolves to the answer, 'reload', or null when
+// the question was dismissed; any other error is thrown.
+export async function saveText(path, text, mtime, post, ask) {
+  try { return await post({ path, text, mtime }); } catch (err) {
+    if (err.status !== 409 || err.message !== 'Stale') throw err;
+    const pick = await ask();
+    return pick === 'overwrite' ? post({ path, text, mtime: err.body?.mtime }) : pick || null;
+  }
+}
 
 // The download of `items` in `dir`: one file as it is, a folder or several items one zip named for the folder (a root by its letter).
 export function downloadPath(dir, items) {
@@ -166,7 +189,7 @@ export function downloadPath(dir, items) {
 
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
-  const { api, apiUrl } = await import('./api.js');
+  const { api, apiUrl, call } = await import('./api.js');
   const { registerScreen, go, current, fail, toast, askName } = await import('./main.js');
   const { h, icon } = await import('./h.js');
   const view = document.getElementById('view-files'), $ = s => view.querySelector(s);
@@ -290,9 +313,84 @@ if (typeof document !== 'undefined') {
     }));
   }
 
-  // Opens an item: a folder (or a drive) in place. 4b-2c: a file opens the preview or the editor here.
-  function openItem(item) { if (item?.dir) openDir(joinPath(state.dir, item.name)); }
+  // Opens an item: a folder (or a drive) in place, a picture in the preview, a text file in the editor, anything else downloads.
+  function openItem(item) {
+    if (!item) return;
+    const how = opener(item);
+    if (how === 'folder') openDir(joinPath(state.dir, item.name));
+    else if (how === 'image') preview(item);
+    else if (how === 'text') edit(item);
+    else download(state.dir, [item]);
+  }
   const byName = name => state.items.find(i => i.name === name);
+  function download(dir, items) {
+    const a = h('a', { href: apiUrl(downloadPath(dir, items)), download: '' });
+    view.append(a); a.click(); a.remove();
+  }
+
+  // An overlay over the explorer (the preview, the editor): its head and body; keys(e) gets its keys, Escape's included.
+  function overlay(head, body, keys) {
+    const o = h('div', { class: 'overlay', tabindex: '-1', onkeydown: e => { e.stopPropagation(); keys(e); } }, head, body);
+    view.append(o);
+    return o;
+  }
+  const btn = (cls, label, ic, onclick, text) => h('button', { class: cls, 'aria-label': label, title: label, onclick }, icon(ic, 'ic sm'), text);
+
+  // The preview: the folder's pictures one at a time, the arrows (or ← →) step through them, Download, Escape closes.
+  function preview(item) {
+    const dir = state.dir, pics = shown().filter(i => opener(i) === 'image');
+    let at = pics.indexOf(item);
+    const step = n => { at = (at + n + pics.length) % pics.length; draw(); };
+    const o = overlay(null, null, e => {
+      if (e.key === 'Escape') o.remove();
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') step(e.key === 'ArrowLeft' ? -1 : 1);
+    });
+    function draw() {
+      const x = pics[at];
+      fill(o, h('div', { class: 'ohead' }, btn('iconbtn', 'Close (Esc)', 'back', () => o.remove()), icon('image', 'ic sm fi-img'), h('b', null, x.name),
+        h('span', { class: 'path' }, fmtSize(x.size)), h('span', { class: 'grow' }),
+        pics.length > 1 && [btn('iconbtn', 'Previous (←)', 'back', () => step(-1)), h('span', { class: 'path' }, `${at + 1} / ${pics.length}`),
+          btn('iconbtn', 'Next (→)', 'fwd', () => step(1))],
+        btn('btn', 'Download', 'download', () => download(dir, [x]), 'Download')),
+      h('div', { class: 'pv' }, h('img', { alt: x.name, src: apiUrl(downloadPath(dir, [x])) })));
+    }
+    draw();
+    o.focus();
+  }
+
+  // The editor: a text file in the mono font; Save (Ctrl+S) asks Overwrite / Reload when the file changed on the PC meanwhile.
+  // Escape closes, asking first when there are unsaved changes. A file that isn't text (415 NotText) downloads instead.
+  async function edit(item) {
+    const dir = state.dir, path = joinPath(dir, item.name), textOf = () => api.get('/api/files/text?path=' + encodeURIComponent(path));
+    let r;
+    try { r = await textOf(); } catch (err) { return err.status === 415 ? download(dir, [item]) : failed(err); }
+    let { text: kept, mtime } = r;
+    const ta = h('textarea', { spellcheck: 'false', 'aria-label': item.name }), dirty = h('span', { class: 'dirty', hidden: '' }, 'Unsaved');
+    const mark = () => { dirty.hidden = ta.value === kept; };
+    const take = t => { ta.value = kept = t.text; mtime = t.mtime; mark(); };
+    ta.value = kept;
+    ta.addEventListener('input', mark);
+    const stale = () => ask('Changed on the PC', `${item.name} changed on the PC after you opened it.`, [['Reload', 'reload'], ['Overwrite', 'overwrite']]);
+    async function save() {
+      const text = ta.value;
+      try {
+        const done = await saveText(path, text, mtime, b => post('/api/files/save', b), stale);
+        if (done === 'reload') take(await textOf());
+        else if (done) { kept = text; mtime = done.mtime; mark(); toast(`Saved ${item.name}`); }
+      } catch (err) { if (err.status === 400) toast(errText(err)); else failed(err); }
+      ta.focus(); // back from a question, so Escape and Ctrl+S reach the editor again
+    }
+    const close = async () => {
+      if (dirty.hidden || await ask('Discard changes?', `Your changes to ${item.name} haven't been saved.`, [['Discard', true, 'danger'], ['Keep editing', null]])) o.remove();
+      else ta.focus();
+    };
+    const o = overlay(h('div', { class: 'ohead' }, btn('iconbtn', 'Close (Esc)', 'back', close), icon('codefile', 'ic sm fi-code'), h('b', null, item.name),
+      h('span', { class: 'path' }, path), h('span', { class: 'grow' }), dirty, btn('btn', 'Save (Ctrl+S)', 'save', save, 'Save')), ta, e => {
+      if (e.key === 'Escape') close();
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+    });
+    ta.focus();
+  }
 
   // A click sorts by a column, picks an item (Ctrl toggles, Shift takes the run) or, in the empty space, clears the selection. A tap
   // (no double-click on a phone) opens a folder and picks a file.
@@ -460,12 +558,8 @@ if (typeof document !== 'undefined') {
     refresh,
     places: () => side.classList.toggle('open'),
     open: () => { if (state.dir !== null) openItem(only()); },
-    download: () => {
-      const items = chosen();
-      if (!state.dir || !items.length) return;
-      const a = h('a', { href: apiUrl(downloadPath(state.dir, items)), download: '' });
-      view.append(a); a.click(); a.remove();
-    },
+    download: () => { const items = chosen(); if (state.dir && items.length) download(state.dir, items); },
+    upload: () => { if (state.dir) picker.click(); },
     cut: () => take(true),
     copy: () => take(false),
     paste: () => paste(state.dir),
@@ -538,15 +632,65 @@ if (typeof document !== 'undefined') {
     e.dataTransfer.setData('text/plain', name);
   });
   main.addEventListener('dragend', () => { dragging = false; light(null); });
-  main.addEventListener('dragover', e => { const el = dropOn(e); light(el); if (el) { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; } });
-  main.addEventListener('dragleave', e => { if (!main.contains(e.relatedTarget)) light(null); });
+  // Files dragged in from the desktop upload into the folder ("Drop to upload" while over the list).
+  const fromDesktop = e => !dragging && !!state.dir && e.dataTransfer.types.includes('Files');
+  main.addEventListener('dragover', e => {
+    const el = dropOn(e), up = fromDesktop(e);
+    light(el);
+    main.classList.toggle('dropping', up);
+    if (el || up) { e.preventDefault(); e.dataTransfer.dropEffect = up ? 'copy' : e.ctrlKey ? 'copy' : 'move'; }
+  });
+  main.addEventListener('dragleave', e => { if (!main.contains(e.relatedTarget)) { light(null); main.classList.remove('dropping'); } });
   main.addEventListener('drop', e => {
     const el = dropOn(e), dir = state.dir;
     light(null);
+    main.classList.remove('dropping');
+    if (fromDesktop(e)) { e.preventDefault(); return upload([...e.dataTransfer.files]); }
     if (!el) return;
     e.preventDefault();
     attempt(() => placePaths(!e.ctrlKey, chosen().map(i => joinPath(dir, i.name)), joinPath(dir, el.dataset.name), post, clashAsk));
   });
+  // Uploads: one file at a time into the folder they were dropped or picked in, 8 MB a request, each a row in the transfers panel
+  // with its progress and Cancel. A name already there asks Replace / Skip / Keep both before the first byte.
+  // ponytail: progress moves per 8 MB chunk (fetch has no upload progress); XHR's upload.onprogress if small files need a smooth bar.
+  const picker = h('input', { type: 'file', multiple: true, onchange: () => { upload([...picker.files]); picker.value = ''; } });
+  let tx = null, queue = Promise.resolve(); // the transfers panel; the uploads waiting their turn
+  function upload(files) {
+    const dir = state.dir;
+    if (!dir || !files.length) return;
+    tx ||= view.appendChild(h('div', { class: 'transfers' }, h('h5', null, h('span', null, 'Uploading to the PC'))));
+    for (const file of files) {
+      const ctl = new AbortController(), bar = h('i', { style: 'width:0%' }), note = h('span', null, '0%');
+      let started = false;
+      const stop = btn('iconbtn', 'Cancel', 'x', () => {
+        ctl.abort();
+        if (started) post('/api/files/upload/cancel', { dir, name: file.name }).catch(() => {});
+        end('Cancelled');
+      });
+      const row = tx.appendChild(h('div', { class: 'tx' }, h('div', { class: 'l' }, h('span', null, file.name), h('span', null, note, stop)), h('div', { class: 'bar2' }, bar)));
+      const end = said => {
+        stop.remove(); note.textContent = said;
+        setTimeout(() => { row.remove(); if (tx && !tx.querySelector('.tx')) { tx.remove(); tx = null; } }, 2000);
+      };
+      queue = queue.then(async () => {
+        if (ctl.signal.aborted) return;
+        started = true;
+        let clash = 'ask';
+        try {
+          for (const { offset, length } of chunks(file.size)) {
+            const send = c => call(uploadPath(dir, file.name, offset, file.size, c), { method: 'POST', body: file.slice(offset, offset + length),
+              headers: { 'Content-Type': 'application/octet-stream' }, signal: ctl.signal });
+            const r = offset ? await send(clash) : await retryClash(c => send(clash = c), clashAsk);
+            if (!r || r.skipped) return end('Skipped');
+            bar.style.width = (note.textContent = percent(offset + length, file.size) + '%');
+          }
+          end('Done');
+          if (state.dir === dir) refresh();
+        } catch (err) { if (err.name !== 'AbortError') end(errText(err)); }
+      });
+    }
+  }
+
   q.addEventListener('input', () => { state.q = q.value; render(); });
   // A phone folds the search to its icon: a tap opens it, leaving it empty folds it again.
   $('.search').addEventListener('click', () => { $('.search').classList.add('open'); q.focus(); });
