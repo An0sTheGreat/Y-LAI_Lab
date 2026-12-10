@@ -19,6 +19,8 @@ public partial class MainWindow
     private int _remoteWebOpen; // each open's number: a leave or a newer open makes an older one's late answer stale
     private (Panel Home, int At)? _modeSwitchHome; // where the mode switch sits in the sidebar, while the strip has it
 
+    private (HorizontalAlignment Align, Thickness Margin)? _modeSwitchLook; // its alignment and margin in the sidebar
+
     private bool RemoteNativeShown => InRemote && _remoteNative;
 
     // RemoteFollowMode: Remote entered (on) or left.
@@ -35,6 +37,9 @@ public partial class MainWindow
         {
             _modeSwitchHome = (home, home.Children.IndexOf(ModeSwitch));
             home.Children.Remove(ModeSwitch);
+            _modeSwitchLook = (ModeSwitch.HorizontalAlignment, ModeSwitch.Margin);
+            ModeSwitch.HorizontalAlignment = HorizontalAlignment.Left;
+            ModeSwitch.Margin = new Thickness(216, 0, 0, 0); // the web app's pinned sidebar width (styles.css: body.pinned .drawer): the chat title's left edge
             RemoteWebStrip.Children.Add(ModeSwitch);
             RemoteWebOpen();
         }
@@ -42,6 +47,11 @@ public partial class MainWindow
         {
             RemoteWebClose();
             RemoteWebStrip.Children.Remove(ModeSwitch);
+            if (_modeSwitchLook is { } look)
+            {
+                ModeSwitch.HorizontalAlignment = look.Align;
+                ModeSwitch.Margin = look.Margin;
+            }
             back.Home.Children.Insert(back.At, ModeSwitch);
             _modeSwitchHome = null;
         }

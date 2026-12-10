@@ -28,6 +28,13 @@ test('no line above the message box', () => {
   assert.doesNotMatch(css, /\.composer[^{]*\{[^}]*border-top/);
 });
 
+test('View thinking is the icon on a phone and a labelled switch on large screens, driven by aria-pressed', () => {
+  assert.match(css, /\.thinktoggle > :is\(\.tt-cap, \.tt-sw, \.tt-txt\) \{ display: none; \}/);
+  const big = css.slice(css.indexOf('/* View thinking'));
+  assert.match(big, /@media \(min-width: 768px\) and \(min-height: 561px\)/);
+  assert.match(big, /\.thinktoggle\[aria-pressed="true"\] > \.tt-sw \{ background: var\(--accent\); \}/);
+});
+
 test('switches are the iOS switch with the liquid flip on .moved', () => {
   assert.match(rule('.switch'), /width: 51px; height: 31px;/);
   assert.match(css, /\.switch\.moved\.on::after \{ animation: dropOn \.26s linear/);
