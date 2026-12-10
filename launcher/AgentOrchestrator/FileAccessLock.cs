@@ -5,7 +5,7 @@ namespace AgentOrchestrator;
 // The web app lock (MainWindow.FileAccess.cs): a password and/or a PIN of 4-8 digits, each a PBKDF2 hash device-only in
 // settings.json. POST /api/unlock trades either for a token the web app keeps in memory and sends as ?ft= on every route
 // (WebLockGate, while the lock is on). A token lives 8 hours from its last use; all die on Reset (a secret set, changed or
-// removed, or the lock switched). After 5 wrong secrets in a row (password and PIN share the count), unlock is refused for
+// removed, or the lock switched), and so do the open event streams (Track). After 5 wrong secrets in a row (password and PIN share the count), unlock is refused for
 // 1 minute, doubling with each lockout; a right one resets the run of wrong ones, never the doubling.
 internal sealed class FileAccessLock
 {
@@ -16,7 +16,8 @@ internal sealed class FileAccessLock
     private readonly Dictionary<string, DateTime> _tokens = []; // token -> when it expires
     private int _lockouts; // lockouts so far: the next one lasts 2^_lockouts minutes
     private DateTime _lockedUntil;
-    private int _generation; // bumped by Reset: an Unlock that began before it mints nothing
+    private int _generation; // bumped by Reset: an Unlock that began before it mints nothing, a stream let in before it ends
+    private readonly HashSet<CancellationTokenSource> _streams = []; // the open event streams' lives (Track)
 
     // Wrong secrets in a row.
     public int Wrong { get; private set; }
@@ -92,13 +93,45 @@ internal sealed class FileAccessLock
         }
     }
 
+    // Taken before the gate: Track and Alive end a stream let in under an older one.
+    public int Generation { get { lock (_gate) return _generation; } }
+
+    // An open event stream, let in at `generation`: the next Reset ends it (cancels `life`), at once if one came since.
+    public void Track(CancellationTokenSource life, int generation)
+    {
+        lock (_gate)
+        {
+            _streams.RemoveWhere(s => s.IsCancellationRequested); // the ended ones (WebServer cancels each life at its end)
+            if (generation == _generation)
+            {
+                _streams.Add(life);
+                return;
+            }
+        }
+        life.Cancel();
+    }
+
+    // A stream's keepalive check: no Reset since `generation`, and `token` live (null: let in with the lock off). Unlike Check,
+    // its 8 hours don't start again: an open stream alone never keeps a token alive.
+    public bool Alive(string? token, int generation, DateTime now)
+    {
+        lock (_gate)
+            return generation == _generation && (token is null || _tokens.TryGetValue(token, out var expires) && now < expires);
+    }
+
     public void Reset()
     {
+        CancellationTokenSource[] streams;
         lock (_gate)
         {
             _tokens.Clear();
             _generation++;
+            streams = [.. _streams];
+            _streams.Clear();
         }
+        foreach (var life in streams)
+            try { life.Cancel(); }
+            catch (ObjectDisposedException) { } // it ended meanwhile
     }
 
     public static void SelfTest()
@@ -148,6 +181,21 @@ internal sealed class FileAccessLock
         Check(!fresh.Check(kept, now), "after Reset an earlier token checks false");
         Check(fresh.Unlock("right one", () => { fresh.Reset(); return Both(); }, now, out _, out var racing) is null && racing == 0 && fresh.Wrong == 0,
             "an unlock racing a change (Reset while it checks) gets no token and is not counted");
-        Check(fresh.Unlock("right one", Both, now, out _, out _) is { Length: 43 }, "the next unlock after the change gets one");
+        var live = fresh.Unlock("right one", Both, now, out _, out _);
+        Check(live is { Length: 43 }, "the next unlock after the change gets one");
+
+        var generation = fresh.Generation;
+        Check(fresh.Alive(live, generation, now + TimeSpan.FromHours(7)) && !fresh.Alive(live, generation, now + TimeSpan.FromHours(8)) && !fresh.Alive("made-up", generation, now),
+            "a stream's check: its token live at +7h, dead at +8h (the check never extends it), a made-up one dead");
+        using var open = new CancellationTokenSource();
+        using var unlocked = new CancellationTokenSource();
+        fresh.Track(open, generation);
+        fresh.Track(unlocked, generation);
+        Check(!open.IsCancellationRequested && fresh.Alive(null, generation, now), "a tracked stream stays open until a change");
+        fresh.Reset();
+        Check(open.IsCancellationRequested && unlocked.IsCancellationRequested && !fresh.Alive(null, generation, now), "Reset ends every tracked stream, and their checks fail");
+        using var late = new CancellationTokenSource();
+        fresh.Track(late, generation);
+        Check(late.IsCancellationRequested, "a stream let in before a Reset and tracked after it ends at once");
     }
 }

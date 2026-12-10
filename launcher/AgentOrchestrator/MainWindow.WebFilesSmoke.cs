@@ -14,7 +14,8 @@ public partial class MainWindow
     // The web app lock over the running server (WebAppSmoke, while on): off, routes answer without a token; no secret, unlock and
     // the switch are refused; wrong and right passwords, PINs refused and taken; on, every route but the sign-in ones is 401 Locked
     // without the token (an SSE stream among them) and answers with it, a PIN's too; the last secret can't go while on; a token from
-    // before a change dies; Full access off is still 403. Leaves the lock off, no password or PIN, and Full access as it found it.
+    // before a change dies, and so does a stream open across one (the lock turning on too), or across the switch moving without a
+    // change, at its keepalive; Full access off is still 403. Leaves the lock off, no password or PIN, and Full access as it found it.
     private async Task<bool> LockSmoke(int port)
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: lock: {what}"); return false; }
@@ -22,6 +23,28 @@ public partial class MainWindow
         Task<WebSmokeReply> Send(string path, object? json = null) => FilesSmokeSend(http, port, path, json);
         static string? Error(WebSmokeReply r) => r.Body?["error"]?.ToString();
         static string Ft(string path, string token) => path + (path.Contains('?') ? '&' : '?') + "ft=" + Uri.EscapeDataString(token);
+        // an events stream that answered 200 and sent its hello, or null
+        async Task<SseClient?> Opened(string path)
+        {
+            var s = await SseClient.Open(port, path);
+            using var hello = new CancellationTokenSource(SseClient.Within);
+            try
+            {
+                if (s.Head.StartsWith("HTTP/1.1 200") && (await s.Next(hello.Token))["e"]?.ToString() == "hello")
+                    return s;
+            }
+            catch (Exception) { }
+            s.Dispose();
+            return null;
+        }
+        // true once the stream ends (its last chunk, or the connection gone) within 3 s: before any keepalive but a shortened one
+        static async Task<bool> Ends(SseClient s)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await s.Next(deadline.Token); return false; } // an event: still open
+            catch (OperationCanceledException) { return false; }
+            catch (Exception) { return true; } // the last chunk is not a frame, or nothing more to read
+        }
         var temp = Uri.EscapeDataString(Path.GetTempPath().TrimEnd('\\'));
         string[] gets = ["/api/conversations", "/api/files/list?dir=" + temp, "/api/terminal", "/api/fs/dirs?path=" + temp, "/api/pc/files?dir=" + temp];
         var codeNew = new { folder = "not\\full" }; // 400 once past the gate: no conversation is made
@@ -88,15 +111,48 @@ public partial class MainWindow
                 (await Send(Ft("/api/conversations", pinToken))).Status != 200)
                 return Fail("the PIN gives no token that opens the web app");
 
-            if (!SetPin(null) || SetFilePassword(null) || _settings.FilePasswordHash is null)
-                return Fail("the last secret went while the lock is on");
+            using (var live = await Opened(Ft(events, token)))
+            {
+                if (live is null)
+                    return Fail("no events stream with the token");
+                if (!SetPin(null) || SetFilePassword(null) || _settings.FilePasswordHash is null)
+                    return Fail("the last secret went while the lock is on");
+                if (!await Ends(live))
+                    return Fail("an events stream open with a token outlived a change to the PIN");
+            }
             if ((await Send(Ft("/api/conversations", token))).Status != 401)
                 return Fail("a token from before a change still opens the web app");
             if (await Send("/api/unlock", new { password = "right horse" }) is not { Status: 200, Body: { } again } || again["token"]?.ToString() is not { } fresh)
                 return Fail("no token after the change");
+            var keepAlive = _webApp!.KeepAlive;
+            try
+            {
+                _webApp.KeepAlive = TimeSpan.FromMilliseconds(200);
+                using var watched = await Opened(Ft(events, fresh));
+                // the switch moved without a Reset, as a failed save's rollback does after SetWebLock's: the next keepalive ends it
+                _settings.WebLock = false;
+                if (watched is null || !await Ends(watched))
+                    return Fail("an events stream outlived the switch moving under it");
+            }
+            finally
+            {
+                _settings.WebLock = true;
+                _webApp.KeepAlive = keepAlive;
+            }
             _settings.FullAccess = false;
             if (await Send(Ft("/api/files/list?dir=" + temp, fresh)) is not { Status: 403 } off || Error(off) != "FullAccessOff")
                 return Fail("Full access off is not 403 FullAccessOff");
+            if (!SetWebLock(false) || !SetWebLock(true) || (await Send(Ft("/api/conversations", fresh))).Status != 401)
+                return Fail("a token from before the lock went off and on still opens the web app");
+            SetWebLock(false);
+            using (var open = await Opened(events))
+            {
+                if (open is null)
+                    return Fail("no events stream with the lock off");
+                SetWebLock(true);
+                if (!await Ends(open))
+                    return Fail("an events stream opened with the lock off outlived the lock turning on");
+            }
             return true;
         }
         finally

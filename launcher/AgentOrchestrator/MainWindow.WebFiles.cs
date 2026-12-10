@@ -519,9 +519,9 @@ public partial class MainWindow
             }
         });
         thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true; // a hung shell extension neither holds the request forever nor keeps the app alive after --quit
         thread.Start();
-        thread.Join();
-        return recycled;
+        return thread.Join(TimeSpan.FromSeconds(60)) && recycled;
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]

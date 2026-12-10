@@ -384,9 +384,11 @@ public partial class MainWindow
         const string one = "/api/conversation/";
         const string project = "/api/project/";
         const string worker = "/api/worker/";
+        // read before the gate: a stream it lets in ends on any change after (FileAccessLock.Track and Alive)
+        var (generation, wasLocked) = (_fileLock.Generation, _settings.WebLock);
         if (WebLockGate(method, path, query) is { } locked) // MainWindow.FileAccess.cs
             return locked;
-        return (method, path) switch
+        (int Status, object Body) answer = (method, path) switch
         {
             ("GET", "/api/hello") => (200, WebHello()),
             ("GET", "/api/lock/state") => (200, WebLockState()),
@@ -481,6 +483,13 @@ public partial class MainWindow
             ("GET", "/api/remote/providers") => await WebRemoteProviders(query.GetValueOrDefault("model") ?? ""),
             _ => WebNotFound,
         };
+        if (answer.Body is not WebServer.EventStream stream)
+            return answer;
+        // an events stream (every one, whatever its route) ends on a change to the lock: at once on a Reset, and at a keepalive
+        // once its token is dead or the switch moved without one
+        var token = wasLocked ? query.GetValueOrDefault("ft") : null;
+        _fileLock.Track(stream.Life, generation);
+        return (answer.Status, stream with { Allowed = () => _settings.WebLock == wasLocked && _fileLock.Alive(token, generation, DateTime.UtcNow) });
     }
 
     // Send and stop wait for any PC popup, one tied to a conversation too (the sandbox's command approval, which the phone may answer):

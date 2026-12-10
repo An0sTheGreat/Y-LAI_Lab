@@ -19,9 +19,13 @@ internal sealed class WebServer
     }
 
     // What the API answers an events route with (it goes through every gate like any API answer): `Hello` first, then `Events`
-    // until they end, the phone goes away or the server stops; `Life` is cancelled then (it ends the subscription).
+    // until they end, the phone goes away, the server stops or `Life` is cancelled; `Life` is cancelled then (it ends the
+    // subscription). `Allowed`, asked at each keepalive: false ends the stream (the web app lock, MainWindow.WebApi).
     public sealed record EventStream(string Hello, System.Threading.Channels.ChannelReader<string> Events, CancellationTokenSource Life)
-        : Response(200, "text/event-stream; charset=utf-8", []);
+        : Response(200, "text/event-stream; charset=utf-8", [])
+    {
+        public Func<bool>? Allowed { get; init; }
+    }
 
     // A file on the PC (the explorer's download), streamed from disk whatever its size, as an attachment named `DownloadName`.
     public sealed record FileBody(string Path, string Type, string DownloadName) : Response(200, Type, []);
@@ -107,6 +111,7 @@ internal sealed class WebServer
             response.Headers["Content-Security-Policy"] = Csp(origins);
             response.Headers["X-Frame-Options"] = "DENY";
             response.Headers["X-Content-Type-Options"] = "nosniff";
+            response.Headers["Referrer-Policy"] = "no-referrer"; // the lock's token travels in URLs (?ft=)
             if (path.StartsWith("/api/"))
                 response.Headers["Cache-Control"] = "no-store";
             else if (path == "/sw.js")
@@ -138,7 +143,8 @@ internal sealed class WebServer
             if (r is EventStream stream)
             {
                 using (stream.Life)
-                    try { await StreamEvents(response, stream, KeepAlive, _stopping.Token); }
+                using (var ends = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token, stream.Life.Token))
+                    try { await StreamEvents(response, stream, KeepAlive, ends.Token); }
                     finally { stream.Life.Cancel(); } // ends the subscription
                 return;
             }
@@ -194,8 +200,8 @@ internal sealed class WebServer
     }
 
     // Server-Sent Events: the hello, then each event as it comes, one write and flush per frame (with chunked encoding, one
-    // chunk each), and a ping event after `keepAlive` without one; until the events end, the phone goes away (a write fails)
-    // or `ct` is cancelled.
+    // chunk each), and a ping event after `keepAlive` without one; until the events end, the phone goes away (a write fails),
+    // `ct` is cancelled or, at a ping, the stream is no longer `Allowed`.
     private static async Task StreamEvents(HttpListenerResponse response, EventStream stream, TimeSpan keepAlive, CancellationToken ct)
     {
         response.StatusCode = 200;
@@ -218,6 +224,8 @@ internal sealed class WebServer
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
+                if (stream.Allowed?.Invoke() == false)
+                    return;
                 await Send(KeepAliveFrame);
                 continue;
             }
