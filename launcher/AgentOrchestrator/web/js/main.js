@@ -30,6 +30,7 @@ function render() {
   const lit = names.includes(name) ? name : stack[0].name;
   tabs.forEach((t, i) => t.classList.toggle('on', names[i] === lit));
   closeOverlays();
+  document.dispatchEvent(new Event('ao:screen')); // settings.js closes its large-screen window
   showScreen(name, params, view);
   chatsChanged();
 }
@@ -38,7 +39,7 @@ export const chatsChanged = () => document.dispatchEvent(new Event('ao:chats'));
 // The screen on top (the panel lights its conversation).
 export const current = () => router.stack[router.stack.length - 1];
 
-function showScreen(name, params, view) {
+export function showScreen(name, params, view) {
   const s = screens.get(name);
   if (!s) return;
   if (!s.mounted) { s.mounted = true; s.mount?.(view); }

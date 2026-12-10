@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Web App
+- On an iPad and in Remote mode, Settings opens as a window like the desktop app's, with its sections down the left.
+
 ## 7d5fc07 — 2026-12-09
 ### Desktop App
 - Chats now compact by the loaded model's own token count (Basalt, Strata and others), so a long chat compacts before it fills the context instead of being refused.

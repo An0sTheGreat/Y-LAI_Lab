@@ -673,6 +673,48 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .acc { aspect-ratio: 1; border-radius: 50%; background: var(--a); border: 2px solid transparent; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35) inset; }
 .acc.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg) inset; }
 
+/* Settings on a large screen (settings.js): the desktop's Settings window over the dimmed app, its sections down the left and the
+   Settings pages (moved in while it is open) in a pane that scrolls by itself. The id beats the pinned layout's margin. */
+.devonly { display: none; } /* "This device only": the window's, as the desktop's */
+#setwin { position: absolute; inset: 0; margin: 0; z-index: 29; background: rgba(0, 0, 0, .55); display: grid; place-items: center; }
+#setwin[hidden] { display: none; }
+.setdlg {
+  position: relative; display: flex; width: min(960px, calc(100% - 48px)); height: min(930px, calc(100% - 48px));
+  background: var(--nav); border: 1px solid var(--border); border-radius: var(--r-panel); box-shadow: 0 24px 60px rgba(0, 0, 0, .6); overflow: hidden;
+}
+.setx { position: absolute; top: 8px; right: 8px; color: var(--muted); }
+.setnav { flex: none; width: 229px; display: flex; flex-direction: column; margin: 40px 0 22px; padding: 0 20px 0 32px; border-right: 1px solid var(--border); }
+.setnavhead { margin: 0 0 14px 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.setitem { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 10px; border-radius: var(--r-ctl); font-size: 13px; text-align: left; }
+.setitem:hover { background: var(--hover); }
+.setitem.on { color: var(--accent-light); }
+.setitem.on::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--accent); }
+.setfoot { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; color: var(--muted); text-align: left; }
+.setfoot:hover { color: var(--text); }
+[data-sethints] { margin-top: auto; }
+[data-sethints][aria-pressed="true"] .ic { color: var(--accent-light); }
+.setpane { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 40px 0 22px 29px; }
+.setsync { flex: none; margin: 0 52px 10px 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setscroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 40px; }
+.settitle { margin: 0 0 4px; font-size: 26px; font-weight: 600; letter-spacing: -.2px; }
+#setwin .view { position: static; display: none; background: none; animation: none; }
+#setwin .view.inwin { display: block; }
+#setwin .vhead { display: none; }
+#setwin .vbody { padding: 0; overflow: visible; }
+#setwin .secthead { margin: 30px 0 6px; font-size: 19px; font-weight: 600; letter-spacing: -.1px; text-transform: none; color: var(--text); }
+#setwin .rowline { min-height: 50px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+#setwin .rowline b { font-size: 13px; font-weight: 400; }
+#setwin .list { gap: 0; }
+#setwin .switch { transform: scale(.82); transform-origin: right center; }
+#setwin .rowline .seg.wide { width: auto; flex: none; }
+#setwin .devonly { display: inline-block; margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 400; background: none; }
+.setslide { display: flex; align-items: center; gap: 16px; flex: 1; justify-content: flex-end; }
+.setslide .slider { width: 160px; margin: 0; }
+.setslide .pill { min-width: 84px; text-align: right; border: 0; background: none; padding: 0; font-size: 13px; }
+#setwin .accents { grid-template-columns: repeat(auto-fill, 30px); }
+#setwin .hintline { margin: 10px 0 0; }
+#setwin .pad { padding: 12px 0; }
+
 .workercards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .wcard {
   position: relative; text-align: left; background: var(--card); border: 1px solid var(--border);
