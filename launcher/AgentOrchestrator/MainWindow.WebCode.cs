@@ -409,6 +409,8 @@ public partial class MainWindow
         string full;
         try { full = Path.GetFullPath(path); }
         catch (Exception x) when (x is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        if (full.StartsWith(@"\\") || full.StartsWith(@"\??\")) // /\server\x and \/server\x turn UNC here: refused before anything touches the network
+            return null;
         // the long form of the part that exists, so a short name (GIT~1) is checked as the name it stands for; a part that does not
         // exist is no other's alias
         var head = full;
