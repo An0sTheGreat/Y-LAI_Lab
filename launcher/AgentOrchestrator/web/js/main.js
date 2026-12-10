@@ -371,7 +371,7 @@ export function setPcAlias(dns, name) {
 let shown = { pc: '', dns: '' };
 export function showPcName(pc = shown.pc, dns = shown.dns) {
   shown = { pc, dns };
-  $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = pcAlias(dns) || pc; });
+  $$('[data-pc-subtitle], [data-pc-name]').forEach(el => { el.textContent = pcAlias(dns) || pc || 'this PC'; });
 }
 
 export function usePc(dnsName, name) {

@@ -153,7 +153,7 @@ export const updateSections = (items = []) => items.map(u => ({
 }));
 
 if (typeof document !== 'undefined') {
-  const { registerScreen, showScreen, fail, toast, confirmSheet } = await import('./main.js');
+  const { registerScreen, showScreen, fail, toast, confirmSheet, closeOverlays } = await import('./main.js');
   const { renderMarkdown } = await import('./markdown.js');
   // Each component: name and installed → latest, then each release collapsible (the newest open).
   const drawUpdates = ({ items }) => $('#view-about [data-updates]').replaceChildren(...updateSections(items).map(u =>
@@ -260,9 +260,18 @@ if (typeof document !== 'undefined') {
   win.querySelector('[data-setitems]').append(...NAV.filter(n => n.key !== 'about').map(n =>
     h('button', { class: 'setitem', 'data-setnav': n.key }, icon(n.icon, 'ic sm'), h('span', {}, n.label))));
   const drawHints = () => win.querySelector('[data-sethints]').setAttribute('aria-pressed', String(hints));
+  let opener = null; // focus goes back to it on close
   function openWin(key) {
     const n = NAV.find(x => x.key === key);
-    if (!inWin()) { pane.append(...NAV.flatMap(x => x.pages).map(p => $('#view-' + p))); win.hidden = false; drawHints(); }
+    if (!inWin()) {
+      closeOverlays(); // the drawer (an iPad in portrait) and any sheet would sit over the window
+      opener = document.activeElement;
+      pane.append(...NAV.flatMap(x => x.pages).map(p => $('#view-' + p)));
+      win.hidden = false;
+      $('#app').inert = $('#drawer').inert = true; // Tab stays in the window
+      drawHints();
+      win.querySelector('[data-setclose]')?.focus();
+    }
     win.querySelectorAll('[data-setnav]').forEach(b => b.classList.toggle('on', b.dataset.setnav === key));
     for (const v of pane.children) v.classList.toggle('inwin', n.pages.includes(v.id.slice(5)));
     win.querySelector('.settitle').textContent = n.label;
@@ -273,7 +282,9 @@ if (typeof document !== 'undefined') {
   function closeWin() {
     if (!inWin()) return;
     win.hidden = true;
+    $('#app').inert = $('#drawer').inert = false;
     $('#views').append(...pane.children);
+    opener?.focus?.();
     draw(); // the phone's rows again
   }
   // Capture: on a large screen a Settings opener (the tab, the header's gear, the drawer's Model Settings) opens the window, and
