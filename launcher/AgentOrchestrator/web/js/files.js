@@ -231,6 +231,24 @@ export function onPcSwitch(state) {
   Object.assign(state, { dir: null, transfers: new Set(), sel: new Set(), anchor: null, focus: null, clip: null });
 }
 
+// One file's upload, chunk by chunk. Its controller sits in `transfers` while it runs, so onPcSwitch aborts it; alive() turns false
+// when the PC changed, and nothing more goes out (call reads the base at call time: it would reach the new PC). 'done', 'skipped' or 'stopped'.
+export async function sendFile({ file, dir, ctl, transfers, call, alive, clashAsk, onChunk }) {
+  transfers.add(ctl);
+  try {
+    let clash = 'ask';
+    for (const { offset, length } of chunks(file.size)) {
+      if (!alive() || ctl.signal.aborted) return 'stopped';
+      const send = c => call(uploadPath(dir, file.name, offset, file.size, c), { method: 'POST', body: file.slice(offset, offset + length),
+        headers: { 'Content-Type': 'application/octet-stream' }, signal: ctl.signal });
+      const r = offset ? await send(clash) : await retryClash(c => send(clash = c), clashAsk);
+      if (!r || r.skipped) return 'skipped';
+      onChunk(offset + length);
+    }
+    return 'done';
+  } finally { transfers.delete(ctl); }
+}
+
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
   const { api, apiUrl, call } = await import('./api.js');
@@ -245,6 +263,7 @@ if (typeof document !== 'undefined') {
   const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, view: 'details', q: '', chat: '', places: null,
     sel: new Set(), anchor: null, focus: null, clip: null, transfers: new Set() };
   let gen = 0; // bumped per listing: a late answer for a folder left since is dropped
+  let pcGen = 0; // bumped per PC switch: an upload or editor started for the last PC stops
   // Opens the explorer: at the open code chat's folder (code.js mirrors it on #ws), else at Home.
   function openExplorer() {
     if (current().name === 'files') return;
@@ -255,7 +274,7 @@ if (typeof document !== 'undefined') {
   // Another PC: its own places and folders. The last PC's uploads stop and its editor, preview, questions and menu close (each
   // would send to the new PC); a question still waiting answers null, as a tap outside does.
   document.addEventListener('ao:pc', () => {
-    onPcSwitch(state); gen++;
+    onPcSwitch(state); gen++; pcGen++;
     queue = Promise.resolve(); tx?.remove(); tx = null;
     view.querySelectorAll('.ask').forEach(d => d.click());
     view.querySelectorAll('.overlay').forEach(o => o.remove());
@@ -414,9 +433,11 @@ if (typeof document !== 'undefined') {
   // The editor: a text file in the mono font; Save (Ctrl+S) asks Overwrite / Reload when the file changed on the PC meanwhile.
   // Escape closes, asking first when there are unsaved changes. A file that isn't text (415 NotText) downloads instead.
   async function edit(item) {
+    const g = pcGen; // a late answer after a PC switch would open the last PC's file
     const dir = state.dir, path = joinPath(dir, item.name), textOf = () => api.get('/api/files/text?path=' + encodeURIComponent(path));
     let r;
-    try { r = await textOf(); } catch (err) { return err.status === 415 ? download(dir, [item]) : failed(err); }
+    try { r = await textOf(); } catch (err) { if (g !== pcGen) return; return err.status === 415 ? download(dir, [item]) : failed(err); }
+    if (g !== pcGen) return;
     let { text: kept, mtime } = r;
     const ta = h('textarea', { spellcheck: 'false', 'aria-label': item.name }), dirty = h('span', { class: 'dirty', hidden: '' }, 'Unsaved');
     const mark = () => { dirty.hidden = ta.value === kept; };
@@ -751,21 +772,17 @@ if (typeof document !== 'undefined') {
         stop.remove(); note.textContent = said;
         setTimeout(() => { row.remove(); if (tx && !tx.querySelector('.tx')) { tx.remove(); tx = null; } }, 2000);
       };
+      const mine = pcGen; // the PC this upload was started for
       queue = queue.then(async () => {
-        if (ctl.signal.aborted) return;
+        if (ctl.signal.aborted || mine !== pcGen) return;
         started = true;
-        let clash = 'ask';
         try {
-          for (const { offset, length } of chunks(file.size)) {
-            const send = c => call(uploadPath(dir, file.name, offset, file.size, c), { method: 'POST', body: file.slice(offset, offset + length),
-              headers: { 'Content-Type': 'application/octet-stream' }, signal: ctl.signal });
-            const r = offset ? await send(clash) : await retryClash(c => send(clash = c), clashAsk);
-            if (!r || r.skipped) return end('Skipped');
-            bar.style.width = (note.textContent = percent(offset + length, file.size) + '%');
-          }
-          end('Done');
-          if (state.dir === dir) refresh();
-        } catch (err) { if (err.name !== 'AbortError') end(errText(err)); }
+          const r = await sendFile({ file, dir, ctl, transfers: state.transfers, call, alive: () => mine === pcGen, clashAsk,
+            onChunk: done => { bar.style.width = (note.textContent = percent(done, file.size) + '%'); } });
+          if (r === 'stopped') return;
+          end(r === 'skipped' ? 'Skipped' : 'Done');
+          if (r === 'done' && state.dir === dir) refresh();
+        } catch (err) { if (err.name !== 'AbortError' && mine === pcGen) end(errText(err)); }
       });
     }
   }

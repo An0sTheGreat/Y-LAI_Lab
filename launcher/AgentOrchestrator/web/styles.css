@@ -1210,7 +1210,7 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #sheet-ws { overflow: hidden; }
 #sheet-ws .ws { height: min(72vh, 640px); background: none; }
 #sheet-ws .wshead { padding: 0 0 8px; }
-#ws[data-kind="chat"] [data-wstab="run"], #ws[data-kind="chat"] #pane-files .vbody > :not(#wsnofolder, #pcfiles), #ws:not([data-kind="chat"]) :is(#wsnofolder, #pcfiles) { display: none; }
+#ws[data-kind="chat"] [data-wstab="run"], #ws[data-kind="chat"] #pane-files .vbody > :not([data-files]) { display: none; }
 
 /* the chat box picker: Workflow, a column per role, the notes, Purpose, Model settings… (composer.js drawWorkers) */
 #workerpop { right: 12px; padding: 4px; scrollbar-gutter: stable both-edges; box-shadow: none; } /* as wide as the box; the bar gets its own room (never over a badge), mirrored so the contents stay centred */

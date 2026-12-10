@@ -353,3 +353,33 @@ test('the drop overlay sits on the body, not the scrolling list', () => {
   assert.match(css, /#view-files \.body:has\(> \.main\.dropping\)::after \{[^}]*pointer-events: none/);
   assert.ok(!css.includes('.main.dropping::after'));
 });
+
+test('sendFile: registers its controller while running (so onPcSwitch aborts it) and stops when the PC changed', async () => {
+  const state = { transfers: new Set() }, ctl = new AbortController(), calls = [];
+  let release, gen = 0;
+  const gate = new Promise(r => { release = r; });
+  const call = async (path, init) => { calls.push(path); if (calls.length === 1) { assert.ok(state.transfers.has(ctl)); await gate; } return {}; };
+  const file = { size: 20 << 20, slice: () => 'x', name: 'a.bin' };
+  const run = files.sendFile({ file, dir: 'D', ctl, transfers: state.transfers, call, alive: () => gen === 0, clashAsk: async () => 'ask', onChunk: () => {} });
+  await Promise.resolve();
+  assert.ok(state.transfers.has(ctl)); // mid-flight
+  files.onPcSwitch(state); gen++;
+  assert.ok(ctl.signal.aborted);
+  release();
+  assert.equal(await run, 'stopped'); // the second chunk never went out
+  assert.equal(calls.length, 1);
+  assert.equal(state.transfers.size, 0);
+  const t2 = new Set(), again = await files.sendFile({ file, dir: 'D', ctl: new AbortController(), transfers: t2, call, alive: () => false, clashAsk: async () => 'ask', onChunk: () => {} });
+  assert.equal(again, 'stopped'); assert.equal(t2.size, 0);
+});
+
+test('css: a plain chat\'s Files pane still shows its Open explorer button', () => {
+  const rule = css.split('\n').find(l => l.includes('#ws[data-kind="chat"] #pane-files .vbody >'));
+  assert.match(rule, /:not\(\[data-files\]\)/);
+  assert.doesNotMatch(rule, /#wsnofolder|#pcfiles/);
+});
+
+test('files.js: edit() and the image preview bail when the PC changed meanwhile', () => {
+  assert.match(js, /async function edit\(item\) \{\s*const g = pcGen;/);
+  assert.match(js, /if \(g !== pcGen\) return;/);
+});
