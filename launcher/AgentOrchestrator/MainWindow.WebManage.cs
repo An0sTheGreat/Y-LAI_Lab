@@ -221,6 +221,72 @@ public partial class MainWindow
         });
     }
 
+    // ---- Profile
+
+    // GET /api/profile: what the desktop's Profile window shows (MainWindow.Profile.cs): the name, the OpenRouter credit (null: no key,
+    // or the lookup failed), the six figures and the heatmap's tokens (every PC's, from its first Sunday to today), and the PCs as
+    // TailnetSection lists them (null: Tailscale not signed in). Runs on the UI thread.
+    private async Task<(int, object)> WebProfile()
+    {
+        decimal? credit = null;
+        if (OpenRouterKey is { } key)
+            try { credit = await (_webCredit ?? FetchCreditAsync)(key); }
+            catch (Exception) { } // the desktop keeps the reason for its tooltip; the web shows no credit
+        var tailnet = await _webStatus();
+        var all = _stats.Combined();
+        var today = DateTime.Today;
+        var days = HeatmapDays(52);
+        return (200, new
+        {
+            name = ProfileName, picture = WebPictureStamp, credit,
+            lifetime = all.Lifetime, peak = all.Peak, longestTask = all.LongestTaskSeconds, longestStreak = all.LongestStreak,
+            currentStreak = all.CurrentStreak(today), activeDays = all.ActiveDayCount, pcCount = _stats.Others.Count + 1,
+            activity = new { start = UsageStats.Key(days[0]), tokens = days.Where(d => d <= today).Select(d => all.Daily.GetValueOrDefault(UsageStats.Key(d))).ToList() },
+            tailnet = tailnet is { SignedIn: true, Self: { } self } t ? new
+            {
+                login = t.Login, self = new { name = self.Name, ip = self.Ip?.ToString() ?? "" },
+                pcs = TailnetPcs(t).Select(p => new { name = p.Name, ip = p.Ip, online = p.Online, note = p.Note }).ToList(),
+            } : null,
+        });
+    }
+
+    // POST /api/profile {name}: the desktop's name box (blank: the Windows user name).
+    private (int, object) WebProfileSet(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("name", out var v) || v.ValueKind != JsonValueKind.String)
+            return (400, new { error = "No name" });
+        SetProfileName(v.GetString()!);
+        if (_profileName is { } box)
+            box.Text = ProfileName; // the open window's box, so its close doesn't put the old name back
+        return (200, new { ok = true, name = ProfileName });
+    }
+
+    private const int WebPictureCap = 5 << 20;
+
+    // POST /api/profile/picture: a PNG, JPEG or WebP (up to 5 MB) as the body, stored as the desktop's Change picture… does;
+    // an empty body removes it, as its Remove does.
+    private (int, object) WebProfilePictureSet(string contentType, byte[] body)
+    {
+        if (body.Length == 0)
+        {
+            SetPicture(null);
+            return (200, new { ok = true });
+        }
+        if (body.Length > WebPictureCap)
+            return (413, new { error = "The picture is over 5 MB" });
+        var ext = contentType.Split(';')[0].Trim().ToLowerInvariant() switch { "image/png" => ".png", "image/jpeg" => ".jpg", "image/webp" => ".webp", _ => null };
+        if (ext is null)
+            return (400, new { error = "Choose a PNG, JPEG or WebP picture" });
+        var temp = Path.Combine(Path.GetTempPath(), $"ao-profile-{Guid.NewGuid():N}{ext}");
+        try
+        {
+            File.WriteAllBytes(temp, body);
+            SetPicture(temp); // copies it into the data folder; one it can't show is removed again
+        }
+        finally { File.Delete(temp); }
+        return _settings.ProfilePicture.Length > 0 ? (200, new { ok = true }) : (400, new { error = "That file isn't a picture this app can show" });
+    }
+
     // The routes above (WebAppSmoke, while on), on the smoke's own data folder and a stand-in workflow root with one built-in
     // skill: rename persists and blank resets; archive and back; a chat project made, a chat moved in (shown under it, with its
     // kind) and out; an archived chat refused; a project renamed and deleted (its chats back to Recents); unknown ids 404;
@@ -332,10 +398,27 @@ public partial class MainWindow
                 days[6]!["tokens"]!.GetValue<long>() < 500 || usage["lifetime"]!.GetValue<long>() != _stats.Lifetime || usage["combined"] is null ||
                 usage["longestTask"] is null || usage["peak"] is null || usage["pcs"]?[0]?["name"]?.ToString() != Environment.MachineName)
                 return Fail($"usage: {u.Status} {u.Body}");
+
+            // Profile: the desktop window's fields (no OpenRouter call: the credit is stubbed), and the name set and put back.
+            _webCredit = _ => Task.FromResult<decimal?>(5.64m);
+            var pr = await Send("/api/profile");
+            string[] fields = ["name", "picture", "credit", "lifetime", "peak", "longestTask", "longestStreak", "currentStreak", "activeDays", "pcCount", "activity", "tailnet"];
+            if (pr.Status != 200 || pr.Body is not JsonObject profile || !fields.All(profile.ContainsKey) || profile["lifetime"]!.GetValue<long>() != _stats.Combined().Lifetime ||
+                profile["activity"]?["tokens"]?.AsArray() is not { Count: > 357 and <= 364 } activity || activity[^1]!.GetValue<long>() < 500 ||
+                (OpenRouterKey is not null && profile["credit"]?.GetValue<decimal>() != 5.64m))
+                return Fail($"profile: {pr.Status} {pr.Body}");
+            var name = _settings.ProfileName;
+            var named = await Send("/api/profile", """{"name":"  Smoke Name "}""");
+            if (named.Status != 200 || _settings.ProfileName != "Smoke Name" || (await Send("/api/profile")).Body?["name"]?.ToString() != "Smoke Name" ||
+                (await Send("/api/profile", "{}")).Status != 400)
+                return Fail($"profile name: {named.Status} {named.Body}");
+            if ((await Send("/api/profile", JsonSerializer.Serialize(new { name }))).Status != 200 || _settings.ProfileName != name)
+                return Fail("profile name not put back");
             return true;
         }
         finally
         {
+            _webCredit = null;
             _workflowRoot = workflow;
             _store.Delete(a.Id);
             _store.Delete(b.Id);
