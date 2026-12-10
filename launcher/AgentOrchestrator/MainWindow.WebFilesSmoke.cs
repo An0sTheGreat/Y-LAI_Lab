@@ -78,8 +78,12 @@ public partial class MainWindow
         catch (JsonException) { return new((int)response.StatusCode, null); }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint GetShortPathNameW(string longPath, char[] shortPath, uint size);
+
     // The explorer's reading routes over a temporary tree (WebAppSmoke, while on): list, places, thumb, text, download, zip, and
-    // refused paths. Leaves no password, Full access as it found it, and no tree.
+    // refused paths, NTFS aliases of the hidden names among them; a zip whose file fails partway, and a picture too big to thumbnail.
+    // Leaves no password, Full access as it found it, and no tree.
     private async Task<bool> FilesReadSmoke(int port)
     {
         static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: files read: {what}"); return false; }
@@ -162,7 +166,39 @@ public partial class MainWindow
                     return Fail("zip of sub: " + string.Join(", ", names));
             }
 
-            foreach (var bad in new[] { @"..\x", @"\\server\x" })
+            // a file that fails partway through a zip (another handle's lock on it): the download fails, not a whole zip without it
+            var lockedDir = Path.Combine(root, "locked");
+            Directory.CreateDirectory(lockedDir);
+            File.WriteAllBytes(Path.Combine(lockedDir, "l.bin"), new byte[1 << 20]);
+            using (var hold = new FileStream(Path.Combine(lockedDir, "l.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                hold.Lock(0, hold.Length);
+                try
+                {
+                    using var lockedZip = await FilesSmokeCall(http, port, "/api/files/zip?paths=" + Q(lockedDir) + ft);
+                    return Fail($"a zip whose file fails partway answered {(int)lockedZip.StatusCode} with {(await lockedZip.Content.ReadAsByteArrayAsync()).Length} bytes");
+                }
+                catch (HttpRequestException) { }
+                hold.Unlock(0, hold.Length);
+            }
+
+            // a picture too big to decode (20000 x 20000, 400 megapixels): no thumbnail, not a 500 or a full decode
+            var huge = new PngBitmapEncoder();
+            huge.Frames.Add(BitmapFrame.Create(BitmapSource.Create(20000, 20000, 96, 96, PixelFormats.BlackWhite, null, new byte[2500 * 20000], 2500)));
+            using (var file = File.Create(Path.Combine(root, "huge.png")))
+                huge.Save(file);
+            if ((await Send("/api/files/thumb?path=" + Q(Path.Combine(root, "huge.png")))).Status is not 404 and var hugeStatus)
+                return Fail($"a thumb of a 400-megapixel picture is {hugeStatus}, not 404");
+
+            // NTFS aliases of the hidden names: streams, a trailing dot, and .git's 8.3 short name when the volume makes them
+            var aliases = new List<string> { Path.Combine(root, "sub", "api_key.txt::$DATA"), Path.Combine(root, "sub", ".git::$INDEX_ALLOCATION"), Path.Combine(root, "sub", "api_key.txt.") };
+            var shortName = new char[32768];
+            var shortLength = GetShortPathNameW(Path.Combine(root, "sub", ".git"), shortName, (uint)shortName.Length);
+            if (shortLength > 0 && Path.GetFileName(new string(shortName, 0, (int)shortLength)) is { } gitShort && !gitShort.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                aliases.AddRange([Path.Combine(root, "sub", gitShort), Path.Combine(root, "sub", gitShort, "x")]);
+            else
+                Console.Error.WriteLine("webapp-smoke: files read: no 8.3 short name for .git on this volume, that case skipped");
+            foreach (var bad in aliases.Concat([@"..\x", @"\\server\x"]))
                 foreach (var route in new[] { "list?dir=", "thumb?path=", "text?path=", "download?path=", "zip?paths=" })
                     if (await Send("/api/files/" + route + Q(bad)) is not { Status: 400 } refused || refused.Body?["error"]?.ToString() != "BadPath")
                         return Fail($"{route}{bad} is not 400 BadPath");

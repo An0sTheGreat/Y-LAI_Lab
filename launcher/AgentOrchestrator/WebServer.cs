@@ -99,6 +99,7 @@ internal sealed class WebServer
     private async Task Serve(HttpListenerContext context)
     {
         var (request, response) = (context.Request, context.Response);
+        var (streaming, aborted) = (false, false);
         try
         {
             var path = request.Url?.AbsolutePath ?? "/";
@@ -156,12 +157,21 @@ internal sealed class WebServer
                 response.Headers["Access-Control-Expose-Headers"] = string.Join(", ", r.Headers.Keys);
             if (source is not null)
             {
-                response.ContentLength64 = source.Length;
-                await source.CopyToAsync(response.OutputStream, CopyBuffer);
+                // exactly the length announced: a file that grows meanwhile is cut there, one that shrinks fails the download
+                var left = response.ContentLength64 = source.Length;
+                var buffer = new byte[CopyBuffer];
+                streaming = true;
+                for (int read; left > 0; left -= read)
+                {
+                    if ((read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)))) == 0)
+                        throw new EndOfStreamException();
+                    await response.OutputStream.WriteAsync(buffer.AsMemory(0, read));
+                }
             }
             else if (r is ZipBody zip)
             {
                 response.SendChunked = true;
+                streaming = true;
                 await Task.Run(() => WriteZip(zip.Paths, response.OutputStream));
             }
             else
@@ -170,10 +180,16 @@ internal sealed class WebServer
                 await response.OutputStream.WriteAsync(r.Body);
             }
         }
-        catch (Exception) { } // the phone went away, or the server stopped: nothing to answer
+        catch (Exception) // the phone went away, or the server stopped: nothing to answer
+        {
+            // or a file failed partway: a reset, so the phone sees a failed download and not a short file or a zip without it
+            if (streaming)
+                try { response.Abort(); aborted = true; } catch (Exception) { }
+        }
         finally
         {
-            try { response.Close(); } catch (Exception) { }
+            if (!aborted)
+                try { response.Close(); } catch (Exception) { }
         }
     }
 
@@ -228,8 +244,8 @@ internal sealed class WebServer
                 if (item is DirectoryInfo dir)
                 {
                     archive.CreateEntry(name.TrimEnd('/') + "/");
-                    // a link could lead anywhere WebPcPath refuses (System32, a network path), or loop
-                    foreach (var child in dir.EnumerateFileSystemInfos("*", listing).Where(c => c.LinkTarget is null && MainWindow.WebShown(c)))
+                    // a link could lead anywhere WebPcPath refuses (System32, a network path), or loop; System32 itself is refused by name
+                    foreach (var child in dir.EnumerateFileSystemInfos("*", listing).Where(c => c.LinkTarget is null && MainWindow.WebShown(c) && MainWindow.WebPcPath(c.FullName) is not null))
                         pending.Push(child);
                     continue;
                 }

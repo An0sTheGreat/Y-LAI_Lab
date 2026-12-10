@@ -16,7 +16,6 @@ public partial class MainWindow
         {
             "list" => WebFilesList(query.GetValueOrDefault("dir") ?? ""),
             "places" => (200, WebFilesPlaces()),
-            "thumb" => WebFilesThumb(path, int.TryParse(query.GetValueOrDefault("w"), out var width) ? width : 256),
             "text" => WebFilesText(path),
             "download" => WebPcPath(path) is not { } full ? WebBadPath
                 : File.Exists(full) ? (200, new WebServer.FileBody(full, WebServer.ContentType(full), Path.GetFileName(full))) : WebNotFound,
@@ -67,15 +66,19 @@ public partial class MainWindow
         drives = WebDrives().Select(d => new { name = d.Name, free = d.AvailableFreeSpace, total = d.TotalSize }).ToList(),
     };
 
-    // A JPEG at most `width` (64-512) wide, made by the chat pictures' downscale; 404 for anything but a picture it can decode.
-    private static (int, object) WebFilesThumb(string path, int width)
+    // A JPEG at most `width` (64-512) wide, made by the chat pictures' downscale; 404 for anything but a picture it can decode
+    // (over WebSmaller's pixel limit included). Two at a time, so a folder of photos can't fill the memory.
+    private static readonly SemaphoreSlim WebThumbGate = new(2);
+    private static async Task<(int, object)> WebFilesThumb(string path, int width)
     {
         if (WebPcPath(path) is not { } full)
             return WebBadPath;
         if (!WebThumbTypes.Contains(Path.GetExtension(full).ToLowerInvariant()) || !File.Exists(full))
             return WebNotFound;
+        await WebThumbGate.WaitAsync();
         try { return WebSmaller(full, Math.Clamp(width, 64, 512), always: true) is { } jpeg ? (200, new WebServer.Response(200, "image/jpeg", jpeg)) : WebNotFound; }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return WebNotFound; }
+        finally { WebThumbGate.Release(); }
     }
 
     // The editor's rules (WebTextFile): over WebCodeMaxBytes or a NUL is not text. mtime is read first, for a save's precondition.

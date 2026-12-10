@@ -438,6 +438,7 @@ public partial class MainWindow
             ("GET", "/api/files/state") => (200, WebFilesState()),
             ("POST", "/api/files/unlock") => WebFilesUnlock(WebBody(body)),
             _ when path.StartsWith("/api/files/") && FilesGate(query) is { } refusedFiles => refusedFiles,
+            ("GET", "/api/files/thumb") => await WebFilesThumb(query.GetValueOrDefault("path") ?? "", int.TryParse(query.GetValueOrDefault("w"), out var thumbWidth) ? thumbWidth : 256),
             ("GET", _) when path.StartsWith("/api/files/") => WebFilesGet(path["/api/files/".Length..], query),
             ("GET", "/api/pc/files" or "/api/pc/file") when FilesGate(query) is { } refused => refused,
             ("GET", "/api/pc/files") => await Dispatcher.InvokeAsync(() => WebPcFiles(query.GetValueOrDefault("dir") ?? "")),
@@ -895,6 +896,7 @@ public partial class MainWindow
     // ponytail: the last 64 smaller copies in memory, flushed whole; a disk cache if galleries make the PC re-encode often.
     // always: a JPEG even when the picture is not wider (the explorer's thumbnails), at its own width then.
     private static readonly Dictionary<(string, DateTime, int, bool), byte[]> WebSmall = [];
+    private const long WebSmallerMaxPixels = 100_000_000;
     private static byte[]? WebSmaller(string full, int width, bool always = false)
     {
         var key = (full, File.GetLastWriteTimeUtc(full), width, always);
@@ -903,14 +905,17 @@ public partial class MainWindow
                 return kept;
         try
         {
-            var bytes = File.ReadAllBytes(full);
-            var first = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            using var header = File.OpenRead(full);
+            var first = BitmapDecoder.Create(header, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
             if (first.PixelWidth <= width && !always)
                 return null; // not wider: the file itself (a browser turns it by its orientation)
+            if ((long)first.PixelWidth * first.PixelHeight > WebSmallerMaxPixels)
+                return null; // too big to decode safely: the file itself, or no thumbnail
             var orientation = ExifOrientation(first);
+            using var data = File.OpenRead(full);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
-            bitmap.StreamSource = new MemoryStream(bytes);
+            bitmap.StreamSource = data;
             bitmap.DecodePixelWidth = Math.Min(width, first.PixelWidth);
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.EndInit();
@@ -928,7 +933,7 @@ public partial class MainWindow
             }
             return small;
         }
-        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException
+        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException or OutOfMemoryException
                                       or System.Runtime.InteropServices.COMException) { return null; } // not decodable: the file itself
     }
 

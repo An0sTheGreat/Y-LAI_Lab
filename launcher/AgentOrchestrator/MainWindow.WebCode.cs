@@ -396,15 +396,32 @@ public partial class MainWindow
        (orchestrator.py code_path): never System32 (nor through a link), a .git folder or api_key.txt, and never a network path. */
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    private static string? WebPcPath(string path)
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint GetLongPathNameW(string shortPath, char[] longPath, uint size);
+
+    internal static string? WebPcPath(string path) // also WebServer.WriteZip's walk
     {
         static bool Within(string inner, string root) =>
             (Path.TrimEndingDirectorySeparator(inner) + '\\').StartsWith(Path.TrimEndingDirectorySeparator(root) + '\\', StringComparison.OrdinalIgnoreCase);
-        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") || path.Split('\\', '/').Contains(".."))
+        // a ':' past the drive's names an NTFS stream (api_key.txt::$DATA, .git::$INDEX_ALLOCATION)
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") || path.Split('\\', '/').Contains("..") || path.IndexOf(':', 2) >= 0)
             return null;
         string full;
         try { full = Path.GetFullPath(path); }
         catch (Exception x) when (x is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        // the long form of the part that exists, so a short name (GIT~1) is checked as the name it stands for; a part that does not
+        // exist is no other's alias
+        var head = full;
+        while (head is not null && !Path.Exists(head))
+            head = Path.GetDirectoryName(head);
+        if (head is not null)
+        {
+            var buffer = new char[32768];
+            var length = GetLongPathNameW(@"\\?\" + head, buffer, (uint)buffer.Length);
+            if (length is < 4 or >= 32768)
+                return null;
+            full = Path.Join(new string(buffer, 4, (int)length - 4), full[head.Length..]);
+        }
         if (full.StartsWith(@"\\") || Within(full, Environment.SystemDirectory)
             || full.Split('\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase) || p.Equals("api_key.txt", StringComparison.OrdinalIgnoreCase)))
             return null;
