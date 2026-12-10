@@ -38,7 +38,7 @@ public partial class MainWindow
         agents = new
         {
             workflow = _settings.WorkflowMode, tandemAuto = _settings.TandemAuto, codeEngine = _settings.CodeEngine, fullAccess = _settings.FullAccess,
-            sandboxNetwork = _settings.SandboxNetwork,
+            sandboxNetwork = _settings.SandboxNetwork, webLock = _settings.WebLock,
         },
         plugins = new { ponytail = _settings.Ponytail },
         about = new { version = LauncherLogic.VersionText(), pc = Environment.MachineName },
@@ -120,7 +120,8 @@ public partial class MainWindow
                     return autoRefused;
                 TandemAuto_Click(TandemAutoToggle, new RoutedEventArgs());
                 return Ok();
-            case "fullAccess": return Press(FullAccessToggle);
+            case "fullAccess": // the web app reaches every folder with it on: changed from here only behind the sign-in
+                return _settings.WebLock ? Press(FullAccessToggle) : (403, new { error = "Turn on the web app sign-in (Settings > Security) to change Full access from here" });
             case "sandboxNetwork": return Press(SandboxNetworkToggle);
             case "ponytail": return Choose(["", "lite", "full", "ultra"], t => Radio(PonytailLevels, t));
             default: return (400, new { error = $"Unknown setting {key}" });

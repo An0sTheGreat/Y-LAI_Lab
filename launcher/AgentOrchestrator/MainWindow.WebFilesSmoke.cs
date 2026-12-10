@@ -64,6 +64,9 @@ public partial class MainWindow
                     return Fail($"{path} with the lock off is {(await Send(path)).Status}, not 200");
             if (await Send("/api/unlock", new { password = "x" }) is not { Status: 409 } none || Error(none) != "NoPassword")
                 return Fail("unlock with no secret set is not 409 NoPassword");
+            FullAccessToggle.IsChecked = true;
+            if (await Send("/api/settings", new { key = "fullAccess", value = false }) is not { Status: 403 } bare || !_settings.FullAccess)
+                return Fail("Full access changed from the web app with the sign-in off");
             if (SetWebLock(true) || _settings.WebLock || AppSettings.Load().WebLock || WebLockToggle.IsChecked == true)
                 return Fail("the lock turned on with no password or PIN");
 
@@ -104,6 +107,9 @@ public partial class MainWindow
                     return Fail($"{path} with the token is {(await Send(Ft(path, token))).Status}, not 200");
             if (await Send(Ft("/api/code/new", token), codeNew) is not { Status: 400 })
                 return Fail("code/new with the token is not past the gate (400)");
+            if (await Send(Ft("/api/settings", token), new { key = "fullAccess", value = false }) is not { Status: 200 } || _settings.FullAccess)
+                return Fail("Full access not changed from the web app behind the sign-in");
+            FullAccessToggle.IsChecked = _settings.FullAccess = true; // the file routes below need it
             using (var stream = await SseClient.Open(port, Ft(events, token)))
                 if (!stream.Head.StartsWith("HTTP/1.1 200"))
                     return Fail($"the events stream with the token: {stream.Head.Split('\r')[0]}");

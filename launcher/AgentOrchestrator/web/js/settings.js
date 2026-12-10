@@ -106,7 +106,8 @@ export function rows(page, s) {
       ...(ag.workflow === 'tandem' ? [sw('tandemAuto', ag.tandemAuto, 'Automatic swaps', 'When the Lead gets stuck, its Partner takes over until the problem is fixed. Off: the chat only says it looks stuck.')] : []),
       head('Code engine'), radio('codeEngine', ag.codeEngine, [['', 'Built-in', "The app's own agent loop and tools"], ['pi', 'Pi', 'pi.dev agent harness']]),
       head('Command sandbox'),
-      sw('fullAccess', ag.fullAccess, 'Full access', "Commands run outside the sandbox, as you, with the network; the model's file tools reach every folder except System32."),
+      ag.webLock ? sw('fullAccess', ag.fullAccess, 'Full access', "Commands run outside the sandbox, as you, with the network; the model's file tools reach every folder except System32.")
+        : info('Full access', ag.fullAccess ? 'On' : 'Off', 'To change it here, turn on the web app sign-in in Settings > Security on the PC.'),
       sw('sandboxNetwork', ag.sandboxNetwork, 'Commands may use the network without asking'),
       note('Installing Pi and setting up sandbox access stay on the PC.')];
     case 'plugins': return [

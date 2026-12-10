@@ -14,6 +14,7 @@ sections without the headings show as they are.
 - On a large screen, the terminal is a real terminal window: type straight into it, with colours, history and the keys you'd expect.
 - Files is now an Explorer-style file browser: Details, List and Thumbnails views, rename, move, copy, delete to the Recycle Bin, edit text files, upload by dragging files in, and download files or zipped folders.
 - An optional sign-in for the web app, with a password or a 4-8 digit PIN, asked once each time it opens.
+- Full access can be changed from the web app only while its sign-in is on.
 
 ## 9f86220 — 2026-12-09
 ### Desktop App
