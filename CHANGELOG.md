@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## e0968bb — 2026-12-10
 ### Desktop App
 - Renaming this PC in Tailscale no longer cuts off the phone app and Remote mode: within 5 minutes the phone app answers at the new name.
 
