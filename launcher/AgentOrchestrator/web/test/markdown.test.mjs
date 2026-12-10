@@ -64,3 +64,14 @@ test('pictures on consecutive lines are one side-by-side block; one picture or a
   assert.equal(parseMarkdown('![a](C:/x.png)')[0].type, 'paragraph');
   assert.equal(parseMarkdown('see ![a](C:/x.png) ![b](C:/y.png)')[0].type, 'paragraph');
 });
+
+test('a link inside bold or italic stays a link; a bare address is a link', () => {
+  const url = 'https://www.menards.com/main/rugs/p-1642874310632826-c-6514.htm';
+  const [b] = parseMarkdown(`1. **[Santa Monica 4' x 6' Rug](${url}) — $139.99**`);
+  assert.deepEqual(b.items[0], [{ t: 'bold', text: `[Santa Monica 4' x 6' Rug](${url}) — $139.99`,
+    runs: [{ t: 'link', text: "Santa Monica 4' x 6' Rug", href: url }, { t: 'text', text: ' — $139.99' }] }]);
+  assert.deepEqual(parseMarkdown(`See ${url}. Or *[x](${url})*`)[0].runs, [{ t: 'text', text: 'See ' }, { t: 'link', text: url, href: url },
+    { t: 'text', text: '. Or ' }, { t: 'italic', text: `[x](${url})`, runs: [{ t: 'link', text: 'x', href: url }] }]);
+  assert.deepEqual(parseMarkdown('(https://e.com/a), file://x and ftp://y')[0].runs, [{ t: 'text', text: '(' },
+    { t: 'link', text: 'https://e.com/a', href: 'https://e.com/a' }, { t: 'text', text: '), file://x and ftp://y' }]);
+});

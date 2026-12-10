@@ -1,11 +1,12 @@
 // Markdown for replies. parseMarkdown is pure (Node tests it); renderMarkdown builds elements and text nodes only.
 // Blocks: heading {level, runs}, paragraph {runs}, list {ordered, items: runs[]}, code {lang, text}, table {head, rows}, quote {runs}.
-// Runs: {t: text|bold|italic|code|link|image, text, href?, alt?, path?}; links are http/https only, anything else stays plain text;
+// Runs: {t: text|bold|italic|code|link|image, text, href?, alt?, path?, runs?}; links are http/https only, anything else stays plain
+// text, and a bare http/https address is a link too; bold or italic holding a link keeps its inside as runs (**[name](url) — $9**);
 // images only a picture file's path on the PC (localPicture).
 import { h } from './h.js';
 
 // `_` emphasis only at word edges, as CommonMark (my_file_name.py stays text); `*` may sit inside a word.
-const INLINE = /(?<img>!\[(?<alt>[^\]]*)\]\(<?(?<src>[^)<>]+?)>?\))|(?<code>`[^`]+`)|(?<bold>\*\*[^*]+\*\*|(?<![\p{L}\p{N}_])__[^_]+__(?![\p{L}\p{N}_]))|(?<italic>\*[^*\s][^*]*\*|(?<![\p{L}\p{N}_])_[^_\s][^_]*_(?![\p{L}\p{N}_]))|(?<link>\[[^\]]+\]\((?<href>https?:\/\/[^\s)]+)\))/u;
+const INLINE = /(?<img>!\[(?<alt>[^\]]*)\]\(<?(?<src>[^)<>]+?)>?\))|(?<code>`[^`]+`)|(?<bold>\*\*[^*]+\*\*|(?<![\p{L}\p{N}_])__[^_]+__(?![\p{L}\p{N}_]))|(?<italic>\*[^*\s][^*]*\*|(?<![\p{L}\p{N}_])_[^_\s][^_]*_(?![\p{L}\p{N}_]))|(?<link>\[[^\]]+\]\((?<href>https?:\/\/[^\s)]+)\))|(?<url>https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"*_])/u;
 
 // ![alt](src) of a picture file on the PC: file:///C:/a b/x.png or C:\a b\x.png (the desktop's LocalPicture); its path, else null.
 // Web addresses never load: a reply shows nothing the PC did not make or keep. The PC serves only its own pictures folders.
@@ -26,12 +27,14 @@ export function parseInline(s) {
     const m = INLINE.exec(s);
     if (!m) { text(s); break; }
     text(s.slice(0, m.index));
-    const all = m[0], { img, alt, src, code, bold, italic, link, href } = m.groups;
+    const all = m[0], { img, alt, src, code, bold, italic, link, href, url } = m.groups;
+    const styled = (t, inner) => { const r = parseInline(inner); runs.push(r.some(x => x.t !== 'text') ? { t, text: inner, runs: r } : { t, text: inner }); };
     if (img) { const path = localPicture(src); if (path) runs.push({ t: 'image', alt, path }); else text(all); }
     else if (code) runs.push({ t: 'code', text: code.slice(1, -1) });
-    else if (bold) runs.push({ t: 'bold', text: bold.slice(2, -2) });
-    else if (italic) runs.push({ t: 'italic', text: italic.slice(1, -1) });
+    else if (bold) styled('bold', bold.slice(2, -2));
+    else if (italic) styled('italic', italic.slice(1, -1));
     else if (link) runs.push({ t: 'link', text: link.slice(1, link.indexOf('](')), href });
+    else if (url) runs.push({ t: 'link', text: url, href: url });
     s = s.slice(m.index + all.length);
   }
   return runs;
@@ -90,7 +93,7 @@ const runsTo = runs => runs.map(r =>
   r.t === 'text' ? r.text
   : r.t === 'image' ? (picture ? picture(r.path, r.alt) : r.alt)
   : r.t === 'link' ? h('a', { href: r.href, target: '_blank', rel: 'noopener noreferrer' }, r.text)
-  : h(TAG[r.t], null, r.text));
+  : h(TAG[r.t], null, r.runs ? runsTo(r.runs) : r.text));
 
 // options.picture(path, alt): the element for a reply's local picture (chat.js: the PC's /api/file); without it, its alt text.
 export function renderMarkdown(src, options = {}) {

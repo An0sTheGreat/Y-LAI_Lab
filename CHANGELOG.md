@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Web App
+- Links in replies are tappable everywhere: a link inside bold or italic text (a shopping list's **[product](link) — $price**) and a bare web address both open the page, as on the desktop.
+
 ## 3f46cba — 2026-12-10
 ### Desktop App
 - Updates are checked as soon as the app starts (then every 6 hours), so a new version shows right away.
