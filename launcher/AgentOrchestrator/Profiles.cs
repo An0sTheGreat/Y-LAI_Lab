@@ -27,7 +27,7 @@ internal static class Profiles
         "ImageParts", "ImageLoras", // the image files picked on this PC (text encoders, LoRAs)
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices",
         "SyncMode", "RemoteMode",
-        "FilePasswordHash", "FilePasswordSalt", // the file access password: this PC's files, asked on this PC's web app
+        "FilePasswordHash", "FilePasswordSalt", "WebLock", "PinHash", "PinSalt", // the web app lock: this PC's, asked on this PC's web app
         "SidebarSectionsCollapsed", "TodoCollapsed",
         // the profile picture is a path; name and picture sync as the "profile" record (SettingsRecords.OwnRecord, MainWindow.SyncApply.cs)
         "ProfilePicture",

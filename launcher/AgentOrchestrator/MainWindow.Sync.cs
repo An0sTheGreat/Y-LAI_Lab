@@ -226,6 +226,7 @@ public partial class MainWindow
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices", // voice pages
         "SuperAccess", "CommandPermissions", // no Settings control
         "FilePasswordSalt", // beside FilePasswordHash, whose button has the chip
+        "WebLock", "PinHash", "PinSalt", // the web app lock: no Settings control yet (the Security tab)
         "BasaltExe", "BasaltModelsDir", "BasaltPack", // set from the Basalt pill, not a Settings control
     ];
 

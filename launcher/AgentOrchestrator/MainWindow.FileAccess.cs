@@ -5,52 +5,106 @@ using System.Windows.Controls;
 
 namespace AgentOrchestrator;
 
-// The file access password (FileAccessLock.cs): Settings > Connections sets it on this PC; the web app trades it for a token
-// (POST /api/files/unlock) and sends that as ?ft= on every file route, which FilesGate checks.
+// The web app lock (FileAccessLock.cs): Settings sets a password and/or a PIN on this PC, and the switch (WebLock). While it is on,
+// WebLockGate asks every web app route but a few for the token POST /api/unlock trades a secret for, sent as ?ft=.
 public partial class MainWindow
 {
     private readonly FileAccessLock _fileLock = new();
 
-    // Every /api/files/* route but state and unlock, and /api/pc/files and /api/pc/file: null when allowed, else the refusal.
-    private (int, object)? FilesGate(IReadOnlyDictionary<string, string> query) =>
-        !_settings.FullAccess ? (403, new { error = "FullAccessOff" })
-        : _settings.FilePasswordHash is null ? (409, new { error = "NoPassword" })
+    private IEnumerable<(string?, string?)> LockSecrets() => [(_settings.FilePasswordHash, _settings.FilePasswordSalt), (_settings.PinHash, _settings.PinSalt)];
+    private bool LockSecretSet => _settings.FilePasswordHash is not null || _settings.PinHash is not null;
+
+    // Before the WebApi switch: null when allowed, else the refusal. Open with the lock on: what the sign-in screen needs
+    // (/api/hello, /api/lock/state, /api/unlock, /api/profile/picture). Static assets never reach WebApi; the PC-to-PC routes
+    // (/share/*, /images/*, /v1/*, /system/stats) are on other listeners.
+    private (int, object)? WebLockGate(string method, string path, IReadOnlyDictionary<string, string> query) =>
+        !_settings.WebLock || (method, path) is ("GET", "/api/hello" or "/api/lock/state" or "/api/profile/picture") or ("POST", "/api/unlock") ? null
+        : !LockSecretSet ? (409, new { error = "NoPassword" })
         : !_fileLock.Check(query.GetValueOrDefault("ft"), DateTime.UtcNow) ? (401, new { error = "Locked" })
         : null;
 
-    private object WebFilesState() => new { passwordSet = _settings.FilePasswordHash is not null, fullAccess = _settings.FullAccess };
+    // Every /api/files/* route, and /api/pc/files and /api/pc/file: null when allowed, else the refusal.
+    private (int, object)? FilesGate() => !_settings.FullAccess ? (403, new { error = "FullAccessOff" }) : null;
+
+    private object WebLockState() => new
+    {
+        locked = _settings.WebLock, passwordSet = LockSecretSet, pin = _settings.PinHash is not null, password = _settings.FilePasswordHash is not null,
+        name = ProfileName, pcName = Environment.MachineName,
+    };
 
     // Off the UI thread: PBKDF2 takes a moment.
-    private (int, object) WebFilesUnlock(JsonElement body)
+    private (int, object) WebUnlock(JsonElement body)
     {
-        var (hash, salt) = (_settings.FilePasswordHash, _settings.FilePasswordSalt);
-        if (hash is null || salt is null)
+        if (!LockSecretSet)
             return (409, new { error = "NoPassword" });
-        if (_fileLock.Unlock(WebField(body, "password"), hash, salt, DateTime.UtcNow, out var retryAfter) is { } token)
+        if (_fileLock.Unlock(WebField(body, "password"), LockSecrets, DateTime.UtcNow, out var retryAfter, out var wrong) is { } token)
             return (200, new { token });
         if (retryAfter > TimeSpan.Zero)
             return (429, new { error = "TooMany", retryAfter = (int)Math.Ceiling(retryAfter.TotalSeconds) });
-        var wrong = _fileLock.Wrong;
-        Dispatcher.BeginInvoke(() => Log($"Files: wrong file access password ({wrong} in a row)"));
+        if (wrong > 0)
+            Dispatcher.BeginInvoke(() => Log($"Web app: wrong password or PIN ({wrong} in a row)"));
         return (401, new { error = "WrongPassword" });
     }
 
-    // Settings > Connections: set, change (password) or remove (null). Every token dies. False (rolled back, a toast) when
-    // settings.json could not be written.
-    private bool SetFilePassword(string? password)
+    // Settings: set, change (password) or remove (null). Every token dies. False (a toast) when refused: removing the last
+    // secret while the lock is on; or rolled back when settings.json could not be written.
+    private bool SetFilePassword(string? password) => SetLockSecret(pin: false, password is null ? null : FileAccessLock.HashPassword(password));
+
+    // The PIN: 4-8 digits, anything else refused (a toast).
+    private bool SetPin(string? pin)
     {
-        var before = (_settings.FilePasswordHash, _settings.FilePasswordSalt);
-        (_settings.FilePasswordHash, _settings.FilePasswordSalt) = password is null ? (null, null) : FileAccessLock.HashPassword(password);
+        var hashed = pin is null ? null : FileAccessLock.HashPin(pin);
+        if (pin is not null && hashed is null)
+        {
+            Toast("A PIN is 4 to 8 digits", "#FF667A");
+            return false;
+        }
+        return SetLockSecret(pin: true, hashed);
+    }
+
+    private bool SetLockSecret(bool pin, (string Hash, string Salt)? value)
+    {
+        if (value is null && _settings.WebLock && (pin ? _settings.FilePasswordHash : _settings.PinHash) is null)
+        {
+            Toast("Turn off the web app lock first", "#FF667A");
+            return false;
+        }
+        var before = (_settings.FilePasswordHash, _settings.FilePasswordSalt, _settings.PinHash, _settings.PinSalt);
+        if (pin)
+            (_settings.PinHash, _settings.PinSalt) = (value?.Hash, value?.Salt);
+        else
+            (_settings.FilePasswordHash, _settings.FilePasswordSalt) = (value?.Hash, value?.Salt);
         _fileLock.Reset();
         var saved = _settings.TrySave();
         if (!saved)
         {
-            (_settings.FilePasswordHash, _settings.FilePasswordSalt) = before;
-            Toast(_switchUnfinished ?? (_settings.Frozen ? "Restart the app first" : "Could not save: settings.json could not be written"), "#FF667A");
+            (_settings.FilePasswordHash, _settings.FilePasswordSalt, _settings.PinHash, _settings.PinSalt) = before;
+            ToastUnsaved();
         }
         RefreshFilePassword();
         return saved;
     }
+
+    // The switch: on needs a password or a PIN. Every token dies either way.
+    private bool SetWebLock(bool on)
+    {
+        if (on && !LockSecretSet)
+        {
+            Toast("Set a password or a PIN first", "#FF667A");
+            return false;
+        }
+        var before = _settings.WebLock;
+        _settings.WebLock = on;
+        _fileLock.Reset();
+        if (_settings.TrySave())
+            return true;
+        _settings.WebLock = before;
+        ToastUnsaved();
+        return false;
+    }
+
+    private void ToastUnsaved() =>
+        Toast(_switchUnfinished ?? (_settings.Frozen ? "Restart the app first" : "Could not save: settings.json could not be written"), "#FF667A");
 
     private void RefreshFilePassword()
     {

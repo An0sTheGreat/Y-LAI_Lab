@@ -384,9 +384,13 @@ public partial class MainWindow
         const string one = "/api/conversation/";
         const string project = "/api/project/";
         const string worker = "/api/worker/";
+        if (WebLockGate(method, path, query) is { } locked) // MainWindow.FileAccess.cs
+            return locked;
         return (method, path) switch
         {
             ("GET", "/api/hello") => (200, WebHello()),
+            ("GET", "/api/lock/state") => (200, WebLockState()),
+            ("POST", "/api/unlock") => WebUnlock(WebBody(body)),
             ("GET", "/api/profile/picture") => await Dispatcher.InvokeAsync(WebProfilePicture),
             ("GET", "/api/pcs") => (200, await WebPcs()),
             ("GET", "/api/conversations") => await Dispatcher.InvokeAsync(WebConversations),
@@ -435,13 +439,11 @@ public partial class MainWindow
             ("POST", "/api/settings") => await Dispatcher.InvokeAsync(() => WebSettingsSet(WebBody(body))),
             ("POST", "/api/settings/reset-stats") => await Dispatcher.InvokeAsync(WebResetStats),
             ("GET", "/api/fs/dirs") => WebFsDirs(query.GetValueOrDefault("path")),
-            ("GET", "/api/files/state") => (200, WebFilesState()),
-            ("POST", "/api/files/unlock") => WebFilesUnlock(WebBody(body)),
-            _ when path.StartsWith("/api/files/") && FilesGate(query) is { } refusedFiles => refusedFiles,
+            _ when path.StartsWith("/api/files/") && FilesGate() is { } refusedFiles => refusedFiles,
             ("GET", "/api/files/thumb") => await WebFilesThumb(query.GetValueOrDefault("path") ?? "", int.TryParse(query.GetValueOrDefault("w"), out var thumbWidth) ? thumbWidth : 256),
             ("GET", _) when path.StartsWith("/api/files/") => WebFilesGet(path["/api/files/".Length..], query),
             ("POST", _) when path.StartsWith("/api/files/") => WebFilesPost(path["/api/files/".Length..], query, body),
-            ("GET", "/api/pc/files" or "/api/pc/file") when FilesGate(query) is { } refused => refused,
+            ("GET", "/api/pc/files" or "/api/pc/file") when FilesGate() is { } refused => refused,
             ("GET", "/api/pc/files") => await Dispatcher.InvokeAsync(() => WebPcFiles(query.GetValueOrDefault("dir") ?? "")),
             ("GET", "/api/pc/file") => await Dispatcher.InvokeAsync(() => WebPcFile(query.GetValueOrDefault("path") ?? "")),
             ("GET", "/api/terminal") => await Dispatcher.InvokeAsync(() => WebTerminal(query.GetValueOrDefault("since"))),
@@ -1047,7 +1049,7 @@ public partial class MainWindow
                 await Get("/api/none", "smoke@example.com", "POST", "https://home.tail0000.ts.net") != 404 ||
                 await Get("/api/none", "smoke@example.com", "POST", "https://evil.example") != 403)
                 return Fail("the owner, others, and the tailnet's origins");
-            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await FileLockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
+            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);

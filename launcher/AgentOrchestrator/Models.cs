@@ -416,6 +416,11 @@ internal sealed class AppSettings
     // base64; null = no password, so the web app's file routes answer NoPassword. Device-only, never synced.
     public string? FilePasswordHash { get; set; }
     public string? FilePasswordSalt { get; set; }
+    // The web app lock (MainWindow.FileAccess.cs): on, every web app route but WebLockGate's exempt ones asks for the token that
+    // the password or the PIN (4-8 digits; its hash and salt as the password's) unlocks. Device-only, never synced.
+    public bool WebLock { get; set; }
+    public string? PinHash { get; set; }
+    public string? PinSalt { get; set; }
     // Start Strata (Strata.cs): its CLI ("" = strata.cmd on PATH, else the default install) and profile ("" = the first in `strata profile list`).
     public string StrataCommand { get; set; } = "";
     public string StrataProfile { get; set; } = "";

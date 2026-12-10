@@ -394,7 +394,7 @@ public partial class MainWindow
     private static bool WebNotText(string text) => text.AsSpan(0, Math.Min(text.Length, 8000)).Contains('\0');
 
     /* a chat's Files (GET /api/pc/files, /api/pc/file): the whole PC, but only while Full access is on, which gives the model the same
-       reach, and with the file access token (FilesGate). It opens at the home folder, with Home and every local drive as places. The model's limits hold here too
+       reach (FilesGate). It opens at the home folder, with Home and every local drive as places. The model's limits hold here too
        (orchestrator.py code_path): never System32 (nor through a link), a .git folder or api_key.txt, and never a network path. */
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
@@ -443,7 +443,7 @@ public partial class MainWindow
         return full;
     }
 
-    private (int, object) WebPcFiles(string dir) // behind FilesGate (MainWindow.FileAccess.cs): Full access on and the file access token
+    private (int, object) WebPcFiles(string dir) // behind FilesGate (MainWindow.FileAccess.cs): Full access on
     {
         if (WebPcPath(dir.Length == 0 ? Home : dir) is not { } full)
             return (403, new { error = "Protected folder" });
@@ -454,7 +454,7 @@ public partial class MainWindow
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
     }
 
-    private (int, object) WebPcFile(string path) // behind FilesGate (MainWindow.FileAccess.cs): Full access on and the file access token
+    private (int, object) WebPcFile(string path) // behind FilesGate (MainWindow.FileAccess.cs): Full access on
     {
         if (WebPcPath(path) is not { } full)
             return (403, new { error = "Protected file" });
@@ -608,26 +608,21 @@ public partial class MainWindow
             if (await Send("/api/pc/files") is not { Status: 403 } offPc || offPc.Body?["error"]?.ToString() != "FullAccessOff")
                 return Fail("pc/files with Full access off is not 403 FullAccessOff");
             _settings.FullAccess = true;
-            // and the file access token (MainWindow.FileAccess.cs; FileLockSmoke checks the lock itself)
-            SetFilePassword("smoke");
-            if (await Send("/api/files/unlock", new { password = "smoke" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { Length: > 0 } ft)
-                return Fail("no file access token");
-            string Pc(string route) => route + (route.Contains('?') ? "&ft=" : "?ft=") + Q(ft);
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (await Send(Pc("/api/pc/files")) is not { Status: 200, Body: { } pcHome } || pcHome["dir"]?.ToString() != home
+            if (await Send("/api/pc/files") is not { Status: 200, Body: { } pcHome } || pcHome["dir"]?.ToString() != home
                 || pcHome["roots"]!.AsArray() is var roots && (roots[0]?["path"]?.ToString() != home || !roots.Any(r => r?["path"]?.ToString() == Path.GetPathRoot(home))))
                 return Fail("pc/files does not open at the home folder with the drives");
-            if (await Send(Pc("/api/pc/files?dir=" + Q(proj))) is not { Status: 200, Body: { } pcProj } || !pcProj["entries"]!.AsArray().Any(e => e?["name"]?.ToString() == "a.txt")
-                || await Send(Pc("/api/pc/file?path=" + Q(Path.Combine(outside, "o.txt")))) is not { Status: 200, Body: { } pcFile } || pcFile["text"]?.ToString() != "secret")
+            if (await Send("/api/pc/files?dir=" + Q(proj)) is not { Status: 200, Body: { } pcProj } || !pcProj["entries"]!.AsArray().Any(e => e?["name"]?.ToString() == "a.txt")
+                || await Send("/api/pc/file?path=" + Q(Path.Combine(outside, "o.txt"))) is not { Status: 200, Body: { } pcFile } || pcFile["text"]?.ToString() != "secret")
                 return Fail("pc/files or pc/file in a folder no conversation has");
             Directory.CreateDirectory(Path.Combine(outside, ".git"));
             File.WriteAllText(Path.Combine(outside, ".git", "config"), "x");
             File.WriteAllText(Path.Combine(outside, "api_key.txt"), "k");
             foreach (var refused in new[] { Path.Combine(Environment.SystemDirectory, "drivers"), Path.Combine(outside, ".git"), @"\\localhost\c$" })
-                if ((await Send(Pc("/api/pc/files?dir=" + Q(refused)))).Status != 403)
+                if ((await Send("/api/pc/files?dir=" + Q(refused))).Status != 403)
                     return Fail($"pc/files lists {refused}");
             foreach (var refused in new[] { Path.Combine(outside, ".git", "config"), Path.Combine(outside, "api_key.txt"), Path.Combine(Environment.SystemDirectory, "drivers", "etc", "hosts") })
-                if ((await Send(Pc("/api/pc/file?path=" + Q(refused)))).Status != 403)
+                if ((await Send("/api/pc/file?path=" + Q(refused))).Status != 403)
                     return Fail($"pc/file reads {refused}");
 
             var conv = _store.Get(id)!;

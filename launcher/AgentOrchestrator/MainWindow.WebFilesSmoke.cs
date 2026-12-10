@@ -11,53 +11,102 @@ namespace AgentOrchestrator;
 
 public partial class MainWindow
 {
-    // The file access lock over the running server (WebAppSmoke, while on): no password, wrong and right ones, the token on
-    // /api/pc/files, a token from before SetPassword, and Full access off. Leaves no password and Full access as it found it.
-    private async Task<bool> FileLockSmoke(int port)
+    // The web app lock over the running server (WebAppSmoke, while on): off, routes answer without a token; no secret, unlock and
+    // the switch are refused; wrong and right passwords, PINs refused and taken; on, every route but the sign-in ones is 401 Locked
+    // without the token (an SSE stream among them) and answers with it, a PIN's too; the last secret can't go while on; a token from
+    // before a change dies; Full access off is still 403. Leaves the lock off, no password or PIN, and Full access as it found it.
+    private async Task<bool> LockSmoke(int port)
     {
-        static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: file lock: {what}"); return false; }
+        static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: lock: {what}"); return false; }
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
         Task<WebSmokeReply> Send(string path, object? json = null) => FilesSmokeSend(http, port, path, json);
         static string? Error(WebSmokeReply r) => r.Body?["error"]?.ToString();
-        var dir = "/api/pc/files?dir=" + Uri.EscapeDataString(Path.GetTempPath().TrimEnd('\\'));
+        static string Ft(string path, string token) => path + (path.Contains('?') ? '&' : '?') + "ft=" + Uri.EscapeDataString(token);
+        var temp = Uri.EscapeDataString(Path.GetTempPath().TrimEnd('\\'));
+        string[] gets = ["/api/conversations", "/api/files/list?dir=" + temp, "/api/terminal", "/api/fs/dirs?path=" + temp, "/api/pc/files?dir=" + temp];
+        var codeNew = new { folder = "not\\full" }; // 400 once past the gate: no conversation is made
         var fullAccess = _settings.FullAccess;
+        string? chat = null;
         try
         {
             _settings.FullAccess = true;
+            SetWebLock(false);
+            SetPin(null);
             SetFilePassword(null);
-            if (await Send("/api/files/state") is not { Status: 200, Body: { } state } || state["passwordSet"]?.GetValue<bool>() != false || state["fullAccess"]?.GetValue<bool>() != true)
-                return Fail($"state with no password: {(await Send("/api/files/state")).Body}");
-            if (await Send("/api/files/unlock", new { password = "x" }) is not { Status: 409 } none || Error(none) != "NoPassword" ||
-                await Send(dir) is not { Status: 409 } noneFiles || Error(noneFiles) != "NoPassword")
-                return Fail("unlock or pc/files with no password set is not 409 NoPassword");
+            if (await Send("/api/lock/state") is not { Status: 200, Body: { } state } || state["locked"]?.GetValue<bool>() != false || state["passwordSet"]?.GetValue<bool>() != false ||
+                state["pin"]?.GetValue<bool>() != false || state["password"]?.GetValue<bool>() != false || state["name"]?.ToString() != ProfileName || state["pcName"]?.ToString() != Environment.MachineName)
+                return Fail($"state with no secret: {(await Send("/api/lock/state")).Body}");
+            foreach (var path in gets)
+                if ((await Send(path)).Status != 200)
+                    return Fail($"{path} with the lock off is {(await Send(path)).Status}, not 200");
+            if (await Send("/api/unlock", new { password = "x" }) is not { Status: 409 } none || Error(none) != "NoPassword")
+                return Fail("unlock with no secret set is not 409 NoPassword");
+            if (SetWebLock(true) || _settings.WebLock || AppSettings.Load().WebLock)
+                return Fail("the lock turned on with no password or PIN");
 
-            if (!SetFilePassword("right horse") || FilePasswordButton.Content as string != "Change…" || (await Send("/api/files/state")).Body?["passwordSet"]?.GetValue<bool>() != true)
+            if (!SetFilePassword("right horse") || FilePasswordButton.Content as string != "Change…")
                 return Fail("setting the password through Settings");
-            if (await Send("/api/files/unlock", new { password = "wrong horse" }) is not { Status: 401 } wrong || Error(wrong) != "WrongPassword"
-                || !_log.ToString().Contains("Files: wrong file access password (1 in a row)"))
+            if (await Send("/api/unlock", new { password = "wrong horse" }) is not { Status: 401 } wrong || Error(wrong) != "WrongPassword"
+                || !_log.ToString().Contains("Web app: wrong password or PIN (1 in a row)"))
                 return Fail("a wrong password is not 401 WrongPassword, logged");
-            if (await Send("/api/files/unlock", new { password = "right horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { Length: 43 } token)
-                return Fail("the right password gives no token");
-            var withToken = dir + "&ft=" + Uri.EscapeDataString(token);
-            if (await Send(dir) is not { Status: 401 } locked || Error(locked) != "Locked" || (await Send(dir + "&ft=made-up")).Status != 401)
-                return Fail("pc/files without a token, or with a made-up one, is not 401 Locked");
-            if ((await Send(withToken)).Status != 200 || (await Send("/api/pc/file?path=" + Uri.EscapeDataString(Path.Combine(Path.GetTempPath(), "none.txt")) + "&ft=" + Uri.EscapeDataString(token))).Status != 404)
-                return Fail("pc/files or pc/file with the token");
+            if (SetPin("123") || SetPin("12345a") || _settings.PinHash is not null)
+                return Fail("a PIN of 3 digits or with a letter was taken");
+            if (!SetPin("2468") || await Send("/api/lock/state") is not { Body: { } both } || both["pin"]?.GetValue<bool>() != true || both["password"]?.GetValue<bool>() != true ||
+                both["passwordSet"]?.GetValue<bool>() != true || both["locked"]?.GetValue<bool>() != false)
+                return Fail($"state with a password and a PIN: {(await Send("/api/lock/state")).Body}");
+            if (!SetWebLock(true) || !AppSettings.Load().WebLock)
+                return Fail("the lock did not turn on with a password set");
 
-            SetFilePassword("right horse");
-            if ((await Send(withToken)).Status != 401)
-                return Fail("a token from before SetPassword is refused");
-            if (await Send("/api/files/unlock", new { password = "right horse" }) is not { Status: 200, Body: { } again } || again["token"]?.ToString() is not { } fresh)
-                return Fail("no token after setting the password again");
+            if (_store.Create("", "chat") is not { } conv)
+                return Fail("no chat for the stream");
+            _store.Save(conv);
+            chat = conv.Id;
+            var events = $"/api/conversation/{chat}/events";
+            foreach (var path in gets)
+                if (await Send(path) is not { Status: 401 } locked || Error(locked) != "Locked" || (await Send(Ft(path, "made-up"))).Status != 401)
+                    return Fail($"{path} with the lock on, without a token or with a made-up one, is not 401 Locked");
+            if (await Send("/api/code/new", codeNew) is not { Status: 401 } lockedNew || Error(lockedNew) != "Locked")
+                return Fail("code/new with the lock on, without a token, is not 401 Locked");
+            using (var stream = await SseClient.Open(port, events))
+                if (!stream.Head.StartsWith("HTTP/1.1 401"))
+                    return Fail($"the events stream without a token: {stream.Head.Split('\r')[0]}");
+            if ((await Send("/api/hello")).Status != 200 || await Send("/api/lock/state") is not { Status: 200, Body: { } onState } || onState["locked"]?.GetValue<bool>() != true ||
+                (await Send("/api/profile/picture")).Status == 401)
+                return Fail("hello, lock/state or profile/picture is not open with the lock on");
+
+            if (await Send("/api/unlock", new { password = "right horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { Length: 43 } token)
+                return Fail("the right password gives no token");
+            foreach (var path in gets)
+                if ((await Send(Ft(path, token))).Status != 200)
+                    return Fail($"{path} with the token is {(await Send(Ft(path, token))).Status}, not 200");
+            if (await Send(Ft("/api/code/new", token), codeNew) is not { Status: 400 })
+                return Fail("code/new with the token is not past the gate (400)");
+            using (var stream = await SseClient.Open(port, Ft(events, token)))
+                if (!stream.Head.StartsWith("HTTP/1.1 200"))
+                    return Fail($"the events stream with the token: {stream.Head.Split('\r')[0]}");
+            if (await Send("/api/unlock", new { password = "2468" }) is not { Status: 200, Body: { } byPin } || byPin["token"]?.ToString() is not { Length: 43 } pinToken ||
+                (await Send(Ft("/api/conversations", pinToken))).Status != 200)
+                return Fail("the PIN gives no token that opens the web app");
+
+            if (!SetPin(null) || SetFilePassword(null) || _settings.FilePasswordHash is null)
+                return Fail("the last secret went while the lock is on");
+            if ((await Send(Ft("/api/conversations", token))).Status != 401)
+                return Fail("a token from before a change still opens the web app");
+            if (await Send("/api/unlock", new { password = "right horse" }) is not { Status: 200, Body: { } again } || again["token"]?.ToString() is not { } fresh)
+                return Fail("no token after the change");
             _settings.FullAccess = false;
-            if (await Send(dir + "&ft=" + Uri.EscapeDataString(fresh)) is not { Status: 403 } off || Error(off) != "FullAccessOff")
+            if (await Send(Ft("/api/files/list?dir=" + temp, fresh)) is not { Status: 403 } off || Error(off) != "FullAccessOff")
                 return Fail("Full access off is not 403 FullAccessOff");
             return true;
         }
         finally
         {
             _settings.FullAccess = fullAccess;
+            SetWebLock(false);
+            SetPin(null);
             SetFilePassword(null);
+            if (chat is not null)
+                _store.Delete(chat);
         }
     }
 
@@ -107,7 +156,8 @@ public partial class MainWindow
 
             _settings.FullAccess = true;
             SetFilePassword("smoke horse");
-            if (await FilesSmokeSend(http, port, "/api/files/unlock", new { password = "smoke horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { } token)
+            SetWebLock(true); // every route asks for the token (LockSmoke checks the lock off too)
+            if (await FilesSmokeSend(http, port, "/api/unlock", new { password = "smoke horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { } token)
                 return Fail("no token");
             var ft = "&ft=" + Uri.EscapeDataString(token);
             string Q(string p) => Uri.EscapeDataString(p);
@@ -207,6 +257,7 @@ public partial class MainWindow
         finally
         {
             _settings.FullAccess = fullAccess;
+            SetWebLock(false);
             SetFilePassword(null);
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
@@ -236,7 +287,8 @@ public partial class MainWindow
 
             _settings.FullAccess = true;
             SetFilePassword("smoke horse");
-            if (await FilesSmokeSend(http, port, "/api/files/unlock", new { password = "smoke horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { } token)
+            SetWebLock(true); // every route asks for the token (LockSmoke checks the lock off too)
+            if (await FilesSmokeSend(http, port, "/api/unlock", new { password = "smoke horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { } token)
                 return Fail("no token");
             Task<WebSmokeReply> Post(string route, object? json = null, byte[]? raw = null) =>
                 FilesSmokeSend(http, port, "/api/files/" + route + (route.Contains('?') ? '&' : '?') + "ft=" + Uri.EscapeDataString(token), json, raw);
@@ -347,6 +399,7 @@ public partial class MainWindow
         finally
         {
             _settings.FullAccess = fullAccess;
+            SetWebLock(false);
             SetFilePassword(null);
             try { Directory.Delete(In("k", "sys")); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // the junction alone, never what it points to
             try { Directory.Delete(root, recursive: true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
