@@ -11,7 +11,8 @@ namespace AgentOrchestrator;
 // Skill and command completion in the Chat and Code message boxes: typing "/" or "$" and part of a name anywhere in the
 // message (at its start or after a space or new line, so never inside "src/app" or a URL) lists the matching skills (and,
 // for a "/" that starts the message, the app's commands such as /compact) above the box, each with what it does. Up/Down
-// move the highlight, Tab or Enter completes that word alone ("/name "), a click completes, Escape closes, and so does a
+// move the highlight, Tab cycles (writes the next row into the box, Shift+Tab the one before; the list stays), Enter completes
+// that word alone ("/name "), a click completes, Escape closes, and so does a
 // space or moving the caret off the word. A message that names a skill this way sends it with the turn (CurrentExtras),
 // switched on or not.
 public partial class MainWindow
@@ -25,6 +26,8 @@ public partial class MainWindow
     private ToggleButton? _skillFavorites;
     private TextBox? _skillInput;
     private int _skillIndex;
+    private bool _skillCycled; // Tab has written a row into the box: the next Tab moves on (RefreshSkillCompletion resets it)
+    private bool _skillWriting; // Tab is writing a row into the box: that change neither refilters nor closes the list
     private readonly HashSet<TextBox> _skillWatched = new();
 
     // The app's own commands ("/" only) rather than skills: /compact runs in the engine, the others in the launcher
@@ -347,6 +350,9 @@ public partial class MainWindow
 
     private void RefreshSkillCompletion(TextBox input)
     {
+        if (_skillWriting)
+            return;
+        _skillCycled = false;
         if (_skillWatched.Add(input))
         {
             input.LostKeyboardFocus += (_, _) => { if (_skillInput == input) CloseSkillCompletion(); };
@@ -492,7 +498,26 @@ public partial class MainWindow
             case Key.Up:
                 HighlightSkill(_skillIndex - 1);
                 return true;
-            case Key.Tab or Key.Enter when (Keyboard.Modifiers & ModifierKeys.Shift) == 0:
+            case Key.Tab: // cycles: the highlighted row is written into the box ("/name"), the list stays; Shift+Tab goes back
+                if (SkillRowList() is not { Count: > 0 } list)
+                    return false;
+                var back = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                if (_skillCycled || back)
+                    HighlightSkill(_skillIndex + (back ? -1 : 1));
+                _skillCycled = true;
+                if (CompletionToken(input.Text, input.CaretIndex, ArgCommands(RemoteCommands(input))) is var (start, end, head, _))
+                {
+                    var name = (string)list[_skillIndex].Tag;
+                    _skillWriting = true;
+                    try
+                    {
+                        input.Text = input.Text[..start] + head + name + input.Text[end..];
+                        input.CaretIndex = start + head.Length + name.Length;
+                    }
+                    finally { _skillWriting = false; }
+                }
+                return true;
+            case Key.Enter when (Keyboard.Modifiers & ModifierKeys.Shift) == 0:
                 if (SkillRowList() is not { Count: > 0 } rows)
                     return false; // nothing to pick (Show Favorites hid every match): the key does its usual thing
                 CompleteSkill(input, (string)rows[Math.Min(_skillIndex, rows.Count - 1)].Tag);
@@ -511,7 +536,7 @@ public partial class MainWindow
 
     private Func<bool>? _skillCompletionTest; // --ui-smoke: lets the list open without keyboard focus
 
-    // --ui-smoke: typing "/st" lists start-project (bundled); Down/Up wrap, Tab completes to "/start-project ", an exact
+    // --ui-smoke: typing "/st" lists start-project (bundled); Down/Up wrap, Enter completes to "/start-project ", Tab cycles, an exact
     // name or a second word closes the list, Escape closes it; a message naming a skill sends it. Mid-message too: "please
     // run /sta" lists it and Enter completes that word alone without sending; a second line works, a URL or path does not
     // list, a space or moving the caret off the word closes.
@@ -561,8 +586,15 @@ public partial class MainWindow
             SkillCompletionKey(CodeInput, Key.Down);
             var index = _skillRows.Children.OfType<Border>().ToList().FindIndex(b => (string)b.Tag == "start-project");
             HighlightSkill(index);
-            if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/start-project " || _skillPopup!.IsOpen)
-                return Fail($"Tab completed to '{CodeInput.Text}'");
+            if (!SkillCompletionKey(CodeInput, Key.Enter) || CodeInput.Text != "/start-project " || _skillPopup!.IsOpen)
+                return Fail($"Enter completed to '{CodeInput.Text}'");
+            // Tab cycles: each press writes the next row into the box and the list stays (same rows); Enter then completes it
+            Type("/");
+            var all = SkillRowList().Select(r => (string)r.Tag).ToList();
+            if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/" + all[0] || !_skillPopup.IsOpen ||
+                !SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/" + all[1] || SkillRowList().Count != all.Count ||
+                !SkillCompletionKey(CodeInput, Key.Enter) || CodeInput.Text != "/" + all[1] + " " || _skillPopup.IsOpen)
+                return Fail($"Tab cycling over [{string.Join(",", all.Take(2))}] gave '{CodeInput.Text}', open {_skillPopup.IsOpen}");
             Type("/start-project");
             if (_skillPopup.IsOpen)
                 return Fail("an exact name still lists");
@@ -570,13 +602,13 @@ public partial class MainWindow
             if (!_skillPopup.IsOpen || !SkillCompletionKey(CodeInput, Key.Escape) || _skillPopup.IsOpen)
                 return Fail("Escape does not close");
             Type("/comp");
-            if (!_skillPopup.IsOpen || !SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/compact ")
+            if (!_skillPopup.IsOpen || !SkillCompletionKey(CodeInput, Key.Enter) || CodeInput.Text != "/compact ")
                 return Fail($"'/comp' completed to '{CodeInput.Text}'");
             Type("/pony");
-            if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/ponytail " || !_skillPopup.IsOpen || SkillRowList().Count != 4)
+            if (!SkillCompletionKey(CodeInput, Key.Enter) || CodeInput.Text != "/ponytail " || !_skillPopup.IsOpen || SkillRowList().Count != 4)
                 return Fail($"'/pony' completed to '{CodeInput.Text}' without listing its 4 levels");
             Type("/ponytail u");
-            if (!SkillCompletionKey(CodeInput, Key.Tab) || CodeInput.Text != "/ponytail ultra " || _skillPopup.IsOpen)
+            if (!SkillCompletionKey(CodeInput, Key.Enter) || CodeInput.Text != "/ponytail ultra " || _skillPopup.IsOpen)
                 return Fail($"'/ponytail u' completed to '{CodeInput.Text}'");
             Type("/clear ");
             if (_skillPopup.IsOpen)
@@ -606,7 +638,7 @@ public partial class MainWindow
             if (!Lists("start-project"))
                 return Fail("a word with text after it does not list");
             HighlightSkill(_skillRows.Children.OfType<Border>().ToList().FindIndex(b => (string)b.Tag == "start-project"));
-            Press(Key.Tab);
+            Press(Key.Enter);
             if (CodeInput.Text != "run /start-project on this repo" || CodeInput.CaretIndex != 19)
                 return Fail($"the text after the word became '{CodeInput.Text}' (caret {CodeInput.CaretIndex})");
             Type("fix this /sta", " now");

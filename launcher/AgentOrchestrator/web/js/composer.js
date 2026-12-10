@@ -28,6 +28,9 @@ export function slashPop(text, opts, commands) {
     hidden: on ? slashMatches(text, opts.skills).filter(r => r.kind === 'skill').length - skills.length : 0 };
 }
 
+// Tab's next row in the / list (n rows): the first press takes the first row (Shift: the last), then each moves on, wrapping.
+export const cycleIndex = (i, n, back) => i < 0 ? (back ? n - 1 : 0) : (i + (back ? -1 : 1) + n) % n;
+
 // The ↑↓ swap: the ratio flipped (portrait ⇄ landscape) and the typed boxes swapped.
 export const swapBody = g => ({ imageGen: { aspect: flipRatio(g.aspect), width: g.height > 0 ? g.height : 0, height: g.width > 0 ? g.width : 0 } });
 
@@ -280,13 +283,15 @@ if (typeof document !== 'undefined') {
   }
 
   // The / list: the PC's commands, then SKILLS (FAVORITE SKILLS with Show Favorites on), and the Show Favorites chip at the bottom left.
+  let cyc = -1; // the row Tab last wrote into the box; -1 until Tab is pressed (typing redraws the list and resets it)
   function drawPop() {
+    cyc = -1;
     if (!commands.length) loadCommands(); // the first fetch failed: try again, the next keystroke redraws
     const p = slashPop(box.value, opts, commands);
     pop.classList.toggle('hidden', !p || !p.commands.length && !p.skills.length && !p.on);
     if (!p) return;
     const { on, skills, hidden } = p;
-    const pick = r => h('button', { onclick: () => { box.value = r.insert; box.focus(); box.dispatchEvent(new Event('input')); } }, h('b', null, '/' + r.name), h('small', null, r.help));
+    const pick = r => h('button', { 'data-insert': r.insert, onclick: () => { box.value = r.insert; box.focus(); box.dispatchEvent(new Event('input')); } }, h('b', null, '/' + r.name), h('small', null, r.help));
     const favs = h('button', { class: 'chip skillfav' + (on ? ' on' : ''), 'aria-pressed': String(on),
       onpointerdown: e => e.preventDefault(), // the box keeps its focus (and the list stays)
       onclick: () => set({ favoritesOnly: !on }).then(drawPop) }, icon('star', 'ic sm'), ' Show Favorites');
@@ -328,10 +333,19 @@ if (typeof document !== 'undefined') {
   box.addEventListener('input', drawPop);
   box.addEventListener('focus', () => { if (!opts) refresh(); });
   box.addEventListener('keydown', e => {
+    const rows = pop.classList.contains('hidden') ? [] : [...pop.querySelectorAll('button[data-insert]')];
+    if (e.key === 'Tab' && rows.length) { // cycles: the row is written into the box ("/name"), the list stays; Enter then picks it
+      e.preventDefault();
+      cyc = cycleIndex(cyc, rows.length, e.shiftKey);
+      rows.forEach((b, i) => b.classList.toggle('hl', i === cyc));
+      rows[cyc].scrollIntoView({ block: 'nearest' });
+      box.value = '/' + rows[cyc].dataset.insert.trim().slice(1); // not an input event: the list keeps its rows
+      return;
+    }
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
     e.preventDefault();
-    const first = pop.classList.contains('hidden') ? null : pop.querySelector('button');
-    if (first) first.click(); else send();
+    const row = rows[Math.max(cyc, 0)];
+    if (row) row.click(); else send();
   });
   sendBtn.addEventListener('click', () => send());
   const codeBox = $('#codebox'), codeSend = $('#codesend');

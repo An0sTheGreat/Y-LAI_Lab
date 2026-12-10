@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, slashPop, sendPayload, swapBody, drawGranted, pickerModel, engineClass } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, slashPop, sendPayload, swapBody, drawGranted, pickerModel, engineClass, cycleIndex } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -156,4 +156,13 @@ test("the / pop-up's sections: the PC's commands, then skills; closed until the 
   assert.deepEqual([p.commands.map(r => r.name), p.skills.map(r => r.name), p.on, p.hidden], [['compact'], ['debug', 'Ponytail', 'review'], false, 0]);
   assert.equal(slashPop('/', null, commands), null);
   assert.deepEqual(slashPop('/', { skills: [{ name: 'review', favorite: true }, { name: 'debug' }], favoritesOnly: true }, commands).hidden, 1);
+});
+
+test('Tab cycles the / list: first row, then on, wrapping; Shift+Tab goes back', () => {
+  assert.equal(cycleIndex(-1, 3, false), 0);
+  assert.equal(cycleIndex(0, 3, false), 1);
+  assert.equal(cycleIndex(2, 3, false), 0);
+  assert.equal(cycleIndex(-1, 3, true), 2);
+  assert.equal(cycleIndex(0, 3, true), 2);
+  assert.equal(cycleIndex(-1, 1, false), 0);
 });

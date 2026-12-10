@@ -10,8 +10,10 @@ sections without the headings show as they are.
 ### Desktop App
 - Updates are checked as soon as the app starts (then every 6 hours), so a new version shows right away.
 - Opening the app while it sits in the tray (the taskbar or Start menu) brings that window back instead of starting a second copy.
+- Typing / in the message box: Tab cycles through the list, writing each skill into the box (Shift+Tab goes back); Enter picks it.
 - Synced and Remote can be switched while a reply is running; the reply carries on. Local still waits, since it restarts the app.
 ### Web App
+- Typing / lists the skills and commands; Tab writes the next one into the box (Shift+Tab the one before) and Enter picks it.
 - A picture opened full screen from a chat or Images now fits the screen instead of being cut off.
 
 ## 1324fba — 2026-12-10
