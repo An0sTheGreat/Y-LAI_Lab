@@ -204,7 +204,7 @@ public partial class MainWindow
         {
             (UsageStats.Short(stats.Lifetime), "Lifetime tokens"), (UsageStats.Short(stats.Peak), "Peak tokens"),
             (UsageStats.Duration(stats.LongestTaskSeconds), "Longest task"), (Days(stats.LongestStreak), "Longest streak"),
-            (Days(stats.CurrentStreak(DateTime.Today)), "Current streak"), (stats.Daily.Count(d => d.Value > 0).ToString(), "Active days"),
+            (Days(stats.CurrentStreak(DateTime.Today)), "Current streak"), (stats.ActiveDayCount.ToString(), "Active days"),
         })
         {
             var big = Text(value, size: 22, weight: FontWeights.SemiBold);
@@ -231,9 +231,14 @@ public partial class MainWindow
     // The window's name box as the profile name: on Enter, on leaving the box and on closing the window.
     private void SaveProfileName()
     {
-        if (_profileName is not { } box || box.Text.Trim() == ProfileName)
-            return;
-        _settings.ProfileName = box.Text.Trim();
+        if (_profileName is { } box && box.Text.Trim() != ProfileName)
+            SetProfileName(box.Text);
+    }
+
+    // The profile name (blank: the Windows user name), from the window's box or POST /api/profile.
+    private void SetProfileName(string name)
+    {
+        _settings.ProfileName = name.Trim();
         _settings.ProfileChanged = DateTime.UtcNow;
         _settings.Save();
         RefreshProfile();
@@ -243,6 +248,7 @@ public partial class MainWindow
     private TextBlock? _creditLine; // the Profile page's OpenRouter credit line
     private decimal? _credit; // the last figure, kept through failures
     private bool _creditBusy, _creditAgain, _creditViaKey;
+    internal Func<string, Task<decimal?>>? _webCredit; // GET /api/profile's credit lookup; --webapp-smoke stubs it, never OpenRouter (null: FetchCreditAsync)
 
     private static string? OpenRouterKey => Environment.GetEnvironmentVariable(ImageKeyEnv) is { Length: > 0 } key ? key : null;
 
@@ -262,12 +268,7 @@ public partial class MainWindow
         string? problem = null;
         try
         {
-            decimal? got = null;
-            if (!_creditViaKey)
-                try { got = await RemoteCatalog.FetchCreditAsync(_remoteHttp, "credits", key, CancellationToken.None); }
-                catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Forbidden) { _creditViaKey = true; }
-            if (_creditViaKey)
-                got = await RemoteCatalog.FetchCreditAsync(_remoteHttp, "key", key, CancellationToken.None);
+            var got = await FetchCreditAsync(key);
             if (got is null)
                 problem = _creditViaKey ? "This key has no credit limit, and OpenRouter shows the account's credit only to a management key."
                     : "OpenRouter's reply had no credit figure.";
@@ -291,6 +292,15 @@ public partial class MainWindow
         }
     }
 
+    // The account's credit (/credits); on its 403, the key's own limit left (/key) from then on. null: the reply had no figure.
+    private async Task<decimal?> FetchCreditAsync(string key)
+    {
+        if (!_creditViaKey)
+            try { return await RemoteCatalog.FetchCreditAsync(_remoteHttp, "credits", key, CancellationToken.None); }
+            catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.Forbidden) { _creditViaKey = true; }
+        return await RemoteCatalog.FetchCreditAsync(_remoteHttp, "key", key, CancellationToken.None);
+    }
+
     private static string Days(int n) => n == 1 ? "1 day" : $"{n} days";
 
     // One square per day, a column per week (oldest left), on a darker well: a day with use is shaded by its share of the busiest
@@ -299,12 +309,12 @@ public partial class MainWindow
     {
         var grid = new UniformGrid { Rows = 7, Columns = weeks, HorizontalAlignment = HorizontalAlignment.Center };
         var today = DateTime.Today;
-        var start = today.AddDays(-(int)today.DayOfWeek - 7 * (weeks - 1)); // a Sunday
-        var max = Math.Max(1, Enumerable.Range(0, weeks * 7).Select(i => stats.Daily.GetValueOrDefault(UsageStats.Key(start.AddDays(i)))).Max());
+        var days = HeatmapDays(weeks);
+        var max = Math.Max(1, days.Max(d => stats.Daily.GetValueOrDefault(UsageStats.Key(d))));
         for (var row = 0; row < 7; row++)
             for (var col = 0; col < weeks; col++)
             {
-                var day = start.AddDays(col * 7 + row);
+                var day = days[col * 7 + row];
                 var tokens = stats.Daily.GetValueOrDefault(UsageStats.Key(day));
                 var cell = new Border { Width = 8, Height = 8, Margin = new Thickness(1.25), CornerRadius = new CornerRadius(2),
                     ToolTip = day > today ? null : $"{day:ddd d MMM yyyy}: {tokens:N0} tokens" };
@@ -327,6 +337,14 @@ public partial class MainWindow
         return well;
     }
 
+    // The heatmap's days, a column of 7 per week from a Sunday, the last column this week's (GET /api/profile sends them too).
+    private static List<DateTime> HeatmapDays(int weeks)
+    {
+        var today = DateTime.Today;
+        var start = today.AddDays(-(int)today.DayOfWeek - 7 * (weeks - 1)); // a Sunday
+        return Enumerable.Range(0, weeks * 7).Select(i => start.AddDays(i)).ToList();
+    }
+
     private void ChoosePicture()
     {
         var dialog = new OpenFileDialog { Title = "Choose a profile picture", Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.gif|All files|*.*" };
@@ -335,7 +353,8 @@ public partial class MainWindow
     }
 
     // Copies the picture into the data folder, so moving or deleting the original keeps it; null removes it.
-    private void SetPicture(string? source)
+    // `quiet`: no desktop toasts (the web route answers the caller itself).
+    private void SetPicture(string? source, bool quiet = false)
     {
         try
         {
@@ -354,8 +373,9 @@ public partial class MainWindow
             _pictureFrom = null; // reload even when the path is the same
             if (path.Length > 0 && LoadPicture() is null)
             {
-                Toast("That file isn't a picture this app can show", "#FF667A");
-                SetPicture(null);
+                if (!quiet)
+                    Toast("That file isn't a picture this app can show", "#FF667A");
+                SetPicture(null, quiet);
                 return;
             }
             RefreshProfile();
@@ -363,7 +383,8 @@ public partial class MainWindow
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Toast($"Couldn't save the picture: {e.Message}", "#FF667A");
+            if (!quiet)
+                Toast($"Couldn't save the picture: {e.Message}", "#FF667A");
         }
     }
 

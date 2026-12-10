@@ -92,6 +92,8 @@ internal sealed class UsageStats
 
     public void AddTask(TimeSpan elapsed) => LongestTaskSeconds = Math.Max(LongestTaskSeconds, elapsed.TotalSeconds);
 
+    public int ActiveDayCount => Daily.Count(d => d.Value > 0);
+
     public long Peak => Daily.Values.DefaultIfEmpty(0).Max();
 
     public int LongestStreak

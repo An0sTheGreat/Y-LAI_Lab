@@ -10,6 +10,7 @@ sections without the headings show as they are.
 ### Web App
 - File browser: double-tap or double-click opens pictures full screen and text files in the editor; thumbnails have a size control; Hidden items has its own button.
 - On an iPad and in Remote mode, Settings opens as a window like the desktop app's, with its sections down the left.
+- Profile: tap your name at the foot of the menu for your picture, name, OpenRouter credit, usage, a year of token activity and your PCs; a window on an iPad and in Remote mode, a card on a phone.
 
 ## 7d5fc07 — 2026-12-09
 ### Desktop App

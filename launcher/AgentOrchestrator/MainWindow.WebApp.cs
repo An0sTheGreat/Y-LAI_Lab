@@ -424,6 +424,9 @@ public partial class MainWindow
             ("POST", "/api/skills/new") => await Dispatcher.InvokeAsync(() => WebNewSkill(WebBody(body))),
             ("POST", "/api/skills/save") => await Dispatcher.InvokeAsync(() => WebSaveSkill(WebBody(body))),
             ("GET", "/api/usage") => await Dispatcher.InvokeAsync(WebUsage),
+            ("GET", "/api/profile") => await await Dispatcher.InvokeAsync(WebProfile),
+            ("POST", "/api/profile") => await Dispatcher.InvokeAsync(() => WebProfileSet(WebBody(body))),
+            ("POST", "/api/profile/picture") => await Dispatcher.InvokeAsync(() => WebProfilePictureSet(contentType, body)),
             ("POST", "/api/picture/delete") => WebPicturePath(WebField(WebBody(body), "path"), ["images"]) is { } picture && File.Exists(picture)
                 ? await Dispatcher.InvokeAsync(() => { ShredPictures([picture]); return File.Exists(picture) ? (409, (object)new { error = "Couldn't delete it (in use on the PC?)" }) : (200, (object)new { ok = true }); }) : WebNotFound,
             ("GET", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposer(await WebSharedImageModels(), query.GetValueOrDefault("id"))),
@@ -776,8 +779,11 @@ public partial class MainWindow
         version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "", shell = WebServer.Shell,
         primary = _settings.ShareModels, // the primary PC (shares its models): ★ in the phone's PC switcher
         profile = ProfileName, // the profile (synced across the account's PCs): the phone's panel foot shows its name and picture
-        picture = _settings.ProfilePicture.Length > 0 && File.Exists(_settings.ProfilePicture) ? ProfileStamp.Ticks.ToString() : "",
+        picture = WebPictureStamp,
     };
+
+    // The picture's version for its URL (?v=), changing with each new one; "" without one.
+    private string WebPictureStamp => _settings.ProfilePicture.Length > 0 && File.Exists(_settings.ProfilePicture) ? ProfileStamp.Ticks.ToString() : "";
 
     // GET /api/profile/picture: the profile's picture as the PC's sidebar shows it (160 px wide, PNG); none: 404 (the phone shows the initial).
     private (int, object) WebProfilePicture() => OwnProfile().Png is { Length: > 0 } png

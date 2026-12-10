@@ -190,18 +190,17 @@ public partial class MainWindow
         {
             panel.Children.Add(Text($"Signed in as {(state.Login.Length > 0 ? state.Login : "your Tailscale account")} · this PC {state.Self!.Name}" +
                 (state.Self.Ip is { } ip ? $" ({ip})" : "")));
-            var mine = state.Mine.OrderByDescending(p => p.Online).ThenBy(p => p.Name).ToList();
+            var mine = TailnetPcs(state);
             if (mine.Count == 0)
                 panel.Children.Add(Text("No other PC on this account yet: sign in with it on your other PCs."));
             foreach (var pc in mine)
             {
-                var shared = pc.Ip?.ToString() == _settings.ShareHost && _settings.ShareHost.Length > 0;
                 var row = new TextBlock { FontSize = 11.5, Margin = new Thickness(0, 1, 0, 1), TextTrimming = TextTrimming.CharacterEllipsis };
                 row.Inlines.Add(new System.Windows.Documents.Run("● ") { Foreground = pc.Online ? new SolidColorBrush(Color.FromRgb(0x3C, 0xBB, 0x72)) : Brushes.Gray });
                 var name = new System.Windows.Documents.Run(pc.Name);
                 name.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextPrimary");
                 row.Inlines.Add(name);
-                var note = new System.Windows.Documents.Run($"  {pc.Ip}{(pc.Online ? "" : " · offline")}{(shared ? " · connected, sharing its models" : "")}");
+                var note = new System.Windows.Documents.Run($"  {pc.Ip}{(pc.Note.Length > 0 ? " · " + pc.Note : "")}");
                 note.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Muted");
                 row.Inlines.Add(note);
                 panel.Children.Add(row);
@@ -221,6 +220,12 @@ public partial class MainWindow
         panel.Children.Add(buttons);
         return panel;
     }
+
+    // The account's other PCs as the Profile lists them, online first; the note "offline" and/or "connected, sharing its models".
+    private List<(string Name, string Ip, bool Online, string Note)> TailnetPcs(Tailscale.State state) =>
+        state.Mine.OrderByDescending(p => p.Online).ThenBy(p => p.Name).Select(pc => (pc.Name, pc.Ip?.ToString() ?? "", pc.Online,
+            string.Join(" · ", new[] { pc.Online ? "" : "offline", _settings.ShareHost.Length > 0 && pc.Ip?.ToString() == _settings.ShareHost ? "connected, sharing its models" : "" }
+                .Where(n => n.Length > 0)))).ToList();
 
     private async Task SignInTailnetAsync()
     {
