@@ -287,3 +287,49 @@ test("the explorer's CSS is all under #view-files (its class names are the shell
   }
   assert.ok(rules > 40, String(rules));
 });
+
+test('onPcSwitch: another PC aborts every upload and drops the folder, the selection and the clip', () => {
+  const ctls = [new AbortController(), new AbortController()];
+  const state = { dir: 'C:\\x', transfers: new Set(ctls), sel: new Set(['a']), anchor: 'a', focus: 'a', clip: { cut: true, paths: ['C:\\x\\a'] }, sort: { key: 'size', dir: -1 } };
+  files.onPcSwitch(state);
+  assert.ok(ctls.every(c => c.signal.aborted));
+  assert.equal(state.transfers.size, 0);
+  assert.deepEqual([state.dir, state.sel.size, state.anchor, state.focus, state.clip], [null, 0, null, null, null]);
+  assert.deepEqual(state.sort, { key: 'size', dir: -1 }); // this device's choice stays
+  assert.match(js, /addEventListener\('ao:pc', \(\) => \{\s*onPcSwitch\(state\)/);
+});
+
+test('single: a save while one runs is dropped (a double Ctrl+S met its own save as Stale); busy around each run', async () => {
+  let release, runs = 0;
+  const busy = [];
+  const save = files.single(() => { runs++; return new Promise(r => { release = r; }); }, b => busy.push(b));
+  const first = save(), second = save();
+  assert.equal(runs, 1);
+  assert.equal(await second, undefined);
+  release('done');
+  assert.equal(await first, 'done');
+  save(); release();
+  assert.equal(runs, 2);
+  assert.deepEqual(busy, [true, false, true]);
+  assert.match(js, /const save = single\(/); // the editor's Save and Ctrl+S both go through it
+});
+
+test('prune: a search keeps only the shown items chosen; a hidden focus goes, so Enter opens nothing', () => {
+  const s = files.prune({ sel: new Set(['a', 'b', 'c']), anchor: 'b', focus: 'c' }, ['a', 'd']);
+  assert.deepEqual([[...s.sel], s.anchor, s.focus], [['a'], null, null]);
+  assert.deepEqual(files.prune({ sel: new Set(['a']), anchor: 'a', focus: 'a' }, ['a']), { sel: new Set(['a']), anchor: 'a', focus: 'a' });
+});
+
+test('sortRows, sortPick: the Sort menu ticks the key and the direction; a pick changes one of them', () => {
+  const rows = files.sortRows({ key: 'date', dir: -1 });
+  assert.deepEqual(rows.filter(r => r && r[2] === 'check').map(r => r[0]), ['sort:date', 'sort:-1']);
+  assert.deepEqual(rows.filter(r => r).map(r => r[1]), ['Name', 'Date modified', 'Type', 'Size', 'Ascending', 'Descending']);
+  assert.deepEqual(files.sortPick({ key: 'date', dir: -1 }, 'size'), { key: 'size', dir: -1 });
+  assert.deepEqual(files.sortPick({ key: 'date', dir: -1 }, '1'), { key: 'date', dir: 1 });
+  assert.match(view(), /<button [^>]*data-act="sort"[^>]*><svg class="ic"><use href="#i-sort"\/>/);
+});
+
+test('errText: the upload\'s and the editor\'s codes said plainly', () => {
+  for (const code of ['Offset', 'BadName', 'FullAccessOff', 'Stale']) assert.notEqual(files.errText({ message: code }), code, code);
+  assert.equal(files.errText({ message: 'HTTP 413', status: 413 }), 'That piece was too big');
+});

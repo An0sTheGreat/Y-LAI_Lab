@@ -111,8 +111,9 @@ export function menuItems(chosen, { clip = false, upload = false } = {}) {
 export const itemsText = paths => paths.length === 1 ? `"${paths[0].split(/[\\/]/).pop()}"` : `${paths.length} items`;
 // A refusal's words: the server's error code said plainly, else its text as it is (an IOException's message).
 const SAYS = { Exists: 'There is already an item with that name', BadName: 'Windows doesn\'t allow that name', HiddenName: 'That name is kept hidden',
-  BadPath: 'That is not a path on the PC', 'Not found': 'That is not there any more', IntoItself: 'A folder can\'t go into itself' };
-export const errText = err => SAYS[err.message] || err.message;
+  BadPath: 'That is not a path on the PC', 'Not found': 'That is not there any more', IntoItself: 'A folder can\'t go into itself',
+  Offset: 'The upload got out of step; try again', FullAccessOff: 'Full access is off on the PC (Settings > Security)', Stale: 'The file changed on the PC' };
+export const errText = err => SAYS[err.message] || (err.status === 413 ? 'That piece was too big' : err.message);
 // The names a clash meets, the first five and how many more.
 export const nameList = names => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
 // A new folder's first name: "New folder", or the next "New folder (n)" when that is taken.
@@ -187,21 +188,51 @@ export function downloadPath(dir, items) {
   return '/api/files/zip?paths=' + encodeURIComponent(items.map(i => joinPath(dir, i.name)).join('|')) + '&name=' + encodeURIComponent(name);
 }
 
+// The Sort menu (menuItems' rows): the keys, a line, the directions, the current ones ticked; acts 'sort:<key>', 'sort:1', 'sort:-1'.
+export const sortRows = ({ key, dir }) => [
+  ...[['name', 'Name'], ['date', 'Date modified'], ['type', 'Type'], ['size', 'Size']].map(([k, label]) => ['sort:' + k, label, k === key ? 'check' : null, '', false]), 0,
+  ...[[1, 'Ascending'], [-1, 'Descending']].map(([d, label]) => ['sort:' + d, label, d === dir ? 'check' : null, '', false])];
+// The sort after a Sort menu pick: a key ('name', 'date', 'type', 'size') or a direction ('1', '-1').
+export const sortPick = (sort, v) => v === '1' || v === '-1' ? { ...sort, dir: +v } : { ...sort, key: v };
+
+// The selection kept to `names` (the items still shown): a hidden anchor or focus goes too, so Enter can't open what isn't shown.
+export function prune(s, names) {
+  const on = new Set(names);
+  return { sel: new Set([...s.sel].filter(n => on.has(n))), anchor: on.has(s.anchor) ? s.anchor : null, focus: on.has(s.focus) ? s.focus : null };
+}
+
+// fn one call at a time: a call while one runs is dropped; busy(true / false) as it starts and ends. The editor's Save: a second
+// Ctrl+S sent the old mtime and met its own first save as Stale.
+export function single(fn, busy = () => {}) {
+  let running = false;
+  return async (...args) => {
+    if (running) return;
+    running = true; busy(true);
+    try { return await fn(...args); } finally { running = false; busy(false); }
+  };
+}
+
+// Another PC: nothing of the last one's stays. Its uploads stop (each transfer's AbortController), the folder, the selection and
+// the clip go (a paste would send the last PC's paths to this one).
+export function onPcSwitch(state) {
+  state.transfers.forEach(c => c.abort());
+  Object.assign(state, { dir: null, transfers: new Set(), sel: new Set(), anchor: null, focus: null, clip: null });
+}
+
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
   const { api, apiUrl, call } = await import('./api.js');
-  const { registerScreen, go, current, fail, toast, askName } = await import('./main.js');
+  const { registerScreen, go, current, fail, toast } = await import('./main.js');
   const { h, icon } = await import('./h.js');
   const view = document.getElementById('view-files'), $ = s => view.querySelector(s);
   const main = $('.main'), side = $('.side'), bar = $('.crumbs'), q = $('.search input');
 
   // The explorer's state. dir: the folder shown ('' This PC, null nothing yet); hist/at: Back and Forward; chat: the code chat's
   // folder it opened from ('' none); sel/anchor/focus: the chosen items' names (see pick); clip:
-  // what Cut or Copy took ({cut, dir, names (a Set), paths}; null nothing). 4b-2c's transfers go here too.
+  // what Cut or Copy took ({cut, dir, names (a Set), paths}; null nothing); transfers: the running uploads' AbortControllers.
   const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, view: 'details', q: '', chat: '', places: null,
-    sel: new Set(), anchor: null, focus: null, clip: null };
+    sel: new Set(), anchor: null, focus: null, clip: null, transfers: new Set() };
   let gen = 0; // bumped per listing: a late answer for a folder left since is dropped
-
   // Opens the explorer: at the open code chat's folder (code.js mirrors it on #ws), else at Home.
   function openExplorer() {
     if (current().name === 'files') return;
@@ -209,7 +240,15 @@ if (typeof document !== 'undefined') {
   }
   document.addEventListener('click', e => { if (e.target.closest('[data-files]')) openExplorer(); }); // the drawer, the Files tab
   document.addEventListener('ao:files', openExplorer); // tools.js aoOpenWorkspace('files'): the desktop's title bar in Remote
-  document.addEventListener('ao:pc', () => { state.dir = null; }); // another PC: its own places and folders
+  // Another PC: its own places and folders. The last PC's uploads stop and its editor, preview, questions and menu close (each
+  // would send to the new PC); a question still waiting answers null, as a tap outside does.
+  document.addEventListener('ao:pc', () => {
+    onPcSwitch(state); gen++;
+    queue = Promise.resolve(); tx?.remove(); tx = null;
+    view.querySelectorAll('.ask').forEach(d => d.click());
+    view.querySelectorAll('.overlay').forEach(o => o.remove());
+    closeMenu();
+  });
 
   // An error: Full access off shows its message in place of the folder; a bad or missing path is a toast, the explorer stays put.
   function failed(err) {
@@ -245,7 +284,9 @@ if (typeof document !== 'undefined') {
     state.q = q.value = '';
     Object.assign(state, { sel: new Set(), anchor: null, focus: null });
     render();
+    navAt = Date.now();
   }
+  let navAt = 0; // when a folder last opened: a tap that soon after is a double-tap's second, not a pick in the new folder
   const refresh = async () => { if (await loadPlaces() && await load(state.dir)) render(); };
 
   // The items on screen: the search's matches, sorted (folders first).
@@ -353,9 +394,9 @@ if (typeof document !== 'undefined') {
           btn('iconbtn', 'Next (→)', 'fwd', () => step(1))],
         btn('btn', 'Download', 'download', () => download(dir, [x]), 'Download')),
       h('div', { class: 'pv' }, h('img', { alt: x.name, src: apiUrl(downloadPath(dir, [x])) })));
+      o.focus(); // the pressed Prev / Next is gone with the redraw: the keys reach the overlay again
     }
     draw();
-    o.focus();
   }
 
   // The editor: a text file in the mono font; Save (Ctrl+S) asks Overwrite / Reload when the file changed on the PC meanwhile.
@@ -371,21 +412,23 @@ if (typeof document !== 'undefined') {
     ta.value = kept;
     ta.addEventListener('input', mark);
     const stale = () => ask('Changed on the PC', `${item.name} changed on the PC after you opened it.`, [['Reload', 'reload'], ['Overwrite', 'overwrite']]);
-    async function save() {
+    // One save at a time (Save disabled meanwhile); a saved file's new size and date show in the folder behind.
+    const saveBtn = btn('btn', 'Save (Ctrl+S)', 'save', () => save(), 'Save');
+    const save = single(async () => {
       const text = ta.value;
       try {
         const done = await saveText(path, text, mtime, b => post('/api/files/save', b), stale);
         if (done === 'reload') take(await textOf());
-        else if (done) { kept = text; mtime = done.mtime; mark(); toast(`Saved ${item.name}`); }
-      } catch (err) { if (err.status === 400) toast(errText(err)); else failed(err); }
+        else if (done) { kept = text; mtime = done.mtime; mark(); toast(`Saved ${item.name}`); if (state.dir === dir) refresh(); }
+      } catch (err) { if (err.status === 400 || err.status === 409) toast(errText(err)); else failed(err); } // 409: Stale again on Overwrite
       ta.focus(); // back from a question, so Escape and Ctrl+S reach the editor again
-    }
+    }, b => { saveBtn.disabled = b; });
     const close = async () => {
       if (dirty.hidden || await ask('Discard changes?', `Your changes to ${item.name} haven't been saved.`, [['Discard', true, 'danger'], ['Keep editing', null]])) o.remove();
       else ta.focus();
     };
     const o = overlay(h('div', { class: 'ohead' }, btn('iconbtn', 'Close (Esc)', 'back', close), icon('codefile', 'ic sm fi-code'), h('b', null, item.name),
-      h('span', { class: 'path' }, path), h('span', { class: 'grow' }), dirty, btn('btn', 'Save (Ctrl+S)', 'save', save, 'Save')), ta, e => {
+      h('span', { class: 'path' }, path), h('span', { class: 'grow' }), dirty, saveBtn), ta, e => {
       if (e.key === 'Escape') close();
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
     });
@@ -399,10 +442,11 @@ if (typeof document !== 'undefined') {
   main.addEventListener('click', e => {
     if (held) return;
     const key = e.target.closest('th[data-sort]')?.dataset.sort;
-    if (key) { state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : 1 }; save(); return render(); }
+    if (key) return sortBy({ key, dir: state.sort.key === key ? -state.sort.dir : 1 });
     const name = e.target.closest('[data-name]')?.dataset.name;
     if (name == null) { if (!banded) { state.sel = new Set(); paint(); } return; }
     const mods = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey };
+    if (pointer === 'touch' && Date.now() - navAt < 350) return;
     if (pointer === 'touch' && byName(name)?.dir && !mods.ctrl && !mods.shift) return openItem(byName(name));
     Object.assign(state, pick(shown().map(i => i.name), state, name, mods));
     paint();
@@ -498,20 +542,24 @@ if (typeof document !== 'undefined') {
   side.addEventListener('click', e => { const b = e.target.closest('button[data-path]'); if (b) { side.classList.remove('open'); openDir(b.dataset.path); } });
 
   // A question in the view: `text` and a button per [label, value, cls] (ghost buttons, the last a plain one); resolves to the pressed
-  // button's value, null for Escape or a tap outside.
-  function ask(title, text, buttons) {
+  // button's value, null for Escape or a tap outside. With `field` (its first text) it asks for a name instead: Enter or a truthy
+  // button resolves to the typed name.
+  function ask(title, text, buttons, field) {
     return new Promise(resolve => {
-      const done = v => { dlg.remove(); document.removeEventListener('keydown', esc, true); resolve(v); };
+      const done = v => { dlg.remove(); document.removeEventListener('keydown', esc, true); resolve(input && v ? input.value.trim() : v); };
       const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+      const input = field != null && h('input', { value: field, maxlength: '200', spellcheck: 'false', 'aria-label': title, onkeydown: e => { if (e.key === 'Enter') done(true); } });
       const dlg = h('div', { class: 'ask', onclick: e => { if (e.target === dlg) done(null); } },
-        h('div', { class: 'box', role: 'dialog', 'aria-label': title }, h('h4', null, title), h('p', null, text),
+        h('div', { class: 'box', role: 'dialog', 'aria-label': title }, h('h4', null, title), text && h('p', null, text), input,
           h('div', { class: 'btns' }, buttons.map(([label, value, cls], i) =>
             h('button', { class: 'btn ' + (cls ?? (i === buttons.length - 1 ? '' : 'ghost')), onclick: () => done(value) }, label)))));
       document.addEventListener('keydown', esc, true);
       view.append(dlg);
-      dlg.querySelector('.btns button:last-child').focus();
+      if (input) { input.focus(); input.select(); } else dlg.querySelector('.btns button:last-child').focus();
     });
   }
+  // New folder's and Rename's name, in the view (main.js's name sheet centred on the whole window, over the places).
+  const askName = (title, value, yes) => ask(title, null, [['Cancel', null], [yes, true]], value);
   const clashAsk = names => ask('Replace or skip?', 'The destination already has: ' + nameList(names), [['Replace', 'replace'], ['Skip', 'skip'], ['Keep both', 'both']]);
   const sure = (lead, paths) => ask('Delete for good?', `${lead}Delete ${itemsText(paths)} for good? This can't be undone.`, [['Cancel', null], ['Delete', true, 'danger']]);
   const post = (path, body) => api.post(path, body);
@@ -564,26 +612,35 @@ if (typeof document !== 'undefined') {
     copy: () => take(false),
     paste: () => paste(state.dir),
     pasteinto: () => { const f = only(); if (f?.dir) paste(joinPath(state.dir, f.name)); },
-    rename: () => {
+    rename: async () => {
       const dir = state.dir, item = only();
       if (!dir || !item) return;
-      askName('Rename', item.name, name => name && name !== item.name && attempt(async () => {
+      const name = await askName('Rename', item.name, 'Rename');
+      if (name && name !== item.name) attempt(async () => {
         await post('/api/files/rename', { path: joinPath(dir, item.name), name });
         chose(name);
-      }), 'Rename');
+      });
     },
-    newfolder: () => {
+    newfolder: async () => {
       const dir = state.dir;
       if (!dir) return;
-      askName('New folder', newFolderName(state.items.map(i => i.name)), name => name && attempt(async () => {
+      const name = await askName('New folder', newFolderName(state.items.map(i => i.name)), 'Create');
+      if (name) attempt(async () => {
         await post('/api/files/mkdir', { path: joinPath(dir, name) });
         chose(name);
-      }), 'Create');
+      });
     },
+    sort: () => { const r = $('[data-act="sort"]').getBoundingClientRect(); showMenu(sortRows(state.sort), r.left, r.bottom + 4); },
     delete: () => remove(false),
     purge: () => remove(true),
   };
-  view.addEventListener('click', e => { const act = e.target.closest('[data-act]')?.dataset.act; if (Object.hasOwn(ACTS, act)) ACTS[act](); });
+  // A sort from the Sort menu or a column heading (one state.sort, kept on this device).
+  const sortBy = sort => { state.sort = sort; save(); render(); };
+  view.addEventListener('click', e => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (Object.hasOwn(ACTS, act)) ACTS[act]();
+    else if (act?.startsWith('sort:')) sortBy(sortPick(state.sort, act.slice(5)));
+  });
 
   // The context menu: a right-click, or a 500 ms press on a phone. On an item it picks it first (a selection it is in stays), in the
   // empty space it clears the selection; its rows are [data-act] buttons, so the click above runs them. Escape, a press outside or a
@@ -596,10 +653,15 @@ if (typeof document !== 'undefined') {
     if (name == null) state.sel = new Set();
     else if (!state.sel.has(name)) Object.assign(state, pick(shown().map(i => i.name), state, name));
     paint();
+    showMenu(menuItems(chosen(), { clip: state.clip, upload: Object.hasOwn(ACTS, 'upload') }), x, y);
+  }
+  // A menu of `rows` (menuItems' shape; no icon leaves its space) at x, y.
+  function showMenu(rows, x, y) {
+    closeMenu();
     menu = h('div', { class: 'menu', role: 'menu', onclick: e => { if (e.target.closest('button')) closeMenu(); } },
-      menuItems(chosen(), { clip: state.clip, upload: Object.hasOwn(ACTS, 'upload') }).map(row => row
+      rows.map(row => row
         ? h('button', { role: 'menuitem', class: row[0] === 'delete' ? 'danger' : null, dataset: { act: row[0] }, disabled: row[4] },
-          icon(row[2], 'ic sm'), h('span', null, row[1]), row[3] && h('kbd', null, row[3]))
+          row[2] ? icon(row[2], 'ic sm') : h('i', { class: 'ic sm' }), h('span', null, row[1]), row[3] && h('kbd', null, row[3]))
         : h('hr')));
     view.append(menu);
     const v = view.getBoundingClientRect(); // kept 8px inside the view
@@ -691,7 +753,7 @@ if (typeof document !== 'undefined') {
     }
   }
 
-  q.addEventListener('input', () => { state.q = q.value; render(); });
+  q.addEventListener('input', () => { state.q = q.value; Object.assign(state, prune(state, shown().map(i => i.name))); render(); });
   // A phone folds the search to its icon: a tap opens it, leaving it empty folds it again.
   $('.search').addEventListener('click', () => { $('.search').classList.add('open'); q.focus(); });
   q.addEventListener('blur', () => { if (!q.value) $('.search').classList.remove('open'); });

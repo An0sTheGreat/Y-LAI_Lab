@@ -1402,6 +1402,8 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .ask .box { width: min(380px, calc(100% - 32px)); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
 #view-files .ask h4 { margin: 0 0 6px; font-size: 14px; }
 #view-files .ask p { margin: 0 0 14px; color: var(--muted); overflow-wrap: anywhere; }
+#view-files .ask input { width: 100%; margin: 0 0 14px; background: var(--deep); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 7px 10px; color: var(--text); outline: none; }
+#view-files .ask input:focus { border-color: var(--accent); }
 #view-files .ask .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 /* editor / preview overlay */
