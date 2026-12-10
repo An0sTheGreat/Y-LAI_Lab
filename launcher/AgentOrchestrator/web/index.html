@@ -20,6 +20,7 @@
 <script type="module" src="js/composer.js"></script>
 <script type="module" src="js/images.js"></script>
 <script type="module" src="js/settings.js"></script>
+<script type="module" src="js/profile.js"></script>
 <script type="module" src="js/skills.js"></script>
 <script type="module" src="js/agents.js"></script>
 <script type="module" src="js/strata.js"></script>
@@ -642,8 +643,10 @@
           <div class="navrows hidden" id="archived"></div>
         </div>
         <div class="drawer-foot">
-          <span class="avatar" id="meAvatar">·</span>
-          <div><b id="meName">Tailscale</b><small id="meTokens"></small></div>
+          <button class="meprof" id="meProfile" aria-label="Profile"><!-- profile.js: opens the Profile -->
+            <span class="avatar" id="meAvatar">·</span>
+            <span class="mewho"><b id="meName">Tailscale</b><small id="meTokens"></small></span>
+          </button>
           <button class="iconbtn sm" data-open="view-settings" aria-label="Settings"><svg class="ic sm"><use href="#i-gear"/></svg></button>
         </div>
       </div>
@@ -670,6 +673,22 @@
   </div>
 </div>
 
+<!-- the Profile (profile.js): a window over the app on a large screen, a card rising from the drawer's profile row on a phone -->
+<div class="profwin" id="profwin" hidden>
+  <div class="profdlg" role="dialog" aria-modal="true" aria-label="Profile" tabindex="-1">
+    <button class="iconbtn sm profx" data-profclose aria-label="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    <h2 class="proftitle">Profile</h2>
+    <div class="profwho">
+      <span class="avatar profav" data-profav></span>
+      <div class="profpics"><button data-profpic>Change picture…</button><button data-profremove>Remove</button></div>
+      <input class="profname" aria-label="Your name" autocomplete="off">
+      <div class="profcredit" data-profcredit hidden><span class="dot"></span><span class="lbl">OpenRouter<br> credit</span><span class="amt"></span></div>
+    </div>
+    <div data-profbody></div>
+    <div class="profmore"><button data-profpic>Change picture…</button><button data-profremove>Remove</button><button data-profclose>Close</button></div>
+    <input type="file" accept="image/png,image/jpeg,image/webp" data-proffile hidden>
+  </div>
+</div>
       <!-- sheets -->
       <div class="sheet" id="sheet-tools" role="dialog" aria-label="Tools and options">
         <div class="grab"></div>

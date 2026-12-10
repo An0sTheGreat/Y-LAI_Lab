@@ -715,6 +715,82 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 #setwin .hintline { margin: 10px 0 0; }
 #setwin .pad { padding: 12px 0; }
 
+/* The Profile (profile.js): on a phone a card that rises from the drawer's profile row; on a large screen (below) the desktop's
+   Profile window over the dimmed app. The id beats the pinned layout's margin. */
+.meprof { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; margin: -4px; padding: 4px; border-radius: var(--r-ctl); text-align: left; }
+.meprof:hover { background: var(--hover); }
+.mewho { flex: 1; min-width: 0; } /* a long account name ends in an ellipsis */
+#profwin { position: absolute; inset: 0; margin: 0; z-index: 41; }
+#profwin[hidden] { display: none; }
+.profdlg {
+  position: absolute; left: 10px; width: 276px; bottom: calc(64px + env(safe-area-inset-bottom)); max-height: calc(100% - 120px); overflow-y: auto;
+  background: var(--nav); border: 1px solid var(--border); border-radius: 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, .6); padding: 18px 16px 12px;
+  outline: none; transform-origin: bottom left; animation: profrise .3s var(--spring);
+}
+@keyframes profrise { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+.profx, .proftitle, .profpics, .profcredit .dot, .profcredit br, .heatlegend, .profrule, [data-profbody] > .profcap:nth-child(2) { display: none; }
+.profwho { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+#profwin .profav { width: 52px; height: 52px; font-size: 20px; }
+.profname { width: 100%; min-width: 0; font: inherit; font-size: 15px; font-weight: 600; padding: 6px 10px; border-radius: var(--r-small); background: var(--bg); border: 1px solid transparent; color: var(--text); outline: none; }
+.profname:hover { border-color: var(--border); }
+.profname:focus { border-color: var(--accent); }
+.profcredit { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
+.profcredit[hidden] { display: none; }
+.profcredit .lbl { color: var(--muted); font-size: 13px; line-height: 1.25; }
+.profcredit .amt { font-size: 22px; font-weight: 650; letter-spacing: -.01em; }
+.profcredit .dot { width: 8px; height: 8px; border-radius: 50%; background: #3DDC84; }
+.profcap { margin: 14px 0 8px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.profstats { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 10px; margin-top: 14px; text-align: center; }
+.profstats b { display: block; font-size: 17px; font-weight: 650; }
+.profstats span { color: var(--muted); font-size: 11px; }
+#profwin .heat { width: max-content; margin: 0 auto; display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 8px); gap: 2px; padding: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-small); }
+#profwin :is(.heat, .heatlegend) i { width: 8px; height: 8px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 6%, transparent); } /* still to come */
+#profwin i[data-l="0"] { background: color-mix(in srgb, var(--muted) 18%, transparent); }
+#profwin i[data-l="1"] { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+#profwin i[data-l="2"] { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+#profwin i[data-l="3"] { background: color-mix(in srgb, var(--accent) 78%, transparent); }
+#profwin i[data-l="4"] { background: var(--accent); }
+.profpcs h4 { margin: 0 0 2px; font-size: 14px; }
+.profpcs .sub { margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+.profpcs .pc { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; min-width: 0; }
+.profpcs .st { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #3DDC84; }
+.profpcs .st.off { background: #666; }
+.profpcs .ip { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.profmore { display: flex; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.profmore button { padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; }
+.profmore button:hover { background: var(--hover); color: var(--text); }
+.profmore [data-profclose] { margin-left: auto; }
+@media (min-width: 768px) and (min-height: 561px) {
+  #profwin { background: rgba(0, 0, 0, .55); display: grid; place-items: center; }
+  .profdlg { position: relative; left: auto; bottom: auto; width: min(900px, calc(100% - 48px)); max-height: calc(100% - 60px); border-radius: var(--r-panel);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .6); padding: 34px 56px 30px; transform-origin: center; animation: profpop .3s var(--spring); }
+  @keyframes profpop { from { opacity: 0; transform: translateY(2%) scale(.97); } }
+  .profx { display: grid; position: absolute; right: 14px; top: 12px; color: var(--muted); }
+  .proftitle { display: block; margin: 0 0 18px; font-size: 22px; font-weight: 600; }
+  .profwho { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #profwin .profav { width: 96px; height: 96px; font-size: 36px; }
+  .profpics { display: flex; gap: 18px; }
+  .profpics button { font-size: 12px; color: var(--muted); }
+  .profpics button:hover { color: var(--text); }
+  .profname { width: 240px; text-align: center; font-size: 16px; padding: 8px 12px; }
+  .profcredit { margin-top: 6px; padding: 12px 20px; justify-content: flex-start; }
+  .profcredit .dot { display: block; }
+  .profcredit br { display: revert; }
+  .profcredit .amt { font-size: 28px; }
+  .profrule { display: block; height: 1px; margin: 24px 0 18px; background: var(--border); }
+  [data-profbody] > .profcap:nth-child(2) { display: block; }
+  .profcap { margin: 0 0 12px; }
+  .profcap.mid { text-align: center; }
+  .profstats { grid-template-columns: repeat(6, 1fr); margin-top: 0; }
+  .profstats b { font-size: 24px; }
+  .profstats span { font-size: 12px; }
+  #profwin .heat { grid-template-rows: repeat(7, 10px); gap: 3px; padding: 12px; }
+  #profwin :is(.heat, .heatlegend) i { width: 10px; height: 10px; }
+  .heatlegend { display: flex; justify-content: center; align-items: center; gap: 4px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .profpcs .pc { font-size: 13px; }
+  .profmore { display: none; }
+}
+
 .workercards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .wcard {
   position: relative; text-align: left; background: var(--card); border: 1px solid var(--border);
@@ -866,7 +942,6 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .drawer-item.danger .ic { color: #FF8A9B; }
 .drawer .seg { margin-bottom: 10px; }
 .drawer-foot { border-top: 1px solid var(--border); padding: 8px 10px 12px; display: flex; align-items: center; gap: 10px; }
-.drawer-foot > div { flex: 1; min-width: 0; } /* a long account name ends in an ellipsis */
 .drawer-foot b, .drawer-foot small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawer-foot b { font-size: 13px; }
 .drawer-foot small { color: var(--muted); font-size: 11px; }
