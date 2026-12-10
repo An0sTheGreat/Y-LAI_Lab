@@ -552,7 +552,7 @@ class ApiClient:
             usage = payload.get("usage") or {}
             self.prompt_used = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)  # the next prompt holds this reply too
             if not TURN_IMAGES[1] and not any(m.get("images") for m in sent):  # image tokens vary by model: they would skew it
-                note_token_ratio(key, int(usage.get("prompt_tokens") or 0), estimate_tokens(sent, tools))
+                note_token_ratio(key, int(usage.get("prompt_tokens") or 0), estimate_tokens(with_ponytail(sent), tools), n_ctx)
             if self.cut_off:
                 print(f"[{self.title or self.role}] reply cut off at the output limit (max_tokens={body.get('max_tokens', '?')})")
             if EVENTS:
@@ -1338,18 +1338,24 @@ def token_ratios() -> dict[str, Any]:
 
 
 def token_ratio(key: str) -> float:
-    ratio = token_ratios().get(key)
-    return min(max(float(ratio), 1.0), 3.0) if isinstance(ratio, (int, float)) else 1.0
+    try:
+        ratio = float(token_ratios().get(key))
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    return min(max(ratio, 1.0), 3.0) if math.isfinite(ratio) else 1.0
 
 
-def note_token_ratio(key: str, prompt_tokens: int, estimate: int) -> None:
-    """Record the server's prompt_tokens over estimate_tokens of the same prompt as `key`'s ratio (the latest call wins)."""
-    if estimate < CALIBRATE_FROM or prompt_tokens <= 0:
+def note_token_ratio(key: str, prompt_tokens: int, estimate: int, n_ctx: int | None = None) -> None:
+    """Record the server's prompt_tokens over estimate_tokens of the same prompt as `key`'s ratio (the latest call wins).
+    Only from a prompt of at least a quarter of the window (n_ctx), where the template's fixed tokens no longer skew it."""
+    if estimate < max(CALIBRATE_FROM, (n_ctx or 0) // 4) or prompt_tokens <= 0:
         return
     ratios, ratio = token_ratios(), round(min(max(prompt_tokens / estimate, 1.0), 3.0), 3)
     if ratios.get(key) != ratio:
         try:
-            write_atomic(TOKEN_RATIOS, json.dumps({**ratios, key: ratio}))
+            tmp = TOKEN_RATIOS.with_name(f"{TOKEN_RATIOS.name}.{os.getpid()}.tmp")  # engines in parallel never share a temp file
+            tmp.write_text(json.dumps({**ratios, key: ratio}), encoding="utf-8")
+            os.replace(tmp, TOKEN_RATIOS)
         except OSError:  # another engine writing it at the same moment: the next call records it
             pass
 

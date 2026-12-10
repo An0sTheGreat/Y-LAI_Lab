@@ -1347,6 +1347,7 @@ class OrchestratorTests(unittest.TestCase):
         orchestrator.note_token_ratio("b", 9000, 2000)  # 4.5x: capped at 3
         orchestrator.note_token_ratio("c", 1000, 2000)  # under the estimate: never later than the raw estimate
         orchestrator.note_token_ratio("d", 300, 20)  # a tiny prompt is mostly template overhead: not recorded
+        orchestrator.note_token_ratio("e", 3000, 2000, n_ctx=65536)  # under a quarter of the window: not recorded
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"a": 1.5, "b": 3.0, "c": 1.0})
         self.assertEqual([orchestrator.token_ratio(k) for k in "abcde"], [1.5, 3.0, 1.0, 1.0, 1.0])
         history = [{"role": "user", "content": "y" * 7000}]
@@ -1356,7 +1357,7 @@ class OrchestratorTests(unittest.TestCase):
 
     def test_a_corrupt_token_ratio_file_is_ignored(self):
         path = self._ratio_file()
-        for text in ("{not json", "[1.5]", json.dumps({"a": "1.5"})):
+        for text in ("{not json", "[1.5]", json.dumps({"a": "x"}), '{"a": NaN}', '{"a": 1e999}', '{"a": ' + "9" * 400 + '}'):
             path.write_text(text, encoding="utf-8")
             self.assertEqual(orchestrator.token_ratio("a"), 1.0, text)
         path.write_text("{not json", encoding="utf-8")
@@ -3470,6 +3471,17 @@ class ConversationCompactionTests(unittest.TestCase):
         self.assertEqual(len(compacted), 1)
         self.assertEqual((compacted[0]["summary"], compacted[0]["covers"]), ("SUMMARY TEXT", 8))
         self.assertLess(compacted[0]["after"], 0.2 * compacted[0]["before"])
+
+    def test_the_pre_turn_summary_counts_by_the_models_measured_ratio(self):
+        # a history the raw estimate keeps under the trigger is summarized once the model is known to count 3x
+        history = self.history()[-3:]
+        raw = orchestrator.estimate_tokens(history)
+        n_ctx = int(raw / 0.9 * 2)
+        calls, _ = self.turn({"mode": "single", "worker": "implementer", "messages": history}, n_ctx=n_ctx, max_tokens=100)
+        self.assertEqual(len(calls), 1)  # ratio 1.0: no summary
+        with patch.object(orchestrator, "token_ratio", lambda key: 3.0):
+            calls, _ = self.turn({"mode": "single", "worker": "implementer", "messages": history}, n_ctx=n_ctx, max_tokens=100)
+        self.assertEqual(calls[0]["messages"][0]["content"], orchestrator.summary_system(orchestrator.CONVERSATION_PROMPT))
 
     def test_a_short_last_reply_is_kept_verbatim(self):
         calls, events = self.turn({"mode": "single", "worker": "implementer", "messages": self.history("Short reply.")})
