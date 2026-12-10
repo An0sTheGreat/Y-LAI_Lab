@@ -1,7 +1,7 @@
 // The Images screen: the desktop's Images page on the phone (GET /api/images and its status, generate, the queue, the live preview,
 // the gallery, the viewer, delete). The form <-> settings mapping, which fields a model shows and the stage's state are pure (Node
 // tests them); the DOM part loads only in a page.
-import { api } from './api.js';
+import { api, apiUrl } from './api.js';
 import { h } from './h.js';
 import { longPress, aspectOptions, flipRatio } from './util.js';
 
@@ -118,7 +118,7 @@ if (typeof document !== 'undefined') {
 
   function drawGallery() {
     $('#imggallery').replaceChildren(...pictures.map((p, i) => {
-      const el = h('img', { class: 'imgthumb' + (i === sel ? ' on' : ''), src: api.base + p.url, alt: '', loading: 'lazy',
+      const el = h('img', { class: 'imgthumb' + (i === sel ? ' on' : ''), src: apiUrl(p.url), alt: '', loading: 'lazy',
         onclick: () => pinned.matches ? pick(i) : showPicture(i) });
       longPress(el, () => askDelete(p.path));
       return el;
@@ -130,7 +130,7 @@ if (typeof document !== 'undefined') {
   // The big view (a pinned screen, as the desktop): the picked picture; a new one picks the newest.
   function drawBig() {
     if (sel >= pictures.length) sel = 0;
-    const p = pictures[sel], src = p ? api.base + p.url : '';
+    const p = pictures[sel], src = p ? apiUrl(p.url) : '';
     big.hidden = !p;
     if (big.dataset.src !== src) { big.dataset.src = src; if (src) big.src = src; }
   }
@@ -160,7 +160,7 @@ if (typeof document !== 'undefined') {
     card.hidden = v.mode === 'none';
     status.hidden = v.mode !== 'busy';
     if (v.mode === 'done') {
-      if (card.dataset.src !== v.src) { card.dataset.src = v.src; card.dataset.frame = ''; shot.src = api.base + v.src; shot.hidden = false; }
+      if (card.dataset.src !== v.src) { card.dataset.src = v.src; card.dataset.frame = ''; shot.src = apiUrl(v.src); shot.hidden = false; }
       step.textContent = ''; pill.hidden = true;
       return;
     }
@@ -170,7 +170,7 @@ if (typeof document !== 'undefined') {
     if (pill.textContent !== v.pct) { pill.textContent = v.pct; pill.hidden = !v.pct; }
     if (card.dataset.frame !== String(v.frame)) { // a new preview: the only time src is set (the route is no-store)
       card.dataset.frame = v.frame;
-      if (v.frame) shot.src = api.base + '/api/images/preview?frame=' + v.frame;
+      if (v.frame) shot.src = apiUrl('/api/images/preview?frame=' + v.frame);
       else card.classList.remove('shot');
       shot.hidden = !v.frame;
     }
@@ -205,7 +205,7 @@ if (typeof document !== 'undefined') {
   }
 
   /* the viewer (viewer.js): the gallery's pictures, with Use these settings and Delete */
-  const srcOf = p => api.base + p.url;
+  const srcOf = p => apiUrl(p.url);
   function showPicture(i) {
     openViewer(pictures.map(p => ({ src: srcOf(p), path: p.path })), i, { actions: [
       { label: 'Use these settings', run: x => useSettings(x.path) },
@@ -225,7 +225,7 @@ if (typeof document !== 'undefined') {
     confirmSheet('Delete picture', `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
       try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
       const i = pictures.findIndex(p => p.path === path);
-      if (i >= 0) { viewerRemove(srcOf(pictures[i])); pictures.splice(i, 1); }
+      if (i >= 0) { viewerRemove(pictures[i].path); pictures.splice(i, 1); }
       drawGallery();
       toast('Picture deleted');
     });

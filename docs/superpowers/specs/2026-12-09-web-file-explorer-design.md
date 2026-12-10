@@ -88,7 +88,7 @@ current routes hide (`.git`, `api_key.txt`) stay hidden. The routes cover:
 Route names and JSON shapes follow the `/api/pc/...` style and are left to the builder. The existing `/api/pc/files` and
 `/api/fs/dirs` keep working for their current callers.
 
-## The file access password (the owner's decision)
+## The file access password (superseded by "The lock" below)
 
 Deletes, moves and writes are allowed **anywhere** on real drives: no list of protected folders. Instead, the file system is behind a
 **password set on the PC** (the primary, in Remote), asked for **every time the web app is opened**, on the phone or in the app.
@@ -103,6 +103,36 @@ Deletes, moves and writes are allowed **anywhere** on real drives: no list of pr
 - Wrong passwords: after 5 in a row, unlock is refused for 1 minute, doubling each time, and the PC logs it.
 - Hidden names (`.git`, `api_key.txt`) stay hidden in listings and are left out of zip downloads; deleting, moving or copying a whole
   folder takes everything inside it, as Explorer does. Renaming something to a hidden name is refused (*my call*).
+
+## The lock: one password for the whole web app (owner, 2026-12-09)
+
+This replaces both the per-feature file password and its later extension. It works like signing in to Windows: when the web app
+opens (entering Remote mode on the desktop, or opening the phone app), the owner types the password **once**, and that unlocks the
+whole session: chats, code, files, the terminal, settings, everything.
+- A switch in Settings > Security: **"Require a password to open the web app"**, device-only, **off by default**. Turning it
+  on asks for the password if none is set; it can't be on without one. Set, change and remove work as before (Task 1).
+- **Off:** everything works as it did before the lock existed; file routes still need Full access.
+- **On:** the web app opens to a themed sign-in screen (see "The sign-in screen" below). Every `/api/*` route answers 401 `Locked` without the token, except `GET /api/hello`, `GET /api/lock/state`,
+  `POST /api/unlock` and static assets. **PC-to-PC routes (sync, share, the Synced and model-sharing paths) are never locked:**
+  they keep their own pairing rules, or Synced mode would break.
+- The token lives in the page's memory only. Closing or reloading the page, leaving Remote mode, or a cold start of the phone app
+  asks again. On the PC a token expires after **8 hours without use** (each request extends it), and every token dies when the
+  password changes or the switch is turned off and on.
+- The web app adds the token to every request, event stream and URL it builds (pictures, downloads, thumbnails). A 401 `Locked`
+  mid-session (expired) brings back the sign-in screen and resumes where the owner was.
+- Lockout and the hash rules are unchanged from Task 1.
+- **The sign-in screen** looks like a themed sign-in, as on Windows: the owner's profile picture, **"Hello, {profile name}"**,
+  and under it the password field with a **go arrow** button beside it. Enter or the arrow signs in. A wrong password shakes the
+  field and shows "Wrong password"; the lockout shows "Too many tries — wait N s".
+- **Password or PIN, as on the Windows lock screen.** The owner can set a password, a PIN of **4 to 8 digits**, or both
+  (Security tab: Set / Change / Remove for each). The lock needs at least one. On the sign-in screen the PIN box shows first when a
+  PIN is set (a numeric keypad on phones), with **"Sign-in options"** under it to switch between PIN and password; with only one
+  set, only that one shows. Enter or the go arrow signs in either way. The PIN is stored the same way as the password (its own
+  salted PBKDF2 hash, device-only), and both share one lockout counter, so a 4-digit PIN can't be guessed by trying them all
+  (5 tries, then 1, 2, 4… minute waits). Changing or removing either ends every session.
+- **A new Settings tab, Security,** on the desktop holds the security items: the switch "Require a password to open the web app",
+  the password (Set / Change / Remove), and Full access (moved from System, *my call*: it decides what the web app and the models
+  may reach on this PC).
 
 ## Decisions for the builder
 

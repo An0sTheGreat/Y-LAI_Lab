@@ -1,13 +1,14 @@
 // The app shell: screens, the drawer, sheets, segments and switches, the landscape layout and the connection to the PC.
 // Screen modules load as their own <script type="module"> after this one and call registerScreen at their top level;
 // start() runs on DOMContentLoaded, after every module script has run.
-import { api, nextWait, tailnetOf, failAction, baseOf, startBase, gone, latestOnly } from './api.js';
+import { api, setToken, nextWait, tailnetOf, failAction, baseOf, startBase, gone, latestOnly } from './api.js';
+import { signIn } from './lock.js';
 import { makeRouter, keyboardBox, swipeIntent } from './util.js';
 import { h } from './h.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const IMMERSIVE = ['chat', 'code', 'agent', 'remoteapi', 'browser']; // no tab bar in portrait
+const IMMERSIVE = ['chat', 'code', 'agent', 'remoteapi', 'browser', 'files']; // no tab bar in portrait
 const screens = new Map(); // name -> {mount, show, mounted}
 // Every go is a browser history entry, so the phone's back gesture goes back one screen (popstate) and the Back button goes
 // through history too, keeping the two in step; at the root a back gesture stays in the app (util.js makeRouter).
@@ -375,7 +376,8 @@ export function showPcName(pc = shown.pc, dns = shown.dns) {
 export function usePc(dnsName, name) {
   localStorage.setItem(LAST_PC, dnsName.replace(/\.$/, ''));
   api.base = baseOf(dnsName, location.host);
-  document.dispatchEvent(new Event('ao:pc'));
+  document.dispatchEvent(new Event('ao:pc')); // stops the old PC's streams, so clearing the token below reopens none
+  setToken(''); // a token is one PC's: the other PC's lock asks for its own
   showPcName(name, dnsName);
   openRoot('chat', { id: null });
   connect();
@@ -403,12 +405,15 @@ function registerWorker() {
     .catch(err => console.warn('Service worker not registered:', err));
 }
 
-// On start: the remembered PC if it answers within 5 s, else this one; one that refuses (an HTTP answer) is forgotten.
+// On start: the remembered PC if it answers within 5 s, else this one; one that refuses (an HTTP answer) is forgotten. With the
+// web app lock on, its sign-in comes before anything loads (lock.js); a 401 Locked later brings it back (api.onLocked).
+api.onLocked = signIn;
 document.addEventListener('DOMContentLoaded', async () => {
   applyOnline();
   const probe = base => fetch(base + '/api/hello', { credentials: 'omit', signal: AbortSignal.timeout(5000) })
     .then(r => r.ok || Promise.reject({ status: r.status }));
   api.base = await startBase(localStorage.getItem(LAST_PC), location.host, probe, () => localStorage.removeItem(LAST_PC));
+  await signIn();
   connect();
   registerWorker();
 });

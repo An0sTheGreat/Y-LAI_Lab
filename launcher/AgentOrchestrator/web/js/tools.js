@@ -2,7 +2,7 @@
 // while it is on screen (an IntersectionObserver: a hidden pane, another screen or the card scrolled away all stop it) and the
 // phone is in front; a PC switch ('ao:pc') stops both and forgets the terminal's output.
 // The pure helpers below are Node-tested; the DOM part loads only in a page (code.js imports this module).
-import { api } from './api.js';
+import { api, send } from './api.js';
 import { h } from './h.js';
 
 /* ---------- pure ---------- */
@@ -237,7 +237,7 @@ if (typeof document !== 'undefined') {
       const mine = pc;
       let blob = null;
       try {
-        const res = await fetch(api.base + '/api/browser/shot', { credentials: 'omit', cache: 'no-store' });
+        const res = await send('/api/browser/shot', { cache: 'no-store' });
         if (res.ok) blob = await res.blob();
       } catch { /* the state poll reports a lost PC */ }
       let url = blob ? URL.createObjectURL(blob) : '';
@@ -372,8 +372,9 @@ if (typeof document !== 'undefined') {
     if (open) { tab(open.dataset.wsopen); openSheet('sheet-ws'); }
   });
   // The desktop's title bar in Remote (MainWindow.RemoteWeb.cs) opens a tab here: 'terminal', 'files' or 'browser'. With no chat or
-  // code on screen, a new chat holds the workspace.
+  // code on screen, a new chat holds the workspace. 'files' opens the explorer instead (files.js, which Node can't import from here).
   window.aoOpenWorkspace = name => {
+    if (name === 'files') return document.dispatchEvent(new Event('ao:files'));
     if (!host?.classList.contains('on')) { openRoot('chat', { id: null }); mountWs($('#view-chat'), 'chat'); }
     tab(name);
     if (ws.parentElement === host) { ws.classList.remove('collapsed'); sync(); } else openSheet('sheet-ws');

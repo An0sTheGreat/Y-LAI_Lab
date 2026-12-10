@@ -2182,6 +2182,13 @@
                             <TextBlock Text="Connections" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton Style="{StaticResource NavToggle}" GroupName="SettingsTab" Tag="Security" Height="38" Checked="SettingsTab_Checked"
+                                 AutomationProperties.Name="Security">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72E;" Style="{StaticResource RailGlyph}" FontSize="15" Width="20" Margin="0,0,10,0" />
+                            <TextBlock Text="Security" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton Style="{StaticResource NavToggle}" GroupName="SettingsTab" Tag="Controls" Height="38" Checked="SettingsTab_Checked"
                                  AutomationProperties.Name="Controls">
                         <StackPanel Orientation="Horizontal">
@@ -2310,14 +2317,6 @@
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <!-- Command sandbox (MainWindow.Sandbox.cs): run_command's Windows AppContainer -->
                         <TextBlock Text="Command sandbox" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
-                        <DockPanel Margin="0,14,0,0">
-                            <ToggleButton x:Name="FullAccessToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="FullAccess_Click" VerticalAlignment="Center"
-                                          AutomationProperties.Name="Full access: commands run outside the sandbox" />
-                            <TextBlock Text="Full access: commands run outside the sandbox" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <TextBlock Text="Off the sandbox: commands run as you, with your rights, anywhere on this PC and with the network, and the model's file tools read and write files on every drive except Windows\System32, in Code and in normal chats. api_key.txt, .git folders and Y-LAI Lab's own folder stay off limits, and folders you added as read-only stay read-only. The permissions button in the Code composer still decides when they ask: Always Ask asks before every command, Allow Safe and Allow All run them without asking. The Reviewer's read-only commands stay in the sandbox."
-                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
-                        <Border Style="{StaticResource SettingsDivider}" />
                         <DockPanel Margin="0,14,0,0">
                             <ToggleButton x:Name="SandboxNetworkToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="SandboxNetwork_Click" VerticalAlignment="Center"
                                           AutomationProperties.Name="Commands may use the network without asking" />
@@ -2461,7 +2460,7 @@
                         <Image x:Name="WebAppQrImage" Width="180" Height="180" HorizontalAlignment="Left" Margin="0,12,0,0" RenderOptions.BitmapScalingMode="NearestNeighbor"
                                AutomationProperties.Name="QR code of the phone app address" />
                         </StackPanel>
-                        <TextBlock Text="Only your own devices signed in to your Tailscale account can open it; no password needed."
+                        <TextBlock Text="Only your own devices signed in to your Tailscale account can open it. To ask for a password or a PIN too, see Security."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Share models (MainWindow.Share.cs, ModelShare.cs): llama-server on 127.0.0.1 behind the image server on the Tailscale IP; Connect on the other PC -->
@@ -2527,6 +2526,45 @@
                         <PasswordBox x:Name="WebSearchKeyBox" AutomationProperties.Name="Tavily API key" />
                         </DockPanel>
                         <TextBlock Text="With a Tavily key, the models' web searches use Tavily. Only search words and page addresses go to Tavily, never your chats, memory or files."
+                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                    </StackPanel>
+                    <!-- Security (MainWindow.FileAccess.cs): the web app lock and its password and PIN (FileAccessLock.cs), and Full access; device-only -->
+                    <StackPanel Tag="Security" Visibility="Collapsed">
+                        <TextBlock Text="Security" FontFamily="{StaticResource DisplayFont}" FontSize="26" FontWeight="SemiBold" Margin="0,0,0,22" />
+                        <TextBlock Text="Web app" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,0" />
+                        <DockPanel Margin="0,14,0,0">
+                            <ToggleButton x:Name="WebLockToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="WebLock_Click" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Require a password to open the web app" />
+                            <TextBlock Text="Require a password to open the web app" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Text="Asked once each time the web app opens, in Remote mode or on the phone"
+                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <Border Style="{StaticResource SettingsDivider}" />
+                        <DockPanel Margin="0,14,0,0">
+                            <Button x:Name="FilePasswordRemoveButton" DockPanel.Dock="Right" Content="Remove" Padding="11,6" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    Visibility="Collapsed" Click="FilePasswordRemove_Click" />
+                            <Button x:Name="FilePasswordButton" DockPanel.Dock="Right" Content="Set…" Padding="11,6" VerticalAlignment="Center" Click="FilePassword_Click"
+                                    AutomationProperties.Name="Password" />
+                            <TextBlock Text="Password" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <Border Style="{StaticResource SettingsDivider}" />
+                        <DockPanel Margin="0,14,0,0">
+                            <Button x:Name="PinRemoveButton" DockPanel.Dock="Right" Content="Remove" Padding="11,6" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    Visibility="Collapsed" Click="PinRemove_Click" />
+                            <Button x:Name="PinButton" DockPanel.Dock="Right" Content="Set…" Padding="11,6" VerticalAlignment="Center" Click="Pin_Click"
+                                    AutomationProperties.Name="PIN" />
+                            <TextBlock Text="PIN" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <TextBlock Text="Either one opens the web app while the switch is on. A PIN is 4 to 8 digits."
+                        TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <!-- Command sandbox (MainWindow.Sandbox.cs) -->
+                        <TextBlock Text="Command sandbox" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
+                        <DockPanel Margin="0,14,0,0">
+                            <ToggleButton x:Name="FullAccessToggle" DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Click="FullAccess_Click" VerticalAlignment="Center"
+                                          AutomationProperties.Name="Full access: commands run outside the sandbox" />
+                            <TextBlock Text="Full access: commands run outside the sandbox" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="Off the sandbox: commands run as you, with your rights, anywhere on this PC and with the network, and the model's file tools read and write files on every drive except Windows\System32, in Code and in normal chats. api_key.txt, .git folders and Y-LAI Lab's own folder stay off limits, and folders you added as read-only stay read-only. The permissions button in the Code composer still decides when they ask: Always Ask asks before every command, Allow Safe and Allow All run them without asking. The Reviewer's read-only commands stay in the sandbox."
                         TextWrapping="Wrap" Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                     </StackPanel>
                     <!-- Controls (MainWindow.PushToTalk.cs InitControlsPage): settings.PushToTalkKey -->

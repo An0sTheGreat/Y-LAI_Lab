@@ -23,6 +23,7 @@ public partial class MainWindow
         InitPi();
         ShowWorkflowMode();
         InitSandbox();
+        RefreshFilePassword(); // MainWindow.FileAccess.cs
         AppVersionText.Text = LauncherLogic.VersionText();
         _ = ShowEngineVersionsAsync();
         ShowSettingHints();

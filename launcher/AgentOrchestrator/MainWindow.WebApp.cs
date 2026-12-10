@@ -384,9 +384,15 @@ public partial class MainWindow
         const string one = "/api/conversation/";
         const string project = "/api/project/";
         const string worker = "/api/worker/";
-        return (method, path) switch
+        // read before the gate: a stream it lets in ends on any change after (FileAccessLock.Track and Alive)
+        var (generation, wasLocked) = (_fileLock.Generation, _settings.WebLock);
+        if (WebLockGate(method, path, query) is { } locked) // MainWindow.FileAccess.cs
+            return locked;
+        (int Status, object Body) answer = (method, path) switch
         {
             ("GET", "/api/hello") => (200, WebHello()),
+            ("GET", "/api/lock/state") => (200, WebLockState()),
+            ("POST", "/api/unlock") => WebUnlock(WebBody(body)),
             ("GET", "/api/profile/picture") => await Dispatcher.InvokeAsync(WebProfilePicture),
             ("GET", "/api/pcs") => (200, await WebPcs()),
             ("GET", "/api/conversations") => await Dispatcher.InvokeAsync(WebConversations),
@@ -435,6 +441,11 @@ public partial class MainWindow
             ("POST", "/api/settings") => await Dispatcher.InvokeAsync(() => WebSettingsSet(WebBody(body))),
             ("POST", "/api/settings/reset-stats") => await Dispatcher.InvokeAsync(WebResetStats),
             ("GET", "/api/fs/dirs") => WebFsDirs(query.GetValueOrDefault("path")),
+            _ when path.StartsWith("/api/files/") && FilesGate() is { } refusedFiles => refusedFiles,
+            ("GET", "/api/files/thumb") => await WebFilesThumb(query.GetValueOrDefault("path") ?? "", int.TryParse(query.GetValueOrDefault("w"), out var thumbWidth) ? thumbWidth : 256),
+            ("GET", _) when path.StartsWith("/api/files/") => WebFilesGet(path["/api/files/".Length..], query),
+            ("POST", _) when path.StartsWith("/api/files/") => WebFilesPost(path["/api/files/".Length..], query, body),
+            ("GET", "/api/pc/files" or "/api/pc/file") when FilesGate() is { } refused => refused,
             ("GET", "/api/pc/files") => await Dispatcher.InvokeAsync(() => WebPcFiles(query.GetValueOrDefault("dir") ?? "")),
             ("GET", "/api/pc/file") => await Dispatcher.InvokeAsync(() => WebPcFile(query.GetValueOrDefault("path") ?? "")),
             ("GET", "/api/terminal") => await Dispatcher.InvokeAsync(() => WebTerminal(query.GetValueOrDefault("since"))),
@@ -472,6 +483,13 @@ public partial class MainWindow
             ("GET", "/api/remote/providers") => await WebRemoteProviders(query.GetValueOrDefault("model") ?? ""),
             _ => WebNotFound,
         };
+        if (answer.Body is not WebServer.EventStream stream)
+            return answer;
+        // an events stream (every one, whatever its route) ends on a change to the lock: at once on a Reset, and at a keepalive
+        // once its token is dead or the switch moved without one
+        var token = wasLocked ? query.GetValueOrDefault("ft") : null;
+        _fileLock.Track(stream.Life, generation);
+        return (answer.Status, stream with { Allowed = () => _settings.WebLock == wasLocked && _fileLock.Alive(token, generation, DateTime.UtcNow) });
     }
 
     // Send and stop wait for any PC popup, one tied to a conversation too (the sandbox's command approval, which the phone may answer):
@@ -888,24 +906,29 @@ public partial class MainWindow
     }
 
     // ponytail: the last 64 smaller copies in memory, flushed whole; a disk cache if galleries make the PC re-encode often.
-    private static readonly Dictionary<(string, DateTime, int), byte[]> WebSmall = [];
-    private static byte[]? WebSmaller(string full, int width)
+    // always: a JPEG even when the picture is not wider (the explorer's thumbnails), at its own width then.
+    private static readonly Dictionary<(string, DateTime, int, bool), byte[]> WebSmall = [];
+    private const long WebSmallerMaxPixels = 100_000_000;
+    private static byte[]? WebSmaller(string full, int width, bool always = false)
     {
-        var key = (full, File.GetLastWriteTimeUtc(full), width);
+        var key = (full, File.GetLastWriteTimeUtc(full), width, always);
         lock (WebSmall)
             if (WebSmall.TryGetValue(key, out var kept))
                 return kept;
         try
         {
-            var bytes = File.ReadAllBytes(full);
-            var first = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
-            if (first.PixelWidth <= width)
+            using var header = File.OpenRead(full);
+            var first = BitmapDecoder.Create(header, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            if (first.PixelWidth <= width && !always)
                 return null; // not wider: the file itself (a browser turns it by its orientation)
+            if ((long)first.PixelWidth * first.PixelHeight > WebSmallerMaxPixels)
+                return null; // too big to decode safely: the file itself, or no thumbnail
             var orientation = ExifOrientation(first);
+            using var data = File.OpenRead(full);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
-            bitmap.StreamSource = new MemoryStream(bytes);
-            bitmap.DecodePixelWidth = width;
+            bitmap.StreamSource = data;
+            bitmap.DecodePixelWidth = Math.Min(width, first.PixelWidth);
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.EndInit();
             bitmap.Freeze();
@@ -922,7 +945,7 @@ public partial class MainWindow
             }
             return small;
         }
-        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException
+        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException or OutOfMemoryException
                                       or System.Runtime.InteropServices.COMException) { return null; } // not decodable: the file itself
     }
 
@@ -1035,7 +1058,7 @@ public partial class MainWindow
                 await Get("/api/none", "smoke@example.com", "POST", "https://home.tail0000.ts.net") != 404 ||
                 await Get("/api/none", "smoke@example.com", "POST", "https://evil.example") != 403)
                 return Fail("the owner, others, and the tailnet's origins");
-            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
+            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);

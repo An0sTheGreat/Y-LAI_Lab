@@ -356,12 +356,18 @@ public partial class MainWindow
     // or UnauthorizedAccessException.
     private static List<object> WebEntries(string full, bool hide)
     {
-        bool Shown(FileSystemInfo i) => !hide || (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && i.Name.ToLowerInvariant() is not (".git" or "api_key.txt");
+        bool Shown(FileSystemInfo i) => !hide || WebShown(i);
         var info = new DirectoryInfo(full);
         var dirs = info.EnumerateDirectories().Where(Shown).OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).Select(d => new { name = d.Name, path = d.FullName, dir = true, size = (long?)null });
         var files = info.EnumerateFiles().Where(Shown).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => new { name = f.Name, path = f.FullName, dir = false, size = (long?)f.Length });
         return dirs.Concat(files).ToList<object>();
     }
+
+    // Not hidden or system, and not a name the PC routes refuse (.git, api_key.txt): the folder browser's listings and the explorer's zips.
+    internal static bool WebShown(FileSystemInfo i) =>
+        (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && !WebHiddenName(i.Name);
+
+    internal static bool WebHiddenName(string name) => name.ToLowerInvariant() is ".git" or "api_key.txt";
 
     private static (int, object) WebListing(string full, bool hide)
     {
@@ -378,28 +384,50 @@ public partial class MainWindow
             if (size > WebCodeMaxBytes)
                 return (413, new { error = "Too large to show" });
             var text = File.ReadAllText(full);
-            if (text.AsSpan(0, Math.Min(text.Length, 8000)).Contains('\0'))
+            if (WebNotText(text))
                 return (415, new { error = "Not a text file" });
             return (200, new { path = full, text, language = LanguageOf(full), size });
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
     }
 
+    private static bool WebNotText(string text) => text.AsSpan(0, Math.Min(text.Length, 8000)).Contains('\0');
+
     /* a chat's Files (GET /api/pc/files, /api/pc/file): the whole PC, but only while Full access is on, which gives the model the same
-       reach. It opens at the home folder, with Home and every local drive as places. The model's limits hold here too
+       reach (FilesGate). It opens at the home folder, with Home and every local drive as places. The model's limits hold here too
        (orchestrator.py code_path): never System32 (nor through a link), a .git folder or api_key.txt, and never a network path. */
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    private static string? WebPcPath(string path)
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint GetLongPathNameW(string shortPath, char[] longPath, uint size);
+
+    private static bool WebWithin(string inner, string root) =>
+        (Path.TrimEndingDirectorySeparator(inner) + '\\').StartsWith(Path.TrimEndingDirectorySeparator(root) + '\\', StringComparison.OrdinalIgnoreCase);
+
+    internal static string? WebPcPath(string path) // also WebServer.WriteZip's walk
     {
-        static bool Within(string inner, string root) =>
-            (Path.TrimEndingDirectorySeparator(inner) + '\\').StartsWith(Path.TrimEndingDirectorySeparator(root) + '\\', StringComparison.OrdinalIgnoreCase);
-        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") || path.Split('\\', '/').Contains(".."))
+        // a ':' past the drive's names an NTFS stream (api_key.txt::$DATA, .git::$INDEX_ALLOCATION)
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") || path.Split('\\', '/').Contains("..") || path.IndexOf(':', 2) >= 0)
             return null;
         string full;
         try { full = Path.GetFullPath(path); }
         catch (Exception x) when (x is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
-        if (full.StartsWith(@"\\") || Within(full, Environment.SystemDirectory)
+        if (full.StartsWith(@"\\") || full.StartsWith(@"\??\")) // /\server\x and \/server\x turn UNC here: refused before anything touches the network
+            return null;
+        // the long form of the part that exists, so a short name (GIT~1) is checked as the name it stands for; a part that does not
+        // exist is no other's alias
+        var head = full;
+        while (head is not null && !Path.Exists(head))
+            head = Path.GetDirectoryName(head);
+        if (head is not null)
+        {
+            var buffer = new char[32768];
+            var length = GetLongPathNameW(@"\\?\" + head, buffer, (uint)buffer.Length);
+            if (length is < 4 or >= 32768)
+                return null;
+            full = Path.Join(new string(buffer, 4, (int)length - 4), full[head.Length..]);
+        }
+        if (full.StartsWith(@"\\") || WebWithin(full, Environment.SystemDirectory)
             || full.Split('\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase) || p.Equals("api_key.txt", StringComparison.OrdinalIgnoreCase)))
             return null;
         for (var step = full; step.Length > 0; step = Path.GetDirectoryName(step) ?? "")
@@ -407,7 +435,7 @@ public partial class MainWindow
             try
             {
                 FileSystemInfo? at = Directory.Exists(step) ? new DirectoryInfo(step) : File.Exists(step) ? new FileInfo(step) : null;
-                if (at?.LinkTarget is not null && at.ResolveLinkTarget(true) is { } target && (target.FullName.StartsWith(@"\\") || Within(target.FullName, Environment.SystemDirectory)))
+                if (at?.LinkTarget is not null && at.ResolveLinkTarget(true) is { } target && (target.FullName.StartsWith(@"\\") || WebWithin(target.FullName, Environment.SystemDirectory)))
                     return null;
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
@@ -415,10 +443,8 @@ public partial class MainWindow
         return full;
     }
 
-    private (int, object) WebPcFiles(string dir)
+    private (int, object) WebPcFiles(string dir) // behind FilesGate (MainWindow.FileAccess.cs): Full access on
     {
-        if (!_settings.FullAccess)
-            return (403, new { error = "FullAccessOff" });
         if (WebPcPath(dir.Length == 0 ? Home : dir) is not { } full)
             return (403, new { error = "Protected folder" });
         if (!Directory.Exists(full))
@@ -428,10 +454,8 @@ public partial class MainWindow
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message }); }
     }
 
-    private (int, object) WebPcFile(string path)
+    private (int, object) WebPcFile(string path) // behind FilesGate (MainWindow.FileAccess.cs): Full access on
     {
-        if (!_settings.FullAccess)
-            return (403, new { error = "FullAccessOff" });
         if (WebPcPath(path) is not { } full)
             return (403, new { error = "Protected file" });
         return File.Exists(full) ? WebTextFile(full) : (404, new { error = "No such file" });
@@ -677,7 +701,7 @@ public partial class MainWindow
         finally
         {
             (_settings.Once, _settings.TodoCollapsed, _settings.FullAccess) = (once, todoCollapsed, fullAccess);
-            _settings.Save();
+            SetFilePassword(null); // saves
             if (other is not null)
                 _store.Delete(other);
             if (id is not null)

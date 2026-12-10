@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -18,9 +19,22 @@ internal sealed class WebServer
     }
 
     // What the API answers an events route with (it goes through every gate like any API answer): `Hello` first, then `Events`
-    // until they end, the phone goes away or the server stops; `Life` is cancelled then (it ends the subscription).
+    // until they end, the phone goes away, the server stops or `Life` is cancelled; `Life` is cancelled then (it ends the
+    // subscription). `Allowed`, asked at each keepalive: false ends the stream (the web app lock, MainWindow.WebApi).
     public sealed record EventStream(string Hello, System.Threading.Channels.ChannelReader<string> Events, CancellationTokenSource Life)
-        : Response(200, "text/event-stream; charset=utf-8", []);
+        : Response(200, "text/event-stream; charset=utf-8", [])
+    {
+        public Func<bool>? Allowed { get; init; }
+    }
+
+    // A file on the PC (the explorer's download), streamed from disk whatever its size, as an attachment named `DownloadName`.
+    public sealed record FileBody(string Path, string Type, string DownloadName) : Response(200, Type, []);
+
+    // A zip of files and folders on the PC, written straight to the response: folders recursed, each entry relative to its path's
+    // parent, hidden names (MainWindow.WebShown) and links inside a folder left out.
+    public sealed record ZipBody(IReadOnlyList<string> Paths, string DownloadName) : Response(200, "application/zip", []);
+
+    private const int CopyBuffer = 80 << 10;
 
     // `fileName`: the request's X-File-Name header (/api/upload's file, URL-encoded), null without one.
     public delegate Task<(int Status, object Body)> WebApi(string method, string path, IReadOnlyDictionary<string, string> query, byte[] body, string contentType, string? fileName);
@@ -89,6 +103,7 @@ internal sealed class WebServer
     private async Task Serve(HttpListenerContext context)
     {
         var (request, response) = (context.Request, context.Response);
+        var (streaming, aborted) = (false, false);
         try
         {
             var path = request.Url?.AbsolutePath ?? "/";
@@ -96,6 +111,7 @@ internal sealed class WebServer
             response.Headers["Content-Security-Policy"] = Csp(origins);
             response.Headers["X-Frame-Options"] = "DENY";
             response.Headers["X-Content-Type-Options"] = "nosniff";
+            response.Headers["Referrer-Policy"] = "no-referrer"; // the lock's token travels in URLs (?ft=)
             if (path.StartsWith("/api/"))
                 response.Headers["Cache-Control"] = "no-store";
             else if (path == "/sw.js")
@@ -127,29 +143,65 @@ internal sealed class WebServer
             if (r is EventStream stream)
             {
                 using (stream.Life)
-                    try { await StreamEvents(response, stream, KeepAlive, _stopping.Token); }
+                using (var ends = CancellationTokenSource.CreateLinkedTokenSource(_stopping.Token, stream.Life.Token))
+                    try { await StreamEvents(response, stream, KeepAlive, ends.Token); }
                     finally { stream.Life.Cancel(); } // ends the subscription
                 return;
             }
+            if (((r as FileBody)?.DownloadName ?? (r as ZipBody)?.DownloadName) is { } download)
+                r = r with { Headers = new Dictionary<string, string> { ["Content-Disposition"] = Attachment(download) } };
+            FileStream? source = null;
+            if (r is FileBody file)
+                try { source = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, CopyBuffer, useAsync: true); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { r = Json(403, new { error = e.Message }); }
+            await using var opened = source;
             response.StatusCode = r.Status;
             response.ContentType = r.Type;
             foreach (var (name, value) in r.Headers ?? new Dictionary<string, string>())
                 response.Headers[name] = value;
             if (r.Headers is { Count: > 0 } && response.Headers["Access-Control-Allow-Origin"] is not null)
                 response.Headers["Access-Control-Expose-Headers"] = string.Join(", ", r.Headers.Keys);
-            response.ContentLength64 = r.Body.Length;
-            await response.OutputStream.WriteAsync(r.Body);
+            if (source is not null)
+            {
+                // exactly the length announced: a file that grows meanwhile is cut there, one that shrinks fails the download
+                var left = response.ContentLength64 = source.Length;
+                var buffer = new byte[CopyBuffer];
+                streaming = true;
+                for (int read; left > 0; left -= read)
+                {
+                    if ((read = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)))) == 0)
+                        throw new EndOfStreamException();
+                    await response.OutputStream.WriteAsync(buffer.AsMemory(0, read));
+                }
+            }
+            else if (r is ZipBody zip)
+            {
+                response.SendChunked = true;
+                streaming = true;
+                await Task.Run(() => WriteZip(zip.Paths, response.OutputStream));
+            }
+            else
+            {
+                response.ContentLength64 = r.Body.Length;
+                await response.OutputStream.WriteAsync(r.Body);
+            }
         }
-        catch (Exception) { } // the phone went away, or the server stopped: nothing to answer
+        catch (Exception) // the phone went away, or the server stopped: nothing to answer
+        {
+            // or a file failed partway: a reset, so the phone sees a failed download and not a short file or a zip without it
+            if (streaming)
+                try { response.Abort(); aborted = true; } catch (Exception) { }
+        }
         finally
         {
-            try { response.Close(); } catch (Exception) { }
+            if (!aborted)
+                try { response.Close(); } catch (Exception) { }
         }
     }
 
     // Server-Sent Events: the hello, then each event as it comes, one write and flush per frame (with chunked encoding, one
-    // chunk each), and a ping event after `keepAlive` without one; until the events end, the phone goes away (a write fails)
-    // or `ct` is cancelled.
+    // chunk each), and a ping event after `keepAlive` without one; until the events end, the phone goes away (a write fails),
+    // `ct` is cancelled or, at a ping, the stream is no longer `Allowed`.
     private static async Task StreamEvents(HttpListenerResponse response, EventStream stream, TimeSpan keepAlive, CancellationToken ct)
     {
         response.StatusCode = 200;
@@ -172,11 +224,46 @@ internal sealed class WebServer
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
+                if (stream.Allowed?.Invoke() == false)
+                    return;
                 await Send(KeepAliveFrame);
                 continue;
             }
             while (stream.Events.TryRead(out var json))
                 await Send(SseFrame(json));
+        }
+    }
+
+    internal static string Attachment(string name) => "attachment; filename*=UTF-8''" + Uri.EscapeDataString(name);
+
+    // ZipBody's zip, entry by entry: ZipArchive writes to a stream it cannot seek (data descriptors), so nothing is buffered whole.
+    // A file that cannot be read, or a folder that cannot be listed, is left out.
+    private static void WriteZip(IReadOnlyList<string> paths, Stream output)
+    {
+        using var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
+        var listing = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 };
+        foreach (var path in paths)
+        {
+            var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) ?? path;
+            var pending = new Stack<FileSystemInfo>([Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path)]);
+            while (pending.TryPop(out var item))
+            {
+                var name = Path.GetRelativePath(parent, item.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                if (item is DirectoryInfo dir)
+                {
+                    archive.CreateEntry(name.TrimEnd('/') + "/");
+                    // a link could lead anywhere WebPcPath refuses (System32, a network path), or loop; System32 itself is refused by name
+                    foreach (var child in dir.EnumerateFileSystemInfos("*", listing).Where(c => c.LinkTarget is null && MainWindow.WebShown(c) && MainWindow.WebPcPath(c.FullName) is not null))
+                        pending.Push(child);
+                    continue;
+                }
+                FileStream source;
+                try { source = new FileStream(item.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, CopyBuffer); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+                using (source)
+                using (var entry = archive.CreateEntry(name, CompressionLevel.Fastest).Open())
+                    source.CopyTo(entry, CopyBuffer);
+            }
         }
     }
 

@@ -10,7 +10,7 @@ const GET = {
     accents: [{ key: 'gray', name: 'Light gray', color: '#C0C0C0' }, { key: 'clay', name: 'Clay', color: '#C15F3C' }],
     centerChat: true, readingSize: 'comfortable', emoji: 'less', contextPercent: true, suggestNext: true },
   models: { keepLoaded: true, multiModel: 'fit', share: { on: false } },
-  agents: { workflow: 'dual', codeEngine: '', fullAccess: true, sandboxNetwork: false },
+  agents: { workflow: 'dual', codeEngine: '', fullAccess: true, sandboxNetwork: false, webLock: true },
   plugins: { ponytail: 'full' },
   about: { version: '1.9.4', pc: 'DESKTOP' },
 };
@@ -121,4 +121,14 @@ test("settings: Models has Unload all models right after Keep models loaded, as 
   const list = rows('models', s);
   const at = list.findIndex(r => r.key === 'keepLoaded');
   assert.deepEqual(list[at + 1], { type: 'button', label: 'Unload all models', action: 'unload' });
+});
+
+test('Full access: a switch only while the web app sign-in is on; otherwise a read-only row pointing to Security', () => {
+  const off = normalize({ ...GET, agents: { ...GET.agents, webLock: false } });
+  const row = rows('agents', off).find(r => r.label === 'Full access');
+  assert.equal(row.type, 'info');
+  assert.equal(row.key, undefined);
+  assert.equal(row.text, 'On');
+  assert.match(row.hint, /sign-in.*Security/);
+  assert.equal(byKey('agents', 'fullAccess').type, 'switch');
 });
