@@ -1298,10 +1298,12 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .bar { position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg); }
 #view-files .bar .iconbtn { width: 30px; height: 30px; border-radius: var(--r-ctl); }
 #view-files .iconbtn:disabled { opacity: .35; background: none; cursor: default; }
-#view-files .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; margin: 0; padding: 0 6px; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); overflow: hidden; cursor: text; font-size: 13px; color: var(--text); }
+#view-files .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; height: 32px; margin: 0; padding: 0 6px; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); overflow: hidden; cursor: text; font-size: 13px; color: var(--text); }
 #view-files .crumbs button { padding: 3px 6px; border-radius: 6px; white-space: nowrap; color: var(--text); }
 #view-files .crumbs button:hover { background: var(--fx-hover); }
 #view-files .crumbs .sep { color: var(--muted); padding: 0 1px; }
+#view-files .crumbs::after { content: ""; flex: 1; } /* too long, the start overflows (justify-content: flex-end) and the end shows; short, this keeps the crumbs at the start */
+#view-files .crumbs:has(> input)::after { content: none; }
 #view-files .crumbs input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font-family: var(--mono); font-size: 12px; }
 #view-files .search { display: flex; align-items: center; gap: 6px; width: 220px; height: 32px; padding: 0 10px; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); color: var(--muted); }
 #view-files .search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; }
@@ -1387,7 +1389,7 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .status span { white-space: nowrap; }
 
 /* context menu: a child of #view-files */
-#view-files .menu { position: fixed; min-width: 200px; background: var(--card); border: 1px solid var(--border); border-radius: var(--r-small); padding: 5px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); z-index: 50; }
+#view-files .menu { position: absolute; min-width: 200px; background: var(--card); border: 1px solid var(--border); border-radius: var(--r-small); padding: 5px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); z-index: 50; }
 #view-files .menu button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 6px; text-align: left; }
 #view-files .menu button:hover:not(:disabled) { background: var(--fx-hover); }
 #view-files .menu button:disabled { color: var(--muted); opacity: .6; cursor: default; }

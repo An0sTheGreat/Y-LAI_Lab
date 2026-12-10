@@ -96,7 +96,67 @@ test('keyAct: Ctrl+A, Enter, the arrows, Backspace and Alt+Up up, Alt+Left/Right
   const k = (key, mods = {}) => files.keyAct({ key, ...mods });
   assert.deepEqual([k('a', { ctrlKey: true }), k('A', { metaKey: true }), k('Enter'), k('ArrowDown'), k('Backspace')], ['all', 'all', 'open', 'arrow', 'up']);
   assert.deepEqual([k('ArrowUp', { altKey: true }), k('ArrowLeft', { altKey: true }), k('ArrowRight', { altKey: true })], ['up', 'back', 'fwd']);
-  assert.deepEqual([k('a'), k('c', { ctrlKey: true }), k('ArrowDown', { altKey: true }), k('Delete')], [null, null, null, null]);
+  assert.deepEqual([k('a'), k('q', { ctrlKey: true }), k('ArrowDown', { altKey: true }), k('Escape')], [null, null, null, null]);
+});
+
+test('keyAct: Del, Shift+Del, F2, F5, Ctrl+X/C/V and Ctrl+Shift+N are the actions\' names', () => {
+  const k = (key, mods = {}) => files.keyAct({ key, ...mods });
+  assert.deepEqual([k('Delete'), k('Delete', { shiftKey: true }), k('F2'), k('F5')], ['delete', 'purge', 'rename', 'refresh']);
+  assert.deepEqual([k('x', { ctrlKey: true }), k('C', { metaKey: true }), k('v', { ctrlKey: true }), k('N', { ctrlKey: true, shiftKey: true })],
+    ['cut', 'copy', 'paste', 'newfolder']);
+});
+
+test('menuItems: an item\'s menu or the empty space\'s, with what can\'t run now disabled', () => {
+  const acts = m => m.filter(Boolean).map(([act, , , , off]) => act + (off ? '-' : ''));
+  const file = { name: 'a.txt' }, dir = { name: 'p', dir: true };
+  assert.deepEqual(acts(files.menuItems([file], {})), ['open', 'download', 'cut', 'copy', 'pasteinto-', 'rename', 'delete']);
+  assert.deepEqual(acts(files.menuItems([dir], { clip: true })), ['open', 'download', 'cut', 'copy', 'pasteinto', 'rename', 'delete']);
+  assert.deepEqual(acts(files.menuItems([file, dir], { clip: true })), ['open-', 'download', 'cut', 'copy', 'pasteinto-', 'rename-', 'delete']);
+  assert.deepEqual(acts(files.menuItems([], {})), ['paste-', 'newfolder', 'upload-', 'refresh']);
+  assert.deepEqual(acts(files.menuItems([], { clip: true, upload: true })), ['paste', 'newfolder', 'upload', 'refresh']);
+  assert.equal(files.menuItems([], {}).filter(x => !x).length, 1, 'one line before Refresh');
+});
+
+test('deletePaths: to the Recycle Bin; when it fails, asks and deletes what is left for good; Shift+Del for good at once', async () => {
+  const sent = [], post = fail => async body => { sent.push(body); if (fail && !body.permanent) throw Object.assign(new Error('RecycleFailed'), { status: 500, body: { done: 1 } }); return { done: body.paths.length }; };
+  const paths = ['C:\\x\\a.txt', 'C:\\x\\b', 'C:\\x\\c'];
+  assert.equal(await files.deletePaths(paths, post(false), null), "Moved 3 items to the PC's Recycle Bin");
+  assert.deepEqual(sent.splice(0), [{ paths, permanent: false }]);
+  let asked;
+  assert.equal(await files.deletePaths(paths, post(true), async rest => { asked = rest; return true; }), 'Deleted 2 items for good');
+  assert.deepEqual(asked, paths.slice(1));
+  assert.deepEqual(sent.splice(0), [{ paths, permanent: false }, { paths: paths.slice(1), permanent: true }]); // the recycled first one isn't sent again
+  assert.equal(await files.deletePaths(paths, post(true), async () => false), null);
+  assert.equal(sent.splice(0).length, 1, 'declined: nothing more sent');
+  assert.equal(await files.deletePaths(paths.slice(0, 1), post(false), null, true), 'Deleted "a.txt" for good');
+  assert.deepEqual(sent.splice(0), [{ paths: paths.slice(0, 1), permanent: true }]);
+  await assert.rejects(files.deletePaths(paths, async () => { throw Object.assign(new Error('FullAccessOff'), { status: 403 }); }, null), /FullAccessOff/);
+});
+
+test('placePaths: move or copy through the clash question; a part done is told; other errors pass through', async () => {
+  const sent = [], paths = ['C:\\x\\a.txt', 'C:\\x\\b'];
+  const post = async (route, body) => {
+    sent.push([route, body]);
+    if (body.clash === 'ask') throw Object.assign(new Error('Clash'), { status: 409, body: { names: ['a.txt'] } });
+    return { done: body.clash === 'skip' ? 1 : 2 };
+  };
+  assert.equal(await files.placePaths(true, paths, 'C:\\y', post, async names => (assert.deepEqual(names, ['a.txt']), 'both')), 'Moved 2 items');
+  assert.deepEqual(sent.splice(0), [['/api/files/move', { paths, dest: 'C:\\y', clash: 'ask' }], ['/api/files/move', { paths, dest: 'C:\\y', clash: 'both' }]]);
+  assert.equal(await files.placePaths(false, paths, 'C:\\y', post, async () => 'skip'), 'Copied 1 of 2 items');
+  assert.equal(sent.splice(0)[1][0], '/api/files/copy');
+  assert.equal(await files.placePaths(false, paths, 'C:\\y', post, async () => null), null);
+  const partial = async () => { throw Object.assign(new Error('IntoItself'), { status: 400, body: { error: 'IntoItself', done: 1 } }); };
+  assert.equal(await files.placePaths(true, paths, 'C:\\y', partial, null), 'Moved 1 of 2 items: A folder can\'t go into itself');
+  await assert.rejects(files.placePaths(true, paths, 'C:\\y', async () => { throw Object.assign(new Error('BadPath'), { status: 400, body: { error: 'BadPath' } }); }, null), /BadPath/);
+});
+
+test('itemsText, errText, nameList, newFolderName: the actions\' words', () => {
+  assert.deepEqual([files.itemsText(['C:\\x\\a.txt']), files.itemsText(['a', 'b'])], ['"a.txt"', '2 items']);
+  assert.equal(files.errText({ message: 'Exists' }), 'There is already an item with that name');
+  assert.equal(files.errText({ message: 'Access to the path is denied.' }), 'Access to the path is denied.');
+  assert.equal(files.nameList(['a', 'b']), 'a, b');
+  assert.equal(files.nameList(['1', '2', '3', '4', '5', '6', '7']), '1, 2, 3, 4, 5 and 2 more');
+  assert.deepEqual([files.newFolderName(['a']), files.newFolderName(['new folder', 'New folder (2)'])], ['New folder', 'New folder (3)']);
 });
 
 test('selNote: how many are chosen and their files\' size; folders add no size; none is empty', () => {
@@ -137,6 +197,17 @@ test('the List and Thumbnails buttons are on, each with its view; menus and dial
   for (const v of ['details', 'list', 'thumbs']) assert.match(view(), new RegExp(`<button data-v="${v}"(?![^>]*disabled)[^>]*>`), v);
   assert.match(js, /const VIEWS = \{ details: drawDetails, list: drawList, thumbs: drawThumbs \}/);
   assert.doesNotMatch(js, /document\.body\.append/);
+});
+
+test('the menu is placed in #view-files, not the viewport', () => {
+  const rule = sel => css.match(new RegExp(sel.replace(/[.*]/g, '\\$&') + ' \\{([^}]*)\\}'))?.[1] || '';
+  assert.match(rule('#view-files .menu'), /position: absolute/); // the view slides in with a transform: fixed would be off
+});
+
+test('the breadcrumb keeps its end in view when it is too narrow (it clipped the current folder)', () => {
+  const rule = sel => css.match(new RegExp(sel.replace(/[.*]/g, '\\$&') + ' \\{([^}]*)\\}'))?.[1] || '';
+  assert.match(rule('#view-files .crumbs'), /justify-content: flex-end/); // too long: the start overflows, the end shows
+  assert.match(rule('#view-files .crumbs::after'), /flex: 1/); // short: the crumbs still sit at the start
 });
 
 test('the drawer and the Files tab open the explorer', () => {

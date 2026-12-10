@@ -1,6 +1,7 @@
 // The explorer: the PC's files in Details, List and Thumbnails (the /api/files/* routes, behind Full access and the web app lock).
 // The pure helpers below are Node-tested; the explorer's DOM part loads only in a page. Details view, navigation and the
-// sidebar here, with List and Thumbnails, selection and keys (4b-2a); 4b-2b adds the menu, the actions, transfers, the editor and the preview.
+// sidebar here, with List and Thumbnails, selection and keys (4b-2a), the menu and the actions (4b-2b); 4b-2c adds transfers, the editor
+// and the preview.
 
 /* ---------- pure ---------- */
 // Folders first, then by `key` ('name', 'date', 'type' or 'size'), `dir` 1 up or -1 down; names compare numerically (file2 < file10).
@@ -76,11 +77,64 @@ export function arrowStep(key, view, n = 1) {
     : view === 'list' ? { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -n, ArrowRight: n } : { ArrowUp: -1, ArrowDown: 1 };
   return steps[key] || 0;
 }
-// A key on the items as an action's name: 'all', 'open', 'arrow', or the toolbar's 'up', 'back', 'fwd'; null for any other key.
-export function keyAct({ key, ctrlKey, metaKey, altKey }) {
+// A key on the items as an action's name: 'all', 'open', 'arrow', or an ACTS name ('up', 'back', 'fwd', 'refresh', 'delete', 'purge'
+// (Shift+Del), 'rename', 'cut', 'copy', 'paste', 'newfolder'); null for any other key.
+export function keyAct({ key, ctrlKey, metaKey, altKey, shiftKey }) {
   if (altKey) return { ArrowUp: 'up', ArrowLeft: 'back', ArrowRight: 'fwd' }[key] || null;
-  if (ctrlKey || metaKey) return key.toLowerCase() === 'a' ? 'all' : null;
-  return { Enter: 'open', Backspace: 'up' }[key] || (key.startsWith('Arrow') ? 'arrow' : null);
+  if (ctrlKey || metaKey) return shiftKey ? (key.toLowerCase() === 'n' ? 'newfolder' : null) : { a: 'all', x: 'cut', c: 'copy', v: 'paste' }[key.toLowerCase()] || null;
+  if (key === 'Delete') return shiftKey ? 'purge' : 'delete';
+  return { Enter: 'open', Backspace: 'up', F2: 'rename', F5: 'refresh' }[key] || (key.startsWith('Arrow') ? 'arrow' : null);
+}
+// The context menu for the chosen items (none: the empty space's): [act, label, icon, key, disabled], 0 a line. `clip`: something is
+// cut or copied; `upload`: the upload action is there.
+export function menuItems(chosen, { clip = false, upload = false } = {}) {
+  const one = chosen.length === 1 ? chosen[0] : null;
+  return chosen.length ? [
+    ['open', 'Open', 'open', 'Enter', !one], ['download', 'Download', 'download', '', false], 0,
+    ['cut', 'Cut', 'cut', 'Ctrl+X', false], ['copy', 'Copy', 'copy', 'Ctrl+C', false], ['pasteinto', 'Paste into folder', 'paste', '', !(clip && one?.dir)], 0,
+    ['rename', 'Rename', 'pencil', 'F2', !one], ['delete', 'Delete', 'trash', 'Del', false],
+  ] : [
+    ['paste', 'Paste', 'paste', 'Ctrl+V', !clip], ['newfolder', 'New folder', 'folder-plus', 'Ctrl+Shift+N', false],
+    ['upload', 'Upload files…', 'upload', '', !upload], 0, ['refresh', 'Refresh', 'refresh', 'F5', false],
+  ];
+}
+// Paths as the toasts name them: one by its name in quotes, more by their count.
+export const itemsText = paths => paths.length === 1 ? `"${paths[0].split(/[\\/]/).pop()}"` : `${paths.length} items`;
+// A refusal's words: the server's error code said plainly, else its text as it is (an IOException's message).
+const SAYS = { Exists: 'There is already an item with that name', BadName: 'Windows doesn\'t allow that name', HiddenName: 'That name is kept hidden',
+  BadPath: 'That is not a path on the PC', 'Not found': 'That is not there any more', IntoItself: 'A folder can\'t go into itself' };
+export const errText = err => SAYS[err.message] || err.message;
+// The names a clash meets, the first five and how many more.
+export const nameList = names => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
+// A new folder's first name: "New folder", or the next "New folder (n)" when that is taken.
+export const newFolderName = names => names.some(n => n.toLowerCase() === 'new folder') ? keepBothName(names, 'New folder') : 'New folder';
+
+// Deletes `paths` (post(body) sends /api/files/delete): to the Recycle Bin, or for good with `permanent`. When the Bin can't take
+// them (500 RecycleFailed after `done` of them), confirm(the rest) asks; yes deletes the rest for good. Resolves to the toast's text,
+// null when declined; any other error is thrown.
+export async function deletePaths(paths, post, confirm, permanent = false) {
+  if (!permanent) {
+    try { await post({ paths, permanent: false }); return `Moved ${itemsText(paths)} to the PC's Recycle Bin`; } catch (err) {
+      if (err.status !== 500 || err.message !== 'RecycleFailed') throw err;
+      paths = paths.slice(err.body?.done || 0); // the first `done` are in the Bin already: sent again they'd 404 the lot
+      if (!await confirm(paths)) return null;
+    }
+  }
+  await post({ paths, permanent: true });
+  return `Deleted ${itemsText(paths)} for good`;
+}
+
+// Moves (or copies) `paths` into `dest` (post(route, body) sends it), through the clash question ask(names). Resolves to the toast's
+// text, null when the question was dismissed; a refusal part way ({error, done}) is told, any other error thrown.
+export async function placePaths(move, paths, dest, post, ask) {
+  const verb = move ? 'Moved' : 'Copied', told = done => done === paths.length ? `${verb} ${itemsText(paths)}` : `${verb} ${done} of ${paths.length} items`;
+  try {
+    const r = await retryClash(clash => post(`/api/files/${move ? 'move' : 'copy'}`, { paths, dest, clash }), ask);
+    return r && told(r.done);
+  } catch (err) {
+    if (typeof err.body?.done !== 'number') throw err;
+    return `${told(err.body.done)}: ${errText(err)}`;
+  }
 }
 // The status bar's note on the chosen items: "2 selected · 1.5 KB" (the files' sizes; no size for folders alone); '' for none.
 export function selNote(chosen) {
@@ -113,15 +167,16 @@ export function downloadPath(dir, items) {
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
   const { api, apiUrl } = await import('./api.js');
-  const { registerScreen, go, current, fail, toast } = await import('./main.js');
+  const { registerScreen, go, current, fail, toast, askName, confirmSheet } = await import('./main.js');
   const { h, icon } = await import('./h.js');
   const view = document.getElementById('view-files'), $ = s => view.querySelector(s);
   const main = $('.main'), side = $('.side'), bar = $('.crumbs'), q = $('.search input');
 
   // The explorer's state. dir: the folder shown ('' This PC, null nothing yet); hist/at: Back and Forward; chat: the code chat's
-  // folder it opened from ('' none); sel/anchor/focus: the chosen items' names (see pick). 4b-2b's clipboard and transfers go here too.
+  // folder it opened from ('' none); sel/anchor/focus: the chosen items' names (see pick); clip:
+  // what Cut or Copy took ({cut, dir, names (a Set), paths}; null nothing). 4b-2c's transfers go here too.
   const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, view: 'details', q: '', chat: '', places: null,
-    sel: new Set(), anchor: null, focus: null };
+    sel: new Set(), anchor: null, focus: null, clip: null };
   let gen = 0; // bumped per listing: a late answer for a folder left since is dropped
 
   // Opens the explorer: at the open code chat's folder (code.js mirrors it on #ws), else at Home.
@@ -188,9 +243,10 @@ if (typeof document !== 'undefined') {
     fill(main, items.length ? VIEWS[state.view](items) : h('p', { class: 'empty' }, state.q ? 'Nothing here matches.' : 'This folder is empty.'));
     paint();
   }
-  // The selection on screen: the chosen items lit, and the status bar's count and note.
+  // The selection on screen: the chosen items lit, cut ones dimmed till pasted, and the status bar's count and note.
   function paint() {
-    main.querySelectorAll('[data-name]').forEach(el => el.classList.toggle('sel', state.sel.has(el.dataset.name)));
+    const cut = state.clip?.cut && state.clip.dir === state.dir ? state.clip.names : new Set();
+    main.querySelectorAll('[data-name]').forEach(el => { el.classList.toggle('sel', state.sel.has(el.dataset.name)); el.classList.toggle('cut', cut.has(el.dataset.name)); });
     const n = shown().length, note = selNote(chosen());
     fill($('.status'), h('span', { class: 'count' + (note ? ' has-sel' : '') }, `${n} item${n === 1 ? '' : 's'}`), note && h('span', null, h('b', null, note)));
   }
@@ -240,9 +296,10 @@ if (typeof document !== 'undefined') {
 
   // A click sorts by a column, picks an item (Ctrl toggles, Shift takes the run) or, in the empty space, clears the selection. A tap
   // (no double-click on a phone) opens a folder and picks a file.
-  let pointer = 'mouse', banded = false;
-  main.addEventListener('pointerdown', e => { pointer = e.pointerType; }, true);
+  let pointer = 'mouse', banded = false, held = false; // held: a long-press opened the menu, so the tap that ends it is no click
+  main.addEventListener('pointerdown', e => { pointer = e.pointerType; held = false; }, true);
   main.addEventListener('click', e => {
+    if (held) return;
     const key = e.target.closest('th[data-sort]')?.dataset.sort;
     if (key) { state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : 1 }; save(); return render(); }
     const name = e.target.closest('[data-name]')?.dataset.name;
