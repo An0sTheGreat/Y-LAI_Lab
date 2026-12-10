@@ -85,6 +85,35 @@ test('percent: an upload\'s progress, whole percents, an empty file done', () =>
   assert.deepEqual([files.percent(0, 200), files.percent(8 << 20, 20e6), files.percent(20e6, 20e6), files.percent(0, 0)], [0, 41, 100, 100]);
 });
 
+test('arrowStep: Details down a line, List down its columns, Thumbnails across its rows', () => {
+  const { arrowStep } = files;
+  assert.deepEqual(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map(k => arrowStep(k, 'details', 4)), [-1, 1, 0, 0]);
+  assert.deepEqual(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map(k => arrowStep(k, 'list', 4)), [-1, 1, -4, 4]);
+  assert.deepEqual(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map(k => arrowStep(k, 'thumbs', 4)), [-4, 4, -1, 1]);
+});
+
+test('keyAct: Ctrl+A, Enter, the arrows, Backspace and Alt+Up up, Alt+Left/Right the history; other keys nothing', () => {
+  const k = (key, mods = {}) => files.keyAct({ key, ...mods });
+  assert.deepEqual([k('a', { ctrlKey: true }), k('A', { metaKey: true }), k('Enter'), k('ArrowDown'), k('Backspace')], ['all', 'all', 'open', 'arrow', 'up']);
+  assert.deepEqual([k('ArrowUp', { altKey: true }), k('ArrowLeft', { altKey: true }), k('ArrowRight', { altKey: true })], ['up', 'back', 'fwd']);
+  assert.deepEqual([k('a'), k('c', { ctrlKey: true }), k('ArrowDown', { altKey: true }), k('Delete')], [null, null, null, null]);
+});
+
+test('selNote: how many are chosen and their files\' size; folders add no size; none is empty', () => {
+  const { selNote } = files;
+  assert.equal(selNote([]), '');
+  assert.equal(selNote([{ name: 'a', size: 1024 }, { name: 'b', size: 512 }, { name: 'd', dir: true }]), '3 selected · 1.5 KB');
+  assert.equal(selNote([{ name: 'd', dir: true }]), '1 selected');
+});
+
+test('fill: arrays of children are spread like h() does, never printed (the sidebar showed "[object HTMLButtonElement],...")', () => {
+  const el = { replaceChildren(...kids) { this.kids = kids; } };
+  files.fill(el, 'a', ['b', ['c', null]], false, null);
+  assert.deepEqual(el.kids, ['a', 'b', 'c']);
+  // the DOM's replaceChildren prints arrays, so files.js fills every element through fill()
+  assert.equal(js.match(/\.replaceChildren\(/g).length, 1, 'only fill() calls replaceChildren');
+});
+
 test('downloadPath: one file is a download; a folder or several items one zip, named for the folder', () => {
   const { downloadPath } = files, dir = 'C:\\Users\\x';
   assert.equal(downloadPath(dir, [{ name: 'a b.txt' }]), '/api/files/download?path=' + encodeURIComponent('C:\\Users\\x\\a b.txt'));
@@ -102,6 +131,12 @@ test('#view-files has the strip, the toolbar, the sidebar, the main area and the
     'class="crumbs"', 'class="search"', 'data-v="details"', 'data-v="list"', 'data-v="thumbs"', 'class="side"', 'class="main"', 'class="status"'])
     assert.ok(v.includes(a), a);
   assert.match(html, /<script type="module" src="js\/files\.js"><\/script>/);
+});
+
+test('the List and Thumbnails buttons are on, each with its view; menus and dialogs stay inside #view-files', () => {
+  for (const v of ['details', 'list', 'thumbs']) assert.match(view(), new RegExp(`<button data-v="${v}"(?![^>]*disabled)[^>]*>`), v);
+  assert.match(js, /const VIEWS = \{ details: drawDetails, list: drawList, thumbs: drawThumbs \}/);
+  assert.doesNotMatch(js, /document\.body\.append/);
 });
 
 test('the drawer and the Files tab open the explorer', () => {

@@ -1,6 +1,6 @@
 // The explorer: the PC's files in Details, List and Thumbnails (the /api/files/* routes, behind Full access and the web app lock).
 // The pure helpers below are Node-tested; the explorer's DOM part loads only in a page. Details view, navigation and the
-// sidebar here; 4b-2 adds List and Thumbnails, selection, the menu, keys, the actions, transfers, the editor and the preview.
+// sidebar here, with List and Thumbnails, selection and keys (4b-2a); 4b-2b adds the menu, the actions, transfers, the editor and the preview.
 
 /* ---------- pure ---------- */
 // Folders first, then by `key` ('name', 'date', 'type' or 'size'), `dir` 1 up or -1 down; names compare numerically (file2 < file10).
@@ -69,6 +69,26 @@ export function pick(names, s, name, { ctrl = false, shift = false } = {}) {
 }
 // The arrow keys: the name `step` from the focus, held at the ends; the first with no focus.
 export const stepTo = (names, focus, step) => { const i = names.indexOf(focus); return names[i < 0 ? 0 : Math.max(0, Math.min(names.length - 1, i + step))]; };
+// An arrow key's step in `view`: Details runs down a line, List down its columns (n rows tall), Thumbnails across rows n wide;
+// 0 when the key doesn't move in that view.
+export function arrowStep(key, view, n = 1) {
+  const steps = view === 'thumbs' ? { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -n, ArrowDown: n }
+    : view === 'list' ? { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -n, ArrowRight: n } : { ArrowUp: -1, ArrowDown: 1 };
+  return steps[key] || 0;
+}
+// A key on the items as an action's name: 'all', 'open', 'arrow', or the toolbar's 'up', 'back', 'fwd'; null for any other key.
+export function keyAct({ key, ctrlKey, metaKey, altKey }) {
+  if (altKey) return { ArrowUp: 'up', ArrowLeft: 'back', ArrowRight: 'fwd' }[key] || null;
+  if (ctrlKey || metaKey) return key.toLowerCase() === 'a' ? 'all' : null;
+  return { Enter: 'open', Backspace: 'up' }[key] || (key.startsWith('Arrow') ? 'arrow' : null);
+}
+// The status bar's note on the chosen items: "2 selected · 1.5 KB" (the files' sizes; no size for folders alone); '' for none.
+export function selNote(chosen) {
+  const bytes = chosen.reduce((s, i) => s + (i.dir ? 0 : i.size || 0), 0);
+  return chosen.length ? `${chosen.length} selected${bytes ? ' · ' + fmtSize(bytes) : ''}` : '';
+}
+// el's children, flattened as h() does (DOM replaceChildren would print an array as "[object HTMLButtonElement],..."); null and false skipped.
+export const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
 
 // A request that may meet names already there: run('ask') first; on a 409 Clash, ask(names) for 'replace', 'skip' or 'both' and run
 // again with it. null when the question is dismissed (nothing sent again); any other error is thrown.
@@ -92,15 +112,16 @@ export function downloadPath(dir, items) {
 
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
-  const { api } = await import('./api.js');
+  const { api, apiUrl } = await import('./api.js');
   const { registerScreen, go, current, fail, toast } = await import('./main.js');
   const { h, icon } = await import('./h.js');
   const view = document.getElementById('view-files'), $ = s => view.querySelector(s);
   const main = $('.main'), side = $('.side'), bar = $('.crumbs'), q = $('.search input');
 
   // The explorer's state. dir: the folder shown ('' This PC, null nothing yet); hist/at: Back and Forward; chat: the code chat's
-  // folder it opened from ('' none). 4b-2's selection, clipboard and transfers go here too.
-  const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, view: 'details', q: '', chat: '', places: null };
+  // folder it opened from ('' none); sel/anchor/focus: the chosen items' names (see pick). 4b-2b's clipboard and transfers go here too.
+  const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, view: 'details', q: '', chat: '', places: null,
+    sel: new Set(), anchor: null, focus: null };
   let gen = 0; // bumped per listing: a late answer for a folder left since is dropped
 
   // Opens the explorer: at the open code chat's folder (code.js mirrors it on #ws), else at Home.
@@ -116,8 +137,8 @@ if (typeof document !== 'undefined') {
   function failed(err) {
     if (err.status === 403 && err.message === 'FullAccessOff') {
       state.dir = null;
-      for (const el of [side, bar, $('.status')]) el.replaceChildren();
-      main.replaceChildren(h('p', { class: 'empty' }, 'Full access is off on the PC (Settings > Security)'));
+      for (const el of [side, bar, $('.status')]) fill(el);
+      fill(main, h('p', { class: 'empty' }, 'Full access is off on the PC (Settings > Security)'));
     } else if (err.status === 400 || err.status === 404) toast(err.status === 404 ? 'That folder is not there' : 'That is not a path on the PC');
     else fail(err);
   }
@@ -144,6 +165,7 @@ if (typeof document !== 'undefined') {
     if (step) state.at += step;
     else if (state.hist[state.at] !== state.dir) { state.hist = [...state.hist.slice(0, state.at + 1), state.dir]; state.at = state.hist.length - 1; }
     state.q = q.value = '';
+    Object.assign(state, { sel: new Set(), anchor: null, focus: null });
     render();
   }
   const refresh = async () => { if (await loadPlaces() && await load(state.dir)) render(); };
@@ -151,9 +173,11 @@ if (typeof document !== 'undefined') {
   // The items on screen: the search's matches, sorted (folders first).
   const shown = () => sortItems(state.items.filter(i => i.name.toLowerCase().includes(state.q.toLowerCase())), state.sort.key, state.sort.dir);
 
+  // The chosen items on screen, in screen order (the menu's and the actions' subject).
+  const chosen = () => shown().filter(i => state.sel.has(i.name));
+
   // Draws the folder: the crumbs, the buttons, the lit place, the items in the current view and the status bar.
-  // 4b-2: VIEWS gets list and thumbs (and their seg buttons lose `disabled`).
-  const VIEWS = { details: drawDetails };
+  const VIEWS = { details: drawDetails, list: drawList, thumbs: drawThumbs };
   function render() {
     drawCrumbs();
     $('[data-act="back"]').disabled = state.at <= 0;
@@ -161,9 +185,24 @@ if (typeof document !== 'undefined') {
     $('[data-act="up"]').disabled = !state.dir;
     lightSide();
     const items = shown();
-    main.replaceChildren(items.length ? VIEWS[state.view](items) : h('p', { class: 'empty' }, state.q ? 'Nothing here matches.' : 'This folder is empty.'));
-    $('.status').replaceChildren(h('span', { class: 'count' }, `${items.length} item${items.length === 1 ? '' : 's'}`));
+    fill(main, items.length ? VIEWS[state.view](items) : h('p', { class: 'empty' }, state.q ? 'Nothing here matches.' : 'This folder is empty.'));
+    paint();
   }
+  // The selection on screen: the chosen items lit, and the status bar's count and note.
+  function paint() {
+    main.querySelectorAll('[data-name]').forEach(el => el.classList.toggle('sel', state.sel.has(el.dataset.name)));
+    const n = shown().length, note = selNote(chosen());
+    fill($('.status'), h('span', { class: 'count' + (note ? ' has-sel' : '') }, `${n} item${n === 1 ? '' : 's'}`), note && h('span', null, h('b', null, note)));
+  }
+
+  // The view and the sort, kept on this device.
+  try {
+    const v = localStorage.getItem('filesView'), s = JSON.parse(localStorage.getItem('filesSort'));
+    if (VIEWS[v]) state.view = v;
+    if (['name', 'date', 'type', 'size'].includes(s?.key)) state.sort = { key: s.key, dir: s.dir < 0 ? -1 : 1 };
+  } catch {}
+  view.querySelectorAll('.seg [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === state.view));
+  const save = () => { try { localStorage.setItem('filesView', state.view); localStorage.setItem('filesSort', JSON.stringify(state.sort)); } catch {} };
 
   const COLS = [['name', 'Name', null], ['date', 'Date modified', 'c-date'], ['type', 'Type', 'c-type'], ['size', 'Size', 'c-size num']];
   function drawDetails(items) {
@@ -179,21 +218,97 @@ if (typeof document !== 'undefined') {
           h('td', { class: 'dim num c-size' }, i.dir ? '' : fmtSize(i.size)));
       })));
   }
+  function drawList(items) {
+    return h('div', { class: 'list' }, items.map(i => {
+      const [ic, cls] = fileKind(i);
+      return h('div', { class: 'item', dataset: { name: i.name } }, icon(ic, 'ic sm ' + cls), h('span', null, i.name));
+    }));
+  }
+  // Pictures show their thumbnail (the PC scales them), the type's icon if it can't; anything else its icon.
+  function drawThumbs(items) {
+    return h('div', { class: 'grid' }, items.map(i => {
+      const [ic, cls] = fileKind(i), big = () => icon(ic, 'ic big ' + cls);
+      const pic = ic === 'image' && h('img', { loading: 'lazy', alt: '', src: apiUrl('/api/files/thumb?path=' + encodeURIComponent(joinPath(state.dir, i.name)) + '&w=256'),
+        onerror: e => e.target.replaceWith(big()) });
+      return h('div', { class: 'item', dataset: { name: i.name } }, h('div', { class: 'thumb' }, pic || big()), h('div', { class: 'label' }, i.name));
+    }));
+  }
+
+  // Opens an item: a folder (or a drive) in place. 4b-2b: a file opens the preview or the editor here.
+  function openItem(item) { if (item?.dir) openDir(joinPath(state.dir, item.name)); }
+  const byName = name => state.items.find(i => i.name === name);
+
+  // A click sorts by a column, picks an item (Ctrl toggles, Shift takes the run) or, in the empty space, clears the selection. A tap
+  // (no double-click on a phone) opens a folder and picks a file.
+  let pointer = 'mouse', banded = false;
+  main.addEventListener('pointerdown', e => { pointer = e.pointerType; }, true);
   main.addEventListener('click', e => {
     const key = e.target.closest('th[data-sort]')?.dataset.sort;
-    if (!key) return;
-    state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : 1 };
-    render();
+    if (key) { state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : 1 }; save(); return render(); }
+    const name = e.target.closest('[data-name]')?.dataset.name;
+    if (name == null) { if (!banded) { state.sel = new Set(); paint(); } return; }
+    const mods = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey };
+    if (pointer === 'touch' && byName(name)?.dir && !mods.ctrl && !mods.shift) return openItem(byName(name));
+    Object.assign(state, pick(shown().map(i => i.name), state, name, mods));
+    paint();
   });
-  main.addEventListener('dblclick', e => {
-    const name = e.target.closest('[data-name]')?.dataset.name, item = state.items.find(i => i.name === name);
-    if (item?.dir) openDir(joinPath(state.dir, item.name));
+  main.addEventListener('dblclick', e => { if (pointer !== 'touch') openItem(byName(e.target.closest('[data-name]')?.dataset.name)); });
+
+  // A mouse drag from the empty space draws a band that picks the items it crosses (added to the selection with Ctrl).
+  main.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target.closest('[data-name], th, input')) return;
+    e.preventDefault(); // no text selection while dragging
+    main.focus();
+    const r = main.getBoundingClientRect(), at = (x, y) => [x - r.left + main.scrollLeft, y - r.top + main.scrollTop];
+    const [x0, y0] = at(e.clientX, e.clientY), base = e.ctrlKey || e.metaKey ? state.sel : new Set();
+    let band = null;
+    const move = m => {
+      const [x1, y1] = at(m.clientX, m.clientY);
+      if (!band && Math.hypot(x1 - x0, y1 - y0) < 5) return;
+      band ||= main.appendChild(h('div', { class: 'band' }));
+      const L = Math.min(x0, x1), T = Math.min(y0, y1), W = Math.abs(x1 - x0), H = Math.abs(y1 - y0);
+      Object.assign(band.style, { left: L + 'px', top: T + 'px', width: W + 'px', height: H + 'px' });
+      state.sel = new Set(base);
+      for (const el of main.querySelectorAll('[data-name]')) {
+        const b = el.getBoundingClientRect(), [bx, by] = at(b.left, b.top);
+        if (bx < L + W && bx + b.width > L && by < T + H && by + b.height > T) state.sel.add(el.dataset.name);
+      }
+      paint();
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up);
+      if (band) { band.remove(); banded = true; setTimeout(() => { banded = false; }); } // the click that ends the drag keeps the band's pick
+    };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
   });
+
+  // Keys on the items: Ctrl+A, the arrows (Shift for a run), Enter opens, Backspace / Alt+Up up a level, Alt+Left/Right the history.
+  // 4b-2b: its keys (Delete, F2, Ctrl+C/X/V) extend keyAct and land in ACTS.
+  main.addEventListener('keydown', e => {
+    const act = e.target === main && keyAct(e), names = shown().map(i => i.name);
+    if (!act) return;
+    e.preventDefault();
+    if (act === 'all') { state.sel = new Set(names); paint(); }
+    else if (act === 'open') openItem(byName(state.focus));
+    else if (act === 'arrow') {
+      const step = arrowStep(e.key, state.view, perLine());
+      if (!step || !names.length) return;
+      Object.assign(state, pick(names, state, stepTo(names, state.focus, step), { shift: e.shiftKey }));
+      paint();
+      main.querySelector(`[data-name="${CSS.escape(state.focus)}"]`)?.scrollIntoView({ block: 'nearest' });
+    } else ACTS[act]();
+  });
+  // Items a line holds: a Thumbnails row, a List column (from where they sit).
+  function perLine() {
+    const els = [...main.querySelectorAll('[data-name]')], at = state.view === 'list' ? 'offsetLeft' : 'offsetTop';
+    const n = els.findIndex(el => el[at] !== els[0][at]);
+    return n < 0 ? els.length : n;
+  }
 
   // The breadcrumb: This PC, then the drive and each folder (all but the last two fold away on a phone); its empty space types a path.
   function drawCrumbs() {
     const parts = crumbs(state.dir), far = i => i < parts.length - 2 ? 'far' : null;
-    bar.replaceChildren(h('button', { class: parts.length > 1 ? 'far' : null, dataset: { path: '' } }, 'This PC'), ...parts.flatMap((p, i) => [
+    fill(bar, h('button', { class: parts.length > 1 ? 'far' : null, dataset: { path: '' } }, 'This PC'), parts.map((p, i) => [
       h('span', { class: 'sep' + (far(i) ? ' far' : '') }, '\u203A'), h('button', { class: far(i), dataset: { path: crumbPath(parts, i) } }, p)]));
   }
   bar.addEventListener('click', e => {
@@ -205,15 +320,15 @@ if (typeof document !== 'undefined') {
     const end = open => { if (done) return; done = true; if (open && input.value.trim()) openDir(input.value.trim()); drawCrumbs(); };
     input.addEventListener('keydown', e => { if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); });
     input.addEventListener('blur', () => end(false));
-    bar.replaceChildren(input);
+    fill(bar, input);
     input.focus(); input.select();
   });
 
   // The sidebar: This chat (from a code chat), Quick access and the drives with their free space.
   function drawSide() {
     const p = state.places, place = (ic, label, path) => h('button', { dataset: { path } }, icon(ic, 'ic sm'), h('span', null, label));
-    side.replaceChildren(
-      state.chat ? place('chat', 'This chat', state.chat) : '',
+    fill(side,
+      state.chat && place('chat', 'This chat', state.chat),
       h('h4', null, 'QUICK ACCESS'),
       [['home', 'Home', p.home], ['desktop', 'Desktop', p.desktop], ['doc', 'Documents', p.documents], ['download', 'Downloads', p.downloads],
         ['image', 'Pictures', p.pictures]].filter(x => x[2]).map(x => place(...x)),
@@ -227,18 +342,20 @@ if (typeof document !== 'undefined') {
   const lightSide = () => side.querySelectorAll('button').forEach(b => b.classList.toggle('on', state.dir !== null && norm(b.dataset.path) === norm(state.dir)));
   side.addEventListener('click', e => { const b = e.target.closest('button[data-path]'); if (b) { side.classList.remove('open'); openDir(b.dataset.path); } });
 
-  view.addEventListener('click', e => {
-    const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'back' || act === 'fwd') { const step = act === 'back' ? -1 : 1; openDir(state.hist[state.at + step], step); }
-    else if (act === 'up') { const parts = crumbs(state.dir); openDir(crumbPath(parts, parts.length - 2)); }
-    else if (act === 'refresh') refresh();
-    else if (act === 'places') side.classList.toggle('open');
-  });
+  // The toolbar's and the keys' actions by their data-act name. 4b-2b adds its own here (upload, newfolder, download, delete...).
+  const ACTS = {
+    back: () => state.at > 0 && openDir(state.hist[state.at - 1], -1),
+    fwd: () => state.at < state.hist.length - 1 && openDir(state.hist[state.at + 1], 1),
+    up: () => { if (state.dir) { const parts = crumbs(state.dir); openDir(crumbPath(parts, parts.length - 2)); } },
+    refresh,
+    places: () => side.classList.toggle('open'),
+  };
+  view.addEventListener('click', e => { const act = e.target.closest('[data-act]')?.dataset.act; if (Object.hasOwn(ACTS, act)) ACTS[act](); });
   q.addEventListener('input', () => { state.q = q.value; render(); });
   // A phone folds the search to its icon: a tap opens it, leaving it empty folds it again.
   $('.search').addEventListener('click', () => { $('.search').classList.add('open'); q.focus(); });
   q.addEventListener('blur', () => { if (!q.value) $('.search').classList.remove('open'); });
-  $('.seg').addEventListener('change', e => { state.view = e.currentTarget.querySelector('.on').dataset.v; render(); });
+  $('.seg').addEventListener('change', e => { state.view = e.currentTarget.querySelector('.on').dataset.v; save(); render(); });
 
   registerScreen('files', {
     // From a code chat its folder (with This chat in the sidebar), else Home; back here (or a reconnect) the same folder again.
