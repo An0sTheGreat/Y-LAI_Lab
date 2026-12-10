@@ -212,6 +212,18 @@ export function single(fn, busy = () => {}) {
   };
 }
 
+// A desktop drop's items (DataTransferItems) as {files, folders}: each file's getAsFile() taken now (the list is empty once the drop
+// event ends); a folder is counted and left out (uploads are files only).
+export function droppedFiles(items) {
+  const out = { files: [], folders: 0 };
+  for (const it of items) {
+    if (it.kind !== 'file') continue;
+    if (it.webkitGetAsEntry?.()?.isDirectory) out.folders++;
+    else { const f = it.getAsFile(); if (f) out.files.push(f); }
+  }
+  return out;
+}
+
 // Another PC: nothing of the last one's stays. Its uploads stop (each transfer's AbortController), the folder, the selection and
 // the clip go (a paste would send the last PC's paths to this one).
 export function onPcSwitch(state) {
@@ -707,7 +719,12 @@ if (typeof document !== 'undefined') {
     const el = dropOn(e), dir = state.dir;
     light(null);
     main.classList.remove('dropping');
-    if (fromDesktop(e)) { e.preventDefault(); return upload([...e.dataTransfer.files]); }
+    if (fromDesktop(e)) {
+      e.preventDefault();
+      const { files, folders } = droppedFiles([...e.dataTransfer.items]); // taken now: the items are gone once this handler returns
+      if (folders) toast("Folders can't be uploaded yet; drop the files inside");
+      return upload(files);
+    }
     if (!el) return;
     e.preventDefault();
     attempt(() => placePaths(!e.ctrlKey, chosen().map(i => joinPath(dir, i.name)), joinPath(dir, el.dataset.name), post, clashAsk));
@@ -726,7 +743,7 @@ if (typeof document !== 'undefined') {
       let started = false;
       const stop = btn('iconbtn', 'Cancel', 'x', () => {
         ctl.abort();
-        if (started) post('/api/files/upload/cancel', { dir, name: file.name }).catch(() => {});
+        if (started) post('/api/files/upload/cancel', { dir, name: file.name }).catch(() => {}).then(() => state.dir === dir && refresh()); // the PC drops the part file
         end('Cancelled');
       });
       const row = tx.appendChild(h('div', { class: 'tx' }, h('div', { class: 'l' }, h('span', null, file.name), h('span', null, note, stop)), h('div', { class: 'bar2' }, bar)));

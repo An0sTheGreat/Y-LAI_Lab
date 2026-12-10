@@ -1330,7 +1330,7 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .drivebar i { display: block; height: 100%; background: var(--accent); }
 
 #view-files .main { position: relative; min-height: 0; min-width: 0; overflow: auto; outline: none; }
-#view-files .main.dropping::after { content: "Drop to upload to this folder"; position: absolute; inset: 10px; border: 2px dashed var(--accent);
+#view-files .body:has(> .main.dropping)::after { content: "Drop to upload to this folder"; position: absolute; grid-area: 1 / -2 / 2 / -1; inset: 10px; pointer-events: none; border: 2px dashed var(--accent);
   border-radius: var(--r-card); display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 82%, transparent); font-size: 15px; font-weight: 600; z-index: 5; }
 
 /* details */

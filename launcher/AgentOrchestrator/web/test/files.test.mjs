@@ -262,8 +262,6 @@ test('the breadcrumb keeps its end in view when it is too narrow (it clipped the
 test('the drawer and the Files tab open the explorer', () => {
   const drawer = html.slice(html.indexOf('id="drawer"'), html.indexOf('id="viewer"'));
   assert.match(drawer, /<button class="drawer-item" data-files>/);
-  const pane = html.slice(html.indexOf('id="pane-files"'), html.indexOf('id="pcfiles"'));
-  assert.match(pane, /data-files/);
   assert.match(read('../js/main.js'), /const IMMERSIVE = \[[^\]]*'files'/);
   assert.match(read('../js/tools.js'), /name === 'files'/);
 });
@@ -332,4 +330,26 @@ test('sortRows, sortPick: the Sort menu ticks the key and the direction; a pick 
 test('errText: the upload\'s and the editor\'s codes said plainly', () => {
   for (const code of ['Offset', 'BadName', 'FullAccessOff', 'Stale']) assert.notEqual(files.errText({ message: code }), code, code);
   assert.equal(files.errText({ message: 'HTTP 413', status: 413 }), 'That piece was too big');
+});
+
+test('droppedFiles: files only; a folder is skipped and counted (getAsFile is called per file, in the drop)', () => {
+  const file = name => ({ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: false }), getAsFile: () => ({ name }) });
+  const folder = { kind: 'file', webkitGetAsEntry: () => ({ isDirectory: true }), getAsFile: () => ({ name: 'dir' }) };
+  const text = { kind: 'string', getAsFile: () => null };
+  assert.deepEqual(files.droppedFiles([file('a'), folder, text, file('b')]), { files: [{ name: 'a' }, { name: 'b' }], folders: 1 });
+  assert.deepEqual(files.droppedFiles([{ kind: 'file', getAsFile: () => ({ name: 'c' }) }]), { files: [{ name: 'c' }], folders: 0 }); // no entry API
+});
+
+test('Task 5: the Files pane has one Open explorer button and no PC list; #codefiles stays', () => {
+  const pane = html.slice(html.indexOf('id="pane-files"'), html.indexOf('id="pane-browser"'));
+  assert.equal((pane.match(/data-files/g) || []).length, 1);
+  assert.match(pane, /Open explorer/);
+  assert.match(pane, /id="codefiles"/);
+  for (const id of ['pcfiles', 'pcroots', 'pccrumbs', 'pclist']) assert.ok(!html.includes(`id="${id}"`), id);
+  assert.ok(!read('../js/code.js').includes('pcfiles'));
+});
+
+test('the drop overlay sits on the body, not the scrolling list', () => {
+  assert.match(css, /#view-files \.body:has\(> \.main\.dropping\)::after \{[^}]*pointer-events: none/);
+  assert.ok(!css.includes('.main.dropping::after'));
 });
