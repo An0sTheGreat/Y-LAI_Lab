@@ -223,6 +223,7 @@ public partial class MainWindow
         var root = Path.Combine(Path.GetTempPath(), "ao-files-smoke-" + Guid.NewGuid().ToString("N")[..8]);
         string In(params string[] parts) => Path.Combine([root, .. parts]);
         static long Mtime(string path) => new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
+        static string? Read(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
         var fullAccess = _settings.FullAccess;
         try
         {
@@ -249,9 +250,13 @@ public partial class MainWindow
             if (await Post("save", new { path = In("a.txt"), text = "three", mtime = old }) is not { Status: 409, Body: { } } stale || Error(stale) != "Stale" ||
                 stale.Body["mtime"]?.GetValue<long>() != saved["mtime"]?.GetValue<long>() || File.ReadAllText(In("a.txt")) != "two")
                 return Fail("save with an old mtime is not 409 Stale with the file unchanged");
+            if ((await Post("save", new { path = In("a.txt"), mtime = Mtime(In("a.txt")) })).Status != 400 || File.ReadAllText(In("a.txt")) != "two")
+                return Fail("save without text is not 400 with the file unchanged");
 
             if ((await Post("mkdir", new { path = In("new") })).Status != 200 || !Directory.Exists(In("new")) || await Post("mkdir", new { path = In("new") }) is not { Status: 409 })
                 return Fail("mkdir, then mkdir of a path that exists");
+            if ((await Post("mkdir", new { path = In("CON") })).Status != 400)
+                return Fail("mkdir CON is not 400");
             if ((await Post("rename", new { path = In("a.txt"), name = @"x\y.txt" })).Status != 400 ||
                 await Post("rename", new { path = In("a.txt"), name = "api_key.txt" }) is not { Status: 400 } hidden || Error(hidden) != "HiddenName" || !File.Exists(In("a.txt")))
                 return Fail(@"rename to a name with a \ or to api_key.txt is not refused");
@@ -276,6 +281,18 @@ public partial class MainWindow
             if ((await Post("move", new { paths = new[] { In("d", "a (2).txt") }, dest = In("new"), clash = "ask" })).Status != 200 ||
                 !File.Exists(In("new", "a (2).txt")) || File.Exists(In("d", "a (2).txt")))
                 return Fail("a move");
+            // two items of one name from different folders: a clash with each other, so "ask" asks and "replace" keeps both
+            Directory.CreateDirectory(In("p"));
+            Directory.CreateDirectory(In("q"));
+            Directory.CreateDirectory(In("e"));
+            File.WriteAllText(In("p", "a.txt"), "p");
+            File.WriteAllText(In("q", "a.txt"), "q");
+            var twins = new { paths = new[] { In("p", "a.txt"), In("q", "a.txt") }, dest = In("e"), clash = "ask" };
+            if (await Post("move", twins) is not { Status: 409 } twinClash || Error(twinClash) != "Clash" ||
+                Read(In("p", "a.txt")) != "p" || Read(In("q", "a.txt")) != "q" || Directory.GetFiles(In("e")).Length != 0)
+                return Fail("a move of two same-named files with ask is not 409 Clash with both unchanged");
+            if ((await Post("move", twins with { clash = "replace" })).Status != 200 || Read(In("e", "a.txt")) != "p" || Read(In("e", "a (2).txt")) != "q")
+                return Fail("a move of two same-named files with replace does not keep both");
 
             var recycled = In("ao-files-smoke-recycled.txt");
             File.WriteAllText(recycled, "made by the webapp smoke");
@@ -295,9 +312,33 @@ public partial class MainWindow
                 return Fail("the uploaded file is not byte for byte, or its .part~ is left");
             if (await Chunk("up.bin", 0, 8 << 20) is not { Status: 409 } upClash || Error(upClash) != "Clash" || File.Exists(In("up.bin.part~")))
                 return Fail("an upload onto a name there is not 409 Clash before any bytes");
+            File.WriteAllText(In("old.bin.part~"), "abandoned"); // as a crash leaves one: an offset-0 chunk into its folder deletes it
+            File.SetLastWriteTimeUtc(In("old.bin.part~"), DateTime.UtcNow.AddMinutes(-11));
             if ((await Chunk("up2.bin", 0, 8 << 20)).Status != 200 || !File.Exists(In("up2.bin.part~")) ||
                 (await Post("upload/cancel", new { dir = root, name = "up2.bin" })).Status != 200 || File.Exists(In("up2.bin.part~")) || File.Exists(In("up2.bin")))
                 return Fail("a cancelled upload leaves its .part~ or a file");
+            if (File.Exists(In("old.bin.part~")))
+                return Fail("a .part~ 11 minutes old is left after an offset-0 upload into its folder");
+            // an upload named with the 8.3 short name of api_key.txt is checked as api_key.txt, not written over it
+            Directory.CreateDirectory(In("k"));
+            File.WriteAllText(In("k", "api_key.txt"), "secret");
+            var keyShort = new char[32768];
+            var keyShortLength = GetShortPathNameW(In("k", "api_key.txt"), keyShort, (uint)keyShort.Length);
+            if (keyShortLength > 0 && Path.GetFileName(new string(keyShort, 0, (int)keyShortLength)) is { } keyAlias && !keyAlias.Equals("api_key.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                if (await Post($"upload?dir={Uri.EscapeDataString(In("k"))}&name={Uri.EscapeDataString(keyAlias)}&offset=0&total=1&clash=replace", raw: [1]) is not { Status: 400 } upShort ||
+                    Error(upShort) != "HiddenName" || Read(In("k", "api_key.txt")) != "secret")
+                    return Fail($"an upload named {keyAlias} (api_key.txt's short name) is not 400 HiddenName with the file unchanged");
+            }
+            else
+                Console.Error.WriteLine("webapp-smoke: files write: no 8.3 short name for api_key.txt on this volume, that case skipped");
+            // an upload named as a junction into System32 (one needs no privilege): refused by the target's own check, not kept apart as "sys (2)"
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{In("k", "sys")}\" \"{Environment.SystemDirectory}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+            if (!Directory.Exists(In("k", "sys")))
+                Console.Error.WriteLine("webapp-smoke: files write: no junction made, the upload onto one skipped");
+            else if (await Post($"upload?dir={Uri.EscapeDataString(In("k"))}&name=sys&offset=0&total=1&clash=replace", raw: [1]) is not { Status: 400 } upLink || Error(upLink) != "BadPath" ||
+                File.Exists(In("k", "sys (2)")))
+                return Fail("an upload named as a junction into System32 is not 400 BadPath");
             if (await Post($"upload?dir={Uri.EscapeDataString(root)}&name=api_key.txt&offset=0&total=1", raw: [1]) is not { Status: 400 } upHidden || Error(upHidden) != "HiddenName" ||
                 File.Exists(In("api_key.txt.part~")))
                 return Fail("an upload named api_key.txt is not 400 HiddenName");
@@ -307,7 +348,8 @@ public partial class MainWindow
         {
             _settings.FullAccess = fullAccess;
             SetFilePassword(null);
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(In("k", "sys")); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // the junction alone, never what it points to
+            try { Directory.Delete(root, recursive: true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         }
     }
 }

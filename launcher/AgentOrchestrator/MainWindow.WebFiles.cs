@@ -1,8 +1,9 @@
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using VbFiles = Microsoft.VisualBasic.FileIO;
+using System.Text.RegularExpressions;
 
 namespace AgentOrchestrator;
 
@@ -127,7 +128,7 @@ public partial class MainWindow
         {
             return route switch
             {
-                "save" => WebFilesSave(WebField(json, "path"), WebField(json, "text"),
+                "save" => WebFilesSave(WebField(json, "path"), json.ValueKind == JsonValueKind.Object && json.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null,
                     json.ValueKind == JsonValueKind.Object && json.TryGetProperty("mtime", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt64(out var ms) ? ms : 0),
                 "mkdir" => WebFilesMkdir(WebField(json, "path")),
                 "rename" => WebFilesRename(WebField(json, "path"), WebField(json, "name")),
@@ -146,10 +147,23 @@ public partial class MainWindow
     private static object WebFileLock(string full) => WebFileLocks.GetOrAdd(full, _ => new object());
 
     // A name for rename and upload, and a new folder's: no separator, wildcard, ':' or control character, no trailing dot or space
-    // (Windows drops them; this covers . and ..), and not a hidden name.
+    // (Windows drops them; this covers . and ..), no device name before the first dot (CON, nul.txt), and not a hidden name.
     private static (int, object)? WebBadName(string name) =>
-        name.Length == 0 || name.EndsWith('.') || name.EndsWith(' ') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ? (400, new { error = "BadName" })
+        name.Length == 0 || name.EndsWith('.') || name.EndsWith(' ') || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || Regex.IsMatch(name.Split('.')[0], "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", RegexOptions.IgnoreCase) ? (400, new { error = "BadName" })
         : WebHiddenName(name) ? (400, new { error = "HiddenName" }) : null;
+
+    // A target built from a checked folder and a name goes through WebPcPath too, so a short name (API_KE~1.TXT) or a link is checked
+    // as what it stands for: "HiddenName" when that is a hidden name, else "BadPath"; null, with its long form, when it passes.
+    private static string? WebTargetError(string built, out string full)
+    {
+        full = WebPcPath(built) ?? "";
+        if (full.Length > 0)
+            return null;
+        var buffer = new char[32768];
+        var length = GetLongPathNameW(built, buffer, (uint)buffer.Length);
+        return WebHiddenName(Path.GetFileName(length is > 0 and < 32768 ? new string(buffer, 0, (int)length) : built)) ? "HiddenName" : "BadPath";
+    }
 
     // A file or folder to rename, move, copy or delete: one that exists, and not a drive's root.
     private static (int, object)? WebItemRefusal(string path, out string full)
@@ -162,13 +176,18 @@ public partial class MainWindow
         json.ValueKind == JsonValueKind.Object && json.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
             ? v.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : "").ToList() : [];
 
-    // The editor's save: 409 Stale (with the mtime on disk) when the file changed since it was read; UTF-8, a BOM kept.
-    private static (int, object) WebFilesSave(string path, string text, long mtime)
+    // The editor's save: 409 Stale (with the mtime on disk) when the file changed since it was read; UTF-8, a BOM kept. Written to a
+    // file beside it that then replaces it, so a failed write leaves the old text whole.
+    private static (int, object) WebFilesSave(string path, string? text, long mtime)
     {
+        if (text is null)
+            return (400, new { error = "NoText" });
         if (WebPcPath(path) is not { } full)
             return WebBadPath;
         if (!File.Exists(full))
             return WebNotFound;
+        if (WebTargetError(full + ".save~", out var temp) is { } error)
+            return (400, new { error });
         lock (WebFileLock(full))
         {
             var now = WebMs(File.GetLastWriteTimeUtc(full));
@@ -178,7 +197,12 @@ public partial class MainWindow
             int read;
             using (var file = File.OpenRead(full))
                 read = file.ReadAtLeast(head, 3, throwOnEndOfStream: false);
-            File.WriteAllText(full, text, new UTF8Encoding(read == 3 && head.AsSpan().SequenceEqual(Encoding.UTF8.Preamble)));
+            try
+            {
+                File.WriteAllText(temp, text, new UTF8Encoding(read == 3 && head.AsSpan().SequenceEqual(Encoding.UTF8.Preamble)));
+                File.Replace(temp, full, null);
+            }
+            finally { File.Delete(temp); } // gone after a replace; a failed one's
             return (200, new { mtime = WebMs(File.GetLastWriteTimeUtc(full)) });
         }
     }
@@ -204,7 +228,9 @@ public partial class MainWindow
         if (WebItemRefusal(path, out var full) is { } refused)
             return refused;
         var target = Path.Join(Path.GetDirectoryName(full), name);
-        if (Path.Exists(target) && !target.Equals(full, StringComparison.OrdinalIgnoreCase)) // a change of case only is no clash
+        if (WebTargetError(target, out var resolved) is { } error)
+            return (400, new { error });
+        if (Path.Exists(target) && !resolved.Equals(full, StringComparison.OrdinalIgnoreCase)) // a change of case only is no clash
             return (409, new { error = "Exists" });
         if (Directory.Exists(full))
             Directory.Move(full, target);
@@ -234,18 +260,22 @@ public partial class MainWindow
                 return refused;
             if (Directory.Exists(from) && WebWithin(into, from))
                 return (400, new { error = "IntoItself" });
-            items.Add((from, Path.Join(into, Path.GetFileName(from))));
+            if (WebTargetError(Path.Join(into, Path.GetFileName(from)), out var to) is { } error)
+                return (400, new { error });
+            items.Add((from, to));
         }
         if (items.Count == 0)
             return WebBadPath;
         if (move)
             items.RemoveAll(i => i.From.Equals(i.To, StringComparison.OrdinalIgnoreCase));
-        var clashes = items.Where(i => Path.Exists(i.To)).ToList();
+        // a name there, or one an earlier item of this request takes (p\a.txt and q\a.txt into one folder)
+        var clashes = items.Where((i, n) => Path.Exists(i.To) || items.Take(n).Any(e => e.To.Equals(i.To, StringComparison.OrdinalIgnoreCase))).ToList();
         if (clash == "ask" && clashes.Count > 0)
-            return (409, new { error = "Clash", names = clashes.Select(i => Path.GetFileName(i.To)).ToList() });
-        if (clash == "replace" && clashes.Where(i => Directory.Exists(i.From) != Directory.Exists(i.To)).Select(i => Path.GetFileName(i.To)).ToList() is { Count: > 0 } kinds)
+            return (409, new { error = "Clash", names = clashes.Select(i => Path.GetFileName(i.To)).Distinct(StringComparer.OrdinalIgnoreCase).ToList() });
+        if (clash == "replace" && clashes.Where(i => Path.Exists(i.To) && Directory.Exists(i.From) != Directory.Exists(i.To)).Select(i => Path.GetFileName(i.To)).ToList() is { Count: > 0 } kinds)
             return (409, new { error = "Exists", names = kinds }); // a file and a folder of one name: neither replaces the other
         var done = 0;
+        var placed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (from, to) in items)
         {
             var target = to;
@@ -253,10 +283,16 @@ public partial class MainWindow
             {
                 if (clash == "skip" || from.Equals(to, StringComparison.OrdinalIgnoreCase) && clash == "replace") // a copy onto itself
                     continue;
-                if (clash == "both")
+                if (clash == "both" || placed.Contains(to)) // "replace" never over an earlier item of this request: that one is kept apart
                     target = WebFreeName(to, folder: Directory.Exists(from));
             }
-            WebPlace(from, target, move);
+            placed.Add(target);
+            try
+            {
+                if (WebPlace(from, target, move) is { } error)
+                    return (400, new { error, done });
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (403, new { error = x.Message, done }); }
             done++;
         }
         return (200, new { done });
@@ -274,28 +310,37 @@ public partial class MainWindow
 
     // A file onto target (one there replaced), or a folder: renamed there whole when target is free on the same drive, else merged
     // into it, files inside replaced. In that walk links and the hidden names are left where they are, as zips leave them out, so a
-    // folder moved that way stays behind holding just them.
-    private static void WebPlace(string from, string target, bool move)
+    // folder moved that way stays behind holding just them, and a link in the folder merged into is left as it is, not walked or
+    // written through. Every target goes through WebPcPath (WebTargetError): its refusal stops the walk and is returned.
+    private static string? WebPlace(string from, string target, bool move)
     {
+        if (WebTargetError(target, out target) is { } error)
+            return error;
         if (File.Exists(from))
         {
             if (move)
                 File.Move(from, target, overwrite: true);
             else
                 File.Copy(from, target, overwrite: true);
-            return;
+            return null;
         }
         if (move && !Path.Exists(target) && string.Equals(Path.GetPathRoot(from), Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
         {
             Directory.Move(from, target);
-            return;
+            return null;
         }
         Directory.CreateDirectory(target);
         foreach (var child in new DirectoryInfo(from).EnumerateFileSystemInfos())
-            if (child.LinkTarget is null && !WebHiddenName(child.Name))
-                WebPlace(child.FullName, Path.Join(target, child.Name), move);
+        {
+            var into = Path.Join(target, child.Name);
+            if (child.LinkTarget is not null || WebHiddenName(child.Name) || (Directory.Exists(into) ? new DirectoryInfo(into) : (FileSystemInfo)new FileInfo(into)).LinkTarget is not null)
+                continue;
+            if (WebPlace(child.FullName, into, move) is { } refused)
+                return refused;
+        }
         if (move && !Directory.EnumerateFileSystemEntries(from).Any())
             Directory.Delete(from);
+        return null;
     }
 
     // permanent false: the Recycle Bin, and if that fails 500 RecycleFailed (the page then offers a permanent delete).
@@ -319,32 +364,58 @@ public partial class MainWindow
                 Directory.Delete(full, recursive: true);
             else if (permanent)
                 File.Delete(full);
-            else
-                try
-                {
-                    if (folder)
-                        VbFiles.FileSystem.DeleteDirectory(full, VbFiles.UIOption.OnlyErrorDialogs, VbFiles.RecycleOption.SendToRecycleBin);
-                    else
-                        VbFiles.FileSystem.DeleteFile(full, VbFiles.UIOption.OnlyErrorDialogs, VbFiles.RecycleOption.SendToRecycleBin);
-                }
-                catch (Exception) { return (500, new { error = "RecycleFailed", done }); }
+            else if (!WebRecycle(full))
+                return (500, new { error = "RecycleFailed", done });
             done++;
         }
         return (200, new { done });
     }
 
-    // An upload's file in dir: the name bare, the folder there.
-    private static (int, object)? WebUploadRefusal(string dir, string name, out string final)
+    // An upload's file in dir: the name bare, the folder there, and the file and its .part~ through WebPcPath (WebTargetError).
+    private static (int, object)? WebUploadRefusal(string dir, string name, out string final, out string part)
     {
-        final = "";
+        final = part = "";
         if (WebBadName(name) is { } bad)
             return bad;
         if (WebPcPath(dir) is not { } full)
             return WebBadPath;
         if (!Directory.Exists(full))
             return WebNotFound;
-        final = Path.Join(full, name);
-        return null;
+        var error = WebTargetError(Path.Join(full, name), out final) ?? WebTargetError(final + ".part~", out part);
+        return error is null ? null : (400, new { error });
+    }
+
+    // An unfinished upload's .part~ and the time of its last chunk, so one a phone dropped (no cancel) is deleted once 10 minutes
+    // idle: at each upload request and at Quit. One a crash left is deleted by the next offset-0 chunk into its folder, by its last write.
+    private static readonly ConcurrentDictionary<string, DateTime> WebUploadParts = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan WebPartIdle = TimeSpan.FromMinutes(10);
+
+    internal static void WebSweepParts()
+    {
+        foreach (var (part, _) in WebUploadParts)
+            lock (WebFileLock(part))
+                if (WebUploadParts.TryGetValue(part, out var last) && DateTime.UtcNow - last > WebPartIdle)
+                    try
+                    {
+                        File.Delete(part);
+                        WebUploadParts.TryRemove(part, out _);
+                    }
+                    catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void WebSweepFolderParts(string dir)
+    {
+        foreach (var stale in Directory.EnumerateFiles(dir, "*.part~"))
+            lock (WebFileLock(stale))
+                try
+                {
+                    if (DateTime.UtcNow - File.GetLastWriteTimeUtc(stale) > WebPartIdle)
+                    {
+                        File.Delete(stale);
+                        WebUploadParts.TryRemove(stale, out _);
+                    }
+                }
+                catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
     }
 
     // A chunk of an upload (the raw body) written at offset into <dir>\<name>.part~, which becomes name when the chunk ends at total.
@@ -352,14 +423,16 @@ public partial class MainWindow
     // makes nothing. clash is asked at offset 0, before any bytes; a name taken by the end is kept apart ("both") unless "replace" or "skip".
     private static (int, object) WebFilesUpload(IReadOnlyDictionary<string, string> query, byte[] body)
     {
-        if (WebUploadRefusal(query.GetValueOrDefault("dir") ?? "", query.GetValueOrDefault("name") ?? "", out var final) is { } refused)
+        WebSweepParts();
+        if (WebUploadRefusal(query.GetValueOrDefault("dir") ?? "", query.GetValueOrDefault("name") ?? "", out var final, out var part) is { } refused)
             return refused;
         var clash = query.GetValueOrDefault("clash") is { Length: > 0 } c ? c : "ask";
         if (clash is not ("ask" or "replace" or "skip" or "both"))
             return (400, new { error = "BadClash" });
         if (!long.TryParse(query.GetValueOrDefault("offset"), out var offset) || !long.TryParse(query.GetValueOrDefault("total"), out var total) || offset < 0 || offset + body.Length > total)
             return (400, new { error = "BadRange" });
-        var part = final + ".part~";
+        if (offset == 0)
+            WebSweepFolderParts(Path.GetDirectoryName(final)!); // before this file's lock, so two uploads' sweeps never wait on each other
         lock (WebFileLock(part))
         {
             if (offset == 0 && Path.Exists(final) && clash is "ask" or "skip")
@@ -375,11 +448,16 @@ public partial class MainWindow
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException)
             {
+                WebUploadParts.TryRemove(part, out _);
                 File.Delete(part);
                 throw;
             }
             if (offset + body.Length < total)
+            {
+                WebUploadParts[part] = DateTime.UtcNow;
                 return (200, new { size = offset + body.Length });
+            }
+            WebUploadParts.TryRemove(part, out _);
             if (Path.Exists(final))
             {
                 if (clash == "skip")
@@ -387,8 +465,11 @@ public partial class MainWindow
                     File.Delete(part);
                     return (200, new { skipped = true });
                 }
-                if (clash != "replace" || Directory.Exists(final))
-                    final = WebFreeName(final, folder: false);
+                if ((clash != "replace" || Directory.Exists(final)) && WebTargetError(WebFreeName(final, folder: false), out final) is { } error)
+                {
+                    File.Delete(part);
+                    return (400, new { error });
+                }
             }
             File.Move(part, final, overwrite: true);
             return (200, new { path = final });
@@ -397,11 +478,131 @@ public partial class MainWindow
 
     private static (int, object) WebFilesUploadCancel(string dir, string name)
     {
-        if (WebUploadRefusal(dir, name, out var final) is { } refused)
+        if (WebUploadRefusal(dir, name, out _, out var part) is { } refused)
             return refused;
-        var part = final + ".part~";
         lock (WebFileLock(part))
+        {
             File.Delete(part);
+            WebUploadParts.TryRemove(part, out _);
+        }
         return (200, new { ok = true });
+    }
+
+    // The Recycle Bin through the shell's IFileOperation, on an STA thread of its own: never a dialog on the PC (no progress,
+    // confirmation or error UI), and an item the bin can't take (a drive without one, one too big for it), which the shell would
+    // delete for good, is refused in PreDeleteItem instead. True when the item went to the bin.
+    private static bool WebRecycle(string full)
+    {
+        var recycled = false;
+        var thread = new Thread(() =>
+        {
+            object? op = null;
+            var item = IntPtr.Zero; // the IShellItem pointer itself: an object marshals its IUnknown, which DeleteItem can't use
+            try
+            {
+                op = new FileOperationClass();
+                var files = (IFileOperation)op;
+                var sink = new WebRecycleSink();
+                files.Advise(sink);
+                files.SetOperationFlags(0x4 | 0x10 | 0x400 | 0x80000); // FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOFX_RECYCLEONDELETE
+                var iid = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"); // IShellItem
+                SHCreateItemFromParsingName(full, IntPtr.Zero, ref iid, out item);
+                files.DeleteItem(item, IntPtr.Zero);
+                files.PerformOperations();
+                recycled = !sink.Refused && !files.GetAnyOperationsAborted() && !Path.Exists(full);
+            }
+            catch (Exception) { } // a COM failure, an abort among them: not recycled (and nothing may escape this thread)
+            finally
+            {
+                if (item != IntPtr.Zero) Marshal.Release(item);
+                if (op is not null) Marshal.ReleaseComObject(op);
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        return recycled;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHCreateItemFromParsingName(string path, IntPtr bindContext, ref Guid iid, out IntPtr item);
+
+    [ComImport, Guid("3ad05575-8857-4850-9277-11b85bdb8e09")]
+    private class FileOperationClass { }
+
+    // The vtable in order; only Advise, SetOperationFlags, DeleteItem, PerformOperations and GetAnyOperationsAborted are called.
+    [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFileOperation
+    {
+        uint Advise(IFileOperationProgressSink sink);
+        void Unadvise(uint cookie);
+        void SetOperationFlags(uint flags);
+        void SetProgressMessage(IntPtr message);
+        void SetProgressDialog(IntPtr dialog);
+        void SetProperties(IntPtr properties);
+        void SetOwnerWindow(IntPtr owner);
+        void ApplyPropertiesToItem(IntPtr item);
+        void ApplyPropertiesToItems(IntPtr items);
+        void RenameItem(IntPtr item, IntPtr newName, IntPtr sink);
+        void RenameItems(IntPtr items, IntPtr newName);
+        void MoveItem(IntPtr item, IntPtr dest, IntPtr newName, IntPtr sink);
+        void MoveItems(IntPtr items, IntPtr dest);
+        void CopyItem(IntPtr item, IntPtr dest, IntPtr newName, IntPtr sink);
+        void CopyItems(IntPtr items, IntPtr dest);
+        void DeleteItem(IntPtr item, IntPtr sink);
+        void DeleteItems(IntPtr items);
+        void NewItem(IntPtr dest, uint attributes, IntPtr name, IntPtr template, IntPtr sink);
+        void PerformOperations();
+        [return: MarshalAs(UnmanagedType.Bool)] bool GetAnyOperationsAborted();
+    }
+
+    // Public, as a COM callback interface must be visible to COM.
+    [ComImport, Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IFileOperationProgressSink
+    {
+        [PreserveSig] int StartOperations();
+        [PreserveSig] int FinishOperations(int result);
+        [PreserveSig] int PreRenameItem(uint flags, IntPtr item, IntPtr newName);
+        [PreserveSig] int PostRenameItem(uint flags, IntPtr item, IntPtr newName, int result, IntPtr newItem);
+        [PreserveSig] int PreMoveItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName);
+        [PreserveSig] int PostMoveItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName, int result, IntPtr newItem);
+        [PreserveSig] int PreCopyItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName);
+        [PreserveSig] int PostCopyItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName, int result, IntPtr newItem);
+        [PreserveSig] int PreDeleteItem(uint flags, IntPtr item);
+        [PreserveSig] int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr newItem);
+        [PreserveSig] int PreNewItem(uint flags, IntPtr dest, IntPtr newName);
+        [PreserveSig] int PostNewItem(uint flags, IntPtr dest, IntPtr newName, IntPtr template, uint attributes, int result, IntPtr newItem);
+        [PreserveSig] int UpdateProgress(uint total, uint done);
+        [PreserveSig] int ResetTimer();
+        [PreserveSig] int PauseTimer();
+        [PreserveSig] int ResumeTimer();
+    }
+
+    // PreDeleteItem without TSF_DELETE_RECYCLE_IF_POSSIBLE (0x80) is a delete for good: E_ABORT stops it.
+    public sealed class WebRecycleSink : IFileOperationProgressSink
+    {
+        public bool Refused;
+        public int PreDeleteItem(uint flags, IntPtr item)
+        {
+            if ((flags & 0x80) != 0)
+                return 0;
+            Refused = true;
+            return unchecked((int)0x80004004);
+        }
+        public int StartOperations() => 0;
+        public int FinishOperations(int result) => 0;
+        public int PreRenameItem(uint flags, IntPtr item, IntPtr newName) => 0;
+        public int PostRenameItem(uint flags, IntPtr item, IntPtr newName, int result, IntPtr newItem) => 0;
+        public int PreMoveItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName) => 0;
+        public int PostMoveItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName, int result, IntPtr newItem) => 0;
+        public int PreCopyItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName) => 0;
+        public int PostCopyItem(uint flags, IntPtr item, IntPtr dest, IntPtr newName, int result, IntPtr newItem) => 0;
+        public int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr newItem) => 0;
+        public int PreNewItem(uint flags, IntPtr dest, IntPtr newName) => 0;
+        public int PostNewItem(uint flags, IntPtr dest, IntPtr newName, IntPtr template, uint attributes, int result, IntPtr newItem) => 0;
+        public int UpdateProgress(uint total, uint done) => 0;
+        public int ResetTimer() => 0;
+        public int PauseTimer() => 0;
+        public int ResumeTimer() => 0;
     }
 }
