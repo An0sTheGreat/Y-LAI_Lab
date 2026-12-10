@@ -376,8 +376,8 @@ export function showPcName(pc = shown.pc, dns = shown.dns) {
 export function usePc(dnsName, name) {
   localStorage.setItem(LAST_PC, dnsName.replace(/\.$/, ''));
   api.base = baseOf(dnsName, location.host);
+  document.dispatchEvent(new Event('ao:pc')); // stops the old PC's streams, so clearing the token below reopens none
   setToken(''); // a token is one PC's: the other PC's lock asks for its own
-  document.dispatchEvent(new Event('ao:pc'));
   showPcName(name, dnsName);
   openRoot('chat', { id: null });
   connect();

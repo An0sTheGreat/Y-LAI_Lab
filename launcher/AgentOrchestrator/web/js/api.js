@@ -73,11 +73,12 @@ export const apiUrl = path => withFt(api.base + path, token);
 // sends again. Resolves to the Response; unreachable rejects with .status 0, an abort with the AbortError.
 export async function send(path, init) {
   let res;
+  const used = token;
   try { res = await fetch(apiUrl(path), { credentials: 'omit', ...init }); }
   catch (err) { if (err?.name === 'AbortError') throw err; throw Object.assign(new Error('The PC could not be reached'), { status: 0 }); }
   if (res.status === 401 && api.onLocked && (await res.clone().json().catch(() => null))?.error === 'Locked') {
-    await api.onLocked();
-    return send(path, init);
+    if (token === used) await api.onLocked(); // a late 401 for a token already replaced: no sign-in, just the resend
+    if (token !== used) return send(path, init);
   }
   return res;
 }

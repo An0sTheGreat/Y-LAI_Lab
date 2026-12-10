@@ -19,7 +19,7 @@ export function clampPan(x, y, scale, w, h) {
 let open = () => {}, remove = () => {}, shut = () => {};
 // openViewer(items, index, { actions: [{ label, icon?, run(item) }] }): items are { src } (src: the full URL).
 export const openViewer = (items, index, options) => open(items, index, options);
-// The item with this src is gone (deleted): the viewer shows the next one, or closes when none is left.
+// The item with this path (or src) is gone (deleted): the viewer shows the next one, or closes when none is left.
 export const viewerRemove = src => remove(src);
 export const closeViewer = () => shut();
 
@@ -72,7 +72,7 @@ if (typeof document !== 'undefined') {
   const close = () => { el.hidden = true; items = []; };
   shut = close;
   remove = src => {
-    const i = items.findIndex(x => x.src === src);
+    const i = items.findIndex(x => x.path === src || x.src === src);
     if (i < 0) return;
     items = items.filter((_, j) => j !== i);
     if (!items.length) { close(); return; }

@@ -41,10 +41,12 @@ async function show() {
     input.setAttribute('aria-label', input.placeholder);
     input.inputMode = pin ? 'numeric' : 'text';
     input.autocomplete = pin ? 'off' : 'current-password';
-    if (pin) input.maxLength = 8; else input.removeAttribute('maxlength');
     msg.textContent = '';
     if (!form.hidden) input.focus();
   };
+  const shake = () => { form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake'); }; // offsetWidth restarts the animation
+  const shell = document.querySelector('.shell'), back = document.activeElement;
+  shell.inert = true; // nothing behind the sign-in can be tabbed to
   screen.hidden = false;
   draw();
   return new Promise(resolve => {
@@ -53,10 +55,13 @@ async function show() {
     form.onsubmit = async e => {
       e.preventDefault();
       if (!input.value || go.disabled) return;
+      if (box === 'pin' && pinDigits(input.value).length < 4) { shake(); return; } // too short to be a PIN: no try used
       go.disabled = true;
       try {
         setToken((await api.post('/api/unlock', { password: input.value })).token);
         screen.hidden = true;
+        shell.inert = false;
+        if (back?.isConnected) back.focus();
         input.value = '';
         resolve();
       } catch (err) {
@@ -64,9 +69,7 @@ async function show() {
           : err.status === 429 ? `Too many tries — wait ${err.body?.retryAfter ?? ''} s`
           : err.message === 'NoPassword' ? 'Set a password or PIN on the PC (Settings > Security)' : err.message;
         input.value = '';
-        form.classList.remove('shake');
-        void form.offsetWidth; // restarts the animation
-        form.classList.add('shake');
+        shake();
         input.focus();
       } finally { go.disabled = false; }
     };

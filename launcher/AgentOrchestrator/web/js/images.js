@@ -225,7 +225,7 @@ if (typeof document !== 'undefined') {
     confirmSheet('Delete picture', `Delete this picture from ${$('[data-pc-name]').textContent} for good? It can't be brought back.`, async () => {
       try { await api.post('/api/picture/delete', { path }); } catch (err) { fail(err); return; }
       const i = pictures.findIndex(p => p.path === path);
-      if (i >= 0) { viewerRemove(srcOf(pictures[i])); pictures.splice(i, 1); }
+      if (i >= 0) { viewerRemove(pictures[i].path); pictures.splice(i, 1); }
       drawGallery();
       toast('Picture deleted');
     });

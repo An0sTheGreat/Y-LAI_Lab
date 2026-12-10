@@ -92,3 +92,43 @@ test('a stream the lock ended reopens at once on sign-in, with the new token', (
     stop();
   } finally { delete globalThis.EventSource; setToken(''); }
 });
+
+test('a late 401 from an old token does not bring the sign-in back: one resend with the new token', async () => {
+  const was = globalThis.fetch;
+  const urls = [];
+  let release;
+  const gate = new Promise(r => { release = r; });
+  globalThis.fetch = async url => {
+    urls.push(url);
+    if (url.includes('ft=new')) return new Response('{"ok":true}', { status: 200 });
+    await gate;
+    return new Response('{"error":"Locked"}', { status: 401 });
+  };
+  let asked = 0;
+  api.onLocked = async () => { asked++; };
+  try {
+    setToken('old');
+    const p = api.get('/api/settings');
+    setToken('new'); // signed in while the request was in flight
+    release();
+    assert.deepEqual(await p, { ok: true });
+    assert.equal(asked, 0);
+    assert.deepEqual(urls, ['/api/settings?ft=old', '/api/settings?ft=new']);
+  } finally { globalThis.fetch = was; api.onLocked = null; setToken(''); }
+});
+
+test('a sign-in that sets no token is not followed by a resend: the 401 comes back', async () => {
+  const was = globalThis.fetch;
+  let sent = 0;
+  globalThis.fetch = async () => { sent++; return new Response('{"error":"Locked"}', { status: 401 }); };
+  api.onLocked = async () => {};
+  try {
+    await assert.rejects(api.get('/api/settings'), err => err.status === 401 && err.message === 'Locked');
+    assert.equal(sent, 1);
+  } finally { globalThis.fetch = was; api.onLocked = null; setToken(''); }
+});
+
+test('the PIN box takes a paste whole: no maxLength cutting it before pinDigits', () => {
+  assert.equal(pinDigits('1234-5678'), '12345678');
+  assert.doesNotMatch(readFileSync(new URL('../js/lock.js', import.meta.url), 'utf8'), /maxLength\s*=\s*8/);
+});
