@@ -237,6 +237,21 @@ public partial class MainWindow
             if (await Send("/api/files/list?dir=" + Q(Path.Combine(root, "sub"))) is not { Status: 200, Body: { } subList } ||
                 subList["items"]?.AsArray().Select(i => i?["name"]?.ToString()).ToList() is not ["b.txt"])
                 return Fail("list of sub shows .git or api_key.txt");
+            var hid = Path.Combine(root, "hid");
+            Directory.CreateDirectory(Path.Combine(hid, ".git"));
+            File.WriteAllText(Path.Combine(hid, "plain.txt"), "p");
+            File.WriteAllText(Path.Combine(hid, "ghost.txt"), "g");
+            File.SetAttributes(Path.Combine(hid, "ghost.txt"), FileAttributes.Hidden);
+            File.WriteAllText(Path.Combine(hid, "api_key.txt"), "secret");
+            List<string> Names(JsonNode? body) => body?["items"]?.AsArray().Select(i => i?["name"]?.ToString() ?? "").ToList() ?? [];
+            var plainHid = await Send("/api/files/list?dir=" + Q(hid));
+            var showHid = await Send("/api/files/list?dir=" + Q(hid) + "&hidden=1");
+            if (plainHid.Status != 200 || !Names(plainHid.Body).SequenceEqual(["plain.txt"]))
+                return Fail($"plain list shows hidden items: {plainHid.Body}");
+            if (showHid.Status != 200 || !Names(showHid.Body).OrderBy(n => n).SequenceEqual(["ghost.txt", "plain.txt"]) ||
+                showHid.Body?["items"]?.AsArray().First(i => i?["name"]?.ToString() == "ghost.txt")?["hidden"]?.GetValue<bool>() != true ||
+                showHid.Body["items"]!.AsArray().First(i => i?["name"]?.ToString() == "plain.txt")?["hidden"]?.GetValue<bool>() == true)
+                return Fail($"hidden=1 list: {showHid.Body}");
             if (await Send("/api/files/list?dir=") is not { Status: 200, Body: { } drives } || drives["items"]?.AsArray().Count is not > 0)
                 return Fail("no dir does not list the drives");
             if (await Send("/api/files/places?x=1") is not { Status: 200, Body: { } places } || places["home"]?.ToString() != Home ||

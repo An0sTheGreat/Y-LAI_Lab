@@ -20,7 +20,7 @@ public partial class MainWindow
         var path = query.GetValueOrDefault("path") ?? "";
         return route switch
         {
-            "list" => WebFilesList(query.GetValueOrDefault("dir") ?? ""),
+            "list" => WebFilesList(query.GetValueOrDefault("dir") ?? "", query.GetValueOrDefault("hidden") == "1"),
             "places" => (200, WebFilesPlaces()),
             "text" => WebFilesText(path),
             "download" => WebPcPath(path) is not { } full ? WebBadPath
@@ -34,8 +34,8 @@ public partial class MainWindow
 
     private static IEnumerable<DriveInfo> WebDrives() => DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType != DriveType.Network);
 
-    // No dir: the drives. Folders first, then files, by name; an entry whose details can't be read is left out.
-    private static (int, object) WebFilesList(string dir)
+    // No dir: the drives. hidden: also the Hidden and System items (never .git or api_key.txt), each marked hidden: true. Folders first, then files, by name; an entry whose details can't be read is left out.
+    private static (int, object) WebFilesList(string dir, bool hidden)
     {
         if (dir.Length == 0)
             return (200, new { dir, items = WebDrives().Select(d => new { name = d.Name, dir = true, size = (long?)null, mtime = (long?)null, type = "Drive" }).ToList() });
@@ -47,8 +47,8 @@ public partial class MainWindow
         {
             var items = new List<object>();
             foreach (var i in new DirectoryInfo(full).EnumerateFileSystemInfos("*", new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 })
-                         .Where(WebShown).OrderBy(i => i is not DirectoryInfo).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
-                try { items.Add(new { name = i.Name, dir = i is DirectoryInfo, size = (i as FileInfo)?.Length, mtime = WebMs(i.LastWriteTimeUtc), type = WebFileType(i) }); }
+                         .Where(i => hidden ? !WebHiddenName(i.Name) : WebShown(i)).OrderBy(i => i is not DirectoryInfo).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase))
+                try { items.Add(new { name = i.Name, dir = i is DirectoryInfo, size = (i as FileInfo)?.Length, mtime = WebMs(i.LastWriteTimeUtc), type = WebFileType(i), hidden = (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0 ? true : (bool?)null }); }
                 catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
             return (200, new { dir = full, items });
         }

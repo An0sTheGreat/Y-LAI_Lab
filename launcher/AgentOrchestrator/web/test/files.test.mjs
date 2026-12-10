@@ -319,9 +319,11 @@ test('prune: a search keeps only the shown items chosen; a hidden focus goes, so
 });
 
 test('sortRows, sortPick: the Sort menu ticks the key and the direction; a pick changes one of them', () => {
-  const rows = files.sortRows({ key: 'date', dir: -1 });
+  const rows = files.sortRows({ key: 'date', dir: -1 }, false);
   assert.deepEqual(rows.filter(r => r && r[2] === 'check').map(r => r[0]), ['sort:date', 'sort:-1']);
-  assert.deepEqual(rows.filter(r => r).map(r => r[1]), ['Name', 'Date modified', 'Type', 'Size', 'Ascending', 'Descending']);
+  assert.deepEqual(rows.filter(r => r).map(r => r[1]), ['Name', 'Date modified', 'Type', 'Size', 'Ascending', 'Descending', 'Hidden items']);
+  assert.equal(rows.at(-2), 0);
+  assert.deepEqual(files.sortRows({ key: 'date', dir: -1 }, true).at(-1), ['hidden', 'Hidden items', 'check', '', false]);
   assert.deepEqual(files.sortPick({ key: 'date', dir: -1 }, 'size'), { key: 'size', dir: -1 });
   assert.deepEqual(files.sortPick({ key: 'date', dir: -1 }, '1'), { key: 'date', dir: 1 });
   assert.match(view(), /<button [^>]*data-act="sort"[^>]*><svg class="ic"><use href="#i-sort"\/>/);
@@ -382,4 +384,21 @@ test('css: a plain chat\'s Files pane still shows its Open explorer button', () 
 test('files.js: edit() and the image preview bail when the PC changed meanwhile', () => {
   assert.match(js, /async function edit\(item\) \{\s*const g = pcGen;/);
   assert.match(js, /if \(g !== pcGen\) return;/);
+});
+
+test('listUrl: the folder, plus &hidden=1 only while Hidden items is on', () => {
+  assert.equal(files.listUrl('C:\\a b', false), '/api/files/list?dir=C%3A%5Ca%20b');
+  assert.equal(files.listUrl('C:\\a b', true), '/api/files/list?dir=C%3A%5Ca%20b&hidden=1');
+});
+
+test('showHidden is saved with the view preferences and restored', () => {
+  const store = new Map(), st = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  assert.equal(files.readShowHidden(st), false);
+  files.saveShowHidden(st, true);
+  assert.equal(files.readShowHidden(st), true);
+  files.saveShowHidden(st, false);
+  assert.equal(files.readShowHidden(st), false);
+  assert.match(js, /saveShowHidden\(localStorage, state\.showHidden\)/);
+  assert.match(js, /readShowHidden\(localStorage\)/);
+  assert.match(css, /#view-files \.ghost \{[^}]*opacity: \.5/);
 });

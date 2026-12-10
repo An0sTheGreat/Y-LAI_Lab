@@ -189,9 +189,15 @@ export function downloadPath(dir, items) {
 }
 
 // The Sort menu (menuItems' rows): the keys, a line, the directions, the current ones ticked; acts 'sort:<key>', 'sort:1', 'sort:-1'.
-export const sortRows = ({ key, dir }) => [
+export const sortRows = ({ key, dir }, showHidden) => [
   ...[['name', 'Name'], ['date', 'Date modified'], ['type', 'Type'], ['size', 'Size']].map(([k, label]) => ['sort:' + k, label, k === key ? 'check' : null, '', false]), 0,
-  ...[[1, 'Ascending'], [-1, 'Descending']].map(([d, label]) => ['sort:' + d, label, d === dir ? 'check' : null, '', false])];
+  ...[[1, 'Ascending'], [-1, 'Descending']].map(([d, label]) => ['sort:' + d, label, d === dir ? 'check' : null, '', false]), 0,
+  ['hidden', 'Hidden items', showHidden ? 'check' : null, '', false]];
+// The folder list's URL; Hidden items on adds &hidden=1.
+export const listUrl = (dir, showHidden) => '/api/files/list?dir=' + encodeURIComponent(dir) + (showHidden ? '&hidden=1' : '');
+// Hidden items, kept on this device with the other view preferences (storage: localStorage).
+export const readShowHidden = st => st.getItem('filesHidden') === '1';
+export const saveShowHidden = (st, on) => st.setItem('filesHidden', on ? '1' : '0');
 // The sort after a Sort menu pick: a key ('name', 'date', 'type', 'size') or a direction ('1', '-1').
 export const sortPick = (sort, v) => v === '1' || v === '-1' ? { ...sort, dir: +v } : { ...sort, key: v };
 
@@ -260,7 +266,7 @@ if (typeof document !== 'undefined') {
   // The explorer's state. dir: the folder shown ('' This PC, null nothing yet); hist/at: Back and Forward; chat: the code chat's
   // folder it opened from ('' none); sel/anchor/focus: the chosen items' names (see pick); clip:
   // what Cut or Copy took ({cut, dir, names (a Set), paths}; null nothing); transfers: the running uploads' AbortControllers.
-  const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, view: 'details', q: '', chat: '', places: null,
+  const state = { dir: null, items: [], hist: [], at: -1, sort: { key: 'name', dir: 1 }, showHidden: false, view: 'details', q: '', chat: '', places: null,
     sel: new Set(), anchor: null, focus: null, clip: null, transfers: new Set() };
   let gen = 0; // bumped per listing: a late answer for a folder left since is dropped
   let pcGen = 0; // bumped per PC switch: an upload or editor started for the last PC stops
@@ -301,7 +307,7 @@ if (typeof document !== 'undefined') {
   async function load(dir) {
     const mine = ++gen;
     let r;
-    try { r = await api.get('/api/files/list?dir=' + encodeURIComponent(dir)); } catch (err) { if (mine === gen) failed(err); return false; }
+    try { r = await api.get(listUrl(dir, state.showHidden)); } catch (err) { if (mine === gen) failed(err); return false; }
     if (mine !== gen) return false;
     state.dir = r.dir; state.items = r.items;
     return true;
@@ -350,10 +356,11 @@ if (typeof document !== 'undefined') {
   try {
     const v = localStorage.getItem('filesView'), s = JSON.parse(localStorage.getItem('filesSort'));
     if (VIEWS[v]) state.view = v;
+    state.showHidden = readShowHidden(localStorage);
     if (['name', 'date', 'type', 'size'].includes(s?.key)) state.sort = { key: s.key, dir: s.dir < 0 ? -1 : 1 };
   } catch {}
   view.querySelectorAll('.seg [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === state.view));
-  const save = () => { try { localStorage.setItem('filesView', state.view); localStorage.setItem('filesSort', JSON.stringify(state.sort)); } catch {} };
+  const save = () => { try { localStorage.setItem('filesView', state.view); localStorage.setItem('filesSort', JSON.stringify(state.sort)); saveShowHidden(localStorage, state.showHidden); } catch {} };
 
   const COLS = [['name', 'Name', null], ['date', 'Date modified', 'c-date'], ['type', 'Type', 'c-type'], ['size', 'Size', 'c-size num']];
   function drawDetails(items) {
@@ -363,7 +370,7 @@ if (typeof document !== 'undefined') {
         state.sort.key === key && h('span', { class: 'arrow' }, state.sort.dir > 0 ? '\u25B2' : '\u25BC'))))),
       h('tbody', null, items.map(i => {
         const [ic, cls] = fileKind(i);
-        return h('tr', { class: 'row', dataset: { name: i.name } },
+        return h('tr', { class: 'row' + (i.hidden ? ' ghost' : ''), dataset: { name: i.name } },
           h('td', null, h('div', { class: 'name' }, icon(ic, 'ic sm ' + cls), h('span', null, i.name))),
           h('td', { class: 'dim c-date' }, when(i.mtime)), h('td', { class: 'dim c-type' }, i.type || ''),
           h('td', { class: 'dim num c-size' }, i.dir ? '' : fmtSize(i.size)));
@@ -372,7 +379,7 @@ if (typeof document !== 'undefined') {
   function drawList(items) {
     return h('div', { class: 'list' }, items.map(i => {
       const [ic, cls] = fileKind(i);
-      return h('div', { class: 'item', dataset: { name: i.name } }, icon(ic, 'ic sm ' + cls), h('span', null, i.name));
+      return h('div', { class: 'item' + (i.hidden ? ' ghost' : ''), dataset: { name: i.name } }, icon(ic, 'ic sm ' + cls), h('span', null, i.name));
     }));
   }
   // Pictures show their thumbnail (the PC scales them), the type's icon if it can't; anything else its icon.
@@ -381,7 +388,7 @@ if (typeof document !== 'undefined') {
       const [ic, cls] = fileKind(i), big = () => icon(ic, 'ic big ' + cls);
       const pic = ic === 'image' && h('img', { loading: 'lazy', alt: '', src: apiUrl('/api/files/thumb?path=' + encodeURIComponent(joinPath(state.dir, i.name)) + '&w=256'),
         onerror: e => e.target.replaceWith(big()) });
-      return h('div', { class: 'item', dataset: { name: i.name } }, h('div', { class: 'thumb' }, pic || big()), h('div', { class: 'label' }, i.name));
+      return h('div', { class: 'item' + (i.hidden ? ' ghost' : ''), dataset: { name: i.name } }, h('div', { class: 'thumb' }, pic || big()), h('div', { class: 'label' }, i.name));
     }));
   }
 
@@ -663,15 +670,17 @@ if (typeof document !== 'undefined') {
         chose(name);
       });
     },
-    sort: () => { const r = $('[data-act="sort"]').getBoundingClientRect(); showMenu(sortRows(state.sort), r.left, r.bottom + 4); },
+    sort: () => { const r = $('[data-act="sort"]').getBoundingClientRect(); showMenu(sortRows(state.sort, state.showHidden), r.left, r.bottom + 4); },
     delete: () => remove(false),
     purge: () => remove(true),
   };
   // A sort from the Sort menu or a column heading (one state.sort, kept on this device).
+  const toggleHidden = () => { state.showHidden = !state.showHidden; save(); refresh(); };
   const sortBy = sort => { state.sort = sort; save(); render(); };
   view.addEventListener('click', e => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (Object.hasOwn(ACTS, act)) ACTS[act]();
+    else if (act === 'hidden') toggleHidden();
     else if (act?.startsWith('sort:')) sortBy(sortPick(state.sort, act.slice(5)));
   });
 
