@@ -450,8 +450,8 @@ public partial class MainWindow
                     return Fail("profile picture: a valid PNG not stored");
                 var kept = _settings.ProfilePicture;
                 var garbage = await Picture(Encoding.ASCII.GetBytes("this is not a picture"), "image/png");
-                if (garbage != 400 || _settings.ProfilePicture != kept || !File.Exists(kept))
-                    return Fail($"profile picture: garbage gave {garbage}, old file kept: {File.Exists(kept)}");
+                if (garbage != 400 || _settings.ProfilePicture != kept || !File.Exists(kept) || !File.ReadAllBytes(kept).SequenceEqual(png))
+                    return Fail($"profile picture: garbage gave {garbage}, old picture intact: {File.Exists(kept) && File.ReadAllBytes(kept).SequenceEqual(png)}");
                 var big = await Picture(new byte[WebServer.PictureBody + 1], "image/png");
                 if (big != 413 || !File.Exists(kept))
                     return Fail($"profile picture: over 5 MB gave {big}");
