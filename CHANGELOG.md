@@ -12,9 +12,11 @@ sections without the headings show as they are.
 - Opening the app while it sits in the tray (the taskbar or Start menu) brings that window back instead of starting a second copy.
 - Typing / in the message box: Tab cycles through the list, writing each skill into the box (Shift+Tab goes back); Enter picks it.
 - Synced and Remote can be switched while a reply is running; the reply carries on. Local still waits, since it restarts the app.
+- In Remote mode the Local / Synced / Remote switch sits at the left, next to the PC's name, above the chat title.
 ### Web App
 - Typing / lists the skills and commands; Tab writes the next one into the box (Shift+Tab the one before) and Enter picks it.
 - A picture opened full screen from a chat or Images now fits the screen instead of being cut off.
+- On an iPad and in Remote mode, View thinking is a labelled switch, as on the desktop.
 
 ## 1324fba — 2026-12-10
 ### Desktop App

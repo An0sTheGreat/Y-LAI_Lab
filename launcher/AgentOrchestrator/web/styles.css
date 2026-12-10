@@ -218,6 +218,17 @@ body.landscape .drawer { padding-top: 0; }
 .iconbtn.sm { width: 28px; height: 28px; }
 .thinktoggle[aria-pressed="true"] { color: var(--accent-light); }
 .thinktoggle[aria-pressed="false"] { color: var(--muted); opacity: .55; }
+/* View thinking: a phone shows the icon; iPad and Remote mode show the desktop's "CHAT [switch] View thinking" */
+.thinktoggle > :is(.tt-cap, .tt-sw, .tt-txt) { display: none; }
+@media (min-width: 768px) and (min-height: 561px) {
+  .thinktoggle { width: auto; padding: 0 8px; gap: 8px; display: flex; align-items: center; opacity: 1 !important; color: var(--text) !important; }
+  .thinktoggle > .ic { display: none; }
+  .thinktoggle > :is(.tt-cap, .tt-txt) { display: inline; font-size: 12px; white-space: nowrap; }
+  .thinktoggle > .tt-cap { color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .8px; }
+  .thinktoggle > .tt-sw { display: block; }
+  .thinktoggle[aria-pressed="true"] > .tt-sw { background: var(--accent); }
+  .thinktoggle[aria-pressed="true"] > .tt-sw::after { transform: translateX(14px); }
+}
 .iconbtn:hover { background: var(--card); }
 /* buttons give under the finger; rows and cards do not */
 .iconbtn, .chip, .send { transition: transform .18s var(--ios), background .2s, color .2s, border-color .2s; }
