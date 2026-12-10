@@ -159,16 +159,17 @@ public partial class MainWindow
             t.SetResourceReference(TextBlock.ForegroundProperty, brush);
             return t;
         }
+        // Small muted text buttons under the list, as the picture's links.
         Button Action(string label, Func<Task> click)
         {
-            var b = new Button { Content = label, Padding = new Thickness(10, 4, 10, 4), FontSize = 11.5, Margin = new Thickness(0, 4, 6, 0) };
+            var b = new Button { Content = label, Padding = new Thickness(8, 3, 8, 3), FontSize = 12, Margin = new Thickness(-8, 6, 10, 0) };
             b.SetResourceReference(StyleProperty, "GhostButton");
             b.Click += async (_, _) => { close(); await click(); };
             return b;
         }
-        var panel = new StackPanel { Margin = new Thickness(2, 14, 2, 0) };
-        var title = Text("Connect your PCs · Tailscale", "TextPrimary", 12);
-        title.FontWeight = FontWeights.SemiBold;
+        var panel = new StackPanel();
+        var title = Text("Connect your PCs · Tailscale", "TextPrimary", 14);
+        (title.FontWeight, title.Margin) = (FontWeights.Bold, new Thickness(0, 0, 0, 2));
         panel.Children.Add(title);
         var buttons = new WrapPanel();
         if (Tailscale.Exe is null)
@@ -188,23 +189,29 @@ public partial class MainWindow
         }
         else
         {
-            panel.Children.Add(Text($"Signed in as {(state.Login.Length > 0 ? state.Login : "your Tailscale account")} · this PC {state.Self!.Name}" +
-                (state.Self.Ip is { } ip ? $" ({ip})" : "")));
+            var sub = Text($"Signed in as {(state.Login.Length > 0 ? state.Login : "your Tailscale account")}", size: 12);
+            sub.Margin = new Thickness(0, 0, 0, 8);
+            panel.Children.Add(sub);
+            // This PC first, then the account's others, in two columns: a status dot, the bold name, the address and its note in mono.
             var mine = TailnetPcs(state);
-            if (mine.Count == 0)
-                panel.Children.Add(Text("No other PC on this account yet: sign in with it on your other PCs."));
-            foreach (var pc in mine)
+            var rows = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            foreach (var pc in mine.Prepend((Name: state.Self!.Name, Ip: state.Self.Ip?.ToString() ?? "", Online: true, Note: "this PC")))
             {
-                var row = new TextBlock { FontSize = 11.5, Margin = new Thickness(0, 1, 0, 1), TextTrimming = TextTrimming.CharacterEllipsis };
-                row.Inlines.Add(new System.Windows.Documents.Run("● ") { Foreground = pc.Online ? new SolidColorBrush(Color.FromRgb(0x3C, 0xBB, 0x72)) : Brushes.Gray });
-                var name = new System.Windows.Documents.Run(pc.Name);
+                var row = new TextBlock { FontSize = 13, Margin = new Thickness(0, 3, 24, 3), TextTrimming = TextTrimming.CharacterEllipsis };
+                row.Inlines.Add(new System.Windows.Documents.InlineUIContainer(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 1),
+                    Fill = pc.Online ? new SolidColorBrush(Color.FromRgb(0x3D, 0xDC, 0x84)) : new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66)) }) { BaselineAlignment = BaselineAlignment.Center });
+                var name = new System.Windows.Documents.Run(pc.Name) { FontWeight = FontWeights.Bold };
                 name.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextPrimary");
                 row.Inlines.Add(name);
-                var note = new System.Windows.Documents.Run($"  {pc.Ip}{(pc.Note.Length > 0 ? " · " + pc.Note : "")}");
+                var note = new System.Windows.Documents.Run($"  {pc.Ip}{(pc.Note.Length > 0 ? " · " + pc.Note : "")}") { FontSize = 12 };
                 note.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Muted");
+                note.SetResourceReference(System.Windows.Documents.TextElement.FontFamilyProperty, "MonoFont");
                 row.Inlines.Add(note);
-                panel.Children.Add(row);
+                rows.Children.Add(row);
             }
+            panel.Children.Add(rows);
+            if (mine.Count == 0)
+                panel.Children.Add(Text("No other PC on this account yet: sign in with it on your other PCs."));
             buttons.Children.Add(Action("Connect now", async () =>
             {
                 await TailnetTickAsync();

@@ -281,8 +281,10 @@ internal static class RemoteCatalog
         ParseCredit(await GetAsync(http, "https://openrouter.ai/api/v1/" + endpoint, apiKey, ct).ConfigureAwait(false));
 
     // The profile's line: null (hidden) without a key, "—" before any figure, else 2 decimals ("-$0.43" when usage ran past the credit).
-    public static string? CreditText(string? apiKey, decimal? credit) => string.IsNullOrWhiteSpace(apiKey) ? null
-        : "OpenRouter Credit - " + (credit is { } c ? (c < 0 ? "-$" : "$") + Math.Abs(c).ToString("0.00", CultureInfo.InvariantCulture) : "—");
+    public static string? CreditText(string? apiKey, decimal? credit) => string.IsNullOrWhiteSpace(apiKey) ? null : "OpenRouter Credit - " + CreditAmount(credit);
+
+    // The figure alone, as the Profile's credit card shows it.
+    public static string CreditAmount(decimal? credit) => credit is { } c ? (c < 0 ? "-$" : "$") + Math.Abs(c).ToString("0.00", CultureInfo.InvariantCulture) : "—";
 
     private static async Task<string> GetAsync(HttpClient http, string url, string? apiKey, CancellationToken ct)
     {
