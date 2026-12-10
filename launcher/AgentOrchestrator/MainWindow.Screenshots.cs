@@ -151,6 +151,35 @@ public partial class MainWindow
             }
         }
         Look("Graphite", "Silver");
+        // The Profile window on made-up figures (memory only, never saved): a year of use on this PC and a second one, an OpenRouter
+        // credit (a sample key: the credit lookup is held off while the picture is taken) and the demo PCs on the tailnet.
+        {
+            var random = new Random(3);
+            _stats.Others["Laptop"] = new UsageStats();
+            for (var d = 0; d < 120; d++)
+                if (random.NextDouble() < 0.7)
+                    (d % 2 == 0 ? _stats : _stats.Others["Laptop"]).Daily[UsageStats.Key(DateTime.Today.AddDays(-d))] = random.Next(200_000, 9_000_000);
+            (_stats.Lifetime, _stats.LongestTaskSeconds) = (_stats.Daily.Values.Sum(), 4 * 3600 + 27 * 60);
+            _stats.Others["Laptop"].Lifetime = _stats.Others["Laptop"].Daily.Values.Sum();
+            Tailscale.Device Pc(string name, string ip, bool online) => new("1", name, "windows", System.Net.IPAddress.Parse(ip), online, "");
+            var tailnetBefore = _tailnet;
+            _tailnet = new("Running", Pc("Studio-PC", "100.64.0.1", true), [Pc("Laptop", "100.64.0.2", true), Pc("Media-PC", "100.64.0.3", true), Pc("Old-Desktop", "100.64.0.4", false)],
+                "you@example.com", "", "", []);
+            var keyBefore = Environment.GetEnvironmentVariable(ImageKeyEnv);
+            Environment.SetEnvironmentVariable(ImageKeyEnv, "sample");
+            (_credit, _creditBusy) = (12.48m, true);
+            _profileShow = w => { w.ShowActivated = false; w.Show(); };
+            OpenProfile();
+            await Settle();
+            if (_profileWindow is { } profile)
+            {
+                SnapDialog("profile", profile);
+                profile.Close();
+            }
+            (_profileShow, _creditBusy, _creditAgain, _tailnet) = (null, false, false, tailnetBefore);
+            Environment.SetEnvironmentVariable(ImageKeyEnv, keyBefore);
+            await Settle();
+        }
         if (chat is not null)
         {
             // The title bar's Strata pill: its start popover (Vision, Projection, Context), then running with its details. Nothing

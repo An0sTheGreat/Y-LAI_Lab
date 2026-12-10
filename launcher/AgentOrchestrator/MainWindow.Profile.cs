@@ -119,8 +119,9 @@ public partial class MainWindow
             open.Activate();
             return;
         }
-        var host = new Border();
+        var host = new Border { Margin = new Thickness(0, -16, 0, 0) }; // the title nearer the top, as the web app's
         var window = _profileWindow = new DialogShell(this, null, host, large: true) { Tag = host };
+        (window.MaxHeight, window.SizeToContent) = (window.Height, SizeToContent.Height); // as tall as the page, scrolling only past the large size
         BuildProfilePage();
         _profileOpen = true;
         if (_creditTimer is null)
@@ -156,26 +157,36 @@ public partial class MainWindow
             t.SetResourceReference(TextBlock.ForegroundProperty, brush);
             return t;
         }
-        TextBlock Header(string name) => new() { Text = name.ToUpperInvariant(), Style = (Style)FindResource("SectionHeader"), Margin = new Thickness(0, 0, 0, 10) };
-        // A line across the card between its sections.
+        TextBlock Header(string name) => new() { Text = name.ToUpperInvariant(), Style = (Style)FindResource("SectionHeader"), Margin = new Thickness(0, 0, 0, 12) };
+        // A hairline across the window between its sections.
         Border Line()
         {
-            var line = new Border { Height = 1, Margin = new Thickness(0, 20, 0, 20) };
+            var line = new Border { Height = 1, Margin = new Thickness(0, 16, 0, 12) };
             line.SetResourceReference(Border.BackgroundProperty, "Border");
             return line;
         }
-        var body = new StackPanel { Margin = new Thickness(36, 28, 36, 28) };
-        var title = new TextBlock { Text = "Profile", FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16) };
+        // As the web app's Profile (web/styles.css #profwin): the title, one centred row of picture, name and credit, then Usage, the
+        // year of activity and the PCs, each under a hairline; it fits without scrolling in a 900 x 700 window.
+        var body = new StackPanel { Margin = new Thickness(16, 0, 16, 0) };
+        var title = new TextBlock { Text = "Profile", FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) };
         title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
         body.Children.Add(title);
 
-        var avatar = Avatar(96);
-        avatar.HorizontalAlignment = HorizontalAlignment.Center;
-        body.Children.Add(avatar);
-        var pictureRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 8) };
+        var who = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        var avatar = Avatar(76);
+        avatar.VerticalAlignment = VerticalAlignment.Center;
+        who.Children.Add(avatar);
+        var nameColumn = new StackPanel { Margin = new Thickness(18, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        _profileName = new TextBox { Text = ProfileName, FontSize = 16, FontWeight = FontWeights.SemiBold, Width = 240, HorizontalContentAlignment = HorizontalAlignment.Center,
+            Padding = new Thickness(12, 8, 12, 8), ToolTip = "Your name (empty: the Windows user name)" };
+        AutomationProperties.SetName(_profileName, "Profile name");
+        _profileName.LostFocus += (_, _) => SaveProfileName();
+        _profileName.KeyDown += (_, k) => { if (k.Key == Key.Enter) SaveProfileName(); };
+        nameColumn.Children.Add(_profileName);
+        var pictureRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
         Button Link(string label, Action click)
         {
-            var b = new Button { Content = label, Padding = new Thickness(8, 3, 8, 3), FontSize = 11, Margin = new Thickness(2, 0, 2, 0) };
+            var b = new Button { Content = label, Padding = new Thickness(8, 3, 8, 3), FontSize = 12, Margin = new Thickness(2, 0, 2, 0) };
             b.SetResourceReference(StyleProperty, "GhostButton");
             b.Click += (_, _) => { click(); BuildProfilePage(); };
             return b;
@@ -183,18 +194,23 @@ public partial class MainWindow
         pictureRow.Children.Add(Link("Change picture…", ChoosePicture));
         if (_settings.ProfilePicture.Length > 0)
             pictureRow.Children.Add(Link("Remove", () => SetPicture(null)));
-        body.Children.Add(pictureRow);
+        nameColumn.Children.Add(pictureRow);
+        who.Children.Add(nameColumn);
 
-        _profileName = new TextBox { Text = ProfileName, FontSize = 18, FontWeight = FontWeights.SemiBold, Width = 280, HorizontalContentAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 4), ToolTip = "Your name (empty: the Windows user name)" };
-        AutomationProperties.SetName(_profileName, "Profile name");
-        _profileName.LostFocus += (_, _) => SaveProfileName();
-        _profileName.KeyDown += (_, k) => { if (k.Key == Key.Enter) SaveProfileName(); };
-        body.Children.Add(_profileName);
-        _creditLine = Text(RemoteCatalog.CreditText(OpenRouterKey, _credit) ?? "", "Muted", 12);
+        // The OpenRouter credit card: a green dot, "OpenRouter credit" and the amount; hidden without a key.
+        var dot = new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Color.FromRgb(0x3D, 0xDC, 0x84)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
+        var creditLabel = Text("OpenRouter\ncredit", "Muted", 13);
+        (creditLabel.TextAlignment, creditLabel.VerticalAlignment, creditLabel.Margin) = (TextAlignment.Left, VerticalAlignment.Center, new Thickness(0, 0, 14, 0));
+        _creditAmount = Text(RemoteCatalog.CreditAmount(_credit), size: 28, weight: FontWeights.SemiBold);
+        _creditAmount.VerticalAlignment = VerticalAlignment.Center;
+        _creditCard = new Border { Margin = new Thickness(36, 0, 0, 0), Padding = new Thickness(20, 12, 20, 12), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center, Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { dot, creditLabel, _creditAmount } } };
+        _creditCard.SetResourceReference(Border.BackgroundProperty, "AppBackground");
+        _creditCard.SetResourceReference(Border.BorderBrushProperty, "Border");
         if (OpenRouterKey is null)
-            _creditLine.Visibility = Visibility.Collapsed;
-        body.Children.Add(_creditLine);
+            _creditCard.Visibility = Visibility.Collapsed;
+        who.Children.Add(_creditCard);
+        body.Children.Add(who);
 
         body.Children.Add(Line());
         body.Children.Add(Header("Usage"));
@@ -207,22 +223,29 @@ public partial class MainWindow
             (Days(stats.CurrentStreak(DateTime.Today)), "Current streak"), (stats.ActiveDayCount.ToString(), "Active days"),
         })
         {
-            var big = Text(value, size: 22, weight: FontWeights.SemiBold);
+            var big = Text(value, size: 24, weight: FontWeights.SemiBold);
             big.FontFamily = (FontFamily)FindResource("DisplayFont");
-            tiles.Children.Add(new StackPanel { Margin = new Thickness(4, 6, 4, 6), Children = { big, Text(label, "Muted", 11) } });
+            tiles.Children.Add(new StackPanel { Margin = new Thickness(4, 0, 4, 4), Children = { big, Text(label, "Muted", 12) } });
         }
         body.SizeChanged += (_, s) => tiles.Columns = s.NewSize.Width < 640 ? 3 : 6; // 3x2 when narrow
         body.Children.Add(tiles);
 
         body.Children.Add(Line());
-        body.Children.Add(Header(_stats.Others.Count > 0 ? $"Token activity · last 52 weeks · {_stats.Others.Count + 1} PCs" : "Token activity · last 52 weeks"));
-        body.Children.Add(new Viewbox { Child = Heatmap(stats, 52), StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left });
+        var pcs = _stats.Others.Count + 1;
+        var activity = Header($"Token activity · last 52 weeks · {pcs} PC{(pcs == 1 ? "" : "s")}");
+        activity.HorizontalAlignment = HorizontalAlignment.Center;
+        body.Children.Add(activity);
+        body.Children.Add(new Viewbox { Child = Heatmap(stats, 52), StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center });
+        var legend = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+        legend.Children.Add(Text("Less ", "Muted", 11.5));
+        for (var level = 0; level <= 4; level++)
+            legend.Children.Add(HeatCell(level, future: false));
+        legend.Children.Add(Text(" More", "Muted", 11.5));
+        body.Children.Add(legend);
 
         body.Children.Add(Line());
         body.Children.Add(Header("PCs"));
-        var tailnet = TailnetSection(() => { });
-        tailnet.Margin = new Thickness(0);
-        body.Children.Add(tailnet);
+        body.Children.Add(TailnetSection(() => { }));
 
         if (_profileWindow?.Tag is Border host)
             host.Child = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Tag = "ProfilePage" };
@@ -245,7 +268,8 @@ public partial class MainWindow
         RecordProfile(); // MainWindow.SyncApply.cs
     }
 
-    private TextBlock? _creditLine; // the Profile page's OpenRouter credit line
+    private Border? _creditCard; // the Profile page's OpenRouter credit card
+    private TextBlock? _creditAmount; // and its amount
     private decimal? _credit; // the last figure, kept through failures
     private bool _creditBusy, _creditAgain, _creditViaKey;
     internal Func<string, Task<decimal?>>? _webCredit; // GET /api/profile's credit lookup; --webapp-smoke stubs it, never OpenRouter (null: FetchCreditAsync)
@@ -279,11 +303,11 @@ public partial class MainWindow
             problem = e.Message;
         }
         finally { _creditBusy = false; }
-        if (_creditLine is { } line)
+        if (_creditCard is { } card && _creditAmount is { } amount)
         {
-            line.Text = RemoteCatalog.CreditText(key, _credit) ?? "";
-            line.Opacity = problem is null ? 1 : 0.55;
-            line.ToolTip = problem is null ? null : "Couldn't update: " + problem;
+            amount.Text = RemoteCatalog.CreditAmount(_credit);
+            card.Opacity = problem is null ? 1 : 0.55;
+            card.ToolTip = problem is null ? null : "Couldn't update: " + problem;
         }
         if (_creditAgain)
         {
@@ -303,8 +327,8 @@ public partial class MainWindow
 
     private static string Days(int n) => n == 1 ? "1 day" : $"{n} days";
 
-    // One square per day, a column per week (oldest left), on a darker well: a day with use is shaded by its share of the busiest
-    // day shown; one without is a grey cell, and the rest of this week (still to come) a fainter one.
+    // One square per day, a column per week (oldest left), on a darker well: a day with use is shaded in four steps by its share of
+    // the busiest day shown (as the web app's heatLevels); one without is a grey cell, and the rest of this week (still to come) a fainter one.
     private static FrameworkElement Heatmap(UsageStats stats, int weeks)
     {
         var grid = new UniformGrid { Rows = 7, Columns = weeks, HorizontalAlignment = HorizontalAlignment.Center };
@@ -316,25 +340,24 @@ public partial class MainWindow
             {
                 var day = days[col * 7 + row];
                 var tokens = stats.Daily.GetValueOrDefault(UsageStats.Key(day));
-                var cell = new Border { Width = 8, Height = 8, Margin = new Thickness(1.25), CornerRadius = new CornerRadius(2),
-                    ToolTip = day > today ? null : $"{day:ddd d MMM yyyy}: {tokens:N0} tokens" };
-                if (tokens > 0)
-                {
-                    cell.SetResourceReference(Border.BackgroundProperty, "Accent");
-                    cell.Opacity = 0.3 + 0.7 * tokens / max;
-                }
-                else
-                {
-                    cell.SetResourceReference(Border.BackgroundProperty, "Muted");
-                    cell.Opacity = day > today ? 0.06 : 0.16;
-                }
+                var cell = HeatCell(tokens > 0 ? (int)Math.Min(4, Math.Ceiling(4.0 * tokens / max)) : 0, day > today);
+                cell.ToolTip = day > today ? null : $"{day:ddd d MMM yyyy}: {tokens:N0} tokens";
                 grid.Children.Add(cell);
             }
-        var well = new Border { Child = grid, Padding = new Thickness(6), BorderThickness = new Thickness(1), Tag = "Heatmap" };
+        var well = new Border { Child = grid, Padding = new Thickness(12), BorderThickness = new Thickness(1), Tag = "Heatmap" };
         well.SetResourceReference(Border.BackgroundProperty, "AppBackground");
         well.SetResourceReference(Border.BorderBrushProperty, "Border");
         well.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
         return well;
+    }
+
+    // A heatmap square: level 0 a grey day without use (fainter still to come), 1-4 the accent ever stronger (the legend's too).
+    private static Border HeatCell(int level, bool future)
+    {
+        var cell = new Border { Width = 10, Height = 10, Margin = new Thickness(1.5), CornerRadius = new CornerRadius(2) };
+        cell.SetResourceReference(Border.BackgroundProperty, level > 0 ? "Accent" : "Muted");
+        cell.Opacity = level > 0 ? new[] { 0.35, 0.55, 0.78, 1 }[level - 1] : future ? 0.06 : 0.18;
+        return cell;
     }
 
     // The heatmap's days, a column of 7 per week from a Sunday, the last column this week's (GET /api/profile sends them too).
