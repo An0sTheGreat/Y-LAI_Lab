@@ -752,12 +752,13 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 #profwin i[data-l="4"] { background: var(--accent); }
 .profpcs h4 { margin: 0 0 2px; font-size: 14px; }
 .profpcs .sub { margin-bottom: 8px; color: var(--muted); font-size: 12px; }
-.profpcs .pc { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12.5px; min-width: 0; }
+.profpcs .pc { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 3px 0; font-size: 12.5px; min-width: 0; }
+.profpcs .pc b { white-space: nowrap; }
 .profpcs .st { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #3DDC84; }
 .profpcs .st.off { background: #666; }
 .profpcs .ip { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .profmore { display: flex; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
-.profmore button { padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; }
+.profmore button { padding: 6px 10px; border-radius: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .profmore button:hover { background: var(--hover); color: var(--text); }
 .profmore [data-profclose] { margin-left: auto; }
 @media (min-width: 768px) and (min-height: 561px) {
