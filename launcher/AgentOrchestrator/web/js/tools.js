@@ -372,8 +372,9 @@ if (typeof document !== 'undefined') {
     if (open) { tab(open.dataset.wsopen); openSheet('sheet-ws'); }
   });
   // The desktop's title bar in Remote (MainWindow.RemoteWeb.cs) opens a tab here: 'terminal', 'files' or 'browser'. With no chat or
-  // code on screen, a new chat holds the workspace.
+  // code on screen, a new chat holds the workspace. 'files' opens the explorer instead (files.js, which Node can't import from here).
   window.aoOpenWorkspace = name => {
+    if (name === 'files') return document.dispatchEvent(new Event('ao:files'));
     if (!host?.classList.contains('on')) { openRoot('chat', { id: null }); mountWs($('#view-chat'), 'chat'); }
     tab(name);
     if (ws.parentElement === host) { ws.classList.remove('collapsed'); sync(); } else openSheet('sheet-ws');

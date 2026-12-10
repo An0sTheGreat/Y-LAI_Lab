@@ -58,7 +58,7 @@ test("a regular chat's header has the Browser button just left of the thinking t
 
 test("every screen's header starts with the Show the sidebar button, and the sidebar's header has the one that collapses it", () => {
   const views = html.match(/<section class="view[^"]*" id="view-[^"]+"/g);
-  assert.equal(views.length, 19);
+  assert.equal(views.length, 20);
   for (const v of views) {
     const id = v.match(/id="([^"]+)"/)[1], s = section(id);
     assert.match(s, /<header class="vhead">\s*<button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"\/>/, id);

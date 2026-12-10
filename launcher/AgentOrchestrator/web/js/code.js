@@ -110,6 +110,7 @@ if (typeof document !== 'undefined') {
     try { s = await api.get(url('')); } catch (err) { if (mine === gen && err.status !== 404) fail(err); return; }
     if (mine !== gen) return;
     snap = s; at = Date.now();
+    $('#ws').dataset.folder = s.folder || ''; // the explorer (files.js) opens here from this chat
     drawHead();
   }
 
@@ -280,6 +281,7 @@ if (typeof document !== 'undefined') {
     clearInterval(poll); clearInterval(timer);
     id = params?.id ?? null;
     snap = null; dir = '';
+    $('#ws').dataset.folder = '';
     $('#runstream').replaceChildren();
     view.querySelector('.panes').hidden = !id;
     $('#codeempty').hidden = !!id;
