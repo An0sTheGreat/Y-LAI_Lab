@@ -1397,6 +1397,13 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 2px; }
 #view-files .menu .danger { color: #FF8A9B; }
 
+/* a question (files.js ask): a scrim over the view and its card */
+#view-files .ask { position: absolute; inset: 0; z-index: 60; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 60%, transparent); }
+#view-files .ask .box { width: min(380px, calc(100% - 32px)); background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+#view-files .ask h4 { margin: 0 0 6px; font-size: 14px; }
+#view-files .ask p { margin: 0 0 14px; color: var(--muted); overflow-wrap: anywhere; }
+#view-files .ask .btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
 /* editor / preview overlay */
 #view-files .overlay { position: absolute; inset: 0; background: var(--bg); z-index: 30; display: grid; grid-template-rows: auto 1fr; }
 #view-files .overlay .ohead { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--nav); }

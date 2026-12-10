@@ -167,7 +167,7 @@ export function downloadPath(dir, items) {
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
   const { api, apiUrl } = await import('./api.js');
-  const { registerScreen, go, current, fail, toast, askName, confirmSheet } = await import('./main.js');
+  const { registerScreen, go, current, fail, toast, askName } = await import('./main.js');
   const { h, icon } = await import('./h.js');
   const view = document.getElementById('view-files'), $ = s => view.querySelector(s);
   const main = $('.main'), side = $('.side'), bar = $('.crumbs'), q = $('.search input');
@@ -290,7 +290,7 @@ if (typeof document !== 'undefined') {
     }));
   }
 
-  // Opens an item: a folder (or a drive) in place. 4b-2b: a file opens the preview or the editor here.
+  // Opens an item: a folder (or a drive) in place. 4b-2c: a file opens the preview or the editor here.
   function openItem(item) { if (item?.dir) openDir(joinPath(state.dir, item.name)); }
   const byName = name => state.items.find(i => i.name === name);
 
@@ -399,15 +399,154 @@ if (typeof document !== 'undefined') {
   const lightSide = () => side.querySelectorAll('button').forEach(b => b.classList.toggle('on', state.dir !== null && norm(b.dataset.path) === norm(state.dir)));
   side.addEventListener('click', e => { const b = e.target.closest('button[data-path]'); if (b) { side.classList.remove('open'); openDir(b.dataset.path); } });
 
-  // The toolbar's and the keys' actions by their data-act name. 4b-2b adds its own here (upload, newfolder, download, delete...).
+  // A question in the view: `text` and a button per [label, value, cls] (ghost buttons, the last a plain one); resolves to the pressed
+  // button's value, null for Escape or a tap outside.
+  function ask(title, text, buttons) {
+    return new Promise(resolve => {
+      const done = v => { dlg.remove(); document.removeEventListener('keydown', esc, true); resolve(v); };
+      const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+      const dlg = h('div', { class: 'ask', onclick: e => { if (e.target === dlg) done(null); } },
+        h('div', { class: 'box', role: 'dialog', 'aria-label': title }, h('h4', null, title), h('p', null, text),
+          h('div', { class: 'btns' }, buttons.map(([label, value, cls], i) =>
+            h('button', { class: 'btn ' + (cls ?? (i === buttons.length - 1 ? '' : 'ghost')), onclick: () => done(value) }, label)))));
+      document.addEventListener('keydown', esc, true);
+      view.append(dlg);
+      dlg.querySelector('.btns button:last-child').focus();
+    });
+  }
+  const clashAsk = names => ask('Replace or skip?', 'The destination already has: ' + nameList(names), [['Replace', 'replace'], ['Skip', 'skip'], ['Keep both', 'both']]);
+  const sure = (lead, paths) => ask('Delete for good?', `${lead}Delete ${itemsText(paths)} for good? This can't be undone.`, [['Cancel', null], ['Delete', true, 'danger']]);
+  const post = (path, body) => api.post(path, body);
+
+  // An action's requests: its toast when it says one, a refusal (400, 409) said plainly, anything else failed(); then the folder again.
+  async function attempt(run) {
+    try { const said = await run(); if (said) toast(said); } catch (err) { if (err.status === 400 || err.status === 409) toast(errText(err)); else failed(err); }
+    if (state.dir !== null) refresh(); // null: failed() put Full access's message up
+  }
+  const only = () => { const c = chosen(); return c.length === 1 ? c[0] : null; };
+  const chose = name => Object.assign(state, { sel: new Set([name]), anchor: name, focus: name });
+  // Cut or Copy: the chosen items into the clip (cut ones dim till pasted).
+  function take(cut) {
+    const dir = state.dir, names = chosen().map(i => i.name);
+    if (!dir || !names.length) return;
+    state.clip = { cut, dir, names: new Set(names), paths: names.map(n => joinPath(dir, n)) };
+    paint();
+    toast(`${itemsText(state.clip.paths)} ${cut ? 'cut' : 'copied'}`);
+  }
+  // Paste into `dest`: a cut clip moves (and is used up), a copied one copies.
+  function paste(dest) {
+    const clip = state.clip;
+    if (!state.dir || !clip) return;
+    attempt(async () => {
+      const said = await placePaths(clip.cut, clip.paths, dest, post, clashAsk);
+      if (said && clip.cut) state.clip = null;
+      return said;
+    });
+  }
+  // Delete to the Recycle Bin, or for good (Shift+Del, asked first).
+  function remove(permanent) {
+    const dir = state.dir, paths = chosen().map(i => joinPath(dir, i.name));
+    if (!dir || !paths.length) return;
+    attempt(async () => permanent && !await sure('', paths) ? null
+      : deletePaths(paths, b => post('/api/files/delete', b), rest => sure('The PC\'s Recycle Bin can\'t take them. ', rest), permanent));
+  }
+
+  // The toolbar's, the menu's and the keys' actions by their data-act name. Each needs a folder (This PC lists the drives); Open
+  // opens a drive there too.
   const ACTS = {
     back: () => state.at > 0 && openDir(state.hist[state.at - 1], -1),
     fwd: () => state.at < state.hist.length - 1 && openDir(state.hist[state.at + 1], 1),
     up: () => { if (state.dir) { const parts = crumbs(state.dir); openDir(crumbPath(parts, parts.length - 2)); } },
     refresh,
     places: () => side.classList.toggle('open'),
+    open: () => { if (state.dir !== null) openItem(only()); },
+    download: () => {
+      const items = chosen();
+      if (!state.dir || !items.length) return;
+      const a = h('a', { href: apiUrl(downloadPath(state.dir, items)), download: '' });
+      view.append(a); a.click(); a.remove();
+    },
+    cut: () => take(true),
+    copy: () => take(false),
+    paste: () => paste(state.dir),
+    pasteinto: () => { const f = only(); if (f?.dir) paste(joinPath(state.dir, f.name)); },
+    rename: () => {
+      const dir = state.dir, item = only();
+      if (!dir || !item) return;
+      askName('Rename', item.name, name => name && name !== item.name && attempt(async () => {
+        await post('/api/files/rename', { path: joinPath(dir, item.name), name });
+        chose(name);
+      }), 'Rename');
+    },
+    newfolder: () => {
+      const dir = state.dir;
+      if (!dir) return;
+      askName('New folder', newFolderName(state.items.map(i => i.name)), name => name && attempt(async () => {
+        await post('/api/files/mkdir', { path: joinPath(dir, name) });
+        chose(name);
+      }), 'Create');
+    },
+    delete: () => remove(false),
+    purge: () => remove(true),
   };
   view.addEventListener('click', e => { const act = e.target.closest('[data-act]')?.dataset.act; if (Object.hasOwn(ACTS, act)) ACTS[act](); });
+
+  // The context menu: a right-click, or a 500 ms press on a phone. On an item it picks it first (a selection it is in stays), in the
+  // empty space it clears the selection; its rows are [data-act] buttons, so the click above runs them. Escape, a press outside or a
+  // scroll closes it.
+  let menu = null;
+  const closeMenu = () => { menu?.remove(); menu = null; };
+  function openMenu(target, x, y) {
+    closeMenu();
+    const name = target.closest('[data-name]')?.dataset.name;
+    if (name == null) state.sel = new Set();
+    else if (!state.sel.has(name)) Object.assign(state, pick(shown().map(i => i.name), state, name));
+    paint();
+    menu = h('div', { class: 'menu', role: 'menu', onclick: e => { if (e.target.closest('button')) closeMenu(); } },
+      menuItems(chosen(), { clip: state.clip, upload: Object.hasOwn(ACTS, 'upload') }).map(row => row
+        ? h('button', { role: 'menuitem', class: row[0] === 'delete' ? 'danger' : null, dataset: { act: row[0] }, disabled: row[4] },
+          icon(row[2], 'ic sm'), h('span', null, row[1]), row[3] && h('kbd', null, row[3]))
+        : h('hr')));
+    view.append(menu);
+    const v = view.getBoundingClientRect(); // kept 8px inside the view
+    menu.style.left = Math.max(8, Math.min(x - v.left, v.width - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y - v.top, v.height - menu.offsetHeight - 8)) + 'px';
+  }
+  main.addEventListener('contextmenu', e => { e.preventDefault(); if (pointer !== 'touch') openMenu(e.target, e.clientX, e.clientY); });
+  main.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    const { clientX: x, clientY: y, target } = e, evs = ['pointerup', 'pointercancel', 'pointermove'];
+    const timer = setTimeout(() => { held = true; openMenu(target, x, y); }, 500);
+    const stop = m => { if (m.type !== 'pointermove' || Math.hypot(m.clientX - x, m.clientY - y) > 10) { clearTimeout(timer); evs.forEach(n => document.removeEventListener(n, stop)); } };
+    evs.forEach(n => document.addEventListener(n, stop));
+  });
+  document.addEventListener('pointerdown', e => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
+  document.addEventListener('keydown', e => { if (menu && e.key === 'Escape') { e.stopPropagation(); closeMenu(); } }, true);
+  main.addEventListener('scroll', closeMenu);
+
+  // A mouse drag of the chosen items onto a folder moves them there; Ctrl copies. External file drops are 4b-2c's upload.
+  let dragging = false, lit = null;
+  const light = el => { if (lit !== el) { lit?.classList.remove('drop'); el?.classList.add('drop'); lit = el; } };
+  const dropOn = e => { const el = dragging && e.target.closest?.('[data-name]'); return el && byName(el.dataset.name)?.dir && !state.sel.has(el.dataset.name) ? el : null; };
+  main.addEventListener('pointerdown', e => { const el = e.target.closest('[data-name]'); if (el) el.draggable = e.pointerType === 'mouse' && !!state.dir; });
+  main.addEventListener('dragstart', e => {
+    const name = e.target.closest?.('[data-name]')?.dataset.name;
+    if (name == null) return;
+    if (!state.sel.has(name)) { Object.assign(state, pick(shown().map(i => i.name), state, name)); paint(); }
+    dragging = true;
+    e.dataTransfer.effectAllowed = 'copyMove';
+    e.dataTransfer.setData('text/plain', name);
+  });
+  main.addEventListener('dragend', () => { dragging = false; light(null); });
+  main.addEventListener('dragover', e => { const el = dropOn(e); light(el); if (el) { e.preventDefault(); e.dataTransfer.dropEffect = e.ctrlKey ? 'copy' : 'move'; } });
+  main.addEventListener('dragleave', e => { if (!main.contains(e.relatedTarget)) light(null); });
+  main.addEventListener('drop', e => {
+    const el = dropOn(e), dir = state.dir;
+    light(null);
+    if (!el) return;
+    e.preventDefault();
+    attempt(() => placePaths(!e.ctrlKey, chosen().map(i => joinPath(dir, i.name)), joinPath(dir, el.dataset.name), post, clashAsk));
+  });
   q.addEventListener('input', () => { state.q = q.value; render(); });
   // A phone folds the search to its icon: a tap opens it, leaving it empty folds it again.
   $('.search').addEventListener('click', () => { $('.search').classList.add('open'); q.focus(); });

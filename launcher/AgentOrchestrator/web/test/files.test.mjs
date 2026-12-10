@@ -202,6 +202,17 @@ test('the List and Thumbnails buttons are on, each with its view; menus and dial
 test('the menu is placed in #view-files, not the viewport', () => {
   const rule = sel => css.match(new RegExp(sel.replace(/[.*]/g, '\\$&') + ' \\{([^}]*)\\}'))?.[1] || '';
   assert.match(rule('#view-files .menu'), /position: absolute/); // the view slides in with a transform: fixed would be off
+  assert.match(js, /view\.append\(menu\)/);
+});
+
+test('the clash question is a dialog inside #view-files', () => {
+  const rule = sel => css.match(new RegExp(sel.replace(/[.*]/g, '\\$&') + ' \\{([^}]*)\\}'))?.[1] || '';
+  assert.match(rule('#view-files .ask'), /position: absolute/);
+});
+
+test('the toolbar shows New folder; Upload waits for 4b-2c', () => {
+  assert.match(view(), /<button [^>]*data-act="newfolder"(?![^>]*hidden)[^>]*>/);
+  assert.match(view(), /<button [^>]*data-act="upload"[^>]*hidden[^>]*>/);
 });
 
 test('the breadcrumb keeps its end in view when it is too narrow (it clipped the current folder)', () => {
