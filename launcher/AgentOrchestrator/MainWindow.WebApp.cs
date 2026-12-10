@@ -440,6 +440,7 @@ public partial class MainWindow
             _ when path.StartsWith("/api/files/") && FilesGate(query) is { } refusedFiles => refusedFiles,
             ("GET", "/api/files/thumb") => await WebFilesThumb(query.GetValueOrDefault("path") ?? "", int.TryParse(query.GetValueOrDefault("w"), out var thumbWidth) ? thumbWidth : 256),
             ("GET", _) when path.StartsWith("/api/files/") => WebFilesGet(path["/api/files/".Length..], query),
+            ("POST", _) when path.StartsWith("/api/files/") => WebFilesPost(path["/api/files/".Length..], query, body),
             ("GET", "/api/pc/files" or "/api/pc/file") when FilesGate(query) is { } refused => refused,
             ("GET", "/api/pc/files") => await Dispatcher.InvokeAsync(() => WebPcFiles(query.GetValueOrDefault("dir") ?? "")),
             ("GET", "/api/pc/file") => await Dispatcher.InvokeAsync(() => WebPcFile(query.GetValueOrDefault("path") ?? "")),
@@ -1046,7 +1047,7 @@ public partial class MainWindow
                 await Get("/api/none", "smoke@example.com", "POST", "https://home.tail0000.ts.net") != 404 ||
                 await Get("/api/none", "smoke@example.com", "POST", "https://evil.example") != 403)
                 return Fail("the owner, others, and the tailnet's origins");
-            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await FileLockSmoke(bound) || !await FilesReadSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
+            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await FileLockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);

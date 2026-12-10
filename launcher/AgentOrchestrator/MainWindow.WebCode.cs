@@ -365,7 +365,9 @@ public partial class MainWindow
 
     // Not hidden or system, and not a name the PC routes refuse (.git, api_key.txt): the folder browser's listings and the explorer's zips.
     internal static bool WebShown(FileSystemInfo i) =>
-        (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && i.Name.ToLowerInvariant() is not (".git" or "api_key.txt");
+        (i.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && !WebHiddenName(i.Name);
+
+    internal static bool WebHiddenName(string name) => name.ToLowerInvariant() is ".git" or "api_key.txt";
 
     private static (int, object) WebListing(string full, bool hide)
     {
@@ -399,10 +401,11 @@ public partial class MainWindow
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern uint GetLongPathNameW(string shortPath, char[] longPath, uint size);
 
+    private static bool WebWithin(string inner, string root) =>
+        (Path.TrimEndingDirectorySeparator(inner) + '\\').StartsWith(Path.TrimEndingDirectorySeparator(root) + '\\', StringComparison.OrdinalIgnoreCase);
+
     internal static string? WebPcPath(string path) // also WebServer.WriteZip's walk
     {
-        static bool Within(string inner, string root) =>
-            (Path.TrimEndingDirectorySeparator(inner) + '\\').StartsWith(Path.TrimEndingDirectorySeparator(root) + '\\', StringComparison.OrdinalIgnoreCase);
         // a ':' past the drive's names an NTFS stream (api_key.txt::$DATA, .git::$INDEX_ALLOCATION)
         if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") || path.StartsWith("//") || path.Split('\\', '/').Contains("..") || path.IndexOf(':', 2) >= 0)
             return null;
@@ -424,7 +427,7 @@ public partial class MainWindow
                 return null;
             full = Path.Join(new string(buffer, 4, (int)length - 4), full[head.Length..]);
         }
-        if (full.StartsWith(@"\\") || Within(full, Environment.SystemDirectory)
+        if (full.StartsWith(@"\\") || WebWithin(full, Environment.SystemDirectory)
             || full.Split('\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase) || p.Equals("api_key.txt", StringComparison.OrdinalIgnoreCase)))
             return null;
         for (var step = full; step.Length > 0; step = Path.GetDirectoryName(step) ?? "")
@@ -432,7 +435,7 @@ public partial class MainWindow
             try
             {
                 FileSystemInfo? at = Directory.Exists(step) ? new DirectoryInfo(step) : File.Exists(step) ? new FileInfo(step) : null;
-                if (at?.LinkTarget is not null && at.ResolveLinkTarget(true) is { } target && (target.FullName.StartsWith(@"\\") || Within(target.FullName, Environment.SystemDirectory)))
+                if (at?.LinkTarget is not null && at.ResolveLinkTarget(true) is { } target && (target.FullName.StartsWith(@"\\") || WebWithin(target.FullName, Environment.SystemDirectory)))
                     return null;
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }

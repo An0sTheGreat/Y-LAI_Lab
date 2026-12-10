@@ -61,18 +61,18 @@ public partial class MainWindow
         }
     }
 
-    // The owner's request to the running server; json: a POST with that body.
-    private static async Task<HttpResponseMessage> FilesSmokeCall(HttpClient http, int port, string path, object? json = null)
+    // The owner's request to the running server; json: a POST with that body; raw: a POST with those bytes as the body.
+    private static async Task<HttpResponseMessage> FilesSmokeCall(HttpClient http, int port, string path, object? json = null, byte[]? raw = null)
     {
-        using var request = new HttpRequestMessage(json is null ? HttpMethod.Get : HttpMethod.Post, $"http://127.0.0.1:{port}{path}")
-            { Content = json is null ? null : new StringContent(JsonSerializer.Serialize(json), Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(json is null && raw is null ? HttpMethod.Get : HttpMethod.Post, $"http://127.0.0.1:{port}{path}")
+            { Content = raw is not null ? new ByteArrayContent(raw) : json is null ? null : new StringContent(JsonSerializer.Serialize(json), Encoding.UTF8, "application/json") };
         request.Headers.Add("Tailscale-User-Login", "smoke@example.com");
         return await http.SendAsync(request);
     }
 
-    private static async Task<WebSmokeReply> FilesSmokeSend(HttpClient http, int port, string path, object? json = null)
+    private static async Task<WebSmokeReply> FilesSmokeSend(HttpClient http, int port, string path, object? json = null, byte[]? raw = null)
     {
-        using var response = await FilesSmokeCall(http, port, path, json);
+        using var response = await FilesSmokeCall(http, port, path, json, raw);
         var text = await response.Content.ReadAsStringAsync();
         try { return new((int)response.StatusCode, text.Length > 0 ? JsonNode.Parse(text) : null); }
         catch (JsonException) { return new((int)response.StatusCode, null); }
@@ -202,6 +202,105 @@ public partial class MainWindow
                 foreach (var route in new[] { "list?dir=", "thumb?path=", "text?path=", "download?path=", "zip?paths=" })
                     if (await Send("/api/files/" + route + Q(bad)) is not { Status: 400 } refused || refused.Body?["error"]?.ToString() != "BadPath")
                         return Fail($"{route}{bad} is not 400 BadPath");
+            return true;
+        }
+        finally
+        {
+            _settings.FullAccess = fullAccess;
+            SetFilePassword(null);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // The explorer's writing routes over a temporary tree (WebAppSmoke, while on): save and a stale save, mkdir, rename and its
+    // refusals, copy's clashes, a move into itself and a plain move, delete to the Recycle Bin (a file made here) and for good, and a
+    // chunked upload, finished, clashing and cancelled. Leaves no password, Full access as it found it, and no tree.
+    private async Task<bool> FilesWriteSmoke(int port)
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: files write: {what}"); return false; }
+        static string? Error(WebSmokeReply r) => r.Body?["error"]?.ToString();
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        var root = Path.Combine(Path.GetTempPath(), "ao-files-smoke-" + Guid.NewGuid().ToString("N")[..8]);
+        string In(params string[] parts) => Path.Combine([root, .. parts]);
+        static long Mtime(string path) => new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
+        var fullAccess = _settings.FullAccess;
+        try
+        {
+            Directory.CreateDirectory(In("d"));
+            Directory.CreateDirectory(In("m", "child"));
+            File.WriteAllBytes(In("a.txt"), [0xEF, 0xBB, 0xBF, (byte)'o', (byte)'n', (byte)'e']);
+            File.SetLastWriteTimeUtc(In("a.txt"), new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)); // so the save's mtime differs
+            File.WriteAllText(In("d", "a.txt"), "other");
+            File.WriteAllText(In("r.txt"), "r");
+
+            _settings.FullAccess = true;
+            SetFilePassword("smoke horse");
+            if (await FilesSmokeSend(http, port, "/api/files/unlock", new { password = "smoke horse" }) is not { Status: 200, Body: { } unlocked } || unlocked["token"]?.ToString() is not { } token)
+                return Fail("no token");
+            Task<WebSmokeReply> Post(string route, object? json = null, byte[]? raw = null) =>
+                FilesSmokeSend(http, port, "/api/files/" + route + (route.Contains('?') ? '&' : '?') + "ft=" + Uri.EscapeDataString(token), json, raw);
+            if ((await FilesSmokeSend(http, port, "/api/files/mkdir", new { path = In("x") })).Status != 401 || Directory.Exists(In("x")))
+                return Fail("a POST without the token is not 401");
+
+            var old = Mtime(In("a.txt"));
+            if (await Post("save", new { path = In("a.txt"), text = "two", mtime = old }) is not { Status: 200, Body: { } saved } || saved["mtime"]?.GetValue<long>() != Mtime(In("a.txt")) ||
+                !File.ReadAllBytes(In("a.txt")).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF, (byte)'t', (byte)'w', (byte)'o' }))
+                return Fail("save round trip, its BOM kept");
+            if (await Post("save", new { path = In("a.txt"), text = "three", mtime = old }) is not { Status: 409, Body: { } } stale || Error(stale) != "Stale" ||
+                stale.Body["mtime"]?.GetValue<long>() != saved["mtime"]?.GetValue<long>() || File.ReadAllText(In("a.txt")) != "two")
+                return Fail("save with an old mtime is not 409 Stale with the file unchanged");
+
+            if ((await Post("mkdir", new { path = In("new") })).Status != 200 || !Directory.Exists(In("new")) || await Post("mkdir", new { path = In("new") }) is not { Status: 409 })
+                return Fail("mkdir, then mkdir of a path that exists");
+            if ((await Post("rename", new { path = In("a.txt"), name = @"x\y.txt" })).Status != 400 ||
+                await Post("rename", new { path = In("a.txt"), name = "api_key.txt" }) is not { Status: 400 } hidden || Error(hidden) != "HiddenName" || !File.Exists(In("a.txt")))
+                return Fail(@"rename to a name with a \ or to api_key.txt is not refused");
+            if ((await Post("rename", new { path = In("r.txt"), name = "r2.txt" })).Status != 200 || !File.Exists(In("r2.txt")) ||
+                await Post("rename", new { path = In("r2.txt"), name = "a.txt" }) is not { Status: 409 } exists || Error(exists) != "Exists")
+                return Fail("rename, then rename onto a name there");
+
+            var copy = new { paths = new[] { In("a.txt") }, dest = In("d"), clash = "ask" };
+            if (await Post("copy", copy) is not { Status: 409, Body: { } } clashed || Error(clashed) != "Clash" ||
+                clashed.Body["names"]?.AsArray().Select(n => n?.ToString()).ToList() is not ["a.txt"] || File.ReadAllText(In("d", "a.txt")) != "other" || Directory.GetFiles(In("d")).Length != 1)
+                return Fail("copy with ask onto a name there is not 409 Clash with the tree unchanged");
+            if (await Post("copy", copy with { clash = "both" }) is not { Status: 200, Body: { } both } || both["done"]?.GetValue<int>() != 1 ||
+                File.ReadAllText(In("d", "a (2).txt")) != "two" || File.ReadAllText(In("d", "a.txt")) != "other")
+                return Fail("copy keeping both does not make a (2).txt");
+            if ((await Post("copy", copy with { clash = "replace" })).Status != 200 || !File.ReadAllBytes(In("d", "a.txt")).SequenceEqual(File.ReadAllBytes(In("a.txt"))))
+                return Fail("copy replacing does not overwrite");
+            if (await Post("copy", copy with { dest = In(".git") }) is not { Status: 400 } toHidden || Error(toHidden) != "HiddenName")
+                return Fail("copy to a .git folder is not 400 HiddenName");
+
+            if ((await Post("move", new { paths = new[] { In("m") }, dest = In("m", "child"), clash = "ask" })).Status != 400 || !Directory.Exists(In("m", "child")))
+                return Fail("moving a folder into its own child is not 400");
+            if ((await Post("move", new { paths = new[] { In("d", "a (2).txt") }, dest = In("new"), clash = "ask" })).Status != 200 ||
+                !File.Exists(In("new", "a (2).txt")) || File.Exists(In("d", "a (2).txt")))
+                return Fail("a move");
+
+            var recycled = In("ao-files-smoke-recycled.txt");
+            File.WriteAllText(recycled, "made by the webapp smoke");
+            if (await Post("delete", new { paths = new[] { recycled }, permanent = false }) is var recycle && (recycle.Status != 200 || File.Exists(recycled)))
+                return Fail($"delete to the Recycle Bin: {recycle.Status} {recycle.Body}");
+            if ((await Post("delete", new { paths = new[] { In("new", "a (2).txt") }, permanent = true })).Status != 200 || File.Exists(In("new", "a (2).txt")))
+                return Fail("a permanent delete");
+
+            var upload = new byte[20 << 20];
+            new Random(11).NextBytes(upload);
+            Task<WebSmokeReply> Chunk(string name, int offset, int length) =>
+                Post($"upload?dir={Uri.EscapeDataString(root)}&name={name}&offset={offset}&total={upload.Length}", raw: upload[offset..(offset + length)]);
+            foreach (var (offset, length) in new[] { (0, 8 << 20), (8 << 20, 8 << 20), (16 << 20, 4 << 20) })
+                if (await Chunk("up.bin", offset, length) is { Status: not 200 } chunk)
+                    return Fail($"upload chunk at {offset}: {chunk.Status} {chunk.Body}");
+            if (!File.ReadAllBytes(In("up.bin")).AsSpan().SequenceEqual(upload) || File.Exists(In("up.bin.part~")))
+                return Fail("the uploaded file is not byte for byte, or its .part~ is left");
+            if (await Chunk("up.bin", 0, 8 << 20) is not { Status: 409 } upClash || Error(upClash) != "Clash" || File.Exists(In("up.bin.part~")))
+                return Fail("an upload onto a name there is not 409 Clash before any bytes");
+            if ((await Chunk("up2.bin", 0, 8 << 20)).Status != 200 || !File.Exists(In("up2.bin.part~")) ||
+                (await Post("upload/cancel", new { dir = root, name = "up2.bin" })).Status != 200 || File.Exists(In("up2.bin.part~")) || File.Exists(In("up2.bin")))
+                return Fail("a cancelled upload leaves its .part~ or a file");
+            if (await Post($"upload?dir={Uri.EscapeDataString(root)}&name=api_key.txt&offset=0&total=1", raw: [1]) is not { Status: 400 } upHidden || Error(upHidden) != "HiddenName" ||
+                File.Exists(In("api_key.txt.part~")))
+                return Fail("an upload named api_key.txt is not 400 HiddenName");
             return true;
         }
         finally
