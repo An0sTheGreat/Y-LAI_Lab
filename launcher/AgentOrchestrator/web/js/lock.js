@@ -6,9 +6,9 @@ import { api, apiUrl, setToken } from './api.js';
 // What the PIN box keeps of what was typed: digits only, at most 8. Pure.
 export const pinDigits = s => String(s).replace(/\D/g, '').slice(0, 8);
 
-// Which box the sign-in shows for /api/lock/state: null (the lock is off: no screen), 'unset' (on with nothing set: a hand-edited
+// Which box the sign-in shows for /api/lock/state: null (the lock is off, or the kept token is still live: no screen), 'unset' (on with nothing set: a hand-edited
 // settings file), 'pin' (first whenever a PIN is set) or 'password'; `chosen` is the Sign-in options pick, kept only when both are set. Pure.
-export const lockBox = (state, chosen) => !state?.locked ? null : !state.passwordSet ? 'unset'
+export const lockBox = (state, chosen) => !state?.locked || state.signedIn ? null : !state.passwordSet ? 'unset'
   : state.pin && state.password ? (chosen === 'password' ? 'password' : 'pin') : state.pin ? 'pin' : 'password';
 
 // Resolves once signed in, or at once when the lock is off (or the state can't be read: the request that follows says why).

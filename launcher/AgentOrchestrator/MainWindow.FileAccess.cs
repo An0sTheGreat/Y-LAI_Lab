@@ -26,9 +26,10 @@ public partial class MainWindow
     // Every /api/files/* route, and /api/pc/files and /api/pc/file: null when allowed, else the refusal.
     private (int, object)? FilesGate() => !_settings.FullAccess ? (403, new { error = "FullAccessOff" }) : null;
 
-    private object WebLockState() => new
+    // signedIn: the request's ?ft= is live (and so its hour starts again), so a reload with the kept token skips the sign-in.
+    private object WebLockState(string? ft) => new
     {
-        locked = _settings.WebLock, passwordSet = LockSecretSet, pin = _settings.PinHash is not null, password = _settings.FilePasswordHash is not null,
+        locked = _settings.WebLock, signedIn = _settings.WebLock && _fileLock.Check(ft, DateTime.UtcNow), passwordSet = LockSecretSet, pin = _settings.PinHash is not null, password = _settings.FilePasswordHash is not null,
         name = ProfileName, pcName = Environment.MachineName,
     };
 

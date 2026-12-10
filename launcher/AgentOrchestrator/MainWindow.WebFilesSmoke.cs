@@ -107,6 +107,8 @@ public partial class MainWindow
                     return Fail($"{path} with the token is {(await Send(Ft(path, token))).Status}, not 200");
             if (await Send(Ft("/api/code/new", token), codeNew) is not { Status: 400 })
                 return Fail("code/new with the token is not past the gate (400)");
+            if ((await Send(Ft("/api/lock/state", token))).Body?["signedIn"]?.GetValue<bool>() != true || (await Send("/api/lock/state")).Body?["signedIn"]?.GetValue<bool>() != false)
+                return Fail("lock/state's signedIn is not true with the token and false without it");
             if (await Send(Ft("/api/settings", token), new { key = "fullAccess", value = false }) is not { Status: 200 } || _settings.FullAccess)
                 return Fail("Full access not changed from the web app behind the sign-in");
             FullAccessToggle.IsChecked = _settings.FullAccess = true; // the file routes below need it

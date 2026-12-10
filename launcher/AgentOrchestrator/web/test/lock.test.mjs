@@ -72,6 +72,7 @@ test('the PIN box keeps digits only, at most 8', () => {
 test('which box the sign-in shows', () => {
   assert.equal(lockBox({ locked: false, passwordSet: true, pin: true, password: true }), null); // lock off: no screen
   assert.equal(lockBox(null), null);
+  assert.equal(lockBox({ locked: true, signedIn: true, passwordSet: true, pin: true, password: true }), null); // a kept token still live: no screen
   assert.equal(lockBox({ locked: true, passwordSet: false, pin: false, password: false }), 'unset'); // a hand-edited settings file
   assert.equal(lockBox({ locked: true, passwordSet: true, pin: true, password: false }), 'pin');
   assert.equal(lockBox({ locked: true, passwordSet: true, pin: false, password: true }), 'password');

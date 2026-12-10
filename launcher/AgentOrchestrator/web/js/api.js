@@ -57,10 +57,17 @@ export function latestOnly(fn) {
   };
 }
 
-// The web app lock's token (POST /api/unlock): in this page's memory only, never stored, so a reload signs in again.
-let token = '';
+// The web app lock's token (POST /api/unlock), kept in this origin's localStorage so a reload (a pull to refresh) stays signed in;
+// the PC ends it after an hour unused, and the next request then asks for the sign-in again.
+const KEY = 'ao.ft';
+const store = globalThis.localStorage;
+let token = store?.getItem(KEY) || '';
 const onToken = new Set(); // open event streams, which reconnect at once with a new token
-export const setToken = t => { token = t || ''; onToken.forEach(f => f()); };
+export const setToken = t => {
+  token = t || '';
+  try { token ? store?.setItem(KEY, token) : store?.removeItem(KEY); } catch { } // private mode: memory only
+  onToken.forEach(f => f());
+};
 
 // `url` with the token as ?ft= (or &ft=) when it points under /api/ (on this page's origin or a PC's); anything else as it is. Pure.
 export const withFt = (url, ft) => !ft || !/^(https?:\/\/[^/?#]+)?\/api\//.test(url) ? url

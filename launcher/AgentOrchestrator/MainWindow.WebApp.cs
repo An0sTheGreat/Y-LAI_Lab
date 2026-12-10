@@ -391,7 +391,7 @@ public partial class MainWindow
         (int Status, object Body) answer = (method, path) switch
         {
             ("GET", "/api/hello") => (200, WebHello()),
-            ("GET", "/api/lock/state") => (200, WebLockState()),
+            ("GET", "/api/lock/state") => (200, WebLockState(query.GetValueOrDefault("ft"))),
             ("POST", "/api/unlock") => WebUnlock(WebBody(body)),
             ("GET", "/api/profile/picture") => await Dispatcher.InvokeAsync(WebProfilePicture),
             ("GET", "/api/pcs") => (200, await WebPcs()),

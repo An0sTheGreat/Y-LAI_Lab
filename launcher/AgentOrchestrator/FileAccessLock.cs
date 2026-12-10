@@ -3,13 +3,13 @@ using System.Security.Cryptography;
 namespace AgentOrchestrator;
 
 // The web app lock (MainWindow.FileAccess.cs): a password and/or a PIN of 4-8 digits, each a PBKDF2 hash device-only in
-// settings.json. POST /api/unlock trades either for a token the web app keeps in memory and sends as ?ft= on every route
-// (WebLockGate, while the lock is on). A token lives 8 hours from its last use; all die on Reset (a secret set, changed or
+// settings.json. POST /api/unlock trades either for a token the web app keeps (localStorage, so a reload stays signed in) and sends as ?ft= on every route
+// (WebLockGate, while the lock is on). A token lives 1 hour from its last use; all die on Reset (a secret set, changed or
 // removed, or the lock switched), and so do the open event streams (Track). After 5 wrong secrets in a row (password and PIN share the count), unlock is refused for
 // 1 minute, doubling with each lockout; a right one resets the run of wrong ones, never the doubling.
 internal sealed class FileAccessLock
 {
-    private static readonly TimeSpan Life = TimeSpan.FromHours(8);
+    private static readonly TimeSpan Life = TimeSpan.FromHours(1);
     private const int TriesPerLockout = 5;
     private readonly object _gate = new(); // tokens, counts, generation: never held across PBKDF2, so Check never waits on it
     private readonly object _verify = new(); // one Unlock at a time, so the wrong count stays exact under parallel tries
@@ -76,7 +76,7 @@ internal sealed class FileAccessLock
         }
     }
 
-    // True for a live token, and its 8 hours start again.
+    // True for a live token, and its hour starts again.
     public bool Check(string? token, DateTime now)
     {
         lock (_gate)
@@ -112,7 +112,7 @@ internal sealed class FileAccessLock
     }
 
     // A stream's keepalive check: no Reset since `generation`, and `token` live (null: let in with the lock off). Unlike Check,
-    // its 8 hours don't start again: an open stream alone never keeps a token alive.
+    // its hour doesn't start again: an open stream alone never keeps a token alive.
     public bool Alive(string? token, int generation, DateTime now)
     {
         lock (_gate)
@@ -168,11 +168,11 @@ internal sealed class FileAccessLock
         Check(lk.Unlock("2468", Both, now, out var longer, out _) is null && About(longer, 120), $"3 wrong PINs and 2 wrong passwords make one lockout, about 120 s ({longer})");
 
         Check(!lk.Check(null, now) && !lk.Check("made-up", now), "no token or an unknown one checks false");
-        Check(lk.Check(token, now + TimeSpan.FromHours(7) + TimeSpan.FromMinutes(59)) && lk.Check(token, now + TimeSpan.FromHours(15)),
-            "a token used at +7h59m still checks true at +15h (8 hours from its last use)");
+        Check(lk.Check(token, now + TimeSpan.FromMinutes(59)) && lk.Check(token, now + TimeSpan.FromMinutes(118)),
+            "a token used at +59m still checks true at +1h58m (an hour from its last use)");
         var idle = new FileAccessLock();
         var never = idle.Unlock("right one", Both, now, out _, out _);
-        Check(!idle.Check(never, now + TimeSpan.FromHours(8)), "a token never used is dead at +8h");
+        Check(!idle.Check(never, now + TimeSpan.FromHours(1)), "a token never used is dead at +1h");
 
         var fresh = new FileAccessLock();
         var kept = fresh.Unlock("right one", Both, now, out _, out _);
@@ -185,8 +185,8 @@ internal sealed class FileAccessLock
         Check(live is { Length: 43 }, "the next unlock after the change gets one");
 
         var generation = fresh.Generation;
-        Check(fresh.Alive(live, generation, now + TimeSpan.FromHours(7)) && !fresh.Alive(live, generation, now + TimeSpan.FromHours(8)) && !fresh.Alive("made-up", generation, now),
-            "a stream's check: its token live at +7h, dead at +8h (the check never extends it), a made-up one dead");
+        Check(fresh.Alive(live, generation, now + TimeSpan.FromMinutes(59)) && !fresh.Alive(live, generation, now + TimeSpan.FromHours(1)) && !fresh.Alive("made-up", generation, now),
+            "a stream's check: its token live at +59m, dead at +1h (the check never extends it), a made-up one dead");
         using var open = new CancellationTokenSource();
         using var unlocked = new CancellationTokenSource();
         fresh.Track(open, generation);
