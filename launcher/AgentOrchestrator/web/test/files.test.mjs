@@ -402,3 +402,34 @@ test('showHidden is saved with the view preferences and restored', () => {
   assert.match(js, /readShowHidden\(localStorage\)/);
   assert.match(css, /#view-files \.ghost \{[^}]*opacity: \.5/);
 });
+
+test('opener: the text types the owner listed open in the editor, pictures in the preview', () => {
+  for (const ext of 'md txt ini html json log csv xml yml cfg conf toml ps1 bat css js'.split(' ')) assert.equal(files.opener({ name: 'x.' + ext }), 'text', ext);
+  assert.equal(files.opener({ name: 'x.PNG' }), 'image');
+  assert.equal(files.opener({ name: 'x.zip' }), 'download');
+});
+
+test('doubleTap: a second tap on the same item within 350 ms opens it; a slow or other one only starts a new pair', () => {
+  const a = files.doubleTap(null, 'a', 1000);
+  assert.equal(a.open, false);
+  assert.equal(files.doubleTap(a.next, 'a', 1300).open, true);
+  assert.equal(files.doubleTap(a.next, 'a', 1400).open, false);
+  assert.equal(files.doubleTap(a.next, 'b', 1100).open, false);
+  assert.equal(files.doubleTap(files.doubleTap(a.next, 'a', 1100).next, 'a', 1150).open, false, 'a pair used up starts afresh');
+});
+
+test('thumbSize: clamped to 80..260, kept with the view preferences', () => {
+  assert.equal(files.clampThumb(10), 80);
+  assert.equal(files.clampThumb(999), 260);
+  assert.equal(files.clampThumb('150'), 150);
+  assert.equal(files.clampThumb('junk'), 132);
+  const store = new Map(), st = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  assert.equal(files.readThumb(st), 132);
+  files.saveThumb(st, 500);
+  assert.equal(files.readThumb(st), 260);
+});
+
+test('the explorer toolbar has the thumbnail size slider and its own Hidden items button', () => {
+  assert.match(view(), /type="range"[^>]*data-thumb/);
+  assert.match(view(), /data-act="hidden"/);
+});

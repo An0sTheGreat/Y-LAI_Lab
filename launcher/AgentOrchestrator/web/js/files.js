@@ -38,7 +38,7 @@ export const crumbPath = (parts, i) => i < 0 ? '' : i === 0 ? parts[0] + '\\' : 
 export const joinPath = (dir, name) => dir ? dir.replace(/[\\/]+$/, '') + '\\' + name : name;
 
 // An item's icon and colour class, by its extension.
-const KINDS = [['codefile', 'fi-code', 'js mjs cjs ts tsx jsx cs py json html css xml ps1 sh bat cmd c cpp h java go rs yml yaml toml ini sql'],
+const KINDS = [['codefile', 'fi-code', 'js mjs cjs ts tsx jsx cs py json html css xml ps1 sh bat cmd c cpp h java go rs yml yaml toml ini cfg conf sql'],
   ['image', 'fi-img', 'png jpg jpeg gif webp bmp svg ico'], ['doc', 'fi-doc', 'txt md pdf doc docx rtf log csv xlsx'], ['zip', 'fi-zip', 'zip 7z rar tar gz']];
 const extOf = name => /\.([^.]+)$/.exec(name)?.[1].toLowerCase();
 export function fileKind(item) {
@@ -49,12 +49,22 @@ export function fileKind(item) {
 }
 // How an item opens: 'folder' in place, 'image' in the preview, 'text' in the editor (code, plain text, and no extension: the PC
 // answers 415 NotText for a binary one, which then downloads), else 'download'.
-const TEXT = ['txt', 'md', 'log', 'csv', 'tsv', 'gitignore', 'env'];
+const TEXT = ['txt', 'md', 'log', 'csv', 'tsv', 'gitignore', 'env', 'cfg', 'conf'];
 export function opener(item) {
   if (item.dir) return 'folder';
   const kind = fileKind(item)[0], ext = extOf(item.name);
   return kind === 'image' ? 'image' : kind === 'codefile' || !ext || TEXT.includes(ext) ? 'text' : 'download';
 }
+
+// A touch tap on `name` at `now` (ms) after `prev` ({name, t} of the last tap, or null): open is true when it is the second tap on the
+// same item within `gap` ms; next is the tap to remember (null once a pair is used up).
+export const doubleTap = (prev, name, now, gap = 350) => prev && prev.name === name && now - prev.t <= gap ? { open: true, next: null } : { open: false, next: { name, t: now } };
+
+// The Thumbnails tile width (px): 80 (small) to 260 (extra large), 132 by default, kept on this device with the view preferences.
+export const THUMB = { min: 80, max: 260, def: 132 };
+export const clampThumb = n => Number.isFinite(+n) && n !== null && n !== '' ? Math.max(THUMB.min, Math.min(THUMB.max, Math.round(+n))) : THUMB.def;
+export const readThumb = st => clampThumb(st.getItem('filesThumb'));
+export const saveThumb = (st, n) => st.setItem('filesThumb', clampThumb(n));
 
 // Bytes as Explorer shows them: "0 B", "1.5 KB", "12 MB".
 export function fmtSize(n) {
@@ -340,6 +350,8 @@ if (typeof document !== 'undefined') {
     $('[data-act="fwd"]').disabled = state.at >= state.hist.length - 1;
     $('[data-act="up"]').disabled = !state.dir;
     lightSide();
+    $('[data-act="hidden"]').setAttribute('aria-pressed', state.showHidden);
+    $('[data-thumb]').hidden = state.view !== 'thumbs';
     const items = shown();
     fill(main, items.length ? VIEWS[state.view](items) : h('p', { class: 'empty' }, state.q ? 'Nothing here matches.' : 'This folder is empty.'));
     paint();
@@ -357,10 +369,17 @@ if (typeof document !== 'undefined') {
     const v = localStorage.getItem('filesView'), s = JSON.parse(localStorage.getItem('filesSort'));
     if (VIEWS[v]) state.view = v;
     state.showHidden = readShowHidden(localStorage);
+    state.thumb = readThumb(localStorage);
     if (['name', 'date', 'type', 'size'].includes(s?.key)) state.sort = { key: s.key, dir: s.dir < 0 ? -1 : 1 };
   } catch {}
   view.querySelectorAll('.seg [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === state.view));
-  const save = () => { try { localStorage.setItem('filesView', state.view); localStorage.setItem('filesSort', JSON.stringify(state.sort)); saveShowHidden(localStorage, state.showHidden); } catch {} };
+  const save = () => { try { localStorage.setItem('filesView', state.view); localStorage.setItem('filesSort', JSON.stringify(state.sort)); saveShowHidden(localStorage, state.showHidden); saveThumb(localStorage, state.thumb); } catch {} };
+  // The tile size: the slider resizes the tiles live (a CSS variable, no redraw) and is kept with the other preferences.
+  const sizeBox = $('[data-thumb]');
+  state.thumb = clampThumb(state.thumb);
+  sizeBox.value = state.thumb;
+  main.style.setProperty('--tile', state.thumb + 'px');
+  sizeBox.addEventListener('input', () => { state.thumb = clampThumb(sizeBox.value); main.style.setProperty('--tile', state.thumb + 'px'); save(); });
 
   const COLS = [['name', 'Name', null], ['date', 'Date modified', 'c-date'], ['type', 'Type', 'c-type'], ['size', 'Size', 'c-size num']];
   function drawDetails(items) {
@@ -408,8 +427,8 @@ if (typeof document !== 'undefined') {
   }
 
   // An overlay over the explorer (the preview, the editor): its head and body; keys(e) gets its keys, Escape's included.
-  function overlay(head, body, keys) {
-    const o = h('div', { class: 'overlay', tabindex: '-1', onkeydown: e => { e.stopPropagation(); keys(e); } }, head, body);
+  function overlay(head, body, keys, cls = '') {
+    const o = h('div', { class: 'overlay ' + cls, tabindex: '-1', onkeydown: e => { e.stopPropagation(); keys(e); } }, head, body);
     view.append(o);
     return o;
   }
@@ -423,11 +442,19 @@ if (typeof document !== 'undefined') {
     const o = overlay(null, null, e => {
       if (e.key === 'Escape') o.remove();
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') step(e.key === 'ArrowLeft' ? -1 : 1);
+    }, 'pview');
+    // A swipe left or right on a phone steps too (mostly sideways, over 50 px).
+    let t0 = null;
+    o.addEventListener('touchstart', e => { t0 = e.touches.length === 1 ? e.touches[0] : null; }, { passive: true });
+    o.addEventListener('touchend', e => {
+      const t = e.changedTouches[0], dx = t0 ? t.clientX - t0.clientX : 0;
+      if (t0 && pics.length > 1 && Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(t.clientY - t0.clientY)) step(dx < 0 ? 1 : -1);
+      t0 = null;
     });
     function draw() {
       const x = pics[at];
       fill(o, h('div', { class: 'ohead' }, btn('iconbtn', 'Close (Esc)', 'back', () => o.remove()), icon('image', 'ic sm fi-img'), h('b', null, x.name),
-        h('span', { class: 'path' }, fmtSize(x.size)), h('span', { class: 'grow' }),
+        h('span', { class: 'path size' }, fmtSize(x.size)), h('span', { class: 'grow' }),
         pics.length > 1 && [btn('iconbtn', 'Previous (←)', 'back', () => step(-1)), h('span', { class: 'path' }, `${at + 1} / ${pics.length}`),
           btn('iconbtn', 'Next (→)', 'fwd', () => step(1))],
         btn('btn', 'Download', 'download', () => download(dir, [x]), 'Download')),
@@ -477,6 +504,7 @@ if (typeof document !== 'undefined') {
 
   // A click sorts by a column, picks an item (Ctrl toggles, Shift takes the run) or, in the empty space, clears the selection. A tap
   // (no double-click on a phone) opens a folder and picks a file.
+  let lastTap = null;
   let pointer = 'mouse', banded = false, held = false; // held: a long-press opened the menu, so the tap that ends it is no click
   main.addEventListener('pointerdown', e => { pointer = e.pointerType; held = false; }, true);
   main.addEventListener('click', e => {
@@ -488,6 +516,11 @@ if (typeof document !== 'undefined') {
     const mods = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey };
     if (pointer === 'touch' && Date.now() - navAt < 350) return;
     if (pointer === 'touch' && byName(name)?.dir && !mods.ctrl && !mods.shift) return openItem(byName(name));
+    if (pointer === 'touch' && !mods.ctrl && !mods.shift) { // a file: the second tap within 350 ms opens it, the first selects
+      const d = doubleTap(lastTap, name, Date.now());
+      lastTap = d.next;
+      if (d.open) return openItem(byName(name));
+    }
     Object.assign(state, pick(shown().map(i => i.name), state, name, mods));
     paint();
   });
