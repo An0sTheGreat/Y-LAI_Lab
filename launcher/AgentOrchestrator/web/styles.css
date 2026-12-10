@@ -1359,7 +1359,7 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .list .item { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 6px; break-inside: avoid; border: 1px solid transparent; }
 
 /* thumbnails */
-#view-files .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; padding: 12px; }
+#view-files .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile, 132px), 1fr)); gap: 10px; padding: 12px; }
 #view-files .grid .item { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 8px 6px 9px; border-radius: var(--r-small); border: 1px solid transparent; text-align: center; }
 #view-files .grid .thumb { width: 100%; aspect-ratio: 4/3; border-radius: 8px; display: grid; place-items: center; background: var(--deep); overflow: hidden; border: 1px solid var(--border); }
 #view-files .grid .thumb svg.big { width: 46px; height: 46px; stroke-width: 1.2; }
@@ -1413,8 +1413,11 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 #view-files .overlay .ohead .path { color: var(--muted); font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #view-files .overlay .ohead .grow { flex: 1; }
 #view-files .overlay textarea { width: 100%; height: 100%; resize: none; border: 0; outline: none; background: var(--deep); color: var(--text); font: 12.5px/1.6 var(--mono); padding: 14px 18px; tab-size: 4; }
-#view-files .overlay .pv { display: grid; place-items: center; background: var(--deep); padding: 20px; min-height: 0; }
-#view-files .overlay .pv img { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
+#view-files .overlay.pview { position: fixed; z-index: 200; touch-action: pan-y; }
+#view-files .overlay .pv { background: var(--deep); padding: 12px; min-height: 0; overflow: hidden; }
+#view-files .overlay .pv img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#view-files .thumbsize { width: 90px; flex: none; accent-color: var(--accent); }
+#view-files .iconbtn[aria-pressed="true"] { background: var(--fx-sel); color: var(--accent-light); }
 #view-files .dirty { color: var(--c-call); font-size: 12px; }
 
 /* transfers */
@@ -1434,6 +1437,13 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
   #view-files .body { grid-template-columns: 1fr; }
   #view-files .side { display: none; }
   #view-files .side.open { display: block; position: absolute; inset: 0 auto 0 0; width: 240px; z-index: 25; box-shadow: 10px 0 30px rgba(0, 0, 0, .5); }
+  #view-files .thumbsize { width: 44px; }
+  #view-files .bar { gap: 2px; padding: 8px 6px; }
+  #view-files .bar .iconbtn { width: 28px; }
+  #view-files .seg button { padding: 4px 6px; }
+  #view-files .pview .ohead { gap: 6px; padding: 8px; }
+  #view-files .pview .ohead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #view-files .pview .ohead .size { display: none; }
   #view-files .search { width: 34px; padding: 0; justify-content: center; flex: none; cursor: pointer; }
   #view-files .search input { display: none; }
   #view-files .search.open { position: absolute; left: 8px; right: 8px; width: auto; padding: 0 10px; z-index: 6; justify-content: flex-start; }
