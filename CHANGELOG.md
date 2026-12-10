@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## c0a2985 — 2026-12-09
 ### Desktop App
 - In Remote mode, the Terminal, Editor and Browser buttons open the primary's terminal, files and browser in its web app.
 - Settings has a new Security tab: the web app sign-in switch, its password and PIN, and Full access (moved from System).
