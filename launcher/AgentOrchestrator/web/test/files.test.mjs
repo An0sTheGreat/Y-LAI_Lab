@@ -49,6 +49,52 @@ test('fileKind: the icon and colour for a folder, code, a picture and anything e
   assert.deepEqual([0, 1536, 12 << 20].map(files.fmtSize), ['0 B', '1.5 KB', '12 MB']);
 });
 
+test('pick: a click picks one, Ctrl toggles, Shift takes the run from the anchor (Ctrl+Shift adds it); stepTo: the arrow keys', () => {
+  const { pick, stepTo } = files, names = ['a', 'b', 'c', 'd', 'e'], none = { sel: new Set(), anchor: null, focus: null };
+  const one = pick(names, none, 'b');
+  assert.deepEqual([[...one.sel], one.anchor, one.focus], [['b'], 'b', 'b']);
+  const run = pick(names, one, 'd', { shift: true });
+  assert.deepEqual([[...run.sel], run.anchor, run.focus], [['b', 'c', 'd'], 'b', 'd']);
+  assert.deepEqual([...pick(names, run, 'a', { shift: true }).sel], ['a', 'b']); // the run from the anchor again, not from the focus
+  const tog = pick(names, run, 'c', { ctrl: true });
+  assert.deepEqual([[...tog.sel], tog.anchor], [['b', 'd'], 'c']);
+  assert.deepEqual([...pick(names, { ...tog, anchor: 'd' }, 'e', { ctrl: true, shift: true }).sel], ['b', 'd', 'e']);
+  assert.deepEqual([...pick(names, none, 'c', { shift: true }).sel], ['c']); // no anchor yet: a plain pick
+  assert.equal(stepTo(names, 'b', 1), 'c');
+  assert.equal(stepTo(names, 'a', -1), 'a');
+  assert.equal(stepTo(names, 'e', 1), 'e');
+  assert.equal(stepTo(names, null, 1), 'a');
+});
+
+test('retryClash: asks once on a 409 Clash, sends again with the choice; no choice sends nothing; other errors pass through', async () => {
+  const { retryClash } = files;
+  const clash = Object.assign(new Error('Clash'), { status: 409, body: { error: 'Clash', names: ['a.txt'] } });
+  const sent = [], asked = [];
+  const run = c => { sent.push(c); if (c === 'ask') throw clash; return { done: 1 }; };
+  assert.deepEqual(await retryClash(run, async names => { asked.push(names); return 'both'; }), { done: 1 });
+  assert.deepEqual([sent, asked], [['ask', 'both'], [['a.txt']]]);
+  sent.length = 0;
+  assert.equal(await retryClash(run, async () => null), null);
+  assert.deepEqual(sent, ['ask']);
+  const other = Object.assign(new Error('Exists'), { status: 409 });
+  await assert.rejects(retryClash(() => { throw other; }, async () => 'skip'), other);
+  assert.deepEqual(await retryClash(c => ({ c }), async () => 'skip'), { c: 'ask' }); // no clash: no question
+});
+
+test('percent: an upload\'s progress, whole percents, an empty file done', () => {
+  assert.deepEqual([files.percent(0, 200), files.percent(8 << 20, 20e6), files.percent(20e6, 20e6), files.percent(0, 0)], [0, 41, 100, 100]);
+});
+
+test('downloadPath: one file is a download; a folder or several items one zip, named for the folder', () => {
+  const { downloadPath } = files, dir = 'C:\\Users\\x';
+  assert.equal(downloadPath(dir, [{ name: 'a b.txt' }]), '/api/files/download?path=' + encodeURIComponent('C:\\Users\\x\\a b.txt'));
+  assert.equal(downloadPath(dir, [{ name: 'p', dir: true }]),
+    '/api/files/zip?paths=' + encodeURIComponent('C:\\Users\\x\\p') + '&name=p');
+  assert.equal(downloadPath(dir, [{ name: 'a.txt' }, { name: 'p', dir: true }]),
+    '/api/files/zip?paths=' + encodeURIComponent('C:\\Users\\x\\a.txt|C:\\Users\\x\\p') + '&name=x');
+  assert.match(downloadPath('C:\\', [{ name: 'a' }, { name: 'b' }]), /&name=C$/); // a drive's root: its letter
+});
+
 test('#view-files has the strip, the toolbar, the sidebar, the main area and the status bar, and loads files.js', () => {
   const v = view();
   assert.match(html, /<section class="view immersive" id="view-files">/);

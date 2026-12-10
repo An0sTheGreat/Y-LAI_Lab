@@ -55,6 +55,41 @@ export function fmtSize(n) {
   return (i && n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + u[i];
 }
 
+// The selection after a click on `name` among `names` (the items in screen order): alone, Ctrl toggles it, Shift takes the run from
+// the anchor (added to the selection with Ctrl too). s: {sel (a Set), anchor, focus}; returns a new one.
+export function pick(names, s, name, { ctrl = false, shift = false } = {}) {
+  if (shift && names.includes(s.anchor)) {
+    const a = names.indexOf(s.anchor), b = names.indexOf(name);
+    return { sel: new Set([...(ctrl ? s.sel : []), ...names.slice(Math.min(a, b), Math.max(a, b) + 1)]), anchor: s.anchor, focus: name };
+  }
+  if (!ctrl) return { sel: new Set([name]), anchor: name, focus: name };
+  const sel = new Set(s.sel);
+  if (!sel.delete(name)) sel.add(name);
+  return { sel, anchor: name, focus: name };
+}
+// The arrow keys: the name `step` from the focus, held at the ends; the first with no focus.
+export const stepTo = (names, focus, step) => { const i = names.indexOf(focus); return names[i < 0 ? 0 : Math.max(0, Math.min(names.length - 1, i + step))]; };
+
+// A request that may meet names already there: run('ask') first; on a 409 Clash, ask(names) for 'replace', 'skip' or 'both' and run
+// again with it. null when the question is dismissed (nothing sent again); any other error is thrown.
+export async function retryClash(run, ask) {
+  try { return await run('ask'); } catch (err) {
+    if (err.status !== 409 || err.message !== 'Clash') throw err;
+    const clash = await ask(err.body?.names || []);
+    return clash ? run(clash) : null;
+  }
+}
+
+// An upload's progress in whole percents; an empty file is done.
+export const percent = (sent, total) => total ? Math.floor(sent / total * 100) : 100;
+
+// The download of `items` in `dir`: one file as it is, a folder or several items one zip named for the folder (a root by its letter).
+export function downloadPath(dir, items) {
+  if (items.length === 1 && !items[0].dir) return '/api/files/download?path=' + encodeURIComponent(joinPath(dir, items[0].name));
+  const name = items.length === 1 ? items[0].name : (crumbs(dir).pop() || 'files').replace(/:$/, '');
+  return '/api/files/zip?paths=' + encodeURIComponent(items.map(i => joinPath(dir, i.name)).join('|')) + '&name=' + encodeURIComponent(name);
+}
+
 /* ---------- the DOM part (a page only: Node imports the helpers above) ---------- */
 if (typeof document !== 'undefined') {
   const { api } = await import('./api.js');
