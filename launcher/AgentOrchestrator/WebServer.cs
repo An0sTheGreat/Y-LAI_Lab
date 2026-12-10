@@ -40,6 +40,7 @@ internal sealed class WebServer
     public delegate Task<(int Status, object Body)> WebApi(string method, string path, IReadOnlyDictionary<string, string> query, byte[] body, string contentType, string? fileName);
 
     private const int MaxBody = 25 << 20;
+    internal const int PictureBody = 5 << 20; // POST /api/profile/picture's own limit, so a bigger body is refused unread
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly Func<string?> _owner;
@@ -137,7 +138,7 @@ internal sealed class WebServer
             var query = request.QueryString.AllKeys.OfType<string>().ToDictionary(k => k, k => request.QueryString[k] ?? "");
             // identity first: a non-owner's body is never read (Handle answers it 403 without one)
             var login = request.Headers["Tailscale-User-Login"] ?? DevLogin;
-            var body = path.StartsWith("/api/") && IsOwner(login, _owner()) ? await ReadBody(request) : [];
+            var body = path.StartsWith("/api/") && IsOwner(login, _owner()) ? await ReadBody(request, path == "/api/profile/picture" ? PictureBody : MaxBody) : [];
             var r = await Handle(request.HttpMethod, path, login, query, body, request.ContentType ?? "",
                 request.Headers["Origin"], request.Headers["Sec-Fetch-Site"], request.Headers["Host"], request.Headers["X-File-Name"], request.Headers["Accept"]);
             if (r is EventStream stream)
@@ -270,17 +271,17 @@ internal sealed class WebServer
     internal const string PingFrame = "data: {\"e\":\"ping\"}\n\n"; // an event, not a comment: EventSource hides comments, and the phone's watchdog counts what it sees
     private static readonly byte[] KeepAliveFrame = Encoding.UTF8.GetBytes(PingFrame);
 
-    // The request's body; null when it is over MaxBody.
-    private static async Task<byte[]?> ReadBody(HttpListenerRequest request)
+    // The request's body; null when it is over `max`.
+    private static async Task<byte[]?> ReadBody(HttpListenerRequest request, int max = MaxBody)
     {
-        if (request.ContentLength64 > MaxBody)
+        if (request.ContentLength64 > max)
             return null;
         using var buffer = new MemoryStream();
         var chunk = new byte[65536];
         int read;
         while ((read = await request.InputStream.ReadAsync(chunk)) > 0)
         {
-            if (buffer.Length + read > MaxBody)
+            if (buffer.Length + read > max)
                 return null;
             buffer.Write(chunk, 0, read);
         }
@@ -310,7 +311,7 @@ internal sealed class WebServer
             if (!known && (fetchSite == "cross-site" || origin is not null && method is not ("GET" or "HEAD")))
                 return Json(403, new { error = "Cross-site request refused" });
             if (body is null)
-                return Json(413, new { error = path == "/api/upload" ? "The file is over 25 MB" : "Too large (25 MB at most)" });
+                return Json(413, new { error = path == "/api/upload" ? "The file is over 25 MB" : path == "/api/profile/picture" ? "The picture is over 5 MB" : "Too large (25 MB at most)" });
             try
             {
                 var (status, result) = await _api(method, path, query, body, contentType, fileName);

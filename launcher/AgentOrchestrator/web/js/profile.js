@@ -20,6 +20,8 @@ export function duration(sec) {
   const t = Math.max(0, Math.round(sec || 0)), hh = Math.floor(t / 3600), mm = Math.floor(t % 3600 / 60), ss = t % 60;
   return hh ? `${hh}h ${mm}m` : mm ? `${mm}m ${String(ss).padStart(2, '0')}s` : `${ss}s`;
 }
+// RemoteCatalog.CreditText's figure: the sign before the $ ("-$0.43").
+export const money = n => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
 export const days = n => n === 1 ? '1 day' : `${n} days`;
 
 /* ---------- the screen ---------- */
@@ -41,7 +43,7 @@ if (typeof document !== 'undefined') {
     if (document.activeElement !== nameBox) nameBox.value = d.name || '';
     const credit = win.querySelector('[data-profcredit]');
     credit.hidden = d.credit == null;
-    if (d.credit != null) credit.querySelector('.amt').textContent = '$' + Number(d.credit).toFixed(2);
+    if (d.credit != null) credit.querySelector('.amt').textContent = money(d.credit);
     const stats = [[lifetimeTokens(d.lifetime || 0), 'Lifetime tokens'], [lifetimeTokens(d.peak || 0), 'Peak tokens'],
       [duration(d.longestTask), 'Longest task'], [days(d.longestStreak || 0), 'Longest streak'], [days(d.currentStreak || 0), 'Current streak'],
       [String(d.activeDays || 0), 'Active days']];

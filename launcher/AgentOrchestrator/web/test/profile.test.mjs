@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { heatLevels, duration, days } from '../js/profile.js';
+import { heatLevels, duration, days, money } from '../js/profile.js';
 
 // GET /api/profile's activity.tokens: from a Sunday 51 weeks back to today, not padded to the end of this week.
 const year = (today, f) => Array.from({ length: 51 * 7 + today + 1 }, (_, i) => f(i));
@@ -51,4 +51,10 @@ test('days: "1 day" or "N days"', () => {
   assert.equal(days(1), '1 day');
   assert.equal(days(0), '0 days');
   assert.equal(days(17), '17 days');
+});
+
+test('money: the sign comes before the $', () => {
+  assert.equal(money(5.64), '$5.64');
+  assert.equal(money(-0.43), '-$0.43');
+  assert.equal(money(0), '$0.00');
 });

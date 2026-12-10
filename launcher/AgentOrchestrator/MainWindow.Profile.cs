@@ -353,7 +353,8 @@ public partial class MainWindow
     }
 
     // Copies the picture into the data folder, so moving or deleting the original keeps it; null removes it.
-    private void SetPicture(string? source)
+    // `quiet`: no desktop toasts (the web route answers the caller itself).
+    private void SetPicture(string? source, bool quiet = false)
     {
         try
         {
@@ -372,8 +373,9 @@ public partial class MainWindow
             _pictureFrom = null; // reload even when the path is the same
             if (path.Length > 0 && LoadPicture() is null)
             {
-                Toast("That file isn't a picture this app can show", "#FF667A");
-                SetPicture(null);
+                if (!quiet)
+                    Toast("That file isn't a picture this app can show", "#FF667A");
+                SetPicture(null, quiet);
                 return;
             }
             RefreshProfile();
@@ -381,7 +383,8 @@ public partial class MainWindow
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Toast($"Couldn't save the picture: {e.Message}", "#FF667A");
+            if (!quiet)
+                Toast($"Couldn't save the picture: {e.Message}", "#FF667A");
         }
     }
 

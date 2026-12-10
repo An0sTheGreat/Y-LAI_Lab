@@ -228,11 +228,16 @@ public partial class MainWindow
     // TailnetSection lists them (null: Tailscale not signed in). Runs on the UI thread.
     private async Task<(int, object)> WebProfile()
     {
-        decimal? credit = null;
-        if (OpenRouterKey is { } key)
-            try { credit = await (_webCredit ?? FetchCreditAsync)(key); }
-            catch (Exception) { } // the desktop keeps the reason for its tooltip; the web shows no credit
-        var tailnet = await _webStatus();
+        // The credit and Tailscale are asked together, the credit given 3 s; late or failed, the desktop's last figure stands.
+        async Task<decimal?> Credit(string key)
+        {
+            try { return await (_webCredit ?? FetchCreditAsync)(key).WaitAsync(TimeSpan.FromSeconds(3)) ?? _credit; }
+            catch (Exception) { return _credit; } // the desktop keeps the reason for its tooltip
+        }
+        var creditTask = OpenRouterKey is { } key ? Credit(key) : Task.FromResult<decimal?>(null);
+        var tailnetTask = _webStatus();
+        await Task.WhenAll(creditTask, tailnetTask);
+        var (credit, tailnet) = (creditTask.Result, tailnetTask.Result);
         var all = _stats.Combined();
         var today = DateTime.Today;
         var days = HeatmapDays(52);
@@ -256,12 +261,12 @@ public partial class MainWindow
         if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("name", out var v) || v.ValueKind != JsonValueKind.String)
             return (400, new { error = "No name" });
         SetProfileName(v.GetString()!);
-        if (_profileName is { } box)
+        if (_profileName is { IsKeyboardFocusWithin: false } box)
             box.Text = ProfileName; // the open window's box, so its close doesn't put the old name back
         return (200, new { ok = true, name = ProfileName });
     }
 
-    private const int WebPictureCap = 5 << 20;
+    private const int WebPictureCap = WebServer.PictureBody;
 
     // POST /api/profile/picture: a PNG, JPEG or WebP (up to 5 MB) as the body, stored as the desktop's Change picture… does;
     // an empty body removes it, as its Remove does.
@@ -269,7 +274,7 @@ public partial class MainWindow
     {
         if (body.Length == 0)
         {
-            SetPicture(null);
+            SetPicture(null, quiet: true);
             return (200, new { ok = true });
         }
         if (body.Length > WebPictureCap)
@@ -281,10 +286,21 @@ public partial class MainWindow
         try
         {
             File.WriteAllBytes(temp, body);
-            SetPicture(temp); // copies it into the data folder; one it can't show is removed again
+            try // decoded first: one it can't show is refused before the current picture is touched
+            {
+                using var stream = File.OpenRead(temp); // a stream of ours, so a failed decode leaves no lock on the temp file
+                var image = new System.Windows.Media.Imaging.BitmapImage();
+                image.BeginInit();
+                image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                image.StreamSource = stream;
+                image.EndInit();
+            }
+            catch (Exception) { return (400, new { error = "NotAPicture" }); }
+            SetPicture(temp, quiet: true); // copies it into the data folder
         }
         finally { File.Delete(temp); }
-        return _settings.ProfilePicture.Length > 0 ? (200, new { ok = true }) : (400, new { error = "That file isn't a picture this app can show" });
+        var now = _settings.ProfilePicture;
+        return now.Length > 0 && File.Exists(now) ? (200, new { ok = true }) : (500, new { error = "SaveFailed" });
     }
 
     // The routes above (WebAppSmoke, while on), on the smoke's own data folder and a stand-in workflow root with one built-in
@@ -414,6 +430,38 @@ public partial class MainWindow
                 return Fail($"profile name: {named.Status} {named.Body}");
             if ((await Send("/api/profile", JsonSerializer.Serialize(new { name }))).Status != 200 || _settings.ProfileName != name)
                 return Fail("profile name not put back");
+
+            // The picture route: a valid one set first; garbage labelled PNG refused (400) with the old file kept; over 5 MB 413; a wrong
+            // content type 400; an empty body removes it. The smoke's data folder starts without one, so removing restores it.
+            async Task<int> Picture(byte[] bytes, string type)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/api/profile/picture") { Content = new ByteArrayContent(bytes) };
+                req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(type);
+                req.Headers.Add("Tailscale-User-Login", "smoke@example.com");
+                using var resp = await http.SendAsync(req);
+                return (int)resp.StatusCode;
+            }
+            if (_settings.ProfilePicture.Length > 0)
+                return Fail("profile picture: the smoke's data folder already has one");
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+            try
+            {
+                if (await Picture(png, "image/png") != 200 || _settings.ProfilePicture.Length == 0 || !File.Exists(_settings.ProfilePicture))
+                    return Fail("profile picture: a valid PNG not stored");
+                var kept = _settings.ProfilePicture;
+                var garbage = await Picture(Encoding.ASCII.GetBytes("this is not a picture"), "image/png");
+                if (garbage != 400 || _settings.ProfilePicture != kept || !File.Exists(kept))
+                    return Fail($"profile picture: garbage gave {garbage}, old file kept: {File.Exists(kept)}");
+                var big = await Picture(new byte[WebServer.PictureBody + 1], "image/png");
+                if (big != 413 || !File.Exists(kept))
+                    return Fail($"profile picture: over 5 MB gave {big}");
+                var wrong = await Picture(png, "text/plain");
+                if (wrong != 400 || !File.Exists(kept))
+                    return Fail($"profile picture: a wrong type gave {wrong}");
+                if (await Picture([], "image/png") != 200 || _settings.ProfilePicture.Length != 0 || File.Exists(kept))
+                    return Fail("profile picture: an empty body did not remove it");
+            }
+            finally { SetPicture(null, quiet: true); }
             return true;
         }
         finally
