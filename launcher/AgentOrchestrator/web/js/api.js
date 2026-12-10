@@ -57,10 +57,33 @@ export function latestOnly(fn) {
   };
 }
 
-async function call(path, init) {
+// The web app lock's token (POST /api/unlock): in this page's memory only, never stored, so a reload signs in again.
+let token = '';
+const onToken = new Set(); // open event streams, which reconnect at once with a new token
+export const setToken = t => { token = t || ''; onToken.forEach(f => f()); };
+
+// `url` with the token as ?ft= (or &ft=) when it points under /api/ (on this page's origin or a PC's); anything else as it is. Pure.
+export const withFt = (url, ft) => !ft || !/^(https?:\/\/[^/?#]+)?\/api\//.test(url) ? url
+  : url + (url.includes('?') ? '&' : '?') + 'ft=' + encodeURIComponent(ft);
+
+// The URL of an API path on the PC the app talks to, with the token: for every URL the app builds (pictures, previews, streams).
+export const apiUrl = path => withFt(api.base + path, token);
+
+// fetch with the token. A 401 Locked (no token, or one that expired) waits for the sign-in (api.onLocked, set by main.js), then
+// sends again. Resolves to the Response; unreachable rejects with .status 0, an abort with the AbortError.
+export async function send(path, init) {
   let res;
-  try { res = await fetch(api.base + path, { credentials: 'omit', ...init }); }
-  catch { throw Object.assign(new Error('The PC could not be reached'), { status: 0 }); }
+  try { res = await fetch(apiUrl(path), { credentials: 'omit', ...init }); }
+  catch (err) { if (err?.name === 'AbortError') throw err; throw Object.assign(new Error('The PC could not be reached'), { status: 0 }); }
+  if (res.status === 401 && api.onLocked && (await res.clone().json().catch(() => null))?.error === 'Locked') {
+    await api.onLocked();
+    return send(path, init);
+  }
+  return res;
+}
+
+async function call(path, init) {
+  const res = await send(path, init);
   const body = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.status, body });
   return body;
@@ -90,13 +113,17 @@ export const api = {
     };
     const fed = () => { clearTimeout(dog); dog = setTimeout(drop, WATCHDOG); };
     const open = () => {
-      es = new EventSource(api.base + '/api/conversation/' + encodeURIComponent(id) + '/events');
+      timer = 0;
+      es = new EventSource(apiUrl('/api/conversation/' + encodeURIComponent(id) + '/events'));
       fed();
       es.onopen = () => { wait = 1000; drops = 0; fed(); };
       es.onmessage = m => { fed(); try { const ev = JSON.parse(m.data); if (ev?.e !== 'ping') onEvent(ev); } catch { /* not JSON: skipped */ } };
       es.onerror = drop;
     };
+    // Signed in again: a stream the lock ended (waiting to retry) reopens now, with the new token.
+    const now = () => { if (!stopped && timer) { clearTimeout(timer); wait = 1000; open(); } };
+    onToken.add(now);
     open();
-    return () => { stopped = true; clearTimeout(timer); clearTimeout(dog); es?.close(); };
+    return () => { stopped = true; onToken.delete(now); clearTimeout(timer); clearTimeout(dog); es?.close(); };
   },
 };

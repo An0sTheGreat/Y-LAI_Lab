@@ -20,6 +20,7 @@ test('the API, other origins and anything but GET pass through', () => {
   assert.equal(route(req('/api/hello'), here), 'pass');
   assert.equal(route(req('/api/conversation/a/events'), here), 'pass');
   assert.equal(route(req('/api/file?path=x.png', 'no-cors'), here), 'pass');
+  assert.equal(route(req('/api/file?path=x.png&ft=token', 'no-cors'), here), 'pass'); // the lock's token: never cached, never rewritten
   assert.equal(route(req('/api/', 'navigate'), here), 'pass');
   assert.equal(route({ url: 'https://laptop.tail0000.ts.net/styles.css', mode: 'cors', method: 'GET' }, here), 'pass');
   assert.equal(route({ url: 'https://laptop.tail0000.ts.net/', mode: 'navigate', method: 'GET' }, here), 'pass');

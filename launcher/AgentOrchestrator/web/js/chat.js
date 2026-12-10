@@ -1,7 +1,7 @@
 // The Chat screen: a conversation's messages and its live reply (GET /api/conversation/{id} and its events), Stop, the queue
 // chip, the approval card and the context ring with its popover. The composer (send, the + sheet) is Part 7b's.
 // applyEvent, emptyLive and ringColor are pure (Node tests them); the DOM part loads only in a page.
-import { api } from './api.js';
+import { api, apiUrl } from './api.js';
 import { h, icon } from './h.js';
 import { renderMarkdown } from './markdown.js';
 import { ago, longPress, todoFromTool, todoShown, todoRows } from './util.js';
@@ -236,7 +236,7 @@ if (typeof document !== 'undefined') {
     });
   const viewPictures = el => {
     const all = [...msgs.querySelectorAll('img.pic')];
-    openViewer(all.map(x => ({ src: api.base + x.dataset.src, raw: x.dataset.src, path: deletablePicture(x.dataset.src) })), all.indexOf(el), { actions: [
+    openViewer(all.map(x => ({ src: apiUrl(x.dataset.src), raw: x.dataset.src, path: deletablePicture(x.dataset.src) })), all.indexOf(el), { actions: [
       { label: 'Delete', icon: 'trash', run: x => x.path ? askDelete(x.raw, x.path, () => viewerRemove(x.src)) : toast("Only the PC's generated pictures can be deleted") },
     ] });
   };
@@ -265,7 +265,7 @@ if (typeof document !== 'undefined') {
     if (deleted.has(src)) return missing('Picture deleted');
     const path = deletablePicture(src);
     const small = src.startsWith('/api/file?') ? src + '&w=1280' : src; // the chat's copy; the viewer opens the file itself
-    const el = h('img', { class: path ? 'pic del' : 'pic', src: api.base + small, alt, dataset: { src }, // a path on the PC the app talks to
+    const el = h('img', { class: path ? 'pic del' : 'pic', src: apiUrl(small), alt, dataset: { src }, // a path on the PC the app talks to
       onerror: e => e.currentTarget.replaceWith(missing('Picture not available')), onclick: e => viewPictures(e.currentTarget) });
     if (path) longPress(el, () => askDelete(src, path));
     return el;
@@ -318,7 +318,7 @@ if (typeof document !== 'undefined') {
   // A picture being made: dots with drifting glows, "Making a picture…", the step and the percentage, then the latest step preview
   // over the dots. Its node is kept across live redraws (a new node would refetch the no-store preview); only what changed is set.
   const cards = new Map(); // part key → card
-  const frameUrl = n => api.base + '/api/conversation/' + encodeURIComponent(id) + '/picture?frame=' + n;
+  const frameUrl = n => apiUrl('/api/conversation/' + encodeURIComponent(id) + '/picture?frame=' + n);
   function pictureCard(p, key) {
     let el = cards.get(key);
     if (!el) {

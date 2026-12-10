@@ -2,7 +2,7 @@
 // while it is on screen (an IntersectionObserver: a hidden pane, another screen or the card scrolled away all stop it) and the
 // phone is in front; a PC switch ('ao:pc') stops both and forgets the terminal's output.
 // The pure helpers below are Node-tested; the DOM part loads only in a page (code.js imports this module).
-import { api } from './api.js';
+import { api, send } from './api.js';
 import { h } from './h.js';
 
 /* ---------- pure ---------- */
@@ -237,7 +237,7 @@ if (typeof document !== 'undefined') {
       const mine = pc;
       let blob = null;
       try {
-        const res = await fetch(api.base + '/api/browser/shot', { credentials: 'omit', cache: 'no-store' });
+        const res = await send('/api/browser/shot', { cache: 'no-store' });
         if (res.ok) blob = await res.blob();
       } catch { /* the state poll reports a lost PC */ }
       let url = blob ? URL.createObjectURL(blob) : '';

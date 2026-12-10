@@ -32,6 +32,21 @@
 <script type="module" src="js/speak.js"></script>
 </head>
 <body>
+<!-- the web app lock's sign-in (lock.js): over everything until signed in -->
+<div class="lock" id="lock" hidden>
+  <div class="lockcard">
+    <div class="lockpic"><span id="lockinitial"></span><img id="lockimg" alt=""></div>
+    <h1 class="lockhello" id="lockhello">Hello</h1>
+    <p class="lockpc" id="lockpc"></p>
+    <form class="lockform" id="lockform">
+      <input id="lockinput" type="password" placeholder="Password" aria-label="Password" autocapitalize="off" spellcheck="false">
+      <button class="lockgo" id="lockgo" type="submit" aria-label="Sign in"><svg class="ic"><use href="#i-go"/></svg></button>
+    </form>
+    <p class="lockmsg" id="lockmsg" role="alert"></p>
+    <button class="lockopts" id="lockopts" type="button" hidden>Sign-in options</button>
+    <p class="lockunset" id="lockunset" hidden>Set a password or PIN on the PC (Settings &gt; Security)</p>
+  </div>
+</div>
 <div class="statusbar-strip" aria-hidden="true"></div>
 
 <div class="shell">
@@ -925,6 +940,7 @@
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8.5 10V8a3.5 3.5 0 017 0v2"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="8" r="3.5"/><path d="M10.5 10.5L20 20M17 17l2-2M14.5 14.5l2-2"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18.5h2"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l3.5 3.5L9 18z"/></symbol>
   <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="4" rx="1.5"/><path d="M5 8.5V19h14V8.5M10 12.5h4"/></symbol>

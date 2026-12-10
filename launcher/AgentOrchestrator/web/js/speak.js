@@ -87,7 +87,7 @@ export function writeAutoRead(storage, base, host, on) {
 export let speakButton = () => null, stopSpeech = () => {}, autoSpeak = () => {};
 
 if (typeof document !== 'undefined') {
-  const { api } = await import('./api.js');
+  const { api, send } = await import('./api.js');
   const { h, icon } = await import('./h.js');
   const { registerScreen, fail, toast } = await import('./main.js');
   // 0.1 s of silence at 8 kHz: what the unlock plays.
@@ -131,11 +131,7 @@ if (typeof document !== 'undefined') {
 
   // One sentence's WAV from the PC.
   async function speakOne(body, signal) {
-    let res;
-    try {
-      res = await fetch(api.base + '/api/speak', { method: 'POST', credentials: 'omit', signal,
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    } catch (err) { if (err?.name === 'AbortError') throw err; throw Object.assign(new Error('The PC could not be reached'), { status: 0 }); }
+    const res = await send('/api/speak', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) {
       const answer = await res.json().catch(() => null);
       throw Object.assign(new Error(answer?.error || `HTTP ${res.status}`), { status: res.status, body: answer });

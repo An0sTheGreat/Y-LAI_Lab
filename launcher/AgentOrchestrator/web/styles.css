@@ -1264,3 +1264,25 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 
 /* a slash command's answer (chat.js sent): muted, gone at the next redraw */
 .cmdnotice { color: var(--muted); font-size: 13px; text-align: center; margin: 6px 0; }
+
+/* ---------- the web app lock's sign-in (lock.js), like the Windows sign-in: over everything until signed in ---------- */
+.lock { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(120% 90% at 50% 0%, #191919 0%, #111 55%, #0b0b0b 100%); animation: popfade .2s; }
+.lockcard { width: min(320px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; }
+.lockpic { position: relative; width: 112px; height: 112px; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  background: var(--card); border: 1px solid var(--border); color: var(--muted); font: 600 44px/1 var(--display); }
+.lockpic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lockhello { margin: 18px 0 2px; font: 600 24px/1.25 var(--display); }
+.lockpc { margin: 0 0 22px; color: var(--muted); font-size: 12.5px; }
+.lockform { display: flex; width: 100%; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); overflow: hidden; }
+.lockform:focus-within { border-color: var(--accent); }
+.lockform input { flex: 1; min-width: 0; padding: 10px 12px; background: none; border: 0; outline: none; font-size: 16px; } /* 16px: no zoom on iOS */
+.lockform input::placeholder { color: #7c7c7c; }
+.lockgo { width: 44px; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }
+.lockgo:disabled { opacity: .45; }
+.lockform.shake { animation: shake .4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.lockmsg { min-height: 20px; margin: 10px 0 0; color: #FF8A9B; font-size: 12.5px; }
+.lockopts { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
+.lockopts:hover { color: var(--text); }
+.lockunset { margin: 0; color: var(--muted); }
