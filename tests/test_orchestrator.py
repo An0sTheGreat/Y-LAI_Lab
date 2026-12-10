@@ -23,6 +23,17 @@ import sandbox
 
 REAL_RUN_AGENT = orchestrator.run_agent
 REAL_LLAMA_ALIVE = orchestrator.llama_alive
+# Measured token ratios stay out of the real temp folder and out of other tests: a file in a folder that does not exist
+# reads as no ratio (1.0) and its writes fail quietly. The calibration tests patch in a real file of their own.
+NO_RATIOS = patch.object(orchestrator, "TOKEN_RATIOS", Path(tempfile.gettempdir()) / f"ao-tests-{uuid.uuid4().hex}" / "ratios.json", create=True)
+
+
+def setUpModule():
+    NO_RATIOS.start()
+
+
+def tearDownModule():
+    NO_RATIOS.stop()
 
 
 class OrchestratorTests(unittest.TestCase):
@@ -1284,15 +1295,74 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual([b["messages"][0]["content"] == summary for _, b in sent], [False, True, False] if compacts else [False, False], used)
             self.assertEqual(orchestrator.COMPACT_MARK in messages[1]["content"], compacts)
 
-    def test_a_finished_reply_near_the_window_does_not_compact_early(self):
-        done = {"choices": [{"message": {"content": "whole"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1850, "completion_tokens": 100}}
-        messages = self._long_history()
-        client, sent = self._compacting_client(2000, "SUMMARY", lambda n: done if n == 1 else self.OK_REPLY)
-        with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+    def test_the_servers_count_of_the_last_prompt_triggers_compaction(self):
+        # The estimate (~1150) is under the 1800 trigger; the server counted the last prompt and reply as 1850 + 100: the
+        # next prompt holds both, so it compacts first, finished reply or not. 1400 + 100 stays under the trigger.
+        for used, compacts in ((1850, True), (1400, False)):
+            done = {"choices": [{"message": {"content": "whole"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": used, "completion_tokens": 100}}
+            messages = self._long_history()
+            client, sent = self._compacting_client(2000, "SUMMARY", lambda n: done if n == 1 else self.OK_REPLY)
+            with patch.object(orchestrator, "EVENTS", False), contextlib.redirect_stdout(io.StringIO()):
+                client.complete("m", messages, {"max_tokens": 100})
+                client.complete("m", messages, {"max_tokens": 100})
+            self.assertEqual(len(sent), 3 if compacts else 2, used)
+            self.assertEqual(orchestrator.COMPACT_MARK in messages[1]["content"], compacts)
+
+    def _ratio_file(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(folder) / "ratios.json"
+        self.enterContext(patch.object(orchestrator, "TOKEN_RATIOS", path, create=True))
+        return path
+
+    def test_a_model_that_counts_more_tokens_than_the_estimate_compacts_by_its_own_count(self):
+        # Basalt counted a 64k model's prompt at ~1.5x the estimate, so the estimate never reached the trigger. The first call
+        # reports 1.5x for a shorter history; the full history's raw estimate is then under the trigger, its calibrated size over.
+        path = self._ratio_file()
+        messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "the task"}]
+        for i in range(5):
+            call = {"id": f"c{i}", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": f"f{i}.py"})}}
+            messages += [{"role": "assistant", "content": "", "tool_calls": [call]}, {"role": "tool", "tool_call_id": f"c{i}", "content": "x" * 3500}]
+        first, full = orchestrator.estimate_tokens(messages[:-4]), orchestrator.estimate_tokens(messages)
+        n_ctx = int(1.25 * full / 0.9)  # the trigger at ~1.25x the raw estimate
+        limit = orchestrator.compact_limit(n_ctx, {"max_tokens": 100})
+        self.assertLess(full, limit)
+        self.assertLess(int(1.5 * first), limit)  # the last call's own count alone does not trigger it
+        early = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": int(1.5 * first), "completion_tokens": 0}}
+        client, sent = self._compacting_client(n_ctx, "SUMMARY", lambda n: early if n == 1 else self.OK_REPLY)
+        events = []
+        with patch.object(orchestrator, "EVENTS", False), patch.object(orchestrator, "emit", lambda e, **d: events.append((e, d))), \
+                contextlib.redirect_stdout(io.StringIO()):
+            client.complete("m", messages[:-4], {"max_tokens": 100})
+            self.assertAlmostEqual(json.loads(path.read_text(encoding="utf-8"))[client.ratio_key()], 1.5, places=2)
             client.complete("m", messages, {"max_tokens": 100})
-            client.complete("m", messages, {"max_tokens": 100})
-        self.assertEqual(len(sent), 2)  # only a cut-off reply compacts ahead of the estimate
-        self.assertNotIn(orchestrator.COMPACT_MARK, messages[1]["content"])
+        summary = orchestrator.summary_system(orchestrator.COMPACT_PROMPT)
+        self.assertEqual([b["messages"][0]["content"] == summary for _, b in sent], [False, True, False])
+        self.assertIn(orchestrator.COMPACT_MARK + "SUMMARY", messages[1]["content"])
+        before = next(d["before"] for e, d in events if e == "compacted")
+        self.assertAlmostEqual(before, 1.5 * full, delta=0.01 * full)  # the reported size is the model's own count
+
+    def test_token_ratios_are_kept_between_processes_and_clamped(self):
+        path = self._ratio_file()
+        orchestrator.note_token_ratio("a", 3000, 2000)
+        orchestrator.note_token_ratio("b", 9000, 2000)  # 4.5x: capped at 3
+        orchestrator.note_token_ratio("c", 1000, 2000)  # under the estimate: never later than the raw estimate
+        orchestrator.note_token_ratio("d", 300, 20)  # a tiny prompt is mostly template overhead: not recorded
+        orchestrator.note_token_ratio("e", 3000, 2000, n_ctx=65536)  # under a quarter of the window: not recorded
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"a": 1.5, "b": 3.0, "c": 1.0})
+        self.assertEqual([orchestrator.token_ratio(k) for k in "abcde"], [1.5, 3.0, 1.0, 1.0, 1.0])
+        history = [{"role": "user", "content": "y" * 7000}]
+        self.assertEqual(orchestrator.calibrated_tokens(history, None, "a"), int(orchestrator.estimate_tokens(history) * 1.5))
+        path.write_text(json.dumps({"a": 7, "b": 0.2}), encoding="utf-8")  # edited by hand: clamped when read too
+        self.assertEqual([orchestrator.token_ratio(k) for k in "ab"], [3.0, 1.0])
+
+    def test_a_corrupt_token_ratio_file_is_ignored(self):
+        path = self._ratio_file()
+        for text in ("{not json", "[1.5]", json.dumps({"a": "x"}), '{"a": NaN}', '{"a": 1e999}', '{"a": ' + "9" * 400 + '}'):
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(orchestrator.token_ratio("a"), 1.0, text)
+        path.write_text("{not json", encoding="utf-8")
+        orchestrator.note_token_ratio("a", 3000, 2000)  # replaced by a good file
+        self.assertEqual(orchestrator.token_ratio("a"), 1.5)
 
     def test_prompt_text_takes_a_non_blank_override(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -3401,6 +3471,17 @@ class ConversationCompactionTests(unittest.TestCase):
         self.assertEqual(len(compacted), 1)
         self.assertEqual((compacted[0]["summary"], compacted[0]["covers"]), ("SUMMARY TEXT", 8))
         self.assertLess(compacted[0]["after"], 0.2 * compacted[0]["before"])
+
+    def test_the_pre_turn_summary_counts_by_the_models_measured_ratio(self):
+        # a history the raw estimate keeps under the trigger is summarized once the model is known to count 3x
+        history = self.history()[-3:]
+        raw = orchestrator.estimate_tokens(history)
+        n_ctx = int(raw / 0.9 * 2)
+        calls, _ = self.turn({"mode": "single", "worker": "implementer", "messages": history}, n_ctx=n_ctx, max_tokens=100)
+        self.assertEqual(len(calls), 1)  # ratio 1.0: no summary
+        with patch.object(orchestrator, "token_ratio", lambda key: 3.0):
+            calls, _ = self.turn({"mode": "single", "worker": "implementer", "messages": history}, n_ctx=n_ctx, max_tokens=100)
+        self.assertEqual(calls[0]["messages"][0]["content"], orchestrator.summary_system(orchestrator.CONVERSATION_PROMPT))
 
     def test_a_short_last_reply_is_kept_verbatim(self):
         calls, events = self.turn({"mode": "single", "worker": "implementer", "messages": self.history("Short reply.")})

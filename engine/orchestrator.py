@@ -480,10 +480,11 @@ class ApiClient:
         sampling: dict[str, Any],
         tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        n_ctx = self.context_size()
+        n_ctx, key = self.context_size(), self.ratio_key()
         if n_ctx:  # compact before the window fills, or (forced) after a reply cut off with the prompt near the window
-            size = estimate_tokens(slim_tool_results(messages, n_ctx), tools)  # the server's count, when known, is larger
-            near = self.cut_off and max(size, self.prompt_used) + int(sampling.get("max_tokens") or 0) > n_ctx
+            # the next prompt holds at least the last one and its reply, as the server counted them
+            size = max(calibrated_tokens(slim_tool_results(messages, n_ctx), tools, key), self.prompt_used)
+            near = self.cut_off and size + int(sampling.get("max_tokens") or 0) > n_ctx
             if near or size > compact_limit(n_ctx, sampling):
                 self._compact(model, messages, sampling, tools, force=near)
         compacted_on_error = fitted = False
@@ -522,7 +523,8 @@ class ApiClient:
                         continue
                     if not compacted_on_error and self._compact(model, messages, sampling, tools, force=True):
                         compacted_on_error = True  # retry once with the compacted history
-                        body["messages"] = with_ponytail(with_images(slim_tool_results(messages, n_ctx or DEFAULT_WINDOW)))
+                        sent = slim_tool_results(messages, n_ctx or DEFAULT_WINDOW)
+                        body["messages"] = with_ponytail(with_images(sent))
                         continue
                     raise WorkflowError(
                         f"{self.title or self.role}: the conversation exceeded the model's context length. "
@@ -549,6 +551,8 @@ class ApiClient:
             self.cut_limit = body.get("max_tokens")  # what the cut-off note names (final_reply)
             usage = payload.get("usage") or {}
             self.prompt_used = int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)  # the next prompt holds this reply too
+            if not TURN_IMAGES[1] and not any(m.get("images") for m in sent):  # image tokens vary by model: they would skew it
+                note_token_ratio(key, int(usage.get("prompt_tokens") or 0), estimate_tokens(with_ponytail(sent), tools), n_ctx)
             if self.cut_off:
                 print(f"[{self.title or self.role}] reply cut off at the output limit (max_tokens={body.get('max_tokens', '?')})")
             if EVENTS:
@@ -570,16 +574,17 @@ class ApiClient:
         starts = [i for i in range(first + 1, len(messages)) if messages[i].get("role") == "assistant"] if first is not None else []
         if not starts:
             return False
-        before = estimate_tokens(messages, tools)
+        key = self.ratio_key()
+        before = calibrated_tokens(messages, tools, key)
         n_ctx = self.context_size()
         room = max(n_ctx - int(sampling.get("max_tokens") or 0), n_ctx // 2) if n_ctx else before  # unknown: the failed size
         task, _, earlier = str(messages[first].get("content") or "").partition(COMPACT_MARK)
         allowance = min(summary_tokens(room), room // 10)  # the summary's share of the room
         # the tail gets what system + task + tools + summary leave of half the room: well under the trigger
-        budget = room // 2 - estimate_tokens(messages[:first] + [{"content": task}], tools) - allowance
-        cut = next((i for i in starts if estimate_tokens(messages[i:]) <= budget), starts[-1])
+        budget = room // 2 - calibrated_tokens(messages[:first] + [{"content": task}], tools, key) - allowance
+        cut = next((i for i in starts if calibrated_tokens(messages[i:], None, key) <= budget), starts[-1])
         middle = messages[first + 1:cut]
-        if not middle or (not force and estimate_tokens(middle) - allowance < 0.2 * room):
+        if not middle or (not force and calibrated_tokens(middle, None, key) - allowance < 0.2 * room):
             return False
         head = f"TASK\n{clip(task)}\n\n" + (f"EARLIER SUMMARY\n{earlier.strip()}\n\n" if earlier else "") + "STEPS SO FAR\n"
         system = summary_system(COMPACT_PROMPT)
@@ -598,7 +603,7 @@ class ApiClient:
         if not summary:  # mechanical fallback; an earlier summary is kept
             summary = (earlier.strip() + "\n\n" if earlier else "") + tool_call_note(middle)
         messages[:] = messages[:first] + [{**messages[first], "content": task + COMPACT_MARK + summary}] + messages[cut:]
-        after = estimate_tokens(messages, tools)
+        after = calibrated_tokens(messages, tools, key)
         print(f"[{self.title or self.role}] context compacted: {before} → {after} tokens")
         emit("compacted", role=self.role, before=before, after=after)
         return True
@@ -755,6 +760,10 @@ class ApiClient:
 
     def _context_key(self) -> tuple[Any, str]:
         return self.llama_port, str((self.auto_load or {}).get("model_path", ""))
+
+    def ratio_key(self) -> str:
+        """This model's key in TOKEN_RATIOS: its GGUF path, else the server and model id (no port: it changes between runs)."""
+        return str((self.auto_load or {}).get("model_path") or f"{self.base_url} {self.model}")
 
     def window_before_load(self) -> int | None:
         """The context window before this turn loads the model, never asked of the server (it may hold another model now):
@@ -1248,11 +1257,12 @@ def compact_conversation(config: dict[str, Any], roles: tuple[str, ...], system:
         return full
     n_ctx, role, client, sampling = min(sizes, key=lambda s: s[0])
     room = max(n_ctx - int(sampling.get("max_tokens") or 0), n_ctx // 2)
-    size = lambda history: estimate_tokens([{"content": system}, *history], tools)
+    key = getattr(client, "ratio_key", lambda: "")()  # fakes in tests may lack it
+    size = lambda history: calibrated_tokens([{"content": system}, *history], tools, key)
     before = size(full)
     if before <= compact_limit(n_ctx, sampling) and not force:
         return full
-    keep = 1 if force else 2 if len(messages) >= 3 and messages[-2]["role"] == "assistant" and estimate_tokens(messages[-2:]) <= 0.2 * room else 1
+    keep = 1 if force else 2 if len(messages) >= 3 and messages[-2]["role"] == "assistant" and calibrated_tokens(messages[-2:], None, key) <= 0.2 * room else 1
     earlier, kept = messages[:-keep], messages[-keep:]
     if not earlier:
         return full
@@ -1297,18 +1307,62 @@ def compact_now(config: dict[str, Any], role: str, messages: list[dict[str, Any]
     result = compact_conversation(config, (role,), "", messages, None, request, force=True, focus=focus)
     if result == full:  # the summary call failed: the history is sent as it was
         return "The conversation could not be compacted (the summary call failed); it was left as it was."
-    before, after = estimate_tokens(full), estimate_tokens(result)
+    key = getattr(role_settings(config, role)[0], "ratio_key", lambda: "")()
+    before, after = calibrated_tokens(full, None, key), calibrated_tokens(result, None, key)
     return f"Conversation compacted: about {before:,} → {after:,} tokens. The summary replaces the earlier messages from here on."
 
 
 def estimate_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> int:
-    """A prompt's size in tokens, estimated as characters / 3.5, and IMAGE_TOKENS for each image a message carries."""
-    # ponytail: fixed ratio; calibrate against the last usage.prompt_tokens if compaction fires too early or late
+    """A prompt's size in tokens, estimated as characters / 3.5, and IMAGE_TOKENS for each image a message carries.
+    Compaction scales it by the model's measured ratio (calibrated_tokens)."""
     chars = len(json.dumps(tools)) if tools else 0
     for m in messages:
         chars += len(str(m.get("content") or "")) + (len(json.dumps(m["tool_calls"])) if m.get("tool_calls") else 0)
         chars += int(IMAGE_TOKENS * 3.5) * len(m.get("images") or [])
     return int(chars / 3.5)
+
+
+# Each model's server-counted prompt tokens per estimated token (some tokenizers count ~1.5x estimate_tokens, so a 64k chat
+# passed its window before the estimate reached the trigger). Kept beside the llama-server state file, since each Chat/Code
+# turn is a fresh engine process; a missing or unreadable file means 1.0. Clamped to [1, 3]: never later than the estimate.
+TOKEN_RATIOS = Path(tempfile.gettempdir()) / "agent-orchestrator-token-ratios.json"
+CALIBRATE_FROM = 1024  # estimated tokens: a smaller prompt is mostly the chat template's fixed overhead
+
+
+def token_ratios() -> dict[str, Any]:
+    try:
+        ratios = json.loads(TOKEN_RATIOS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return ratios if isinstance(ratios, dict) else {}
+
+
+def token_ratio(key: str) -> float:
+    try:
+        ratio = float(token_ratios().get(key))
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    return min(max(ratio, 1.0), 3.0) if math.isfinite(ratio) else 1.0
+
+
+def note_token_ratio(key: str, prompt_tokens: int, estimate: int, n_ctx: int | None = None) -> None:
+    """Record the server's prompt_tokens over estimate_tokens of the same prompt as `key`'s ratio (the latest call wins).
+    Only from a prompt of at least a quarter of the window (n_ctx), where the template's fixed tokens no longer skew it."""
+    if estimate < max(CALIBRATE_FROM, (n_ctx or 0) // 4) or prompt_tokens <= 0:
+        return
+    ratios, ratio = token_ratios(), round(min(max(prompt_tokens / estimate, 1.0), 3.0), 3)
+    if ratios.get(key) != ratio:
+        try:
+            tmp = TOKEN_RATIOS.with_name(f"{TOKEN_RATIOS.name}.{os.getpid()}.tmp")  # engines in parallel never share a temp file
+            tmp.write_text(json.dumps({**ratios, key: ratio}), encoding="utf-8")
+            os.replace(tmp, TOKEN_RATIOS)
+        except OSError:  # another engine writing it at the same moment: the next call records it
+            pass
+
+
+def calibrated_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, key: str) -> int:
+    """estimate_tokens scaled by `key`'s measured ratio: close to the model's own count."""
+    return int(estimate_tokens(messages, tools) * token_ratio(key))
 
 
 def clip(text: str, limit: int = 2000) -> str:
