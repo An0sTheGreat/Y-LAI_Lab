@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalize, rows, accentTokens, confirmFor, tabsText, appName, currentAccent, usageBars, duration } from '../js/settings.js';
+import { normalize, rows, accentTokens, confirmFor, tabsText, appName, currentAccent, usageBars, duration, NAV, windowFor, windowRows, hintsOn } from '../js/settings.js';
 
 // GET /api/settings, as the plan's contract.
 const GET = {
@@ -131,4 +131,38 @@ test('Full access: a switch only while the web app sign-in is on; otherwise a re
   assert.equal(row.text, 'On');
   assert.match(row.hint, /sign-in.*Security/);
   assert.equal(byKey('agents', 'fullAccess').type, 'switch');
+});
+
+test("the large-screen window's sections: every Settings page under exactly one, as the desktop's names, and only Settings opens it", () => {
+  const pages = ['general', 'appearance', 'models', 'agents', 'plugins', 'voice', 'about'];
+  for (const p of pages) assert.equal(NAV.filter(n => n.pages.includes(p)).length, 1, p);
+  assert.deepEqual(NAV.flatMap(n => n.pages).sort(), [...pages].sort());
+  assert.deepEqual(NAV.map(n => n.label), ['General', 'Appearance', 'Models & Agents', 'Plugins', 'Voice', 'About']);
+  assert.equal(windowFor('settings'), 'general');
+  assert.equal(windowFor('models'), windowFor('agents'));
+  for (const p of pages) assert.equal(windowFor(p), NAV.find(n => n.pages.includes(p)).key);
+  for (const other of ['usage', 'chat', 'agent', 'system', 'remoteapi']) assert.equal(windowFor(other), undefined, other);
+});
+
+test("the window's rows: each page's rows exactly once, Usage stats at the bottom of General as on the desktop", () => {
+  const json = list => list.map(r => JSON.stringify(r)).sort();
+  for (const p of ['general', 'appearance', 'models', 'agents', 'plugins', 'about'])
+    assert.deepEqual(json(windowRows(p, s, true)), json(rows(p, s)), p);
+  const general = windowRows('general', s, true);
+  assert.deepEqual(general.slice(-2).map(r => r.type), ['head', 'nav']);
+  assert.equal(general.at(-2).text, 'Usage stats');
+  assert.equal(general.at(-1).open, 'view-usage');
+});
+
+test('Show descriptions: on unless turned off on this device; off drops every row hint and nothing else', () => {
+  const store = m => ({ getItem: k => m[k] ?? null });
+  assert.equal(hintsOn(store({})), true);
+  assert.equal(hintsOn(store({ 'ao.setHints': '1' })), true);
+  assert.equal(hintsOn(store({ 'ao.setHints': '0' })), false);
+  for (const p of ['general', 'appearance', 'models', 'agents']) {
+    const on = windowRows(p, s, true), off = windowRows(p, s, false);
+    assert.ok(on.some(r => r.hint), p);
+    assert.ok(off.every(r => r.hint === undefined), p);
+    assert.deepEqual(off, on.map(({ hint, ...r }) => r), p);
+  }
 });

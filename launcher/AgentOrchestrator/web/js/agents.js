@@ -94,7 +94,7 @@ if (typeof document !== 'undefined') {
     let r;
     try { r = await api.get('/api/workers'); } catch (err) { fail(err); return; }
     purposes = r.purposes || [];
-    $('#workerlist').replaceChildren(h('p', { class: 'secthead' }, 'WORKERS'),
+    $('#workerlist').replaceChildren(h('p', { class: 'secthead' }, 'Workers'), // caps by its style (the Settings window's headings are not)
       h('div', { class: 'list' }, (r.workers || []).map(w => h('div', { class: 'rowline skillrow' },
         h('button', { class: 'item-text', onclick: () => go('agent', { role: w.role }) }, h('b', {}, w.title),
           h('small', {}, [w.model || 'No model', SOURCES[w.source]].filter(Boolean).join(' · ')), w.problem && h('small', { class: 'danger' }, w.problem)),

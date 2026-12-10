@@ -652,6 +652,23 @@
   <div class="viewer-bar"></div>
 </div>
 <div class="scrim" id="scrim"></div>
+<!-- Settings on a large screen (settings.js): the desktop's Settings window, its sections down the left; the Settings pages move
+     into its pane while it is open -->
+<div class="setwin" id="setwin" hidden>
+  <div class="setdlg" role="dialog" aria-modal="true" aria-label="Settings">
+    <nav class="setnav">
+      <p class="setnavhead">Settings</p>
+      <div data-setitems></div>
+      <button class="setfoot" data-sethints aria-pressed="true"><svg class="ic sm"><use href="#i-eye"/></svg><span>Show descriptions</span></button>
+      <button class="setfoot" data-setnav="about" id="setver">Version · this PC</button>
+    </nav>
+    <div class="setpane">
+      <p class="setsync">Settings of <span data-pc-name>this PC</span>. Downloads, folders, sandbox setup and sharing codes stay on the desktop app.</p>
+      <div class="setscroll"><h2 class="settitle"></h2><div data-setpages></div></div>
+    </div>
+    <button class="iconbtn sm setx" data-setclose aria-label="Close"><svg class="ic sm"><use href="#i-x"/></svg></button>
+  </div>
+</div>
 
       <!-- sheets -->
       <div class="sheet" id="sheet-tools" role="dialog" aria-label="Tools and options">

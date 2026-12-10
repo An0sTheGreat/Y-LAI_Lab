@@ -240,6 +240,7 @@ if (typeof document !== 'undefined') {
       h('div', { class: 'rowline' }, h('div', {}, h('b', {}, 'Speed')), pill), slider,
       h('p', { class: 'secthead' }, 'Replies'),
       h('div', { class: 'rowline' }, h('div', {}, h('b', {}, 'Read replies aloud'), h('small', {}, 'Each finished reply, after you have tapped read or ▶ once.')),
+        h('span', { class: 'pill devonly' }, 'This device only'), // the Settings window's (kept in this browser, not on the PC)
         h('button', { class: 'switch' + (autoRead ? ' on' : ''), 'aria-label': 'Read replies aloud', 'aria-pressed': String(autoRead),
           onclick: () => { writeAutoRead(localStorage, api.base, location.host, !autoRead); drawVoice(); } })),
       h('p', { class: 'hintline' }, 'The voice model download and custom voices (blends) are made on the PC.'));

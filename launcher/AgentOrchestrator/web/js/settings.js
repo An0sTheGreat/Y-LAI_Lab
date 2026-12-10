@@ -119,6 +119,29 @@ export function rows(page, s) {
   }
 }
 
+// On a large screen (an iPad, the desktop's Remote mode) Settings is a window like the desktop's: its sections down the left under
+// the desktop's names, each showing these phone pages; About is the window's bottom-left Version line.
+export const NAV = [
+  { key: 'general', label: 'General', icon: 'gear', pages: ['general'] },
+  { key: 'appearance', label: 'Appearance', icon: 'image', pages: ['appearance'] },
+  { key: 'models', label: 'Models & Agents', icon: 'layers', pages: ['models', 'agents'] },
+  { key: 'plugins', label: 'Plugins', icon: 'spark', pages: ['plugins'] },
+  { key: 'voice', label: 'Voice', icon: 'mic', pages: ['voice'] },
+  { key: 'about', label: 'About', pages: ['about'] },
+];
+// The window's section a screen opens (Settings itself: General); undefined for a screen that is not in the window.
+export const windowFor = name => name === 'settings' ? 'general' : NAV.find(n => n.pages.includes(name))?.key;
+// Show descriptions (the window's eye): on unless turned off on this device.
+export const hintsOn = store => store.getItem('ao.setHints') !== '0';
+// A page's rows in the window: Usage stats last (as the desktop's General), without the hints while descriptions are off.
+export function windowRows(page, s, hints) {
+  let list = rows(page, s);
+  const at = list.findIndex(r => r.type === 'head' && r.text === 'Usage stats');
+  const end = list.findIndex((r, i) => i > at && r.type === 'head');
+  if (at >= 0 && end > at) list = [...list.slice(0, at), ...list.slice(end), ...list.slice(at, end)];
+  return hints ? list : list.map(({ hint, ...r }) => r);
+}
+
 /* ---------- the screen ---------- */
 // About's Updates list from GET /api/updates ({items: [{id, name, installed, latest, page, notes: [{version, date, body}]}]}, notes
 // newest first, as the PC's window): read-only, the Update buttons stay on the PC. A release without notes (npm's) says so and links
@@ -130,7 +153,7 @@ export const updateSections = (items = []) => items.map(u => ({
 }));
 
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
+  const { registerScreen, showScreen, fail, toast, confirmSheet } = await import('./main.js');
   const { renderMarkdown } = await import('./markdown.js');
   // Each component: name and installed → latest, then each release collapsible (the newest open).
   const drawUpdates = ({ items }) => $('#view-about [data-updates]').replaceChildren(...updateSections(items).map(u =>
@@ -141,6 +164,8 @@ if (typeof document !== 'undefined') {
   const $ = s => document.querySelector(s);
   const PAGES = ['general', 'appearance', 'models', 'agents', 'plugins', 'about'];
   let state = null, page = 'settings';
+  const win = $('#setwin'), inWin = () => !win.hidden;
+  let hints = hintsOn(localStorage);
 
   // The accent of the PC's current theme on the phone's own tokens (on every GET and write).
   const applyAccent = () => {
@@ -192,10 +217,10 @@ if (typeof document !== 'undefined') {
       case 'switch': return h('div', { class: 'rowline' }, label(r), h('button', {
         class: 'switch' + (r.value ? ' on' : ''), 'aria-label': r.label, 'aria-pressed': String(r.value),
         onclick: e => { if (!confirmFor(r.key, !r.value)) e.currentTarget.classList.toggle('on'); change(r.key, !r.value); } }));
-      case 'seg': { // main.js lights the tapped button
+      case 'seg': { // main.js lights the tapped button; in the window a wide one sits at the right of its label, as the desktop's
         const bar = h('div', { class: 'seg ' + (r.wide ? 'wide' : 'small') },
           r.options.map(([v, text]) => h('button', { class: v === r.value ? 'on' : null, onclick: () => change(r.key, v) }, text)));
-        return r.wide ? [r.label && h('div', { class: 'rowline' }, label(r)), bar] : h('div', { class: 'rowline' }, label(r), bar);
+        return r.wide && !inWin() ? [r.label && h('div', { class: 'rowline' }, label(r)), bar] : h('div', { class: 'rowline' }, label(r), bar);
       }
       case 'radio': return h('div', { class: 'list', 'data-radio-group': true }, r.options.map(([v, text, hint]) =>
         h('button', { class: 'radiorow' + (v === r.value ? ' on' : ''), 'data-radio': true, onclick: () => { if (v !== r.value) change(r.key, v); } },
@@ -204,7 +229,8 @@ if (typeof document !== 'undefined') {
         const pill = h('span', { class: 'pill' }, tabsText(r.value));
         const input = h('input', { class: 'slider', type: 'range', min: r.min, max: r.max, step: 1, value: r.value, 'aria-label': r.label,
           oninput: e => { pill.textContent = tabsText(+e.target.value); }, onchange: e => change(r.key, +e.target.value) });
-        return [h('div', { class: 'rowline' }, label(r), pill), input];
+        return inWin() ? h('div', { class: 'rowline' }, label(r), h('span', { class: 'setslide' }, input, pill)) // the desktop's one line
+          : [h('div', { class: 'rowline' }, label(r), pill), input];
       }
       case 'button': return h('div', { class: 'pad' }, h('button', { class: 'btn ghost', onclick: e => act(r.action, e.currentTarget) }, r.label));
       case 'accents': return h('div', { class: 'accents' }, r.options.map(o => {
@@ -218,12 +244,53 @@ if (typeof document !== 'undefined') {
   function draw() {
     if (!state) return;
     const { version, pc } = state.about;
-    $('#setabout').textContent = [version && (/^version /i.test(version) ? version : 'Version ' + version), pc].filter(Boolean).join(' · ') || 'Version · this PC';
+    $('#setabout').textContent = $('#setver').textContent = [version && (/^version /i.test(version) ? version : 'Version ' + version), pc].filter(Boolean).join(' · ') || 'Version · this PC';
     $('#aboutver').textContent = version ? (/^version /i.test(version) ? version : 'Version ' + version) : '';
-    if (!PAGES.includes(page)) return;
-    const view = $('#view-' + page);
-    (view.querySelector('[data-rows]') || view.querySelector('.vbody')).replaceChildren(...rows(page, state).map(row).flat().filter(Boolean));
+    for (const p of PAGES) { // every page (the window shows two at once; a hidden one costs a few elements)
+      const view = $('#view-' + p);
+      (view.querySelector('[data-rows]') || view.querySelector('.vbody'))
+        .replaceChildren(...(inWin() ? windowRows(p, state, hints) : rows(p, state)).map(row).flat().filter(Boolean));
+    }
   }
+
+  /* ---------- the window (a large screen) ---------- */
+  // While it is open the phone's Settings pages move into its pane (their own modules keep drawing them by id) and go back on close.
+  const large = matchMedia('(min-width: 768px) and (min-height: 561px)'); // styles.css's large-screen block
+  const pane = win.querySelector('[data-setpages]');
+  win.querySelector('[data-setitems]').append(...NAV.filter(n => n.key !== 'about').map(n =>
+    h('button', { class: 'setitem', 'data-setnav': n.key }, icon(n.icon, 'ic sm'), h('span', {}, n.label))));
+  const drawHints = () => win.querySelector('[data-sethints]').setAttribute('aria-pressed', String(hints));
+  function openWin(key) {
+    const n = NAV.find(x => x.key === key);
+    if (!inWin()) { pane.append(...NAV.flatMap(x => x.pages).map(p => $('#view-' + p))); win.hidden = false; drawHints(); }
+    win.querySelectorAll('[data-setnav]').forEach(b => b.classList.toggle('on', b.dataset.setnav === key));
+    for (const v of pane.children) v.classList.toggle('inwin', n.pages.includes(v.id.slice(5)));
+    win.querySelector('.settitle').textContent = n.label;
+    win.querySelector('.setscroll').scrollTop = 0;
+    for (const p of n.pages) showScreen(p, {}, $('#view-' + p));
+    draw();
+  }
+  function closeWin() {
+    if (!inWin()) return;
+    win.hidden = true;
+    $('#views').append(...pane.children);
+    draw(); // the phone's rows again
+  }
+  // Capture: on a large screen a Settings opener (the tab, the header's gear, the drawer's Model Settings) opens the window, and
+  // main.js's click never sees it.
+  document.addEventListener('click', e => {
+    const key = large.matches && windowFor(e.target.closest('[data-open]')?.dataset.open.replace(/^view-/, ''));
+    if (key) { e.stopPropagation(); openWin(key); }
+  }, true);
+  win.addEventListener('click', e => {
+    const el = e.target.closest('[data-setnav],[data-setclose],[data-sethints]');
+    if (e.target === win || el?.hasAttribute('data-setclose')) closeWin(); // the dimmed backdrop or ×
+    else if (el?.dataset.setnav) openWin(el.dataset.setnav);
+    else if (el) { hints = !hints; localStorage.setItem('ao.setHints', hints ? '1' : '0'); drawHints(); draw(); }
+  });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && inWin() && !document.querySelector('.sheet.open')) closeWin(); });
+  document.addEventListener('ao:screen', closeWin); // a row that opens another screen (Usage, a worker), or Back
+  large.addEventListener('change', () => { if (!large.matches) closeWin(); });
 
   // The Usage page (GET /api/usage): lifetime (all PCs, this one's beneath), the last 7 days, the longest task, per PC, Reset.
   const fmt = n => (n || 0).toLocaleString('en-US');

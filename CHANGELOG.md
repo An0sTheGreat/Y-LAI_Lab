@@ -9,6 +9,7 @@ sections without the headings show as they are.
 ## Next publish
 ### Web App
 - File browser: double-tap or double-click opens pictures full screen and text files in the editor; thumbnails have a size control; Hidden items has its own button.
+- On an iPad and in Remote mode, Settings opens as a window like the desktop app's, with its sections down the left.
 
 ## 7d5fc07 — 2026-12-09
 ### Desktop App
