@@ -202,12 +202,23 @@ public partial class MainWindow
     {
         _webRetry.Tick += WebRetry_Tick;
         _webStatePoll.Tick += (_, _) => PollWebStates();
-        _webTimer.Tick += async (_, _) =>
+        _webTimer.Tick += async (_, _) => await WebTimerTickAsync();
+        RefreshWebApp();
+    }
+
+    // Every 5 minutes while on: Tailscale's status again (its login and origins), and a rename of this PC published at its new name.
+    private async Task WebTimerTickAsync()
+    {
+        if (await _webStatus() is { } status && _webApp is { } app) // a status that failed to read keeps the last one
         {
-            if (await _webStatus() is { } status && _webApp is not null)
-                _webTailnet = status; // a status that failed to read keeps the last one
-            RefreshWebApp();
-        };
+            var renamed = _webTailnet?.DnsName is { Length: > 0 } was && status.DnsName is { Length: > 0 } now && !string.Equals(was, now, StringComparison.OrdinalIgnoreCase);
+            _webTailnet = status;
+            if (renamed) // this PC renamed in Tailscale: Serve still answers at the old name only, so publish at the new one
+            {
+                var (ok, output) = await _webServe(app.Port, CancellationToken.None);
+                Log(ok ? $"Phone app: this PC is now {status.DnsName}; published at {WebAppAddress}" : $"Phone app: this PC is now {status.DnsName}; tailscale serve: {Tailscale.ServeFailure(output)}");
+            }
+        }
         RefreshWebApp();
     }
 
@@ -1064,6 +1075,20 @@ public partial class MainWindow
                 await Get("/api/none", "smoke@example.com", "POST", "https://home.tail0000.ts.net") != 404 ||
                 await Get("/api/none", "smoke@example.com", "POST", "https://evil.example") != 403)
                 return Fail("the owner, others, and the tailnet's origins");
+            // this PC renamed in Tailscale: the 5-minute check publishes at the new name, whose origin is then the owner's; and back
+            var homeStatus = _webStatus;
+            var before = _webTailnet?.DnsName;
+            _webStatus = () => Task.FromResult<Tailscale.State?>(Tailscale.ParseStatus(tailnet.Replace("home", "lab").Replace("%CERTS%", ""","CertDomains":["lab.tail0000.ts.net"]""")));
+            await WebTimerTickAsync();
+            if (!served.SequenceEqual([bound, bound]) || WebAppAddress != "https://lab.tail0000.ts.net/" || await Get("/api/none", "smoke@example.com", "POST", "https://lab.tail0000.ts.net") != 404)
+                return Fail($"renamed: served [{string.Join(",", served)}], address {WebAppAddress}, was {before}, running {_webApp is not null}");
+            await WebTimerTickAsync(); // the same name again: not published again
+            _webStatus = homeStatus;
+            await WebTimerTickAsync();
+            if (!served.SequenceEqual([bound, bound, bound]) || WebAppAddress != "https://home.tail0000.ts.net/")
+                return Fail($"renamed back: served [{string.Join(",", served)}], address {WebAppAddress}");
+            served.Clear(); // the checks below count from the first publish
+            served.Enqueue(bound);
             if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
