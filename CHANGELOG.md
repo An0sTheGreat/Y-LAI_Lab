@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## aa01c0f — 2026-12-10
 ### Web App
 - File browser: double-tap or double-click opens pictures full screen and text files in the editor; thumbnails have a size control; Hidden items has its own button.
 - On an iPad and in Remote mode, Settings opens as a window like the desktop app's, with its sections down the left.
