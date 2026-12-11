@@ -238,7 +238,7 @@ public partial class MainWindow
         foreach (var c in new[] { _chat, _code })
         {
             var mine = _chatBusy && _turn == c;
-            c.Chip.IsEnabled = !_chatBusy; // typing (and attaching) stays open: Send queues while the models work
+            // the target chip (the picker) stays open too: a change applies from the next message (PickWorkflow)
             c.Stop.Visibility = _chatBusy || runActive ? Visibility.Visible : Visibility.Collapsed;
             var hasInput = c.Input.Text.Trim().Length > 0 || AttachmentsOf(c).Count > 0;
             var away = _remoteOffline; // Remote with the primary away: greyed, the text kept (MainWindow.RemoteChat.cs)

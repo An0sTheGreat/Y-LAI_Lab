@@ -10,8 +10,10 @@ sections without the headings show as they are.
 ### Desktop App
 - A model run in Basalt (such as Inkling 2) offers the effort levels its own chat template takes, read from the Basalt pack: Off through Max for Inkling 2.
 - Loading a model from the chat box's picker (or Load models) loads the role's current model, a Basalt or Strata one through Basalt or Strata, not an old model file that may be gone.
+- The picker, Effort and To menus open while a reply runs; a change applies from the next message.
 ### Web App
 - Loading a model from the picker loads the role's current model (a Basalt pack through Basalt), as on the desktop.
+- The same in the web app's chat box.
 
 ## 1cf08ba — 2026-12-10
 ### Web App

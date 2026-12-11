@@ -718,7 +718,7 @@ public partial class MainWindow
         var flowPick = WebField(body, "workflow"); // the picker's Workflow
         if (flowPick.Length > 0 && flowPick != _settings.WorkflowMode && (ShownWorkflows().All(f => f.Id != flowPick)))
             return (400, new { error = "No such workflow" });
-        if (flowPick.Length > 0 && flowPick != _settings.WorkflowMode && (_process is not null || _chatBusy))
+        if (flowPick.Length > 0 && flowPick != _settings.WorkflowMode && _process is not null) // a reply: from the next message (PickWorkflow)
             return (409, new { error = "Wait for the reply or run to finish" });
         var helperPicks = new[] { "reviewer", "implementer" }.Select(r => (Role: r, Agent: WebField(body, r))).Where(h => h.Agent.Length > 0).ToList(); // a helper role's column
         if (helperPicks.Any(h => PickerAgents().All(k => k.Role != h.Agent)))
@@ -1662,6 +1662,33 @@ public partial class MainWindow
                 return Fail($"composer search off: setting {_settings.UseSearch}, toggle {ChatSearchToggle.IsChecked}");
             if (await PostJson("/api/composer", new { worker = "nobody" }) is not (400, _) || await PostJson("/api/composer", new { effort = "loud" }) is not (400, _))
                 return Fail("an unknown worker or effort was taken");
+
+            // While a reply runs the chat box's menus stay open (the picker chip, its Workflow, Effort): a change applies from the
+            // next message; the running turn keeps its request (built at send) and pair.
+            var (modeWas, effortWas, pairWas) = (_settings.WorkflowMode, _settings.ChatEffort, _tandemPair);
+            var nextMode = modeWas == "solo" ? "dual" : "solo";
+            _chatBusy = true;
+            try
+            {
+                RefreshChatInput();
+                PickWorkflow(nextMode);
+                if (!ChatTargetChip.IsEnabled || !CodeTargetChip.IsEnabled || _settings.WorkflowMode != nextMode || AppSettings.Load().WorkflowMode != nextMode)
+                    return Fail($"the picker while a reply runs: chip {ChatTargetChip.IsEnabled}, workflow {_settings.WorkflowMode}");
+                if (await PostJson("/api/composer", new { workflow = modeWas, effort = "high" }) is not (200, _) || _settings.WorkflowMode != modeWas || _settings.ChatEffort != "high")
+                    return Fail($"the phone's picker while a reply runs: workflow {_settings.WorkflowMode}, effort {_settings.ChatEffort}");
+                if (_tandemPair != pairWas)
+                    return Fail("the running turn's pair changed");
+            }
+            finally
+            {
+                _chatBusy = false;
+                if (_settings.WorkflowMode != modeWas)
+                    SetWorkflow(modeWas);
+                _settings.ChatEffort = effortWas;
+                _settings.Save();
+                RefreshChatInput();
+                RefreshEffort();
+            }
 
             // the chat's image model and size: the chip's choices, picked as the chip does; the primary PC's from the swapped fetch
             _settings.ChatImage.RecipeId = ImageGen.Recipes[0].Id;
