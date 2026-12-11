@@ -104,6 +104,16 @@ internal static class Basalt
         _ => null,
     };
 
+    // Basalt 0.7.3's per-family options: Table I/O (--ple-io: the n-gram table's rows read from the SSD, or locked in RAM) for the
+    // packs with one (Qwen4-35B-A3B, DeepSeek, Hy4); Drafter (--drafter) for Qwen4-35B-A3B; Learn expert placement
+    // (--expert-profile-save) and Relaxed drafting for Flash Next. A pack they don't apply to is never passed them (ServeArgs).
+    public static bool FlashNext(string? arch, string name) => arch == "qwen4exp" && name.Contains("Flash-Next", StringComparison.OrdinalIgnoreCase);
+    public static bool TakesDrafter(string? arch, string name) => arch == "qwen4exp" && !FlashNext(arch, name);
+    public static bool TakesTableIo(string? arch, string name) => arch is "deepseek41" or "hy4flash" || TakesDrafter(arch, name);
+    public static readonly string[] PleIos = ["direct", "ram"], Drafters = ["", "dflash2", "mtp", "dmtp"]; // "": the engine's own
+    // Where a pack's learned expert placement is kept: <profiles>\<pack name>.prof
+    public static string ProfileFile(string profiles, string pack) => Path.Combine(profiles, PackName(pack) + ".prof");
+
     // The --kv formats each architecture's adapter takes (src/models/*: the rest are refused at the flags); an unknown or
     // unreadable pack is offered them all.
     public static readonly string[] KvAll = ["fp16", "fp8", "int8", "q4_0", "nvfp4", "k8v4", "k8v5"];
@@ -204,7 +214,10 @@ internal static class Basalt
     // Whether the pack holds a vision projector: the `vision/mmproj` section Basalt's --vision reads (a loose mmproj file beside
     // the pack is ignored, and the server refuses the model). The header's section table only; not cached, since a projector can
     // be added to a pack. null when it can't be read (another PC's pack).
-    public static bool? PackVision(string pack)
+    public static bool? PackVision(string pack) => PackHas(pack, "vision/mmproj");
+
+    // Whether the pack's section table names this section (dmtp: the drafter Drafter's DMTP needs); null when it can't be read.
+    public static bool? PackHas(string pack, string section)
     {
         try
         {
@@ -216,7 +229,7 @@ internal static class Basalt
             file.Position = 64;
             for (var i = 0; i < count && i < 511; i++)
             {
-                if (Encoding.UTF8.GetString(r.ReadBytes(64)).TrimEnd('\0') == "vision/mmproj")
+                if (Encoding.UTF8.GetString(r.ReadBytes(64)).TrimEnd('\0') == section)
                     return true;
                 r.ReadBytes(64); // offset, size, SHA-256
             }
@@ -227,12 +240,14 @@ internal static class Basalt
 
     // A pack of a header and a meta section (general.architecture `arch`), with an empty vision/mmproj section when `vision`:
     // the self-test's and --basalt-smoke's.
-    internal static void WriteTestPack(string path, string arch, bool vision = false, string? template = null)
+    internal static void WriteTestPack(string path, string arch, bool vision = false, string? template = null, bool dmtp = false)
     {
         var meta = Encoding.UTF8.GetBytes("{\"format\":\"basalt\",\"gguf_kv\":{\"general.architecture\":\"" + arch + "\"}}");
         var sections = new List<(string Name, byte[] Data)> { ("meta", meta) };
         if (vision)
             sections.Add(("vision/mmproj", []));
+        if (dmtp)
+            sections.Add(("dmtp", []));
         if (template is not null)
             sections.Add(("tokenizer/chat_template.jinja", Encoding.UTF8.GetBytes(template)));
         long data = 64 + 128 * sections.Count; // after the 64-byte header and the 128-byte entries
@@ -257,7 +272,8 @@ internal static class Basalt
             w.Write(bytes);
     }
 
-    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0, string? refusalFile = null)
+    public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0, string? refusalFile = null,
+        string? arch = null, string pleIo = "direct", string drafter = "", bool learnPlacement = false, string? profiles = null, bool relaxedDrafting = false)
     {
         // --fit-max-tokens: a max_tokens over the room the prompt leaves is shortened to it, not refused with a 400
         var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(kv) ? kv : "int8", "--fit-max-tokens" };
@@ -274,6 +290,21 @@ internal static class Basalt
             args.AddRange(["--vram-reserve-mib", vramReserve.ToString()]);
         if (refusalFile is not null) // Uncensored: the refusal direction projected out of every layer (Flash Next only)
             args.AddRange(["--control-vector-scaled", refusalFile.Replace('\\', '/') + ":1.0", "--cvec-mode", "project", "--cvec-dir", "per-layer"]);
+        // arch: the pack's (PackArch); an option its family doesn't take is left out
+        var name = PackName(pack);
+        if (pleIo == "ram" && TakesTableIo(arch, name))
+            args.AddRange(["--ple-io", "ram"]);
+        if (drafter is "dflash2" or "mtp" or "dmtp" && TakesDrafter(arch, name))
+            args.AddRange(["--drafter", drafter]);
+        if (learnPlacement && profiles is not null && FlashNext(arch, name)) // saved every 10 minutes and on exit; the next start places from it
+        {
+            var file = ProfileFile(profiles, pack);
+            args.AddRange(["--expert-profile-save", file]);
+            if (File.Exists(file))
+                args.AddRange(["--expert-profile", file]);
+        }
+        if (relaxedDrafting && FlashNext(arch, name))
+            args.AddRange(["--relaxed-drafting", "true"]);
         return [.. args];
     }
 
@@ -418,6 +449,31 @@ internal static class Basalt
             var rf = Path.Combine(tmp, "Huihui-Qwen3.8-FLASH-NEXT-Refusal-Direction-r.gguf");
             File.WriteAllText(rf, "");
             Assert(RefusalFile(fn) == rf && RefusalFile(Path.Combine(tmp, "Qwen4-35B_basalt", "Qwen4-35B.basalt")) is null, "the refusal file: " + RefusalFile(fn));
+
+            // Table I/O and Drafter: Qwen4-35B-A3B (Table I/O also DeepSeek and Hy4); the defaults are left out.
+            const string q4 = @"W:\m\Qwen4-35B-A3B.basalt", fnx = @"W:\m\Qwen3.8-Flash-Next-IQ3.basalt";
+            string More(string pack, string? arch, string pleIo = "direct", string drafter = "", bool learn = false, string? profiles = null, bool relaxed = false) =>
+                string.Join(' ', ServeArgs(pack, 1, 2, false, false, "int8", 0, arch: arch, pleIo: pleIo, drafter: drafter, learnPlacement: learn, profiles: profiles, relaxedDrafting: relaxed)[14..]); // after --ram-reserve-mib 4096
+            Assert(More(q4, "qwen4exp", "ram") == "--ple-io ram" && More(@"W:\m\DS.basalt", "deepseek41", "ram") == "--ple-io ram" && More(@"W:\m\Hy.basalt", "hy4flash", "ram") == "--ple-io ram"
+                && More(q4, "qwen4exp", "direct") == "" && More(fnx, "qwen4exp", "ram") == "" && More(@"W:\m\I.basalt", "inkling2", "ram") == "" && More(q4, null, "ram") == "",
+                "Table I/O: " + More(q4, "qwen4exp", "ram") + " / " + More(fnx, "qwen4exp", "ram"));
+            Assert(More(q4, "qwen4exp", drafter: "dflash2") == "--drafter dflash2" && More(q4, "qwen4exp", drafter: "mtp") == "--drafter mtp" && More(q4, "qwen4exp", drafter: "dmtp") == "--drafter dmtp"
+                && More(q4, "qwen4exp") == "" && More(q4, "qwen4exp", drafter: "bogus") == "" && More(fnx, "qwen4exp", drafter: "mtp") == "" && More(@"W:\m\Hy.basalt", "hy4flash", drafter: "mtp") == "",
+                "Drafter: " + More(q4, "qwen4exp", drafter: "mtp"));
+            // Learn expert placement and Relaxed drafting: Flash Next only; --expert-profile once the learned file exists.
+            var profiles = Path.Combine(tmp, "profiles");
+            var prof = Path.Combine(profiles, "Qwen3.8-Flash-Next-IQ3.prof");
+            Assert(More(fnx, "qwen4exp", learn: true, profiles: profiles) == "--expert-profile-save " + prof && More(fnx, "qwen4exp", profiles: profiles) == ""
+                && More(q4, "qwen4exp", learn: true, profiles: profiles) == "" && More(fnx, "qwen4exp", learn: true) == "", "Learn expert placement, no file yet: " + More(fnx, "qwen4exp", learn: true, profiles: profiles));
+            Directory.CreateDirectory(profiles);
+            File.WriteAllText(prof, "");
+            Assert(More(fnx, "qwen4exp", learn: true, profiles: profiles) == $"--expert-profile-save {prof} --expert-profile {prof}", "Learn expert placement, the file there: " + More(fnx, "qwen4exp", learn: true, profiles: profiles));
+            Assert(More(fnx, "qwen4exp", relaxed: true) == "--relaxed-drafting true" && More(fnx, "qwen4exp") == "" && More(q4, "qwen4exp", relaxed: true) == "" && More(fnx, null, relaxed: true) == "",
+                "Relaxed drafting: " + More(fnx, "qwen4exp", relaxed: true));
+            // DMTP is offered only for a pack with a dmtp section
+            var dm = Path.Combine(tmp, "dm.basalt");
+            WriteTestPack(dm, "qwen4exp", dmtp: true);
+            Assert(PackHas(dm, "dmtp") == true && PackHas(q, "dmtp") == false && PackHas(Path.Combine(tmp, "missing.basalt"), "dmtp") is null, "the pack's dmtp section");
         }
         finally { Directory.Delete(tmp, true); }
 
@@ -425,6 +481,11 @@ internal static class Basalt
         Assert(JsonSerializer.Deserialize<BasaltPreset>(JsonSerializer.Serialize(new BasaltPreset { Name = "u", Uncensored = true })) is { Uncensored: true }
             && JsonSerializer.Deserialize<BasaltPreset>("""{"Name":"old","Pack":"p","Vision":false}""") is { Uncensored: false, Vision: false }
             && JsonSerializer.Deserialize<AppSettings>("{}") is { BasaltUncensored: false }, "the presets' Uncensored");
+        // ...and the 0.7.3 options; one saved before them loads with the defaults
+        Assert(JsonSerializer.Deserialize<BasaltPreset>(JsonSerializer.Serialize(new BasaltPreset { PleIo = "ram", Drafter = "mtp", LearnPlacement = true, RelaxedDrafting = true }))
+                is { PleIo: "ram", Drafter: "mtp", LearnPlacement: true, RelaxedDrafting: true }
+            && JsonSerializer.Deserialize<BasaltPreset>("""{"Name":"old","Pack":"p","Kv":"int8","Spec":12}""") is { PleIo: "direct", Drafter: "", LearnPlacement: false, RelaxedDrafting: false }
+            && JsonSerializer.Deserialize<AppSettings>("{}") is { BasaltPleIo: "direct", BasaltDrafter: "", BasaltLearnPlacement: false, BasaltRelaxedDrafting: false }, "the presets' 0.7.3 options");
         // SettleRam: waits while free RAM climbs by a step or more each window, stops once it levels; MaxSettle bounds a climb
         var (freeRam, window, most) = (FreeRam, SettleWindow, MaxSettle);
         try

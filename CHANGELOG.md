@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The Basalt pill and Model Settings offer Table I/O (SSD or RAM) and Drafter for Qwen4-35B-A3B packs, and Learn expert placement and Relaxed drafting for Flash Next.
+
 ## 4ef1884 — 2026-12-10
 ### Desktop App
 - A model run in Basalt (such as Inkling 2) offers the effort levels its own chat template takes, read from the Basalt pack: Off through Max for Inkling 2.

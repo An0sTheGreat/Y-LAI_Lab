@@ -311,7 +311,18 @@ public partial class MainWindow
         Kv = _settings.BasaltKv, Spec = _settings.BasaltSpec, Vision = _settings.BasaltVision, Uncensored = _settings.BasaltUncensored,
         OneAtATime = _settings.BasaltOneAtATime, RamReserve = _settings.BasaltRamReserve, KvResident = _settings.BasaltKvResident,
         ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve,
+        PleIo = _settings.BasaltPleIo, Drafter = _settings.BasaltDrafter, LearnPlacement = _settings.BasaltLearnPlacement, RelaxedDrafting = _settings.BasaltRelaxedDrafting,
     };
+
+    // A start's engine choices saved as the pill's next ones (context: its Context too).
+    private void KeepBasaltEngine(BasaltPreset p, bool context = false)
+    {
+        if (context)
+            _settings.BasaltContext = p.Context;
+        (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored)
+            = (p.Kv, p.KvResident, p.Spec, p.OneAtATime, p.RamReserve, p.ResidentGib, p.VramReserve, p.Uncensored);
+        (_settings.BasaltPleIo, _settings.BasaltDrafter, _settings.BasaltLearnPlacement, _settings.BasaltRelaxedDrafting) = (p.PleIo, p.Drafter, p.LearnPlacement, p.RelaxedDrafting);
+    }
 
     // The asked side made ready without holding up the window, then the answer.
     private async Task<string> AnswerTandemSwapAsync(JsonElement ev, System.Diagnostics.Process? asker)
@@ -378,7 +389,7 @@ public partial class MainWindow
     {
         var named = want.Name.Length > 0 && BasaltPresetNamed(BasaltPresetList(), want.Name) is { } live && Tandem.SameStart(live, want);
         if (!named && _settings.ShareHost.Length == 0 && _basaltState == "off")
-            (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored) = (want.Context, want.Kv, want.Spec, want.OneAtATime, want.RamReserve, want.KvResident, want.ResidentGib, want.VramReserve, want.Uncensored);
+            KeepBasaltEngine(want, context: true);
         return BasaltStartAsync(want.Pack, want.Vision, named ? want.Name : "");
     }
 
@@ -392,7 +403,7 @@ public partial class MainWindow
             if (preset is not null)
                 _settings.BasaltPreset = preset;
             if (_settings.ShareHost.Length == 0 && BasaltPresetNamed(_settings.BasaltPresets, preset) is { } p)
-                (_settings.BasaltContext, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored) = (p.Context, p.Kv, p.Spec, p.OneAtATime, p.RamReserve, p.KvResident, p.ResidentGib, p.VramReserve, p.Uncensored);
+                KeepBasaltEngine(p, context: true);
             _settings.Save();
         }
         return BasaltActAsync((pack, vision, preset));
@@ -502,7 +513,13 @@ public partial class MainWindow
                 return null;
         }
         var refusal = uncensored ? Basalt.RefusalFile(pack) : null; // always found here, never taken from a request
-        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram, resident, budget, vramReserve, refusal), log);
+        var more = preset ?? BasaltChoices(pack); // the 0.7.3 options; ServeArgs leaves out those the pack's family doesn't take
+        var profiles = Path.Combine(AppSettings.DataRoot, "basalt", "profiles"); // Learn expert placement's files
+        if (more.LearnPlacement)
+            try { Directory.CreateDirectory(profiles); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return "The expert placement folder cannot be written: " + x.Message; }
+        var server = _basaltServer = Basalt.Spawn(exe, Basalt.ServeArgs(pack, _settings.BasaltPort, size, vision, oneAtATime, kv, spec, ram, resident, budget, vramReserve, refusal,
+            Basalt.PackArch(pack), more.PleIo, more.Drafter, more.LearnPlacement, profiles, more.RelaxedDrafting), log);
         Forget(BasaltEndedAsync(server, gen));
         Log($"Basalt starting ({Basalt.PackName(pack)}, vision {(vision ? "on" : "off")}{(refusal is null ? "" : ", uncensored")}, context {size / 1024}k, port {_settings.BasaltPort})");
         return null;
@@ -755,9 +772,8 @@ public partial class MainWindow
             start.Click += (_, _) =>
             {
                 _settings.BasaltContext = (int)((ComboBoxItem)context.SelectedItem).Tag; // saved with the others by BasaltStartAsync
-                if (engine && Shown("") is var s)
-                    (_settings.BasaltKv, _settings.BasaltKvResident, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored)
-                        = (s.Kv, s.KvResident, s.Spec, s.OneAtATime, s.RamReserve, s.ResidentGib, s.VramReserve, s.Uncensored);
+                if (engine)
+                    KeepBasaltEngine(Shown(""));
                 var answer = _basaltChoice;
                 _basaltChoice = null;
                 answer?.TrySetResult(((string)((ComboBoxItem)model!.SelectedItem).Tag, vision.IsChecked == true, chosen?.Invoke()?.Name ?? ""));
@@ -829,6 +845,27 @@ public partial class MainWindow
         var context = PopoverContext(body, from.Context, Basalt.Contexts, form);
         ComboBox? ram = null, kv = null, kvResident = null, spec = null, budget = null, vramReserve = null; // a connected PC starts the primary's Basalt with the primary's engine settings
         ToggleButton? oneAtATime = null;
+        ComboBox? pleIo = null, drafter = null;
+        ToggleButton? learn = null, relaxed = null;
+        StackPanel? tableIoRow = null, drafterRow = null, learnRow = null, relaxedRow = null;
+        static void SelectTag(ComboBox box, string tag) => box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == tag) ?? box.Items[0];
+        // Drafter's choices: DMTP only for a pack with the dmtp section (Basalt refuses one without it at the start)
+        void FillDrafter(string want)
+        {
+            drafter!.Items.Clear();
+            var dmtp = model?.SelectedItem is ComboBoxItem { Tag: string p } && Basalt.PackHas(p, "dmtp") == true;
+            foreach (var (tag, label) in new[] { ("", "Default"), ("dflash2", "DFlash 2"), ("mtp", "MTP"), ("dmtp", "DMTP") })
+                if (tag != "dmtp" || dmtp)
+                    drafter.Items.Add(new ComboBoxItem { Content = label, Tag = tag, ToolTip = tag == "dmtp" ? "Needs the pack's dmtp section; a pack without it is refused at start" : null });
+            SelectTag(drafter, want);
+        }
+        void ShowMore()
+        {
+            var (arch, name) = model?.SelectedItem is ComboBoxItem { Tag: string p } ? (Basalt.PackArch(p), Basalt.PackName(p)) : (null, "");
+            static Visibility If(bool on) => on ? Visibility.Visible : Visibility.Collapsed;
+            (tableIoRow!.Visibility, drafterRow!.Visibility) = (If(Basalt.TakesTableIo(arch, name)), If(Basalt.TakesDrafter(arch, name)));
+            (learnRow!.Visibility, relaxedRow!.Visibility) = (If(Basalt.FlashNext(arch, name)), If(Basalt.FlashNext(arch, name)));
+        }
         string? Arch() => model?.SelectedItem is ComboBoxItem { Tag: string pack } ? Basalt.PackArch(pack) : null;
         // The formats the chosen pack's model takes, `want` selected when one of them, else int8, else the first.
         void FillKv(string want)
@@ -869,6 +906,42 @@ public partial class MainWindow
             (budget, var budgetHint) = Pick("RAM for experts", budgetSays, Basalt.ResidentGibs, g => g == 0 ? "Auto" : $"{g} GB", from.ResidentGib);
             vramReserve = Pick("VRAM reserve", "VRAM kept free beside the model for the desktop to grow into. Default: the engine's 700 MiB",
                 Basalt.VramReserves, m => m == 0 ? "Default" : $"{m} MiB", from.VramReserve).Box;
+            // Basalt 0.7.3's per-family rows, each shown only for a pack whose family takes it (Basalt.TakesTableIo and the rest)
+            StackPanel Hideable(Action<StackPanel> add) // its own panel, so it hides whole (a hidden one takes no form cell)
+            {
+                var holder = new StackPanel();
+                add(holder);
+                if (!form)
+                    foreach (var line in holder.Children.OfType<Border>().Where(b => b.Height == 1))
+                        line.Margin = new Thickness(-18, 6, -18, 6); // the engine rows tighter
+                body.Children.Add(holder);
+                return holder;
+            }
+            ComboBox Choice(string name, string hint)
+            {
+                var box = new ComboBox { Tag = name, MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0), ToolTip = hint };
+                AutomationProperties.SetName(box, name);
+                return box;
+            }
+            const string pleIoSays = "RAM locks the model's n-gram table in memory at start (roughly 10+ GB; reads faster). SSD reads it from disk and takes no RAM.";
+            const string drafterSays = "Which drafter guesses ahead; Default leaves it to the engine";
+            const string learnSays = "Basalt learns which experts this card needs and saves it every 10 minutes and on exit; the next start places them from it.";
+            const string relaxedSays = "Faster prose under sampling; changes output slightly. Tool calls, JSON and greedy replies stay exact.";
+            pleIo = Choice("Table I/O", pleIoSays);
+            pleIo.Items.Add(new ComboBoxItem { Content = "SSD (default)", Tag = "direct" });
+            pleIo.Items.Add(new ComboBoxItem { Content = "RAM", Tag = "ram" });
+            SelectTag(pleIo, from.PleIo);
+            tableIoRow = Hideable(row => PopoverRow(row, pleIo, "Table I/O", pleIoSays, form));
+            drafter = Choice("Drafter", drafterSays);
+            FillDrafter(from.Drafter);
+            drafterRow = Hideable(row => PopoverRow(row, drafter, "Drafter", drafterSays, form));
+            learnRow = Hideable(row => learn = PopoverToggle(row, "Learn expert placement", learnSays, learnSays, from.LearnPlacement, form));
+            relaxedRow = Hideable(row => relaxed = PopoverToggle(row, "Relaxed drafting", relaxedSays, relaxedSays, from.RelaxedDrafting, form));
+            learn!.ToolTip = learnSays;
+            relaxed!.ToolTip = relaxedSays;
+            ShowMore();
+            if (model is not null)
+                model.SelectionChanged += (_, _) => { FillDrafter(Of(drafter, "")); ShowMore(); };
             // The RAM guard off needs a cap on the experts' RAM: Auto is not offered then, 35 GB taken in its place.
             void Guard()
             {
@@ -898,6 +971,9 @@ public partial class MainWindow
             SelectRam(ram, d.RamReserve);
             SelectRam(budget!, d.ResidentGib);
             SelectRam(vramReserve!, d.VramReserve);
+            (learn!.IsChecked, relaxed!.IsChecked) = (d.LearnPlacement, d.RelaxedDrafting);
+            SelectTag(pleIo!, d.PleIo);
+            SelectTag(drafter!, d.Drafter);
             if (Basalt.PackArch(pack) == "inkling2")
                 GateVision(d.Vision);
         }
@@ -917,6 +993,9 @@ public partial class MainWindow
                 SelectRam(ram, p.RamReserve);
                 SelectRam(budget!, p.ResidentGib);
                 SelectRam(vramReserve!, p.VramReserve);
+                (learn!.IsChecked, relaxed!.IsChecked) = (p.LearnPlacement, p.RelaxedDrafting);
+                SelectTag(pleIo!, p.PleIo);
+                SelectTag(drafter!, p.Drafter);
             }
         }
         // a row's value, or from's while it is not shown (or a KV list refilling)
@@ -927,6 +1006,11 @@ public partial class MainWindow
             KvResident = Of(kvResident, from.KvResident), Spec = Of(spec, from.Spec), OneAtATime = oneAtATime?.IsChecked ?? from.OneAtATime,
             RamReserve = Of(ram, from.RamReserve), ResidentGib = Of(budget, from.ResidentGib), VramReserve = Of(vramReserve, from.VramReserve),
             Uncensored = uncensoredRow.Visibility == Visibility.Visible && uncensored.IsChecked == true, // a hidden row's switch is not saved
+            // the 0.7.3 rows: as shown, the default while hidden (none on a connected PC: from's)
+            PleIo = tableIoRow is null ? from.PleIo : tableIoRow.Visibility == Visibility.Visible ? Of(pleIo, "direct") : "direct",
+            Drafter = drafterRow is null ? from.Drafter : drafterRow.Visibility == Visibility.Visible ? Of(drafter, "") : "",
+            LearnPlacement = learnRow is null ? from.LearnPlacement : learnRow.Visibility == Visibility.Visible && learn!.IsChecked == true,
+            RelaxedDrafting = relaxedRow is null ? from.RelaxedDrafting : relaxedRow.Visibility == Visibility.Visible && relaxed!.IsChecked == true,
         };
         void Wire(Action byHand, Func<bool> custom)
         {
@@ -936,10 +1020,10 @@ public partial class MainWindow
                 model.SelectionChanged += (_, _) => { if (custom()) Defaults(); };
             }
             context.SelectionChanged += (_, _) => byHand();
-            foreach (var box in new[] { ram, kv, kvResident, spec, budget, vramReserve })
+            foreach (var box in new[] { ram, kv, kvResident, spec, budget, vramReserve, pleIo, drafter })
                 if (box is not null)
                     box.SelectionChanged += (_, _) => byHand();
-            foreach (var toggle in new[] { vision, uncensored, oneAtATime })
+            foreach (var toggle in new[] { vision, uncensored, oneAtATime, learn, relaxed })
                 if (toggle is not null)
                 {
                     toggle.Checked += (_, _) => byHand();
