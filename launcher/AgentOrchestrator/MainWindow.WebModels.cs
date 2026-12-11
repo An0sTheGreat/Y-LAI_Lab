@@ -58,10 +58,11 @@ public partial class MainWindow
     private async Task<List<PickerEntry>> WebLocalEntries()
     {
         var (version, folder, hub) = await Dispatcher.InvokeAsync(() => (_localModelsVersion, _settings.ModelsFolder ?? "", LauncherLogic.HubCache()));
-        if (_webLocal is { } cached && cached.Version == version && cached.Folder == folder && cached.Hub == hub)
+        if (_webLocal is { } cached && cached.Version == version && cached.Folder == folder && cached.Hub == hub
+            && await Task.Run(() => cached.Entries.All(e => File.Exists(e.File)))) // a file deleted outside the app changes no version
             return cached.Entries;
         var choices = await FetchModelChoicesAsync();
-        var entries = await Task.Run(() => DescribeChoices(choices, folder, hub));
+        var entries = await Task.Run(() => DescribeChoices(choices, folder, hub).Where(e => File.Exists(e.File)).ToList()); // only files on disk
         _webLocal = (version, folder, hub, entries);
         return entries;
     }
@@ -135,7 +136,9 @@ public partial class MainWindow
         return new
         {
             role = card.Role, title = card.Title, followsMain = s.FollowsMain, source = WebSource(r), // custom: the object below, null for a built-in
-            model = new { name = card.ModelName, quant = card.Quant, label },
+            // missing: the saved model's file is not among the models on this PC's disk
+            model = new { name = card.ModelName, quant = card.Quant, label,
+                missing = r is null && path is not null && !entries.Any(e => e.Choice.LoadPath == path && (file is null || e.Choice.File == file)) },
             remote = r is null ? null : new
             {
                 service = RemoteCatalog.ServiceFor(r.BaseUrl)?.Id ?? "custom", baseUrl = r.BaseUrl, model = r.Model, keyEnv = r.KeyEnv, hasKey = WebHasKey(r.KeyEnv),
@@ -957,6 +960,24 @@ public partial class MainWindow
                     return Fail($"favorite {on}");
             if ((await Send("/api/favorites", """{"kind":"other","id":"x","on":true}""")).Status != 400)
                 return Fail("a bad favorite was not 400");
+            // Only models on disk: a hub repo left with lock files only is not listed; a model deleted outside the app (no version
+            // change) leaves the list, and the worker saved on it says its model is missing
+            var hubDir = Path.Combine(AppSettings.DataRoot, "smoke-hub");
+            Directory.CreateDirectory(Path.Combine(hubDir, ".locks", "models--org--Gone-GGUF"));
+            File.WriteAllText(Path.Combine(hubDir, ".locks", "models--org--Gone-GGUF", "x.lock"), "");
+            Directory.CreateDirectory(Path.Combine(hubDir, "models--org--Gone-GGUF", "refs"));
+            var gone = Path.Combine(models, "smoke-gone.gguf");
+            File.WriteAllBytes(gone, [0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0]);
+            _localModelsVersion++; // as the app's own download does
+            static List<string> Labels(JsonNode? body) => [.. body?["models"]?.AsArray().Select(x => x?["label"]?.ToString() ?? "") ?? []];
+            var withGone = Labels((await Send("/api/models/local")).Body);
+            var picked = await Send(w + "/model", """{"label":"smoke-gone"}""");
+            if (!withGone.Contains("smoke-gone") || withGone.Any(x => x.Contains("Gone-GGUF")) || picked.Body?["worker"]?["model"]?["missing"]?.GetValue<bool>() != false)
+                return Fail($"models on disk: [{string.Join(", ", withGone)}], picked {picked.Status} {picked.Body?["worker"]?["model"]}");
+            File.Delete(gone);
+            var afterDelete = Labels((await Send("/api/models/local")).Body);
+            if (afterDelete.Contains("smoke-gone") || (await Send(w)).Body?["model"]?["missing"]?.GetValue<bool>() != true)
+                return Fail($"a model deleted outside the app: listed [{string.Join(", ", afterDelete)}], or not missing on its worker");
 
             _chatBusy = true;
             try
