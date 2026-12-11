@@ -9135,6 +9135,12 @@ class PiSamplingParamsTests(unittest.TestCase):
 class ResearchTests(unittest.TestCase):
     """Research mode (a Chat request's "research"): plan, search, read with notes, one gap round, the cited report."""
 
+    def test_search_queries_never_carry_local_paths_or_the_account_name(self):
+        user = orchestrator.Path.home().name
+        found = orchestrator.research_queries(json.dumps([r"basalt C:\Basalt\config.json error", r"\\nas\share driver", "/home/x/.cache rtx",
+                                                          f"{user} rtx 5090 vram", "rtx 5090 basalt kv int8"]), 8)
+        self.assertEqual(found, ["rtx 5090 basalt kv int8"])
+
     def test_research_plan_is_parsed_from_a_json_list_with_a_prose_fallback(self):
         q = orchestrator.research_queries
         self.assertEqual(q('Here:\n```json\n["peony soil", "peony sun", "peony soil"]\n```', 8), ["peony soil", "peony sun"])

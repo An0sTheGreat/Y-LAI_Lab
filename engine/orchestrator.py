@@ -4886,7 +4886,14 @@ def research_queries(text: str, limit: int, prose: bool = True) -> list[str]:
         lines = (re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip("\"'") for line in text.splitlines())
         queries = [line for line in lines if len(line) >= 2 and not line.endswith(":") and not line.startswith("```")
                    and re.search(r"[^\W\d_]", line)]
-    return list(dict.fromkeys(q.strip() for q in queries if q.strip()))[:limit]
+    return list(dict.fromkeys(q.strip() for q in queries if q.strip() and not private_query(q)))[:limit]
+
+
+def private_query(query: str) -> bool:
+    """A search query that would send this PC's details to the web (Research mode's findings reach its planning): a local or
+    network path, or the user's own account name."""
+    user = Path.home().name.lower()
+    return bool(re.search(r"(?<![\w])[A-Za-z]:[\\/]|\\\\|/(?:Users|home)/", query)) or len(user) >= 3 and user in query.lower()
 
 
 def research_urls(found: list[list[tuple[str, str, str]]], seen: set[str], cap: int) -> list[tuple[str, str]]:
