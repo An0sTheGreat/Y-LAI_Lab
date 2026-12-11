@@ -217,6 +217,9 @@ internal static class Basalt
     public static bool? PackVision(string pack) => PackHas(pack, "vision/mmproj");
 
     // Whether the pack's section table names this section (dmtp: the drafter Drafter's DMTP needs); null when it can't be read.
+    // The pack section each --drafter needs: the DFlash 2 block drafter, the MTP head (mtp/dense, ...), the DMTP block drafter.
+    public static string DrafterSection(string drafter) => drafter == "mtp" ? "mtp/dense" : drafter;
+
     public static bool? PackHas(string pack, string section)
     {
         try
@@ -294,7 +297,7 @@ internal static class Basalt
         var name = PackName(pack);
         if (pleIo == "ram" && TakesTableIo(arch, name))
             args.AddRange(["--ple-io", "ram"]);
-        if (drafter is "dflash2" or "mtp" or "dmtp" && TakesDrafter(arch, name))
+        if (drafter is "dflash2" or "mtp" or "dmtp" && TakesDrafter(arch, name) && PackHas(pack, DrafterSection(drafter)) != false) // a pack without it is refused at start
             args.AddRange(["--drafter", drafter]);
         if (learnPlacement && profiles is not null && FlashNext(arch, name)) // saved every 10 minutes and on exit; the next start places from it
         {
@@ -304,7 +307,7 @@ internal static class Basalt
                 args.AddRange(["--expert-profile", file]);
         }
         if (relaxedDrafting && FlashNext(arch, name))
-            args.AddRange(["--relaxed-drafting", "true"]);
+            args.Add("--relaxed-drafting"); // its value is optional (a threshold in (0, 1]); "true" is refused as an unknown argument
         return [.. args];
     }
 
@@ -468,11 +471,13 @@ internal static class Basalt
             Directory.CreateDirectory(profiles);
             File.WriteAllText(prof, "");
             Assert(More(fnx, "qwen4exp", learn: true, profiles: profiles) == $"--expert-profile-save {prof} --expert-profile {prof}", "Learn expert placement, the file there: " + More(fnx, "qwen4exp", learn: true, profiles: profiles));
-            Assert(More(fnx, "qwen4exp", relaxed: true) == "--relaxed-drafting true" && More(fnx, "qwen4exp") == "" && More(q4, "qwen4exp", relaxed: true) == "" && More(fnx, null, relaxed: true) == "",
+            Assert(More(fnx, "qwen4exp", relaxed: true) == "--relaxed-drafting" && More(fnx, "qwen4exp") == "" && More(q4, "qwen4exp", relaxed: true) == "" && More(fnx, null, relaxed: true) == "",
                 "Relaxed drafting: " + More(fnx, "qwen4exp", relaxed: true));
             // DMTP is offered only for a pack with a dmtp section
             var dm = Path.Combine(tmp, "dm.basalt");
             WriteTestPack(dm, "qwen4exp", dmtp: true);
+            Assert(string.Join(' ', ServeArgs(q, 1, 2, false, false, "int8", 0, arch: "qwen4exp", drafter: "mtp")).Contains("--drafter") == false && DrafterSection("mtp") == "mtp/dense",
+                "a drafter the pack lacks is left out (Basalt refuses it at start)");
             Assert(PackHas(dm, "dmtp") == true && PackHas(q, "dmtp") == false && PackHas(Path.Combine(tmp, "missing.basalt"), "dmtp") is null, "the pack's dmtp section");
         }
         finally { Directory.Delete(tmp, true); }

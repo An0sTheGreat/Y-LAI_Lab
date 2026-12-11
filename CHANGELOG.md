@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Basalt's Drafter list shows only the drafters the pack holds (your Qwen4 packs: DFlash 2; Flash Next: MTP), so a choice can no longer stop Basalt from starting.
+- Relaxed drafting now starts: it passed a value Basalt refuses.
+
 ## 7bc96fb — 2026-12-10
 ### Desktop App
 - The Basalt pill and Model Settings offer Table I/O (SSD or RAM) and Drafter for Qwen4-35B-A3B packs, and Learn expert placement and Relaxed drafting for Flash Next.

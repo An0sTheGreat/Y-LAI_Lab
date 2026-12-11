@@ -849,13 +849,14 @@ public partial class MainWindow
         ToggleButton? learn = null, relaxed = null;
         StackPanel? tableIoRow = null, drafterRow = null, learnRow = null, relaxedRow = null;
         static void SelectTag(ComboBox box, string tag) => box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == tag) ?? box.Items[0];
-        // Drafter's choices: DMTP only for a pack with the dmtp section (Basalt refuses one without it at the start)
+        // Drafter's choices: only the drafters the pack holds (Basalt refuses a missing one at the start)
         void FillDrafter(string want)
         {
             drafter!.Items.Clear();
-            var dmtp = model?.SelectedItem is ComboBoxItem { Tag: string p } && Basalt.PackHas(p, "dmtp") == true;
+            var pack = model?.SelectedItem is ComboBoxItem { Tag: string p } ? p : null;
             foreach (var (tag, label) in new[] { ("", "Default"), ("dflash2", "DFlash 2"), ("mtp", "MTP"), ("dmtp", "DMTP") })
-                if (tag != "dmtp" || dmtp)
+                // only the drafters the pack holds (an unreadable pack, another PC's: all but DMTP)
+                if (tag == "" || (pack is null ? tag != "dmtp" : Basalt.PackHas(pack, Basalt.DrafterSection(tag)) is { } has ? has : tag != "dmtp"))
                     drafter.Items.Add(new ComboBoxItem { Content = label, Tag = tag, ToolTip = tag == "dmtp" ? "Needs the pack's dmtp section; a pack without it is refused at start" : null });
             SelectTag(drafter, want);
         }
