@@ -95,3 +95,14 @@ test('the PC switcher is the name with its chevron; each PC in the list has a pe
   assert.match(rule('.pcrow'), /display: flex;/);
   assert.match(rule('.pc-rename'), /border: 1px solid var\(--accent\);/);
 });
+
+test('Model Settings: the settings grid gets its columns from 768 px (one column on a phone)', () => {
+  // each "min-width: 768px" block, to its closing brace
+  const blocks = [...css.matchAll(/@media \(min-width: 768px\)[^{]*\{/g)].map(m => {
+    let i = m.index + m[0].length, depth = 1;
+    while (depth && i < css.length) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0, i++;
+    return css.slice(m.index, i);
+  });
+  assert.ok(blocks.some(b => /\.ms-grid \{ grid-template-columns: repeat\(3,/.test(b)));
+  assert.match(rule('.ms-grid'), /grid-template-columns: minmax\(0, 1fr\)/);
+});

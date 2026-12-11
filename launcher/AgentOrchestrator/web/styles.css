@@ -181,7 +181,7 @@ body.landscape .spage .vbody { column-count: 2; column-gap: 26px; column-rule: 1
 body.landscape .spage .vbody > * { break-inside: avoid; }
 body.landscape .spage .list { break-inside: avoid; }
 body.landscape .spage .secthead { break-after: avoid; } /* a heading stays with its rows */
-body.landscape #view-models .vbody { column-count: unset; } /* this page splits with .cols instead */
+body.landscape :is(#view-models, #view-agent) .vbody { column-count: unset; } /* these pages split with their own grids */
 
 /* the shorter screen: sheets and the drawer stay reachable */
 body.landscape .sheet { max-height: 88%; }
@@ -855,6 +855,48 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .vramlegend i { width: 7px; height: 7px; border-radius: 50%; }
 .vramlegend b { color: var(--text); font-weight: 500; }
 .vramwarn { margin: 6px 0 0; font-size: 10.5px; line-height: 1.45; color: #FF8A9B; }
+
+/* ---------- a worker's Model Settings page (agents.js): stacked cards on a phone, one panel from 768 px ---------- */
+.ms-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 0 12px; }
+.ms-tabs::-webkit-scrollbar { display: none; }
+.ms-tab { flex: none; padding: 5px 11px; border: 1px solid var(--border); border-radius: 16px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ms-tab.on { background: var(--card); border-color: var(--accent); color: var(--text); }
+.ms-band { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.ms-band .secthead.inline { margin: 0; }
+.ms-engine { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 6px; background: var(--field); border: 1px solid var(--border); color: var(--accent-light); }
+.ms-inl { display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; font-size: 12px; color: var(--muted); }
+.ms-inl select { width: 100%; margin: 0; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 7px 9px; font-size: 12.5px; color: var(--text); }
+.ms-inl .selectrow.slim { width: 100%; padding: 7px 9px; }
+.ms-grow, .ms-acts { display: none; }
+.ms-vram { font-size: 12px; font-variant-numeric: tabular-nums; padding: 4px 10px; border-radius: 20px; background: var(--field); border: 1px solid var(--border); white-space: nowrap; cursor: help; }
+.ms-vram.over { color: #FF667A; border-color: rgba(255, 102, 122, .4); }
+.warnchip { flex: none; margin-left: auto; font-size: 11px; color: #FF8A9B; border: 1px solid rgba(255, 138, 155, .35); border-radius: 20px; padding: 1px 8px; white-space: nowrap; }
+.ms-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ms-head .secthead.inline { margin: 0; }
+.ms-adv { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.ms-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 12px; }
+#engine-section:empty { display: none; }
+/* Revert and Save: a bar stuck to the bottom of the page on a phone, in the band from 768 px */
+.ms-bar { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; z-index: 5; margin: 4px -14px -14px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  background: rgba(30, 30, 30, .92); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
+@media (min-width: 768px) and (min-height: 561px) {
+  #view-agent .vbody { padding-left: max(18px, calc((100% - 1080px) / 2)); padding-right: max(18px, calc((100% - 1080px) / 2)); }
+  .ms-tabs { display: inline-flex; max-width: 100%; gap: 2px; padding: 2px; background: var(--field); border: 1px solid var(--border); border-radius: 10px; }
+  .ms-tab { border: 0; border-radius: 8px; padding: 6px 10px; }
+  .ms-tab.on { background: var(--bg); box-shadow: 0 1px 3px rgba(0, 0, 0, .45); }
+  .ms-panel { background: var(--nav); border: 1px solid var(--border); border-radius: 16px; }
+  .ms-panel > .card { background: none; border: 0; border-radius: 0; margin: 0; padding: 16px 20px; }
+  .ms-panel > * + * { border-top: 1px solid var(--border); }
+  .ms-inl { flex: none; flex-direction: row; align-items: center; gap: 8px; }
+  .ms-inl select { width: 170px; }
+  .ms-inl .selectrow.slim { width: auto; padding: 5px 9px; }
+  .ms-grow { display: block; flex: 1; }
+  .ms-acts { display: flex; gap: 6px; }
+  .ms-bar { display: none; }
+  .ms-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 28px; }
+  .ms-grid.adv { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } /* Advanced: up to six side by side */
+  .ms-grid .fields { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* model picker rows */
 .mdlrow { display: flex; align-items: center; gap: 6px; border-radius: var(--r-ctl); }
