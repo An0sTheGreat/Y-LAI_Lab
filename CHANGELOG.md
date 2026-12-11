@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 7bc96fb — 2026-12-10
 ### Desktop App
 - The Basalt pill and Model Settings offer Table I/O (SSD or RAM) and Drafter for Qwen4-35B-A3B packs, and Learn expert placement and Relaxed drafting for Flash Next.
 - Inkling 2 starts in Basalt with int8 K/V by default (was fp8), as Basalt 0.7.3's community preset runs it. A saved preset keeps its own K/V.
