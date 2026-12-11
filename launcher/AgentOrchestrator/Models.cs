@@ -400,7 +400,8 @@ internal sealed class AppSettings
     [JsonPropertyName("ImageExtraLoraStrength"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, double>? OldExtraLoraStrength { get; set; }
     public bool ImageHideMissing { get; set; } // the chat's Image Gen chip: models not downloaded are left out (the current pick stays); the Images page always leaves them out
-    public string ImageModelsFolder { get; set; } = ""; // the Images page's folder of image models already on this PC; "" = the Hugging Face cache
+    public string ImageModelsFolder { get; set; } = ""; // the folders of image models already on this PC, joined by ';'; "" = the Hugging Face cache
+    public string ImageDownloadFolder { get; set; } = ""; // where image models download (ImageGen.ModelsRoot); "" = <data>\image-models
     // Settings > Connections > Share models (MainWindow.Share.cs, ModelShare.cs). ShareModels: this PC serves its models on its
     // Tailscale address. ShareHost: on the other PC, the primary PC's Tailscale IPv4 while connected ("" = not). Keys: ApiKeys.
     public bool ShareModels { get; set; }

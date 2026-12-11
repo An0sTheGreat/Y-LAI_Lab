@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         Profiles.Normalize(_settings); // Remote mode off with SyncMode "remote" (a hand edit)
         foreach (var (id, main) in _settings.ImageQuants)
             ImageGen.SetQuant(id, main); // the image models' picked quants
+        ImageGen.DownloadFolder = _settings.ImageDownloadFolder; // where image models download ("" = the default)
         InitializeComponent();
         // Chatterbox voices ("cb:" + Name) resolve against the library; a read whose Chatterbox voice could not read says so once
         VoiceChoice.Library = () => _settings.ChatterboxVoices;

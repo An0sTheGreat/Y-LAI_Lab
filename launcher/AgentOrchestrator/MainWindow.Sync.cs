@@ -209,7 +209,7 @@ public partial class MainWindow
     internal static readonly Dictionary<string, string> DeviceOnlyControls = new()
     {
         ["ShareToggle"] = "ShareModels", ["ShareCodeInput"] = "ShareHost", ["WebAppToggle"] = "WebAppOn", ["LocalApiToggle"] = "LocalApi",
-        ["ModelsFoldersList"] = "ModelsFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
+        ["ModelsFoldersList"] = "ModelsFolder", ["ImageModelsFoldersList"] = "ImageModelsFolder", ["ImageDownloadFolderText"] = "ImageDownloadFolder", ["PttKeyBox"] = "PushToTalkKey", ["ComputerToggle"] = "ComputerUse", ["ComputerAddButton"] = "ComputerApps",
         ["FullAccessToggle"] = "FullAccess", ["SandboxNetworkToggle"] = "SandboxNetwork", ["MultiModelOptions"] = "MultiModel",
         ["RemoteModeToggle"] = "RemoteMode", ["FilePasswordButton"] = "FilePasswordHash", ["WebLockToggle"] = "WebLock", ["PinButton"] = "PinHash",
     };
@@ -219,7 +219,7 @@ public partial class MainWindow
     [
         "WindowLeft", "WindowTop", "WindowWidth", "WindowHeight", "WindowMaximized", "DetailsWidth", "SidebarCollapsed", "SidebarSectionsCollapsed", "TodoCollapsed", // window layout
         "LastProject", "LastConversation", "SelectedWorker", "BrowserUrl", "BrowserOpen", "RemoteHelpShown", "Once", // where the app left off
-        "ImageModelsFolder", "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
+        "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
         "LocalApiPort", "WebAppPort", "ProfilePicture", // ports are fixed or set by the app; the picture is on the Profile page, synced as a record
         "Microphone", "CallMicMode", // voice page and call bar
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements

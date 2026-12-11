@@ -114,8 +114,10 @@ public partial class MainWindow
         return (LauncherLogic.HubCache(), HubLayout.HfCache);
     }
 
-    // Where an image model and its parts download (ImageGen.HubPlan's root): a flat Save to, else the image models folder.
-    private string ImageHubRoot() => HubTarget() is (var root, HubLayout.Flat) ? root : ImageGen.ModelsRoot;
+    // Where an image model and its parts download (ImageGen.HubPlan's root): the chosen Image downloads folder, else a flat Save to,
+    // else the image models folder.
+    private string ImageHubRoot() => _settings.ImageDownloadFolder.Length > 0 ? ImageGen.ModelsRoot
+        : HubTarget() is (var root, HubLayout.Flat) ? root : ImageGen.ModelsRoot;
 
     // The Downloaded set's key for a repo: its id in the cache, its folder name (the part after the slash) in a flat folder.
     private static string HubDownloadedKey(string repo, HubLayout layout) => layout == HubLayout.Flat ? repo.Split('/')[^1] : repo;
@@ -1320,6 +1322,8 @@ public partial class MainWindow
     {
         if (_hubSelected is not { } m || _hubVariant is not { } v)
             return;
+        if (_hubRecipe is not null)
+            EnsureImageDownloadFolder(); // the plan's roots below
         if (_hubRecipe is null)
             HubStartDownload(m, _hubSha, v);
         else if (HubImagePlan() is { } plan)

@@ -85,13 +85,21 @@ public partial class MainWindow
     private static string ImageKeyEnv => RemoteCatalog.Services.First(x => x.Id == "openrouter").KeyEnv;
     internal Action<DialogShell>? _imgDialogTest; // --ui-smoke: gets the popup instead of showing it
 
-    private string ImageModelsFolder => _settings.ImageModelsFolder.Length > 0 ? _settings.ImageModelsFolder : LauncherLogic.HubCache();
+    private string[] ImageModelsFolders => ImageGen.ModelFolders(_settings.ImageModelsFolder, LauncherLogic.HubCache());
 
     private void ScanImageFolder()
     {
-        try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanImages(ImageGen.ModelsRoot, ImageModelsFolder, _settings.HubDownloadFolder); } // the hub's own model folders too
+        try { (_imgLocal, _imgFolderFiles) = ImageGen.ScanImages(ImageGen.ModelsRoot, [.. ImageModelsFolders, _settings.HubDownloadFolder]); } // the hub's own model folders too
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (_imgLocal, _imgFolderFiles) = ([], []); }
         _imgRows = ImageGen.ModelRows(ImageGen.Recipes, _imgLocal);
+    }
+
+    // A download starts: the chosen image downloads folder when it exists or can be created, else the default one for this
+    // run (the setting stays), as HubTarget does.
+    private void EnsureImageDownloadFolder()
+    {
+        try { Directory.CreateDirectory(ImageGen.ModelsRoot); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { ImageGen.DownloadFolder = ""; }
     }
 
     // The picker's item at index: a model row's recipe and the file picked for it in the quant list ("" = the recipe's repo quant).
@@ -356,18 +364,12 @@ public partial class MainWindow
         _imgSharedNote = new TextBlock();
         _imgSharedPanel = new StackPanel { Visibility = Visibility.Collapsed, Children = { _imgSharedModel } };
         _imgFolderText = new TextBlock { Tag = "ImagesFolder" };
-        var chooseFolder = SourceButton("Choose folder…", "ImagesChooseFolder", () =>
+        var chooseFolder = SourceButton("Add folder…", "ImagesChooseFolder", () =>
         {
-            var dialog = new OpenFolderDialog { Title = "Folder with image models", InitialDirectory = Directory.Exists(ImageModelsFolder) ? ImageModelsFolder : "" };
-            if (dialog.ShowDialog(this) != true)
-                return;
-            _settings.ImageModelsFolder = dialog.FolderName;
-            _settings.Save();
-            ScanImageFolder();
-            RefreshImageRecipes();
-            Toast(_imgLocal.Count == 0 ? "No image models in that folder" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")} found");
+            if (AddImageModelsFolder() is { } added && _imgLocal.Count(m => m.Path.StartsWith(Path.TrimEndingDirectorySeparator(added) + "\\", StringComparison.OrdinalIgnoreCase)) is var n)
+                Toast(n == 0 ? "No image models in that folder" : $"{n} image model{(n == 1 ? "" : "s")} found");
         });
-        chooseFolder.ToolTip = "A folder with image models you already have (searched with its subfolders); only image models are listed";
+        chooseFolder.ToolTip = "Add a folder with image models you already have (searched with its subfolders); only image models are listed";
         // MODEL INFO band: per source, its note as a badge and its links at the right (shown with that source's panel)
         var bandNotes = new Grid();
         var bandLinks = new Grid { HorizontalAlignment = HorizontalAlignment.Right };
@@ -1392,8 +1394,8 @@ public partial class MainWindow
             }).ToList();
         _imgRecipe.SelectedIndex = Math.Clamp(index, 0, _imgRecipe.Items.Count - 1);
         _imgFolderText.Text = _imgLocal.Count == 0 && ImageGen.Recipes.All(r => Missing(r, "") > 0) ? "No image models downloaded yet: get one in Model Hub"
-            : $"{(_imgLocal.Count == 0 ? "No image models" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")}")} in {ImageModelsFolder}";
-        _imgFolderText.ToolTip = ImageModelsFolder;
+            : $"{(_imgLocal.Count == 0 ? "No image models" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")}")} in {(ImageModelsFolders is [var one] ? one : $"{ImageModelsFolders.Length} folders")}";
+        _imgFolderText.ToolTip = string.Join("\n", ImageModelsFolders);
         _imgApplying = false;
         RefreshImageQuant();
     }
@@ -1732,6 +1734,7 @@ public partial class MainWindow
     {
         if (local.Length > 0 && !File.Exists(local))
             throw new FileNotFoundException($"The model is gone: {local}");
+        EnsureImageDownloadFolder();
         var missing = MissingImageFiles(recipe, local);
         if (missing.Count == 0)
             return;

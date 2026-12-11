@@ -19,6 +19,7 @@ public partial class MainWindow
         try { LauncherLogic.CleanLlamaLeftovers(LauncherLogic.LlamaFolder); } // an install that died half-way
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         ShowModelsFolder();
+        ShowImageFolders();
         RefreshLlamaStatus();
         InitPi();
         ShowWorkflowMode();
@@ -265,5 +266,73 @@ public partial class MainWindow
                 Opacity = Directory.Exists(folder) ? 1 : 0.5 };
             ModelsFoldersList.Children.Add(new DockPanel { Margin = new Thickness(0, 0, 0, 6), Children = { remove, text } });
         }
+    }
+
+    // Settings > System > Model runtime: the Image model folders (AppSettings.ImageModelsFolder joined by ';'; none = the Hugging
+    // Face cache), each with Remove, and Image downloads (AppSettings.ImageDownloadFolder; "" = <data>\image-models).
+    private void ImageModelsFolder_Click(object sender, RoutedEventArgs e) => AddImageModelsFolder();
+
+    // Add folder… here and on the Images page: one more folder to find image models in; null = cancelled.
+    private string? AddImageModelsFolder()
+    {
+        var dialog = new OpenFolderDialog { Title = "Folder with image models" };
+        if (ImageModelsFolders.LastOrDefault(Directory.Exists) is { } last)
+            dialog.InitialDirectory = last;
+        if (dialog.ShowDialog(this) != true)
+            return null;
+        SetImageModelsFolders([.. LauncherLogic.ModelFolders(_settings.ImageModelsFolder), dialog.FolderName]);
+        return dialog.FolderName;
+    }
+
+    private void SetImageModelsFolders(IEnumerable<string> folders)
+    {
+        _settings.ImageModelsFolder = LauncherLogic.JoinModelFolders(folders);
+        ImageFoldersChanged();
+    }
+
+    private void ImageDownloadFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Folder for image model downloads" };
+        if (Directory.Exists(ImageGen.ModelsRoot))
+            dialog.InitialDirectory = ImageGen.ModelsRoot;
+        if (dialog.ShowDialog(this) == true)
+            SetImageDownloadFolder(dialog.FolderName);
+    }
+
+    private void ImageDownloadReset_Click(object sender, RoutedEventArgs e) => SetImageDownloadFolder("");
+
+    private void SetImageDownloadFolder(string folder)
+    {
+        ImageGen.DownloadFolder = _settings.ImageDownloadFolder = folder;
+        ImageFoldersChanged();
+    }
+
+    // After a change: saved, the image models scanned again, and the rows here shown again.
+    private void ImageFoldersChanged()
+    {
+        _settings.Save();
+        ScanImageFolder();
+        if (ImagesView.Children.Count > 0)
+            RefreshImageRecipes();
+        ShowImageFolders();
+    }
+
+    private void ShowImageFolders()
+    {
+        ImageModelsFoldersList.Children.Clear();
+        var folders = LauncherLogic.ModelFolders(_settings.ImageModelsFolder);
+        if (folders.Length == 0)
+            ImageModelsFoldersList.Children.Add(new TextBlock { Text = "No folder added", Margin = new Thickness(0, 4, 0, 4), Opacity = 0.7 });
+        foreach (var folder in folders)
+        {
+            var remove = new Button { Content = "Remove", Padding = new Thickness(11, 4, 11, 4), Tag = "ImageModelsFolderRemove", ToolTip = "Stop looking for image models in this folder (nothing is deleted)" };
+            remove.Click += (_, _) => SetImageModelsFolders(LauncherLogic.ModelFolders(_settings.ImageModelsFolder).Where(f => !f.Equals(folder, StringComparison.OrdinalIgnoreCase)));
+            DockPanel.SetDock(remove, Dock.Right);
+            var text = new TextBlock { Text = folder, ToolTip = folder, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 10, 0),
+                Opacity = Directory.Exists(folder) ? 1 : 0.5 };
+            ImageModelsFoldersList.Children.Add(new DockPanel { Margin = new Thickness(0, 0, 0, 6), Children = { remove, text } });
+        }
+        (ImageDownloadFolderText.Text, ImageDownloadFolderText.ToolTip) = (ImageGen.ModelsRoot, ImageGen.ModelsRoot);
+        ImageDownloadResetButton.IsEnabled = _settings.ImageDownloadFolder.Length > 0;
     }
 }
