@@ -4,6 +4,7 @@
 // pure (Node tests them); the DOM part loads only in a page.
 import { api, latestOnly } from './api.js';
 import { h, icon } from './h.js';
+import { kvPick } from './util.js';
 
 /* ---------- pure ---------- */
 export const SOURCES = { local: 'Local', primary: 'Primary PC', api: 'Remote API' };
@@ -84,9 +85,16 @@ export const engineOf = w => ['basalt', 'strata'].includes(w?.startWith?.kind) ?
 // The Drafter after a pack change: the current one while the pack holds it ('' = none, always kept), else the pack's first.
 export const drafterFor = (pack, current) => !current || pack?.drafters?.includes(current) ? current || '' : pack?.drafters?.[0] ?? '';
 
+// A pack change's POST body, as the desktop's: the family's defaults (only keys the basalt object has), then the pack, and the
+// drafter and KV it can take (these win over the defaults).
+export function packChange(pack, current = {}) {
+  const defaults = Object.fromEntries(Object.entries(pack?.defaults || {}).filter(([k]) => k in current));
+  return { ...defaults, pack: pack?.path, drafter: drafterFor(pack, current.drafter), kv: kvPick(pack?.kv || [], current.kv) };
+}
+
 // BASALT SETTINGS' rows for a pack, as the desktop's: Table I/O for a family that takes it, the Flash Next pair for Flash Next,
 // Uncensored only on the primary PC (engine) with the pack's refusal file.
-export const basaltRows = (pack, s) => ['pack', 'vision', 'context', 'kv', 'spec', 'drafter', pack?.takesTableIo && 'pleIo',
+export const basaltRows = (pack, s) => ['pack', 'vision', 'context', 'kv', 'spec', pack?.takesDrafter !== false && 'drafter', pack?.takesTableIo && 'pleIo',
   ...(pack?.flashNext ? ['learnPlacement', 'relaxedDrafting'] : []), s?.engine && pack?.refusal && 'uncensored',
   'oneAtATime', 'vramReserve', 'ramReserve'].filter(Boolean);
 
@@ -110,7 +118,7 @@ export function settingsColumns(options = [], { advanced = false, engine = '' } 
 /* ---------- the screens ---------- */
 if (typeof document !== 'undefined') {
   const { registerScreen, go, replace, back, fail, toast, openSheet, closeOverlays, confirmSheet, askName, resetScroll } = await import('./main.js');
-  const { longPress, kvPick } = await import('./util.js');
+  const { longPress } = await import('./util.js');
   const $ = s => document.querySelector(s);
   const at = role => '/api/worker/' + encodeURIComponent(role);
   // A refusal the PC explains (a busy PC, unsaved desktop edits, a bad value) is shown as it is; the rest goes to the app's handler.
@@ -189,7 +197,7 @@ if (typeof document !== 'undefined') {
     // Basalt / Strata: #engine-section is filled by their own sections; llama.cpp has Model and Context; a Remote API worker its Model
     // card only (its source seg is the way back to Local).
     view.querySelector('.vbody').replaceChildren(tabRow(),
-      h('div', { class: 'ms-panel' }, band(eng, acts('ms-acts')), eng !== 'api' && startWithCard(),
+      h('div', { class: 'ms-panel' }, band(eng, acts('ms-acts')), startWithCard(),
         eng === 'basalt' || eng === 'strata' ? h('div', { id: 'engine-section' }) : modelCard(),
         eng === 'llama' && context ? contextCard(context) : null,
         chatCard(), settingsCard(eng), custom && customCard()),
@@ -370,7 +378,7 @@ if (typeof document !== 'undefined') {
     const head = h('button', { class: 'secthead inline ms-fold', 'aria-expanded': String(engineOpen), onclick: () => { engineOpen = !engineOpen; fillEngine(); } },
       (engineOpen ? '▾ ' : '▸ ') + title);
     el.className = 'card'; // a card of the panel, as its siblings
-    el.replaceChildren(...[head, engineOpen && (kind === 'basalt' ? basaltBody(s, pick, sw) : strataBody(s.strata, pick, sw))].flat().filter(Boolean));
+    el.replaceChildren(...[head, engineOpen && (kind === 'basalt' ? basaltBody(s, pick, sw) : strataBody(s.strata, pick, sw, errFor))].flat().filter(Boolean));
   }
   function basaltBody(s, pick, sw) {
     const b = s.basalt, l = basaltInfo?.lists || {}, packs = s.packs || [], off = !s.engine;
@@ -380,8 +388,9 @@ if (typeof document !== 'undefined') {
     return [
       h('div', { class: 'ms-eng' },
         pick('pack', 'Model', packs.map(p => [p.path, p.missing ? `${p.name} (not on this PC)` : p.name]), pack?.path ?? '', {
-          hint: 'A .basalt model', extra: path => { const np = packs.find(p => p.path === path); return { drafter: drafterFor(np, b.drafter), kv: kvPick(np?.kv || [], b.kv) }; } }),
-        sw('vision', 'Vision', b.vision, { hint: b.vision ? 'On: pictures are read when sent' : 'Off: pictures are not read' }),
+          hint: 'A .basalt model', extra: path => packChange(packs.find(p => p.path === path), b) }),
+        pack?.vision === false ? sw('vision', 'Vision', false, { hint: 'This model has no vision', off: true })
+          : sw('vision', 'Vision', b.vision, { hint: b.vision ? 'On: pictures are read when sent' : 'Off: pictures are not read' }),
         pick('context', 'Context', (basaltInfo?.contexts || []).map(n => [n, `${n / 1024}K`]), b.context,
           { hint: 'How much text it remembers. More leaves less graphics memory for experts, so answers can be slower' })),
       h('p', { class: 'secthead inline' }, 'ENGINE'),
@@ -389,7 +398,7 @@ if (typeof document !== 'undefined') {
       h('div', { class: 'ms-eng' },
         pick('kv', 'KV cache', (pack?.kv || []).map(k => [k, k]), b.kv, { off }),
         pick('spec', 'Speculative tokens', offOr(l.spec, 'Off', String), b.spec, { off }),
-        pick('drafter', 'Drafter', [['', 'None'], ...(pack?.drafters || []).map(d => [d, d])], drafterFor(pack, b.drafter), { off }),
+        rows.has('drafter') && pick('drafter', 'Drafter', [['', 'None'], ...(pack?.drafters || []).map(d => [d, d])], b.drafter || '', { off }),
         rows.has('pleIo') && pick('pleIo', 'Table I/O', [['direct', 'Direct'], ['ram', 'RAM']], b.pleIo, { off }),
         pick('vramReserve', 'VRAM reserve', offOr(l.vramReserve, 'Default', gb), b.vramReserve, { off }),
         pick('ramReserve', 'RAM reserve', offOr(l.ramReserve, 'Off', gb), b.ramReserve, { off })),
@@ -400,19 +409,42 @@ if (typeof document !== 'undefined') {
         sw('oneAtATime', 'One at a time', b.oneAtATime, { hint: 'Answers one request before the next', off })),
     ];
   }
-  function strataBody(t, pick, sw) {
-    return h('div', { class: 'ms-eng' },
+  function strataBody(t, pick, sw, errFor) {
+    const opts = t.engineOptions || [], eng = t.engine || {};
+    // an Engine row changed: { engine: { key: value } } as text (the PC keeps them as strings), "" removes it
+    const put = (key, v) => putEngine('strata', 'engine', { [key]: v }, {}, key);
+    const row = o => {
+      const v = eng[o.key];
+      if (o.kind === 'Choice') {
+        const sel = h('select', { 'aria-label': o.label, onchange: e => put(o.key, e.target.value) },
+          [['', 'Default'], ...(o.choices || []).map(c => [c, c])].map(([c, l]) => h('option', { value: c }, l)));
+        sel.value = v ?? '';
+        return h('label', { class: 'field' }, h('span', {}, o.label), sel, o.help && h('small', { class: 'muted' }, o.help), errFor(o.key));
+      }
+      if (o.kind === 'Bool') {
+        const on = String(v ?? o.default) === 'true';
+        return h('div', { class: 'rowline' }, h('div', {}, h('b', {}, o.label), o.help && h('small', {}, o.help), errFor(o.key)),
+          h('button', { class: 'switch' + (on ? ' on' : ''), 'aria-label': o.label, onclick: () => put(o.key, String(!on)) }));
+      }
+      const inp = h('input', { type: 'number', 'aria-label': o.label, placeholder: o.default ?? '', value: v ?? '',
+        onchange: e => put(o.key, e.target.value.trim()) });
+      return h('label', { class: 'field' }, h('span', {}, o.label), inp, o.help && h('small', { class: 'muted' }, o.help), errFor(o.key));
+    };
+    return [h('div', { class: 'ms-eng' },
       pick('model', 'Model', strataModels(t.models, t.model), t.model || '', { hint: 'Preset default uses the model the Strata preset names' }),
       pick('context', 'Context', STRATA_CONTEXTS.map(n => [n, `${n / 1024}K`]), t.context),
       sw('vision', 'Vision', t.vision, { hint: 'Pictures are read when sent' }),
-      sw('projection', 'Projection', t.projection, { hint: 'Loads the vision projector so pictures can be read' }));
+      sw('projection', 'Projection', t.projection, { hint: 'Loads the vision projector so pictures can be read' })),
+      opts.length && h('p', { class: 'secthead inline' }, 'ENGINE'),
+      opts.length && h('div', { class: 'ms-eng' }, ...opts.map(row))];
   }
   // One row changed: saved as Custom; the page redrawn from the answer (START WITH's preset shows Custom). A 400: its text under the
   // row, the rows put back as saved.
-  async function putEngine(kind, key, value, extra = {}) {
+  // errKey: the row a 400 shows under (a Strata Engine row's own key; else key).
+  async function putEngine(kind, key, value, extra = {}, errKey = key) {
     let r;
     try { r = await api.post(at(role) + '/startwith', { kind, [kind]: { [key]: value, ...extra } }); }
-    catch (err) { if (err.status === 400 && err.message) fillEngine([key, err.message]); else { report(err); fillEngine(); } return; }
+    catch (err) { if (err.status === 400 && err.message) fillEngine([errKey, err.message]); else { report(err); fillEngine(); } return; }
     if (r?.startWith) w.startWith = r.startWith;
     draw();
   }

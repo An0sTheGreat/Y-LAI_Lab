@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows, settingsColumns, drafterFor, engineOf, basaltRows, strataModels } from '../js/agents.js';
+import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows, settingsColumns, drafterFor, engineOf, basaltRows, strataModels, packChange } from '../js/agents.js';
 
 // GET /api/worker/{role}'s options, as the plan's contract.
 const OPTIONS = [
@@ -170,4 +170,16 @@ test('basaltRows: Table I/O for a family that takes it, the Flash Next pair for 
 test('strataModels: Preset default, the models, then a saved one no longer listed', () => {
   assert.deepEqual(strataModels([{ id: 'a', name: 'A' }], 'b'), [['', 'Preset default'], ['a', 'A'], ['b', 'b']]);
   assert.deepEqual(strataModels([{ id: 'a', name: 'A' }], 'a'), [['', 'Preset default'], ['a', 'A']]);
+});
+
+test('basaltRows: no Drafter row for a pack that takes no drafter', () => {
+  assert.ok(!basaltRows({ takesDrafter: false }, {}).includes('drafter'));
+  assert.ok(basaltRows({ takesDrafter: true }, {}).includes('drafter'));
+});
+
+test('packChange: the family defaults the basalt object has, then the pack; drafter and KV win', () => {
+  const current = { pack: 'a.basalt', drafter: 'mtp', kv: 'q4_0', spec: 2, context: 32768 };
+  const pack = { path: 'b.basalt', drafters: ['dflash2'], kv: ['int8', 'fp16'], defaults: { spec: 4, context: 65536, drafter: 'mtp', kv: 'fp16', bogus: 1 } };
+  assert.deepEqual(packChange(pack, current), { spec: 4, context: 65536, drafter: 'dflash2', kv: 'int8', pack: 'b.basalt' });
+  assert.deepEqual(packChange({ ...pack, defaults: null }, current), { pack: 'b.basalt', drafter: 'dflash2', kv: 'int8' });
 });
