@@ -78,6 +78,22 @@ export function startWithRows(s) {
   return { basalt, strata, options: [...names, ['', 'Custom']] };
 }
 
+// The engine an agent runs on: Start with Basalt / Strata first, then the Remote API source, else llama.cpp.
+export const engineOf = w => ['basalt', 'strata'].includes(w?.startWith?.kind) ? w.startWith.kind : w?.source === 'api' ? 'api' : 'llama';
+
+// The Drafter after a pack change: the current one while the pack holds it ('' = none, always kept), else the pack's first.
+export const drafterFor = (pack, current) => !current || pack?.drafters?.includes(current) ? current || '' : pack?.drafters?.[0] ?? '';
+
+// SETTINGS' columns: Sampling, Output, Other (Request's timeout with it); Memory, Speed and Server with Advanced on llama.cpp only
+// (Basalt's and Strata's settings own them; a Remote API service runs the model). Options as formModel shows them; empty ones left out.
+export function settingsColumns(options = [], { advanced = false, engine = '' } = {}) {
+  const { groups } = formModel(options, engine === 'api');
+  const cols = [['Sampling'], ['Output'], ['Other', 'Request']];
+  if (advanced && (engine === '' || engine === 'llama')) cols.push(['Memory'], ['Speed'], ['Server']);
+  return cols.map(names => ({ group: names[0], options: groups.filter(g => names.includes(g.name)).flatMap(g => g.options) }))
+    .filter(c => c.options.length);
+}
+
 /* ---------- the screens ---------- */
 if (typeof document !== 'undefined') {
   const { registerScreen, go, back, fail, toast, openSheet, closeOverlays, confirmSheet, askName, resetScroll } = await import('./main.js');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows } from '../js/agents.js';
+import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows, settingsColumns, drafterFor, engineOf } from '../js/agents.js';
 
 // GET /api/worker/{role}'s options, as the plan's contract.
 const OPTIONS = [
@@ -129,4 +129,30 @@ test('the Start with card: the preset list only while a switch is on, the delete
     { basalt: true, strata: false, options: [['Qwen4', 'Qwen4'], ['Flash Next', 'Flash Next'], ['', 'Custom']] });
   assert.deepEqual(startWithRows({ kind: 'strata', preset: 'Gone', deleted: true, presets }),
     { basalt: false, strata: true, options: [['FN', 'FN'], ['Gone', 'Gone (deleted): its settings are kept'], ['', 'Custom']] });
+});
+
+const COLS = ['Sampling', 'Output', 'Other', 'Request', 'Memory', 'Speed', 'Server'].map((group, i) =>
+  ({ key: 'k' + i, label: group, group, kind: 'Int', value: '', advanced: group !== 'Sampling' }));
+test('settingsColumns: Sampling, Output, Other (Request with it); Memory, Speed, Server with Advanced on llama.cpp only', () => {
+  const groups = o => settingsColumns(COLS, o).map(c => c.group);
+  assert.deepEqual(groups({ advanced: false, engine: '' }), ['Sampling', 'Output', 'Other']);
+  assert.deepEqual(groups({ advanced: true, engine: '' }), ['Sampling', 'Output', 'Other', 'Memory', 'Speed', 'Server']);
+  assert.deepEqual(groups({ advanced: true, engine: 'llama' }), ['Sampling', 'Output', 'Other', 'Memory', 'Speed', 'Server']);
+  for (const engine of ['basalt', 'strata', 'api']) assert.deepEqual(groups({ advanced: true, engine }), ['Sampling', 'Output', 'Other']);
+  assert.deepEqual(settingsColumns(COLS, {}).find(c => c.group === 'Other').options.map(o => o.key), ['k2', 'k3']);
+});
+
+test('drafterFor: the current drafter while the pack holds it (or none), else the pack\'s first, else none', () => {
+  assert.equal(drafterFor({ drafters: ['dflash2'] }, 'mtp'), 'dflash2');
+  assert.equal(drafterFor({ drafters: [] }, 'mtp'), '');
+  assert.equal(drafterFor({ drafters: ['dflash2', 'mtp'] }, 'mtp'), 'mtp');
+  assert.equal(drafterFor({ drafters: ['dflash2'] }, ''), '');
+});
+
+test('engineOf: Start with Basalt / Strata first, then the Remote API source, else llama.cpp', () => {
+  assert.equal(engineOf({ source: 'local', startWith: { kind: 'basalt' } }), 'basalt');
+  assert.equal(engineOf({ source: 'local', startWith: { kind: 'strata' } }), 'strata');
+  assert.equal(engineOf({ source: 'api', startWith: { kind: '' } }), 'api');
+  assert.equal(engineOf({ source: 'local', startWith: { kind: '' } }), 'llama');
+  assert.equal(engineOf({ source: 'primary' }), 'llama');
 });
