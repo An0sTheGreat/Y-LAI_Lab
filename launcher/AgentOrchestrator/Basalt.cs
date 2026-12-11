@@ -162,6 +162,45 @@ internal static class Basalt
         }
     }
 
+    // The pack's chat template: its `tokenizer/chat_template.jinja` section (the header's section table, then that section only).
+    // Cached per path; null when there is none or it can't be read (another PC's pack).
+    private static readonly Dictionary<string, string?> Templates = new(StringComparer.OrdinalIgnoreCase);
+    public static string? PackTemplate(string pack)
+    {
+        lock (Templates)
+        {
+            if (Templates.TryGetValue(pack, out var known))
+                return known;
+            string? template = null;
+            try
+            {
+                using var file = File.OpenRead(pack);
+                using var r = new BinaryReader(file);
+                if (r.ReadBytes(8).AsSpan().SequenceEqual("BASALTMF"u8) && r.ReadUInt32() == 2)
+                {
+                    var count = r.ReadUInt32();
+                    file.Position = 64;
+                    for (var i = 0; i < count && i < 511; i++)
+                    {
+                        var name = Encoding.UTF8.GetString(r.ReadBytes(64)).TrimEnd('\0');
+                        var (offset, size) = (r.ReadInt64(), r.ReadInt64());
+                        r.ReadBytes(48);
+                        if (name != "tokenizer/chat_template.jinja")
+                            continue;
+                        if (size is > 0 and < 4 << 20)
+                        {
+                            file.Position = offset;
+                            template = Encoding.UTF8.GetString(r.ReadBytes((int)size));
+                        }
+                        break;
+                    }
+                }
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { }
+            return Templates[pack] = template;
+        }
+    }
+
     // Whether the pack holds a vision projector: the `vision/mmproj` section Basalt's --vision reads (a loose mmproj file beside
     // the pack is ignored, and the server refuses the model). The header's section table only; not cached, since a projector can
     // be added to a pack. null when it can't be read (another PC's pack).
@@ -188,27 +227,34 @@ internal static class Basalt
 
     // A pack of a header and a meta section (general.architecture `arch`), with an empty vision/mmproj section when `vision`:
     // the self-test's and --basalt-smoke's.
-    internal static void WriteTestPack(string path, string arch, bool vision = false)
+    internal static void WriteTestPack(string path, string arch, bool vision = false, string? template = null)
     {
         var meta = Encoding.UTF8.GetBytes("{\"format\":\"basalt\",\"gguf_kv\":{\"general.architecture\":\"" + arch + "\"}}");
-        var sections = vision ? new[] { "meta", "vision/mmproj" } : ["meta"];
-        long data = 64 + 128 * sections.Length; // after the 64-byte header and the 128-byte entries
+        var sections = new List<(string Name, byte[] Data)> { ("meta", meta) };
+        if (vision)
+            sections.Add(("vision/mmproj", []));
+        if (template is not null)
+            sections.Add(("tokenizer/chat_template.jinja", Encoding.UTF8.GetBytes(template)));
+        long data = 64 + 128 * sections.Count; // after the 64-byte header and the 128-byte entries
         using var w = new BinaryWriter(File.Create(path));
         w.Write("BASALTMF"u8);
         w.Write(2u);
-        w.Write((uint)sections.Length);
-        w.Write(data + meta.Length);
+        w.Write((uint)sections.Count);
+        w.Write(data + sections.Sum(x => (long)x.Data.Length));
         w.Write(new byte[40]);
-        foreach (var section in sections)
+        var at = data;
+        foreach (var (section, bytes) in sections)
         {
             var name = new byte[64];
             Encoding.UTF8.GetBytes(section).CopyTo(name, 0);
             w.Write(name);
-            w.Write(section == "meta" ? data : data + meta.Length);
-            w.Write(section == "meta" ? (long)meta.Length : 0L);
+            w.Write(at);
+            w.Write((long)bytes.Length);
             w.Write(new byte[48]);
+            at += bytes.Length;
         }
-        w.Write(meta);
+        foreach (var (_, bytes) in sections)
+            w.Write(bytes);
     }
 
     public static string[] ServeArgs(string pack, int port, int context, bool vision, bool oneAtATime, string kv = "int8", int spec = 4, int ramReserve = DefaultRamReserve, int kvResident = 0, int residentGib = 0, int vramReserve = 0, string? refusalFile = null)
@@ -358,6 +404,10 @@ internal static class Basalt
             // Image support: a vision/mmproj section in the pack; none, or no pack to read, is not.
             var v = Path.Combine(tmp, "v.basalt");
             WriteTestPack(v, "qwen4exp", vision: true);
+            var t = Path.Combine(tmp, "t.basalt");
+            WriteTestPack(t, "inkling2", vision: true, template: "{%- set effort_map = {\"none\": 0.0, \"low\": 0.2, \"max\": 0.99} -%}{{ reasoning_effort }}");
+            Assert(PackTemplate(t)!.Contains("effort_map") && PackArch(t) == "inkling2" && PackVision(t) == true && PackTemplate(q) is null && PackTemplate(log) is null &&
+                PackTemplate(Path.Combine(tmp, "missing.basalt")) is null, "the pack's chat template");
             Assert(PackVision(v) == true && PackArch(v) == "qwen4exp" && PackVision(q) == false && PackVision(Path.Combine(tmp, "missing.basalt")) is null && PackVision(log) is null,
                 "the pack's vision projector: " + PackVision(v) + " " + PackVision(q));
 

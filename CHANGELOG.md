@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- A model run in Basalt (such as Inkling 2) offers the effort levels its own chat template takes, read from the Basalt pack: Off through Max for Inkling 2.
+
 ## 1cf08ba — 2026-12-10
 ### Web App
 - Links in replies are tappable everywhere: a link inside bold or italic text (a shopping list's **[product](link) — $price**) and a bare web address both open the page, as on the desktop.

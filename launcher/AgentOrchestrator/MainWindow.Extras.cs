@@ -187,6 +187,15 @@ public partial class MainWindow
     {
         if (card is null)
             return ([], null);
+        // a worker on Basalt: the pack it runs (or will start) carries its own template; Off is reasoning_effort "none" there
+        if (BasaltWorker(card.Role) && new[] { _basaltPack, _settings.BasaltPack }.FirstOrDefault(p => p.Length > 0) is { } pack &&
+            Basalt.PackTemplate(pack) is { } packTemplate)
+        {
+            var levels = LauncherLogic.EffortLevels(packTemplate)!.ToList();
+            if (!levels.Contains("off") && packTemplate.Contains("\"none\"", StringComparison.Ordinal))
+                levels.Insert(0, "off");
+            return ([.. levels], LauncherLogic.EffortDefault(packTemplate));
+        }
         JsonObject? entry = null;
         try
         {
