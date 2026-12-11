@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows, settingsColumns, drafterFor, engineOf } from '../js/agents.js';
+import { formModel, initialValues, changedFields, filledFields, presetFields, estimateFields, boolValue, BOOL, vramView, presetGroups, presetExists, startWithRows, settingsColumns, drafterFor, engineOf, basaltRows, strataModels } from '../js/agents.js';
 
 // GET /api/worker/{role}'s options, as the plan's contract.
 const OPTIONS = [
@@ -155,4 +155,19 @@ test('engineOf: Start with Basalt / Strata first, then the Remote API source, el
   assert.equal(engineOf({ source: 'api', startWith: { kind: '' } }), 'api');
   assert.equal(engineOf({ source: 'local', startWith: { kind: '' } }), 'llama');
   assert.equal(engineOf({ source: 'primary' }), 'llama');
+});
+
+test('basaltRows: Table I/O for a family that takes it, the Flash Next pair for Flash Next, Uncensored on the primary PC with a refusal file', () => {
+  const base = ['pack', 'vision', 'context', 'kv', 'spec', 'drafter', 'oneAtATime', 'vramReserve', 'ramReserve'];
+  assert.deepEqual(basaltRows({}, { engine: true }), base);
+  assert.deepEqual(basaltRows(undefined, {}), base);
+  assert.deepEqual(basaltRows({ takesTableIo: true, flashNext: true, refusal: true }, { engine: true }),
+    ['pack', 'vision', 'context', 'kv', 'spec', 'drafter', 'pleIo', 'learnPlacement', 'relaxedDrafting', 'uncensored', 'oneAtATime', 'vramReserve', 'ramReserve']);
+  assert.ok(!basaltRows({ refusal: true }, { engine: false }).includes('uncensored'));
+  assert.ok(!basaltRows({ flashNext: true }, { engine: true }).includes('uncensored'));
+});
+
+test('strataModels: Preset default, the models, then a saved one no longer listed', () => {
+  assert.deepEqual(strataModels([{ id: 'a', name: 'A' }], 'b'), [['', 'Preset default'], ['a', 'A'], ['b', 'b']]);
+  assert.deepEqual(strataModels([{ id: 'a', name: 'A' }], 'a'), [['', 'Preset default'], ['a', 'A']]);
 });

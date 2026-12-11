@@ -84,6 +84,19 @@ export const engineOf = w => ['basalt', 'strata'].includes(w?.startWith?.kind) ?
 // The Drafter after a pack change: the current one while the pack holds it ('' = none, always kept), else the pack's first.
 export const drafterFor = (pack, current) => !current || pack?.drafters?.includes(current) ? current || '' : pack?.drafters?.[0] ?? '';
 
+// BASALT SETTINGS' rows for a pack, as the desktop's: Table I/O for a family that takes it, the Flash Next pair for Flash Next,
+// Uncensored only on the primary PC (engine) with the pack's refusal file.
+export const basaltRows = (pack, s) => ['pack', 'vision', 'context', 'kv', 'spec', 'drafter', pack?.takesTableIo && 'pleIo',
+  ...(pack?.flashNext ? ['learnPlacement', 'relaxedDrafting'] : []), s?.engine && pack?.refusal && 'uncensored',
+  'oneAtATime', 'vramReserve', 'ramReserve'].filter(Boolean);
+
+// STRATA SETTINGS' Model choices (strata.js's modelChoices, copied: importing strata.js runs its drawer code).
+export const strataModels = (models = [], selected = '') => [
+  ['', 'Preset default'], ...models.map(m => [m.id, m.name]),
+  ...(selected && !models.some(m => m.id === selected) ? [[selected, selected]] : []),
+];
+const STRATA_CONTEXTS = [32768, 65536, 98304, 131072, 163840, 196608, 262144]; // Strata.Contexts in Strata.cs
+
 // SETTINGS' columns: Sampling, Output, Other (Request's timeout with it); Memory, Speed and Server with Advanced on llama.cpp only
 // (Basalt's and Strata's settings own them; a Remote API service runs the model). Options as formModel shows them; empty ones left out.
 export function settingsColumns(options = [], { advanced = false, engine = '' } = {}) {
@@ -97,7 +110,7 @@ export function settingsColumns(options = [], { advanced = false, engine = '' } 
 /* ---------- the screens ---------- */
 if (typeof document !== 'undefined') {
   const { registerScreen, go, replace, back, fail, toast, openSheet, closeOverlays, confirmSheet, askName, resetScroll } = await import('./main.js');
-  const { longPress } = await import('./util.js');
+  const { longPress, kvPick } = await import('./util.js');
   const $ = s => document.querySelector(s);
   const at = role => '/api/worker/' + encodeURIComponent(role);
   // A refusal the PC explains (a busy PC, unsaved desktop edits, a bad value) is shown as it is; the rest goes to the app's handler.
@@ -140,7 +153,7 @@ if (typeof document !== 'undefined') {
   let role = null, w = null, values = {}, advanced = false, primary = null, models = null, errorEls = {}, custom = null, purpose = ''; // primary: true, 'offline' or false
   // The custom worker card's values: set when the worker loads or is saved, never on a redraw (typed text survives it).
   // chat: SYSTEM PROMPT (CHAT)'s text, null when the PC doesn't offer it. base: those edits as saved, for the dirty check.
-  let chat = null, base = '';
+  let chat = null, base = '', basaltInfo = null, engineOpen = true; // basaltInfo: GET /api/basalt, read once a page open
   const edits = () => JSON.stringify([purpose, chat, custom]);
   const setCustom = () => {
     purpose = w.purpose || '';
@@ -156,6 +169,7 @@ if (typeof document !== 'undefined') {
   const ENGINES = { llama: 'llama.cpp', basalt: 'Basalt', strata: 'Strata', api: 'Remote API' };
 
   async function loadWorker() {
+    basaltInfo = null; // GET /api/basalt again on each open
     try { w = await api.get(at(role)); } catch (err) { fail(err); return; }
     values = initialValues(w.options);
     setCustom();
@@ -180,6 +194,7 @@ if (typeof document !== 'undefined') {
         eng === 'llama' && context ? contextCard(context) : null,
         chatCard(), settingsCard(eng), custom && customCard()),
       acts('ms-bar'));
+    drawEngine();
     mark();
     askVram();
   }
@@ -325,6 +340,81 @@ if (typeof document !== 'undefined') {
   async function saveStartWith(body) {
     try { const r = await api.post(at(role) + '/startwith', body); if (r?.startWith) w.startWith = r.startWith; } catch (err) { report(err); }
     draw(); // the engine may have changed: its sections follow
+  }
+
+  // BASALT / STRATA SETTINGS (the desktop's StartWithPanel): each row saved at once as Custom. GET /api/basalt's contexts and
+  // lists are read once a page open; a connected PC's engine rows are the primary's (read-only).
+  async function drawEngine() {
+    const kind = w.startWith?.kind;
+    if (kind !== 'basalt' && kind !== 'strata' || !w.startWith[kind]) return;
+    if (kind === 'basalt' && !basaltInfo) { try { basaltInfo = await api.get('/api/basalt'); } catch (err) { fail(err); return; } }
+    fillEngine();
+  }
+  // err: [row key, text] shown under that row (a 400), the rows as last saved.
+  function fillEngine(err = null) {
+    const el = $('#engine-section'), s = w.startWith, kind = s?.kind;
+    if (!el || !s?.[kind]) return;
+    const errFor = key => err?.[0] === key ? h('small', { class: 'danger' }, err[1]) : null;
+    // a select of [value, label] pairs; the change sends the pair's value as it is (numbers stay numbers)
+    const pick = (key, label, pairs, value, { hint, off, extra } = {}) => {
+      const sel = h('select', { 'aria-label': label, disabled: off, onchange: e => {
+        const v = pairs[e.target.selectedIndex][0];
+        putEngine(kind, key, v, extra?.(v));
+      } }, pairs.map(([v, l]) => h('option', { value: String(v) }, l)));
+      sel.value = String(value);
+      return h('label', { class: 'field' }, h('span', {}, label), sel, hint && h('small', { class: 'muted' }, hint), errFor(key));
+    };
+    const sw = (key, label, on, { hint, off } = {}) => h('div', { class: 'rowline' }, h('div', {}, h('b', {}, label), hint && h('small', {}, hint), errFor(key)),
+      h('button', { class: 'switch' + (on ? ' on' : ''), 'aria-label': label, disabled: off, onclick: () => putEngine(kind, key, !on) }));
+    const title = kind === 'basalt' ? 'BASALT SETTINGS' : 'STRATA SETTINGS';
+    const head = h('button', { class: 'secthead inline ms-fold', 'aria-expanded': String(engineOpen), onclick: () => { engineOpen = !engineOpen; fillEngine(); } },
+      (engineOpen ? '▾ ' : '▸ ') + title);
+    el.className = 'card'; // a card of the panel, as its siblings
+    el.replaceChildren(...[head, engineOpen && (kind === 'basalt' ? basaltBody(s, pick, sw) : strataBody(s.strata, pick, sw))].flat().filter(Boolean));
+  }
+  function basaltBody(s, pick, sw) {
+    const b = s.basalt, l = basaltInfo?.lists || {}, packs = s.packs || [], off = !s.engine;
+    const pack = packs.find(p => p.path.toLowerCase() === (b.pack || '').toLowerCase());
+    const rows = new Set(basaltRows(pack, s)), gb = m => `${m / 1024} GB`;
+    const offOr = (list = [], zero, fmt) => list.map(v => [v, v === 0 ? zero : fmt(v)]);
+    return [
+      h('div', { class: 'ms-eng' },
+        pick('pack', 'Model', packs.map(p => [p.path, p.missing ? `${p.name} (not on this PC)` : p.name]), pack?.path ?? '', {
+          hint: 'A .basalt model', extra: path => { const np = packs.find(p => p.path === path); return { drafter: drafterFor(np, b.drafter), kv: kvPick(np?.kv || [], b.kv) }; } }),
+        sw('vision', 'Vision', b.vision, { hint: b.vision ? 'On: pictures are read when sent' : 'Off: pictures are not read' }),
+        pick('context', 'Context', (basaltInfo?.contexts || []).map(n => [n, `${n / 1024}K`]), b.context,
+          { hint: 'How much text it remembers. More leaves less graphics memory for experts, so answers can be slower' })),
+      h('p', { class: 'secthead inline' }, 'ENGINE'),
+      off && h('p', { class: 'muted' }, 'Engine settings come from the primary PC'),
+      h('div', { class: 'ms-eng' },
+        pick('kv', 'KV cache', (pack?.kv || []).map(k => [k, k]), b.kv, { off }),
+        pick('spec', 'Speculative tokens', offOr(l.spec, 'Off', String), b.spec, { off }),
+        pick('drafter', 'Drafter', [['', 'None'], ...(pack?.drafters || []).map(d => [d, d])], drafterFor(pack, b.drafter), { off }),
+        rows.has('pleIo') && pick('pleIo', 'Table I/O', [['direct', 'Direct'], ['ram', 'RAM']], b.pleIo, { off }),
+        pick('vramReserve', 'VRAM reserve', offOr(l.vramReserve, 'Default', gb), b.vramReserve, { off }),
+        pick('ramReserve', 'RAM reserve', offOr(l.ramReserve, 'Off', gb), b.ramReserve, { off })),
+      h('div', { class: 'ms-eng' },
+        rows.has('learnPlacement') && sw('learnPlacement', 'Learn expert placement', b.learnPlacement, { hint: 'Keeps the experts it uses most in VRAM', off }),
+        rows.has('relaxedDrafting') && sw('relaxedDrafting', 'Relaxed drafting', b.relaxedDrafting, { hint: 'Accepts close drafts: faster, a little looser', off }),
+        rows.has('uncensored') && sw('uncensored', 'Uncensored', b.uncensored, { off }),
+        sw('oneAtATime', 'One at a time', b.oneAtATime, { hint: 'Answers one request before the next', off })),
+    ];
+  }
+  function strataBody(t, pick, sw) {
+    return h('div', { class: 'ms-eng' },
+      pick('model', 'Model', strataModels(t.models, t.model), t.model || '', { hint: 'Preset default uses the model the Strata preset names' }),
+      pick('context', 'Context', STRATA_CONTEXTS.map(n => [n, `${n / 1024}K`]), t.context),
+      sw('vision', 'Vision', t.vision, { hint: 'Pictures are read when sent' }),
+      sw('projection', 'Projection', t.projection, { hint: 'Loads the vision projector so pictures can be read' }));
+  }
+  // One row changed: saved as Custom; the page redrawn from the answer (START WITH's preset shows Custom). A 400: its text under the
+  // row, the rows put back as saved.
+  async function putEngine(kind, key, value, extra = {}) {
+    let r;
+    try { r = await api.post(at(role) + '/startwith', { kind, [kind]: { [key]: value, ...extra } }); }
+    catch (err) { if (err.status === 400 && err.message) fillEngine([key, err.message]); else { report(err); fillEngine(); } return; }
+    if (r?.startWith) w.startWith = r.startWith;
+    draw();
   }
 
   function customCard() {

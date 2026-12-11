@@ -124,14 +124,10 @@ body.landscape .vram { padding: 4px 10px 5px; }
 body.landscape .vram-head { align-items: center; }
 body.landscape .vram-total { font-size: 14px; }
 body.landscape .vram-sub { display: none; }
-body.landscape .vrambar { margin: 4px 0 4px; height: 5px; }
-body.landscape .vramlegend { font-size: 9px; gap: 2px 10px; }
-body.landscape .vrambar .vv, .vramlegend i.vv { background: #3DDC84; }
 .item-text small.danger, small.danger, .hintline.danger { color: #FF8A9B; }
 .fields label small.danger { display: block; margin-top: 3px; }
 .fields .rowline.span { padding: 4px 0; }
 .field select, .fields textarea { width: 100%; margin-top: 4px; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 8px 10px; font-size: 12.5px; color: var(--text); outline: none; font-family: inherit; }
-.vramcard { padding-top: 10px; }
 .vramwarn { font-size: 9.5px; margin-top: 3px; }
 body.landscape .toast { bottom: 18px; }
 
@@ -845,15 +841,6 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .vram-total { font-family: var(--display); font-size: 19px; font-weight: 600; line-height: 1; }
 .vram-total.over { color: #FF667A; }
 .vram-sub { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
-.vrambar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: #454545; gap: 1px; margin: 7px 0 6px; }
-.vrambar i { display: block; height: 100%; transition: width .2s ease; }
-.vrambar .vw, .vramlegend i.vw { background: #4C8DFF; }
-.vrambar .vk, .vramlegend i.vk { background: #9B6BFF; }
-.vrambar .vc, .vramlegend i.vc { background: #D4A017; }
-.vramlegend { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 10px; color: var(--muted); }
-.vramlegend span { display: flex; align-items: center; gap: 5px; }
-.vramlegend i { width: 7px; height: 7px; border-radius: 50%; }
-.vramlegend b { color: var(--text); font-weight: 500; }
 .vramwarn { margin: 6px 0 0; font-size: 10.5px; line-height: 1.45; color: #FF8A9B; }
 
 /* ---------- a worker's Model Settings page (agents.js): stacked cards on a phone, one panel from 768 px ---------- */
@@ -876,6 +863,10 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .ms-adv { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .ms-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 12px; }
 #engine-section:empty { display: none; }
+/* BASALT / STRATA SETTINGS: rows stacked on a phone, three columns from 768 px */
+.ms-fold { display: block; text-align: left; }
+.ms-eng { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 28px; margin-bottom: 10px; }
+.ms-eng .field small { display: block; margin-top: 4px; }
 /* Revert and Save: a bar stuck to the bottom of the page on a phone, in the band from 768 px */
 .ms-bar { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; z-index: 5; margin: 4px -14px -14px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
   background: rgba(30, 30, 30, .92); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
@@ -896,6 +887,7 @@ input.url { min-width: 0; color: var(--text); outline: none; }
   .ms-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 28px; }
   .ms-grid.adv { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } /* Advanced: up to six side by side */
   .ms-grid .fields { grid-template-columns: minmax(0, 1fr); }
+  .ms-eng { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 /* model picker rows */
