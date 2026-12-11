@@ -8,6 +8,7 @@ sections without the headings show as they are.
 
 ## Next publish
 ### Desktop App
+- The Basalt pill and Model Settings offer Table I/O (SSD or RAM) and Drafter for Qwen4-35B-A3B packs, and Learn expert placement and Relaxed drafting for Flash Next.
 - Inkling 2 starts in Basalt with int8 K/V by default (was fp8), as Basalt 0.7.3's community preset runs it. A saved preset keeps its own K/V.
 
 ## 4ef1884 — 2026-12-10

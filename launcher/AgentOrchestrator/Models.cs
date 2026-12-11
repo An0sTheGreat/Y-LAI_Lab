@@ -456,6 +456,10 @@ internal sealed class AppSettings
     public int BasaltKvResident { get; set; }
     public int BasaltResidentGib { get; set; }
     public int BasaltVramReserve { get; set; }
+    public string BasaltPleIo { get; set; } = "direct"; // BasaltPreset's 0.7.3 options, the popover's last choices
+    public string BasaltDrafter { get; set; } = "";
+    public bool BasaltLearnPlacement { get; set; }
+    public bool BasaltRelaxedDrafting { get; set; }
     public List<BasaltPreset> BasaltPresets { get; set; } = [];
     public List<string> RemovedEngineWorkers { get; set; } = []; // "basalt"/"strata": the user removed that engine's worker, so it is not made again
     public string BasaltPreset { get; set; } = "";
@@ -639,6 +643,12 @@ internal sealed class BasaltPreset
     public int KvResident { get; set; } // --kv-resident (0: left out)
     public int ResidentGib { get; set; } // --resident-budget-gib (0: left out)
     public int VramReserve { get; set; } // --vram-reserve-mib: VRAM kept free beside the model (0: left out, the engine's 700)
+    // Basalt 0.7.3's per-family options (Basalt.ServeArgs passes them only to a pack that takes them); a preset saved before them
+    // loads with these defaults
+    public string PleIo { get; set; } = "direct"; // Table I/O: --ple-io ram, else left out
+    public string Drafter { get; set; } = ""; // --drafter dflash2|mtp|dmtp ("": left out)
+    public bool LearnPlacement { get; set; } // --expert-profile-save (Flash Next)
+    public bool RelaxedDrafting { get; set; } // --relaxed-drafting true (Flash Next)
 }
 
 // A named Strata start (the popover's Preset): the toggles and the context. Not StrataPreset, the `strata launch` preset.
