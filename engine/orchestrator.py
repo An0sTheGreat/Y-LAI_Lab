@@ -4863,6 +4863,12 @@ RESEARCH_GAPS = ("You review research notes. Name what the question still needs 
 RESEARCH_REPORT = ("\n\nRESEARCH REPORT\nAnswer the user's question as a research report in Markdown, from the numbered notes only. Cite "
                    "each claim inline with its source's number in square brackets, such as [3]; use only the numbers given. Do not "
                    "write a Sources list: it is added after your report.")
+RESEARCH_PC = ("\n\nLOOK AT THIS PC FIRST\nBefore any web research, use your tools to gather only the facts on this PC that the "
+               "question depends on: versions, hardware, settings, config files, logs. Change nothing unless the user asked for it. "
+               "Then reply with concise findings, one per line starting with \"- \", each naming where it came from (the command "
+               "or the path). If the question does not depend on this PC, reply NONE.")
+RESEARCH_PC_REPORT = " The facts under ON THIS PC count too: cite each as (this PC), never with a number."
+RESEARCH_PC_STEPS = 12  # model calls for the PC step (config "max_research_pc_steps" overrides it, as max_lead_steps)
 
 
 def research_queries(text: str, limit: int, prose: bool = True) -> list[str]:
@@ -4916,7 +4922,7 @@ def research_cited(report: str, sources: list[tuple[str, str]]) -> str:
     listed = list(order) or range(1, len(sources) + 1)
     lines = (f"{i}. [{sources[n - 1][0].replace('[', '(').replace(']', ')')}]"
              f"({sources[n - 1][1].replace('(', '%28').replace(')', '%29')})" for i, n in enumerate(listed, 1))
-    return report + "\n\n## Sources\n" + "\n".join(lines)
+    return report + ("\n\n## Sources\n" + "\n".join(lines) if sources else "")  # a report from PC findings alone: no list
 
 
 def research_ask(config: dict[str, Any], role: str, system: str, user: str, max_tokens: int) -> str:
@@ -4934,15 +4940,30 @@ def research_ask(config: dict[str, Any], role: str, system: str, user: str, max_
         EVENTS = events
 
 
-def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, system: str, messages: list[dict[str, Any]]) -> str:
+def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, system: str, messages: list[dict[str, Any]],
+                   pc: tuple[list[dict[str, Any]], dict[str, Any], str] | None = None) -> str:
     """Research mode's reply: plan, search, read with notes, one gap round, then the cited report (research_cited). Each step
-    shows as a status line, each search and page as a tool step. The report uses the turn's effort; the steps are quiet."""
+    shows as a status line, each search and page as a tool step. The report uses the turn's effort; the steps are quiet.
+    `pc` (chat_pc_access's tools, handlers and note: Full or Super access): first a tool loop gathers the facts on this PC
+    the question depends on; they join `asked` as ON THIS PC, so planning, notes, gaps and the report all build on them."""
     def status(text: str) -> None:
         emit("status", role=role, text=text)
 
     question = message_text(messages[-1]["content"]).strip()
     earlier = "\n".join(f"{m['role'].upper()}: {clip(message_text(m['content']), 600)}" for m in messages[-5:-1])
     asked = (f"EARLIER IN THE CONVERSATION\n{earlier}\n\n" if earlier else "") + f"QUESTION\n{clip(question, 4000)}"
+    here = ""
+    if pc:
+        status("Looking at this PC…")
+        try:
+            here = code_loop(turn, role, system + pc[2] + RESEARCH_PC, [{"role": "user", "content": asked}], pc[0], pc[1],
+                             ("max_research_pc_steps", RESEARCH_PC_STEPS)).strip()
+        except WorkflowError as exc:  # out of steps, or a repeat stop: the web research still runs
+            print(f"[{role}] the PC step stopped: {exc}")
+        if here.upper().startswith("NONE"):
+            here = ""
+        if here:
+            asked += f"\n\nON THIS PC (found with your tools)\n{clip(here, 4000)}"
     status("Planning…")
     queries = research_queries(research_ask(config, role, RESEARCH_PLAN, asked, 400), RESEARCH_QUERIES)
     if not queries:  # never the user's own words as a query: one short query the model writes, else no research
@@ -4989,7 +5010,7 @@ def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, syst
             sources.append((title or url, url))
             notes.append(f"[{len(sources)}] {title or url}\n{note}")
             emit("tool", role=role, name="fetch_page", args=args, result=notes[-1])
-    if not sources:
+    if not sources and not here:
         return "The research found no page it could read for this question. Try other words, or turn Research off."
     client, sampling = role_settings(turn, role)
     emit("chat_stage", role=role, stage="answer", title=client.title or role)
@@ -4998,8 +5019,8 @@ def research_reply(config: dict[str, Any], turn: dict[str, Any], role: str, syst
     # the prompt and the reply must fit the window, or the turn dies with the research done: the longest notes are cut first
     window = getattr(client, "context_size", lambda: None)() or DEFAULT_WINDOW
     fit = min(compact_limit(window, sampling), max(window - int(sampling.get("max_tokens") or 0), window // 2))
-    prompt, head = system + RESEARCH_REPORT, f"{asked}\n\nNOTES (numbered sources)\n"
-    budget, cap = int(fit * RESEARCH_CHARS) - len(prompt) - len(head), max(map(len, notes))
+    prompt, head = system + RESEARCH_REPORT + (RESEARCH_PC_REPORT if here else ""), f"{asked}\n\nNOTES (numbered sources)\n"
+    budget, cap = int(fit * RESEARCH_CHARS) - len(prompt) - len(head), max(map(len, notes), default=0)
     while cap and len("\n\n".join(note[:cap] for note in notes)) > budget:
         cap = cap * 9 // 10
     report = final_reply(client, client.complete(model, [{"role": "system", "content": prompt},
@@ -5072,7 +5093,8 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     messages = blind_images(turn, role, messages)
     messages = compact_conversation(turn, (role,), system + extras[2], messages, extras[0], request)
     sent = with_note(messages, turn_note)  # the title prompt keeps the plain messages; the suggestion reuses the turn's prompt
-    text = (research_reply(config, turn, role, system, messages) if request.get("research")  # Research mode: its own pipeline
+    pc = (purpose_tools(pc_tools, purpose, "chat"), purpose_handlers(pc_handlers, purpose, "chat"), pc_note)  # less the purpose's drops
+    text = (research_reply(config, turn, role, system, messages, pc if pc[0] else None) if request.get("research")  # Research mode: its own pipeline
             else with_steers(turn, role, lambda steers: chat_call(turn, role, "answer", system, sent, extras, steers)))
     if not text:
         raise WorkflowError("The model returned an empty reply")

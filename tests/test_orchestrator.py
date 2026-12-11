@@ -9165,7 +9165,7 @@ class ResearchTests(unittest.TestCase):
                "q2": [("B2", "https://b.com#top", ""), ("C", "https://c.com", "")],
                "q3": [("D", "https://d.com", ""), ("A", "https://a.com/x", "")]}
 
-    def research(self, replies, request=None, results=None, fail=None, page=None):
+    def research(self, replies, request=None, results=None, fail=None, page=None, workers=None):
         """A research turn with canned searches (`results`: query -> results) and page reads (`fail`: url -> an exception
         to raise or None; `page`: url -> its text). The queries searched land in self.searched."""
         fetched, self.searched = [], []
@@ -9183,7 +9183,7 @@ class ResearchTests(unittest.TestCase):
             return results(query), ""
         with patch.object(orchestrator, "web_results", search), patch.object(orchestrator, "fetch_page", fetch):
             code, log, events, *_ = ChatTests().chat(request or {"worker": "planner", "messages": ChatTests.MSGS, "search": True, "research": True},
-                                                     {"planner": replies})
+                                                     {"planner": replies}, workers)
         return code, log, events, fetched
 
     def test_research_runs_one_gap_round_skips_failed_pages_and_cites_only_read_sources(self):
@@ -9280,6 +9280,50 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual((code, len(log)), (0, 5))
         for entry in log:
             self.assertNotIn("SECRET", json.dumps(entry))
+
+    FULL = {"worker": "planner", "messages": ChatTests.MSGS, "search": True, "research": True, "sandbox": {"full_access": True}}
+
+    def test_research_with_full_access_looks_at_this_pc_first(self):
+        ran = []
+        replies = [tool_call("run_command", command="nvidia-smi"), "- GPU: RTX 4090 (nvidia-smi)", '["q1"]', "- fact A", "- fact B", "[]",
+                   "Fact [1]. Your GPU is an RTX 4090 (this PC)."]
+        with patch.object(orchestrator, "run_unsandboxed", lambda cmd, shell, cwd, timeout: ran.append(cmd) or (0, "RTX 4090")):
+            code, log, events, _ = self.research(replies, self.FULL)
+        self.assertEqual((code, ran), (0, ["nvidia-smi"]))
+        self.assertTrue(log[0]["system"].endswith(orchestrator.RESEARCH_PC) and "PC ACCESS" in log[0]["system"])
+        self.assertIn("run_command", [t["function"]["name"] for t in log[0]["tools"]])
+        steps = [d.get("text") or d.get("name") for e, d in events if e in ("status", "tool")]
+        self.assertEqual(steps[:3], ["Looking at this PC…", "run_command", "Planning…"])  # one tool step, before planning
+        found = "ON THIS PC (found with your tools)\n- GPU: RTX 4090 (nvidia-smi)"
+        self.assertEqual(log[2]["system"], orchestrator.RESEARCH_PLAN)
+        for entry in (log[2], log[3], log[5], log[6]):  # plan, notes, gaps, report
+            self.assertIn(found, entry["input"])
+        self.assertTrue(log[-1]["system"].endswith(orchestrator.RESEARCH_REPORT + orchestrator.RESEARCH_PC_REPORT))
+        self.assertTrue(events[-1][1]["text"].startswith("Fact [1]. Your GPU is an RTX 4090 (this PC).\n\n## Sources\n1. [A]"))
+
+    def test_research_without_pc_access_or_findings_runs_as_before(self):
+        with patch.object(orchestrator, "run_unsandboxed", lambda *a: self.fail("ran a command")):
+            for request, replies in ((None, []), (self.FULL, ["NONE"])):  # no PC access; PC access but nothing here matters
+                _, log, events, _ = self.research([*replies, '["q1"]', "- fact A", "- fact B", "[]", "Fact [1]."], request)
+                log = log[len(replies):]  # the research's own calls: no tools, and the prompts of old
+                self.assertEqual(log[0]["system"], orchestrator.RESEARCH_PLAN)
+                self.assertTrue(log[-1]["system"].endswith(orchestrator.RESEARCH_REPORT))
+                self.assertFalse(any("ON THIS PC" in e["input"] or e["tools"] for e in log))
+                self.assertEqual([d["text"] for e, d in events if e == "status"][0], "Looking at this PC…" if replies else "Planning…")
+
+    def test_research_writes_from_pc_findings_when_no_page_reads(self):
+        for here, text in (("- Python 3.12 (python --version)", "You run Python 3.12 (this PC)."), ("NONE", "")):
+            _, log, events, _ = self.research([here, '["q1"]', "[]", "You run Python 3.12 (this PC)."], self.FULL, results=lambda query: [])
+            self.assertEqual(events[-1][1]["text"], text or "The research found no page it could read for this question. "
+                                                             "Try other words, or turn Research off.")
+
+    def test_research_pc_step_keeps_the_purposes_drops(self):
+        workers = [{"id": "rev1", "title": "Rev", "kind": "specialist", "description": "d", "system_prompt": "", "purpose": "review",
+                    "base_url": "http://x", "expected_model_contains": "m"}]
+        _, log, *_ = self.research([], {**self.FULL, "worker": "rev1"}, workers=workers)  # (rev1's replies are canned text)
+        names = [t["function"]["name"] for t in log[0]["tools"]]
+        self.assertIn("read_file", names)
+        self.assertFalse({"run_command", "write_file"} & set(names))
 
 
 class TandemTests(unittest.TestCase):
