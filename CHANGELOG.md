@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 3441378 — 2026-12-11
 ### Desktop App
 - Image models no longer have to live on the system drive: Settings > System has Image model folders (add several places to load image models from) and Image downloads (choose where image models download, or Reset to the default). The Images page's button now reads Add folder… and adds to the list.
 
