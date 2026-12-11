@@ -572,9 +572,12 @@ public partial class MainWindow
     private async Task LoadRoleAsync(string role, string title)
     {
         await LocalApiLoadDone();
-        if (_chatBusy || _process is not null || _loadingRole is not null || _workflowRoot is null || !SaveWorkerEditsFirst() || !RuntimeReady())
+        // Start with Basalt/Strata, or a Basalt/Strata worker: that server starts as a turn starts it (ReadyAgentAsync), not the
+        // engine's --load-role, which reads config.json's own (maybe long gone) GGUF
+        var server = ServerAgent(role);
+        if (_chatBusy || _process is not null || _loadingRole is not null || !SaveWorkerEditsFirst() || !server && (_workflowRoot is null || !RuntimeReady()))
             return;
-        if (!SyncCustomWorkers(new List<string>()))
+        if (!server && !SyncCustomWorkers(new List<string>()))
         {
             Toast("Not loaded: config.json could not be updated", "#FF667A");
             return;
@@ -594,26 +597,31 @@ public partial class MainWindow
         string? folder = null, temp = null, error = null;
         try
         {
-            var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out _);
-            (folder, temp) = (prepared.Path, prepared.IsTemp ? prepared.Path : null);
-            var info = LauncherLogic.BuildLoadRoleStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, role);
-            await FreeGpuForChatAsync(role);
-            ApplyRuntime(info);
-            using var process = new Process { StartInfo = info };
-            var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
-            process.OutputDataReceived += (_, a) => { if (a.Data is not null) output.Enqueue(a.Data); };
-            process.ErrorDataReceived += (_, a) => { if (a.Data is not null) output.Enqueue(a.Data); };
-            Log($"Loading {title} in {folder}");
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync();
-            foreach (var line in output)
-                Log(line);
-            if (process.ExitCode != 0)
-                error = output.LastOrDefault(l => l.StartsWith("ERROR:")) ?? $"the engine exited with code {process.ExitCode}";
+            if (server)
+                await ReadyAgentAsync(role); // throws why not
+            else
+            {
+                var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot!, CurrentWorkers(), out _);
+                (folder, temp) = (prepared.Path, prepared.IsTemp ? prepared.Path : null);
+                var info = LauncherLogic.BuildLoadRoleStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, role);
+                await FreeGpuForChatAsync(role);
+                ApplyRuntime(info);
+                using var process = new Process { StartInfo = info };
+                var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                process.OutputDataReceived += (_, a) => { if (a.Data is not null) output.Enqueue(a.Data); };
+                process.ErrorDataReceived += (_, a) => { if (a.Data is not null) output.Enqueue(a.Data); };
+                Log($"Loading {title} in {folder}");
+                process.Start();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                await process.WaitForExitAsync();
+                foreach (var line in output)
+                    Log(line);
+                if (process.ExitCode != 0)
+                    error = output.LastOrDefault(l => l.StartsWith("ERROR:")) ?? $"the engine exited with code {process.ExitCode}";
+            }
         }
-        catch (Exception x) when (x is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        catch (Exception x) when (x is IOException or InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             error = x.Message;
         }
