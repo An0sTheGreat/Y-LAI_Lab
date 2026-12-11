@@ -414,7 +414,12 @@ internal static class ImageGen
         [.. recipe.Files.Select((f, i) => i == 0 && localModel.Length > 0 ? localModel
             : Choices(f, localModel, folderFiles) is [var first, ..] choices
                 ? picks?.GetValueOrDefault(f.Flag) is { } pick && choices.Contains(pick, StringComparer.OrdinalIgnoreCase) ? pick : first
-            : LocalPath(modelsRoot, f))];
+            : DownloadedPath(modelsRoot, f, DownloadFolder.Length > 0 && modelsRoot == DownloadFolder ? DefaultModelsRoot : null))];
+
+    // A recipe file's download path in the root; a copy left in oldRoot (the default folder, downloaded before a chosen downloads
+    // folder) is used instead when the root has none, so it is not downloaded again.
+    public static string DownloadedPath(string root, ImageFile file, string? oldRoot) =>
+        LocalPath(root, file) is var path && oldRoot is not null && !File.Exists(path) && LocalPath(oldRoot, file) is var old && File.Exists(old) ? old : path;
 
     // The files in the models folder that can be one of a recipe's parts: by its Local pattern anywhere, or by its own file name
     // beside the main model (a hub download's <Save to>\<model>\ holds the model and its parts). Those nearest the main model first.
@@ -1103,6 +1108,11 @@ internal static class ImageGen
             {
                 DownloadFolder = @"D:\img";
                 Check(ModelsRoot == @"D:\img", "a chosen downloads folder is the models root");
+                var (newRoot, oldRoot, part) = (Path.Combine(folder, "new"), Path.Combine(folder, "old"), zi.Files[1]);
+                Directory.CreateDirectory(Path.GetDirectoryName(LocalPath(oldRoot, part))!);
+                File.WriteAllBytes(LocalPath(oldRoot, part), [1]);
+                Check(DownloadedPath(newRoot, part, oldRoot) == LocalPath(oldRoot, part) && DownloadedPath(newRoot, part, null) == LocalPath(newRoot, part) &&
+                    DownloadedPath(newRoot, zi.Files[0], oldRoot) == LocalPath(newRoot, zi.Files[0]), "a file left in the old downloads folder is used, not downloaded again");
                 DownloadFolder = "";
                 Check(ModelsRoot == DefaultModelsRoot && ModelsRoot == Path.Combine(AppSettings.DataRoot, "image-models"), "no downloads folder: the default models root");
             }

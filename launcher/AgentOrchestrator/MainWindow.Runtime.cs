@@ -272,16 +272,16 @@ public partial class MainWindow
     // Face cache), each with Remove, and Image downloads (AppSettings.ImageDownloadFolder; "" = <data>\image-models).
     private void ImageModelsFolder_Click(object sender, RoutedEventArgs e) => AddImageModelsFolder();
 
-    // Add folder… here and on the Images page: one more folder to find image models in; false = cancelled.
-    private bool AddImageModelsFolder()
+    // Add folder… here and on the Images page: one more folder to find image models in; null = cancelled.
+    private string? AddImageModelsFolder()
     {
         var dialog = new OpenFolderDialog { Title = "Folder with image models" };
         if (ImageModelsFolders.LastOrDefault(Directory.Exists) is { } last)
             dialog.InitialDirectory = last;
         if (dialog.ShowDialog(this) != true)
-            return false;
+            return null;
         SetImageModelsFolders([.. LauncherLogic.ModelFolders(_settings.ImageModelsFolder), dialog.FolderName]);
-        return true;
+        return dialog.FolderName;
     }
 
     private void SetImageModelsFolders(IEnumerable<string> folders)

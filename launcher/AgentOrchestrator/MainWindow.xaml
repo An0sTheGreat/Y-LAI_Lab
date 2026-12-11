@@ -2316,7 +2316,7 @@
                         <Button x:Name="ImageDownloadResetButton" Content="Reset" DockPanel.Dock="Right" Padding="11,6" Margin="6,0,0,0" VerticalAlignment="Center" Click="ImageDownloadReset_Click"
                         ToolTip="Download image models to the default folder again" />
                         <Button Content="Change…" Tag="ImageDownloadChange" DockPanel.Dock="Right" Padding="11,6" VerticalAlignment="Center" Click="ImageDownloadFolder_Click"
-                        ToolTip="Image models download here from now on; files already downloaded stay where they are" />
+                        ToolTip="Image models download here from now on; files already downloaded stay where they are and are still used" />
                         <TextBlock x:Name="ImageDownloadFolderText" VerticalAlignment="Center" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                         <TextBlock Text="Where image models and their parts download, from the Images page and Model Hub. Left on the default, Model Hub uses its own Save to folder." TextWrapping="Wrap"

@@ -127,7 +127,7 @@ public partial class MainWindow
     }
 
     // The folders the Installed view lists (with the cache) and, less the cache (HubDeleteRoots), the only ones a delete may touch.
-    private string[] HubModelFolders() => [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, .. ImageModelsFolders, ImageGen.ModelsRoot];
+    private string[] HubModelFolders() => [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, .. ImageModelsFolders, ImageGen.ModelsRoot, ImageGen.DefaultModelsRoot];
 
     // The Hugging Face cache is read-only here (the engine's downloads, linked blobs): the cache itself or a path inside it.
     internal static bool HubInCache(string path, string cache)

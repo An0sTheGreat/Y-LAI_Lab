@@ -366,8 +366,8 @@ public partial class MainWindow
         _imgFolderText = new TextBlock { Tag = "ImagesFolder" };
         var chooseFolder = SourceButton("Add folder…", "ImagesChooseFolder", () =>
         {
-            if (AddImageModelsFolder())
-                Toast(_imgLocal.Count == 0 ? "No image models in that folder" : $"{_imgLocal.Count} image model{(_imgLocal.Count == 1 ? "" : "s")} found");
+            if (AddImageModelsFolder() is { } added && _imgLocal.Count(m => m.Path.StartsWith(Path.TrimEndingDirectorySeparator(added) + "\\", StringComparison.OrdinalIgnoreCase)) is var n)
+                Toast(n == 0 ? "No image models in that folder" : $"{n} image model{(n == 1 ? "" : "s")} found");
         });
         chooseFolder.ToolTip = "Add a folder with image models you already have (searched with its subfolders); only image models are listed";
         // MODEL INFO band: per source, its note as a badge and its links at the right (shown with that source's panel)
