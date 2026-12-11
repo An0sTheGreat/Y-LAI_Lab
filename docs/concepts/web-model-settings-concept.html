@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web app: per-agent Model Settings (concept)</title>
+<!-- Self-contained: no web fonts or scripts are loaded; Geist is used when installed, else Segoe UI. -->
+<style>
+/* ---------- the web app's theme (launcher/AgentOrchestrator/web/styles.css) ---------- */
+:root {
+  color-scheme: dark;
+  --bg: #1E1E1E; --nav: #262626; --card: #303030; --field: #303030; --border: #3B3B3B; --deep: #181818;
+  --text: #F9F9F9; --muted: #9A9A9A;
+  --accent: #C0C0C0; --accent-light: #DCDCDC; --on-accent: #141414;
+  --green: #3DDC84; --warn: #E8A33D; --danger: #FF8A9B;
+  --r-ctl: 8px; --r-card: 14px; --r-small: 10px;
+  --font: Geist, "Segoe UI", system-ui, sans-serif; --mono: "Geist Mono", Consolas, ui-monospace, monospace;
+  --ios: cubic-bezier(.32, .72, 0, 1); --spring: cubic-bezier(.34, 1.36, .64, 1);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; min-height: 100vh; background: radial-gradient(120% 90% at 50% 0%, #191919 0%, #111 55%, #0b0b0b 100%); color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:disabled { cursor: default; }
+input, textarea, select { font: inherit; color: var(--text); }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; border-radius: 6px; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; } }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; }
+.ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* buttons, seg, switch (copied) */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--accent); color: var(--on-accent); border-radius: var(--r-ctl); padding: 8px 16px; font-weight: 600; font-size: 13px; transition: transform .18s var(--ios), opacity .2s, background .2s; }
+.btn.ghost { background: var(--card); color: var(--text); border: 1px solid var(--border); font-weight: 500; }
+.btn.tight { padding: 5px 11px; font-size: 12px; }
+.btn:disabled { opacity: .4; }
+.btn:not(:disabled):active, .iconbtn:active, .tab:active { transform: scale(.95); }
+.linkbtn { color: var(--text); font-size: 13px; padding: 6px 8px; border-radius: var(--r-ctl); }
+.linkbtn:disabled { color: #666; }
+.linkbtn:not(:disabled):hover, .iconbtn:hover { background: var(--card); }
+.iconbtn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); transition: transform .18s var(--ios), background .2s, color .2s; }
+.iconbtn[aria-pressed="true"] { color: var(--text); }
+.seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--field); border: 1px solid var(--border); border-radius: 10px; }
+.seg button { padding: 6px 12px; border-radius: 8px; font-size: 12.5px; color: var(--muted); font-weight: 500; white-space: nowrap; transition: background .25s var(--ios), color .2s; }
+.seg button.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .45); }
+.seg.small button { padding: 4px 9px; font-size: 11.5px; }
+.switch { width: 51px; height: 31px; border-radius: 16px; background: #48484a; position: relative; flex: none; transition: background .2s ease; }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 14px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.28), 0 1px 1px rgba(0,0,0,.16); transition: transform .17s var(--spring), width .12s var(--spring), height .12s var(--spring), top .12s var(--spring); }
+.switch:not(:disabled):active::after { width: 34px; height: 25px; top: 3px; }
+.switch.on { background: var(--accent); }
+.switch.on::after { transform: translateX(20px); }
+.switch.on:not(:disabled):active::after { transform: translateX(13px); }
+.switch.moved.on::after { animation: dropOn .26s linear; }
+.switch.moved:not(.on)::after { animation: dropOff .26s linear; }
+@keyframes dropOn { 0% { transform: translateX(0); } 30% { transform: translateX(1px); width: 37px; height: 23px; top: 4px; } 60% { transform: translateX(20px); } 76% { transform: translateX(22.5px); width: 24.5px; height: 28.5px; top: 1.25px; } 100% { transform: translateX(20px); } }
+@keyframes dropOff { 0% { transform: translateX(20px); } 30% { transform: translateX(9px); width: 37px; height: 23px; top: 4px; } 60% { transform: translateX(0); } 76% { width: 24.5px; height: 28.5px; top: 1.25px; } 100% { transform: translateX(0); } }
+
+/* text */
+.cap { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
+.secthead { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin: 16px 4px 6px; font-weight: 600; }
+.secthead small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.muted { color: var(--muted); font-size: 12px; line-height: 1.55; margin: 6px 0 0; }
+.muted b { color: var(--text); font-weight: 600; }
+.hint { color: var(--muted); font-size: 11.5px; margin: 4px 0 0; line-height: 1.45; }
+.between { display: flex; justify-content: space-between; font-size: 10.5px; margin: 2px 0 0; color: var(--muted); }
+.lab { display: block; font-size: 12.5px; font-weight: 600; margin: 0 0 5px; }
+
+/* fields: grey placeholder = the default; a typed value is bold; a changed one carries the accent edge */
+.in { width: 100%; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 8px 10px; font-size: 12.5px; outline: none; transition: border-color .2s, background-color .2s; resize: vertical; }
+.in:focus { border-color: #5c5c5c; }
+.in::placeholder { color: #7c7c7c; font-weight: 400; }
+.in:not(:placeholder-shown) { font-weight: 600; }
+.in.chg { border-color: var(--accent); background-color: #363636; }
+.in:disabled { opacity: .5; }
+select.in { appearance: none; -webkit-appearance: none; padding-right: 28px; cursor: pointer; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239A9A9A' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
+select.in option { background: var(--card); }
+.in.num { width: 120px; font-variant-numeric: tabular-nums; }
+.slider { width: 100%; accent-color: var(--accent); margin: 10px 0 0; height: 20px; }
+.selectrow { display: flex; align-items: center; gap: 8px; width: 100%; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); padding: 9px 11px; font-size: 13px; text-align: left; transition: border-color .2s; }
+.selectrow:hover { border-color: #5c5c5c; }
+.selectrow .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selectrow.chg { border-color: var(--accent); }
+.warnchip { flex: none; font-size: 11px; color: var(--warn); background: rgba(232, 163, 61, .12); border: 1px solid rgba(232, 163, 61, .35); border-radius: 20px; padding: 1px 8px; white-space: nowrap; }
+.rowline { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+.rowline:last-child { border-bottom: 0; }
+.rowline b { font-size: 13px; font-weight: 600; display: block; }
+.rowline small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+
+/* ---------- the stage: wide = the window; Phone = a 390 px frame (its transform keeps the sheet and toast inside it) ---------- */
+.device { container: app / inline-size; }
+body.frame .device { width: 390px; height: min(844px, calc(100vh - 40px)); margin: 20px auto; border: 10px solid #2b2b2b; border-radius: 42px; overflow: hidden; position: relative; transform: translateZ(0); background: var(--bg); box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+body.frame .scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
+.page { max-width: 1080px; margin: 0 auto; padding: 18px 24px 48px; animation: enter .38s var(--ios); }
+.page.still { animation: none; }
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+
+/* top bar */
+.scope { font-size: 12px; color: var(--muted); margin: 0 0 6px; display: flex; align-items: center; gap: 7px; }
+.scope i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.top { text-align: center; }
+.top h1 { font-size: 19px; font-weight: 600; margin: 4px 0 0; letter-spacing: -.01em; }
+.capsule { display: inline-flex; align-items: flex-end; gap: 16px; border: 1px solid var(--border); border-radius: 28px; padding: 10px 14px 10px 20px; margin: 12px auto 16px; position: relative; text-align: left; max-width: 100%; }
+.capsule .grp { min-width: 0; }
+.tabrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tabs { display: flex; gap: 2px; padding: 2px; background: var(--field); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; transition: background .25s var(--ios), color .2s, transform .18s var(--ios); }
+.tab:hover { color: var(--text); }
+.tab.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .45); }
+.tab i { width: 6px; height: 6px; border-radius: 50%; background: #5a5a5a; flex: none; }
+.tab i.run { background: var(--green); }
+.tab.dirty::after { content: '•'; color: var(--accent-light); margin-left: -2px; }
+.addbtn { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 1px dashed #555; color: var(--muted); font-size: 17px; line-height: 1; display: grid; place-items: center; transition: color .2s, border-color .2s, transform .18s var(--ios); }
+.addbtn:hover, .addbtn[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+.pop { position: absolute; right: 8px; top: calc(100% + 6px); z-index: 20; width: 220px; background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 10px 8px 8px; box-shadow: 0 16px 36px rgba(0,0,0,.55); transform-origin: top right; animation: popfade .2s, popin .3s var(--spring); }
+@keyframes popfade { from { opacity: 0; } }
+@keyframes popin { from { transform: scale(.92); } }
+.pop .cap { margin: 0 6px 6px; }
+.pop button { display: block; width: 100%; text-align: left; padding: 8px 8px; border-radius: var(--r-ctl); font-size: 13px; }
+.pop button small { display: block; color: var(--muted); font-size: 11px; }
+.pop button:hover { background: var(--field); }
+.confirm { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #3a3a3a; border: 1px solid #4a4a4a; border-radius: var(--r-card); padding: 10px 12px 10px 14px; margin: 0 0 12px; text-align: left; animation: popfade .25s; }
+.confirm span { flex: 1; min-width: 180px; font-size: 13px; font-weight: 600; }
+.confirm small { display: block; font-weight: 400; color: var(--muted); font-size: 11.5px; }
+
+/* the panel: one surface with sections split by lines (wide), a card per section (phone) */
+.panel { background: var(--nav); border: 1px solid var(--border); border-radius: 16px; }
+.sec { padding: 16px 20px; }
+.sec + .sec { border-top: 1px solid var(--border); }
+.band { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+.band .cap { margin: 0; }
+.engine { font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 6px; background: var(--field); border: 1px solid var(--border); color: var(--accent-light); }
+.inl { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.inl .in { width: 170px; }
+.from { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.grow { flex: 1; }
+.acts { display: flex; align-items: center; gap: 6px; }
+.unsaved { font-size: 11px; color: var(--accent-light); padding: 2px 8px; border: 1px solid var(--border); border-radius: 20px; }
+.vram { font-size: 12px; font-variant-numeric: tabular-nums; padding: 4px 10px; border-radius: 20px; background: var(--field); border: 1px solid var(--border); white-space: nowrap; cursor: help; }
+.vram b { font-weight: 600; }
+.vram.over { color: #FF667A; border-color: rgba(255, 102, 122, .4); }
+.foldhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fold { display: flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .09em; text-transform: uppercase; font-weight: 600; color: var(--text); padding: 3px 4px 3px 0; }
+.fold .tri { color: var(--muted); font-size: 10px; transition: transform .3s var(--ios); }
+.fold[aria-expanded="false"] .tri { transform: rotate(-90deg); }
+.foldbody { margin-top: 12px; animation: popfade .3s var(--ios); }
+.advsw { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.startrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.startrow + .startrow { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.05); }
+.startrow b { display: block; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; font-weight: 600; }
+.startrow small { display: block; font-size: 12px; color: var(--muted); }
+
+/* engine section */
+.mgrid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px 28px; align-items: start; }
+.ctxline { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
+.ctxline .lab { margin: 0; }
+.ctxbig { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-top: 18px; }
+.ctxbig .big { font-size: 24px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; display: block; text-align: right; line-height: 1.1; }
+.tc { display: flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+.subhead { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; }
+.subhead::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.subhead .cap { margin: 0; }
+.egrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 22px; }
+.egrid .f .in { width: 100%; }
+.erows { margin-top: 8px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 22px; }
+.erows .rowline { border-bottom: 0; }
+
+/* settings columns */
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.col { padding: 0 20px 8px; min-width: 0; }
+.col:nth-child(3n+1) { padding-left: 0; }
+.col:nth-child(3n) { padding-right: 0; }
+.col + .col:not(:nth-child(3n+1)) { border-left: 1px solid var(--border); }
+.col:nth-child(n+4) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.f { display: block; margin-bottom: 10px; }
+.f > span { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; }
+.f > small { display: block; font-size: 11px; color: var(--muted); margin: -2px 0 4px; }
+.note { margin-top: 12px; padding: 9px 12px; border: 1px dashed var(--border); border-radius: var(--r-ctl); }
+
+/* phone bottom bar (hidden wide) */
+.bottombar { display: none; }
+
+/* sheet, scrim, toast (copied, centred on a wide screen) */
+.scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 30; opacity: 0; pointer-events: none; transition: opacity .35s var(--ios); }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.sheet { position: fixed; left: 50%; bottom: 0; z-index: 45; width: min(560px, 100%); background: var(--nav); border: 1px solid var(--border); border-bottom: 0; border-radius: 20px 20px 0 0; padding: 8px 14px 18px; max-height: 82%; overflow-y: auto; transform: translate(-50%, 101%); visibility: hidden; transition: transform .45s var(--ios), visibility 0s linear .45s; }
+.sheet.open { transform: translate(-50%, 0); visibility: visible; box-shadow: 0 -18px 40px rgba(0, 0, 0, .5); transition: transform .45s var(--ios); }
+.grab { width: 38px; height: 4px; border-radius: 2px; background: #4a4a4a; margin: 2px auto 12px; }
+.sheethead { display: flex; align-items: baseline; justify-content: space-between; margin: 0 4px 10px; }
+.sheethead b { font-size: 15px; }
+.sheethead small { color: var(--muted); font-size: 11.5px; }
+.search { margin-bottom: 4px; }
+.mdlrow { display: flex; align-items: center; gap: 6px; border-radius: var(--r-ctl); }
+.mdlrow:hover, .mdlrow.on { background: var(--card); }
+.mdlmain { flex: 1; min-width: 0; text-align: left; padding: 8px 8px; border-radius: var(--r-ctl); }
+.mdlmain b { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mdlmain small { display: block; font-size: 11px; color: var(--muted); }
+.mdlrow.on .mdlmain b { color: var(--accent-light); font-weight: 600; }
+.mdlrow.off { opacity: .45; }
+.mdlrow.off:hover { background: none; }
+.star { width: 34px; height: 34px; border-radius: 8px; color: #6a6a6a; font-size: 15px; flex: none; }
+.star.on { color: var(--accent); }
+.star:hover { background: var(--field); }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); background: #3a3a3a; border: 1px solid #4a4a4a; color: var(--text); padding: 8px 14px; border-radius: 20px; font-size: 12px; z-index: 70; opacity: 0; pointer-events: none; transition: opacity .18s, transform .25s var(--ios); max-width: 82%; text-align: center; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- narrow (< 768 px): cards, chip row, stacked columns, sticky Revert/Save ---------- */
+@container app (max-width: 767px) {
+  .page { padding: 12px 12px 0; }
+  .top { text-align: left; }
+  .top h1 { font-size: 17px; }
+  .capsule { display: block; border: 0; padding: 0; margin: 10px 0 12px; }
+  .capsule .grp + .grp { margin-top: 10px; }
+  .capsule .seg { display: flex; }
+  .capsule .seg button { flex: 1; }
+  .tabs { background: none; border: 0; padding: 0; gap: 6px; flex: 1; }
+  .tab { border: 1px solid var(--border); border-radius: 16px; padding: 5px 11px; }
+  .tab.on { background: var(--card); border-color: var(--accent); box-shadow: none; }
+  .pop { right: 0; }
+  .panel { background: none; border: 0; border-radius: 0; }
+  .sec { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-card); padding: 13px 14px; margin-bottom: 10px; }
+  .sec + .sec { border-top: 1px solid var(--border); }
+  .band .inl { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 4px; }
+  .band .inl .in { width: 100%; }
+  .band .grow, .band .vram, .band .acts { display: none; }
+  .mgrid, .egrid, .erows, .cols { grid-template-columns: minmax(0, 1fr); }
+  .erows { gap: 0; }
+  .erows .rowline { border-bottom: 1px solid rgba(255,255,255,.05); }
+  .cols .col:nth-child(n) { padding: 0; border: 0; margin: 0; }
+  .cols .col:nth-child(n) + .col { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .ctxbig .big { font-size: 20px; }
+  .in.num { width: 104px; }
+  .bottombar { display: flex; align-items: center; gap: 8px; position: sticky; bottom: 0; z-index: 10; margin: 4px -12px 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: rgba(30, 30, 30, .92); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
+  .bottombar .grow { flex: 1; }
+  .toast { bottom: 76px; }
+}
+
+/* ---------- concept controls (not part of the design) ---------- */
+.ctl { position: fixed; top: 10px; right: 10px; z-index: 100; background: #121212; border: 1px dashed #555; border-radius: 12px; padding: 8px 10px; font-size: 11.5px; color: var(--muted); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.ctl summary { cursor: pointer; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; font-size: 10.5px; color: var(--warn); }
+.ctl[open] summary { margin-bottom: 8px; }
+.ctl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
+.ctl .btn { width: 100%; }
+@media (max-width: 500px) { .ctl { top: auto; bottom: 10px; right: 10px; } }
+</style>
+</head>
+<body>
+<details class="ctl" open>
+  <summary>Concept controls</summary>
+  <div class="ctl-row"><span>View</span><div class="seg small" id="cView"><button data-act="view" data-v="wide">Wide</button><button data-act="view" data-v="phone">Phone</button></div></div>
+  <div class="ctl-row"><span>Mode</span><div class="seg small" id="cMode"><button data-act="mode" data-v="remote">Remote</button><button data-act="mode" data-v="synced">Synced</button><button data-act="mode" data-v="local">Local</button></div></div>
+  <button class="btn ghost tight" data-act="reset">Reset demo</button>
+</details>
+
+<div class="device" id="device">
+  <div class="scroller" id="scroller"><main class="page" id="page"></main></div>
+  <div class="scrim" id="scrim" data-act="closeAll"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Choose a model"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+/* ---------- data ---------- */
+const PC = 'Desktop (primary)', GPU = 16;
+const MODELS = [
+  { n: 'Qwen3.8-27B-Instruct', q: 'Q4_K_M', s: 16.4, kv: .06, g: 'Text' },
+  { n: 'Qwen4-14B-Instruct', q: 'Q4_K_M', s: 10.2, kv: .05, g: 'Text' },
+  { n: 'Gemma-4-E4B-it', q: 'Q8_0', s: 4.9, kv: .02, g: 'Text' },
+  { n: 'Llama-4-Scout-17B-16E', q: 'IQ3_XXS', s: 12.6, kv: .04, g: 'Text' },
+  { n: 'Qwen4-VL-8B-Instruct', q: 'Q6_K', s: 7.1, kv: .035, g: 'Vision' },
+  { n: 'Gemma-4-12B-Vision', q: 'Q4_K_M', s: 8.0, kv: .04, g: 'Vision' },
+  { n: 'FLUX.2-dev', q: 'FP8', s: 12.0, g: 'Image' },
+  { n: 'Z-Image-Turbo', q: 'BF16', s: 12.3, g: 'Image' },
+];
+const MISSING = { n: 'Qwen3.8-27B-Uncensored', q: 'Q4_K_M', s: 15.9, kv: .06 }; // saved on LEAD, not on this PC: never listed
+const PACKS = [
+  ['Qwen4-35B-A3B-Unbound-NVFP4', ['DFlash 2']],
+  ['Qwen4-35B-A3B-ISTA-IQ3_XXS-abliterated', ['DFlash 2']],
+  ['Qwen4-35B-A3B-abliterated-Mix-33G', ['DFlash 2']],
+  ['Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS', ['MTP']],
+  ['Inkling-2-Mini-Unbound-v3.1-GSQ-RCO-IQ3_S-dspark', ['DSpark']],
+];
+const STRATA_MODELS = ['Preset default', 'Qwen4-14B-Instruct-AWQ', 'Gemma-4-12B-it-FP8', 'Llama-4-Scout-17B-FP8'];
+const PURPOSES = ['Default', 'Coding', 'Creative', 'Research', 'Images'];
+const PRESETS = {
+  'llama.cpp': { 'Lead 64K': { ctx: 65536, t: '0.35' }, 'Fast 16K': { ctx: 16384, t: '0.7' }, 'Long 128K': { ctx: 131072, t: '0.35' } },
+  Basalt: { 'Flash Next | 192K': { ctx: 196608, t: '0.6' }, 'Inkling Unbound | 192K': { ctx: 196608, t: '0.35' }, 'Qwen4 Unbound | 256K': { ctx: 262144, t: '0.35' } },
+  Strata: { 'Strata default': { ctx: 32768 }, 'Strata long': { ctx: 131072 } },
+  'Remote API': { 'DeepSeek chat': { ctx: 131072, t: '1.0' }, 'DeepSeek reasoner': { ctx: 65536, t: '0.6' } },
+};
+const F = {
+  Sampling: [['temperature', 'Temperature', '0.8'], ['top_p', 'Top P', '0.95'], ['top_k', 'Top K', '40'], ['min_p', 'Min P', '0.05'], ['repeat_penalty', 'Repetition penalty', '1.1'],
+    ['presence_penalty', 'Presence penalty', '0'], ['frequency_penalty', 'Frequency penalty', '0'], ['seed', 'Seed', 'random'], ['thinking', 'Thinking', ['on', 'off', 'auto']], ['effort', 'Reasoning effort', ['(default)', 'low', 'medium', 'high']]],
+  Output: [['reasoning_budget', 'Reasoning budget', 'auto'], ['max_tokens', 'Max tokens', 'auto'], ['stop', 'Stop strings', 'none', 'area']],
+  Other: [['max_tool_chars', 'Max tool call (characters)', 'no limit'], ['tool_calls', 'Tool calls per reply', '50']],
+  Memory: [['kv_type', 'KV cache type', ['f16 (default)', 'q8_0', 'q4_0']], ['gpu_layers', 'GPU layers', 'all'], ['cpu_moe', 'CPU MoE layers', '0']],
+  Speed: [['flash_attn', 'Flash attention', ['auto', 'on', 'off']], ['batch', 'Batch size', '2048']],
+  Server: [['port', 'Port', 'auto'], ['parallel', 'Parallel slots', '1']],
+};
+
+function mk(over) {
+  const a = { purpose: 'Default', preset: 'Custom', basalt: false, strata: false, model: 'Qwen4-14B-Instruct', source: 'local', api: { service: 'DeepSeek', model: 'deepseek-chat' }, ctx: 65536,
+    b: { pack: PACKS[0][0], vision: true, ctx: 196608, kv: 'fp16', spec: 4, drafter: 'DFlash 2', tableio: 'SSD', learn: true, relaxed: false, one: false, vramRes: 1, ramRes: 8 },
+    s: { model: 'Preset default', projection: true, ctx: 32768 }, sys: '', p: {} };
+  for (const k in over) ['api', 'b', 's'].includes(k) ? Object.assign(a[k], over[k]) : a[k] = over[k];
+  return a;
+}
+function seed() {
+  return [
+    mk({ id: 'lead', name: 'LEAD', run: true, model: MISSING.n, preset: 'Lead 64K', p: { temperature: '0.35', top_k: '64', min_p: '0.01', repeat_penalty: '1', reasoning_budget: '4096', max_tokens: '32768', tool_calls: '100' } }),
+    mk({ id: 'voice', name: 'VOICE', run: true, model: 'Gemma-4-E4B-it', ctx: 8192, preset: 'Custom', p: { temperature: '0.7', max_tokens: '512', thinking: 'off' } }),
+    mk({ id: 'ds', name: 'DeepSeek', run: false, source: 'api', ctx: 131072, preset: 'DeepSeek chat', purpose: 'Research', p: { temperature: '1.0' } }),
+    mk({ id: 'bq', name: 'Basalt | Qwen 3.8 FN', run: true, basalt: true, preset: 'Flash Next | 192K', b: { pack: PACKS[3][0], drafter: 'MTP' }, p: { temperature: '0.6', top_k: '20' } }),
+    mk({ id: 'bi', name: 'Basalt | Inkling 2', run: false, basalt: true, preset: 'Inkling Unbound | 192K', b: { pack: PACKS[4][0], drafter: 'DSpark', ctx: 196608, kv: 'fp8' }, p: { temperature: '0.35', top_k: '64', min_p: '0.01', repeat_penalty: '1', reasoning_budget: '4096', max_tokens: '32768', tool_calls: '100' } }),
+    mk({ id: 'w1', name: 'WORKER 1', run: false, strata: true, purpose: 'Coding', preset: 'Strata default', p: { temperature: '0.2' } }),
+  ];
+}
+
+/* ---------- state ---------- */
+const $ = s => document.querySelector(s);
+const page = $('#page'), sheet = $('#sheet'), scrim = $('#scrim'), toastEl = $('#toast');
+const clone = o => JSON.parse(JSON.stringify(o));
+const eq = (x, y) => x === y || (!!x && !!y && typeof x === 'object' && typeof y === 'object' && Object.keys({ ...x, ...y }).every(k => eq(x[k], y[k])));
+const get = (o, k) => k.split('.').reduce((x, y) => x == null ? x : x[y], o);
+function put(o, k, v) { const ks = k.split('.'), last = ks.pop(), t = ks.reduce((x, y) => x[y], o); if (v === '' && ks[0] === 'p') delete t[last]; else t[last] = v; }
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const fmt = n => Number(n || 0).toLocaleString('en-US');
+let S;
+function init() {
+  const agents = seed();
+  S = { agents, saved: Object.fromEntries(agents.map(a => [a.id, clone(a)])), cur: 'lead', mode: 'remote', view: S ? S.view : 'wide',
+    fold: { engine: true, sys: true, settings: true }, adv: false, sheet: false, q: '', pop: false, pending: null, lock: false, fav: new Set(['Qwen4-14B-Instruct']) };
+}
+const cur = () => S.agents.find(a => a.id === S.cur);
+const dirty = () => !eq(cur(), S.saved[S.cur]);
+const engine = a => a.basalt ? 'Basalt' : a.strata ? 'Strata' : a.source === 'api' ? 'Remote API' : 'llama.cpp';
+const ctxPath = a => a.basalt ? 'b.ctx' : a.strata ? 's.ctx' : 'ctx';
+const drafters = pack => (PACKS.find(p => p[0] === pack) || [0, []])[1];
+const modelOf = a => MODELS.find(m => m.n === a.model) || (a.model === MISSING.n && a.source === 'primary' ? MISSING : null);
+
+function vramInfo(a) {
+  let t, title;
+  if (a.basalt) { const kv = a.b.ctx / 1024 * (a.b.kv === 'fp16' ? .03 : .015); t = 5.8 + kv + (+a.b.vramRes || 0); title = `Attention ${(5.8).toFixed(1)} GB · KV ${kv.toFixed(1)} GB · reserve ${a.b.vramRes} GiB; experts use what is left`; }
+  else if (a.strata) { t = 8.6 + a.s.ctx / 1024 * .04 + (a.s.projection ? 1.1 : 0); title = 'Strata: weights, KV cache' + (a.s.projection ? ' and projection' : ''); }
+  else if (a.source === 'api') return { html: 'No GPU · Remote API', title: 'The service runs this model', over: false };
+  else { const m = modelOf(a); if (!m) return { html: '≈ — / ' + GPU + ' GB', title: 'No estimate: the model is not on this PC', over: false };
+    const kv = a.ctx / 1024 * m.kv; t = m.s + kv + .8; title = `Weights ${m.s} GB · KV ${kv.toFixed(1)} GB · compute 0.8 GB` + (a.source === 'primary' ? ` (on ${PC})` : ''); }
+  const over = t > GPU;
+  return { html: `VRAM <b>≈ ${t.toFixed(1)}</b> / ${GPU} GB`, title: title + (over ? ' · spills to RAM' : ' · fits'), over };
+}
+
+/* ---------- pieces ---------- */
+const opts = (list, v) => list.map(o => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}"${val === v ? ' selected' : ''}>${esc(lab)}</option>`; }).join('');
+const sw = (k, on, label, act = 'tog') => `<button class="switch${on ? ' on' : ''}" role="switch" aria-checked="${on}" aria-label="${esc(label)}" data-act="${act}" data-sk="${k}"></button>`;
+const seg = (k, v, list) => `<div class="seg">${list.map(([val, lab]) => `<button data-act="set" data-sk="${k}" data-v="${val}" class="${val === v ? 'on' : ''}" aria-pressed="${val === v}">${lab}</button>`).join('')}</div>`;
+const numIn = (k, v, min, max, step, label) => `<input class="in num" type="number" data-k="${k}" data-num min="${min}" max="${max}" step="${step}" value="${v}" aria-label="${esc(label)}">`;
+const range = (k, v, min, max, step, label) => `<input class="slider" type="range" data-k="${k}" data-num min="${min}" max="${max}" step="${step}" value="${v}" aria-label="${esc(label)}"><p class="between"><span>${fmt(min)}</span><span>${fmt(max)}</span></p>`;
+const foldHead = (f, title, right = '') => `<div class="foldhead"><button class="fold" data-act="fold" data-f="${f}" aria-expanded="${S.fold[f]}"><span class="tri" aria-hidden="true">▾</span>${title}</button>${right}</div>`;
+const LOCK = open => `<svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="${open ? 'M8 11V8a4 4 0 0 1 7.5-2' : 'M8 11V8a4 4 0 0 1 8 0v3'}"/></svg>`;
+
+function topBar(a) {
+  const scope = { remote: `Remote mode: these settings live on ${PC}.`, synced: `Synced from ${PC}: changes here reach every device.`, local: 'Local: these settings live on this PC.' }[S.mode];
+  const conn = S.mode === 'remote' ? 'remote' : 'local';
+  return `<header class="top">
+    <p class="scope"><i></i>${scope}</p>
+    <h1>Model Settings</h1>
+    <div class="capsule">
+      <div class="grp"><p class="cap">Connection</p><div class="seg">${[['local', 'Local'], ['remote', 'Remote PC']].map(([v, l]) => `<button data-act="conn" data-v="${v}" class="${v === conn ? 'on' : ''}" aria-pressed="${v === conn}">${l}</button>`).join('')}</div></div>
+      <div class="grp"><p class="cap">Target agent</p><div class="tabrow">
+        <div class="tabs" role="tablist" aria-label="Target agent">${S.agents.map(x => `<button class="tab${x.id === S.cur ? ' on' : ''}" role="tab" aria-selected="${x.id === S.cur}" data-act="tab" data-v="${x.id}" title="${x.run ? 'Running' : 'Idle'}"><i class="${x.run ? 'run' : ''}"></i>${esc(x.name)}</button>`).join('')}</div>
+        <button class="addbtn" data-act="addMenu" aria-label="Add worker" aria-haspopup="menu" aria-expanded="${S.pop}">+</button>
+      </div></div>
+      ${S.pop ? `<div class="pop" role="menu"><p class="cap">Add a worker for</p>${PURPOSES.slice(0, 4).map(p => `<button role="menuitem" data-act="addAgent" data-v="${p}">${p}<small>${{ Default: 'General help', Coding: 'Writes and fixes code', Creative: 'Stories and ideas', Research: 'Reads and sums up sources' }[p]}</small></button>`).join('')}</div>` : ''}
+    </div>
+  </header>
+  ${S.pending ? `<div class="confirm" role="alertdialog" aria-label="Discard changes?"><span>Discard changes?<small>${esc(a.name)} has unsaved changes. Switching to ${esc(S.agents.find(x => x.id === S.pending).name)} drops them.</small></span><button class="btn ghost tight" data-act="keep">Keep editing</button><button class="btn tight" data-act="discard">Discard</button></div>` : ''}`;
+}
+
+function band(a, eng) {
+  const names = Object.keys(PRESETS[eng]);
+  return `<section class="sec band" aria-label="Model presets">
+    <span class="cap">Model presets</span><span class="engine">${eng}</span>
+    <label class="inl">Purpose <select class="in" data-k="purpose"${S.lock ? ' disabled' : ''}>${opts(PURPOSES, a.purpose)}</select></label>
+    <label class="inl">Preset <select class="in" data-k="preset"${S.lock ? ' disabled' : ''}>${opts([...names, 'Custom'], names.includes(a.preset) ? a.preset : 'Custom')}</select></label>
+    ${S.mode === 'remote' ? `<span class="from">Presets come from ${PC}</span>` : ''}
+    <span class="grow"></span>
+    <span class="vram"></span>
+    <span class="acts"><span class="unsaved" hidden>Unsaved</span><button class="linkbtn" data-act="revert">Revert</button><button class="btn" data-act="save">Save</button>
+      <button class="iconbtn" data-act="lock" aria-pressed="${S.lock}" aria-label="${S.lock ? 'Unlock' : 'Lock'} preset" title="${S.lock ? 'Preset locked: Purpose and Preset can\'t change' : 'Lock the preset'}">${LOCK(!S.lock)}</button></span>
+  </section>`;
+}
+
+function startWith(a) {
+  return `<section class="sec" aria-label="Start with">
+    <div class="startrow"><div><b>Start with Basalt</b><small>${a.basalt ? 'This agent runs on Basalt, started with the settings below' : 'Runs on Basalt with these settings'}</small></div>${sw('basalt', a.basalt, 'Start with Basalt', 'engine')}</div>
+    <div class="startrow"><div><b>Start with Strata</b><small>${a.strata ? 'This agent runs on Strata, started with the settings below' : 'Runs on Strata with these settings'}</small></div>${sw('strata', a.strata, 'Start with Strata', 'engine')}</div>
+  </section>`;
+}
+
+function modelBody(a) {
+  const m = modelOf(a), missing = a.source === 'local' && !MODELS.some(x => x.n === a.model);
+  const quant = (m || (a.model === MISSING.n ? MISSING : {})).q || '—';
+  const left = a.source === 'api'
+    ? `<label class="f"><span>Service</span><select class="in" data-k="api.service">${opts(['DeepSeek', 'OpenAI', 'OpenRouter', 'Custom endpoint'], a.api.service)}</select></label>
+       <label class="f"><span>Model</span><input class="in" data-k="api.model" placeholder="model name" value="${esc(a.api.model)}"></label>
+       <p class="muted">Key is kept on ${PC}; it never reaches this device.</p>`
+    : `<p class="lab">Model</p><button class="selectrow" data-act="openPicker" aria-haspopup="dialog"><span class="name">${esc(a.model)}</span>${missing ? '<span class="warnchip">Not on this PC — pick another</span>' : ''}<svg class="ic" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+       <p class="muted">Quantization <b>${quant}</b> · comes with the model</p>`;
+  const srcNote = { local: 'Runs on this PC.', primary: `Runs on ${PC}; its models are listed.`, api: "Sends this worker's requests to an OpenAI-compatible endpoint." }[a.source];
+  return `<div class="mgrid">
+    <div>${left}</div>
+    <div><p class="cap">Model source</p>${seg('source', a.source, [['local', 'Local'], ['primary', 'Primary PC'], ['api', 'Remote API']])}<p class="muted">${srcNote}</p></div>
+  </div>
+  <div class="ctxline"><span class="lab">Context length</span>${numIn('ctx', a.ctx, 1024, 262144, 1024, 'Context length in tokens')}</div>
+  ${range('ctx', a.ctx, 1024, 262144, 1024, 'Context length')}`;
+}
+
+function basaltBody(a) {
+  const b = a.b, dr = drafters(b.pack);
+  return `<div class="mgrid">
+    <div><label class="lab" for="bpack">Model</label><select id="bpack" class="in" data-k="b.pack">${opts(PACKS.map(p => p[0]), b.pack)}</select><p class="hint">A .basalt model</p></div>
+    <div><span class="lab">Vision</span>${sw('b.vision', b.vision, 'Vision')}<p class="hint">${b.vision ? 'On: pictures are read when sent' : 'Off: pictures are not read'}</p></div>
+  </div>
+  <div class="ctxbig"><span class="lab">Context</span><div><b class="big" data-show="b.ctx">${fmt(b.ctx)}</b><label class="tc">tokens configured ${numIn('b.ctx', b.ctx, 1024, 1048576, 1024, 'Context tokens')}</label></div></div>
+  <p class="hint">How much text it remembers. More leaves less graphics memory for experts, so answers can be slower</p>
+  ${range('b.ctx', b.ctx, 1024, 1048576, 1024, 'Context')}
+  <div class="subhead"><span class="cap">Engine</span></div>
+  <div class="egrid">
+    <label class="f"><span>KV cache</span><select class="in" data-k="b.kv">${opts(['fp16', 'fp8', 'int8'], b.kv)}</select></label>
+    <label class="f"><span>Speculative tokens</span>${numIn('b.spec', b.spec, 0, 12, 1, 'Speculative tokens')}<small style="margin-top:4px">0 – 12; 0 turns drafting off</small></label>
+    <label class="f"><span>Drafter</span><select class="in" data-k="b.drafter">${opts(['None', ...dr], b.drafter)}</select><small style="margin-top:4px">This pack holds: ${dr.join(', ')}</small></label>
+    <div class="f"><span>Table I/O</span>${seg('b.tableio', b.tableio, [['SSD', 'SSD'], ['RAM', 'RAM']])}</div>
+    <label class="f"><span>VRAM reserve (GiB)</span>${numIn('b.vramRes', b.vramRes, 0, 8, .5, 'VRAM reserve GiB')}</label>
+    <label class="f"><span>RAM reserve (GiB)</span>${numIn('b.ramRes', b.ramRes, 0, 64, 1, 'RAM reserve GiB')}</label>
+  </div>
+  <div class="erows">
+    <div class="rowline"><div><b>Learn expert placement</b><small>Keeps the experts it uses most in VRAM</small></div>${sw('b.learn', b.learn, 'Learn expert placement')}</div>
+    <div class="rowline"><div><b>Relaxed drafting</b><small>Accepts close drafts: faster, a little looser</small></div>${sw('b.relaxed', b.relaxed, 'Relaxed drafting')}</div>
+    <div class="rowline"><div><b>One at a time</b><small>Answers one request before the next</small></div>${sw('b.one', b.one, 'One at a time')}</div>
+  </div>`;
+}
+
+function strataBody(a) {
+  return `<div class="mgrid">
+    <div><label class="lab" for="smodel">Model</label><select id="smodel" class="in" data-k="s.model">${opts(STRATA_MODELS, a.s.model)}</select><p class="hint">Preset default uses the model the Strata preset names</p></div>
+    <div class="rowline" style="padding-top:0"><div><b>Projection</b><small>Loads the vision projector so pictures can be read</small></div>${sw('s.projection', a.s.projection, 'Projection')}</div>
+  </div>
+  <div class="ctxline"><span class="lab">Context</span>${numIn('s.ctx', a.s.ctx, 1024, 262144, 1024, 'Context tokens')}</div>
+  ${range('s.ctx', a.s.ctx, 1024, 262144, 1024, 'Context')}`;
+}
+
+function fld([k, label, def, kind]) {
+  const v = cur().p[k] == null ? '' : cur().p[k];
+  if (Array.isArray(def)) return `<label class="f"><span>${label}</span><select class="in" data-k="p.${k}">${opts(def.map((o, i) => [i ? o : '', o]), v)}</select></label>`;
+  if (kind === 'area') return `<label class="f"><span>${label}</span><small>one per line, or comma separated</small><textarea class="in" rows="3" data-k="p.${k}" placeholder="${def}">${esc(v)}</textarea></label>`;
+  return `<label class="f"><span>${label}</span><input class="in" data-k="p.${k}" placeholder="${def}" value="${esc(v)}" autocomplete="off"></label>`;
+}
+
+function settings(a, eng) {
+  const llama = eng === 'llama.cpp', groups = ['Sampling', 'Output', 'Other'];
+  if (S.adv && llama) groups.push('Memory', 'Speed', 'Server');
+  const note = !S.adv || llama ? '' : eng === 'Remote API' ? 'Memory, speed and server don\'t apply: the service runs the model.'
+    : `Memory, speed and server are hidden: ${eng}'s settings above own them.`;
+  return `<section class="sec">${foldHead('settings', 'Settings', `<span class="advsw">Advanced ${sw('adv', S.adv, 'Advanced settings', 'adv')}</span>`)}
+    ${S.fold.settings ? `<div class="foldbody"><div class="cols">${groups.map(g => `<div class="col"><p class="cap" style="margin-top:4px">${g}</p>${F[g].map(fld).join('')}</div>`).join('')}</div>
+    ${note ? `<p class="muted note">${note}</p>` : ''}</div>` : ''}</section>`;
+}
+
+/* ---------- render ---------- */
+const fkey = el => el && (el.dataset.k ? 'k' + el.dataset.k + el.type : el.dataset.act ? 'a' + el.dataset.act + (el.dataset.v || el.dataset.sk || el.dataset.f || '') : null);
+function render(animate) {
+  const a = cur(), eng = engine(a), focus = page.contains(document.activeElement) ? fkey(document.activeElement) : null;
+  const title = a.basalt ? 'Basalt settings' : a.strata ? 'Strata settings' : 'Model';
+  page.classList.toggle('still', !animate);
+  if (animate) { page.style.animation = 'none'; void page.offsetWidth; page.style.animation = ''; }
+  page.innerHTML = topBar(a) + `<div class="panel">${band(a, eng)}${startWith(a)}
+    <section class="sec">${foldHead('engine', title)}${S.fold.engine ? `<div class="foldbody">${a.basalt ? basaltBody(a) : a.strata ? strataBody(a) : modelBody(a)}</div>` : ''}</section>
+    <section class="sec">${foldHead('sys', 'System prompt (chat)')}${S.fold.sys ? `<div class="foldbody"><p class="hint" style="margin:0 0 8px">Optional: added to this worker's instructions in the Chat view. Empty = none.</p><textarea class="in" rows="5" data-k="sys" aria-label="System prompt" placeholder="none">${esc(a.sys)}</textarea></div>` : ''}</section>
+    ${settings(a, eng)}</div>
+    <div class="bottombar"><span class="vram"></span><span class="grow"></span><span class="unsaved" hidden>Unsaved</span><button class="btn ghost" data-act="revert">Revert</button><button class="btn" data-act="save">Save</button></div>`;
+  if (focus) [...page.querySelectorAll('[data-k],[data-act]')].find(el => fkey(el) === focus)?.focus({ preventScroll: true });
+  light();
+}
+// After typing: no rebuild (focus and caret stay); mirrors, changed marks, dirty state and the estimate follow.
+function light(src) {
+  const a = cur(), sv = S.saved[S.cur], d = dirty();
+  page.querySelectorAll('[data-k]').forEach(el => {
+    const k = el.dataset.k, v = get(a, k);
+    if (el !== src && el.tagName === 'INPUT' && String(el.value) !== String(v == null ? '' : v)) el.value = v == null ? '' : v;
+    el.classList.toggle('chg', !eq(v, get(sv, k)));
+  });
+  page.querySelector('[data-act=openPicker]')?.classList.toggle('chg', a.model !== sv.model);
+  page.querySelectorAll('[data-show]').forEach(el => el.textContent = fmt(get(a, el.dataset.show)));
+  page.querySelectorAll('[data-act=save],[data-act=revert]').forEach(b => b.disabled = !d);
+  page.querySelectorAll('.unsaved').forEach(x => x.hidden = !d);
+  const vr = vramInfo(a);
+  page.querySelectorAll('.vram').forEach(x => { x.innerHTML = vr.html; x.title = vr.title; x.classList.toggle('over', vr.over); });
+  page.querySelector('.tab.on')?.classList.toggle('dirty', d);
+}
+function renderCtl() {
+  document.querySelectorAll('#cView button').forEach(b => b.classList.toggle('on', b.dataset.v === S.view));
+  document.querySelectorAll('#cMode button').forEach(b => b.classList.toggle('on', b.dataset.v === S.mode));
+  document.body.classList.toggle('frame', S.view === 'phone');
+}
+let tt;
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 2200); }
+
+/* ---------- the model picker sheet ---------- */
+function listHTML() {
+  const a = cur(), q = S.q.trim().toLowerCase();
+  const html = ['Text', 'Vision', 'Image'].map(g => {
+    const ms = MODELS.filter(m => m.g === g && m.n.toLowerCase().includes(q)).sort((x, y) => S.fav.has(y.n) - S.fav.has(x.n));
+    if (!ms.length) return '';
+    return `<p class="secthead">${g}${g === 'Image' ? '<small>used from Images, not here</small>' : ''}</p>` + ms.map(m => `<div class="mdlrow${m.n === a.model ? ' on' : ''}${g === 'Image' ? ' off' : ''}">
+      <button class="mdlmain" data-act="pick" data-v="${m.n}"${g === 'Image' ? ' disabled' : ''}><b>${m.n}</b><small>${m.q} · ${m.s.toFixed(1)} GB</small></button>
+      <button class="star${S.fav.has(m.n) ? ' on' : ''}" data-act="star" data-v="${m.n}" aria-pressed="${S.fav.has(m.n)}" aria-label="Favorite ${m.n}">${S.fav.has(m.n) ? '★' : '☆'}</button></div>`).join('');
+  }).join('');
+  return html || '<p class="muted" style="margin:12px 4px">No model matches.</p>';
+}
+function openSheet() {
+  S.sheet = true; S.q = '';
+  sheet.innerHTML = `<div class="grab"></div><div class="sheethead"><b>Choose a model</b><small>${cur().source === 'primary' ? 'On ' + PC : 'On this PC'}</small></div>
+    <input class="in search" id="q" type="search" placeholder="Search models" aria-label="Search models" autocomplete="off"><div id="mlist">${listHTML()}</div>`;
+  sheet.classList.add('open'); scrim.classList.add('on');
+  setTimeout(() => $('#q').focus({ preventScroll: true }), 60);
+}
+function closeOverlays() {
+  if (S.sheet) { S.sheet = false; sheet.classList.remove('open'); scrim.classList.remove('on'); page.querySelector('[data-act=openPicker]')?.focus({ preventScroll: true }); }
+  if (S.pop) { S.pop = false; render(); page.querySelector('[data-act=addMenu]')?.focus(); }
+}
+
+/* ---------- actions ---------- */
+function switchTo(id) {
+  if (id === S.cur) return;
+  if (dirty()) { S.pending = id; render(); page.querySelector('[data-act=discard]')?.focus(); return; }
+  S.cur = id; S.pending = null; render(true);
+}
+const A = {
+  view: t => { S.view = t.dataset.v; renderCtl(); render(true); },
+  mode: t => { S.mode = t.dataset.v; renderCtl(); render(); },
+  conn: t => { S.mode = t.dataset.v === 'remote' ? 'remote' : S.mode === 'remote' ? 'local' : S.mode; renderCtl(); render(); },
+  reset: () => { closeOverlays(); init(); renderCtl(); render(true); toast('Demo reset'); },
+  tab: t => switchTo(t.dataset.v),
+  keep: () => { S.pending = null; render(); },
+  discard: () => { const i = S.agents.findIndex(x => x.id === S.cur); S.agents[i] = clone(S.saved[S.cur]); S.cur = S.pending; S.pending = null; render(true); },
+  addMenu: () => { S.pop = !S.pop; render(); if (S.pop) page.querySelector('.pop button')?.focus(); },
+  addAgent: t => {
+    const n = S.agents.filter(x => /^WORKER \d+$/.test(x.name)).length + 1, a = mk({ id: 'w' + Date.now(), name: 'WORKER ' + n, run: false, purpose: t.dataset.v });
+    S.agents.push(a); S.saved[a.id] = clone(a); S.pop = false; toast(`Added WORKER ${n} (${t.dataset.v})`); switchTo(a.id);
+  },
+  revert: () => { const i = S.agents.findIndex(x => x.id === S.cur); S.agents[i] = clone(S.saved[S.cur]); render(); toast('Reverted'); },
+  save: () => { S.saved[S.cur] = clone(cur()); render(); toast('Saved to ' + cur().name + (S.mode === 'remote' ? ' on ' + PC : '')); },
+  lock: () => { S.lock = !S.lock; render(); toast(S.lock ? 'Preset locked' : 'Preset unlocked'); },
+  engine: t => {
+    const a = cur(), k = t.dataset.sk; a[k] = !a[k]; if (a[k]) a[k === 'basalt' ? 'strata' : 'basalt'] = false;
+    if (!(a.preset in PRESETS[engine(a)])) a.preset = 'Custom';
+    render(); moved(t);
+  },
+  tog: t => { const a = cur(), k = t.dataset.sk; put(a, k, !get(a, k)); render(); moved(t); },
+  adv: t => { S.adv = !S.adv; render(); moved(t); },
+  set: t => { put(cur(), t.dataset.sk, t.dataset.v); render(); },
+  fold: t => { S.fold[t.dataset.f] = !S.fold[t.dataset.f]; render(); },
+  openPicker: openSheet,
+  closeAll: closeOverlays,
+  pick: t => { cur().model = t.dataset.v; closeOverlays(); render(); },
+  star: t => { const n = t.dataset.v; S.fav.has(n) ? S.fav.delete(n) : S.fav.add(n); $('#mlist').innerHTML = listHTML(); $(`#mlist [data-act=star][data-v="${n}"]`)?.focus(); },
+};
+// A switch the screen redrew pours across like the one it replaced.
+function moved(t) { page.querySelector(`.switch[data-act="${t.dataset.act}"][data-sk="${t.dataset.sk}"]`)?.classList.add('moved'); }
+
+function onSelect(t) {
+  const a = cur(), k = t.dataset.k, v = t.value;
+  if (k === 'preset') {
+    a.preset = v; const pv = PRESETS[engine(a)][v];
+    if (pv) { put(a, ctxPath(a), pv.ctx); if (pv.t) a.p.temperature = pv.t; toast('Preset ' + v + ' applied'); }
+  } else if (k === 'b.pack') {
+    a.b.pack = v; const d = drafters(v);
+    if (!['None', ...d].includes(a.b.drafter)) { a.b.drafter = d[0]; toast('Drafter set to ' + d[0] + ': the only one this pack holds'); }
+  } else put(a, k, v);
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]');
+  if (S.pop && !e.target.closest('.pop,[data-act="addMenu"]')) { S.pop = false; render(); }
+  if (t && !t.disabled && A[t.dataset.act]) A[t.dataset.act](t, e);
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'q') { S.q = t.value; $('#mlist').innerHTML = listHTML(); return; }
+  if (!t.dataset.k || t.tagName === 'SELECT') return;
+  let v = t.value;
+  if (t.dataset.num != null) { if (v === '') return; v = +v; }
+  put(cur(), t.dataset.k, v); light(t);
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.tagName === 'SELECT' && t.dataset.k) { onSelect(t); render(); }
+  else if (t.dataset.k && t.dataset.num != null) { put(cur(), t.dataset.k, Math.min(+t.max, Math.max(+t.min, t.value === '' ? +t.min : +t.value))); render(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (S.sheet || S.pop) closeOverlays();
+  else if (S.pending) A.keep();
+});
+
+init(); renderCtl(); render(true);
+</script>
+</body>
+</html>
