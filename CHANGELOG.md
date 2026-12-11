@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## c0e938a — 2026-12-11
 ### Web App
 - An agent's model page now works like the desktop's Model Settings: agent tabs, a presets bar with Revert and Save, Start with Basalt or Strata with their own settings (pick the .basalt model, Vision, Context and the engine rows; each change saves as Custom), the chat system prompt, and Settings in Sampling / Output / Other columns with Advanced. On a phone the same sections stack, with Revert and Save at the bottom.
 - The model list shows only models still on the PC, and an agent whose saved model is gone says so.
