@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO;
 using System.Net.Http;
 using System.Text;
@@ -58,10 +58,11 @@ public partial class MainWindow
     private async Task<List<PickerEntry>> WebLocalEntries()
     {
         var (version, folder, hub) = await Dispatcher.InvokeAsync(() => (_localModelsVersion, _settings.ModelsFolder ?? "", LauncherLogic.HubCache()));
-        if (_webLocal is { } cached && cached.Version == version && cached.Folder == folder && cached.Hub == hub)
+        if (_webLocal is { } cached && cached.Version == version && cached.Folder == folder && cached.Hub == hub
+            && await Task.Run(() => cached.Entries.All(e => File.Exists(e.File)))) // a file deleted outside the app changes no version
             return cached.Entries;
         var choices = await FetchModelChoicesAsync();
-        var entries = await Task.Run(() => DescribeChoices(choices, folder, hub));
+        var entries = await Task.Run(() => DescribeChoices(choices, folder, hub).Where(e => File.Exists(e.File)).ToList()); // only files on disk
         _webLocal = (version, folder, hub, entries);
         return entries;
     }
@@ -123,10 +124,12 @@ public partial class MainWindow
         List<ModelPreset>? shared;
         try { shared = await WebPrimaryPresets(role); }
         catch (Exception e) when (WebNetFailure(e)) { shared = []; } // ponytail: the primary PC unreachable lists no presets; the preset routes say why
-        return await WebWithWorker(role, (s, bases, _) => (200, WebWorkerBody(s, bases, entries, shared)));
+        var packs = await WebStartPacksAsync(role);
+        return await WebWithWorker(role, (s, bases, _) => (200, WebWorkerBody(s, bases, entries, shared, packs)));
     }
 
-    private object WebWorkerBody(WebWorkerState s, Dictionary<string, string> bases, List<PickerEntry> entries, List<ModelPreset>? shared)
+    // UI thread (inside WebWithWorker's act); packs: Start with's, read off it (WebStartPacksAsync).
+    private object WebWorkerBody(WebWorkerState s, Dictionary<string, string> bases, List<PickerEntry> entries, List<ModelPreset>? shared, List<object> packs)
     {
         var (card, r, shown) = (s.Card, s.Remote, ModelOptions.Prefill(s.Current, bases));
         var (path, variant, file) = (s.Load?["model_path"]?.ToString(), s.Load?["gguf_variant"]?.ToString(), s.Load?["gguf_file"]?.ToString());
@@ -135,7 +138,9 @@ public partial class MainWindow
         return new
         {
             role = card.Role, title = card.Title, followsMain = s.FollowsMain, source = WebSource(r), // custom: the object below, null for a built-in
-            model = new { name = card.ModelName, quant = card.Quant, label },
+            // missing: the saved model's file is not among the models on this PC's disk
+            model = new { name = card.ModelName, quant = card.Quant, label,
+                missing = r is null && path is not null && !entries.Any(e => e.Choice.LoadPath == path && (file is null || e.Choice.File == file)) },
             remote = r is null ? null : new
             {
                 service = RemoteCatalog.ServiceFor(r.BaseUrl)?.Id ?? "custom", baseUrl = r.BaseUrl, model = r.Model, keyEnv = r.KeyEnv, hasKey = WebHasKey(r.KeyEnv),
@@ -150,32 +155,140 @@ public partial class MainWindow
                 apiOnly = ModelOptions.ApiOnly.Contains(x.Option.Key), load = x.Option.Target == "auto_load", // hidden for a Remote API worker, as on the desktop
             }).ToList(),
             custom = card.IsCustom ? new { kind = card.Config.Kind, description = card.Config.Description, systemPrompt = card.Config.SystemPrompt } : null,
+            chatSystemPrompt = card.IsCustom || s.FollowsMain ? null : s.Role?["chat_system_prompt"]?.ToString() ?? "", // SYSTEM PROMPT (CHAT); null: not offered (a custom worker's is in custom)
             presets = WebPresetsBody(s, shown, shared),
             purpose = Purposes.Of(card.Config.Purpose).Id, // the Purpose select: these items, as the desktop header's
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }),
-            startWith = WebStartWith(card.Role), // Start with Basalt / Strata
+            startWith = WebStartWith(card.Role, packs), // Start with Basalt / Strata
         };
     }
 
-    // Start with Basalt / Strata (MainWindow.StartWith.cs): the kind, the preset ("": Custom), whether it was deleted, and the presets.
-    private object WebStartWith(string role)
+    // The save's chatSystemPrompt (roles.<role>.chat_system_prompt, blank removes it); null when the phone didn't send one.
+    private static string? WebChatPrompt(JsonElement body) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty("chatSystemPrompt", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : null;
+
+    // Start with Basalt / Strata (MainWindow.StartWith.cs): the kind, the preset ("": Custom), whether it was deleted, and the presets;
+    // basalt / strata: the settings it starts with while on (BASALT / STRATA SETTINGS' rows); packs: the Model row's, the agent's
+    // saved pack kept when gone (WebStartPacksAsync, none unless Basalt is on); engine: the engine rows are this PC's (as /api/basalt);
+    // strata.engineOptions: Strata's Engine rows (Strata.EngineOptions, as the desktop's StrataRows; "" is the default). UI thread.
+    private object WebStartWith(string role, List<object> packs)
     {
         var on = StartOf(role);
+        var b = WebStartBasaltOf(role);
+        var t = on?.Kind == "strata" ? on.Strata ?? _settings.StartWith[role].Strata ?? StrataChoices() : null;
         return new
         {
             kind = on?.Kind ?? "", preset = on is null ? "" : _settings.StartWith[role].Preset, deleted = on?.Deleted == true,
             presets = new { basalt = BasaltPresetList().Select(p => p.Name).ToList(), strata = _settings.StrataPresets.Select(p => p.Name).ToList() },
+            basalt = b is null ? null : new { pack = b.Pack, context = b.Context, kv = b.Kv, spec = b.Spec, vision = b.Vision, uncensored = b.Uncensored, oneAtATime = b.OneAtATime,
+                ramReserve = b.RamReserve, kvResident = b.KvResident, residentGib = b.ResidentGib, vramReserve = b.VramReserve, pleIo = b.PleIo, drafter = b.Drafter,
+                learnPlacement = b.LearnPlacement, relaxedDrafting = b.RelaxedDrafting },
+            strata = t is null ? null : new { vision = t.Vision, projection = t.Projection, context = t.Context, engine = t.Engine, model = t.Model,
+                models = _strataModels.Select(m => new { id = m.Value, name = m.Name }).ToList(),
+                engineOptions = Strata.EngineOptions.Select(o => new { key = o.Key, label = o.Name, kind = "Choice", choices = o.Values, @default = o.Default, help = o.Hint }).ToList() },
+            packs,
+            engine = _settings.ShareHost.Length == 0,
         };
     }
 
-    // POST /api/worker/{role}/startwith {kind, preset?}: as the desktop's switches and preset list (SetStartWith); 400 with why.
-    private (int, object) WebSaveStartWith(RoleCard card, JsonElement body)
+    // The Basalt settings the agent starts with (null: it doesn't start with Basalt). UI thread.
+    private BasaltPreset? WebStartBasaltOf(string role) =>
+        StartOf(role) is { Kind: "basalt" } on ? on.Basalt ?? _settings.StartWith[role].Basalt ?? BasaltChoices() : null;
+
+    // Start with's packs, their files read off the UI thread; none unless the agent starts with Basalt (the Model row is only then shown).
+    private async Task<List<object>> WebStartPacksAsync(string role)
+    {
+        var (b, connected) = await Dispatcher.InvokeAsync(() => (WebStartBasaltOf(role), _settings.ShareHost.Length > 0));
+        if (b is null)
+            return [];
+        var packs = await BasaltPackListAsync();
+        return await Task.Run(() => WebPacks(packs, b.Pack, connected));
+    }
+
+    // POST /api/worker/{role}/startwith {kind, preset?, basalt?, strata?}: as the desktop's switches and preset list (SetStartWith);
+    // basalt / strata: a row changed by hand, saved as Custom (StartWithPanel's wire). 400 with why.
+    private async Task<(int, object)> WebSaveStartWith(string role, JsonElement body)
+    {
+        var packs = await BasaltPackListAsync();
+        var (status, result) = await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound : WebSetStartWith(card, body, packs));
+        if (status != 200)
+            return (status, result);
+        var packList = await WebStartPacksAsync(role);
+        return (200, new { ok = true, startWith = await Dispatcher.InvokeAsync(() => WebStartWith(role, packList)) });
+    }
+
+    private (int, object) WebSetStartWith(RoleCard card, JsonElement body, IReadOnlyList<string> packs)
     {
         string? Text(string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-        if (SetStartWith(card.Role, Text("kind") ?? "", Text("preset")) is { } error)
+        var kind = Text("kind") ?? "";
+        var rows = body.ValueKind == JsonValueKind.Object ? body.EnumerateObject().Where(x => x.Name is "basalt" or "strata").ToList() : [];
+        if (rows.Count == 0)
+        {
+            if (SetStartWith(card.Role, kind, Text("preset")) is { } error)
+                return (400, new { error });
+        }
+        else if (rows is not [{ Value.ValueKind: JsonValueKind.Object } row] || row.Name != kind)
+            return (400, new { error = "Send the settings of the kind that is on" });
+        else if (_settings.StartWith.GetValueOrDefault(card.Role) is not { } w || w.Kind != kind)
+            return (400, new { error = $"Start with {(kind == "basalt" ? "Basalt" : "Strata")} is off" });
+        else if ((kind == "basalt" ? WebStartBasalt(card.Role, w, row.Value, packs) : WebStartStrata(card.Role, w, row.Value)) is { } error)
             return (400, new { error });
         WebRefreshTab(card);
-        return (200, new { ok = true, startWith = WebStartWith(card.Role) });
+        return WebOk;
+    }
+
+    // A Basalt row changed by hand: the agent's settings with the given ones (each one the rows offer), Custom. null, or why not.
+    // A connected PC starts the primary's Basalt with the primary's engine settings (as /api/basalt's start): only the pack, vision
+    // and context are taken, the engine rows ignored.
+    private string? WebStartBasalt(string role, StartWith w, JsonElement o, IReadOnlyList<string> packs)
+    {
+        var connected = _settings.ShareHost.Length > 0;
+        if (connected)
+            o = JsonSerializer.SerializeToElement(o.EnumerateObject().Where(x => x.Name is "pack" or "vision" or "context").ToDictionary(x => x.Name, x => x.Value));
+        var from = StartOf(role)?.Basalt ?? w.Basalt ?? BasaltChoices();
+        var pack = o.TryGetProperty("pack", out _) ? WebField(o, "pack") : from.Pack;
+        if (!packs.Contains(pack, StringComparer.OrdinalIgnoreCase) && pack != from.Pack)
+            return "That model is not one of the Basalt models";
+        if (WebBasaltChoice(o, pack, from) is not { } b || o.TryGetProperty("pleIo", out _) && !Basalt.PleIos.Contains(WebField(o, "pleIo")))
+            return "A setting is not one the PC offers";
+        (b.PleIo, b.Drafter) = (WebField(o, "pleIo") is { Length: > 0 } io ? io : from.PleIo, o.TryGetProperty("drafter", out _) ? WebField(o, "drafter") : from.Drafter);
+        (b.LearnPlacement, b.RelaxedDrafting) = (WebBool(o, "learnPlacement") ?? from.LearnPlacement, WebBool(o, "relaxedDrafting") ?? from.RelaxedDrafting);
+        // a drafter the pack lacks is refused at start: given, or the pack changed, it must be one the pack holds
+        if (!connected && (o.TryGetProperty("drafter", out _) || o.TryGetProperty("pack", out _)) && b.Drafter.Length > 0 && !WebDrafters(pack).Contains(b.Drafter))
+            return "That pack has no such drafter";
+        (w.Preset, w.Basalt) = ("", b);
+        _settings.Save();
+        return null;
+    }
+
+    // A Strata row changed by hand, as WebStartBasalt: the context, model and engine rows each one the rows offer.
+    private string? WebStartStrata(string role, StartWith w, JsonElement o)
+    {
+        var t = Copy(StartOf(role)?.Strata ?? w.Strata ?? StrataChoices());
+        t.Name = "";
+        if (o.TryGetProperty("context", out var c))
+        {
+            if (c.ValueKind != JsonValueKind.Number || !c.TryGetInt32(out var size) || !Strata.Contexts.Contains(size))
+                return "That context length is not one Strata offers";
+            t.Context = size;
+        }
+        if (o.TryGetProperty("model", out var m))
+        {
+            if (m.ValueKind != JsonValueKind.String || m.GetString() is { Length: > 0 } mv && !Strata.IsModel(mv))
+                return "That is not a Strata model";
+            t.Model = m.GetString()!;
+        }
+        if (o.TryGetProperty("engine", out var e))
+        {
+            if (e.ValueKind != JsonValueKind.Object || e.EnumerateObject().Any(x => x.Value.ValueKind != JsonValueKind.String
+                    || !Strata.EngineOptions.Any(opt => opt.Key == x.Name && (x.Value.GetString() == "" || opt.Values.Contains(x.Value.GetString())))))
+                return "An engine setting is not one Strata offers";
+            t.Engine = e.EnumerateObject().Where(x => x.Value.GetString() != "").ToDictionary(x => x.Name, x => x.Value.GetString()!);
+        }
+        (t.Vision, t.Projection) = (WebBool(o, "vision") ?? t.Vision, WebBool(o, "projection") ?? t.Projection);
+        (w.Preset, w.Strata) = ("", t);
+        _settings.Save();
+        return null;
     }
 
     // POST /api/worker/{role}/load: the picker's Load, as the desktop's (LoadRoleAsync): 202 while it loads, 409 while a reply, run or
@@ -205,8 +318,9 @@ public partial class MainWindow
             "remote" => await WebSaved(role, await Dispatcher.InvokeAsync(() => WebApplyRemote(role, body))),
             "preset/apply" or "preset/save" or "preset/delete" => await WebPreset(role, action["preset/".Length..], body),
             "load" => await Dispatcher.InvokeAsync(() => CardFor(role) is { } card ? WebLoadWorker(card) : WebNotFound),
-            "remove" or "rename" or "shown" or "startwith" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
-                : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : action == "startwith" ? WebSaveStartWith(card, body) : WebShowWorker(card, body)),
+            "startwith" => await WebSaveStartWith(role, body),
+            "remove" or "rename" or "shown" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
+                : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : WebShowWorker(card, body)),
             "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
             "vram" => await WebWithWorker(role, (s, bases, gguf) => WebVram(s, bases, gguf, body)),
             "model" => await WebPickModel(role, WebField(body, "label")),
@@ -330,7 +444,7 @@ public partial class MainWindow
         try
         {
             errors = SaveWorkerModel(card, s.Path, s.Role, fields, null, s.Remote, s.Remote, bases, edit,
-                card.IsCustom || s.FollowsMain ? "" : s.Role!["chat_system_prompt"]?.ToString() ?? "", card.IsCustom && s.Remote is null ? gguf.Meta : null, purpose);
+                card.IsCustom || s.FollowsMain ? "" : WebChatPrompt(body) ?? s.Role!["chat_system_prompt"]?.ToString() ?? "", card.IsCustom && s.Remote is null ? gguf.Meta : null, purpose);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
         {
@@ -911,8 +1025,69 @@ public partial class MainWindow
                 || await Send("/api/worker/planner/startwith", """{"kind":"strata","preset":""}""") is not { Status: 200 } sw || sw.Body?["startWith"]?["kind"]?.ToString() != "strata"
                 || AppSettings.Load().StartWith.GetValueOrDefault("planner") is not { Kind: "strata", Preset: "" }
                 || (await Send("/api/worker/planner")).Body?["startWith"]?["kind"]?.ToString() != "strata"
-                || (await Send("/api/worker/planner/startwith", """{"kind":""}""")).Status != 200 || AppSettings.Load().StartWith.ContainsKey("planner"))
+                || (await Send("/api/worker/planner/startwith", """{"kind":""}""")).Status != 200 || AppSettings.Load().StartWith.ContainsKey("planner")
+                || (await Send("/api/worker/planner")).Body?["startWith"]?["packs"] is not JsonArray { Count: 0 }) // no packs read while Basalt is off
                 return Fail("Start with from the phone");
+            // Custom rows from the phone: the agent's Basalt settings and the packs with their drafters (a pack without a drafter
+            // section has none), a changed row saved as Custom, a drafter the pack lacks refused; the saved pack kept when gone; Strata alike
+            var (packsDir, startWas, shareWas) = (_settings.BasaltModelsDir, _settings.StartWith, _settings.ShareHost);
+            var packDir = Path.Combine(AppSettings.DataRoot, "smoke-packs");
+            try
+            {
+                Directory.CreateDirectory(packDir);
+                var (plain, dm) = (Path.Combine(packDir, "Qwen4-plain.basalt"), Path.Combine(packDir, "Qwen4-dmtp.basalt"));
+                Basalt.WriteTestPack(plain, "qwen4exp");
+                Basalt.WriteTestPack(dm, "qwen4exp", vision: true, dmtp: true);
+                _settings.BasaltModelsDir = packDir;
+                var mine = BasaltChoices(dm);
+                (mine.Name, mine.Drafter) = ("", "");
+                _settings.StartWith = new() { ["planner"] = new StartWith { Kind = "basalt", Basalt = mine } };
+                static List<string> Drafters(JsonNode? sw, string pack) =>
+                    [.. sw?["packs"]?.AsArray().FirstOrDefault(x => x?["path"]?.ToString() == pack)?["drafters"]?.AsArray().Select(x => x!.ToString()) ?? ["none"]];
+                var bs = (await Send("/api/worker/planner")).Body?["startWith"];
+                static JsonNode? Pack(JsonNode? sw, string pack) => sw?["packs"]?.AsArray().FirstOrDefault(x => x?["path"]?.ToString() == pack);
+                if (bs?["basalt"]?["pack"]?.ToString() != dm || Drafters(bs, plain).Count != 0 || !Drafters(bs, dm).SequenceEqual(["dmtp"]) || bs["engine"]?.GetValue<bool>() != true
+                    || Pack(bs, plain)?["takesDrafter"]?.GetValue<bool>() != true || Pack(bs, plain)?["vision"]?.GetValue<bool>() != false || Pack(bs, dm)?["vision"]?.GetValue<bool>() != true)
+                    return Fail($"the agent's Basalt settings: {bs?.ToJsonString()}");
+                var spec = await Send("/api/worker/planner/startwith", """{"kind":"basalt","basalt":{"spec":8}}""");
+                if (spec.Status != 200 || _settings.StartWith["planner"] is not { Preset: "", Basalt: { Spec: 8 } kept } || kept.Pack != dm || spec.Body?["startWith"]?["basalt"]?["spec"]?.GetValue<int>() != 8)
+                    return Fail($"a Basalt row saved as Custom: {spec.Status} {spec.Body}");
+                var lacks = await Send("/api/worker/planner/startwith", JsonSerializer.Serialize(new { kind = "basalt", basalt = new { pack = plain, drafter = "dmtp" } }));
+                var holds = await Send("/api/worker/planner/startwith", JsonSerializer.Serialize(new { kind = "basalt", basalt = new { drafter = "dmtp" } }));
+                if (lacks.Status != 400 || holds.Status != 200 || _settings.StartWith["planner"].Basalt is not { Drafter: "dmtp" } held || held.Pack != dm
+                    || (await Send("/api/worker/planner/startwith", """{"kind":"basalt","basalt":{"spec":5}}""")).Status != 400)
+                    return Fail($"a drafter the pack lacks, or a spec not offered: {lacks.Status} {holds.Status}");
+                var gonePack = Path.Combine(packDir, "gone", "Gone.basalt");
+                _settings.StartWith["planner"].Basalt!.Pack = gonePack;
+                var gp = (await Send("/api/worker/planner")).Body?["startWith"]?["packs"]?.AsArray();
+                if (gp?.LastOrDefault()?["path"]?.ToString() != gonePack || gp.Last()!["missing"]?.GetValue<bool>() != true || gp.Count(x => x?["missing"]?.GetValue<bool>() == true) != 1
+                    || (await Send("/api/worker/planner/startwith", """{"kind":"basalt","basalt":{"spec":2}}""")).Status != 200 || _settings.StartWith["planner"].Basalt?.Pack != gonePack)
+                    return Fail($"the agent's pack not on this PC: {gp?.ToJsonString()}");
+                // a connected PC: the engine rows are the primary's, so ignored (a spec not offered, an unknown drafter); vision still saved
+                var visionWas = _settings.StartWith["planner"].Basalt!.Vision;
+                _settings.ShareHost = "startwith-smoke.invalid";
+                var cp = await Send("/api/worker/planner/startwith", JsonSerializer.Serialize(new { kind = "basalt", basalt = new { spec = 5, drafter = "nope", vision = !visionWas } }));
+                _settings.ShareHost = shareWas;
+                if (cp.Status != 200 || _settings.StartWith["planner"].Basalt is not { Spec: 2, Drafter: "dmtp" } cb || cb.Vision == visionWas)
+                    return Fail($"engine rows from a connected PC: {cp.Status} {cp.Body}");
+                if ((await Send("/api/worker/planner/startwith", """{"kind":"strata","strata":{"context":4096}}""")).Status != 400
+                    || (await Send("/api/worker/planner/startwith", """{"kind":"strata","preset":""}""")).Status != 200)
+                    return Fail("Strata rows while Basalt is on");
+                var size = Strata.Contexts[0];
+                var st = await Send("/api/worker/planner/startwith", JsonSerializer.Serialize(new { kind = "strata", strata = new { context = size, engine = new { parallel = "2" } } }));
+                if (st.Status != 200 || _settings.StartWith["planner"] is not { Preset: "", Strata: { } custom2 } || custom2.Context != size || custom2.Engine.GetValueOrDefault("parallel") != "2"
+                    || st.Body?["startWith"]?["strata"]?["models"] is not JsonArray || st.Body["startWith"]?["strata"]?["context"]?.GetValue<int>() != size
+                    || st.Body["startWith"]?["strata"]?["engineOptions"] is not JsonArray { Count: > 0 } eo || eo[0]?["choices"] is not JsonArray { Count: > 0 }
+                    || st.Body["startWith"]?["packs"] is not JsonArray { Count: 0 }
+                    || (await Send("/api/worker/planner/startwith", """{"kind":"strata","strata":{"engine":{"parallel":"3"}}}""")).Status != 400)
+                    return Fail($"a Strata row saved as Custom: {st.Status} {st.Body}");
+            }
+            finally
+            {
+                (_settings.BasaltModelsDir, _settings.StartWith, _settings.ShareHost) = (packsDir, startWas, shareWas);
+                _settings.Save();
+                try { Directory.Delete(packDir, true); } catch (IOException) { }
+            }
             // Load: refused while another load works (no real load is started here)
             _loadingRole = "planner";
             var busyLoad = (await Send("/api/worker/planner/load", "{}")).Status;
@@ -957,6 +1132,24 @@ public partial class MainWindow
                     return Fail($"favorite {on}");
             if ((await Send("/api/favorites", """{"kind":"other","id":"x","on":true}""")).Status != 400)
                 return Fail("a bad favorite was not 400");
+            // Only models on disk: a hub repo left with lock files only is not listed; a model deleted outside the app (no version
+            // change) leaves the list, and the worker saved on it says its model is missing
+            var hubDir = Path.Combine(AppSettings.DataRoot, "smoke-hub");
+            Directory.CreateDirectory(Path.Combine(hubDir, ".locks", "models--org--Gone-GGUF"));
+            File.WriteAllText(Path.Combine(hubDir, ".locks", "models--org--Gone-GGUF", "x.lock"), "");
+            Directory.CreateDirectory(Path.Combine(hubDir, "models--org--Gone-GGUF", "refs"));
+            var gone = Path.Combine(models, "smoke-gone.gguf");
+            File.WriteAllBytes(gone, [0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0]);
+            _localModelsVersion++; // as the app's own download does
+            static List<string> Labels(JsonNode? body) => [.. body?["models"]?.AsArray().Select(x => x?["label"]?.ToString() ?? "") ?? []];
+            var withGone = Labels((await Send("/api/models/local")).Body);
+            var picked = await Send(w + "/model", """{"label":"smoke-gone"}""");
+            if (!withGone.Contains("smoke-gone") || withGone.Any(x => x.Contains("Gone-GGUF")) || picked.Body?["worker"]?["model"]?["missing"]?.GetValue<bool>() != false)
+                return Fail($"models on disk: [{string.Join(", ", withGone)}], picked {picked.Status} {picked.Body?["worker"]?["model"]}");
+            File.Delete(gone);
+            var afterDelete = Labels((await Send("/api/models/local")).Body);
+            if (afterDelete.Contains("smoke-gone") || (await Send(w)).Body?["model"]?["missing"]?.GetValue<bool>() != true)
+                return Fail($"a model deleted outside the app: listed [{string.Join(", ", afterDelete)}], or not missing on its worker");
 
             _chatBusy = true;
             try
