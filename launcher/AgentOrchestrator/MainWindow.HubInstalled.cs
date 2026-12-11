@@ -127,7 +127,7 @@ public partial class MainWindow
     }
 
     // The folders the Installed view lists (with the cache) and, less the cache (HubDeleteRoots), the only ones a delete may touch.
-    private string[] HubModelFolders() => [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, ImageModelsFolder, ImageGen.ModelsRoot];
+    private string[] HubModelFolders() => [.. LauncherLogic.ModelFolders(_settings.ModelsFolder), _settings.HubDownloadFolder, .. ImageModelsFolders, ImageGen.ModelsRoot];
 
     // The Hugging Face cache is read-only here (the engine's downloads, linked blobs): the cache itself or a path inside it.
     internal static bool HubInCache(string path, string cache)
@@ -145,7 +145,7 @@ public partial class MainWindow
     // Scans off the UI thread; the switch's count and the list follow.
     private void HubRescanInstalled()
     {
-        var (folders, imageFolders) = (HubModelFolders(), new[] { ImageModelsFolder, _settings.HubDownloadFolder });
+        var (folders, imageFolders) = (HubModelFolders(), ImageModelsFolders.Append(_settings.HubDownloadFolder).ToArray());
         var (cache, images, picks, off) = (LauncherLogic.HubCache(), _settings.ImageGen, new Dictionary<string, Dictionary<string, string>>(_settings.ImageParts), _settings.ImageLoraOff.ToHashSet());
         _hubInstalled = Task.Run(() =>
         {

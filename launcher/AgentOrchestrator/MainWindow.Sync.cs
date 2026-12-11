@@ -219,7 +219,7 @@ public partial class MainWindow
     [
         "WindowLeft", "WindowTop", "WindowWidth", "WindowHeight", "WindowMaximized", "DetailsWidth", "SidebarCollapsed", "SidebarSectionsCollapsed", "TodoCollapsed", // window layout
         "LastProject", "LastConversation", "SelectedWorker", "BrowserUrl", "BrowserOpen", "RemoteHelpShown", "Once", // where the app left off
-        "ImageModelsFolder", "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
+        "ImageModelsFolder", "ImageDownloadFolder", "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
         "LocalApiPort", "WebAppPort", "ProfilePicture", // ports are fixed or set by the app; the picture is on the Profile page, synced as a record
         "Microphone", "CallMicMode", // voice page and call bar
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements

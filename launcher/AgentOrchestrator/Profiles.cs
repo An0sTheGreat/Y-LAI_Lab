@@ -15,7 +15,7 @@ internal static class Profiles
     [
         "WindowLeft", "WindowTop", "WindowWidth", "WindowHeight", "WindowMaximized", "DetailsWidth", "SidebarCollapsed",
         "LastProject", "LastConversation", "SelectedWorker",
-        "ModelsFolder", "ImageModelsFolder", "HubDownloadFolder",
+        "ModelsFolder", "ImageModelsFolder", "ImageDownloadFolder", "HubDownloadFolder",
         "ShareModels", "ShareHost", "LocalApi", "LocalApiPort", "WebAppOn", "WebAppPort",
         "Microphone", "CallMicMode", "PushToTalkKey",
         "ComputerApps",

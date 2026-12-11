@@ -1320,6 +1320,8 @@ public partial class MainWindow
     {
         if (_hubSelected is not { } m || _hubVariant is not { } v)
             return;
+        if (_hubRecipe is not null)
+            EnsureImageDownloadFolder(); // the plan's roots below
         if (_hubRecipe is null)
             HubStartDownload(m, _hubSha, v);
         else if (HubImagePlan() is { } plan)

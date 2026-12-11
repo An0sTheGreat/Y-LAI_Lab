@@ -74,7 +74,12 @@ internal static class ImageGen
     public const int MaxBatch = 20; // the Images page's Images list and a shared run's cap (orchestrator.py's IMAGE_MAX_COUNT for the chat's)
     public static string RuntimeFolder => Path.Combine(AppSettings.DataRoot, "sd.cpp");
     public static string ServerPath => Path.Combine(RuntimeFolder, "sd-server.exe");
-    public static string ModelsRoot => Path.Combine(AppSettings.DataRoot, "image-models");
+    // Where image models download: the chosen folder (AppSettings.ImageDownloadFolder, set by MainWindow) when set, else <data>\image-models.
+    public static string DownloadFolder { get; set; } = "";
+    public static string DefaultModelsRoot => Path.Combine(AppSettings.DataRoot, "image-models");
+    public static string ModelsRoot => DownloadFolder.Length > 0 ? DownloadFolder : DefaultModelsRoot;
+    // The folders image models load from: AppSettings.ImageModelsFolder joined by ';' (one path from before is one folder); none = the cache.
+    public static string[] ModelFolders(string setting, string cache) => LauncherLogic.ModelFolders(setting) is { Length: > 0 } folders ? folders : [cache];
     public static string ImagesFolder => Path.Combine(AppSettings.DataRoot, "images");
     public const string ReleaseUrl = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest";
 
@@ -1092,6 +1097,18 @@ internal static class ImageGen
                 "a picked quant is the recipe's main file, its parts the same");
             SetQuant(zi.Id, null);
             Check(ReferenceEquals(Recipes[0], zi), "no quant: the shipped recipe");
+            // the image downloads folder: a chosen one is the models root, cleared is the default again; several load-from folders
+            var downloadWas = DownloadFolder;
+            try
+            {
+                DownloadFolder = @"D:\img";
+                Check(ModelsRoot == @"D:\img", "a chosen downloads folder is the models root");
+                DownloadFolder = "";
+                Check(ModelsRoot == DefaultModelsRoot && ModelsRoot == Path.Combine(AppSettings.DataRoot, "image-models"), "no downloads folder: the default models root");
+            }
+            finally { DownloadFolder = downloadWas; }
+            Check(ModelFolders(@"D:\a; E:\b ;", @"C:\cache").SequenceEqual([@"D:\a", @"E:\b"]) && ModelFolders(@"D:\a", @"C:\cache").SequenceEqual([@"D:\a"]) &&
+                ModelFolders("", @"C:\cache").SequenceEqual([@"C:\cache"]), "image model folders: each of a ';' list, one path as before, none = the cache");
         }
         finally { Directory.Delete(folder, recursive: true); }
         Check(Size("16:9", 1024, 32) == (1024, 576) && Size("16:9", 1024, 64) == (1024, 576), "16:9 at 1024");

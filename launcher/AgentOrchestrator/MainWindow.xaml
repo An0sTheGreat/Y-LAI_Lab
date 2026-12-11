@@ -2305,6 +2305,23 @@
                         <TextBlock Text="GGUF files are found in the Hugging Face cache (where Hugging Face downloads go) and in these folders, with their subfolders." TextWrapping="Wrap"
                         Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
+                        <!-- Image model folders and Image downloads (MainWindow.Runtime.cs ShowImageFolders) -->
+                        <TextBlock Text="Image model folders" FontWeight="SemiBold" Margin="0,14,0,6" />
+                        <StackPanel x:Name="ImageModelsFoldersList" Tag="ImageModelsFoldersList" />
+                        <Button Content="Add folder…" Tag="ImageModelsFolderAdd" HorizontalAlignment="Left" Padding="11,6" Margin="0,4,0,0" Click="ImageModelsFolder_Click" />
+                        <TextBlock Text="Image models are found in these folders, with their subfolders; with none added, in the Hugging Face cache." TextWrapping="Wrap"
+                        Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <TextBlock Text="Image downloads" FontWeight="SemiBold" Margin="0,14,0,6" />
+                        <DockPanel>
+                        <Button x:Name="ImageDownloadResetButton" Content="Reset" DockPanel.Dock="Right" Padding="11,6" Margin="6,0,0,0" VerticalAlignment="Center" Click="ImageDownloadReset_Click"
+                        ToolTip="Download image models to the default folder again" />
+                        <Button Content="Change…" Tag="ImageDownloadChange" DockPanel.Dock="Right" Padding="11,6" VerticalAlignment="Center" Click="ImageDownloadFolder_Click"
+                        ToolTip="Image models download here from now on; files already downloaded stay where they are" />
+                        <TextBlock x:Name="ImageDownloadFolderText" VerticalAlignment="Center" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                        <TextBlock Text="Where image models and their parts download. In Model Hub, a Save to folder you chose comes first." TextWrapping="Wrap"
+                        Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
+                        <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Code engine (MainWindow.Pi.cs): who runs a Code turn's agent loop -->
                         <TextBlock Text="Code engine" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Margin="0,32,0,0" />
                         <RadioButton x:Name="EngineBuiltinRadio" GroupName="CodeEngine" Content="Built-in" Margin="0,14,0,8" Checked="CodeEngine_Checked" />
