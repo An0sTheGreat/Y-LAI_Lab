@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Inkling 2 starts in Basalt with int8 K/V by default (was fp8), as Basalt 0.7.3's community preset runs it. A saved preset keeps its own K/V.
+
 ## 4ef1884 — 2026-12-10
 ### Desktop App
 - A model run in Basalt (such as Inkling 2) offers the effort levels its own chat template takes, read from the Basalt pack: Off through Max for Inkling 2.

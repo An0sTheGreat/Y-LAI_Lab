@@ -100,7 +100,7 @@ internal static class Basalt
     {
         "qwen4exp" when name.Contains("Flash-Next", StringComparison.OrdinalIgnoreCase) => new() { Kv = "int8", KvResident = 32768, RamReserve = 0, ResidentGib = GuardOffCap, Spec = 4, OneAtATime = true },
         "qwen4exp" => new() { Kv = "int8", KvResident = 32768, RamReserve = DefaultRamReserve, Spec = 12, OneAtATime = true },
-        "inkling2" => new() { Kv = "fp8", Spec = 4, Vision = true },
+        "inkling2" => new() { Kv = "int8", Spec = 4, Vision = true },
         _ => null,
     };
 
@@ -377,7 +377,7 @@ internal static class Basalt
 
         Assert(Defaults("qwen4exp", "Qwen3.8-Flash-Next-IQ3") is { Kv: "int8", KvResident: 32768, RamReserve: 0, ResidentGib: 35, Spec: 4, OneAtATime: true }
             && Defaults("qwen4exp", "Qwen4-35B") is { Kv: "int8", KvResident: 32768, RamReserve: 4096, ResidentGib: 0, Spec: 12, OneAtATime: true }
-            && Defaults("inkling2", "Inkling") is { Kv: "fp8", Spec: 4, Vision: true } && Defaults(null, "x") is null && Defaults("gemma4", "g") is null, "the family defaults");
+            && Defaults("inkling2", "Inkling") is { Kv: "int8", Spec: 4, Vision: true } && Defaults(null, "x") is null && Defaults("gemma4", "g") is null, "the family defaults");
         Assert(ServeArgs("p", 1, 2, false, false, "k8v5")[8] == "k8v5" && ServeArgs("p", 1, 2, false, false, "q4_0")[8] == "q4_0", "the 4- and 5-bit kv formats pass");
 
         Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")
