@@ -12,24 +12,46 @@ public partial class MainWindow
     {
         if (_settings.ShareHost.Length > 0 && !_basaltPolling)
             await BasaltPollAsync();
-        return (200, WebBasaltState(await BasaltPackListAsync()));
+        return (200, await WebBasaltStateAsync());
     }
 
     // BasaltPackList off the UI thread: the phone asks every few seconds and this PC's list is a recursive scan.
     private Task<IReadOnlyList<string>> BasaltPackListAsync() =>
         _settings.ShareHost.Length > 0 ? Task.FromResult(_basaltPacks) : Task.Run(() => Basalt.FindPacks(BasaltModelsDir));
 
-    private object WebBasaltState(IReadOnlyList<string> packs) => new
+    // The state with the packs, their files read off the UI thread.
+    private async Task<object> WebBasaltStateAsync()
+    {
+        var packs = await BasaltPackListAsync();
+        var connected = _settings.ShareHost.Length > 0;
+        return WebBasaltState(packs, await Task.Run(() => WebPacks(packs, null, connected)));
+    }
+
+    // The packs as the phone lists them, then saved (an agent's pack) when not among them, as the desktop's rows add it.
+    // kv: the formats the pack's model takes; defaults: its family's engine settings for a Custom start (the PC popover's)
+    // refusal: Uncensored is offered for it (a Flash Next pack with its refusal file here); drafters: the --drafter ids the pack
+    // holds (a pack without one is refused at start); takesTableIo, flashNext: its family's own rows; missing: saved, not on this PC
+    private static List<object> WebPacks(IReadOnlyList<string> packs, string? saved, bool connected) =>
+    [
+        .. packs.Select(p => (Path: p, Missing: false))
+            .Concat(saved is { Length: > 0 } && !packs.Contains(saved, StringComparer.OrdinalIgnoreCase) ? [(saved, true)] : [])
+            .Select(p => (p.Path, p.Missing, Arch: Basalt.PackArch(p.Path), Name: Basalt.PackName(p.Path)))
+            .Select(p => new { path = p.Path, name = p.Name, kv = Basalt.KvFormats(p.Arch), refusal = !connected && Basalt.RefusalFile(p.Path) is not null,
+                defaults = Basalt.Defaults(p.Arch, p.Name) is { } d ? WebBasaltEngine(d) : null, drafters = WebDrafters(p.Path),
+                takesTableIo = Basalt.TakesTableIo(p.Arch, p.Name), flashNext = Basalt.FlashNext(p.Arch, p.Name), missing = p.Missing }),
+    ];
+
+    // The pack's drafters, as Basalt.ServeArgs passes them: a family that takes one, a section the pack holds (or can't be read).
+    private static List<string> WebDrafters(string pack) =>
+        [.. Basalt.Drafters.Where(d => d.Length > 0 && Basalt.TakesDrafter(Basalt.PackArch(pack), Basalt.PackName(pack)) && Basalt.PackHas(pack, Basalt.DrafterSection(d)) != false)];
+
+    private object WebBasaltState(IReadOnlyList<string> packs, List<object> packList) => new
     {
         state = _basaltState,
         error = _basaltError,
         model = _basaltModel,
         pack = _basaltState != "off" ? _basaltPack : _settings.BasaltPack, // off: the last choice, as the PC's popover shows it
-        // kv: the formats the pack's model takes; defaults: its family's engine settings for a Custom start (the PC popover's)
-        // refusal: Uncensored is offered for it (a Flash Next pack with its refusal file here)
-        packs = packs.Select(p => (Path: p, Arch: Basalt.PackArch(p))).Select(p => new { path = p.Path, name = Basalt.PackName(p.Path), kv = Basalt.KvFormats(p.Arch),
-            refusal = _settings.ShareHost.Length == 0 && Basalt.RefusalFile(p.Path) is not null,
-            defaults = Basalt.Defaults(p.Arch, Basalt.PackName(p.Path)) is { } d ? WebBasaltEngine(d) : null }),
+        packs = packList,
         engine = _settings.ShareHost.Length == 0, // a connected PC starts the primary's Basalt with the primary's engine settings (no rows)
         saved = WebBasaltEngine(new() { Kv = _settings.BasaltKv, KvResident = _settings.BasaltKvResident, Spec = _settings.BasaltSpec, OneAtATime = _settings.BasaltOneAtATime,
             RamReserve = _settings.BasaltRamReserve, ResidentGib = _settings.BasaltResidentGib, VramReserve = _settings.BasaltVramReserve }),
@@ -47,18 +69,20 @@ public partial class MainWindow
 
     // The engine rows of a start or a save: each a listed value (kv one the pack's model takes), a missing one the saved one; the
     // RAM guard off with Auto for the experts gets the 35 GB cap, as the popover. null: a value not offered.
-    private BasaltPreset? WebBasaltChoice(JsonElement body, string pack)
+    // from: the saved values a missing one keeps (null: the pill's).
+    private BasaltPreset? WebBasaltChoice(JsonElement body, string pack, BasaltPreset? from = null)
     {
+        from ??= BasaltChoices();
         int Int(string key, int saved, int[] list) => body.TryGetProperty(key, out var v) ? v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) && list.Contains(n) ? n : -1 : saved;
-        var kv = WebField(body, "kv") is { Length: > 0 } k ? k : _settings.BasaltKv;
+        var kv = WebField(body, "kv") is { Length: > 0 } k ? k : from.Kv;
         var p = new BasaltPreset
         {
-            Pack = pack, Kv = kv, Vision = WebBool(body, "vision") ?? _settings.BasaltVision, OneAtATime = WebBool(body, "oneAtATime") ?? _settings.BasaltOneAtATime,
-            Context = Int("context", _settings.BasaltContext, Basalt.Contexts),
-            KvResident = Int("kvResident", _settings.BasaltKvResident, Basalt.KvResidents), Spec = Int("spec", _settings.BasaltSpec, Basalt.Specs),
-            RamReserve = Int("ramReserve", _settings.BasaltRamReserve, [.. Basalt.RamReserves.Select(gb => gb * 1024)]),
-            ResidentGib = Int("residentGib", _settings.BasaltResidentGib, Basalt.ResidentGibs), VramReserve = Int("vramReserve", _settings.BasaltVramReserve, Basalt.VramReserves),
-            Uncensored = WebBool(body, "uncensored") ?? _settings.BasaltUncensored, // a switch only: the refusal file is always this PC's own
+            Pack = pack, Kv = kv, Vision = WebBool(body, "vision") ?? from.Vision, OneAtATime = WebBool(body, "oneAtATime") ?? from.OneAtATime,
+            Context = Int("context", from.Context, Basalt.Contexts),
+            KvResident = Int("kvResident", from.KvResident, Basalt.KvResidents), Spec = Int("spec", from.Spec, Basalt.Specs),
+            RamReserve = Int("ramReserve", from.RamReserve, [.. Basalt.RamReserves.Select(gb => gb * 1024)]),
+            ResidentGib = Int("residentGib", from.ResidentGib, Basalt.ResidentGibs), VramReserve = Int("vramReserve", from.VramReserve, Basalt.VramReserves),
+            Uncensored = WebBool(body, "uncensored") ?? from.Uncensored, // a switch only: the refusal file is always this PC's own
         };
         if (body.TryGetProperty("uncensored", out var u) && u.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             return null;
@@ -106,7 +130,7 @@ public partial class MainWindow
                 _settings.BasaltPreset = name;
             }
             _settings.Save();
-            return (200, WebBasaltState(await BasaltPackListAsync()));
+            return (200, await WebBasaltStateAsync());
         }
         if (action == "start" && _basaltState == "off")
         {
@@ -148,7 +172,7 @@ public partial class MainWindow
             await BasaltPressAsync(); // not off: the press stops it
         return action == "start" && _basaltState == "off"
             ? (500, new { error = _basaltError.Length > 0 ? _basaltError : "Basalt did not start" })
-            : (200, WebBasaltState(await BasaltPackListAsync()));
+            : (200, await WebBasaltStateAsync());
     }
 
     // --basalt-smoke, after BasaltSmoke: the phone's GET and POST start and stop Basalt through the pill's code (fake seams).
