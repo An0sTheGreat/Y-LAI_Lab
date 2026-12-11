@@ -155,12 +155,17 @@ public partial class MainWindow
                 apiOnly = ModelOptions.ApiOnly.Contains(x.Option.Key), load = x.Option.Target == "auto_load", // hidden for a Remote API worker, as on the desktop
             }).ToList(),
             custom = card.IsCustom ? new { kind = card.Config.Kind, description = card.Config.Description, systemPrompt = card.Config.SystemPrompt } : null,
+            chatSystemPrompt = card.IsCustom || s.FollowsMain ? null : s.Role?["chat_system_prompt"]?.ToString() ?? "", // SYSTEM PROMPT (CHAT); null: not offered (a custom worker's is in custom)
             presets = WebPresetsBody(s, shown, shared),
             purpose = Purposes.Of(card.Config.Purpose).Id, // the Purpose select: these items, as the desktop header's
             purposes = Purposes.All.Select(p => new { id = p.Id, name = p.Name, description = p.Description }),
             startWith = WebStartWith(card.Role, packs), // Start with Basalt / Strata
         };
     }
+
+    // The save's chatSystemPrompt (roles.<role>.chat_system_prompt, blank removes it); null when the phone didn't send one.
+    private static string? WebChatPrompt(JsonElement body) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty("chatSystemPrompt", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : null;
 
     // Start with Basalt / Strata (MainWindow.StartWith.cs): the kind, the preset ("": Custom), whether it was deleted, and the presets;
     // basalt / strata: the settings it starts with while on (BASALT / STRATA SETTINGS' rows); packs: the Model row's, the agent's
@@ -415,7 +420,7 @@ public partial class MainWindow
         try
         {
             errors = SaveWorkerModel(card, s.Path, s.Role, fields, null, s.Remote, s.Remote, bases, edit,
-                card.IsCustom || s.FollowsMain ? "" : s.Role!["chat_system_prompt"]?.ToString() ?? "", card.IsCustom && s.Remote is null ? gguf.Meta : null, purpose);
+                card.IsCustom || s.FollowsMain ? "" : WebChatPrompt(body) ?? s.Role!["chat_system_prompt"]?.ToString() ?? "", card.IsCustom && s.Remote is null ? gguf.Meta : null, purpose);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException)
         {
