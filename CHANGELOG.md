@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- FLUX.3 Image Klein now downloads its Q8_0 model and Q8_0 text encoder (about 10.4 GB) instead of Q4: sharper pictures, still fits a 16 GB card.
+
 ## 0bbeb3f — 2026-12-10
 ### Desktop App
 - Basalt's Drafter list shows only the drafters the pack holds (your Qwen4 packs: DFlash 2; Flash Next: MTP), so a choice can no longer stop Basalt from starting.

@@ -97,9 +97,9 @@ internal static class ImageGen
         ], Steps: 8, Cfg: 1.0, Sampler: "", Negative: false, Multiple: 16, Family: @"z[-_ ]?image"),
         new("flux3-klein", "FLUX.3 Image Klein", "",
         [
-            new("--diffusion-model", "leejet/flux-3-image-klein-GGUF", "flux3-image-klein-Q4_K.gguf", 3514023104),
+            new("--diffusion-model", "leejet/flux-3-image-klein-GGUF", "flux3-image-klein-Q8_0.gguf", 6151716032),
             new("--vae", "Comfy-Org/Flux-2-Klein-4B", "split_files/vae/flux2-vae.safetensors", 336211292),
-            new("--llm", "Qwen/Qwen3-VL-4B-Instruct-GGUF", "Qwen3VL-4B-Instruct-Q4_K_M.gguf", 2497281664, Local: @"^qwen3-?vl-4b.*\.gguf$"),
+            new("--llm", "Qwen/Qwen3-VL-4B-Instruct-GGUF", "Qwen3VL-4B-Instruct-Q8_0.gguf", 4280406144, Local: @"^qwen3-?vl-4b.*\.gguf$"),
             new(TaesdFlag, "madebyollin/taef2", "taef2.safetensors", 10723524),
         ], Steps: 16, Cfg: 1.0, Sampler: "euler", Negative: false, Multiple: 16, Family: @"flux[-_.]?3"),
         new("flux2-klein-4b", "FLUX.2 Klein 4B", "",
