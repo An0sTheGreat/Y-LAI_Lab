@@ -1915,6 +1915,22 @@ public partial class MainWindow
                 if (BasaltWorker("planner") || RoleRemoteRequest() is not null)
                     return Fail("37: LEAD off Start with is still a Basalt agent");
                 await BasaltStopHereAsync();
+                // 37b: the picker's Load (and the phone's POST /api/worker/planner/load) on LEAD set to Start with Basalt starts its pack
+                // through Basalt, never the engine's --load-role (config.json's own GGUF; no workflow root here, so it cannot run)
+                var root37 = _workflowRoot;
+                _settings.StartWith["planner"] = new StartWith { Kind = "basalt", Basalt = mine };
+                (_workflowRoot, health) = (null, (200, Ready));
+                lock (spawns) spawns.Clear();
+                try
+                {
+                    if (WebLoadWorker(CardFor("planner")!) is not (202, _) || !await Until(() => Spawns().Contains($"--model {q} ") && _loadingRole is null && _basaltState == "running"))
+                        return Fail($"37b: Load on a Start with Basalt LEAD did not start its pack: spawns [{Spawns()}], state {_basaltState}");
+                }
+                finally
+                {
+                    (_workflowRoot, _) = (root37, _settings.StartWith.Remove("planner"));
+                }
+                await BasaltStopHereAsync();
                 // 36d: Start with Strata: STRATA SETTINGS there too with the Strata pill's rows; a preset fills them, a row changed by hand
                 // (Context, an engine row) saves Custom with them; picking it again refills; the header folds. A turn starts its settings,
                 // the preset's name the pill's chosen preset, not the launch preset.

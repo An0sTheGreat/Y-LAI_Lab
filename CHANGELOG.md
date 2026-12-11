@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Loading a model from the chat box's picker (or Load models) loads the role's current model, a Basalt or Strata one through Basalt or Strata, not an old model file that may be gone.
+### Web App
+- Loading a model from the picker loads the role's current model (a Basalt pack through Basalt), as on the desktop.
+
 ## 1cf08ba — 2026-12-10
 ### Web App
 - Links in replies are tappable everywhere: a link inside bold or italic text (a shopping list's **[product](link) — $price**) and a bare web address both open the page, as on the desktop.
