@@ -2319,7 +2319,7 @@
                         ToolTip="Image models download here from now on; files already downloaded stay where they are" />
                         <TextBlock x:Name="ImageDownloadFolderText" VerticalAlignment="Center" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
-                        <TextBlock Text="Where image models and their parts download. In Model Hub, a Save to folder you chose comes first." TextWrapping="Wrap"
+                        <TextBlock Text="Where image models and their parts download, from the Images page and Model Hub. Left on the default, Model Hub uses its own Save to folder." TextWrapping="Wrap"
                         Style="{StaticResource SettingHint}" Margin="0,8,0,0" />
                         <Border Style="{StaticResource SettingsDivider}" />
                         <!-- Code engine (MainWindow.Pi.cs): who runs a Code turn's agent loop -->
