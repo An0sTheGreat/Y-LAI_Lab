@@ -119,12 +119,13 @@ public partial class MainWindow
             SetRoleAgent(column.ToLowerInvariant(), agent);
     }
 
-    // A workflow picked in the chat box: as Settings applied it (not while a reply or run works).
+    // A workflow picked in the chat box: as Settings applied it. While a reply runs it applies from the next message (the turn's
+    // request and its engine's config.json were read when it started); a project run still refuses it.
     private void PickWorkflow(string mode)
     {
         if (mode == _settings.WorkflowMode)
             return;
-        if (_process is not null || _chatBusy)
+        if (_process is not null)
         {
             Toast("Wait for the reply or run to finish", "#F7C873");
             return;
