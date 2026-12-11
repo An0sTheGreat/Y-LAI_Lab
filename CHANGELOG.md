@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 5a13ba2 — 2026-12-11
 ### Desktop App
 - FLUX.3 Image Klein now downloads its Q8_0 model and Q8_0 text encoder (about 10.4 GB) instead of Q4: sharper pictures, still fits a 16 GB card.
 
