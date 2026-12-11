@@ -5755,6 +5755,9 @@ CHAT_DELEGATIONS, SUB_REPORT_LIMIT, CHECKS_LIMIT, RESEARCH_LIMIT = 3, 4000, 3000
 
 # ---- run_command: a model's shell commands, always inside the host-side sandbox (sandbox.py: a Windows AppContainer)
 
+TIMEOUT_PARAM = {"type": "integer", "description": "Required: the most this command should take, in seconds, judged from what it does "
+                 "(a version or --help check: 10-15; a query or a file listing: 30; an install or build: 300-900; at most 1800). "
+                 "It is stopped then, so a command that waits for input or never exits cannot hold up the reply."}
 BACKGROUND_PARAM = {"type": "boolean", "description": "Leave it running after this call (a dev server, a file watcher) instead of stopping it at the timeout: the reply comes after a few seconds (timeout_seconds up to 30) with its first output, such as the server's address, and it keeps running until this reply ends."}
 RUN_COMMAND_TOOL = function_tool(
     "run_command", "Run one cmd or PowerShell command in a sandbox, starting in the project root: build, test, "
@@ -5767,20 +5770,20 @@ RUN_COMMAND_TOOL = function_tool(
     "is asked every time, and it then runs as the user, in the project folder, without the sandbox.",
     {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["powershell", "cmd"],
                                              "description": "Default: PowerShell when the sandbox is set up for it, else cmd."},
-     "timeout_seconds": {"type": "integer", "description": "Default 120, at most 1800."},
+     "timeout_seconds": TIMEOUT_PARAM,
      "request_network": {"type": "boolean"}, "request_write": {"type": "array", "items": {"type": "string"}},
      "outside_sandbox": {"type": "boolean", "description": "Run this one command outside the sandbox, with the user's rights "
                          "(the user is asked first, every time). Only when the sandbox itself is the problem."},
      "background": BACKGROUND_PARAM | {"description": BACKGROUND_PARAM["description"] + " Needs outside_sandbox."},
-     "reason": {"type": "string", "description": "Why the request is needed (shown to the user)."}}, ["command"])
+     "reason": {"type": "string", "description": "Why the request is needed (shown to the user)."}}, ["command", "timeout_seconds"])
 PC_COMMAND_TOOL = function_tool(
     "run_command", "Run one cmd or PowerShell command on this PC as the user (the user turned on Full access): no sandbox, "
     "the user's rights, the network, any folder. Starts in the user's home folder; use absolute paths or cd. Returns the "
     "exit code and the output. API keys are left out of its environment.",
     {"command": {"type": "string"}, "shell": {"type": "string", "enum": ["powershell", "cmd"], "description": "Default: PowerShell."},
-     "timeout_seconds": {"type": "integer", "description": "Default 120, at most 1800."},
+     "timeout_seconds": TIMEOUT_PARAM,
      "background": BACKGROUND_PARAM,
-     "reason": {"type": "string", "description": "Why it is needed (shown to the user when they asked to approve commands)."}}, ["command"])
+     "reason": {"type": "string", "description": "Why it is needed (shown to the user when they asked to approve commands)."}}, ["command", "timeout_seconds"])
 APPROVAL_LOCK = threading.Lock()
 COMMAND_MAX_TIMEOUT = 1800
 

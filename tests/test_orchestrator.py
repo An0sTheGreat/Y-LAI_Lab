@@ -9135,6 +9135,12 @@ class PiSamplingParamsTests(unittest.TestCase):
 class ResearchTests(unittest.TestCase):
     """Research mode (a Chat request's "research"): plan, search, read with notes, one gap round, the cited report."""
 
+    def test_commands_need_a_timeout_the_model_chooses(self):
+        for tool in (orchestrator.RUN_COMMAND_TOOL, orchestrator.PC_COMMAND_TOOL):
+            params = tool["function"]["parameters"]
+            self.assertIn("timeout_seconds", params["required"])
+            self.assertIn("--help", params["properties"]["timeout_seconds"]["description"])
+
     def test_search_queries_never_carry_local_paths_or_the_account_name(self):
         user = orchestrator.Path.home().name
         found = orchestrator.research_queries(json.dumps([r"basalt C:\Basalt\config.json error", r"\\nas\share driver", "/home/x/.cache rtx",

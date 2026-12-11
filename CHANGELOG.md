@@ -11,6 +11,7 @@ sections without the headings show as they are.
 - A model run in Basalt (such as Inkling 2) offers the effort levels its own chat template takes, read from the Basalt pack: Off through Max for Inkling 2.
 - Loading a model from the chat box's picker (or Load models) loads the role's current model, a Basalt or Strata one through Basalt or Strata, not an old model file that may be gone.
 - With Full access on, Research mode first looks at this PC (runs commands and reads files) and then researches the web around what it found.
+- Every command a model runs now has a time limit the model picks for it (about 15 s for a --help or version check, minutes for a build), so one that never exits can't hold up a reply.
 - The picker and To menus open while a reply runs, and a workflow can be picked then; a change applies from the next message.
 ### Web App
 - Loading a model from the picker loads the role's current model (a Basalt pack through Basalt), as on the desktop.
