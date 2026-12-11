@@ -30,7 +30,8 @@ public partial class MainWindow
     // The packs as the phone lists them, then saved (an agent's pack) when not among them, as the desktop's rows add it.
     // kv: the formats the pack's model takes; defaults: its family's engine settings for a Custom start (the PC popover's)
     // refusal: Uncensored is offered for it (a Flash Next pack with its refusal file here); drafters: the --drafter ids the pack
-    // holds (a pack without one is refused at start); takesTableIo, flashNext: its family's own rows; missing: saved, not on this PC
+    // holds (a pack without one is refused at start); takesTableIo, takesDrafter, flashNext: its family's own rows; vision: false for a
+    // pack without a vision projector (the desktop's GateVision locks the switch off); missing: saved, not on this PC
     private static List<object> WebPacks(IReadOnlyList<string> packs, string? saved, bool connected) =>
     [
         .. packs.Select(p => (Path: p, Missing: false))
@@ -38,12 +39,14 @@ public partial class MainWindow
             .Select(p => (p.Path, p.Missing, Arch: Basalt.PackArch(p.Path), Name: Basalt.PackName(p.Path)))
             .Select(p => new { path = p.Path, name = p.Name, kv = Basalt.KvFormats(p.Arch), refusal = !connected && Basalt.RefusalFile(p.Path) is not null,
                 defaults = Basalt.Defaults(p.Arch, p.Name) is { } d ? WebBasaltEngine(d) : null, drafters = WebDrafters(p.Path),
-                takesTableIo = Basalt.TakesTableIo(p.Arch, p.Name), flashNext = Basalt.FlashNext(p.Arch, p.Name), missing = p.Missing }),
+                takesTableIo = Basalt.TakesTableIo(p.Arch, p.Name), takesDrafter = Basalt.TakesDrafter(p.Arch, p.Name),
+                vision = connected || Basalt.PackVision(p.Path) != false, flashNext = Basalt.FlashNext(p.Arch, p.Name), missing = p.Missing }),
     ];
 
-    // The pack's drafters, as Basalt.ServeArgs passes them: a family that takes one, a section the pack holds (or can't be read).
+    // The pack's drafters, as Basalt.ServeArgs passes them: a family that takes one, a section the pack holds (one that can't be
+    // read, another PC's: all but DMTP, as the desktop's FillDrafter).
     private static List<string> WebDrafters(string pack) =>
-        [.. Basalt.Drafters.Where(d => d.Length > 0 && Basalt.TakesDrafter(Basalt.PackArch(pack), Basalt.PackName(pack)) && Basalt.PackHas(pack, Basalt.DrafterSection(d)) != false)];
+        [.. Basalt.Drafters.Where(d => d.Length > 0 && Basalt.TakesDrafter(Basalt.PackArch(pack), Basalt.PackName(pack)) && (Basalt.PackHas(pack, Basalt.DrafterSection(d)) ?? d != "dmtp"))];
 
     private object WebBasaltState(IReadOnlyList<string> packs, List<object> packList) => new
     {
