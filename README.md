@@ -54,7 +54,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <summary><b>Chat and Code</b></summary>
 
 - Conversations sit in a sidebar; replies come back with headings, tables, code blocks and pictures in place. Switch tools on per conversation: web search, Research, vision, tools and image generation.
-- **Research mode:** the Research chip beside Search has the model plan, search, read with notes, fill one round of gaps and write a report with numbered sources.
+- **Research mode:** the Research chip beside Search has the model plan, search, read with notes, fill one round of gaps and write a report with numbered sources. With **Full access** on, it first looks at this PC (runs commands and reads files), then researches the web around what it found.
 - **Thinking** shows as "Thought for N seconds", counting up live; the newest thinking section opens and older ones fold. Each reply's footer ends with the tokens used and how long the turn took.
 - **Steering:** type while a reply runs and the message steers it; **Send now** (or Enter) stops the reply and sends yours next.
 - **The / list:** commands, then skills, with your favourites first.
@@ -62,6 +62,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 - **To-do card:** when a model works through a list, it shows above the message box with the item it is on. Fold it to the current item with its grab bar.
 - **Empty replies:** if a model stops with an empty reply after using tools, it is asked once to continue.
 - **Automatic checks:** in Code, the project's own checks run by themselves after edits (up to two rounds), and the model crunches images and data with Python scripts.
+- **Command time limits:** each command a model runs has a time limit the model picks for it (about 15 seconds for a version check, minutes for a build), so a command that never exits can't hold up a reply.
 - A new Code conversation starts on the worker you last picked.
 - **Tools on request:** when a worker's purpose has turned off a tool your message needs (making pictures, the browser), the model asks, and you can turn it on for this message or for the whole conversation. Tools you turned on show as chips.
 - **Tandem** (Settings > Models & Agents > Workflow > **Tandem (Lead + Partner)**) pairs two agents on one task:
@@ -93,7 +94,8 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <details>
 <summary><b>Images and Text to Speech</b></summary>
 
-- **Images:** make pictures with local image models or with hosted image models, on the Images page (gallery and full control, with Auto Aspect) or by asking in any chat. Several pictures asked for in a chat are made in one go, and Strata or Basalt comes back by itself after a chat's pictures.
+- **Images:** make pictures with local image models or with hosted image models, on the Images page (gallery and full control, with Auto Aspect) or by asking in any chat. Several pictures asked for in a chat are made in one go, and Strata or Basalt comes back by itself after a chat's pictures. FLUX.3 Image Klein downloads its Q8_0 model and text encoder (about 10.4 GB), which still fits a 16 GB card.
+- **Image model folders:** image models can live on any drive. **Settings > System** has **Image model folders** (several places to load image models from) and **Image downloads** (where they download, or Reset to the default). The Images page's **Add folder…** adds to the same list.
 - **Text to Speech** page, in four sub-tabs:
   - **Studio:** type or paste text, pick a voice, press Speak, and export an MP3 to `%APPDATA%\Y-LAI Lab\TTS_Output`.
   - **Voices:** Kokoro voice builds, your custom voices, the voice library, and the optional Chatterbox install and voice maker.
@@ -107,7 +109,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <details>
 <summary><b>Memory, Knowledge and Learning</b></summary>
 
-- **Memory:** say "remember this", "from now on" and the like, and the model saves it; a "Saved to memory" notice shows each save. Nothing is saved without you asking. Every memory goes with each message (up to about 3,000 characters). The Memory & Knowledge page lists every item to add, edit or delete. Memory is used only with models on your PC; once a chat has used it, a hosted model can't continue that chat.
+- **Memory:** say "remember this", "from now on" and the like, and the model saves it; a "Saved to memory" notice shows each save. Nothing is saved without you asking. Every memory goes with each message (up to about 3,000 characters). The Memory & Knowledge page lists every item to add, edit or delete. **Turn off** keeps an item in the list but no model sees it, and **Turn on** brings it back. **Use memory in chats** switches memory off on this PC: chats neither see nor save memories, and your items are kept. Memory is used only with models on your PC; once a chat has used it, a hosted model can't continue that chat.
 - **Knowledge:** add news feeds or any web page. Feeds are fetched when the app starts (unless fetched in the last 30 minutes) and every 24 hours while it is open, or press **Fetch now**. Answers can say where a fact came from and when. It starts with BBC World and Hacker News; remove them and add your own.
 - **Learning:** a local student model works on tasks and is graded, then trains on what it got right during the hours you set. Each new build must pass an exam before it goes live, and you can roll back to an earlier build. Training needs an optional runtime (about 3.5 GB, installed from the page) and uses the GPU while it runs. Runs start by hand for now.
 
@@ -126,16 +128,17 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <details>
 <summary><b>Phone and tablet app, your other PCs, Strata and Basalt</b></summary>
 
-- **Phone app:** opens in the phone's browser and can sit on the home screen. The work keeps running on your PC. It has chats (with Research mode and the Browser), Code, Images, Skills, Memory, Knowledge, System Monitoring, Settings, Start/Stop Strata and Basalt with the same presets and engine settings as the PC, and Unload all models. Your chats and code chats sit in a left panel like the desktop's, and the app opens to a new chat. Take a photo with the phone's camera and attach it, with thumbnails before you send. Swipe right to go back or open the panel, and pull down to refresh. On an iPad it uses the full width with a pinned sidebar, the message box keeps every control on one line, and Images is laid out like the desktop's page. Turn a phone sideways for tabs down the side. If you have more than one PC, switch between them from the PC's name at the top of the panel, and rename them there if you like.
-- **Files and sign-in:** Files is an Explorer-style file browser for the PC (Details, List and Thumbnails, rename, move, copy, delete to the Recycle Bin, edit text files, upload and download), behind Full access. The app can ask for an optional password or 4-8 digit PIN when it opens.
+- **Phone app:** opens in the phone's browser and can sit on the home screen. The work keeps running on your PC. It has chats (with Research mode and the Browser), Code, Images, Skills, Memory, Knowledge, System Monitoring, Settings, Start/Stop Strata and Basalt with the same presets and engine settings as the PC, and Unload all models. Your chats and code chats sit in a left panel like the desktop's, and the app opens to a new chat. Take a photo with the phone's camera and attach it, with thumbnails before you send. Swipe right to go back or open the panel, and pull down to refresh. On an iPad it uses the full width with a pinned sidebar, the message box keeps every control on one line, and Images is laid out like the desktop's page. Turn a phone sideways for tabs down the side. Each agent's model page works like the desktop's Model Settings: a presets bar with Revert and Save, Start with Basalt or Strata with their own settings (each change saves as Custom), the chat system prompt, and Sampling, Output and Other columns. Its model list shows only models still on the PC. If you have more than one PC, switch between them from the PC's name at the top of the panel, and rename them there if you like.
+- **Files and sign-in:** Files is an Explorer-style file browser for the PC (Details, List and Thumbnails, rename, move, copy, delete to the Recycle Bin, edit text files, upload and download), behind Full access. The app can ask for an optional password or 4-8 digit PIN, set in **Settings > Security**. It stays signed in through a refresh and asks again after an hour of not using it.
 - **Set it up:** install [Tailscale](https://tailscale.com) on your PC and phone with the same account, switch on **Settings > Connections > Phone app over Tailscale**, scan the QR code, then use **Add to Home screen**. Only your own Tailscale account can open it, and it is never exposed to the public internet. See [Phone app](docs/phone-app.md).
 - **Share models:** **Settings > Connections > Share models with my other PCs** runs one PC's models (chat and image) for the app on your other PCs over Tailscale. The other PC lists them on the Remote API page under Primary PC.
 - **Local or Synced:** a PC connected to a primary can stay **Local** (its own settings, workers, memory, skills and feeds) or switch to **Synced**, which keeps settings, workers, presets, memory, skills, Knowledge feeds and your profile the same on every Synced PC. Hardware-specific settings stay on each PC.
-- **Remote:** work inside the primary from another PC. The sidebar lists only the primary's chats and code chats; opening or starting one runs it on the primary (its models, files and tools), shown in this PC's own chat and Code views and live alongside the phone. Nothing is stored or run on this PC. Remote shares the Synced setup, so switching between Synced and Remote needs no restart.
+- **Remote:** work inside the primary from another PC. The sidebar lists only the primary's chats and code chats; opening or starting one runs it on the primary (its models, files and tools), shown in this PC's own chat and Code views and live alongside the phone. Nothing is stored or run on this PC. Remote shares the Synced setup, so switching between Synced and Remote needs no restart. **Settings > Connections > Remote mode** off hides Remote from the switch on this PC.
 - **System Monitoring:** a live CPU, RAM and GPU card for this PC and your other PCs on Tailscale.
-- **Profile:** your picture, name, usage stats, a year of token activity and your PCs, in its own window.
+- **Profile:** your picture, name, OpenRouter credit, usage stats, a year of token activity and your PCs, in its own window. In the phone app, tap your name at the foot of the menu to open it.
 - **Strata:** if Strata (a separate local inference server) is installed, the **Strata** pill in the title bar starts it and shows its status. Its popover has presets (save and delete your own), a Context slider and an Engine section with every launch option (KV, drafting, MTP, KV resident, VRAM reserve, expert cache and more).
 - **Basalt:** a faster Strata engine for NVIDIA Blackwell cards, with its own pill. Its popover picks a model pack and preset, with Context up to 1M and every engine setting (KV, KV resident, draft tokens, RAM and VRAM reserve, RAM for experts).
+- **Server stats:** the gauge button in the status bar, left of the eye, lifts a console with live Strata and Basalt stats: speed while it writes, the average, the last replies with cache hits, and any alerts. Each running server gets its own console. Drag the panel's top edge to resize it.
 - **Their workers:** any agent can run on Strata or Basalt with **Start with Strata / Basalt** in its model settings. The app also comes with a Strata worker ("Flash Next Fast") and a Basalt worker. Starting either from its pill picks its worker in Chat and Code, and a message to the worker starts its server if it is stopped. Only one of Strata, Basalt and the app's own models holds the GPU at a time. A connected PC or the phone can start either on the primary PC.
 - **Updates:** the update icon at the bottom of the left bar lights up with a count when the app, Strata, Basalt, llama.cpp or Pi has a newer version. The Updates window lists each one with what you have, what's newest and the notes in between, and each has its own Update button (Basalt's opens its rebuild guide).
 - **Local API:** **Settings > Connections > Local API for my apps** lets apps on this PC use your workers and image models like an online AI service.
@@ -431,7 +434,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
    ```
 
-2. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer.
+2. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer. Opening it again while it sits in the tray brings that window back instead of starting a second copy.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
@@ -441,7 +444,7 @@ Finish with a short summary: what was installed, where the app is, and how to up
 ## Privacy
 
 - **Local by default.** Models run on your PC, and your chats, code, memory, voice and images are stored on your PC.
-- **No account, no telemetry.** Updates install only when you press Update; to show the update icon, the app checks this GitHub repository for new versions at start and every 4 hours.
+- **No account, no telemetry.** Updates install only when you press Update; to show the update icon, the app checks this GitHub repository for new versions at start and every 6 hours.
 - **Your own devices, encrypted.** The phone app, model sharing, Synced mode and System Monitoring travel between your devices over Tailscale, which encrypts the traffic, and only your own Tailscale account is let in.
 - **Online features are opt-in, and named.** These do use the internet when you use them: hosted models on the Remote API page (OpenRouter and other providers), web search (Tavily, DuckDuckGo or Bing), the built-in browser, fetching knowledge feeds and pages, the update check, and downloads (models from Hugging Face, llama-server and runtimes).
 - **Your memory stays local.** It is never sent to a hosted model, and once a chat has used it, a hosted model can't continue that chat.
