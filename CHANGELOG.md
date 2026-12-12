@@ -6,10 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 23d7ba0 — 2026-12-11
 ### Memory
 - Memory & Knowledge > Memory has a Use memory in chats switch: off, chats neither see nor save memories, and your items are kept. Each PC has its own switch.
 - Each memory has Turn off / Turn on: an off memory stays in the list and can be edited, but no model sees it. The setting syncs between PCs with the memory. The web app's Memory page has both.
+- On a phone, a memory's Turn off, Edit and Delete buttons drop below its text instead of running off the edge.
 
 ## c0e938a — 2026-12-11
 ### Web App
