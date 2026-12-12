@@ -174,13 +174,14 @@ public partial class MainWindow
             ApiKeys.Save(ModelShare.OwnKeyEnv, "Default", ModelShare.NewKey());
         _shareFailures = 0;
         SaveShare(true);
-        LaunchShare(++_shareGeneration);
+        LaunchShare(++_shareGeneration, asleep: true); // llama-server waits for the first PC that uses a model
     }
 
-    private async void LaunchShare(int generation)
+    // asleep: everything but llama-server itself, which WakeShare starts when another PC first uses a model.
+    private async void LaunchShare(int generation, bool asleep = false)
     {
-        _shareAsleep = false;
-        _shareState = "Starting llama-server…";
+        _shareAsleep = asleep;
+        _shareState = asleep ? "Starting…" : "Starting llama-server…";
         RefreshShare();
         var presets = _settings.ModelPresets.ToList();
         var models = await Task.Run(() => ModelShare.LocalModels(_settings.ModelsFolder, LauncherLogic.HubCache(), WorkerConfigForShare(), presets, ModelShare.ReadOverrides()));
@@ -223,6 +224,15 @@ public partial class MainWindow
             Directory.CreateDirectory(ModelShare.Folder);
             File.WriteAllText(ModelShare.IniPath, ModelShare.Ini(models));
             StartImageShare(_shareIp!, ModelShare.ImagePort);
+            if (asleep)
+            {
+                process.Dispose();
+                _shareAsleepModels = null; // the list is built from these models until llama-server has run
+                _shareState = "Waiting: llama-server starts when another PC uses a model";
+                RefreshShare();
+                Log($"Share models: {models.Count} models on Tailscale at {_shareIp}:{ModelShare.ImagePort}; llama-server starts when another PC uses one");
+                return;
+            }
             process.Start();
         }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or SocketException)
@@ -318,7 +328,9 @@ public partial class MainWindow
             return new(200, _shareAsleepModels ?? JsonSerializer.Serialize(new
             {
                 @object = "list",
-                data = _sharedModels.Select(m => new { id = m.Id, @object = "model", status = new { value = "unloaded" } })
+                // --ctx-size as the router lists it: the other PCs read the context a model loads with from status.args
+                data = _sharedModels.Select(m => new { id = m.Id, @object = "model", status = new { value = "unloaded",
+                    args = m.Load?.Where(l => l.Key == "ctx-size").SelectMany(l => new[] { "--ctx-size", l.Value }).ToArray() ?? [] } })
             }));
         await (waking ?? await Dispatcher.InvokeAsync(WakeShare));
         return null;
@@ -356,7 +368,7 @@ public partial class MainWindow
         _shareGeneration++; // its exit is not a crash to restart from
         KillShareProcess();
         _shareFailures = 0;
-        LaunchShare(++_shareGeneration);
+        LaunchShare(++_shareGeneration, asleep: _shareAsleep);
     }
 
     private void KillShareProcess()
@@ -613,7 +625,7 @@ public partial class MainWindow
         {
             StopShare();
             _shareFailures = 0;
-            LaunchShare(++_shareGeneration);
+            LaunchShare(++_shareGeneration, asleep: true); // the other PCs are signed out until they have the new code
         }
         RefreshShare();
         Toast("New key: other PCs need the new connection code");
