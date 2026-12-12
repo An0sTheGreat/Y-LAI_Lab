@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -218,7 +219,7 @@ public partial class MainWindow
         RenderMemoryPage(list, error ?? listError, note);
     }
 
-    // add, edit or delete; then the list again, with the outcome
+    // add, edit, delete, off/on an item, or enabled on|off; then the list again, with the outcome
     private async Task ChangeMemory(params string[] args)
     {
         LearningView.IsEnabled = false;
@@ -227,6 +228,8 @@ public partial class MainWindow
         await RefreshMemory(error, copy ? "Already remembered." : null);
         LearningView.IsEnabled = true;
     }
+
+    internal const string MemoryOffLine = "Memory is off: chats don't see or save anything here. Your items are kept.";
 
     private void RenderMemoryPage(JsonElement? list, string? error, string? note)
     {
@@ -243,6 +246,15 @@ public partial class MainWindow
             }
             return control;
         }
+        // Use memory in chats: this PC's own switch (memory.py enabled on|off), so it works on a read-only connected PC too
+        var enabled = !(list is { ValueKind: JsonValueKind.Object } e && e.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.False);
+        var use = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = "MemoryEnabled", IsChecked = enabled, VerticalAlignment = VerticalAlignment.Center };
+        use.Click += (_, _) => _ = ChangeMemory("enabled", use.IsChecked == true ? "on" : "off");
+        var useLabel = LearningText("Use memory in chats", 13, false);
+        (useLabel.VerticalAlignment, useLabel.Margin) = (VerticalAlignment.Center, new Thickness(0, 0, 10, 0));
+        page.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0), Children = { useLabel, use } });
+        if (!enabled)
+            LearningStatus(page, null, MemoryOffLine);
         var kind = new ComboBox { Tag = "MemoryKind", Width = 130, ItemsSource = new[] { "fact", "preference", "decision", "wording" }, SelectedIndex = 0,
             Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         TextBox? text = null;
@@ -261,7 +273,9 @@ public partial class MainWindow
 
         var items = list is { ValueKind: JsonValueKind.Object } l && l.TryGetProperty("items", out var i) && i.ValueKind == JsonValueKind.Array
             ? i.EnumerateArray().Reverse().ToList() : []; // newest first
-        page.Children.Add(LearningHeading(items.Count == 1 ? "1 ITEM" : $"{items.Count} ITEMS"));
+        static bool Off(JsonElement item) => item.TryGetProperty("off", out var o) && o.ValueKind == JsonValueKind.True; // off: kept and listed, hidden from the model
+        var offCount = items.Count(Off);
+        page.Children.Add(LearningHeading((items.Count == 1 ? "1 ITEM" : $"{items.Count} ITEMS") + (offCount > 0 ? $" · {offCount} OFF" : "")));
         if (items.Count == 0 && list is not null)
             page.Children.Add(LearningText("Nothing remembered yet. Add something above, or tell a local model about yourself in chat."));
         static string Day(JsonElement e, string name) => e.TryGetProperty(name, out var t) && t.TryGetDouble(out var s)
@@ -271,12 +285,14 @@ public partial class MainWindow
         {
             var id = item.GetProperty("id").GetRawText();
             var (created, updated) = (Day(item, "created"), Day(item, "updated"));
-            var head = LearningText(Str(item, "kind").ToUpperInvariant() + "   " + (updated == created ? $"Added {created}" : $"Added {created} · edited {updated}"), 10.5);
+            var off = Off(item);
+            var head = LearningText(Str(item, "kind").ToUpperInvariant() + (off ? "   OFF" : "") + "   " + (updated == created ? $"Added {created}" : $"Added {created} · edited {updated}"), 10.5);
             var said = new TextBlock { Text = Str(item, "text"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
-            var body = new StackPanel { Children = { head, said } };
+            var body = new StackPanel { Children = { head, said }, Opacity = off ? 0.5 : 1 };
             if (Str(item, "reason") is { Length: > 0 } reason)
                 body.Children.Add(LearningText("Reason: " + reason, 11.5));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            buttons.Children.Add(Changes(LearningButton(off ? "Turn on" : "Turn off", "MemoryToggle:" + id, () => _ = ChangeMemory(off ? "on" : "off", id))));
             buttons.Children.Add(Changes(LearningButton("Edit", "MemoryEdit:" + id, () =>
             {
                 if (body.Children.IndexOf(said) is not (var at and >= 0))
@@ -518,6 +534,15 @@ public partial class MainWindow
         Check(Args("memory.py", folder, "add", "preference", "short answers please") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|add|preference|short answers please", "memory add");
         Check(Args("memory.py", folder, "edit", "3", "new text") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|edit|3|new text", "memory edit");
         Check(Args("memory.py", folder, "delete", "3") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|delete|3", "memory delete");
+        Check(Args("memory.py", folder, "off", "3") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|off|3", "memory off");
+        Check(Args("memory.py", folder, "enabled", "on") == @"Y:\Engine\engine\memory.py|Y:\Data\learning|enabled|on", "memory enabled");
+        // the phone's POST /api/memory bodies as memory.py's arguments (MainWindow.WebMemory.cs)
+        static string? Web(string json) => WebMemoryArgs(JsonDocument.Parse(json).RootElement) is { } a ? string.Join("|", a) : null;
+        Check(Web("""{"action":"off","id":3}""") == "off|3" && Web("""{"action":"on","id":3}""") == "on|3" && Web("""{"action":"off"}""") is null, "web memory off/on");
+        Check(Web("""{"action":"enabled","value":true}""") == "enabled|on" && Web("""{"action":"enabled","value":false}""") == "enabled|off" &&
+            Web("""{"action":"enabled","value":"yes"}""") is null && Web("""{"action":"enabled"}""") is null, "web memory enabled");
+        Check(Web("""{"action":"add","kind":"fact","text":" hi "}""") == "add|fact|hi" && Web("""{"action":"delete","id":3}""") == "delete|3" &&
+            Web("""{"action":"add","kind":"nonsense","text":"hi"}""") is null, "web memory add/delete");
         Check(Args("knowledge.py", folder, "feeds") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|feeds", "knowledge feeds");
         Check(Args("knowledge.py", folder, "add-feed", "https://example.com/rss") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|add-feed|https://example.com/rss", "knowledge add-feed");
         Check(Args("knowledge.py", folder, "claims", "0", "llama", "cpp") == @"Y:\Engine\engine\knowledge.py|Y:\Data\learning|claims|0|llama|cpp", "knowledge claims search");

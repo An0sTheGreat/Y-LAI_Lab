@@ -1338,6 +1338,7 @@ img.pic { background-size: cover; background-position: center; }
 
 /* the drawer's Memory (memory.js): Edit and Delete side by side on each item */
 .mbtns { display: flex; gap: 4px; align-self: flex-start; }
+.kclaim.off > .item-text { opacity: .5; } /* a memory item turned off: kept, hidden from the model */
 #view-memory .keyrow select { flex: none; }
 
 /* every dropdown: the theme's field look by default (the more specific rules above size it), and its list's rows dark */

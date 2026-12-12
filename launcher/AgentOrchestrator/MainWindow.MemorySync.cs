@@ -190,6 +190,11 @@ public partial class MainWindow
             var delete = Find("MemoryDelete:" + await Id(mine, "Smoke added on the primary"));
             if (Line() is null || add is not { IsEnabled: false } || delete is not { IsEnabled: false } || delete.ToolTip as string != MemoryOfflineWhy)
                 return $"the page while unreachable: line {Line() is not null}, add {add?.IsEnabled}, delete {delete?.IsEnabled}";
+            // Turn off is a change (refused while unreachable); Use memory in chats is this PC's own switch (still works)
+            var toggle = Find("MemoryToggle:" + await Id(mine, "Smoke added on the primary"));
+            var use = _memorySection is { } ms ? SmokeFind<System.Windows.Controls.Primitives.ToggleButton>(ms, b => "MemoryEnabled".Equals(b.Tag)) : null;
+            if (toggle is not { IsEnabled: false } || use is not { IsEnabled: true, IsChecked: true })
+                return $"the page while unreachable: turn off {toggle?.IsEnabled}, use memory {use?.IsEnabled} {use?.IsChecked}";
             if (!(await Texts(mine)).Contains("Smoke added on the primary"))
                 return $"this PC's copy while unreachable: [{await Texts(mine)}]";
             CloseLearning();
