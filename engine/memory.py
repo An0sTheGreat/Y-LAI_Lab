@@ -3,9 +3,12 @@
 <folder>/memory.db holds items (fact | preference | decision | wording), an FTS5 index over them and a meta table.
 Every add, edit and delete bumps memory_version in meta, so a personal LoRA trained on an older version is out of date.
 Each item also has a uid (the same on every PC) and a deleted flag: a delete keeps the row as a tombstone (no text), so
-PC-to-PC sync (export, then import on the other PC: newest updated wins per uid) carries deletes too. Standard library only.
+PC-to-PC sync (export, then import on the other PC: newest updated wins per uid) carries deletes too. An item switched off
+stays listed but never reaches a model; settings.json's memory_enabled false switches the whole memory off (orchestrator).
+Standard library only.
 
-CLI: python memory.py <folder> list | add <kind> <text> | edit <id> <text> | delete <id> | export | import <records.json>
+CLI: python memory.py <folder> list | add <kind> <text> | edit <id> <text> | delete <id> | off <id> | on <id>
+     | enabled on|off | export | import <records.json>
 """
 from __future__ import annotations
 
@@ -46,8 +49,8 @@ def wants_remembered(text: str) -> bool:
 class Memory:
     """Items the user would want remembered, searchable with FTS5."""
 
-    COLUMNS = ("id", "kind", "text", "reason", "created", "updated", "uid")
-    RECORD = ("uid", "kind", "text", "reason", "created", "updated", "deleted")  # what sync carries (no local id)
+    COLUMNS = ("id", "kind", "text", "reason", "created", "updated", "uid", "off")
+    RECORD = ("uid", "kind", "text", "reason", "created", "updated", "deleted", "off")  # what sync carries (no local id)
 
     def __init__(self, folder: Path):
         self.settings = learning.load_settings(folder)
@@ -65,6 +68,8 @@ class Memory:
             self.db.execute("ALTER TABLE items ADD COLUMN uid TEXT")
         if "deleted" not in have:
             self.db.execute("ALTER TABLE items ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        if "off" not in have:
+            self.db.execute("ALTER TABLE items ADD COLUMN off INTEGER NOT NULL DEFAULT 0")
         self.db.execute("UPDATE items SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL")
         self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS items_uid ON items (uid)")
         self.db.commit()
@@ -84,14 +89,18 @@ class Memory:
                               (item_id,)).fetchone()
         if row is None:
             raise KeyError(f"no memory item {item_id}")
-        return dict(zip(self.COLUMNS, row))
+        return self._item(row)
+
+    def _item(self, row) -> dict:
+        return {**dict(zip(self.COLUMNS, row)), "off": bool(row[-1])}
 
     def items(self) -> list[dict]:
-        return [dict(zip(self.COLUMNS, r)) for r in
+        """Every live item, off ones too (each has "off")."""
+        return [self._item(r) for r in
                 self.db.execute(f"SELECT {', '.join(self.COLUMNS)} FROM items WHERE deleted = 0 ORDER BY id")]
 
     def _copy_of(self, text: str) -> tuple[int, str] | None:
-        """The (id, uid) of a live item text copies (word Jaccard >= memory_dup_jaccard), else None."""
+        """The (id, uid) of a live item (off or on) text copies (word Jaccard >= memory_dup_jaccard), else None."""
         words = _words(text)
         # ponytail: scans every item; an FTS prefilter if the store ever holds many thousands
         return next(((i, u) for i, u, t in self.db.execute("SELECT id, uid, text FROM items WHERE deleted = 0")
@@ -133,6 +142,14 @@ class Memory:
         self._bump()
         self.db.commit()
 
+    def set_off(self, item_id: int, off: bool) -> None:
+        """Switches an item off (kept, listed, but never given to a model) or back on."""
+        self._get(item_id)
+        self.db.execute("UPDATE items SET off = ?, updated = max(?, updated + 1e-3) WHERE id = ?",
+                        (bool(off), time.time(), item_id))
+        self._bump()
+        self.db.commit()
+
     def _tombstone(self, item_id: int, when: float) -> None:
         """The item's text goes; its row stays (deleted), so sync tells the other PC."""
         # ponytail: tombstones are kept forever; prune ones older than every PC's last sync if the store grows large
@@ -142,7 +159,7 @@ class Memory:
 
     def export(self) -> list[dict]:
         """Every record, tombstones included, for the other PC's import."""
-        return [dict(zip(self.RECORD, r), deleted=bool(r[-1])) for r in
+        return [{**dict(zip(self.RECORD, r)), "deleted": bool(r[-2]), "off": bool(r[-1])} for r in
                 self.db.execute(f"SELECT {', '.join(self.RECORD)} FROM items ORDER BY id")]
 
     def import_records(self, records: list) -> int:
@@ -158,7 +175,7 @@ class Memory:
                     and isinstance(r.get("reason", ""), str)
                     and all(type(r.get(k)) in (int, float) for k in ("created", "updated"))):
                 continue  # not a record: skipped
-            dead = bool(r.get("deleted"))
+            dead, off = bool(r.get("deleted")), bool(r.get("off", False))  # an older PC's record has no "off": on
             text, reason, updated = ("", "", r["updated"]) if dead else (r["text"].strip(), r.get("reason", ""), r["updated"])
             if not dead and not text:
                 continue
@@ -169,13 +186,13 @@ class Memory:
                 else:  # the copy here stays; this one is known as deleted, which the other PC takes on its next sync
                     dead, text, reason, updated = True, "", "", max(time.time(), updated + 1e-3)
             if row is None:
-                item_id = self.db.execute("INSERT INTO items (kind, text, reason, created, updated, uid, deleted) "
-                                          "VALUES (?, ?, ?, ?, ?, ?, ?)", (r["kind"], text, reason, r["created"],
-                                                                         updated, r["uid"], dead)).lastrowid
+                item_id = self.db.execute("INSERT INTO items (kind, text, reason, created, updated, uid, deleted, off) "
+                                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (r["kind"], text, reason, r["created"],
+                                                                            updated, r["uid"], dead, off)).lastrowid
             elif updated > row[1]:
                 item_id = row[0]
-                self.db.execute("UPDATE items SET kind = ?, text = ?, reason = ?, created = ?, updated = ?, deleted = ? "
-                                "WHERE id = ?", (r["kind"], text, reason, r["created"], updated, dead, item_id))
+                self.db.execute("UPDATE items SET kind = ?, text = ?, reason = ?, created = ?, updated = ?, deleted = ?, "
+                                "off = ? WHERE id = ?", (r["kind"], text, reason, r["created"], updated, dead, off, item_id))
                 self.db.execute("DELETE FROM items_fts WHERE rowid = ?", (item_id,))
             else:
                 continue
@@ -188,23 +205,23 @@ class Memory:
         return changed
 
     def search(self, query: str, limit: int) -> list[dict]:
-        """Items matching any search term of query (learning.search_terms), best first. Each word is quoted, so FTS
-        syntax in query is literal."""
+        """Items switched on matching any search term of query (learning.search_terms), best first. Each word is
+        quoted, so FTS syntax in query is literal."""
         words = learning.search_terms(query, self.settings)
         if not words:
             return []
         match = " OR ".join(f'"{w}"' for w in words)
         cols = ", ".join("items." + c for c in self.COLUMNS)
         rows = self.db.execute(f"SELECT {cols} FROM items_fts JOIN items ON items.id = items_fts.rowid "
-                               "WHERE items_fts MATCH ? ORDER BY rank LIMIT ?", (match, limit))
-        return [dict(zip(self.COLUMNS, r)) for r in rows]
+                               "WHERE items_fts MATCH ? AND items.off = 0 ORDER BY rank LIMIT ?", (match, limit))
+        return [self._item(r) for r in rows]
 
 
 def about_block(mem: Memory, settings: dict) -> str:
-    """ABOUT THE USER: every item the user asked to be remembered, newest first, at most memory_recall_chars in all; ""
+    """ABOUT THE USER: every item (switched on) the user asked to be remembered, newest first, at most memory_recall_chars in all; ""
     when none."""
     block = ""
-    for item in sorted(mem.items(),
+    for item in sorted((i for i in mem.items() if not i["off"]),
                        key=lambda i: (i["updated"], i["id"]), reverse=True):
         longer = (block or "ABOUT THE USER") + "\n- " + item["text"]
         if len(longer) > settings["memory_recall_chars"]:
@@ -250,12 +267,12 @@ def save_extracted(mem: Memory, items: list[dict]) -> int:
 def _cli(argv: list[str]) -> dict:
     if len(argv) < 2:
         raise ValueError("usage: python memory.py <folder> list | add <kind> <text> | edit <id> <text> | delete <id>"
-                         " | export | import <records.json>")
+                         " | off <id> | on <id> | enabled on|off | export | import <records.json>")
     mem = Memory(Path(argv[0]))
     try:
         command, args = argv[1], argv[2:]
         if command == "list" and not args:
-            return {"items": mem.items(), "version": mem.version()}
+            return {"items": mem.items(), "version": mem.version(), "enabled": bool(mem.settings["memory_enabled"])}
         if command == "add" and len(args) >= 2:
             return {"id": mem.add(args[0], " ".join(args[1:]))}
         if command == "edit" and len(args) >= 2:
@@ -264,6 +281,15 @@ def _cli(argv: list[str]) -> dict:
         if command == "delete" and len(args) == 1:
             mem.delete(int(args[0]))
             return {"ok": True, "version": mem.version()}
+        if command in ("off", "on") and len(args) == 1:
+            mem.set_off(int(args[0]), command == "off")
+            return {"ok": True, "version": mem.version()}
+        if command == "enabled" and args in (["on"], ["off"]):  # the whole memory; Memory() made settings.json if missing
+            path = Path(argv[0]) / "settings.json"
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved["memory_enabled"] = args[0] == "on"
+            path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
+            return {"ok": True, "enabled": saved["memory_enabled"]}
         if command == "export" and not args:
             return {"records": mem.export()}
         if command == "import" and len(args) == 1:  # a file of {"records": [...]}; answers the merged store's export

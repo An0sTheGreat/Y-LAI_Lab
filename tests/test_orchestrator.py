@@ -8479,6 +8479,21 @@ class ChatLearningTests(unittest.TestCase):
         self.assertIn("knowledge", self.names(log[0]))  # knowledge is not personal: every role gets it
         self.assertNotIn("memory_saved", [e for e, _ in events])
 
+    def test_memory_switched_off_gives_no_memory(self):
+        import learning
+        self.add("preference", "I prefer zebra-striped dashboards")
+        path = Path(self.folder) / "settings.json"
+        path.write_text(json.dumps({**learning.load_settings(Path(self.folder)), "memory_enabled": False}), encoding="utf-8")
+        code, log, events, *_ = self.chat("remember that the cache uses Redis")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(log), 1)  # the answer only: no remember backstop
+        self.assertNotIn("zebra", json.dumps(log[0]))
+        self.assertNotIn("ABOUT THE USER", log[0]["input"])
+        self.assertNotIn("memory", self.names(log[0]))
+        self.assertNotIn("remember", self.names(log[0]))
+        self.assertIn("knowledge", self.names(log[0]))
+        self.assertNotIn("memory_saved", [e for e, _ in events])
+
     def test_local_chat_gets_every_memory(self):
         self.add("preference", "I prefer Python for scripts")
         self.add("decision", "Use SQLite as the database")

@@ -4715,6 +4715,12 @@ def message_text(content: Any) -> str:
     return "\n".join(str(p.get("text") or "") for p in content or [] if isinstance(p, dict) and p.get("type") == "text")
 
 
+def memory_enabled(folder: Path) -> bool:
+    """Whether the owner has memory switched on (the learning folder's settings.json, memory_enabled)."""
+    import learning  # here, so every other run works without it
+    return bool(learning.load_settings(folder)["memory_enabled"])
+
+
 def learning_extras(request: dict[str, Any], query: str, memory_on: bool, memory_used: Any = lambda: None,
                     remembered: list[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any], str, str]:
     """(tools, handlers, system prompt addition, turn note) from the request's "learning" folder: the knowledge tool, and
@@ -5071,7 +5077,8 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
             used.append(True)
             emit("memory_used")
     lead_extras, research = with_research(handlers)
-    memory_on = learning_folder(request) is not None and (serves_privately(role_settings(config, role)[0]) or not MEMORY_LOCAL_ONLY)
+    memory_on = (learning_folder(request) is not None and (serves_privately(role_settings(config, role)[0]) or not MEMORY_LOCAL_ONLY)
+                 and memory_enabled(learning_folder(request)))
     # with Full or Super access a delegated worker reaches the same files (the implementer writes them), not just the answering model
     handlers = {**lead_extras, "delegate": delegator(turn, (tools, handlers, note), chat_pc_folders(request) or None, CHAT_DELEGATIONS, (role, "answer", title), research,
                                                      memory_local_only=memory_on and MEMORY_LOCAL_ONLY)}

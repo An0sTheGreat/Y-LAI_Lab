@@ -262,6 +262,66 @@ class MemoryTests(unittest.TestCase):
         mem.close()
         self.assertEqual([i["uid"] for i in self.memory().items()], uids)  # kept on reopening
 
+    def test_off_item_is_listed_but_never_reaches_a_model(self):
+        mem = self.memory()
+        bees = mem.add("fact", "Sam keeps bees on the roof")
+        mem.add("fact", "Sam rows on Sundays")
+        before, version = mem._get(bees)["updated"], mem.version()
+        mem.set_off(bees, True)
+        self.assertEqual(mem.version(), version + 1)
+        self.assertGreater(mem._get(bees)["updated"], before)
+        self.assertEqual([(i["text"], i["off"]) for i in mem.items()],
+                         [("Sam keeps bees on the roof", True), ("Sam rows on Sundays", False)])
+        self.assertNotIn("bees", memory.about_block(mem, self.settings))
+        self.assertIn("Sundays", memory.about_block(mem, self.settings))
+        self.assertEqual(mem.search("bees roof", 5), [])
+        self.assertEqual(memory.relevant_block(mem, "bees roof", self.settings), "")
+        self.assertIsNone(mem.add("fact", "Sam keeps bees on the roof"))  # still counts: "already remembered"
+        mem.edit(bees, "Sam keeps bees in the garden")  # still editable, and stays off
+        self.assertEqual((mem.search("garden", 5), mem._get(bees)["off"]), ([], True))
+        mem.set_off(bees, False)
+        self.assertIn("garden", memory.about_block(mem, self.settings))
+        self.assertEqual(mem.search("garden", 5)[0]["id"], bees)
+        mem.delete(bees)
+        with self.assertRaises(KeyError):
+            mem.set_off(bees, True)
+
+    def test_sync_carries_off(self):
+        mem = self.memory()
+        rec = {"uid": "a1", "kind": "fact", "text": "Sam has a red bike", "reason": "", "created": 1.0, "updated": 1.0,
+               "deleted": False}
+        mem.import_records([{**rec, "off": True}])
+        self.assertEqual([i["off"] for i in mem.items()], [True])
+        self.assertEqual([r["off"] for r in mem.export()], [True])
+        mem.import_records([{**rec, "updated": 2.0}])  # an older PC's record has no "off": on, newer wins
+        self.assertEqual([i["off"] for i in mem.items()], [False])
+        mem.import_records([{**rec, "off": True, "updated": 1.5}])  # older: ignored
+        self.assertEqual([i["off"] for i in mem.items()], [False])
+
+    def test_cli_off_on_and_enabled(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+        def run(*args):
+            done = subprocess.run([sys.executable, str(HERE / "memory.py"), str(self.folder), *args],
+                                  capture_output=True, text=True, cwd=str(self.folder), env=env, timeout=60)
+            return done.returncode, json.loads(done.stdout) if done.returncode == 0 else done.stdout.strip()
+
+        new_id = run("add", "fact", "Likes", "strong", "tea")[1]["id"]
+        self.assertEqual(run("off", str(new_id)), (0, {"ok": True, "version": 2}))
+        listed = run("list")[1]
+        self.assertEqual(([i["off"] for i in listed["items"]], listed["version"], listed["enabled"]), ([True], 2, True))
+        self.assertEqual(run("on", str(new_id)), (0, {"ok": True, "version": 3}))
+        self.assertEqual(run("list")[1]["items"][0]["off"], False)
+        self.assertEqual(run("enabled", "off"), (0, {"ok": True, "enabled": False}))
+        saved = json.loads((self.folder / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["memory_enabled"], saved["memory_lookup"]), (False, 5))  # other keys kept
+        self.assertFalse(run("list")[1]["enabled"])
+        self.assertEqual(run("enabled", "on"), (0, {"ok": True, "enabled": True}))
+        for bad in (("off", "999"), ("on",), ("enabled", "maybe"), ("enabled",)):
+            code, out = run(*bad)
+            self.assertEqual(code, 1, bad)
+            self.assertTrue(out.startswith("ERROR: "), bad)
+
     def test_cli_round_trip(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
