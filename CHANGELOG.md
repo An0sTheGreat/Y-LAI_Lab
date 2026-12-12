@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 7be6b80 — 2026-12-12
 ### Desktop App
 - Share models: llama-server no longer starts with the app; it starts the first time another PC uses a model (that first request waits a few seconds). Other PCs see the model list, with each model's context size, before then.
 
