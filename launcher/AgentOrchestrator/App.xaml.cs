@@ -228,6 +228,7 @@ public partial class App : Application
             AgentOrchestrator.MainWindow.NoStrataWatch = true;
             NoRealBasalt();
             AgentOrchestrator.MainWindow.NoFeedSchedule = true;
+            AgentOrchestrator.MainWindow.NoTailnet = true; // the pictures never reach this PC's tailnet
             var window = new MainWindow
             {
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, Width = 1920, Height = 1080, // a 1080p screen: the pictures render at 96 DPI, 1920x1080 px
@@ -267,6 +268,7 @@ public partial class App : Application
             int.TryParse(e.Args[dev + 1], out var devPort))
         {
             Environment.SetEnvironmentVariable("AGENT_ORCHESTRATOR_DATA", System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"AgentOrchestrator-dev-{Guid.NewGuid():N}"));
+            AgentOrchestrator.MainWindow.NoTailnet = true; // no pairing or sync with this PC's real tailnet
             var window = new MainWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
                 WindowState = WindowState.Normal };
             window.Show();

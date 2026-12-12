@@ -19,8 +19,12 @@ public partial class MainWindow
     private bool _tailnetBusy;
     private readonly DispatcherTimer _tailnetTimer = new() { Interval = TimeSpan.FromMinutes(1) };
 
+    internal static bool NoTailnet; // --screenshots and --webapp-dev: never ask Tailscale, pair or sync (App sets it)
+
     private void InitTailnet()
     {
+        if (NoTailnet)
+            return;
         _tailnetTimer.Tick += async (_, _) => await TailnetTickAsync();
         _tailnetTimer.Tick += (_, _) => RefreshSyncStatus(); // "Synced · 5m ago" stays current
         SyncStateChanged += RefreshSyncStatus;

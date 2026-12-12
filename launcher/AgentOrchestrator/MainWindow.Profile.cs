@@ -105,7 +105,8 @@ public partial class MainWindow
 
     private async void Profile_Click(object sender, RoutedEventArgs e)
     {
-        _tailnet = await Tailscale.StatusAsync(); // the page's Tailscale part as it is now (well under a second)
+        if (!NoTailnet)
+            _tailnet = await Tailscale.StatusAsync(); // the page's Tailscale part as it is now (well under a second)
         SyncStatsListener();
         OpenProfile();
     }
