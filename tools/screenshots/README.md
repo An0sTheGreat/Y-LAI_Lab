@@ -30,4 +30,13 @@ The desktop pictures show folder paths (the status bar, the Basalt models folder
     (AGENT_ORCHESTRATOR_DATA=P:\data) "Y-LAI Lab.exe" --screenshots P:\out
     subst P: /d
 
+The screens each tool writes (`.png`):
+
+- `frame.mjs`: `phone-chats`, `phone-chat`, `phone-drawer`, `phone-strata`, `phone-system`, `phone-code`, `phone-settings`,
+  `phone-landscape-chat`, `phone-landscape-code`, `phone-hero` (upright and sideways), `ipad-hero`, `ipad-landscape-code`,
+  `ipad-portrait-chat`, and `hero` (desktop, iPad and phone together) when the raw folder also holds the desktop's `hero-desktop.png`.
+- `--screenshots`: `chat-<theme>` (Graphite, ParchmentDark, Parchment, Oled, Glass, Gold), `todo-card`, `todo-card-collapsed`,
+  `code`, `project`, `project-start`, `workers`, `start-with`, `start-with-basalt`, `start-with-strata`, `search`, `voice`,
+  `images`, `hero-desktop`, `model-hub`, `knowledge`, `skills`, `remote-api`, `tts` and `system-monitor`.
+
 Ports 48761, 9333 and 9334 must be free.
