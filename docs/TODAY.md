@@ -79,4 +79,4 @@ Re-initialized by the user during the session. Has passed tasks in STATE.md, las
 - Model-quality limits remain: small models can still produce broken JSON (e.g. Coder-7B's missing closing brace) or fail review on large tasks. Ideas discussed but not built: tolerate a missing trailing `}` in `text_tool_calls`; lower implementer temperature (0.1–0.2) and drop `repetition_penalty` for code models.
 - Docs are stale: `README.md` and `.ai_documents/handoff.md` still describe fixed 1–3 file / 1–7 item limits and don't mention TEAM, task_limits, Settings, the rail, or checkpoint/resume.
 - `MainWindow.xaml` and `MainWindow.xaml.cs` were converted from CRLF to LF line endings during the session (harmless).
-- Rollback copy of the launcher from before today's launcher changes: `C:\Users\TCSUser\AppData\Local\Temp\claude\C--Programs-Agent-Orchestrator\8a28a280-5270-4e7a-a51a-2461fb484e25\scratchpad\Agent Orchestrator.previous.exe` (temp folder; may be cleaned up).
+- Rollback copy of the launcher from before today's launcher changes: `Agent Orchestrator.previous.exe` in that session's temp scratch folder (may be cleaned up).
