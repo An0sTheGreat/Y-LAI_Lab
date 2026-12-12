@@ -14,6 +14,8 @@ A Windows desktop app that turns the AI models on your own PC into a team: they 
 <a href="#docs"><b>Docs</b></a>
 </p>
 
+<p align="center"><a href="https://ko-fi.com/C0S72C9QWL"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Y-LAI Lab on Ko-fi"></a></p>
+
 > Y-LAI Lab used to be called Agent Orchestrator. On a PC that had it, the old `Agent Orchestrator.exe` in `dist` still opens the app, and the data now lives in `%APPDATA%\Y-LAI Lab` (the old folder path still points there). Some internal names (the `AGENT_ORCHESTRATOR_*` variables) keep the old name.
 
 ![Y-LAI Lab on a desktop, an iPad and a phone: a picture painted on this PC's GPU, on the Images page and in a chat](docs/images/hero.jpg)
