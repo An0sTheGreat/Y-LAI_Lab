@@ -39,7 +39,27 @@ const FAKE = { // path -> the answer the page gets (`body`: the app's own, parse
       gpuPct: null, vramUsed: null, vramTotal: null, gpuTempC: null, model: null, busy: false } },
     { key: 'media', name: 'Media-PC', self: false, status: 'offline' }] }),
   '/api/strata': () => ({ state: 'off', seconds: 0, vision: true, projection: false, contexts: [32768, 65536, 131072], context: 65536 }),
+  '/api/memory': () => ({ enabled: true, readOnly: false, kinds: ['fact', 'preference', 'decision', 'wording'], items: [ // newest first
+    memo(4, 'decision', 'Uses Open-Meteo for forecasts', 'free and needs no API key'),
+    memo(3, 'preference', 'Likes short answers with a code example'),
+    memo(2, 'fact', 'Uses a dark theme in every editor', '', true),
+    memo(1, 'preference', 'Prefers Python for scripts')] }),
 };
+function memo(id, kind, text, reason = '', off = false) {
+  const created = Date.now() / 1000 - (5 - id) * 3 * 86400;
+  return { id, kind, text, reason, created, updated: created, off };
+}
+// The agent pages start with Basalt (Strata's way: never asked or started): a 35B pack, its settings and the Model row's list.
+const PACK = 'D:\\Models\\Qwen4-35B-A3B_basalt\\Qwen4-35B-A3B.basalt';
+const EDIT = { // path pattern -> the app's own answer, parsed, changed
+  '^/api/worker/[^/]+$': b => ({ ...b, startWith: { ...b.startWith, kind: 'basalt', preset: '', deleted: false,
+    basalt: { pack: PACK, context: 131072, kv: 'int8', spec: 4, vision: false, uncensored: false, oneAtATime: true, ramReserve: 8192,
+      kvResident: 0, residentGib: 0, vramReserve: 1024, pleIo: 'direct', drafter: '', learnPlacement: false, relaxedDrafting: false },
+    packs: [{ path: PACK, name: 'Qwen4-35B-A3B', kv: ['int8', 'fp8'], refusal: false, defaults: null, drafters: [], takesTableIo: false,
+      takesDrafter: false, vision: false, flashNext: false, missing: false }], engine: true } }),
+  '^/api/basalt$': b => ({ ...b, state: 'off', error: null, since: 0 }), // never this PC's own Basalt state
+};
+const edit = (p, text) => Object.entries(EDIT).reduce((t, [re, fn]) => new RegExp(re).test(p) ? JSON.stringify(fn(JSON.parse(t))) : t, text);
 
 /* ---------- the app and the browser ---------- */
 const app = spawn(exe, ['--webapp-dev', String(APP)], { stdio: 'ignore', env: { ...process.env, TEMP: path.join(work, 'tmp'), TMP: path.join(work, 'tmp'),
@@ -63,7 +83,7 @@ try {
       const { body, base64Encoded } = await page.send('Fetch.getResponseBody', { requestId: id });
       await page.send('Fetch.fulfillRequest', { requestId: id, responseCode: e.responseStatusCode,
         responseHeaders: e.responseHeaders.filter(h => h.name.toLowerCase() !== 'content-length'),
-        body: Buffer.from(scrub(base64Encoded ? Buffer.from(body, 'base64').toString() : body)).toString('base64') });
+        body: Buffer.from(edit(p, scrub(base64Encoded ? Buffer.from(body, 'base64').toString() : body))).toString('base64') });
     } catch (err) { if (!p.endsWith('/events')) console.error(p, err.message); } // an event stream ends with its page
   });
   // Faked paths stop at the request (Strata's never reach the app); the rest are rewritten in their answer. Event streams pass.
@@ -101,6 +121,16 @@ try {
   await tablet(1376, 1008, 'Plan a weather', 't-chat');
   await tablet(1376, 1008, 'Add the 7-day', 't-code');
   await tablet(1032, 1352, 'Plan a weather', 't-portrait-chat');
+  // Settings > Models & Agents > the first agent, on Basalt (EDIT); the phone's scrolled to START WITH and BASALT SETTINGS.
+  const agent = async (w, h) => {
+    await fresh(w, h); await click('Settings'); await sleep(1200); await click(w > 900 ? 'Models & Agents' : 'Agents'); await sleep(1500);
+    await tap('#workerlist .item-text'); await sleep(2500);
+  };
+  await agent(390, 800);
+  await page.ev(`document.querySelector('#view-agent .vbody').scrollTop = document.querySelector('.startwithcard').offsetTop - 12`);
+  await sleep(500); await shot('p-model-settings');
+  await agent(1032, 1352); await shot('t-model-settings');
+  await fresh(390, 800); await tap('[data-drawer]'); await sleep(800); await tap('[data-open="view-memory"]'); await sleep(1500); await shot('p-memory');
   // the README's hero (hero-frame.html): the picture chat on the phone and the iPad
   await fresh(390, 800); await click('Make splash art'); await sleep(2500); await shot('p-hero');
   await tablet(1376, 1008, 'Make splash art', 't-hero');
