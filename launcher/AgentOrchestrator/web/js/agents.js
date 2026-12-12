@@ -343,7 +343,7 @@ if (typeof document !== 'undefined') {
     return h('div', { class: 'card startwithcard' }, h('p', { class: 'secthead inline' }, 'START WITH'),
       sw('basalt', 'Start with Basalt', 'This agent runs on Basalt, started with these settings'),
       sw('strata', 'Start with Strata', 'This agent runs on Strata, started with these settings'),
-      pick, pick && s.preset === '' ? h('small', { class: 'muted' }, "Custom: its settings are changed on the PC (this agent's Model settings)") : null);
+      pick);
   }
   async function saveStartWith(body) {
     try { const r = await api.post(at(role) + '/startwith', body); if (r?.startWith) w.startWith = r.startWith; } catch (err) { report(err); }

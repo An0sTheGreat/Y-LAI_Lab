@@ -186,7 +186,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 </tr>
 <tr>
 <td align="center"><a href="docs/images/dialog-dim.png"><img src="docs/images/dialog-dim.png" width="260" alt="A dialog with the app dimmed and blurred behind it"></a><br><sub>Dialogs</sub></td>
-<td></td>
+<td align="center"><a href="docs/images/memory.png"><img src="docs/images/memory.png" width="260" alt="Memory: the Use memory in chats switch, and one memory turned off"></a><br><sub>Memory</sub></td>
 <td></td>
 </tr>
 </table>
@@ -230,6 +230,11 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 <td align="center"><a href="docs/images/phone-strata.png"><img src="docs/images/phone-strata.png" width="180" alt="Phone: Start Strata with Vision, Projection and Context"></a><br><sub>Start Strata</sub></td>
 <td align="center"><a href="docs/images/phone-system.png"><img src="docs/images/phone-system.png" width="180" alt="Phone: System Monitoring"></a><br><sub>System Monitoring</sub></td>
 </tr>
+<tr>
+<td align="center"><a href="docs/images/phone-model-settings.png"><img src="docs/images/phone-model-settings.png" width="180" alt="Phone: an agent's Model Settings, starting with Basalt"></a><br><sub>Model Settings</sub></td>
+<td align="center"><a href="docs/images/phone-memory.png"><img src="docs/images/phone-memory.png" width="180" alt="Phone: Memory, with one memory turned off"></a><br><sub>Memory</sub></td>
+<td></td>
+</tr>
 </table>
 
 <table>
@@ -239,6 +244,7 @@ Work in **Tandem**: a fast **Lead** does the work, and when it gets stuck (a tes
 </tr>
 <tr>
 <td align="center"><a href="docs/images/ipad-landscape-code.png"><img src="docs/images/ipad-landscape-code.png" width="390" alt="iPad, landscape: a Code conversation with its files"></a><br><sub>iPad Code</sub></td>
+<td align="center"><a href="docs/images/ipad-model-settings.png"><img src="docs/images/ipad-model-settings.png" width="300" alt="iPad, portrait: an agent's Model Settings with Basalt settings, system prompt and Settings columns"></a><br><sub>iPad Model Settings</sub></td>
 </tr>
 </table>
 

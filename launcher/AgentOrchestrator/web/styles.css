@@ -1337,7 +1337,9 @@ img.pic { background-size: cover; background-position: center; }
 .pullhint.go::after { transform: rotate(180deg); color: var(--accent, #6af); }
 
 /* the drawer's Memory (memory.js): Edit and Delete side by side on each item */
-.mbtns { display: flex; gap: 4px; align-self: flex-start; }
+.mbtns { display: flex; gap: 4px; align-self: flex-start; margin-left: auto; }
+.kclaim:has(> .mbtns) { flex-wrap: wrap; } /* a phone: the buttons drop below the text rather than off the edge */
+.kclaim:has(> .mbtns) > .item-text { flex: 1 1 14em; }
 .kclaim.off > .item-text { opacity: .5; } /* a memory item turned off: kept, hidden from the model */
 #view-memory .keyrow select { flex: none; }
 

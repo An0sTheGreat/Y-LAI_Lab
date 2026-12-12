@@ -356,11 +356,13 @@ public partial class MainWindow
         await Settle();
         Snap("model-hub");
         CloseModelHub();
-        // Memory & Knowledge on the seeded learning folder (<data>\learning), read by memory.py and knowledge.py: scrolled to Knowledge's feeds.
+        // Memory & Knowledge on the seeded learning folder (<data>\learning), read by memory.py and knowledge.py: Memory (one item
+        // off), then scrolled to Knowledge's feeds.
         OpenMemoryKnowledge();
         for (var i = 0; i < 150 && !MemoryKnowledgeDrawn; i++)
             await Task.Delay(100);
         await Settle();
+        Snap("memory");
         _knowledgePart!.BringIntoView();
         await Settle();
         Snap("knowledge");

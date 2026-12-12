@@ -22,12 +22,15 @@ const jobs = [
   ['phone-system', 540, 990, PHONE + img('img', 'p-system')],
   ['phone-code', 540, 990, PHONE + img('img', 'p-code-run')],
   ['phone-settings', 540, 990, PHONE + img('img', 'p-settings')],
+  ['phone-model-settings', 540, 990, PHONE + img('img', 'p-model-settings')],
+  ['phone-memory', 540, 990, PHONE + img('img', 'p-memory')],
   ['phone-landscape-chat', 990, 540, PHONE + 'orient=landscape' + img('img', 'l-chat')],
   ['phone-landscape-code', 990, 540, PHONE + 'orient=landscape' + img('img', 'l-code-run')],
   ['phone-hero', 1500, 1010, PHONE + 'orient=both' + img('img', 'p-chat') + img('img2', 'l-code-run')],
   ['ipad-hero', 1530, 1186, IPAD + 'orient=landscape' + img('img', 't-chat')],
   ['ipad-landscape-code', 1530, 1186, IPAD + 'orient=landscape' + img('img', 't-code')],
   ['ipad-portrait-chat', 1186, 1530, IPAD + 'orient=portrait' + img('img', 't-portrait-chat')],
+  ['ipad-model-settings', 1186, 1530, IPAD + 'orient=portrait' + img('img', 't-model-settings')],
   ...hero,
 ];
 const browser = await edge(9334, work);

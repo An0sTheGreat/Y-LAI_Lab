@@ -117,7 +117,8 @@ for kind, text, reason in [
         ("decision", "Uses Open-Meteo for forecasts", "free and needs no API key"),
         ("fact", "Uses a dark theme in every editor", ""),
         ("wording", "Keep it simple, ship it, then polish.", "")]:
-    m.add(kind, text, reason)
+    item = m.add(kind, text, reason)
+m.set_off(item, True)  # one item turned off: listed, dimmed, never given to a model
 m.close()
 (learn / "feeds.json").write_text(json.dumps([
     {"url": "https://feeds.bbci.co.uk/news/world/rss.xml", "title": "BBC News - World"},
