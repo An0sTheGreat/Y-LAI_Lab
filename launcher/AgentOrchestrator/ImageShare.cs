@@ -399,6 +399,14 @@ internal static class ImageShare
         public Func<(int Port, string Key)>? Basalt { get; set; }
         // Awaited before a /v1/ request that loads a router model (AgentOrchestrator.Strata.LoadsModel): Strata makes way.
         public Func<Task>? MakeWay { get; set; }
+        // Awaited before every keyed /v1/ request: a reply to send in its place, or null to proxy it (MainWindow.Share.cs: while
+        // llama-server sleeps it answers GET /v1/models itself and starts llama-server for anything else).
+        public Func<Request, Task<Response?>>? BeforeChat { get; set; }
+
+        // The /v1/ requests that load a model: how many are running, and when the last one began or ended (UTC ticks).
+        private int _chats;
+        private long _lastChat = DateTime.UtcNow.Ticks;
+        public bool ChatIdleFor(TimeSpan span) => Volatile.Read(ref _chats) == 0 && DateTime.UtcNow.Ticks - Interlocked.Read(ref _lastChat) >= span.Ticks;
 
         // upstream: llama-server's port on 127.0.0.1, for /v1/.
         public Server(IPAddress ip, int port, int upstream, Func<string> key, Func<Request, CancellationToken, Task<Response>> handle, bool statsOnly = false)
@@ -526,9 +534,28 @@ internal static class ImageShare
 
         private async Task<Response?> ChatAsync(Stream stream, Request request, string[] lines, byte[] rest)
         {
-            if (MakeWay is { } makeWay && AgentOrchestrator.Strata.LoadsModel(request.Method, request.Path))
-                await makeWay();
-            return await ProxyAsync(stream, lines, rest, _upstream, _stop.Token);
+            var loads = AgentOrchestrator.Strata.LoadsModel(request.Method, request.Path);
+            if (loads)
+            {
+                Interlocked.Increment(ref _chats);
+                Interlocked.Exchange(ref _lastChat, DateTime.UtcNow.Ticks);
+            }
+            try
+            {
+                if (BeforeChat is { } before && await before(request) is { } instead)
+                    return instead;
+                if (MakeWay is { } makeWay && loads)
+                    await makeWay();
+                return await ProxyAsync(stream, lines, rest, _upstream, _stop.Token);
+            }
+            finally
+            {
+                if (loads)
+                {
+                    Interlocked.Exchange(ref _lastChat, DateTime.UtcNow.Ticks);
+                    Interlocked.Decrement(ref _chats);
+                }
+            }
         }
 
         // Strata's or Basalt's server (upstream: its port and key; null = 404), its prefix becoming /v1/; down: the 502's message.
@@ -863,6 +890,15 @@ internal static class ImageShare
         using (var postChat = new HttpRequestMessage(HttpMethod.Post, strataBase + "/v1/chat/completions") { Headers = { Authorization = new("Bearer", "k") }, Content = new StringContent("{}") })
             http.Send(postChat).Dispose();
         Assert(makeWays == 1, "POST /v1/chat/completions makes way");
+        // The idle clock counts only requests that load a model; BeforeChat's reply goes out in place of the proxy's.
+        Assert(!strataShare.ChatIdleFor(TimeSpan.FromMinutes(1)) && strataShare.ChatIdleFor(TimeSpan.Zero), "a chat request resets the idle clock");
+        using var asleep = new Server(IPAddress.Loopback, 0, closedPort, () => "k", (_, _) => Task.FromResult(Error(404, "x")))
+            { BeforeChat = r => Task.FromResult<Response?>(new(200, "{\"data\":[]}")) };
+        Thread.Sleep(200); // idle since it was made: a GET counted as use would bring that to ~0
+        using (var listModels = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{asleep.Port}/v1/models") { Headers = { Authorization = new("Bearer", "k") } })
+        using (var listed = http.Send(listModels))
+            Assert((int)listed.StatusCode == 200 && listed.Content.ReadAsStringAsync().GetAwaiter().GetResult() == "{\"data\":[]}", "BeforeChat answers in place of llama-server");
+        Assert(asleep.ChatIdleFor(TimeSpan.FromMilliseconds(150)), "GET /v1/models leaves the idle clock alone");
 
         // /basalt/v1/ as /strata/v1/: 401 without the share key (Basalt never asked); with it the request reaches Basalt as /v1/...
         // with no Authorization at all (Basalt has no key). It never makes way; with no Basalt the path is 404.

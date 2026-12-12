@@ -29,9 +29,18 @@ public partial class MainWindow
     private string _shareState = "Off"; // off: why; on: llama-server's state ("" = running)
     private IPAddress? _shareIp; // while sharing: the Tailscale address ImageShare binds
     private const string ShareLabel = "Primary PC"; // the name of the key Connect saves under ModelShare.KeyEnv
+    // Asleep: llama-server stopped after ShareIdle with no request that loads a model; ImageShare stays up, answers the model list
+    // (_shareAsleepModels: the router's own, every model unloaded) and starts llama-server again for anything else.
+    internal static TimeSpan ShareIdle = TimeSpan.FromHours(1);
+    private volatile bool _shareAsleep;
+    private volatile string? _shareAsleepModels;
+    private Task? _shareWaking;
 
     private void InitShare()
     {
+        var idle = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        idle.Tick += (_, _) => SleepShareIfIdle();
+        idle.Start();
         RemoteCatalog.ShareHost = _settings.ShareHost;
         ShareNote(_settings.ShareHost.Length > 0 ? $"Connected to {_settings.ShareHost}" : "");
         if (_settings.ShareModels)
@@ -170,6 +179,7 @@ public partial class MainWindow
 
     private async void LaunchShare(int generation)
     {
+        _shareAsleep = false;
         _shareState = "Starting llama-server…";
         RefreshShare();
         var presets = _settings.ModelPresets.ToList();
@@ -256,7 +266,86 @@ public partial class MainWindow
         _imageShare?.Dispose();
         _imageShare = null;
         _shareGeneration++;
+        _shareAsleep = false;
         KillShareProcess();
+    }
+
+    // Each minute: llama-server stops once no other PC has used a shared model for ShareIdle (MainWindow fields above).
+    private async void SleepShareIfIdle()
+    {
+        if (!_settings.ShareModels || _shareAsleep || _shareProcess is null || _imageShare?.ChatIdleFor(ShareIdle) != true)
+            return;
+        var generation = _shareGeneration;
+        var models = await AsleepModelsAsync();
+        if (generation != _shareGeneration || _shareProcess is null || _imageShare?.ChatIdleFor(ShareIdle) != true)
+            return;
+        _shareAsleepModels = models;
+        _shareAsleep = true; // first: a request during the kill wakes it instead of reaching the dying process
+        _shareGeneration++; // its exit is not a crash to restart from
+        KillShareProcess();
+        _shareState = $"Asleep: unused for {ShareIdle.TotalMinutes:0} minutes · llama-server starts again when another PC uses a model";
+        RefreshShare();
+        Log($"Share models: llama-server stopped after {ShareIdle.TotalMinutes:0} minutes unused; it starts again when another PC uses a model");
+    }
+
+    // The router's model list as the other PCs read it while asleep: every model unloaded, so each shows the context it loads with.
+    private static async Task<string?> AsleepModelsAsync()
+    {
+        try
+        {
+            using var http = SharedChatClient();
+            var list = System.Text.Json.Nodes.JsonNode.Parse(await http.GetStringAsync("/v1/models"));
+            foreach (var model in (list?["data"] as System.Text.Json.Nodes.JsonArray ?? []).OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                model.Remove("meta");
+                if (model["status"] is System.Text.Json.Nodes.JsonObject status)
+                    status["value"] = "unloaded";
+            }
+            return list?.ToJsonString();
+        }
+        catch (Exception x) when (x is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException) { return null; }
+    }
+
+    // ImageShare's BeforeChat, on its thread. Asleep: the model list (other PCs ask every minute) is answered here and never wakes
+    // it, nor waits on a wake (their 5 s timeout would count the primary gone); anything else starts llama-server and waits until
+    // it answers (up to two minutes) before the request goes through.
+    private async Task<ImageShare.Response?> ShareBeforeChatAsync(ImageShare.Request request)
+    {
+        var waking = _shareWaking is { IsCompleted: false } w ? w : null; // woken by another request a moment ago: not answering yet
+        if (!_shareAsleep && waking is null)
+            return null;
+        if (request.Method is "GET" or "HEAD" && request.Path.TrimEnd('/') == "/v1/models")
+            return new(200, _shareAsleepModels ?? JsonSerializer.Serialize(new
+            {
+                @object = "list",
+                data = _sharedModels.Select(m => new { id = m.Id, @object = "model", status = new { value = "unloaded" } })
+            }));
+        await (waking ?? await Dispatcher.InvokeAsync(WakeShare));
+        return null;
+    }
+
+    private Task WakeShare()
+    {
+        if (_shareAsleep && _settings.ShareModels)
+        {
+            Log("Share models: another PC asked for a model; llama-server starts again");
+            _shareFailures = 0;
+            // the wait first: LaunchShare clears _shareAsleep at once, and a request in between must find a wake to wait on
+            _shareWaking = Task.Run(async () =>
+            {
+                using var http = SharedChatClient();
+                for (var until = DateTime.UtcNow.AddMinutes(2); DateTime.UtcNow < until; await Task.Delay(250))
+                    try
+                    {
+                        using var reply = await http.GetAsync("/v1/models");
+                        if (reply.IsSuccessStatusCode)
+                            return;
+                    }
+                    catch (Exception x) when (x is HttpRequestException or TaskCanceledException) { }
+            });
+            LaunchShare(++_shareGeneration); // clears _shareAsleep
+        }
+        return _shareWaking ?? Task.CompletedTask;
     }
 
     // llama-server again with a new models.ini (ImageShare stays up): changed load options apply at its next load.
@@ -286,7 +375,7 @@ public partial class MainWindow
     // Idempotent; the key is read on every request, so New key signs other PCs out at once. Also --image-share-loopback (App.xaml.cs).
     internal void StartImageShare(IPAddress ip, int port) =>
         _imageShare ??= new ImageShare.Server(ip, port, ModelShare.ChatPort, () => Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv) ?? "", ServeImageShareAsync)
-            { Progress = () => _shareProgress, Pair = ServePairAsync, Strata = StrataUpstream, Basalt = BasaltUpstream, MakeWay = () => GpuMakeWayAsync("a shared chat model") };
+            { Progress = () => _shareProgress, Pair = ServePairAsync, Strata = StrataUpstream, Basalt = BasaltUpstream, MakeWay = () => GpuMakeWayAsync("a shared chat model"), BeforeChat = ShareBeforeChatAsync };
 
     // On the server's thread: the model list scans the folder here; a generation runs on the UI thread like the page's own.
     private async Task<ImageShare.Response> ServeImageShareAsync(ImageShare.Request request, CancellationToken ct)
