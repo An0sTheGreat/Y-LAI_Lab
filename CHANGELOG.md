@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The release zip's Basalt now starts: the app finds Basalt's full release layout (bin, serve, tools, data) in components\Basalt, and the first start installs Basalt's Python packages into its own .venv (a one-time download, shown on the Basalt pill). It needs Python 3.12 or newer.
+
 ## 23d7ba0 — 2026-12-11
 ### Memory
 - Memory & Knowledge > Memory has a Use memory in chats switch: off, chats neither see nor save memories, and your items are kept. Each PC has its own switch.
