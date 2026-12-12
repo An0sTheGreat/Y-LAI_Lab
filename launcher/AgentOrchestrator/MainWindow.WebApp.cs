@@ -235,6 +235,7 @@ public partial class MainWindow
             """);
         _webProbe = (dns, _) => Task.FromResult(dns == "laptop.tail0000.ts.net" ? JsonNode.Parse("""{"pc":"LAPTOP"}""") : null);
         _webServe = (_, _) => Task.FromResult((true, "")); // a close never turns the real Serve off
+        _webStatus = () => Task.FromResult(_webTailnet); // the Profile page never reads this PC's real tailnet
 
         var images = Path.Combine(AppSettings.DataRoot, "images");
         Directory.CreateDirectory(images);
