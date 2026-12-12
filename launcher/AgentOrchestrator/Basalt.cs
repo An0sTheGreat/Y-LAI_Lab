@@ -67,8 +67,61 @@ internal static class Basalt
     public static string Exe(string setting) =>
         setting.Trim().Length > 0 ? setting.Trim()
         : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator).Where(d => d.Length > 0).Select(d => Path.Combine(d.Trim(), "basalt.exe")).FirstOrDefault(File.Exists)
-          ?? LauncherLogic.Bundled(BundledExe) ?? DefaultExe;
-    public const string BundledExe = @"Basalt\basalt.exe";
+          ?? Bundled() ?? DefaultExe;
+    // Basalt's own release layout (bin\basalt.exe beside serve\, tools\, data\ and requirements.txt), else the 1.0.1 zip's spot.
+    public const string BundledBinExe = @"Basalt\bin\basalt.exe", BundledExe = @"Basalt\basalt.exe";
+    public static string? Bundled(string? root = null) => LauncherLogic.Bundled(BundledBinExe, root) ?? LauncherLogic.Bundled(BundledExe, root);
+
+    // `basalt.exe serve` runs `python -m serve.server` from the folder above the exe's, with its .venv's python, else python on
+    // PATH. A release ships no venv, so its first start makes one (SetupPythonAsync); a Basalt with its own .venv or no
+    // requirements.txt (a source build) is left alone.
+    public static bool NeedsPythonSetup(string exe) =>
+        Path.GetDirectoryName(Path.GetDirectoryName(exe)) is { Length: > 0 } root && File.Exists(Path.Combine(root, "serve", "server.py"))
+        && File.Exists(Path.Combine(root, "requirements.txt")) && !File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe"));
+
+    // A Python 3.12+ (the py launcher, else python on PATH) makes <root>\.venv and pip installs requirements.txt into it, all hidden
+    // and logged to log. Null when done, else why not; a half-made .venv is removed so the next start tries again.
+    public static async Task<string?> SetupPythonAsync(string exe, string log)
+    {
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(exe))!;
+        (string File, string[] Pre)? python = null;
+        foreach (var (file, pre) in new[] { ("py", new[] { "-3" }), ("python", Array.Empty<string>()) })
+            if (await RunLoggedAsync(file, log, [.. pre, "--version"]) is (0, var said)
+                && System.Text.RegularExpressions.Regex.Match(said, @"Python 3\.(\d+)") is { Success: true } m && int.Parse(m.Groups[1].Value) >= 12)
+            {
+                python = (file, pre);
+                break;
+            }
+        if (python is not { } py)
+            return "Basalt needs Python 3.12 or newer on PATH";
+        var venv = Path.Combine(root, ".venv");
+        if (await RunLoggedAsync(py.File, log, [.. py.Pre, "-m", "venv", venv]) is (0, _)
+            && await RunLoggedAsync(Path.Combine(venv, "Scripts", "python.exe"), log, ["-m", "pip", "install", "--disable-pip-version-check", "-r", Path.Combine(root, "requirements.txt")]) is (0, _))
+            return null;
+        try { Directory.Delete(venv, true); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return "Basalt's Python packages didn't install: " + LastLine(log);
+    }
+
+    private static async Task<(int Code, string Output)> RunLoggedAsync(string file, string log, string[] args)
+    {
+        var info = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args)
+            info.ArgumentList.Add(arg);
+        string output;
+        int code;
+        try
+        {
+            using var process = Process.Start(info)!;
+            var (stdout, stderr) = (process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync());
+            await process.WaitForExitAsync();
+            (output, code) = (await stdout + await stderr, process.ExitCode);
+        }
+        catch (Exception x) when (x is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { (output, code) = (x.Message + "\n", -1); }
+        try { File.AppendAllText(log, $"> {file} {string.Join(' ', args)}\n{output}"); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        return (code, output);
+    }
 
     // Every pack (*.basalt) under the models folder, at any depth; none when the folder is missing.
     public static IReadOnlyList<string> FindPacks(string root) =>
@@ -431,6 +484,25 @@ internal static class Basalt
             var log = Path.Combine(tmp, "basalt.log");
             File.WriteAllText(log, "a\n\nerror: out of memory\n\n");
             Assert(LastLine(log) == "error: out of memory" && LastLine(Path.Combine(tmp, "missing.log")) == "" && LastLine("") == "", "the log's last line");
+
+            // A release zip's Basalt: bin\basalt.exe first, else the 1.0.1 zip's components\Basalt\basalt.exe.
+            var zip = Path.Combine(tmp, "zip");
+            Directory.CreateDirectory(Path.Combine(zip, @"components\Basalt\bin"));
+            File.WriteAllText(Path.Combine(zip, "components", BundledExe), "");
+            Assert(Bundled(zip) == Path.Combine(zip, "components", BundledExe), "the old bundled spot");
+            File.WriteAllText(Path.Combine(zip, "components", BundledBinExe), "");
+            Assert(Bundled(zip) == Path.Combine(zip, "components", BundledBinExe) && Bundled(tmp) is null, "the bundled bin\\basalt.exe first");
+            // First start: a root with serve\server.py and requirements.txt but no .venv needs its Python set up.
+            var root = Path.Combine(zip, @"components\Basalt");
+            var exe = Path.Combine(root, @"bin\basalt.exe");
+            Directory.CreateDirectory(Path.Combine(root, "serve"));
+            File.WriteAllText(Path.Combine(root, @"serve\server.py"), "");
+            Assert(!NeedsPythonSetup(exe), "no requirements.txt: a source build, left alone");
+            File.WriteAllText(Path.Combine(root, "requirements.txt"), "");
+            Assert(NeedsPythonSetup(exe), "a release root without .venv needs setup");
+            Directory.CreateDirectory(Path.Combine(root, @".venv\Scripts"));
+            File.WriteAllText(Path.Combine(root, @".venv\Scripts\python.exe"), "");
+            Assert(!NeedsPythonSetup(exe) && !NeedsPythonSetup(@"C:\basalt.exe"), "a root with its .venv is left alone");
             var q = Path.Combine(tmp, "q.basalt");
             WriteTestPack(q, "qwen4exp");
             Assert(PackArch(q) == "qwen4exp" && PackArch(Path.Combine(tmp, "B.basalt")) is null && PackArch(Path.Combine(tmp, "missing.basalt")) is null && PackArch(log) is null, "the pack's architecture");

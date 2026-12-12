@@ -27,7 +27,7 @@ public partial class MainWindow
     private Task<int>? _basaltServer; // this start's Spawn: completes when the server process ends
     private DispatcherTimer? _basaltTimer;
     private int _basaltTicks;
-    private bool _basaltPolling, _basaltPulse;
+    private bool _basaltPolling, _basaltPulse, _basaltSettingUp; // setting up: a release's first start makes its Python venv
     private double _basaltTps; // the last reply's tok/s on a Basalt worker since it ran; 0 = none
     private IReadOnlyList<string> _basaltPacks = []; // the packs the popover lists (a connected PC: the primary's)
     private int _basaltDown; // looks in a row that found a Basalt not started here down
@@ -59,7 +59,7 @@ public partial class MainWindow
         var since = DateTime.Now - _basaltSince;
         var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
         var speed = _basaltTps > 0 ? $"{_basaltTps:0} tok/s" : "";
-        BasaltText.Text = _basaltState switch { "starting" => "Basalt " + clock, "running" when speed.Length > 0 => "Basalt " + speed, _ => "Basalt" };
+        BasaltText.Text = _basaltState switch { "starting" when _basaltSettingUp => "Basalt setup " + clock, "starting" => "Basalt " + clock, "running" when speed.Length > 0 => "Basalt " + speed, _ => "Basalt" };
         if (_basaltState == "starting" || ChatStrataSpin.Visibility == Visibility.Visible)
             RefreshChatInput(); // the message box's spinner and clock
         BasaltDot.Fill = _basaltState switch { "starting" => StrataAmber, "running" => StrataGreen, _ => StrataGrey };
@@ -69,8 +69,8 @@ public partial class MainWindow
             _basaltPulse = pulse;
             BasaltDot.BeginAnimation(OpacityProperty, pulse ? new DoubleAnimation(1, 0.3, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever } : null);
         }
-        AutomationProperties.SetName(BasaltPill, _basaltState switch { "starting" => "Basalt: starting " + clock, "running" => "Basalt: running" + (speed.Length > 0 ? ", " + speed : ""), _ => "Basalt: off" });
-        BasaltPill.ToolTip = _basaltState == "off" ? "Start Basalt on the primary PC" : "Basalt on the primary PC: details and Stop";
+        AutomationProperties.SetName(BasaltPill, _basaltState switch { "starting" when _basaltSettingUp => $"{SettingUpBasalt} {clock}", "starting" => "Basalt: starting " + clock, "running" => "Basalt: running" + (speed.Length > 0 ? ", " + speed : ""), _ => "Basalt: off" });
+        BasaltPill.ToolTip = _basaltState == "starting" && _basaltSettingUp ? SettingUpBasalt : _basaltState == "off" ? "Start Basalt on the primary PC" : "Basalt on the primary PC: details and Stop";
         if (_basaltPopover is { IsOpen: true })
             FillBasaltPopover();
     }
@@ -462,6 +462,8 @@ public partial class MainWindow
     // The primary PC: the other models leave the GPU (as Strata's start: the card holds one), then `basalt.exe serve` with the
     // pack (one of this PC's: another PC may name any path), polled until ready. A preset gives every choice; without one the kv,
     // spec and one-at-a-time are the saved ones.
+    private const string SettingUpBasalt = "Setting up Basalt (first start, downloads its Python packages)";
+
     private async Task<string?> BasaltStartHereAsync(string pack, bool vision, int? context = null, BasaltPreset? preset = null)
     {
         if (_basaltState != "off" || _settings.ShareHost.Length > 0) // a connected PC starts the primary's (/share/basalt), never one here
@@ -500,6 +502,20 @@ public partial class MainWindow
         _basaltPresetName = preset?.Name ?? "";
         RefreshBasalt();
         BasaltPill.IsEnabled = true; // the make-way can take a while: the popover's Stop stays reachable
+        if (Basalt.NeedsPythonSetup(exe)) // a release's first start, before the GPU is cleared: minutes of downloads
+        {
+            _basaltSettingUp = true;
+            RefreshBasalt();
+            Toast(SettingUpBasalt);
+            Log($"Basalt: {SettingUpBasalt}, log {log}");
+            var setup = await Basalt.SetupPythonAsync(exe, log);
+            _basaltSettingUp = false;
+            if (gen != _basaltGen)
+                return null; // stopped meanwhile
+            if (setup is not null)
+                return setup;
+            RefreshBasalt();
+        }
         UnloadLocalModels();
         await UnloadSharedChatModelsAsync(CancellationToken.None);
         await StrataMakeWayAsync("Basalt");
