@@ -293,7 +293,7 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
 2. Download. From the latest release, get Y-LAI-Lab-<version>-win-x64.zip (about 800 MB; ask me first) and SHA256SUMS.txt.
    Check the zip with Get-FileHash against SHA256SUMS.txt and stop if it does not match.
 3. Unzip. Ask me which folder to use (suggest my user folder) and extract the zip there; it holds a Y-LAI_Lab folder.
-   Download Y-LAI-Lab.exe from the newest app- release on the Releases page (https://github.com/An0sTheGreat/Y-LAI_Lab/releases) and save it as Y-LAI_Lab\dist\Y-LAI Lab.exe (the clone's own copy is an older build that can't update itself).
+   Download Y-LAI-Lab.exe from the newest app- release on the Releases page (https://github.com/An0sTheGreat/Y-LAI_Lab/releases) and save it as Y-LAI_Lab\dist\Y-LAI Lab.exe (the zip's own copy is an older build that can't update itself).
 4. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. Tell me whether Basalt can run here
    (it needs an NVIDIA Blackwell card, RTX 50 series); Strata runs on more cards.
 5. Start Y-LAI_Lab\dist\Y-LAI Lab.exe.

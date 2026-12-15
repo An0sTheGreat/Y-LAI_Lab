@@ -7,6 +7,10 @@ if (Get-Process 'Y-LAI Lab', 'Agent Orchestrator' -ErrorAction SilentlyContinue)
 # The SDK stamps the commit it builds from into the exe (1.1.0+<sha>): the in-app updater's version (Updater.cs). Each publish
 # needs its notes in CHANGELOG.md first, under a heading that starts with that commit's first 7 characters.
 $sha = (git -C $PSScriptRoot rev-parse HEAD).Trim()
+if (Select-String -Path "$PSScriptRoot\CHANGELOG.md" -Pattern '^## Next publish' -Quiet -Encoding UTF8) {
+    Write-Error "CHANGELOG.md still has a '## Next publish' heading: rename it to '## <sha7> $([char]0x2014) <date>' first."
+    exit 1
+}
 if (-not (Select-String -Path "$PSScriptRoot\CHANGELOG.md" -Pattern "^## $($sha.Substring(0, 7))" -Quiet)) {
     Write-Error "CHANGELOG.md has no section for $($sha.Substring(0, 7)): add one first."
     exit 1

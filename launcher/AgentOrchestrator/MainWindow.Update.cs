@@ -51,8 +51,10 @@ public partial class MainWindow
     }
 
     // The publishes newer than this exe; null when this isn't the published app in a checkout, git fails, or the exe has no stamp.
+    private bool _updateFetchFailed; // the last check's git fetch failed (the Update press says so instead of "nothing newer")
     private async Task<List<UpdateVersion>?> CheckForUpdateAsync()
     {
+        _updateFetchFailed = false;
         if (Path.GetDirectoryName(Environment.ProcessPath) is not { } dist || !Path.GetFileName(dist).Equals("dist", StringComparison.OrdinalIgnoreCase) ||
             Path.GetDirectoryName(dist) is not { } repo)
             return null;
@@ -62,7 +64,10 @@ public partial class MainWindow
         if (Updater.Stamp(Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "") is not { } stamp)
             return null;
         if ((await Updater.Git(repo, "fetch --quiet origin master", 120000)).Code != 0)
+        {
+            _updateFetchFailed = true;
             return null;
+        }
         var log = await Updater.Git(repo, $"log {stamp}..origin/master --format=%H%x1f%s%x1f%cs");
         if (log.Code != 0)
             return null; // the stamp isn't in this checkout (an unpushed build)
@@ -139,7 +144,7 @@ public partial class MainWindow
         async Task<(string? Reason, PendingUpdate? Pending)> Run()
         {
             if (await CheckForUpdateAsync() is not { Count: > 0 } newer || _updateRepo is not { } repo)
-                return ("Nothing newer to install.", null);
+                return (_updateFetchFailed ? "Couldn't reach GitHub to check for the update." : "Nothing newer to install.", null);
             var origin = await Updater.Git(repo, "remote get-url origin");
             if (origin.Code != 0 || Updater.ReleaseRepo(origin.Output.Trim()) is not { } github)
                 return ("This copy isn't from GitHub, so updates can't be downloaded.", null);

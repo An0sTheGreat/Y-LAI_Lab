@@ -139,7 +139,13 @@ internal static class Updater
                 # the download is the only copy left when the old exe couldn't be put back
                 if (Test-Path -LiteralPath {{Q(exe)}}) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue }
                 [IO.File]::WriteAllText({{Q(failFile)}}, "$why", [Text.Encoding]::UTF8)
-                Start-Process -FilePath {{Q(exe)}} -ArgumentList '--update-failed', {{Q("\"" + failFile + "\"")}}
+                if (Test-Path -LiteralPath {{Q(exe)}}) { Start-Process -FilePath {{Q(exe)}} -ArgumentList '--update-failed', {{Q("\"" + failFile + "\"")}} }
+                else {
+                    # the old exe couldn't be put back: run it from .old (CreateProcess, as Start-Process won't open a .old file)
+                    $psi = New-Object Diagnostics.ProcessStartInfo({{Q(exe + ".old")}}, {{Q("--update-failed \"" + failFile + "\"")}})
+                    $psi.UseShellExecute = $false
+                    [Diagnostics.Process]::Start($psi) | Out-Null
+                }
                 exit 1
             }
             if (-not (Test-Path -LiteralPath $new) -or (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne {{Q(newHash)}}) {
