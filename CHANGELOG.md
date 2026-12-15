@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## fc5adf4 — 2026-12-14
 ### Desktop App
 - **Older versions can't install this update by themselves.** To keep automatic updates, download `Y-LAI-Lab.exe` from the newest app release (https://github.com/An0sTheGreat/Y-LAI_Lab/releases), close the app, and replace `dist\Y-LAI Lab.exe` with it. Updates install by themselves again from then on.
 - Updates download the new app from its GitHub release instead of Git LFS, and bring the rest of the app to the same version.
