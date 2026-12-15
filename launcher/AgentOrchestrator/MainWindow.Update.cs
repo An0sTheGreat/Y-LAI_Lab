@@ -347,9 +347,11 @@ public partial class MainWindow
             done.WaitForExit();
             return done.Id;
         }
-        async Task<string?> RunHelper(string publishSha, string? wrongHash = null)
+        async Task<string?> RunHelper(string publishSha, string? wrongHash = null, bool holdNew = false)
         {
             var hash = Arm();
+            // held open the way antivirus does: readable (the hash check passes) but it can't be moved or deleted
+            using var held = holdNew ? new FileStream(fakeNew, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
             if (!Updater.StartHelper(Updater.HelperScript(ExitedPid(), behind, fake, failFile, publishSha, wrongHash ?? hash), out var error))
                 return null;
             for (var i = 0; i < 120 && !File.Exists(ran); i++)
@@ -360,11 +362,17 @@ public partial class MainWindow
         // 1: behind is at one, origin at three; the publish is two: the checkout moves to two (not the tip), the new exe runs in the tray
         if (await RunHelper(two) is not { } first || !first.Contains("NEW") || !first.Contains("--tray"))
             return Fail("restart after an update");
-        if (A() != "two" || File.Exists(fakeNew))
+        if (A() != "two" || File.Exists(fakeNew) || File.Exists(fake + ".old"))
             return Fail("move to the publish", A());
         // 2: a checkout already containing the publish (one) counts as success
         if (await RunHelper(one) is not { } second || !second.Contains("NEW") || !second.Contains("--tray") || A() != "two")
             return Fail("publish already contained");
+        // 2b: the download can't be moved in (held open): the old exe is still there and restarts with --update-failed
+        if (await RunHelper(two, holdNew: true) is not { } swapFailed || swapFailed.Contains("NEW") || !swapFailed.Contains("--update-failed"))
+            return Fail("restart after a failed swap");
+        if (!File.Exists(fake) || File.ReadAllText(fake).Contains("NEW") || File.Exists(fake + ".old") ||
+            !File.Exists(failFile) || !File.ReadAllText(failFile).Contains("couldn't replace the app"))
+            return Fail("old exe kept after a failed swap");
         // 3: a download whose hash doesn't match: no git, the old exe restarts with --update-failed
         if (await RunHelper(three, "00") is not { } third || third.Contains("NEW") || !third.Contains("--update-failed") || !third.Contains(failFile))
             return Fail("restart after a changed download");

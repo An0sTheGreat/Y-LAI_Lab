@@ -136,7 +136,8 @@ internal static class Updater
                 exit 1
             }
             function Fail($why) {
-                Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+                # the download is the only copy left when the old exe couldn't be put back
+                if (Test-Path -LiteralPath {{Q(exe)}}) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue }
                 [IO.File]::WriteAllText({{Q(failFile)}}, "$why", [Text.Encoding]::UTF8)
                 Start-Process -FilePath {{Q(exe)}} -ArgumentList '--update-failed', {{Q("\"" + failFile + "\"")}}
                 exit 1
@@ -161,12 +162,22 @@ internal static class Updater
                 Invoke-Git {{Q("merge --ff-only " + publishSha)}}
                 if ($code -ne 0) { Fail $out }
             }
+            # The old exe goes aside first: Move-Item -Force deletes its destination before moving, so a move that then fails would
+            # leave no exe at all. On a final failure it comes back before the old exe restarts.
+            $old = {{Q(exe + ".old")}}
             $moved = $false
             for ($i = 0; $i -lt 20 -and -not $moved; $i++) {
-                try { Move-Item -LiteralPath $new -Destination {{Q(exe)}} -Force -ErrorAction Stop; $moved = $true }
+                try {
+                    if (Test-Path -LiteralPath {{Q(exe)}}) { Move-Item -LiteralPath {{Q(exe)}} -Destination $old -Force -ErrorAction Stop }
+                    Move-Item -LiteralPath $new -Destination {{Q(exe)}} -ErrorAction Stop; $moved = $true
+                }
                 catch { $err = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
             }
-            if (-not $moved) { Fail "The new version was downloaded but couldn't replace the app: $err" }
+            if (-not $moved) {
+                if (-not (Test-Path -LiteralPath {{Q(exe)}})) { Move-Item -LiteralPath $old -Destination {{Q(exe)}} -ErrorAction SilentlyContinue }
+                Fail "The new version was downloaded but couldn't replace the app: $err"
+            }
+            Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath {{Q(legacy)}}) { Copy-Item -LiteralPath {{Q(exe)}} -Destination {{Q(legacy)}} -Force -ErrorAction SilentlyContinue }
             & git -C {{Q(repo.TrimEnd('\\'))}} update-index --skip-worktree '--' {{Q("dist/" + Path.GetFileName(exe))}} 2>&1 | Out-Null
             Start-Process -FilePath {{Q(exe)}} -ArgumentList '--tray'
