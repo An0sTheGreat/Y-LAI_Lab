@@ -1,3 +1,5 @@
+using System.IO;
+using System.Net.Http;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -17,6 +19,55 @@ internal static class Updater
     // "1.1.0+<sha>" (publish.ps1's SourceRevisionId): the 40-hex sha, lowercased; null when there is none.
     internal static string? Stamp(string informationalVersion) =>
         Regex.Match(informationalVersion, @"\+([0-9a-fA-F]{40})(?![0-9a-fA-F])") is { Success: true } m ? m.Groups[1].Value.ToLowerInvariant() : null;
+
+    internal const string AssetName = "Y-LAI-Lab.exe";
+
+    // "owner/repo" from a GitHub origin URL (https, scp-style or ssh, with or without .git); null for anything else.
+    internal static string? ReleaseRepo(string originUrl) =>
+        Regex.Match(originUrl.Trim(), @"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/\s]+/[^/\s]+?)(?:\.git)?/?$") is { Success: true } m ? m.Groups[1].Value : null;
+
+    internal static string AssetUrl(string repo, string sha7) => $"https://github.com/{repo}/releases/download/app-{sha7}/{AssetName}";
+
+    // Does the exe's ProductVersion carry a stamp starting with sha7 (at least 7 characters)?
+    internal static bool StampMatches(string? productVersion, string sha7) =>
+        sha7.Length >= 7 && productVersion is not null && Stamp(productVersion) is { } s && s.StartsWith(sha7, StringComparison.OrdinalIgnoreCase);
+
+    // Streams the release asset to target and checks its stamp. (uppercase SHA-256, null) on success; (null, reason) otherwise, target deleted.
+    internal static async Task<(string? Hash, string? Error)> DownloadExeAsync(HttpClient http, string url, string target, string sha7, CancellationToken token)
+    {
+        string? error;
+        string? hash = null;
+        try
+        {
+            File.Delete(target);
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                error = "This version's download isn't on GitHub yet. Try again in a few minutes.";
+            else if (!response.IsSuccessStatusCode)
+                error = $"GitHub answered {(int)response.StatusCode}.";
+            else
+            {
+                await using (var file = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None))
+                    await (await response.Content.ReadAsStreamAsync(token)).CopyToAsync(file, token);
+                error = StampMatches(FileVersionInfo.GetVersionInfo(target).ProductVersion, sha7) ? null : $"The downloaded file isn't version {sha7}.";
+                if (error is null)
+                    hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(target, token)));
+            }
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException)
+        {
+            error = e.Message;
+        }
+        if (error is not null)
+            try { File.Delete(target); } catch (IOException) { }
+        return (hash, error);
+    }
+
+    private sealed class StubHandler(System.Net.HttpStatusCode status, string file) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StreamContent(File.OpenRead(file)) });
+    }
 
     // git log lines (%H \x1f %s \x1f %cs, newest first): the publish commits not built from the running stamp, in log order.
     internal static List<UpdateVersion> NewerVersions(string logOutput, string stamp) =>
@@ -173,5 +224,25 @@ internal static class Updater
         Check(Parts("- Third").SequenceEqual([("", "- Third")]), "no parts");
         var script = HelperScript(42, @"C:\Users\O'Neil\Agent Setup", @"C:\Users\O'Neil\Agent Setup\dist\Agent Orchestrator.exe", @"C:\T\fail.txt");
         Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && script.Contains("--ff-only") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
+        Check(ReleaseRepo("https://github.com/o/r\n") == "o/r" &&ReleaseRepo("https://github.com/o/r.git") == "o/r" &&
+              ReleaseRepo("git@github.com:o/r.git") == "o/r" && ReleaseRepo("ssh://git@github.com/o/r.git") == "o/r", "release repo");
+        Check(ReleaseRepo("https://gitlab.com/o/r.git") is null && ReleaseRepo("") is null, "not a GitHub remote");
+        Check(AssetUrl("o/r", "abc1234") == "https://github.com/o/r/releases/download/app-abc1234/Y-LAI-Lab.exe", "asset url");
+        Check(StampMatches("1.0.0+" + a, a[..7]) && StampMatches("1.0.0+" + a.ToUpperInvariant(), a[..7]), "stamp matches");
+        Check(!StampMatches("1.0.0+" + b, a[..7]) && !StampMatches("1.0.0", a[..7]) && !StampMatches(null, a[..7]) && !StampMatches("1.0.0+" + a, "aaa"), "stamp rejects");
+        var exe = Environment.ProcessPath!;
+        var target = Path.Combine(Path.GetTempPath(), "ylai-selftest-download.exe");
+        using var http404 = new HttpClient(new StubHandler(System.Net.HttpStatusCode.NotFound, exe));
+        var (h404, e404) = Task.Run(() => DownloadExeAsync(http404, "http://stub/x.exe", target, "abc1234", CancellationToken.None)).GetAwaiter().GetResult(); // off the UI thread: its dispatcher would deadlock the wait
+        Check(h404 is null && e404 is not null && e404.Contains("isn't on GitHub yet") && !File.Exists(target), "download 404");
+        if (Stamp(FileVersionInfo.GetVersionInfo(exe).ProductVersion ?? "") is { } own) // a build without git has no stamp: skip
+        {
+            using var http200 = new HttpClient(new StubHandler(System.Net.HttpStatusCode.OK, exe));
+            var (hash, err) = Task.Run(() => DownloadExeAsync(http200, "http://stub/x.exe", target, own[..7], CancellationToken.None)).GetAwaiter().GetResult(); // off the UI thread: its dispatcher would deadlock the wait
+            Check(err is null && hash == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(exe))) && File.Exists(target), "download ok");
+            File.Delete(target);
+            var (hBad, eBad) = Task.Run(() => DownloadExeAsync(http200, "http://stub/x.exe", target, "0000000", CancellationToken.None)).GetAwaiter().GetResult(); // off the UI thread: its dispatcher would deadlock the wait
+            Check(hBad is null && eBad is not null && eBad.Contains("isn't version 0000000") && !File.Exists(target), "download wrong stamp");
+        }
     }
 }
