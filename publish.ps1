@@ -13,6 +13,10 @@ if (-not (Select-String -Path "$PSScriptRoot\CHANGELOG.md" -Pattern "^## $($sha.
 }
 $sha7 = $sha.Substring(0, 7)
 $tag = "app-$sha7"
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Error 'Install GitHub CLI first: winget install GitHub.cli'
+    exit 1
+}
 gh auth status *> $null
 if ($LASTEXITCODE -ne 0) {
     Write-Error 'Sign in to GitHub CLI first: gh auth login'
