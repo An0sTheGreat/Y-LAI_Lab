@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,7 +18,15 @@ public partial class MainWindow
     internal string? UpdateFailedFile; // --update-failed <file>: the helper's pull failed; shown once the window is up
     private List<ComponentUpdate> _componentUpdates = []; // the last check's: each component with something newer (a failed check keeps its entry)
     private string? _updateRepo; // the checkout the updater pulls, once found
-    private string? _updatePending; // Update was clicked: the helper starts when the close is certain (Relaunch)
+    private sealed record PendingUpdate(string Repo, string PublishSha, string Hash);
+    private PendingUpdate? _updatePending; // the new exe is downloaded and checked: the helper starts when the close is certain (Relaunch)
+    private static readonly HttpClient UpdateHttp = NewUpdateHttp();
+    private static HttpClient NewUpdateHttp()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Y-LAI-Lab-updater"); // GitHub may reject requests without one
+        return http;
+    }
     private DispatcherTimer? _updateTimer;
 
     internal void InitUpdates()
@@ -30,6 +39,12 @@ public partial class MainWindow
         _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(6) };
         _updateTimer.Tick += async (_, _) => await Check();
         _updateTimer.Start();
+        try // a download left by a close that didn't happen or an update that failed
+        {
+            if (Path.GetDirectoryName(Environment.ProcessPath) is { } dist && Path.GetFileName(dist).Equals("dist", StringComparison.OrdinalIgnoreCase))
+                File.Delete(Path.Combine(dist, "Y-LAI Lab.exe.new"));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         Dispatcher.BeginInvoke(async () => await Check(), DispatcherPriority.ApplicationIdle); // at startup, once the window is up
         if (UpdateFailedFile is { } file)
             Dispatcher.BeginInvoke(() => ShowUpdateFailed(file), DispatcherPriority.ApplicationIdle);
@@ -83,10 +98,18 @@ public partial class MainWindow
         if (_componentUpdates.Count == 0)
             return;
         DialogShell? dialog = null;
-        var updateApp = false;
         var list = new StackPanel();
         foreach (var update in _componentUpdates)
-            list.Children.Add(UpdateSection(update, () => { updateApp = true; dialog!.Close(); }, () =>
+            list.Children.Add(UpdateSection(update, async () =>
+            {
+                var reason = await DownloadAppUpdateAsync();
+                if (reason is null)
+                {
+                    dialog!.Close();
+                    Dispatcher.BeginInvoke(Quit); // after the dialog has gone; OnClosing asks when a task or reply is running, and the helper starts only once the close is certain
+                }
+                return reason;
+            }, () =>
             {
                 if (list.Children.Count == 0)
                     dialog!.Close();
@@ -102,10 +125,30 @@ public partial class MainWindow
         _remotePrompt = null; // as Choose's PC-only popups: an open phone prompt stays hidden while this is on top
         try { dialog.ShowDialog(); }
         finally { _remotePrompt = outer; }
-        if (!updateApp || _updateRepo is not { } repo)
-            return;
-        _updatePending = repo;
-        Quit(); // OnClosing asks when a task or reply is running; the helper starts only once the close is certain
+    }
+
+    // The app's Update press: downloads the newest publish's exe to dist\Y-LAI Lab.exe.new and checks it. Null when it is ready (the
+    // caller closes); otherwise the reason it isn't, also logged.
+    private async Task<string?> DownloadAppUpdateAsync()
+    {
+        async Task<string?> Run()
+        {
+            if (await CheckForUpdateAsync() is not { Count: > 0 } newer || _updateRepo is not { } repo)
+                return "Nothing newer to install.";
+            var origin = await Updater.Git(repo, "remote get-url origin");
+            if (origin.Code != 0 || Updater.ReleaseRepo(origin.Output.Trim()) is not { } github)
+                return "This copy isn't from GitHub, so updates can't be downloaded.";
+            var sha7 = newer[0].BuiltFrom[..Math.Min(7, newer[0].BuiltFrom.Length)];
+            var (hash, error) = await Updater.DownloadExeAsync(UpdateHttp, Updater.AssetUrl(github, sha7), Path.Combine(repo, "dist", "Y-LAI Lab.exe.new"), sha7, CancellationToken.None);
+            if (hash is null)
+                return error ?? "The download failed.";
+            _updatePending = new PendingUpdate(repo, newer[0].PublishSha, hash);
+            return null;
+        }
+        var reason = await Run();
+        if (reason is not null)
+            Log("App update: " + reason);
+        return reason;
     }
 
     // The window's Update presses (ComponentUpdater: asks before stopping a running Strata or llama-server, one at a time).
@@ -141,12 +184,13 @@ public partial class MainWindow
         return true;
     }
 
-    // updateApp: the app's Update (the window closes, then the updater); cleared: after this section left the list (it updated).
-    private StackPanel UpdateSection(ComponentUpdate update, Action updateApp, Action cleared)
+    // updateApp: the app's Update (downloads; returns why it couldn't, or null when the window is closing for the updater); cleared: after this section left the list (it updated).
+    private StackPanel UpdateSection(ComponentUpdate update, Func<Task<string?>> updateApp, Action cleared)
     {
         var muted = (Brush)FindResource("Muted");
         var section = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
         var head = new DockPanel { LastChildFill = true };
+        TextBlock? failure = null; // the app's last download failure, under the header
         var caption = update.Action == "steps" ? "Open the rebuild steps" : "Update";
         if (update.Id != "app" || _updateRepo is not null)
         {
@@ -157,7 +201,15 @@ public partial class MainWindow
             {
                 if (update.Id == "app")
                 {
-                    updateApp();
+                    (button.IsEnabled, button.Content) = (false, "Downloading…");
+                    var reason = await updateApp();
+                    if (reason is null)
+                        return; // the dialog is closing; the button stays disabled
+                    (button.IsEnabled, button.Content) = (true, caption);
+                    if (failure is not null)
+                        section.Children.Remove(failure);
+                    failure = new TextBlock { Text = reason, Foreground = muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+                    section.Children.Insert(1, failure); // under the header
                     return;
                 }
                 if (update.Action == "update" && UpdatePresses.Busy)
@@ -258,11 +310,11 @@ public partial class MainWindow
     // From Relaunch (the end of OnClosing): the close is certain, so start the helper that waits for this process, pulls and restarts.
     private void StartPendingUpdate()
     {
-        if (_updatePending is not { } repo)
+        if (_updatePending is not { } p)
             return;
         _updatePending = null;
         var failFile = Path.Combine(Path.GetTempPath(), "AgentOrchestrator-update-failed.txt");
-        if (!Updater.StartHelper(Updater.HelperScript(Environment.ProcessId, repo, Environment.ProcessPath!, failFile, "", ""), out var error)) // Task 3: the downloaded publish's sha and hash
+        if (!Updater.StartHelper(Updater.HelperScript(Environment.ProcessId, p.Repo, Path.Combine(p.Repo, "dist", "Y-LAI Lab.exe"), failFile, p.PublishSha, p.Hash), out var error))
             App.LogCrash(new InvalidOperationException($"Couldn't start the update: {error}"));
     }
 
@@ -276,7 +328,7 @@ public partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
         ok.Click += (_, _) => dialog!.Close();
         var panel = new StackPanel { MaxWidth = 560 };
-        panel.Children.Add(new TextBlock { Text = "The app restarted on the version it had. Git said:", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        panel.Children.Add(new TextBlock { Text = "The app restarted on the version it had:", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         panel.Children.Add(new TextBox { Text = text, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), TextWrapping = TextWrapping.Wrap,
             MaxLines = 12, MinWidth = 460, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         panel.Children.Add(ok);
