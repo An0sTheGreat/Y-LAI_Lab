@@ -98,13 +98,17 @@ public partial class MainWindow
         if (_componentUpdates.Count == 0)
             return;
         DialogShell? dialog = null;
+        using var closed = new CancellationTokenSource(); // closing the dialog is "never mind": it cancels the download
         var list = new StackPanel();
         foreach (var update in _componentUpdates)
             list.Children.Add(UpdateSection(update, async () =>
             {
-                var reason = await DownloadAppUpdateAsync();
-                if (reason is null)
+                var (reason, pending) = await DownloadAppUpdateAsync(closed.Token);
+                if (closed.IsCancellationRequested)
+                    return null; // the dialog is gone: nothing to show, nothing to start
+                if (pending is not null)
                 {
+                    _updatePending = pending;
                     dialog!.Close();
                     Dispatcher.BeginInvoke(Quit); // after the dialog has gone; OnClosing asks when a task or reply is running, and the helper starts only once the close is certain
                 }
@@ -121,34 +125,34 @@ public partial class MainWindow
         panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 520, MinWidth = 480, MaxWidth = 600, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         panel.Children.Add(close);
         dialog = new DialogShell(this, "Updates", panel) { ShowActivated = !_dialogsQuiet };
+        dialog.Closed += (_, _) => closed.Cancel();
         var outer = _remotePrompt;
         _remotePrompt = null; // as Choose's PC-only popups: an open phone prompt stays hidden while this is on top
         try { dialog.ShowDialog(); }
         finally { _remotePrompt = outer; }
     }
 
-    // The app's Update press: downloads the newest publish's exe to dist\Y-LAI Lab.exe.new and checks it. Null when it is ready (the
-    // caller closes); otherwise the reason it isn't, also logged.
-    private async Task<string?> DownloadAppUpdateAsync()
+    // The app's Update press: downloads the newest publish's exe to dist\Y-LAI Lab.exe.new and checks it. The pending update when it is
+    // ready (the caller sets it and closes); otherwise the reason it isn't, also logged.
+    private async Task<(string? Reason, PendingUpdate? Pending)> DownloadAppUpdateAsync(CancellationToken token)
     {
-        async Task<string?> Run()
+        async Task<(string? Reason, PendingUpdate? Pending)> Run()
         {
             if (await CheckForUpdateAsync() is not { Count: > 0 } newer || _updateRepo is not { } repo)
-                return "Nothing newer to install.";
+                return ("Nothing newer to install.", null);
             var origin = await Updater.Git(repo, "remote get-url origin");
             if (origin.Code != 0 || Updater.ReleaseRepo(origin.Output.Trim()) is not { } github)
-                return "This copy isn't from GitHub, so updates can't be downloaded.";
+                return ("This copy isn't from GitHub, so updates can't be downloaded.", null);
             var sha7 = newer[0].BuiltFrom[..Math.Min(7, newer[0].BuiltFrom.Length)];
-            var (hash, error) = await Updater.DownloadExeAsync(UpdateHttp, Updater.AssetUrl(github, sha7), Path.Combine(repo, "dist", "Y-LAI Lab.exe.new"), sha7, CancellationToken.None);
+            var (hash, error) = await Updater.DownloadExeAsync(UpdateHttp, Updater.AssetUrl(github, sha7), Path.Combine(repo, "dist", "Y-LAI Lab.exe.new"), sha7, token);
             if (hash is null)
-                return error ?? "The download failed.";
-            _updatePending = new PendingUpdate(repo, newer[0].PublishSha, hash);
-            return null;
+                return (error ?? "The download failed.", null);
+            return (null, new PendingUpdate(repo, newer[0].PublishSha, hash));
         }
-        var reason = await Run();
-        if (reason is not null)
-            Log("App update: " + reason);
-        return reason;
+        var result = await Run();
+        if (result.Reason is not null)
+            Log("App update: " + (token.IsCancellationRequested ? "cancelled" : result.Reason));
+        return result;
     }
 
     // The window's Update presses (ComponentUpdater: asks before stopping a running Strata or llama-server, one at a time).
