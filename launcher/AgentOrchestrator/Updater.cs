@@ -54,12 +54,12 @@ internal static class Updater
                     hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(target, token)));
             }
         }
-        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException)
+        catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
         {
             error = e.Message;
         }
         if (error is not null)
-            try { File.Delete(target); } catch (IOException) { }
+            try { File.Delete(target); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         return (hash, error);
     }
 
