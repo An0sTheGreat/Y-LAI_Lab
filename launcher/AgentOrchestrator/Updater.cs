@@ -115,32 +115,61 @@ internal static class Updater
         return list;
     }
 
-    // Windows PowerShell run hidden once the app is closing: waits for it to exit, pulls, and restarts it in the tray; when the pull
-    // fails, the git output goes to failFile and the app restarts with --update-failed to show it.
-    // An app that hasn't exited after waitSeconds is left alone: no pull (its exe is locked) and no second copy, only the reason
-    // in failFile. The pull never prompts for a sign-in and is stopped after 15 minutes, so the app always comes back.
-    internal static string HelperScript(int pid, string repo, string exe, string failFile, int waitSeconds = 60)
+    // Windows PowerShell run hidden once the app is closing. It waits for the app to exit, checks exe + ".new" (the download the
+    // app stamp-checked) still has the SHA-256 newHash, moves the checkout to publishSha (fetch, then a fast-forward merge unless
+    // HEAD already contains it), swaps the new exe in (retried while antivirus holds the old one), copies it over the legacy
+    // Agent Orchestrator.exe when that exists, and restarts in the tray. Any failure deletes the download, writes the reason to
+    // failFile and restarts the old exe with --update-failed to show it.
+    // An app that hasn't exited after waitSeconds is left alone: no git, no swap (its exe is locked) and no second copy, only the
+    // reason in failFile. git never prompts for a sign-in and is stopped after 15 minutes in all, so the app always comes back.
+    internal static string HelperScript(int pid, string repo, string exe, string failFile, string publishSha, string newHash, int waitSeconds = 60)
     {
         static string Q(string text) => "'" + text.Replace("'", "''") + "'";
+        var legacy = Path.Combine(Path.GetDirectoryName(exe) ?? "", "Agent Orchestrator.exe");
         return $$"""
             $ErrorActionPreference = 'Continue'
+            $new = {{Q(exe + ".new")}}
             Wait-Process -Id {{pid}} -Timeout {{waitSeconds}} -ErrorAction SilentlyContinue
             if (Get-Process -Id {{pid}} -ErrorAction SilentlyContinue) {
+                Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
                 [IO.File]::WriteAllText({{Q(failFile)}}, "The app didn't close within {{waitSeconds}} s, so nothing was updated.", [Text.Encoding]::UTF8)
                 exit 1
             }
-            $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
-            $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
-            $p = Start-Process -FilePath git -ArgumentList '-C', {{Q("\"" + repo.TrimEnd('\\') + "\"")}}, 'pull', '--ff-only', 'origin', 'master' -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
-            $h = $p.Handle
-            if ($p.WaitForExit(900000)) { $code = $p.ExitCode; $out = (Get-Content $o -Raw) + (Get-Content $e -Raw) }
-            else { & taskkill.exe /T /F /PID $p.Id | Out-Null; $code = -1; $out = 'git pull took longer than 15 minutes and was stopped.' }
-            Remove-Item $o, $e -ErrorAction SilentlyContinue
-            if ($code -eq 0) { Start-Process -FilePath {{Q(exe)}} -ArgumentList '--tray' }
-            else {
-                [IO.File]::WriteAllText({{Q(failFile)}}, "$out", [Text.Encoding]::UTF8)
+            function Fail($why) {
+                Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+                [IO.File]::WriteAllText({{Q(failFile)}}, "$why", [Text.Encoding]::UTF8)
                 Start-Process -FilePath {{Q(exe)}} -ArgumentList '--update-failed', {{Q("\"" + failFile + "\"")}}
+                exit 1
             }
+            if (-not (Test-Path -LiteralPath $new) -or (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne {{Q(newHash)}}) {
+                Fail 'The downloaded update was missing or changed, so nothing was updated.'
+            }
+            $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
+            $deadline = [DateTime]::Now.AddMinutes(15)
+            function Invoke-Git($a) {
+                $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
+                $p = Start-Process -FilePath git -ArgumentList ('-C ' + {{Q("\"" + repo.TrimEnd('\\') + "\"")}} + ' ' + $a) -NoNewWindow -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+                $h = $p.Handle
+                if ($p.WaitForExit([int][Math]::Max(0, ($deadline - [DateTime]::Now).TotalMilliseconds))) { $script:code = $p.ExitCode; $script:out = (Get-Content $o -Raw) + (Get-Content $e -Raw) }
+                else { & taskkill.exe /T /F /PID $p.Id | Out-Null; $script:code = -1; $script:out = 'git took longer than 15 minutes and was stopped.' }
+                Remove-Item $o, $e -ErrorAction SilentlyContinue
+            }
+            Invoke-Git 'fetch origin master'
+            if ($code -ne 0) { Fail $out }
+            Invoke-Git {{Q("merge-base --is-ancestor " + publishSha + " HEAD")}}
+            if ($code -ne 0) {
+                Invoke-Git {{Q("merge --ff-only " + publishSha)}}
+                if ($code -ne 0) { Fail $out }
+            }
+            $moved = $false
+            for ($i = 0; $i -lt 20 -and -not $moved; $i++) {
+                try { Move-Item -LiteralPath $new -Destination {{Q(exe)}} -Force -ErrorAction Stop; $moved = $true }
+                catch { $err = $_.Exception.Message; Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $moved) { Fail "The new version was downloaded but couldn't replace the app: $err" }
+            if (Test-Path -LiteralPath {{Q(legacy)}}) { Copy-Item -LiteralPath {{Q(exe)}} -Destination {{Q(legacy)}} -Force -ErrorAction SilentlyContinue }
+            & git -C {{Q(repo.TrimEnd('\\'))}} update-index --skip-worktree '--' {{Q("dist/" + Path.GetFileName(exe))}} 2>&1 | Out-Null
+            Start-Process -FilePath {{Q(exe)}} -ArgumentList '--tray'
             """;
     }
 
@@ -222,8 +251,11 @@ internal static class Updater
         // a section with Desktop App / Web App headings splits into the two labelled parts; one without them stays whole
         Check(Parts("### Desktop App\n- A\n\n### Web App\n- B").SequenceEqual([("Desktop App", "- A"), ("Web App", "- B")]), "desktop and web parts");
         Check(Parts("- Third").SequenceEqual([("", "- Third")]), "no parts");
-        var script = HelperScript(42, @"C:\Users\O'Neil\Agent Setup", @"C:\Users\O'Neil\Agent Setup\dist\Agent Orchestrator.exe", @"C:\T\fail.txt");
-        Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && script.Contains("--ff-only") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
+        var script = HelperScript(42, @"C:\Users\O'Neil\Agent Setup", @"C:\Users\O'Neil\Agent Setup\dist\Y-LAI Lab.exe", @"C:\T\fail.txt", b, "ABC123DEF");
+        Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
+        Check(script.Contains("merge --ff-only " + b) && script.Contains("merge-base") && script.Contains("--is-ancestor") && !script.Contains("'pull'"), "helper merges the publish");
+        Check(script.Contains("ABC123DEF") && script.Contains("Get-FileHash") && script.Contains("--skip-worktree"), "helper verifies the download");
+        Check(script.IndexOf("for (", StringComparison.Ordinal) is >= 0 and var loop && script.IndexOf("Move-Item", loop, StringComparison.Ordinal) > loop, "helper retries the swap");
         Check(ReleaseRepo("https://github.com/o/r\n") == "o/r" &&ReleaseRepo("https://github.com/o/r.git") == "o/r" &&
               ReleaseRepo("git@github.com:o/r.git") == "o/r" && ReleaseRepo("ssh://git@github.com/o/r.git") == "o/r", "release repo");
         Check(ReleaseRepo("https://gitlab.com/o/r.git") is null && ReleaseRepo("") is null, "not a GitHub remote");

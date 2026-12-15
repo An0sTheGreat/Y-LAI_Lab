@@ -262,7 +262,7 @@ public partial class MainWindow
             return;
         _updatePending = null;
         var failFile = Path.Combine(Path.GetTempPath(), "AgentOrchestrator-update-failed.txt");
-        if (!Updater.StartHelper(Updater.HelperScript(Environment.ProcessId, repo, Environment.ProcessPath!, failFile), out var error))
+        if (!Updater.StartHelper(Updater.HelperScript(Environment.ProcessId, repo, Environment.ProcessPath!, failFile, "", ""), out var error)) // Task 3: the downloaded publish's sha and hash
             App.LogCrash(new InvalidOperationException($"Couldn't start the update: {error}"));
     }
 
@@ -284,8 +284,9 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    // --updater-check: the helper script end to end against throwaway local repos (no network, nothing of the user's): a pull
-    // that works restarts with --tray, one blocked by local changes restarts with --update-failed and the git output.
+    // --updater-check: the helper script end to end against throwaway local repos (no network, nothing of the user's): a verified
+    // download is swapped in once the checkout is at its publish commit and restarts with --tray; a changed download or a merge
+    // blocked by local changes restarts the old exe with --update-failed and the reason.
     internal static int UpdaterCheck()
     {
         var root = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-updater-{Guid.NewGuid():N}");
@@ -319,61 +320,78 @@ public partial class MainWindow
                  })
             if ((await Updater.Git(repo, args)).Code is not 0 and var code)
                 return Fail(args, code.ToString());
-        async Task<bool> Commit(string text)
+        async Task<string?> Commit(string text)
         {
             File.WriteAllText(Path.Combine(work, "a.txt"), text);
-            return (await Updater.Git(work, "add a.txt")).Code == 0 && (await Updater.Git(work, $"{Id} commit -q -m \"{text}\"")).Code == 0 &&
-                   (await Updater.Git(work, "push -q origin HEAD:master")).Code == 0;
+            var ok = (await Updater.Git(work, "add a.txt")).Code == 0 && (await Updater.Git(work, $"{Id} commit -q -m \"{text}\"")).Code == 0 &&
+                     (await Updater.Git(work, "push -q origin HEAD:master")).Code == 0;
+            return ok ? (await Updater.Git(work, "rev-parse HEAD")).Output.Trim() : null;
         }
-        if (!await Commit("one") || (await Updater.Git(root, "clone -q origin behind")).Code != 0 || !await Commit("two"))
+        if (await Commit("one") is not { } one || (await Updater.Git(root, "clone -q origin behind")).Code != 0 ||
+            await Commit("two") is not { } two || await Commit("three") is not { } three)
             return Fail("setup");
-        File.WriteAllText(fake, "@echo %* > \"%~dp0ran.txt\"\r\n");
+        string fakeNew = fake + ".new", aTxt = Path.Combine(behind, "a.txt");
+        string A() => File.ReadAllText(aTxt).Trim();
+        // Each case starts from the old fake (a successful case replaces it) and a fresh download that records NEW when run.
+        string Arm()
+        {
+            File.WriteAllText(fake, "@echo %* > \"%~dp0ran.txt\"\r\n");
+            File.WriteAllText(fakeNew, "@echo NEW %* > \"%~dp0ran.txt\"\r\n");
+            File.Delete(ran);
+            File.Delete(failFile);
+            return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(fakeNew)));
+        }
         int ExitedPid()
         {
             using var done = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit") { UseShellExecute = false, CreateNoWindow = true })!;
             done.WaitForExit();
             return done.Id;
         }
-        async Task<string?> RunHelper()
+        async Task<string?> RunHelper(string publishSha, string? wrongHash = null)
         {
-            File.Delete(ran);
-            if (!Updater.StartHelper(Updater.HelperScript(ExitedPid(), behind, fake, failFile), out var error))
+            var hash = Arm();
+            if (!Updater.StartHelper(Updater.HelperScript(ExitedPid(), behind, fake, failFile, publishSha, wrongHash ?? hash), out var error))
                 return null;
             for (var i = 0; i < 120 && !File.Exists(ran); i++)
                 await Task.Delay(500);
             await Task.Delay(300);
             try { return File.ReadAllText(ran); } catch (IOException) { return null; }
         }
-        // 1: behind is one commit back; the helper pulls it and restarts with --tray
-        if (await RunHelper() is not { } first || !first.Contains("--tray"))
-            return Fail("restart after a pull");
-        if (File.ReadAllText(Path.Combine(behind, "a.txt")).Trim() != "two")
-            return Fail("pull");
-        // 2: an uncommitted change to the file the next commit changes blocks the pull: --update-failed with git's words
-        File.WriteAllText(Path.Combine(behind, "a.txt"), "local edit");
-        if (!await Commit("three"))
-            return Fail("setup 2");
-        if (await RunHelper() is not { } second || !second.Contains("--update-failed") || !second.Contains(failFile))
-            return Fail("restart after a failed pull");
-        if (!File.Exists(failFile) || File.ReadAllText(failFile).Trim().Length == 0)
+        // 1: behind is at one, origin at three; the publish is two: the checkout moves to two (not the tip), the new exe runs in the tray
+        if (await RunHelper(two) is not { } first || !first.Contains("NEW") || !first.Contains("--tray"))
+            return Fail("restart after an update");
+        if (A() != "two" || File.Exists(fakeNew))
+            return Fail("move to the publish", A());
+        // 2: a checkout already containing the publish (one) counts as success
+        if (await RunHelper(one) is not { } second || !second.Contains("NEW") || !second.Contains("--tray") || A() != "two")
+            return Fail("publish already contained");
+        // 3: a download whose hash doesn't match: no git, the old exe restarts with --update-failed
+        if (await RunHelper(three, "00") is not { } third || third.Contains("NEW") || !third.Contains("--update-failed") || !third.Contains(failFile))
+            return Fail("restart after a changed download");
+        if (!File.Exists(failFile) || !File.ReadAllText(failFile).Contains("missing or changed") || A() != "two" || File.Exists(fakeNew))
+            return Fail("changed download");
+        // 4: an uncommitted change to the file the publish changes blocks the merge: --update-failed with git's words, old exe kept
+        File.WriteAllText(aTxt, "local edit");
+        if (await RunHelper(three) is not { } fourth || fourth.Contains("NEW") || !fourth.Contains("--update-failed") || !fourth.Contains(failFile))
+            return Fail("restart after a failed merge");
+        if (!File.Exists(failFile) || !File.ReadAllText(failFile).Contains("a.txt") || File.Exists(fakeNew))
             return Fail("failure text");
-        // 3: an app that never exits: no pull, no second copy, the reason in the failure file
-        File.Delete(failFile);
-        File.Delete(ran);
-        File.WriteAllText(Path.Combine(behind, "a.txt"), "two"); // the local edit is gone, so only the wait can stop the pull
+        // 5: an app that never exits: no merge, no second copy, the download deleted, the reason in the failure file
+        File.WriteAllText(aTxt, "two"); // the local edit is gone, so only the wait can stop the merge
+        var stuckHash = Arm();
         using (var stuck = Process.Start(new ProcessStartInfo("ping.exe", "-n 30 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!)
         {
-            if (!Updater.StartHelper(Updater.HelperScript(stuck.Id, behind, fake, failFile, waitSeconds: 2), out _))
-                return Fail("start helper 3");
+            if (!Updater.StartHelper(Updater.HelperScript(stuck.Id, behind, fake, failFile, three, stuckHash, waitSeconds: 2), out _))
+                return Fail("start helper 5");
             for (var i = 0; i < 40 && !File.Exists(failFile); i++)
                 await Task.Delay(500);
             await Task.Delay(1500);
             try { stuck.Kill(); } catch (Exception) { }
         }
-        if (!File.Exists(failFile) || !File.ReadAllText(failFile).Contains("didn't close") || File.Exists(ran))
+        if (!File.Exists(failFile) || !File.ReadAllText(failFile).Contains("didn't close") || File.Exists(ran) || File.Exists(fakeNew))
             return Fail("app that didn't close");
-        if (File.ReadAllText(Path.Combine(behind, "a.txt")).Trim() != "two" || (await Updater.Git(behind, "log -1 --format=%s")).Output.Trim() != "two")
-            return Fail("no pull while the app runs");
+        if (A() != "two" || (await Updater.Git(behind, "log -1 --format=%s")).Output.Trim() != "two")
+            return Fail("no merge while the app runs");
         Console.Error.WriteLine("updater-check: ok");
         return 0;
     }
