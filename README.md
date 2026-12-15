@@ -264,13 +264,13 @@ Two ways in: the **release**, a ready-to-run zip, or the **source**, cloned with
 
 1. Download `Y-LAI-Lab-<version>-win-x64.zip` from the latest release. To check it, compare `Get-FileHash <zip>` with `SHA256SUMS.txt` beside it.
 2. Unzip it where you want the app, for example your user folder. You get a `Y-LAI_Lab` folder.
-3. Run `git lfs install` once, so updates can fetch the new program file.
-4. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer.
+3. Run `git lfs install` once.
+4. Download `Y-LAI-Lab.exe` from the newest `app-` release on the [Releases](https://github.com/An0sTheGreat/Y-LAI_Lab/releases) page and save it as `Y-LAI_Lab\dist\Y-LAI Lab.exe` (the zip's own copy is an older build that can't update itself). Then open it. There's no installer.
 5. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 6. Get a model from the **Model Hub**, or start **Strata** from the title bar and let it download one (it shows the size first). Basalt runs `.basalt` model files: put them in its models folder (Hugging Face has them, for example `jesdga/Qwen3.8-Flash-Next-Basalt`).
 7. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
-The zip is a git copy of the app, so the update icon works as it does for a clone.
+The zip is a git copy of the app; once its program file is replaced, the update icon works as it does for a clone.
 
 ### Release: agent install
 
@@ -293,6 +293,7 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
 2. Download. From the latest release, get Y-LAI-Lab-<version>-win-x64.zip (about 800 MB; ask me first) and SHA256SUMS.txt.
    Check the zip with Get-FileHash against SHA256SUMS.txt and stop if it does not match.
 3. Unzip. Ask me which folder to use (suggest my user folder) and extract the zip there; it holds a Y-LAI_Lab folder.
+   Download Y-LAI-Lab.exe from the newest app- release on the Releases page (https://github.com/An0sTheGreat/Y-LAI_Lab/releases) and save it as Y-LAI_Lab\dist\Y-LAI Lab.exe (the clone's own copy is an older build that can't update itself).
 4. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. Tell me whether Basalt can run here
    (it needs an NVIDIA Blackwell card, RTX 50 series); Strata runs on more cards.
 5. Start Y-LAI_Lab\dist\Y-LAI Lab.exe.
@@ -307,8 +308,8 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Press New to start a chat, or + beside CODE to work in a folder.
 - Only point me to these for later, do not set them up: hosted models on the Remote API page; the phone app (Settings >
   Connections > Phone app over Tailscale) and Share models with my other PCs, which both need Tailscale.
-Finish with a short summary: what was installed, where the app is, and how to update it (the update icon at the bottom of the
-left bar, or `git pull` in the Y-LAI_Lab folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (the Update button: the update icon at the bottom
+of the left bar).
 ```
 
 </details>
@@ -359,6 +360,7 @@ Work one step at a time, tell me what you are doing, and ask me before anything 
    git lfs install
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
    If Y-LAI_Lab\dist\Y-LAI Lab.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+   Download Y-LAI-Lab.exe from the newest app- release on the Releases page (https://github.com/An0sTheGreat/Y-LAI_Lab/releases) and save it as Y-LAI_Lab\dist\Y-LAI Lab.exe (the clone's own copy is an older build that can't update itself).
 3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory. With no NVIDIA card, models run more slowly on another GPU or the CPU.
 4. Starter models, about 6 GB (ask first). They go to the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
@@ -373,7 +375,7 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Press New to start a chat, or + beside CODE to work in a folder.
 - Tell me plainly what stays on this PC (models, chats, code, memory, voice, images) and what uses the internet, only when I use it: hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads.
 - Only point me to these for later, do not set them up: hosted models on the Remote API page (pick a service such as OpenRouter and paste its key in the API key box; Key help says where to get one); the phone app (Settings > Connections > Phone app over Tailscale) and Settings > Connections > Share models with my other PCs, which both need Tailscale (the README's full feature set setup covers them).
-Finish with a short summary: what was installed, where the app is, and how to update it (the update icon left of the call button, or close the app and `git pull` in the Y-LAI_Lab folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (the Update button: the update icon left of the call button).
 ```
 
 </details>
@@ -408,6 +410,7 @@ Never type passwords, sign-in or verification codes, or API keys for me: hand th
    git lfs install
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
    If Y-LAI_Lab\dist\Y-LAI Lab.exe is a tiny text file (an LFS pointer), run `git lfs pull` in the folder.
+   Download Y-LAI-Lab.exe from the newest app- release on the Releases page (https://github.com/An0sTheGreat/Y-LAI_Lab/releases) and save it as Y-LAI_Lab\dist\Y-LAI Lab.exe (the clone's own copy is an older build that can't update itself).
 3. Hardware. Run `nvidia-smi` if it exists and tell me my graphics card and its memory.
 4. Starter models, about 6 GB (ask first), into the Hugging Face cache, where the app finds them:
    python -m pip install -U huggingface_hub
@@ -426,7 +429,7 @@ After the first launch, walk me through the rest one step at a time, and wait fo
 - Strata: the Strata pill in the title bar starts it with a preset (a first load can take many minutes) and stops it. Starting it picks the app's own Flash Next Fast worker in Chat and Code, already pointed at Strata; nothing to set up by hand. A connected PC gets the same worker.
 - Hosted models, if I want them: on the Remote API page pick a service (OpenRouter, OpenAI, Groq and others), a model, and Apply to an agent; I paste the key in the API key box (Key help says where to get one). Keys stay encrypted on this PC.
 - Tell me plainly what stays local and what leaves the PC: models, chats, code, memory, voice and images stay here; the phone app and model sharing go only between my own devices, encrypted by Tailscale; hosted models on the Remote API page, web search, the built-in browser, knowledge feeds and pages, and downloads use the internet when I use them.
-Finish with a short summary: what was installed, where the app is, and how to update it (the update icon left of the call button, or close the app and `git pull` in the Y-LAI_Lab folder).
+Finish with a short summary: what was installed, where the app is, and how to update it (the Update button: the update icon left of the call button).
 ```
 
 </details>
@@ -442,12 +445,12 @@ Finish with a short summary: what was installed, where the app is, and how to up
    git clone https://github.com/An0sTheGreat/Y-LAI_Lab.git
    ```
 
-2. Open `Y-LAI_Lab\dist\Y-LAI Lab.exe`. There's no installer. Opening it again while it sits in the tray brings that window back instead of starting a second copy.
+2. Download `Y-LAI-Lab.exe` from the newest `app-` release on the [Releases](https://github.com/An0sTheGreat/Y-LAI_Lab/releases) page and save it as `Y-LAI_Lab\dist\Y-LAI Lab.exe` (the clone's own copy is an older build that can't update itself). Then open it. There's no installer. Opening it again while it sits in the tray brings that window back instead of starting a second copy.
 3. Open **Settings** (the gear at the bottom left) **> System** and press **Download llama-server**. The app picks the right build (CUDA, Vulkan or CPU) for your hardware.
 4. Get a model from the **Model Hub**, or use one you have. Models in your Hugging Face cache, or in a models folder you add, are found automatically.
 5. Press **New** to start a chat, or **+** beside CODE to work in a folder.
 
-**Updating:** when a newer version is published, the update icon at the bottom of the left bar lights up. Click it to see what changed, then **Update** to close, update and reopen the app. Nothing updates until you press it. You can also close the app and run `git pull` in the `Y-LAI_Lab` folder.
+**Updating:** when a newer version is published, the update icon at the bottom of the left bar lights up. Click it to see what changed, then **Update** to close, update and reopen the app. Nothing updates until you press it.
 
 ## Privacy
 

@@ -42,7 +42,7 @@ The engine uses only Python's standard library and llama-server's OpenAI-compati
 
 ## Windows application
 
-Double-click `dist\Y-LAI Lab.exe` for the graphical launcher (`publish.ps1` builds it; it is stored with Git LFS, so `git pull` brings the latest). Download llama-server under **Settings > System**, then start a chat in the **Code** view (see Code mode below): pick a folder, optionally add a `PROJECT.md` from the **Project** menu, and press **Start project**, which adds the workflow files automatically. **Project > Run one reviewed task, then stop** gives `--once` behavior.
+Double-click `dist\Y-LAI Lab.exe` for the graphical launcher (`publish.ps1` builds it and uploads it to a GitHub release for each version; `git pull` no longer brings it, the Update button downloads it). Download llama-server under **Settings > System**, then start a chat in the **Code** view (see Code mode below): pick a folder, optionally add a `PROJECT.md` from the **Project** menu, and press **Start project**, which adds the workflow files automatically. **Project > Run one reviewed task, then stop** gives `--once` behavior.
 
 The window follows the Image Parser design language: selectable themes (Graphite is the default; Parchment is a light theme; Dark Parchment, Flat, Track Gold, Liquid Glass and OLED are dark) with per-theme accent colours, a left navigation panel, and a two-column workspace with a draggable divider.
 

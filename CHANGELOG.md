@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- **Older versions can't install this update by themselves.** To keep automatic updates, download `Y-LAI-Lab.exe` from the newest app release (https://github.com/An0sTheGreat/Y-LAI_Lab/releases), close the app, and replace `dist\Y-LAI Lab.exe` with it. Updates install by themselves again from then on.
+- Updates download the new app from its GitHub release instead of Git LFS, and bring the rest of the app to the same version.
+
 ## 7be6b80 — 2026-12-12
 ### Desktop App
 - Share models: llama-server no longer starts with the app; it starts the first time another PC uses a model (that first request waits a few seconds). Other PCs see the model list, with each model's context size, before then.
