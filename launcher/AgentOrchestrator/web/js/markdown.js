@@ -3,7 +3,7 @@
 // Runs: {t: text|bold|italic|code|link|image, text, href?, alt?, path?, runs?}; links are http/https only, anything else stays plain
 // text, and a bare http/https address is a link too; bold or italic holding a link keeps its inside as runs (**[name](url) — $9**);
 // images only a picture file's path on the PC (localPicture).
-import { h } from './h.js';
+import { h, icon } from './h.js';
 
 // `_` emphasis only at word edges, as CommonMark (my_file_name.py stays text); `*` may sit inside a word.
 const INLINE = /(?<img>!\[(?<alt>[^\]]*)\]\(<?(?<src>[^)<>]+?)>?\))|(?<code>`[^`]+`)|(?<bold>\*\*[^*]+\*\*|(?<![\p{L}\p{N}_])__[^_]+__(?![\p{L}\p{N}_]))|(?<italic>\*[^*\s][^*]*\*|(?<![\p{L}\p{N}_])_[^_\s][^_]*_(?![\p{L}\p{N}_]))|(?<link>\[[^\]]+\]\((?<href>https?:\/\/[^\s)]+)\))|(?<url>https?:\/\/[^\s<>()[\]]*[^\s<>()[\].,;:!?'"*_])/u;
@@ -95,6 +95,16 @@ const runsTo = runs => runs.map(r =>
   : r.t === 'link' ? h('a', { href: r.href, target: '_blank', rel: 'noopener noreferrer' }, r.text)
   : h(TAG[r.t], null, r.runs ? runsTo(r.runs) : r.text));
 
+// A fenced block: wrapped to the screen's width, with a button that copies just its text.
+const codeBlock = b => {
+  const btn = h('button', { type: 'button', class: 'copybtn', 'aria-label': 'Copy code', onclick: () =>
+    navigator.clipboard.writeText(b.text).then(() => {
+      btn.replaceChildren(icon('check', 'ic sm'));
+      setTimeout(() => btn.replaceChildren(icon('copy', 'ic sm')), 1400);
+    }, () => {}) }, icon('copy', 'ic sm'));
+  return h('div', { class: 'codeblock' }, h('pre', { 'data-lang': b.lang || null }, h('code', null, b.text)), btn);
+};
+
 // options.picture(path, alt): the element for a reply's local picture (chat.js: the PC's /api/file); without it, its alt text.
 export function renderMarkdown(src, options = {}) {
   picture = options.picture || null;
@@ -107,7 +117,7 @@ export function renderMarkdown(src, options = {}) {
       : h('p', null, b.items.map(p => p.alt).join(' ')));
     else if (b.type === 'quote') frag.append(h('blockquote', null, h('p', null, runsTo(b.runs))));
     else if (b.type === 'list') frag.append(h(b.ordered ? 'ol' : 'ul', null, b.items.map((it, k) => h('li', { value: b.numbers?.[k] || null }, runsTo(it)))));
-    else if (b.type === 'code') frag.append(h('pre', { 'data-lang': b.lang || null }, h('code', null, b.text)));
+    else if (b.type === 'code') frag.append(codeBlock(b));
     else if (b.type === 'table') frag.append(h('div', { class: 'tablewrap' }, h('table', null,
       h('thead', null, h('tr', null, b.head.map(c => h('th', null, runsTo(c))))),
       h('tbody', null, b.rows.map(r => h('tr', null, r.map(c => h('td', null, runsTo(c)))))))));
