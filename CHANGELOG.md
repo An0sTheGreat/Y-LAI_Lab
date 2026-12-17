@@ -6,6 +6,17 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## a51ff61 — 2026-12-17
+### Desktop App
+- The Repeat guard switch in the model picker is a toggle switch, like View thinking's, right after its label.
+- "+N more" under a reply's changed files expands to show every file, each opening in the editor.
+- Deleting a chat deletes the browser screenshots its replies saved. Generated pictures stay on disk.
+
+### Web App
+- With more than one PC, the sign-in screen starts with Choose a PC: each PC with its online state, then that PC's own PIN or password.
+- A reopened reply's browser screenshots fold into one "N screenshots from its steps" row of small thumbnails instead of filling the reply.
+- Deleting a chat deletes its screenshots too.
+
 ## f994bfb — 2026-12-17
 ### Desktop App
 - Cells copied from Excel (or Google Sheets, or a table on a web page) paste into the message box as a table the model can read, instead of an empty picture.
