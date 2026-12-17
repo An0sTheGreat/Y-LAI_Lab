@@ -21,8 +21,8 @@ public partial class MainWindow
     };
 
     // Lora: a local recipe with a turbo LoRA (ImageRecipe.Plain): its Turbo LoRA switch and strength, and the numbers it runs with off
-    // (Steps, Cfg and Negative are the ones with it); null otherwise.
-    private sealed record WebImageModel(string Id, string Name, string Note, string Source, bool Negative, int Steps, double Cfg, int Multiple, ImageShare.Model? Pick, object? Lora = null);
+    // (Steps, Cfg and Negative are the ones with it); null otherwise. Row: the Images page's row it is (its quant list), -1 for none.
+    private sealed record WebImageModel(string Id, string Name, string Note, string Source, bool Negative, int Steps, double Cfg, int Multiple, ImageShare.Model? Pick, object? Lora = null, int Row = -1);
 
     // The composer's choices (this PC's, then the primary PC's while connected) with what the form needs of each, then the page's
     // OpenRouter model when it has one (the composer offers none; choosing another stays on the PC). As the Images page's list, a
@@ -32,25 +32,43 @@ public partial class MainWindow
         ScanImageFolder();
         var own = ImageShare.Models(_imgLocal);
         var pick = ImageKey(_settings.ImageGen);
+        var rows = _imgRows.Select((_, i) => ImageRowId(i)).ToList();
         var models = ChatImageChoices(shared)
             .Select(c => (c, m: (c.Primary ? shared : own)?.FirstOrDefault(m => m.Id == c.Id), r: c.Primary ? null : ImageShare.Resolve(c.Id, _imgLocal)))
             .Where(x => x.m is not null && !(x.r is ({ } recipe, "") && x.c.Key != pick && MissingImageFiles(recipe.Turbo(TurboOn(recipe)), "").Count > 0))
             .Select(x => new WebImageModel(x.c.Key, x.c.Name, x.c.Note, x.c.Primary ? "shared" : "local", x.m!.Negative, x.m.Steps, x.m.Cfg, x.m.Multiple, x.m,
-                x.r is ({ Plain: { } plain } recipe, _) ? new { on = TurboOn(recipe), strength = LoraStrengthOf(recipe.Id), plain = new { steps = plain.Steps, cfg = plain.Cfg, negative = plain.Negative } } : null))
+                x.r is ({ Plain: { } plain } recipe, _) ? new { on = TurboOn(recipe), strength = LoraStrengthOf(recipe.Id), plain = new { steps = plain.Steps, cfg = plain.Cfg, negative = plain.Negative } } : null,
+                x.c.Primary ? -1 : rows.FindIndex(id => id.Equals(x.c.Key, StringComparison.OrdinalIgnoreCase))))
             .ToList();
         if (_settings.ImageGen.RemoteModel is { Length: > 0 } remote)
             models.Add(new("openrouter:" + remote, remote, "OpenRouter", "remote", false, 0, 0, 16, null));
         return models;
     }
 
-    private (int, object) WebImages(List<ImageShare.Model>? shared) => (200, new
+    // A model on a row of the Images page has its quant list (quants: {key, label}, as the page's) and the one it runs (quant); a
+    // recipe's repo quants are fetched first, once a run (ImageQuantList).
+    private async Task<(int, object)> WebImages(List<ImageShare.Model>? shared)
     {
-        settings = WebImageSettings(_settings.ImageGen),
-        models = WebImageModels(shared).Select(m => new { id = m.Id, name = m.Name, note = m.Note, source = m.Source, negative = m.Negative, steps = m.Steps, cfg = m.Cfg, multiple = m.Multiple, lora = m.Lora }).ToList(),
-        aspects = ImageGen.Presets.Select(p => new { name = p.Name, ratio = p.Ratio.Length > 0 ? p.Ratio : "Custom" }).ToList(),
-        maxBatch = ImageGen.MaxBatch,
-        pictures = GalleryPictures().Select(p => new { path = p, url = "/api/file?path=" + Uri.EscapeDataString(p), time = File.GetLastWriteTimeUtc(p) }).ToList(),
-    });
+        var models = WebImageModels(shared);
+        await Task.WhenAll(models.Where(m => m.Row >= 0 && _imgRows[m.Row].IsRecipe && !_imgQuantLists.ContainsKey(ImageGen.Recipes[m.Row].Id))
+            .Select(m => FetchImageQuants(m.Row)).ToList());
+        return (200, new
+        {
+            settings = WebImageSettings(_settings.ImageGen),
+            models = models.Select(m => (m, q: m.Row >= 0 ? ImageQuantList(m.Row) : default)).Select(x => new
+            {
+                id = x.m.Id, name = x.m.Name, note = x.m.Note, source = x.m.Source, negative = x.m.Negative, steps = x.m.Steps, cfg = x.m.Cfg, multiple = x.m.Multiple, lora = x.m.Lora,
+                quants = x.q.Entries?.Select(e => new { key = QuantKey(e.Repo, e.Local), label = e.Text }).ToList(),
+                quant = x.q.Entries is { } e && x.q.Picked >= 0 ? QuantKey(e[x.q.Picked].Repo, e[x.q.Picked].Local) : null,
+            }).ToList(),
+            aspects = ImageGen.Presets.Select(p => new { name = p.Name, ratio = p.Ratio.Length > 0 ? p.Ratio : "Custom" }).ToList(),
+            maxBatch = ImageGen.MaxBatch,
+            pictures = GalleryPictures().Select(p => new { path = p, url = "/api/file?path=" + Uri.EscapeDataString(p), time = File.GetLastWriteTimeUtc(p) }).ToList(),
+        });
+    }
+
+    // A quant entry as the phone names it: a repo quant's path in its repo, else the file's path on this PC.
+    private static string QuantKey(ImageFile? repo, string local) => repo?.Path ?? local;
 
     private (int, object) WebImagesStatus() => (200, new
     {
@@ -95,6 +113,14 @@ public partial class MainWindow
         var page = _settings.ImageGen;
         if (model.Source != "remote" && page.InitImage.Length > 0 && !File.Exists(page.InitImage))
             return (400, new { error = $"The start image is gone: {page.InitImage}" });
+        // the phone's quant: picked as on the page's quant list (PickImageQuant), so the page and the phone agree; one not downloaded
+        // downloads when the job starts (DownloadImageModelsAsync), its progress in the status the phone polls
+        var quants = model.Source == "local" && model.Row >= 0 ? ImageQuantList(model.Row).Entries : [];
+        var quant = WebField(s, "quant") is { Length: > 0 } picked ? quants.FindIndex(e => QuantKey(e.Repo, e.Local) == picked) : -2;
+        if (quant == -1)
+            return (400, new { error = "No such quant" });
+        if (quant >= 0)
+            PickImageQuant(model.Row, quants[quant].Repo, quants[quant].Local);
 
         var run = JsonSerializer.Deserialize<ImageSettings>(JsonSerializer.Serialize(page))!; // the page's own fields kept
         (run.SharedModel, run.RemoteModel) = ("", "");
@@ -102,6 +128,8 @@ public partial class MainWindow
             (run.SharedModel, run.RecipeId, run.LocalModel) = (model.Pick!.Id, model.Pick.Id, "");
         else if (model.Source == "remote")
             run.RemoteModel = page.RemoteModel; // RecipeId, LocalModel and providers as the page has them (its local pick kept for the way back)
+        else if (quant >= 0) // the row's id is the picked quant's now
+            (run.RecipeId, run.LocalModel) = ImageChoice(model.Row) is var (recipe, local) ? (recipe.Id, local) : default;
         else
             (run.RecipeId, run.LocalModel) = ImageShare.Resolve(model.Pick!.Id, _imgLocal) is var (recipe, local) ? (recipe.Id, local) : (model.Pick.Id, "");
         if (model.Source != "remote")
@@ -140,6 +168,8 @@ public partial class MainWindow
         _settings.ImageGen = run;
         _settings.Save();
         ApplyImageSettings(run);
+        if (quant >= 0)
+            RefreshImageRecipes(); // the page's list: the row's Download size, as after its own quant pick
         var pictures = PicturesFor(run);
         _imgQueue.AddRange(pictures);
         RefreshQueue();
@@ -186,6 +216,7 @@ public partial class MainWindow
         string Seeds(JsonNode? status) => string.Join(",", status?["queue"]?.AsArray().Select(q => q?["seed"]?.ToString()) ?? []);
         var page = JsonSerializer.Serialize(_settings.ImageGen);
         var (loraOff, loraStrength) = (JsonSerializer.Serialize(_settings.ImageLoraOff), JsonSerializer.Serialize(_settings.ImageLoraStrength));
+        var (quantPicks, rowPicks) = (JsonSerializer.Serialize(_settings.ImageQuants), new Dictionary<string, string>(_imgRowPick));
         Directory.CreateDirectory(ImageGen.ImagesFolder);
         var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==");
         var picture = Path.Combine(ImageGen.ImagesFolder, "smoke-images-fox.png");
@@ -216,6 +247,16 @@ public partial class MainWindow
                 if (ImageShare.Resolve(m["id"]!.ToString(), _imgLocal) is ({ } recipe, var local) &&
                     (local == "" && m["id"]!.ToString() != pick && MissingImageFiles(recipe.Turbo(TurboOn(recipe)), "").Count > 0 || (m["lora"] is not null) != (recipe.Plain is not null)))
                     return Fail("a model listed: " + m.ToJsonString());
+            // a model on a row of the page has its quant list as the page words it and the one it runs; the others none
+            foreach (var m in models.Select(m => m!))
+                if (m["source"]?.ToString() == "local" && _imgRows.Select((_, i) => ImageRowId(i)).Contains(m["id"]!.ToString(), StringComparer.OrdinalIgnoreCase)
+                    ? m["quants"]?.AsArray() is not { Count: > 0 } qs || qs.Any(q => !System.Text.RegularExpressions.Regex.IsMatch(q?["label"]?.ToString() ?? "", @"^\S+ · \d+\.\d GB")) ||
+                        !qs.Any(q => q?["key"]?.ToString() == m["quant"]?.ToString())
+                    : m["quants"] is not null || m["quant"] is not null)
+                    return Fail("a model's quants: " + m.ToJsonString());
+            if ((await Call("/api/images/generate", new { settings = new { prompt = "a fox", model = models[0]!["id"]!.ToString(), quant = "no such quant" } })) is not (400, { } noQuant) ||
+                noQuant["error"]?.ToString() != "No such quant")
+                return Fail("an unknown quant was not 400");
             if ((await Call("/api/images/preview")).Status != 404)
                 return Fail("the preview while idle was not 404");
             var model = models[0]!["id"]!.ToString();
@@ -239,6 +280,20 @@ public partial class MainWindow
                     !_settings.ImageLoraOff.Contains(id) || _settings.ImageLoraStrength.GetValueOrDefault(id) != 0.7 ||
                     _imgQueue[^1].Run is not { TurboLora: false, LoraStrength: 0.7, Negative: "blur" })
                     return Fail($"generate with the Turbo LoRA off: {JsonSerializer.Serialize(_imgQueue[^1].Run)}");
+                _imgQueue.RemoveAt(_imgQueue.Count - 1);
+            }
+            // the phone's quant (its list's last, another than the one it runs when there are two): picked as on the page, and run
+            if (models.Select(m => m!).FirstOrDefault(m => m["quants"] is not null) is { } quantModel)
+            {
+                var at = Enumerable.Range(0, _imgRows.Count).First(i => ImageRowId(i).Equals(quantModel["id"]!.ToString(), StringComparison.OrdinalIgnoreCase));
+                var key = quantModel["quants"]!.AsArray()[^1]!["key"]!.ToString();
+                var repo = ImageQuantList(at).Entries.First(e => QuantKey(e.Repo, e.Local) == key).Repo;
+                var ok = (await Call("/api/images/generate", new { settings = new { prompt = "a fox", model = quantModel["id"]!.ToString(), quant = key } })).Status == 200;
+                var (after, now) = ImageQuantList(at);
+                var (recipe, local) = ImageChoice(at);
+                if (!ok || now < 0 || QuantKey(after[now].Repo, after[now].Local) != key || _imgQueue[^1].Run.RecipeId != recipe.Id || _imgQueue[^1].Run.LocalModel != local ||
+                    repo is not null && (recipe.Files[0].Path != repo.Path || (_settings.ImageQuants.GetValueOrDefault(recipe.Id)?.Path ?? ImageGen.Defaults[at].Files[0].Path) != repo.Path))
+                    return Fail($"generate with the quant {key}: {JsonSerializer.Serialize(_imgQueue.LastOrDefault()?.Run)}");
                 _imgQueue.RemoveAt(_imgQueue.Count - 1);
             }
             if ((await Call("/api/images/unqueue", new { index = 1 })).Status != 200 || Seeds((await Call("/api/images/status")).Body) != "7,9")
@@ -265,6 +320,12 @@ public partial class MainWindow
             RefreshQueue();
             _settings.ImageGen = JsonSerializer.Deserialize<ImageSettings>(page)!;
             (_settings.ImageLoraOff, _settings.ImageLoraStrength) = (JsonSerializer.Deserialize<List<string>>(loraOff)!, JsonSerializer.Deserialize<Dictionary<string, double>>(loraStrength)!);
+            _settings.ImageQuants = JsonSerializer.Deserialize<Dictionary<string, ImageFile>>(quantPicks)!;
+            foreach (var r in ImageGen.Defaults)
+                ImageGen.SetQuant(r.Id, _settings.ImageQuants.GetValueOrDefault(r.Id));
+            _imgRowPick.Clear();
+            foreach (var (row, file) in rowPicks)
+                _imgRowPick[row] = file;
             _settings.Save();
             foreach (var file in written.SelectMany(f => new[] { f, Path.ChangeExtension(f, ".json") }).Where(File.Exists))
                 File.Delete(file);
