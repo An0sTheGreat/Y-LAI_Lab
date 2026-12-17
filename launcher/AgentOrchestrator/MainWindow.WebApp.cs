@@ -614,7 +614,7 @@ public partial class MainWindow
         ScanImageFolder();
         return (200, new
         {
-            search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision,
+            search = _settings.UseSearch, research = _settings.UseResearch, tools = _settings.UseTools, vision = _settings.UseVision, repeatGuard = _settings.RepeatGuard,
             effort = EffortFor(target), efforts = EffortLevels(target), worker = target?.Role ?? "",
             workers = ListedWorkers(_chat).Select(k => new { role = k.Role, name = ChatName(k, k.Role), purpose = Purposes.Of(k.Config.Purpose).Id, detail = AgentEngine(k).Detail, engine = AgentEngine(k).Engine }).ToList(),
             // The picker (MainWindow.TandemPicker.cs): the workflow and its order, each role column's pick, and every agent a column lists
@@ -728,6 +728,7 @@ public partial class MainWindow
         if (WebField(body, "ungrant") is { Length: > 0 } ungrant && !(_store.Get(id) is { } conv && Ungrant(conv, ungrant))) // a grant chip's ×: from the next turn
             return (404, new { error = "That tool is not turned on in this conversation" });
         (_settings.UseSearch, _settings.UseTools, _settings.UseVision) = (Flag("search") ?? _settings.UseSearch, Flag("tools") ?? _settings.UseTools, Flag("vision") ?? _settings.UseVision);
+        _settings.RepeatGuard = Flag("repeatGuard") ?? _settings.RepeatGuard;
         if (Flag("research") is { } research) // as the PC's Research chip: on turns Search on too
             (_settings.UseResearch, _settings.UseSearch) = (research, _settings.UseSearch || research);
         (_settings.ChatWorker, _settings.ChatEffort) = (worker ?? _settings.ChatWorker, effort ?? _settings.ChatEffort);

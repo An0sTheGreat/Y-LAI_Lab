@@ -373,6 +373,7 @@ internal sealed class AppSettings
     public bool UseSearch { get; set; }
     public bool UseResearch { get; set; } // Chat only: Research mode (the request's "research"); on, it also sends search
     public bool UseVision { get; set; } = true; // off: no image or screenshot reaches a model (the request's "vision")
+    public bool RepeatGuard { get; set; } = true; // the model picker's Repeat guard (the request's "repeat_guard"); off: the engine lets a tool call repeat
     public bool UseTools { get; set; }
     public List<string> Skills { get; set; } = new();
     // The skills bundled with the app start on; these are the ones the user switched off (folder names). A newly bundled skill is on.

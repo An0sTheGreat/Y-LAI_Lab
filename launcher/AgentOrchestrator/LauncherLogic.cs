@@ -149,7 +149,7 @@ internal static class LauncherLogic
     // Emoji: Settings > Appearance's emoji in replies (none, less, standard, more), an instruction the engine adds.
     // Computer: the names of the applications the lead may use with the computer tool (empty: Computer use is off).
     public sealed record Extras(bool Search, bool Tools, IReadOnlyList<string> Skills, IReadOnlyList<string>? Images = null, bool Vision = true,
-        string Emoji = "standard", IReadOnlyList<string>? Computer = null, ImageGenRequest? ImageGen = null, bool Research = false);
+        string Emoji = "standard", IReadOnlyList<string>? Computer = null, ImageGenRequest? ImageGen = null, bool Research = false, bool RepeatGuard = true);
 
     // Image Gen (a chat image model chosen, AppSettings.ChatImage): the generate_image tool's model (its display name), recipe id ("" = OpenRouter), size,
     // whether it reads a negative prompt, and UnloadChat: it paints on this PC's GPU, so the engine unloads its chat model around the call.
@@ -411,6 +411,7 @@ internal static class LauncherLogic
             skills = extras?.Skills ?? [],
             images = extras?.Images ?? [],
             vision = extras?.Vision ?? true,
+            repeat_guard = extras?.RepeatGuard ?? true, // the engine's repeat guard (orchestrator.REPEAT_GUARD)
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
             image_gen = ImageGenJson(extras), // absent when off (the only field that can be null)
@@ -528,6 +529,7 @@ internal static class LauncherLogic
             skills = extras?.Skills ?? [],
             images = extras?.Images ?? [],
             vision = extras?.Vision ?? true,
+            repeat_guard = extras?.RepeatGuard ?? true, // the engine's repeat guard (orchestrator.REPEAT_GUARD)
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
             image_gen = ImageGenJson(extras), // absent when off (the only field that can be null)
