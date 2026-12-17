@@ -97,10 +97,10 @@ export function arrowStep(key, view, n = 1) {
   return steps[key] || 0;
 }
 // A key on the items as an action's name: 'all', 'open', 'arrow', or an ACTS name ('up', 'back', 'fwd', 'refresh', 'delete', 'purge'
-// (Shift+Del), 'rename', 'cut', 'copy', 'paste', 'newfolder'); null for any other key.
+// (Shift+Del), 'rename', 'cut', 'copy', 'copypath' (Ctrl+Shift+C), 'paste', 'newfolder'); null for any other key.
 export function keyAct({ key, ctrlKey, metaKey, altKey, shiftKey }) {
   if (altKey) return { ArrowUp: 'up', ArrowLeft: 'back', ArrowRight: 'fwd' }[key] || null;
-  if (ctrlKey || metaKey) return shiftKey ? (key.toLowerCase() === 'n' ? 'newfolder' : null) : { a: 'all', x: 'cut', c: 'copy', v: 'paste' }[key.toLowerCase()] || null;
+  if (ctrlKey || metaKey) return shiftKey ? ({ n: 'newfolder', c: 'copypath' }[key.toLowerCase()] || null) : { a: 'all', x: 'cut', c: 'copy', v: 'paste' }[key.toLowerCase()] || null;
   if (key === 'Delete') return shiftKey ? 'purge' : 'delete';
   return { Enter: 'open', Backspace: 'up', F2: 'rename', F5: 'refresh' }[key] || (key.startsWith('Arrow') ? 'arrow' : null);
 }
@@ -110,12 +110,27 @@ export function menuItems(chosen, { clip = false, upload = false } = {}) {
   const one = chosen.length === 1 ? chosen[0] : null;
   return chosen.length ? [
     ['open', 'Open', 'open', 'Enter', !one], ['download', 'Download', 'download', '', false], 0,
-    ['cut', 'Cut', 'cut', 'Ctrl+X', false], ['copy', 'Copy', 'copy', 'Ctrl+C', false], ['pasteinto', 'Paste into folder', 'paste', '', !(clip && one?.dir)], 0,
+    ['cut', 'Cut', 'cut', 'Ctrl+X', false], ['copy', 'Copy', 'copy', 'Ctrl+C', false],
+    ['copypath', 'Copy as path', 'file', 'Ctrl+Shift+C', false], ['pasteinto', 'Paste into folder', 'paste', '', !(clip && one?.dir)], 0,
     ['rename', 'Rename', 'pencil', 'F2', !one], ['delete', 'Delete', 'trash', 'Del', false],
   ] : [
     ['paste', 'Paste', 'paste', 'Ctrl+V', !clip], ['newfolder', 'New folder', 'folder-plus', 'Ctrl+Shift+N', false],
     ['upload', 'Upload files…', 'upload', '', !upload], 0, ['refresh', 'Refresh', 'refresh', 'F5', false],
   ];
+}
+// Copy as path's text, as Explorer's: each of `names` in `dir` as its full path in quotes, one a line.
+export const pathsText = (dir, names) => names.map(n => `"${joinPath(dir, n)}"`).join('\n');
+// Type-to-select, as Explorer: the name the letters `typed` so far go to from `focus`. One letter (or one letter again and again, when
+// no name starts with the run) steps to the next name starting with it, round from the top; more letters stay on the focus while it
+// still matches. Any case; null when no name matches.
+export function typeTo(names, focus, typed) {
+  const t = typed.toLowerCase(), i = names.indexOf(focus);
+  const from = (s, start) => {
+    for (let k = 0; k < names.length; k++) { const n = names[(start + k) % names.length]; if (n.toLowerCase().startsWith(s)) return n; }
+    return null;
+  };
+  if (t.length > 1) { const hit = from(t, Math.max(i, 0)); if (hit || [...t].some(c => c !== t[0])) return hit; }
+  return from(t[0], i + 1);
 }
 // Paths as the toasts name them: one by its name in quotes, more by their count.
 export const itemsText = paths => paths.length === 1 ? `"${paths[0].split(/[\\/]/).pop()}"` : `${paths.length} items`;
@@ -556,8 +571,22 @@ if (typeof document !== 'undefined') {
 
   // Keys on the items: Ctrl+A, the arrows (Shift for a run), Enter opens, Backspace / Alt+Up up a level, Alt+Left/Right the history.
   // 4b-2b: its keys (Delete, F2, Ctrl+C/X/V) extend keyAct and land in ACTS.
+  // Letters with no Ctrl or Alt go to the item starting with them (typeTo); a pause of a second starts the word again.
+  let typed = '', typedAt = 0;
   main.addEventListener('keydown', e => {
     const act = e.target === main && keyAct(e), names = shown().map(i => i.name);
+    if (!act && e.target === main && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.timeStamp - typedAt > 1000) typed = '';
+      typedAt = e.timeStamp;
+      if (e.key === ' ' && !typed) return;
+      e.preventDefault();
+      const to = typeTo(names, state.focus, typed += e.key);
+      if (to == null) return;
+      Object.assign(state, pick(names, state, to));
+      paint();
+      main.querySelector(`[data-name="${CSS.escape(to)}"]`)?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     if (!act) return;
     e.preventDefault();
     if (act === 'all') { state.sel = new Set(names); paint(); }
@@ -683,6 +712,11 @@ if (typeof document !== 'undefined') {
     upload: () => { if (state.dir) picker.click(); },
     cut: () => take(true),
     copy: () => take(false),
+    copypath: () => {
+      const items = chosen();
+      if (state.dir && items.length) navigator.clipboard.writeText(pathsText(state.dir, items.map(i => i.name)))
+        .then(() => toast(items.length === 1 ? 'Path copied' : `${items.length} paths copied`), () => toast('Could not copy'));
+    },
     paste: () => paste(state.dir),
     pasteinto: () => { const f = only(); if (f?.dir) paste(joinPath(state.dir, f.name)); },
     rename: async () => {
