@@ -22,6 +22,13 @@ export const deletablePicture = src => {
   const path = decodeURIComponent(src.slice('/api/file?path='.length));
   return /[\\/]images[\\/]/i.test(path) && !/[\\/](pasted|screenshots)[\\/]/i.test(path) ? path : null;
 };
+// A saved reply's pictures: the browser screenshots its steps took (the PC's screenshots folder; a reopened reply folds them away,
+// as the desktop shows them small) and the rest (generated pictures, shown full).
+export function splitShots(images) {
+  const shots = [], pictures = [];
+  for (const src of images || []) (/[\\/]screenshots[\\/]/i.test(decodeURIComponent(String(src))) ? shots : pictures).push(String(src));
+  return { shots, pictures };
+}
 const SAVED = /\bSaved: ([^\r\n]+?)\. Prompt: /g; // generate_image's line (ImageGen.ChatResult) names the saved picture
 
 // A reply's picture lines (ImageGen.ChatResult: "Image generated and shown to the user. Model: m. Size: WxH. Seed: n. Saved: path.
@@ -307,7 +314,10 @@ if (typeof document !== 'undefined') {
     const body = el.querySelector(user ? '.bubble' : '.md');
     const shown = new Set((m.images || []).map(String));
     if (user) body.textContent = m.text; else body.append(...withPictures(m.text || '', shown));
-    body.after(...(m.images || []).map(src => steady(src)));
+    const { shots, pictures } = user ? { shots: [], pictures: (m.images || []).map(String) } : splitShots(m.images);
+    body.after(...pictures.map(src => steady(src)), ...(shots.length ? [h('details', { class: 'shots' },
+      h('summary', null, `${shots.length} screenshot${shots.length === 1 ? '' : 's'} from its steps`),
+      h('div', { class: 'shotrow' }, ...shots.map(src => { const t = img(src); if (t.tagName === 'IMG') t.loading = 'lazy'; return t; })))] : []));
     if (!user) { const who = el.querySelector('.who'); who.textContent = (m.worker || '').toUpperCase(); who.hidden = !m.worker; }
     el.querySelector('.when').textContent = [m.time && ago(m.time), m.stats].filter(Boolean).join(' · ');
     copyBtn(el, m.text || '');
