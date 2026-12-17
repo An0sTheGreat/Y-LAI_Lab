@@ -30,6 +30,26 @@ export function slashPop(text, opts, commands) {
 
 // Tab's next row in the / list (n rows): the first press takes the first row (Shift: the last), then each moves on, wrapping.
 export const cycleIndex = (i, n, back) => i < 0 ? (back ? n - 1 : 0) : (i + (back ? -1 : 1) + n) % n;
+// Cells copied from a spreadsheet (a tab between cells, a line a row, a cell holding a line break or a quote in quotes) as a Markdown
+// table, the first row its heading; null for a single column, which pastes as plain lines.
+export function tableMarkdown(text) {
+  const rows = [[]];
+  let cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+    else if (c === '"' && cell === '') quoted = true;
+    else if (c === '\t') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; rows.at(-1).push(cell); cell = ''; rows.push([]); }
+    else cell += c;
+  }
+  rows.at(-1).push(cell);
+  if (rows.length > 1 && rows.at(-1).length === 1 && !rows.at(-1)[0]) rows.pop(); // the line break after the last row
+  const n = Math.max(...rows.map(r => r.length));
+  if (n < 2) return null;
+  const line = r => '| ' + Array.from({ length: n }, (_, i) => (r[i] ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')).join(' | ') + ' |';
+  return [line(rows[0]), '|' + ' --- |'.repeat(n), ...rows.slice(1).map(line)].join('\n');
+}
 
 // The ↑↓ swap: the ratio flipped (portrait ⇄ landscape) and the typed boxes swapped.
 export const swapBody = g => ({ imageGen: { aspect: flipRatio(g.aspect), width: g.height > 0 ? g.height : 0, height: g.width > 0 ? g.width : 0 } });
@@ -351,6 +371,17 @@ if (typeof document !== 'undefined') {
   const codeBox = $('#codebox'), codeSend = $('#codesend');
   codeSend.addEventListener('click', () => send(codeBox, codeSend));
   codeBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(codeBox, codeSend); } });
+  // Cells pasted from a spreadsheet (Excel and Sheets put a table in the copy's HTML) go in as a Markdown table, on lines of its own.
+  const pasteTable = e => {
+    const md = /<table/i.test(e.clipboardData.getData('text/html')) && tableMarkdown(e.clipboardData.getData('text/plain'));
+    if (!md) return;
+    e.preventDefault();
+    const el = e.target, before = el.value.slice(0, el.selectionStart);
+    el.setRangeText((before && !before.endsWith('\n') ? '\n' : '') + md + '\n', el.selectionStart, el.selectionEnd, 'end');
+    el.dispatchEvent(new Event('input'));
+  };
+  box.addEventListener('paste', pasteTable);
+  codeBox.addEventListener('paste', pasteTable);
   document.addEventListener('click', e => {
     if (!e.target.closest('[data-sheet="sheet-tools"]')) return;
     $('#purposerow').classList.toggle('incode', !!e.target.closest('#view-code'));

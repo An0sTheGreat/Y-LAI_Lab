@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeBody, sizeBoxes, slashMatches, slashPop, sendPayload, swapBody, drawGranted, pickerModel, engineClass, cycleIndex } from '../js/composer.js';
+import { sizeBody, sizeBoxes, slashMatches, slashPop, sendPayload, swapBody, drawGranted, pickerModel, engineClass, cycleIndex, tableMarkdown } from '../js/composer.js';
 
 test('a size edit posts only the field that changed', () => {
   assert.deepEqual(sizeBody('height', '720'), { imageGen: { height: 720 } });
@@ -165,4 +165,13 @@ test('Tab cycles the / list: first row, then on, wrapping; Shift+Tab goes back',
   assert.equal(cycleIndex(-1, 3, true), 2);
   assert.equal(cycleIndex(0, 3, true), 2);
   assert.equal(cycleIndex(-1, 1, false), 0);
+});
+
+test('tableMarkdown: cells copied from a spreadsheet (tab between cells) as a Markdown table, the first row its heading', () => {
+  assert.equal(tableMarkdown('Name\tAge\r\nAnn\t31\r\nBo\t4\r\n'), '| Name | Age |\n| --- | --- |\n| Ann | 31 |\n| Bo | 4 |');
+  assert.equal(tableMarkdown('a\tb\tc\n1\n'), '| a | b | c |\n| --- | --- | --- |\n| 1 |  |  |', 'short rows are padded');
+  assert.equal(tableMarkdown('"two\nlines"\tx|y\n"say ""hi"""\t\n'), '| two<br>lines | x\\|y |\n| --- | --- |\n| say "hi" |  |', 'quoted cells, pipes');
+  assert.equal(tableMarkdown('one cell'), null);
+  assert.equal(tableMarkdown('a\nb\nc'), null, 'one column stays plain lines');
+  assert.equal(tableMarkdown(''), null);
 });
