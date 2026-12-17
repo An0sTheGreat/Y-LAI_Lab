@@ -313,7 +313,7 @@ public partial class MainWindow
 
             if (await Call("/api/images/picture?path=" + Uri.EscapeDataString(picture)) is not (200, { } read) || read["prompt"]?.ToString() != "a smoke fox" ||
                 read["seed"]?.GetValue<long>() != 42 || read["steps"]?.GetValue<int>() != 6 ||
-                read["aspect"]?.ToString() != "Custom" || read["width"]?.GetValue<int>() != 1920 || read["height"]?.GetValue<int>() != 1088) // the picture's size (a chat one, Auto Aspect)
+                read["aspect"]?.ToString() != "16:9" || read["width"]?.GetValue<int>() != 1920 || read["height"]?.GetValue<int>() != 1088) // the picture's size (a chat one, Auto Aspect): 16:9 at the model's multiple of 16
                 return Fail("a picture's settings: " + (await Call("/api/images/picture?path=" + Uri.EscapeDataString(picture))).Body?.ToJsonString());
             foreach (var path in new[] { bare, outside, Path.Combine(ImageGen.ImagesFolder, "..", Path.GetFileName(outside)), @"images\smoke-images-fox.png", Path.ChangeExtension(picture, ".json"), "" })
                 if ((await Call("/api/images/picture?path=" + Uri.EscapeDataString(path))).Status != 404)
