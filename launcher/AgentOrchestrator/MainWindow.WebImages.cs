@@ -50,7 +50,7 @@ public partial class MainWindow
     private async Task<(int, object)> WebImages(List<ImageShare.Model>? shared)
     {
         var models = WebImageModels(shared);
-        await Task.WhenAll(models.Where(m => m.Row >= 0 && _imgRows[m.Row].IsRecipe && !_imgQuantLists.ContainsKey(ImageGen.Recipes[m.Row].Id))
+        await Task.WhenAll(models.Where(m => m.Row >= 0 && _imgRows[m.Row].IsRecipe && !_imgQuantLists.ContainsKey(ImageGen.Recipes[m.Row].Id) && _imgQuantWebTried.Add(ImageGen.Recipes[m.Row].Id))
             .Select(m => FetchImageQuants(m.Row)).ToList());
         return (200, new
         {

@@ -25,6 +25,7 @@ public partial class MainWindow
     private ComboBox _imgEncoder = null!, _imgLoraPick = null!; // the text encoders and LoRAs on this PC that can serve the model (shown with more than one)
     private readonly Dictionary<string, List<ImageFile>> _imgQuantLists = []; // recipe id -> its repo's quants (fetched once per run)
     private readonly HashSet<string> _imgQuantFetching = [];
+    private readonly HashSet<string> _imgQuantWebTried = []; // recipe ids the phone's list waited on once: offline, it does not wait again each open
     private TextBox _imgPrompt = null!, _imgNegative = null!, _imgSeed = null!;
     private ImageSizeControls _imgSize = null!; // the aspect ratio, swap, width and height boxes and lock (also the chat's Image Gen chip's)
     private ComboBox _imgAspect => _imgSize.Aspect;

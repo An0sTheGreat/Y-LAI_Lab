@@ -37,11 +37,12 @@ export const settingsToForm = s => ({
   turbo: s.turbo !== false, loraStrength: String(s.loraStrength ?? 1) });
 
 // The settings to send from the form: numbers, the count kept to 1..maxBatch, an empty or bad seed is random (-1, as ReadSeed),
-// no negative for a model without one, the picked quant for a model with a quant list.
+// no negative for a model without one, the picked quant only when it differs from the one the PC runs (a quant picked on the PC
+// since stays).
 export function formToSettings(f, model, maxBatch = 20) {
   const int = v => parseInt(v, 10), seed = /^\s*\d+\s*$/.test(f.seed) ? int(f.seed) : -1, turbo = f.turbo !== false;
   const lora = model?.lora ? { turbo, loraStrength: Math.min(1.5, Math.max(0.1, parseFloat(f.loraStrength) || 1)) } : {};
-  return { ...lora, ...(model?.quants?.length ? { quant: f.quant } : {}),
+  return { ...lora, ...(model?.quants?.length && f.quant !== model.quant ? { quant: f.quant } : {}),
     model: f.model, prompt: f.prompt.trim(), negative: fieldsFor(model, turbo).negative ? f.negative.trim() : '',
     steps: int(f.steps) || null, cfg: Number.isFinite(parseFloat(f.cfg)) ? parseFloat(f.cfg) : null, /* empty: the model's default */ aspect: f.aspect, width: int(f.width) || 0, height: int(f.height) || 0,
     unlocked: !!f.unlocked, count: Math.min(maxBatch, Math.max(1, int(f.count) || 1)), seed, lowVram: !!f.lowVram };
@@ -305,7 +306,7 @@ if (typeof document !== 'undefined') {
           const mine = gen;
           try { r = await api.get('/api/images'); } catch { return; }
           if (mine !== gen) return;
-          models = r.models || [];
+          models = r.models || []; quantPicks = {}; // keyed by id, which the pick may have changed: the PC's afresh
           drawModels(r.settings?.model || s.model);
         }
       });

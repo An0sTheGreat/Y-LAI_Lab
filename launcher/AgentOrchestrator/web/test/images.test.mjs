@@ -57,6 +57,7 @@ test('form -> settings: a model with quants sends the picked one; shared and Ope
   const q = { ...local, quants: [{ key: 'a/Q5_K_M.gguf', label: 'Q5_K_M · 8.3 GB ✓' }, { key: 'a/Q8_0.gguf', label: 'Q8_0 · 12 GB' }], quant: 'a/Q5_K_M.gguf' };
   const f = { model: 'sdxl', prompt: 'a fox', negative: '', steps: '20', cfg: '3', aspect: '1:1', width: '', height: '', count: '1', seed: '', quant: 'a/Q8_0.gguf' };
   assert.equal(formToSettings(f, q).quant, 'a/Q8_0.gguf');
+  assert.equal('quant' in formToSettings({ ...f, quant: 'a/Q5_K_M.gguf' }, q), false, 'the one the PC runs is not sent (a pick made on the PC since stays)');
   assert.equal('quant' in formToSettings(f, { ...shared, quants: null }), false);
   assert.equal('quant' in formToSettings(f, remote), false);
 });
