@@ -276,8 +276,9 @@ public partial class MainWindow
         if (changes is null || changes.ToolCalls == 0 || content.Children.OfType<Border>().Any(b => b.Tag as string == "file-chips"))
             return;
         var wrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        foreach (var (file, added, removed, edits) in changes.Files.Take(6))
+        void AddChip(LauncherLogic.FileChange f)
         {
+            var (file, added, removed, edits) = f;
             var text = new TextBlock { FontFamily = AppFonts.Mono, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
             text.Inlines.Add(new Run(Path.GetFileName(file)));
             if (added > 0)
@@ -313,10 +314,24 @@ public partial class MainWindow
             };
             wrap.Children.Add(chip);
         }
-        if (changes.Files.Count > 6)
+        foreach (var f in changes.Files.Take(6))
+            AddChip(f);
+        if (changes.Files.Count > 6) // "+N more": a click shows the rest, each a chip like the first six
         {
-            var more = new TextBlock { Text = $"+{changes.Files.Count - 6} more", FontFamily = AppFonts.Mono, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 6) };
-            more.SetResourceReference(TextBlock.ForegroundProperty, "CodeLineNumber");
+            var label = new TextBlock { Text = $"+{changes.Files.Count - 6} more", FontFamily = AppFonts.Mono, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var more = new Border { Child = label, Height = 28, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 6, 6), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),
+                Cursor = System.Windows.Input.Cursors.Hand, Tag = "file-chips-more", ToolTip = "Show every changed file", Background = Brushes.Transparent };
+            more.SetResourceReference(Border.BorderBrushProperty, "Border");
+            more.MouseEnter += (_, _) => more.SetResourceReference(Border.BackgroundProperty, "Hover");
+            more.MouseLeave += (_, _) => more.Background = Brushes.Transparent;
+            more.MouseLeftButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                wrap.Children.Remove(more);
+                foreach (var f in changes.Files.Skip(6))
+                    AddChip(f);
+            };
             wrap.Children.Add(more);
         }
         var header = new TextBlock { Text = $"{changes.ToolCalls} tool {(changes.ToolCalls == 1 ? "call" : "calls")}" + (changes.Files.Count > 0 ? $" · {changes.Files.Count} {(changes.Files.Count == 1 ? "file" : "files")} changed" : ""), FontSize = 12.5 };
