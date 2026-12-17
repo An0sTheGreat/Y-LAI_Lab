@@ -6,6 +6,16 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## f994bfb — 2026-12-17
+### Desktop App
+- Cells copied from Excel (or Google Sheets, or a table on a web page) paste into the message box as a table the model can read, instead of an empty picture.
+- A skill started with /name stays available for the rest of the conversation, so "continue" or "go ahead" no longer loses it.
+- The model picker has a Repeat guard switch (hover it for what it does). Off, a model may repeat the same tool call without being warned or stopped.
+
+### Web App
+- Cells copied from a spreadsheet paste into the message box as a table.
+- The model picker has the Repeat guard switch too.
+
 ## 8474ac7 — 2026-12-17
 ### Web App
 - Files: "Copy as path" in the right-click menu (a long press on a phone), or Ctrl+Shift+C, copies the chosen items' full paths in quotes, one a line.
