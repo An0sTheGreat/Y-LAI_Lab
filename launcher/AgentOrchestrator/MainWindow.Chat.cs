@@ -981,7 +981,7 @@ public partial class MainWindow
     private string ChatRequest(string role, string text)
     {
         var (said, images) = ForModel(_chat, text);
-        return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: text) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
+        return LauncherLogic.BuildChatRequest(role, _chatHistory.Append(new LauncherLogic.ChatMessage("user", said!)), CurrentExtras(message: SaidSoFar(_chatHistory, text)) with { Images = images, Research = _settings.UseResearch && !InCall }, title: _chatHistory.Count == 0 && !InCall, voice: InCall,
             suggest: _settings.SuggestNext && !InCall && _settings.ChatKeepLoaded, // keep-loaded off stops the server at the turn's end, under the side call
             effort: EffortFor(CardFor(role)), summary: _chat.Summary ?? "", summaryCovers: _chat.SummaryCovers, memoryUsed: _chat.MemoryUsed, grantedTools: _chatConv?.GrantedTools,
             permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom());

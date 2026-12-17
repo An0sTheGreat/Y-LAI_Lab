@@ -534,6 +534,20 @@ public partial class MainWindow
     private static bool InvokesSkill(string? message, string name) =>
         message is { Length: > 0 } && Regex.IsMatch(message, $@"(?<![\w-])[/$]{Regex.Escape(name)}(?![\w-])", RegexOptions.IgnoreCase);
 
+    // The user's messages so far and the new one (null: none), as CurrentExtras' `message`: a skill one of them invoked stays with the
+    // conversation, so "continue" after "/skill do this" can still load it (a skill switched off is otherwise sent only with the message
+    // that names it).
+    private static string SaidSoFar(IEnumerable<LauncherLogic.ChatMessage> history, string? text) =>
+        string.Join("\n", history.Where(m => m.Role == "user").Select(m => m.Content).Append(text ?? ""));
+
+    internal static void SaidSoFarSelfTest()
+    {
+        LauncherLogic.ChatMessage[] chat = [new("user", "/tcs-add-activeband add these"), new("assistant", "Log in first.")];
+        if (!InvokesSkill(SaidSoFar(chat, "Logged in, go ahead"), "tcs-add-activeband") || !InvokesSkill(SaidSoFar(chat, null), "tcs-add-activeband")
+            || InvokesSkill(SaidSoFar([new("user", "add these"), new("assistant", "/tcs-add-activeband")], "go"), "tcs-add-activeband"))
+            throw new InvalidOperationException("A skill invoked earlier in a conversation is not kept for its later messages (only the user's).");
+    }
+
     private Func<bool>? _skillCompletionTest; // --ui-smoke: lets the list open without keyboard focus
 
     // --ui-smoke: typing "/st" lists start-project (bundled); Down/Up wrap, Enter completes to "/start-project ", Tab cycles, an exact

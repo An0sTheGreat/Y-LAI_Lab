@@ -93,6 +93,7 @@ public partial class App : Application
             ComponentUpdates.SelfTest();
             AgentOrchestrator.MainWindow.NotifySelfTest();
             AgentOrchestrator.MainWindow.TableMarkdownSelfTest();
+            AgentOrchestrator.MainWindow.SaidSoFarSelfTest();
             AgentOrchestrator.MainWindow.SidebarCollapseSelfTest();
             ImageGen.ImageGenSelfTest();
             ImageMetadata.SelfTest();

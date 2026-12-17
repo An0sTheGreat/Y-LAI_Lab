@@ -142,7 +142,7 @@ public partial class MainWindow
             : (role =>
             {
                 var (said, images) = ForModel(_code, text);
-                return LauncherLogic.BuildChatRequest(role, _code.History.Append(new LauncherLogic.ChatMessage("user", said ?? "")), CurrentExtras(message: text) with { Images = images },
+                return LauncherLogic.BuildChatRequest(role, _code.History.Append(new LauncherLogic.ChatMessage("user", said ?? "")), CurrentExtras(message: SaidSoFar(_code.History, text)) with { Images = images },
                     title: _code.History.Count == 0, effort: EffortFor(CardFor(role)), summary: _code.Summary ?? "", summaryCovers: _code.SummaryCovers, memoryUsed: _code.MemoryUsed, grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom());
             }, LauncherLogic.BuildChatStartInfo);
 
@@ -151,7 +151,7 @@ public partial class MainWindow
     {
         var (said, images) = ForModel(_code, text);
         return LauncherLogic.BuildCodeRequest(action, role, said is null ? _code.History : _code.History.Append(new LauncherLogic.ChatMessage("user", said)),
-            project, CodeExtraFolders, CurrentExtras(initProject: (_code.History.FirstOrDefault()?.Content ?? text) == InitProjectMessage, message: text) with { Images = images }, title: action == "chat" && _code.History.Count == 0, effort: EffortFor(CardFor(role)),
+            project, CodeExtraFolders, CurrentExtras(initProject: (_code.History.FirstOrDefault()?.Content ?? text) == InitProjectMessage, message: SaidSoFar(_code.History, text)) with { Images = images }, title: action == "chat" && _code.History.Count == 0, effort: EffortFor(CardFor(role)),
             summary: action == "chat" ? _code.Summary ?? "" : "", summaryCovers: action == "chat" ? _code.SummaryCovers : 0, // write_project reads it all
             engine: _settings.CodeEngine, session: _codeConv?.Id ?? "", piHome: LauncherLogic.PiHome, sandboxNetwork: _settings.SandboxNetwork, permissions: _settings.CommandPermissions, fullAccess: _settings.FullAccess, superAccess: _settings.FullAccess,
             review: _settings.ReviewEveryTurn, memoryUsed: _code.MemoryUsed,
