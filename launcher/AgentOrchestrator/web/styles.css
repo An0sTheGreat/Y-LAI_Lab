@@ -1161,9 +1161,10 @@ body:not(.pinned) :is(#imgbig, .imgzoom, #imgcount, #imgform [data-for]) { displ
    with 100% / Fit / Full size, the gallery's strip under it. Portrait stacks the picture, the gallery and the form. */
 body.pinned #view-images .vbody { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px; overflow: hidden; }
 body.pinned #imgform { grid-row: 1 / -1; margin: 0; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(140px, 1fr); gap: 12px 14px; padding: 14px; }
+body.pinned #imgform:has(#imgquant:not([hidden])) { grid-template-rows: auto auto minmax(140px, 1fr); } /* the quant row under the model */
 body.pinned #imgform .fields { display: contents; }
 body.pinned #imgform > *, body.pinned #imgform .fields > * { grid-column: 1 / -1; margin: 0; }
-body.pinned #imgform .imgf-model { order: 1; } body.pinned #imgform .imgf-prompt { order: 2; } body.pinned #imgform .imgf-neg { order: 3; }
+body.pinned #imgform :is(.imgf-model, .imgf-quant) { order: 1; } body.pinned #imgform .imgf-prompt { order: 2; } body.pinned #imgform .imgf-neg { order: 3; }
 body.pinned #imgnomodels { order: 4; } body.pinned #imgform .imgf-steps { order: 5; } body.pinned #imgform .imgf-cfg { order: 6; }
 body.pinned #imgform .imgf-aspect { order: 7; } body.pinned #imgform .imgf-w { order: 8; } body.pinned #imgform .imgf-h { order: 9; }
 body.pinned #imgform .imgf-count { order: 10; } body.pinned #imgform .imgf-seed { order: 11; } body.pinned #imgform .imgf-lora { order: 12; }
@@ -1202,6 +1203,7 @@ body.pinned #imggallery .imgthumb.on { border-color: var(--accent); }
 @media (orientation: portrait) {
   body.pinned #view-images .vbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto auto; overflow-y: auto; }
   body.pinned #imgform { grid-row: 3; grid-template-rows: auto minmax(160px, auto); overflow: visible; }
+  body.pinned #imgform:has(#imgquant:not([hidden])) { grid-template-rows: auto auto minmax(160px, auto); }
   body.pinned #view-images .imgview, body.pinned .imggal { grid-column: 1; }
   body.pinned .imggal { grid-row: 2; }
 }

@@ -25,6 +25,7 @@ public partial class MainWindow
     private ComboBox _imgEncoder = null!, _imgLoraPick = null!; // the text encoders and LoRAs on this PC that can serve the model (shown with more than one)
     private readonly Dictionary<string, List<ImageFile>> _imgQuantLists = []; // recipe id -> its repo's quants (fetched once per run)
     private readonly HashSet<string> _imgQuantFetching = [];
+    private readonly HashSet<string> _imgQuantWebTried = []; // recipe ids the phone's list waited on once: offline, it does not wait again each open
     private TextBox _imgPrompt = null!, _imgNegative = null!, _imgSeed = null!;
     private ImageSizeControls _imgSize = null!; // the aspect ratio, swap, width and height boxes and lock (also the chat's Image Gen chip's)
     private ComboBox _imgAspect => _imgSize.Aspect;
@@ -281,17 +282,7 @@ public partial class MainWindow
             if (_imgApplying || _imgQuant.SelectedIndex < 0 || _imgQuant.SelectedIndex >= _imgQuantEntries.Count || _imgRecipe.SelectedIndex is not (>= 0 and var at) || at >= _imgRows.Count)
                 return;
             var (repo, local) = _imgQuantEntries[_imgQuant.SelectedIndex];
-            _imgRowPick[_imgRows[at].Key] = local; // a file on this PC, or "" for the repo quant
-            if (repo is not null)
-            {
-                var id = ImageGen.Recipes[at].Id;
-                if (repo.Path == ImageGen.Defaults[at].Files[0].Path)
-                    _settings.ImageQuants.Remove(id);
-                else
-                    _settings.ImageQuants[id] = repo;
-                _settings.Save();
-                ImageGen.SetQuant(id, repo);
-            }
+            PickImageQuant(at, repo, local);
             var now = ReadImageSettings(); // the same recipe with the picked file, the settings kept
             now.LocalModel = local;
             ApplyImageSettings(now);
@@ -1400,8 +1391,7 @@ public partial class MainWindow
         RefreshImageQuant();
     }
 
-    // The quant list beside the model list: the picked row's quants, a recipe's from its repo (fetched once) then the row's files on
-    // this PC (ImageGen.QuantEntries); the entry it runs selected.
+    // The quant list beside the model list: the picked row's quants (ImageQuantList); the entry it runs selected.
     private void RefreshImageQuant()
     {
         RefreshImageParts();
@@ -1409,31 +1399,50 @@ public partial class MainWindow
         _imgQuant.Visibility = at >= 0 && at < _imgRows.Count ? Visibility.Visible : Visibility.Collapsed;
         if (_imgQuant.Visibility != Visibility.Visible)
             return;
-        var (recipe, pick) = ImageChoice(at);
-        List<ImageFile> list = [];
-        if (_imgRows[at].IsRecipe && !_imgQuantLists.TryGetValue(recipe.Id, out list!))
-        {
-            list = [recipe.Files[0]];
-            FetchImageQuants(at);
-        }
-        string Gb(long b) => $"{b / (double)(1L << 30):0.0} GB";
+        if (_imgRows[at].IsRecipe && !_imgQuantLists.ContainsKey(ImageGen.Recipes[at].Id))
+            _ = FetchImageQuants(at);
+        var (entries, picked) = ImageQuantList(at);
         var applying = _imgApplying;
         _imgApplying = true;
-        _imgQuantEntries = ImageGen.QuantEntries(_imgRows[at], list);
-        _imgQuant.ItemsSource = _imgQuantEntries.Select(e => e.Repo is { } f ? new ComboBoxItem
-        {
-            Content = $"{ImageGen.QuantName(f.Path)} · {Gb(f.Size)}{(HubDownloader.IsDownloaded(ImageGen.ModelsRoot, HubLayout.Flat, f.Repo, f.Path) ? " ✓" : "")}",
-            ToolTip = $"{f.Repo}/{f.Path}",
-        } : new ComboBoxItem
-        {
-            Content = $"{ImageGen.QuantLabel(e.Local)} · {Gb(FileSize(e.Local))} ✓ · on this PC" +
-                (MissingImageFiles(recipe.Turbo(TurboOn(recipe)), e.Local).Sum(m => m.Size) is > 0 and var parts ? $", needs {Gb(parts)} of parts" : ""),
-            ToolTip = e.Local,
-        }).ToList();
-        _imgQuant.SelectedIndex = _imgQuantEntries.FindIndex(e => pick.Length > 0 ? e.Local == pick : e.Repo?.Path == recipe.Files[0].Path);
+        _imgQuantEntries = [.. entries.Select(e => (e.Repo, e.Local))];
+        _imgQuant.ItemsSource = entries.Select(e => new ComboBoxItem { Content = e.Text, ToolTip = e.Tip }).ToList();
+        _imgQuant.SelectedIndex = picked;
         _imgApplying = applying;
+    }
+
+    // A row's quants, a recipe's from its repo (fetched once; till then the one it runs) then the row's files on this PC
+    // (ImageGen.QuantEntries), each with the list's text; Picked: the entry it runs (-1: none). The phone's list too (WebImages).
+    private (List<(ImageFile? Repo, string Local, string Text, string Tip)> Entries, int Picked) ImageQuantList(int at)
+    {
+        var (recipe, pick) = ImageChoice(at);
+        var list = _imgRows[at].IsRecipe ? _imgQuantLists.GetValueOrDefault(recipe.Id) ?? [recipe.Files[0]] : [];
+        string Gb(long b) => $"{b / (double)(1L << 30):0.0} GB";
+        List<(ImageFile? Repo, string Local, string Text, string Tip)> entries = [.. ImageGen.QuantEntries(_imgRows[at], list).Select(e => e.Repo is { } f
+            ? (e.Repo, e.Local, $"{ImageGen.QuantName(f.Path)} · {Gb(f.Size)}{(HubDownloader.IsDownloaded(ImageGen.ModelsRoot, HubLayout.Flat, f.Repo, f.Path) ? " ✓" : "")}", $"{f.Repo}/{f.Path}")
+            : (e.Repo, e.Local, $"{ImageGen.QuantLabel(e.Local)} · {Gb(FileSize(e.Local))} ✓ · on this PC" +
+                (MissingImageFiles(recipe.Turbo(TurboOn(recipe)), e.Local).Sum(m => m.Size) is > 0 and var parts ? $", needs {Gb(parts)} of parts" : ""), e.Local))];
+        return (entries, entries.FindIndex(e => pick.Length > 0 ? e.Local == pick : e.Repo?.Path == recipe.Files[0].Path));
         static long FileSize(string path) { try { return new FileInfo(path).Length; } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return 0; } }
     }
+
+    // A quant list's pick (the page's or the phone's): the row runs that file on this PC, or ("") its recipe's repo quant, which
+    // becomes the recipe's main file (AppSettings.ImageQuants, ImageGen.SetQuant); one not downloaded downloads on Generate.
+    private void PickImageQuant(int at, ImageFile? repo, string local)
+    {
+        _imgRowPick[_imgRows[at].Key] = local;
+        if (repo is null)
+            return;
+        var id = ImageGen.Recipes[at].Id;
+        if (repo.Path == ImageGen.Defaults[at].Files[0].Path)
+            _settings.ImageQuants.Remove(id);
+        else
+            _settings.ImageQuants[id] = repo;
+        _settings.Save();
+        ImageGen.SetQuant(id, repo);
+    }
+
+    // A row's model as the chip and the phone name it: the file picked for it on this PC ("local:<file>"), else its recipe's id.
+    private string ImageRowId(int at) => ImageChoice(at) is var (r, l) && l.Length > 0 ? "local:" + Path.GetFileName(l) : r.Id;
 
     // The Text encoder and LoRA lists beside the quant: the files on this PC that can be that part of the picked model
     // (ImageGen.Choices), shown only with more than one; the one it runs with (the pick while it is still there) selected.
@@ -1478,7 +1487,7 @@ public partial class MainWindow
         _imgApplying = applying;
     }
 
-    private async void FetchImageQuants(int at)
+    private async Task FetchImageQuants(int at)
     {
         var shipped = ImageGen.Defaults[at];
         if (!_imgQuantFetching.Add(shipped.Id))
@@ -1492,7 +1501,8 @@ public partial class MainWindow
             _imgQuantLists[shipped.Id] = ImageGen.Quants(shipped, await http.GetStringAsync($"https://huggingface.co/api/models/{main.Repo}/tree/main{dir}"));
             if (!_imgQuantLists[shipped.Id].Any(f => f.Path == ImageGen.Recipes[at].Files[0].Path))
                 _imgQuantLists[shipped.Id].Add(ImageGen.Recipes[at].Files[0]); // the picked one, gone from the repo since
-            RefreshImageQuant();
+            if (ImagesView.Children.Count > 0) // the page is built (the phone's list fetches without it)
+                RefreshImageQuant();
         }
         catch (Exception x) when (x is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or KeyNotFoundException)
         {

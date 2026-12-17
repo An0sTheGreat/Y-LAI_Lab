@@ -324,7 +324,7 @@ public partial class MainWindow
         var current = ChatImageKey();
         var choices = new List<ChatImageChoice>();
         // the Images page's rows, each as the model it runs (its picked quant) and its name
-        var rows = _imgRows.Select((_, i) => (Id: ImageChoice(i) is var (r, l) && l.Length > 0 ? "local:" + Path.GetFileName(l) : r.Id, Name: RowName(i)))
+        var rows = _imgRows.Select((_, i) => (Id: ImageRowId(i), Name: RowName(i)))
             .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Id, x => x.Name, StringComparer.OrdinalIgnoreCase);
         foreach (var m in ImageShare.Models(_imgLocal))
         {

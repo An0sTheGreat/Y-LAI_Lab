@@ -443,7 +443,7 @@ public partial class MainWindow
                 ? await Dispatcher.InvokeAsync(() => { ShredPictures([picture]); return File.Exists(picture) ? (409, (object)new { error = "Couldn't delete it (in use on the PC?)" }) : (200, (object)new { ok = true }); }) : WebNotFound,
             ("GET", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposer(await WebSharedImageModels(), query.GetValueOrDefault("id"))),
             ("POST", "/api/composer") => await await Dispatcher.InvokeAsync(async () => WebComposerSet(WebBody(body), await WebSharedImageModels())),
-            ("GET", "/api/images") => await await Dispatcher.InvokeAsync(async () => WebImages(await WebSharedImageModels())),
+            ("GET", "/api/images") => await await Dispatcher.InvokeAsync(async () => await WebImages(await WebSharedImageModels())),
             ("GET", "/api/images/status") => await Dispatcher.InvokeAsync(WebImagesStatus),
             ("GET", "/api/images/preview") => await Dispatcher.InvokeAsync(WebImagesPreview),
             ("GET", "/api/images/picture") => await Dispatcher.InvokeAsync(() => WebImagesPicture(query.GetValueOrDefault("path"))), // the page's model lists
