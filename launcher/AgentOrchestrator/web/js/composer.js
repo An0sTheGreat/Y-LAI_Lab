@@ -30,6 +30,10 @@ export function slashPop(text, opts, commands) {
 
 // Tab's next row in the / list (n rows): the first press takes the first row (Shift: the last), then each moves on, wrapping.
 export const cycleIndex = (i, n, back) => i < 0 ? (back ? n - 1 : 0) : (i + (back ? -1 : 1) + n) % n;
+// The picker's Repeat guard switch, on hover (the desktop's tooltip, MainWindow.TandemPicker.cs RepeatGuardTip).
+const REPEAT_GUARD_TIP = 'On: when a model makes the same tool call and gets the same result more than 3 times in one reply, it is warned, '
+  + 'and after 3 warnings the reply stops, so a looping model cannot run on. Off: repeated calls run freely, for work that retries the same '
+  + 'step (a page still loading, a list read again). The reply\'s tool-call limit still applies.';
 // Cells copied from a spreadsheet (a tab between cells, a line a row, a cell holding a line break or a quote in quotes) as a Markdown
 // table, the first row its heading; null for a single column, which pastes as plain lines.
 export function tableMarkdown(text) {
@@ -229,6 +233,9 @@ if (typeof document !== 'undefined') {
         toggle(o.tandemNext, 'Next message on the partner', () => set({ tandemNext: !o.tandemNext }))) : null),
       lead && o.purposes?.length ? pickSection(m.purposeLabel, h('div', { class: 'purposechips' }, ...o.purposes.map(p =>
         h('button', { class: 'pchip' + (p.id === (lead.purpose || '') ? ' on' : ''), title: p.description || null, onclick: () => pickPurpose(m, p.id) }, p.name)))) : null,
+      pickSection(null, h('div', { class: 'pickline', title: REPEAT_GUARD_TIP },
+        h('span', null, h('b', null, 'Repeat guard'), ' · stops a model repeating the same call'),
+        toggle(o.repeatGuard !== false, 'Repeat guard', () => set({ repeatGuard: o.repeatGuard === false })))),
       h('button', { class: 'pickfoot', onclick: () => { workerPop.classList.add('hidden'); go('agent', { role: m.lead }); } }, 'Model settings…'));
   }
   // The menu's height: all of it when the screen has room, else the room there is (it scrolls). A new chat on a large screen

@@ -921,6 +921,31 @@ class OrchestratorTests(unittest.TestCase):
         self.assertTrue(all(s.startswith("REPEATED CALL: you have now made this exact look call") for s in client.sent[4:7]))
         self.assertIn("Making it 3 more times ends your reply", client.sent[4])
 
+    def test_the_repeat_guard_switched_off_lets_the_same_call_run_on(self):
+        call = {"role": "assistant", "content": "", "tool_calls": [{"id": "c", "function": {"name": "look", "arguments": '{"path": "a"}'}}]}
+
+        class Client:
+            title, sent, replies = "Lead", [], [call] * 9 + [{"role": "assistant", "content": "done"}]
+
+            def ensure_model(self, role, interactive):
+                return "m"
+
+            def complete(self, model, messages, sampling, tools=None):
+                self.sent.append(str(messages[-1].get("content")))
+                return self.replies.pop(0)
+
+        tool = [{"type": "function", "function": {"name": "look", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+        runs, client = [], Client()
+        orchestrator.load_tandem({"repeat_guard": False})
+        try:
+            with patch.object(orchestrator, "role_settings", return_value=(client, {})), patch.object(orchestrator, "emit"):
+                orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda path: runs.append(path) or "same"})
+        finally:
+            orchestrator.load_tandem({})
+        self.assertEqual(len(runs), 9)
+        self.assertEqual(client.sent[1:], ["same"] * 9)
+        self.assertTrue(orchestrator.REPEAT_GUARD, "a request without the switch has the guard on")
+
     def test_an_empty_finish_after_tool_calls_is_asked_to_continue_once(self):
         tool = [{"type": "function", "function": {"name": "look", "parameters": {"type": "object", "properties": {}}}}]
         call = {"role": "assistant", "content": "Next: Carter.", "tool_calls": [{"id": "1", "type": "function", "function": {"name": "look", "arguments": "{}"}}]}

@@ -19,7 +19,7 @@ public partial class MainWindow
         new(_settings.UseSearch, _settings.UseTools,
             AllSkills().Where(s => HasSkill(s) || InvokesSkill(message, s.Name) ||
                 initProject && Path.GetFileName(s.Folder).Equals(InitProjectSkill, StringComparison.OrdinalIgnoreCase))
-                .Select(s => s.Folder).ToList(), Vision: _settings.UseVision, Emoji: _settings.Emoji,
+                .Select(s => s.Folder).ToList(), Vision: _settings.UseVision, Emoji: _settings.Emoji, RepeatGuard: _settings.RepeatGuard,
             Computer: _settings.ComputerUse ? _settings.ComputerApps.Select(ComputerLogic.AppName).ToList() : [],
             ImageGen: (_settings.ChatImage.SharedModel.Length == 0 || _settings.ShareHost.Length > 0) // the primary PC's: only while connected
                 ? AgentOrchestrator.ImageGen.ChatRequest(_settings.ChatImage, _settings.ImageKeepBoth) : null);

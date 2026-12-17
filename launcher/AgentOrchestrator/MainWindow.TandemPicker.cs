@@ -335,10 +335,21 @@ public partial class MainWindow
             menu.Items.Add(chips);
         }
 
-        // Model settings… for the Lead
+        // The engine's repeat guard (AppSettings.RepeatGuard), Chat and Code alike
         menu.Items.Add(Line());
+        var guard = new MenuItem { Header = "Repeat guard", IsCheckable = true, IsChecked = _settings.RepeatGuard, Tag = "RepeatGuard", StaysOpenOnClick = true,
+            ToolTip = RepeatGuardTip };
+        guard.Click += (_, _) => { _settings.RepeatGuard = guard.IsChecked; _settings.Save(); };
+        menu.Items.Add(guard);
+
+        // Model settings… for the Lead
         var options = new MenuItem { Header = "Model settings…", Tag = "Options", ToolTip = "Model settings for these agents" };
         options.Click += (_, _) => Dispatcher.InvokeAsync(() => OpenModelOptions(c), System.Windows.Threading.DispatcherPriority.Background);
         menu.Items.Add(options);
     }
+
+    // The picker's Repeat guard tooltip (the web picker's is the same, composer.js).
+    internal const string RepeatGuardTip = "On: when a model makes the same tool call and gets the same result more than 3 times in one reply, it is warned, " +
+        "and after 3 warnings the reply stops, so a looping model cannot run on. Off: repeated calls run freely, for work that retries the same " +
+        "step (a page still loading, a list read again). The reply's tool-call limit still applies.";
 }

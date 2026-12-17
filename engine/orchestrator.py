@@ -5363,6 +5363,7 @@ REPEAT_NOTE = ("\nNOTE: you ran this same command last time and it gave the same
 # The repeat guard (code_loop, and Pi's turns): a tool call with the same name, arguments and result runs CALL_REPEATS times
 # freely in a reply; the next CALL_WARNINGS each come with repeat_warning, and the one after them ends the reply.
 CALL_REPEATS, CALL_WARNINGS = 3, 3
+REPEAT_GUARD = True  # the turn's request "repeat_guard" (the model picker's Repeat guard switch; load_tandem): False lets repeats run
 
 
 def repeat_warning(tool: str, times: int) -> str:
@@ -5405,7 +5406,10 @@ ROLE_AGENTS: dict[str, str] = {}  # the request's role_agents: "implementer"/"re
 
 def load_tandem(request: dict[str, Any]) -> None:
     """The request's Tandem pairs, kept for the turn's tool loops (tandem_for), and its `role_remote`: agents set to Start with
-    Basalt or Strata, each with that server's endpoint, used in place of the agent's own model settings (role_settings)."""
+    Basalt or Strata, each with that server's endpoint, used in place of the agent's own model settings (role_settings). Also its
+    `repeat_guard` (REPEAT_GUARD; only false switches it off)."""
+    global REPEAT_GUARD
+    REPEAT_GUARD = request.get("repeat_guard") is not False
     PURPOSE_FROM.clear()
     if isinstance(request.get("purpose_from"), dict):
         PURPOSE_FROM.update({str(k): str(v) for k, v in request["purpose_from"].items() if str(v) and str(v) != str(k)})
@@ -5668,7 +5672,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             if tandem:
                 tandem.observe(tool, _parsed_arguments(function.get("arguments") or "{}"), str(result))
             key = (tool, str(function.get("arguments") or "").strip(), str(result))
-            repeats[key] = repeats.get(key, 0) + 1
+            repeats[key] = repeats.get(key, 0) + REPEAT_GUARD
             if repeats[key] > CALL_REPEATS + CALL_WARNINGS:
                 raise WorkflowError(repeat_stop(name, tool))
             if repeats[key] > CALL_REPEATS:
@@ -7621,7 +7625,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     notes.append(TODO_REMINDER)
                     outbox.put({"type": "steer", "message": TODO_REMINDER})
                 key = (tool, args, result)
-                repeats[key] = repeats.get(key, 0) + 1
+                repeats[key] = repeats.get(key, 0) + REPEAT_GUARD
                 if repeats[key] > CALL_REPEATS and not stopped:
                     if repeats[key] > CALL_REPEATS + CALL_WARNINGS:
                         stopped = repeat_stop(title, tool)
