@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking, tandemLine, contextCards } from '../js/chat.js';
+import { applyEvent, ringColor, emptyLive, cutOf, landSaved, freshLoad, approvalDone, landLoad, deletablePicture, chatMenu, lastReply, workSummary, isWork, suggestionShown, takeSuggestion, keyed, foldThinking, tandemLine, contextCards, splitShots } from '../js/chat.js';
 
 test('deletablePicture: a generated picture in images, not a photo in pasted, a screenshot or another URL', () => {
   const url = p => '/api/file?path=' + encodeURIComponent(p);
@@ -333,4 +333,11 @@ test('contextCards: one card without contexts; Lead then Partner when the Partne
   assert.deepEqual(contextCards([{ role: 'planner', title: 'Lead Context', context: lead }, { role: 'partner', title: 'Partner Context', context: null }], one),
     [{ title: 'Main Context', context: one }]);
   assert.deepEqual(contextCards([{ role: 'planner', title: 'Lead Context', context: lead }], one), [{ title: 'Main Context', context: one }]);
+});
+
+test('splitShots: a reply\'s browser screenshots apart from its other pictures, each in order', () => {
+  const url = p => '/api/file?path=' + encodeURIComponent(p);
+  const shot1 = url('C:\\Data\\screenshots\\shot-1.png'), shot2 = url('C:\\Data\\screenshots\\shot-2.jpg'), made = url('C:\\Data\\images\\fox.png');
+  assert.deepEqual(splitShots([shot1, made, shot2]), { shots: [shot1, shot2], pictures: [made] });
+  assert.deepEqual(splitShots(undefined), { shots: [], pictures: [] });
 });
