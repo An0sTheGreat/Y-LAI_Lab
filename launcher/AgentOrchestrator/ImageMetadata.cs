@@ -38,7 +38,10 @@ internal static class ImageMetadata
         {
             using var file = File.OpenRead(path);
             var frame = BitmapDecoder.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
-            return (frame.PixelWidth, frame.PixelHeight);
+            int turn;
+            try { turn = frame.Metadata is BitmapMetadata m && m.GetQuery("System.Photo.Orientation") is ushort o ? o : 1; }
+            catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or System.Runtime.InteropServices.COMException) { turn = 1; }
+            return turn is >= 5 and <= 8 ? (frame.PixelHeight, frame.PixelWidth) : (frame.PixelWidth, frame.PixelHeight); // EXIF turns 5-8 are a quarter turn
         }
         catch (Exception e) when (e is NotSupportedException or FileFormatException or IOException or ArgumentException or InvalidOperationException
                                        or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { return (0, 0); }

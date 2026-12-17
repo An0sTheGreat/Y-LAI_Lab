@@ -1543,7 +1543,7 @@ public partial class MainWindow
             if (File.Exists(sidecar))
                 Item("Use these settings", () =>
                 {
-                    try { ApplyImageSettings(JsonSerializer.Deserialize<ImageSettings>(File.ReadAllText(sidecar)) ?? new()); }
+                    try { ApplyImageSettings(AtRealSize(JsonSerializer.Deserialize<ImageSettings>(File.ReadAllText(sidecar)) ?? new())); }
                     catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { Toast("Could not read the settings", "#F7C873"); }
                 });
             Item("Show in folder", () => Process.Start("explorer.exe", $"/select,\"{path}\""));

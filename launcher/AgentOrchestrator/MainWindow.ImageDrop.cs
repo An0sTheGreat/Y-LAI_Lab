@@ -165,17 +165,31 @@ public partial class MainWindow
         return applied;
     }
 
-    // A picture's width and height as the size fields: a preset only on its exact ratio (either way round), else Custom; the lock
-    // opens when the model's multiple would round the size. A model file not on this PC (another PC's picture) rounds by its recipe's.
+    // A picture's width and height as the size fields: a preset when the pair is its ratio (either way round) give or take the model's
+    // multiple, as the page's own presets are rounded; else Custom with both boxes typed. A page-made picture (its Aspect a preset
+    // at the recommended size, boxes empty) keeps its Aspect and empty boxes. The lock opens when the multiple would round the size.
+    // A model file not on this PC (another PC's picture) rounds by its recipe's.
     private void SetImageSize(ImageSettings s, int w, int h)
     {
-        var g = (int)System.Numerics.BigInteger.GreatestCommonDivisor(w, h);
-        var ratio = $"{w / g}:{h / g}";
-        var preset = ImageGen.Presets.Skip(1).Any(x => x.Ratio == ratio || ImageGen.Flip(x.Ratio) == ratio);
         var multiple = (s.SharedModel.Length > 0 ? _imgShared.FirstOrDefault(m => m.Id == s.SharedModel)?.Multiple
             : _imgLocal.FirstOrDefault(m => m.Path == s.LocalModel)?.Recipe.Multiple) ?? ImageGen.Recipe(s.RecipeId).Multiple;
-        (s.Aspect, s.CustomWidth, s.CustomHeight, s.LongSide) = (preset ? ratio : "Custom", w, h, ImageGen.RecommendedLongSide);
+        var ratios = ImageGen.Presets.Skip(1).SelectMany(x => new[] { x.Ratio, ImageGen.Flip(x.Ratio) }).ToList();
+        var ratio = ratios.FirstOrDefault(r => ImageGen.Matches(w, h, r, multiple));
+        var asMade = s.CustomWidth == 0 && s.CustomHeight == 0 && ratio is not null && ratios.Contains(s.Aspect) && ImageGen.Matches(w, h, s.Aspect, multiple) &&
+            ImageGen.Size(s.Aspect, ImageGen.RecommendedLongSide, multiple) == (w, h);
+        if (asMade)
+            s.LongSide = ImageGen.RecommendedLongSide;
+        else
+            (s.Aspect, s.CustomWidth, s.CustomHeight, s.LongSide) = (ratio ?? "Custom", w, h, ImageGen.RecommendedLongSide);
         s.SizeUnlocked |= w % multiple != 0 || h % multiple != 0;
+    }
+
+    // The settings in a picture's .json at the picture's own size (the aspect and boxes it was asked with may differ from what it came out as).
+    private ImageSettings AtRealSize(ImageSettings s)
+    {
+        if (s is { Width: > 0 and var w, Height: > 0 and var h })
+            SetImageSize(s, w, h);
+        return s;
     }
 
     // --ui-smoke: a PNG carrying "parameters" fills the prompts, steps, guidance, seed and size; a picture with a sidecar takes the sidecar
@@ -214,14 +228,23 @@ public partial class MainWindow
             message = ApplyDroppedImage(chat);
             if (_imgPrompt.Text != "a chat owl" || ReadImageSettings() is not { Width: 1920, Height: 1088, Seed: 8 } ||_settings.ImageGen is not { Width: 1920, Height: 1088 })
                 return Fail($"the chat picture's sidecar gave \"{_imgPrompt.Text}\" {ReadImageSettings().Width}x{ReadImageSettings().Height}; \"{message}\"");
+            // a page-made preset picture ("Photo 3:2" rounded to the model's multiple): still the preset, the boxes still empty
+            var made = new ImageSettings { Prompt = "a page owl", Aspect = "3:2", Seed = 9 };
+            (made.Width, made.Height) = ImageGen.Size("3:2", ImageGen.RecommendedLongSide, ImageGen.Recipe(made.RecipeId).Multiple);
+            var page = Path.Combine(folder, "page.png");
+            File.WriteAllBytes(page, png);
+            File.WriteAllText(Path.ChangeExtension(page, ".json"), JsonSerializer.Serialize(made));
+            message = ApplyDroppedImage(page);
+            if (ReadImageSettings() is not { Aspect: "3:2", CustomWidth: 0, CustomHeight: 0 } r || r.Width != made.Width || r.Height != made.Height)
+                return Fail($"a page-made 3:2 picture gave {ReadImageSettings().Aspect} {ReadImageSettings().CustomWidth}x{ReadImageSettings().CustomHeight}; \"{message}\"");
             // a picture without settings: its pixel size only; under 64 px a side, nothing
             var bare = Path.Combine(folder, "bare.png");
             File.WriteAllBytes(bare, ImageMetadata.TinyPng(1000, 600));
-            if (ApplyDroppedImage(bare) != "No generation settings found in bare.png: size set to 1000×600" || _imgPrompt.Text != "a chat owl" ||
+            if (ApplyDroppedImage(bare) != "No generation settings found in bare.png: size set to 1000×600" || _imgPrompt.Text != "a page owl" ||
                 ReadImageSettings() is not { Width: 1000, Height: 600, Aspect: "Custom" })
                 return Fail($"a picture without settings gave \"{_imgPrompt.Text}\" {ReadImageSettings().Width}x{ReadImageSettings().Height}");
             File.WriteAllBytes(bare, png);
-            if (ApplyDroppedImage(bare) != "No generation settings found in bare.png" || _imgPrompt.Text != "a chat owl" || ReadImageSettings() is not { Width: 1000, Height: 600 })
+            if (ApplyDroppedImage(bare) != "No generation settings found in bare.png" || _imgPrompt.Text != "a page owl" || ReadImageSettings() is not { Width: 1000, Height: 600 })
                 return Fail("a 1x1 picture changed the page");
             return true;
         }

@@ -74,9 +74,7 @@ public partial class MainWindow
         {
             if (JsonSerializer.Deserialize<ImageSettings>(File.ReadAllText(sidecar)) is not { } s)
                 return WebNotFound;
-            if (s is { Width: > 0, Height: > 0 })
-                SetImageSize(s, s.Width, s.Height);
-            return (200, WebImageSettings(s));
+            return (200, WebImageSettings(AtRealSize(s)));
         }
         catch (Exception x) when (x is IOException or JsonException or UnauthorizedAccessException) { return WebNotFound; }
     }
