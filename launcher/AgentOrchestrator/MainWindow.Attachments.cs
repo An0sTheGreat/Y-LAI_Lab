@@ -123,6 +123,17 @@ public partial class MainWindow
     {
         try
         {
+            // Cells copied from a spreadsheet: Excel puts a picture of them on the clipboard too, which would be attached in place of
+            // their text. With columns they go in as a Markdown table on lines of their own; one column pastes as the plain text.
+            if (Clipboard.GetDataObject() is { } data && SpreadsheetText(data) is { } text)
+            {
+                if (TableMarkdown(text) is not { } table)
+                    return false;
+                var box = c.Input;
+                box.SelectedText = (box.SelectionStart > 0 && box.Text[box.SelectionStart - 1] != '\n' ? "\n" : "") + table + "\n";
+                box.Select(box.SelectionStart + box.SelectionLength, 0);
+                return true;
+            }
             if (Clipboard.ContainsFileDropList())
             {
                 foreach (var path in Clipboard.GetFileDropList().Cast<string>())
@@ -144,6 +155,73 @@ public partial class MainWindow
             Toast($"Could not paste: {e.Message}", "#F7C873");
             return true;
         }
+    }
+
+    // The text of a copy from a spreadsheet (Excel's own formats, or a table in its HTML as Sheets and web pages give), else null.
+    internal static string? SpreadsheetText(IDataObject d) =>
+        d.GetData(DataFormats.UnicodeText) is string text && (d.GetDataPresent("XML Spreadsheet") || d.GetDataPresent(DataFormats.CommaSeparatedValue)
+            || (d.GetData(DataFormats.Html) as string)?.Contains("<table", StringComparison.OrdinalIgnoreCase) == true) ? text : null;
+
+    // Cells copied from a spreadsheet (a tab between cells, a line a row, a cell holding a line break or a quote in quotes) as a
+    // Markdown table, the first row its heading; null for a single column. The web composer's tableMarkdown (composer.js) is the same.
+    internal static string? TableMarkdown(string text)
+    {
+        var rows = new List<List<string>> { new() };
+        var cell = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (quoted)
+            {
+                if (ch != '"') cell.Append(ch);
+                else if (i + 1 < text.Length && text[i + 1] == '"') { cell.Append('"'); i++; }
+                else quoted = false;
+            }
+            else if (ch == '"' && cell.Length == 0) quoted = true;
+            else if (ch == '\t') { rows[^1].Add(cell.ToString()); cell.Clear(); }
+            else if (ch is '\n' or '\r')
+            {
+                if (ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                rows[^1].Add(cell.ToString()); cell.Clear();
+                rows.Add([]);
+            }
+            else cell.Append(ch);
+        }
+        rows[^1].Add(cell.ToString());
+        if (rows.Count > 1 && rows[^1] is [""]) // the line break after the last row
+            rows.RemoveAt(rows.Count - 1);
+        var n = rows.Max(r => r.Count);
+        if (n < 2)
+            return null;
+        string Line(List<string> r) => "| " + string.Join(" | ", Enumerable.Range(0, n).Select(i =>
+            (i < r.Count ? r[i] : "").Replace("|", "\\|").Replace("\r\n", "<br>").Replace("\n", "<br>"))) + " |";
+        return string.Join("\n", [Line(rows[0]), "|" + string.Concat(Enumerable.Repeat(" --- |", n)), .. rows.Skip(1).Select(Line)]);
+    }
+
+    internal static void TableMarkdownSelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException("Pasted table: " + what);
+        }
+        Check(TableMarkdown("Name\tAge\r\nAnn\t31\r\nBo\t4\r\n") == "| Name | Age |\n| --- | --- |\n| Ann | 31 |\n| Bo | 4 |", "rows and heading");
+        Check(TableMarkdown("a\tb\tc\n1\n") == "| a | b | c |\n| --- | --- | --- |\n| 1 |  |  |", "short rows are padded");
+        Check(TableMarkdown("\"two\nlines\"\tx|y\n\"say \"\"hi\"\"\"\t\n") == "| two<br>lines | x\\|y |\n| --- | --- |\n| say \"hi\" |  |", "quoted cells, pipes");
+        Check(TableMarkdown("one cell") is null && TableMarkdown("a\nb\nc") is null && TableMarkdown("") is null, "one column stays plain");
+        DataObject Copy(params (string Format, object Value)[] formats)
+        {
+            var d = new DataObject();
+            foreach (var (format, value) in formats)
+                d.SetData(format, value);
+            return d;
+        }
+        var png = new MemoryStream([0x89, 0x50, 0x4E, 0x47]);
+        Check(SpreadsheetText(Copy((DataFormats.UnicodeText, "a\tb"), ("XML Spreadsheet", new MemoryStream()), ("PNG", png))) == "a\tb", "Excel's copy, picture and all, is its text");
+        Check(SpreadsheetText(Copy((DataFormats.UnicodeText, "a\tb"), (DataFormats.Html, "<html><table><tr><td>a</td></tr></table>"))) == "a\tb", "a table in the HTML");
+        Check(SpreadsheetText(Copy((DataFormats.UnicodeText, "a\tb"), (DataFormats.Html, "<p>a</p>"))) is null && SpreadsheetText(Copy(("PNG", png))) is null,
+            "plain text and a picture are not a spreadsheet");
     }
 
     private static bool ClipboardHasAttachment()
