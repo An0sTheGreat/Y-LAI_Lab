@@ -341,9 +341,10 @@ public partial class MainWindow
             LayoutTransform = new ScaleTransform(0.75, 0.75) }; // as View thinking's
         System.Windows.Automation.AutomationProperties.SetName(guard, "Repeat guard");
         guard.Click += (_, _) => { _settings.RepeatGuard = guard.IsChecked == true; _settings.Save(); };
-        DockPanel.SetDock(guard, Dock.Right);
+        guard.Margin = new Thickness(10, 0, 0, 0); // just after its label
         var guardText = new TextBlock { Text = "Repeat guard", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        menu.Items.Add(new DockPanel { Margin = new Thickness(10, 4, 8, 4), Background = Brushes.Transparent, ToolTip = RepeatGuardTip, Children = { guard, guardText } });
+        menu.Items.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(10, 4, 8, 4),
+            Background = Brushes.Transparent, ToolTip = RepeatGuardTip, Children = { guardText, guard } });
 
         // Model settings… for the Lead
         var options = new MenuItem { Header = "Model settings…", Tag = "Options", ToolTip = "Model settings for these agents" };
