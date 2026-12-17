@@ -104,14 +104,33 @@ test('keyAct: Del, Shift+Del, F2, F5, Ctrl+X/C/V and Ctrl+Shift+N are the action
   assert.deepEqual([k('Delete'), k('Delete', { shiftKey: true }), k('F2'), k('F5')], ['delete', 'purge', 'rename', 'refresh']);
   assert.deepEqual([k('x', { ctrlKey: true }), k('C', { metaKey: true }), k('v', { ctrlKey: true }), k('N', { ctrlKey: true, shiftKey: true })],
     ['cut', 'copy', 'paste', 'newfolder']);
+  assert.deepEqual([k('C', { ctrlKey: true, shiftKey: true }), k('c', { metaKey: true, shiftKey: true })], ['copypath', 'copypath']);
+});
+
+test('pathsText: each chosen item\'s full path in quotes, one a line, as Explorer\'s Copy as path', () => {
+  assert.equal(files.pathsText('C:\\Users\\me', ['a b.txt']), '"C:\\Users\\me\\a b.txt"');
+  assert.equal(files.pathsText('D:\\', ['x', 'y']), '"D:\\x"\n"D:\\y"');
+});
+
+test('typeTo: the letters typed go to the next name starting with them, as Explorer', () => {
+  const names = ['Apple', 'apricot', 'Banana', 'berry', 'Cherry'];
+  assert.equal(files.typeTo(names, null, 'b'), 'Banana', 'no focus: the first from the top, any case');
+  assert.equal(files.typeTo(names, 'Banana', 'b'), 'berry', 'one letter again: the next with it');
+  assert.equal(files.typeTo(names, 'berry', 'b'), 'Banana', 'wraps round');
+  assert.equal(files.typeTo(names, 'Apple', 'apr'), 'apricot', 'more letters: the first name starting with them');
+  assert.equal(files.typeTo(names, 'apricot', 'ap'), 'apricot', 'the focus itself still matches more letters');
+  assert.equal(files.typeTo(names, 'Apple', 'aa'), 'apricot', 'one letter twice with no "aa" name: steps on like "a" again');
+  assert.equal(files.typeTo(names, 'Apple', 'z'), null);
+  assert.equal(files.typeTo(names, 'Apple', 'bx'), null);
+  assert.equal(files.typeTo([], null, 'a'), null);
 });
 
 test('menuItems: an item\'s menu or the empty space\'s, with what can\'t run now disabled', () => {
   const acts = m => m.filter(Boolean).map(([act, , , , off]) => act + (off ? '-' : ''));
   const file = { name: 'a.txt' }, dir = { name: 'p', dir: true };
-  assert.deepEqual(acts(files.menuItems([file], {})), ['open', 'download', 'cut', 'copy', 'pasteinto-', 'rename', 'delete']);
-  assert.deepEqual(acts(files.menuItems([dir], { clip: true })), ['open', 'download', 'cut', 'copy', 'pasteinto', 'rename', 'delete']);
-  assert.deepEqual(acts(files.menuItems([file, dir], { clip: true })), ['open-', 'download', 'cut', 'copy', 'pasteinto-', 'rename-', 'delete']);
+  assert.deepEqual(acts(files.menuItems([file], {})), ['open', 'download', 'cut', 'copy', 'copypath', 'pasteinto-', 'rename', 'delete']);
+  assert.deepEqual(acts(files.menuItems([dir], { clip: true })), ['open', 'download', 'cut', 'copy', 'copypath', 'pasteinto', 'rename', 'delete']);
+  assert.deepEqual(acts(files.menuItems([file, dir], { clip: true })), ['open-', 'download', 'cut', 'copy', 'copypath', 'pasteinto-', 'rename-', 'delete']);
   assert.deepEqual(acts(files.menuItems([], {})), ['paste-', 'newfolder', 'upload-', 'refresh']);
   assert.deepEqual(acts(files.menuItems([], { clip: true, upload: true })), ['paste', 'newfolder', 'upload', 'refresh']);
   assert.equal(files.menuItems([], {}).filter(x => !x).length, 1, 'one line before Refresh');
