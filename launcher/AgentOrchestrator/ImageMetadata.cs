@@ -31,6 +31,19 @@ internal static class ImageMetadata
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    // A picture's pixel size from its header (nothing decoded); (0, 0) when it can't be read.
+    public static (int Width, int Height) PixelSize(string path)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            var frame = BitmapDecoder.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            return (frame.PixelWidth, frame.PixelHeight);
+        }
+        catch (Exception e) when (e is NotSupportedException or FileFormatException or IOException or ArgumentException or InvalidOperationException
+                                       or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { return (0, 0); }
+    }
+
     private static readonly byte[] PngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 
     // The chunks walked directly (length, type, data, CRC; the CRC not checked); null if not a PNG or the key is not there.
@@ -199,10 +212,10 @@ internal static class ImageMetadata
         File.WriteAllBytes(file, PngText(bytes, "parameters") is { } text ? WithText(png, "parameters", text) : png);
     }
 
-    internal static byte[] TinyPng()
+    internal static byte[] TinyPng(int width = 1, int height = 1)
     {
         var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(1, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[4], 4)));
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[width * height * 4], width * 4)));
         using var stream = new MemoryStream();
         encoder.Save(stream);
         return stream.ToArray();

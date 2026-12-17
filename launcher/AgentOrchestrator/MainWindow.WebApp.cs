@@ -446,7 +446,7 @@ public partial class MainWindow
             ("GET", "/api/images") => await await Dispatcher.InvokeAsync(async () => WebImages(await WebSharedImageModels())),
             ("GET", "/api/images/status") => await Dispatcher.InvokeAsync(WebImagesStatus),
             ("GET", "/api/images/preview") => await Dispatcher.InvokeAsync(WebImagesPreview),
-            ("GET", "/api/images/picture") => WebImagesPicture(query.GetValueOrDefault("path")),
+            ("GET", "/api/images/picture") => await Dispatcher.InvokeAsync(() => WebImagesPicture(query.GetValueOrDefault("path"))), // the page's model lists
             ("POST", "/api/images/generate") => await await Dispatcher.InvokeAsync(async () => WebImagesGenerate(WebBody(body), await WebSharedImageModels())),
             ("POST", "/api/images/cancel") => await Dispatcher.InvokeAsync(WebImagesCancel),
             ("POST", "/api/images/unqueue") => await Dispatcher.InvokeAsync(() => WebImagesUnqueue(WebBody(body))),

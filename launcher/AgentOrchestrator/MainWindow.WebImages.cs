@@ -64,12 +64,20 @@ public partial class MainWindow
     private (int, object) WebImagesPreview() =>
         ImageBusy && _imgStagePreview && _imgPreviewPng is { } png ? (200, new WebServer.Response(200, "image/png", png)) : WebNotFound;
 
-    // A generated picture's settings file, for "Use these settings"; 404 for a path outside the images folder or without one.
-    private static (int, object) WebImagesPicture(string? path)
+    // A generated picture's settings file, for "Use these settings", at the picture's own size (as a dropped picture's); 404 for a path
+    // outside the images folder or without one.
+    private (int, object) WebImagesPicture(string? path)
     {
         if (WebPicturePath(path, ["images"]) is not { } full || Path.ChangeExtension(full, ".json") is var sidecar && !File.Exists(sidecar))
             return WebNotFound;
-        try { return JsonSerializer.Deserialize<ImageSettings>(File.ReadAllText(sidecar)) is { } s ? (200, WebImageSettings(s)) : WebNotFound; }
+        try
+        {
+            if (JsonSerializer.Deserialize<ImageSettings>(File.ReadAllText(sidecar)) is not { } s)
+                return WebNotFound;
+            if (s is { Width: > 0, Height: > 0 })
+                SetImageSize(s, s.Width, s.Height);
+            return (200, WebImageSettings(s));
+        }
         catch (Exception x) when (x is IOException or JsonException or UnauthorizedAccessException) { return WebNotFound; }
     }
 
@@ -198,7 +206,7 @@ public partial class MainWindow
             File.SetLastWriteTimeUtc(file, file == bare ? DateTime.UtcNow.AddMinutes(-1) : DateTime.UtcNow.AddMinutes(1)); // the fox is the newest
         }
         foreach (var file in new[] { picture, outside })
-            File.WriteAllText(Path.ChangeExtension(file, ".json"), JsonSerializer.Serialize(new ImageSettings { Prompt = "a smoke fox", Seed = 42, Steps = 6, Batch = 1 }));
+            File.WriteAllText(Path.ChangeExtension(file, ".json"), JsonSerializer.Serialize(new ImageSettings { Prompt = "a smoke fox", Seed = 42, Steps = 6, Batch = 1, Aspect = "1:1", Width = 1920, Height = 1088 }));
         try
         {
             if (ImageBusy)
@@ -251,7 +259,8 @@ public partial class MainWindow
             _imgCts = null;
 
             if (await Call("/api/images/picture?path=" + Uri.EscapeDataString(picture)) is not (200, { } read) || read["prompt"]?.ToString() != "a smoke fox" ||
-                read["seed"]?.GetValue<long>() != 42 || read["steps"]?.GetValue<int>() != 6)
+                read["seed"]?.GetValue<long>() != 42 || read["steps"]?.GetValue<int>() != 6 ||
+                read["aspect"]?.ToString() != "Custom" || read["width"]?.GetValue<int>() != 1920 || read["height"]?.GetValue<int>() != 1088) // the picture's size (a chat one, Auto Aspect)
                 return Fail("a picture's settings: " + (await Call("/api/images/picture?path=" + Uri.EscapeDataString(picture))).Body?.ToJsonString());
             foreach (var path in new[] { bare, outside, Path.Combine(ImageGen.ImagesFolder, "..", Path.GetFileName(outside)), @"images\smoke-images-fox.png", Path.ChangeExtension(picture, ".json"), "" })
                 if ((await Call("/api/images/picture?path=" + Uri.EscapeDataString(path))).Status != 404)
