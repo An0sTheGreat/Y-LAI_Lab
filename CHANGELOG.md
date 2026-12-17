@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## a624247 — 2026-12-17
+### Web App
+- The app checks for its update before the sign-in screen, so a new sign-in screen (like Choose a PC) shows without signing in first.
+
 ## a51ff61 — 2026-12-17
 ### Desktop App
 - The Repeat guard switch in the model picker is a toggle switch, like View thinking's, right after its label.
