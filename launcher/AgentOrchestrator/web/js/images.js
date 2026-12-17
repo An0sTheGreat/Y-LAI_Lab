@@ -37,11 +37,11 @@ export const settingsToForm = s => ({
   turbo: s.turbo !== false, loraStrength: String(s.loraStrength ?? 1) });
 
 // The settings to send from the form: numbers, the count kept to 1..maxBatch, an empty or bad seed is random (-1, as ReadSeed),
-// no negative for a model without one.
+// no negative for a model without one, the picked quant for a model with a quant list.
 export function formToSettings(f, model, maxBatch = 20) {
   const int = v => parseInt(v, 10), seed = /^\s*\d+\s*$/.test(f.seed) ? int(f.seed) : -1, turbo = f.turbo !== false;
   const lora = model?.lora ? { turbo, loraStrength: Math.min(1.5, Math.max(0.1, parseFloat(f.loraStrength) || 1)) } : {};
-  return { ...lora,
+  return { ...lora, ...(model?.quants?.length ? { quant: f.quant } : {}),
     model: f.model, prompt: f.prompt.trim(), negative: fieldsFor(model, turbo).negative ? f.negative.trim() : '',
     steps: int(f.steps) || null, cfg: Number.isFinite(parseFloat(f.cfg)) ? parseFloat(f.cfg) : null, /* empty: the model's default */ aspect: f.aspect, width: int(f.width) || 0, height: int(f.height) || 0,
     unlocked: !!f.unlocked, count: Math.min(maxBatch, Math.max(1, int(f.count) || 1)), seed, lowVram: !!f.lowVram };
@@ -78,6 +78,20 @@ if (typeof document !== 'undefined') {
   let loras = {}; // model id -> {on, strength}: each model's Turbo LoRA switch and strength, as the PC remembers them per recipe
   const turboOn = () => turbo.classList.contains('on');
   const loraOf = m => loras[m.id] ??= { on: m.lora.on, strength: m.lora.strength };
+  let quantPicks = {}; // model id -> quant key: each model's pick here, the one it runs until changed
+  // The quant picker: a model with a quant list (a row of the PC's Images page) shows it, its labels as the page words them.
+  function drawQuant() {
+    const m = model(), qs = m?.quants || [];
+    $('#imgquant').hidden = !qs.length;
+    field('quant').replaceChildren(...qs.map(q => h('option', { value: q.key }, q.label)));
+    if (qs.length) field('quant').value = quantPicks[m.id] ??= m.quant;
+  }
+  function drawModels(value) {
+    field('model').replaceChildren(...groupModels(models).map(([label, ms]) =>
+      h('optgroup', { label }, ms.map(m => h('option', { value: m.id }, m.name + (m.note ? ` (${m.note})` : ''))))));
+    field('model').value = value;
+    drawQuant();
+  }
 
   function showFields() {
     const f = fieldsFor(model(), turboOn());
@@ -110,6 +124,7 @@ if (typeof document !== 'undefined') {
     lowVram.classList.toggle('on', f.lowVram);
     if (picture && model()?.lora) loras[model().id] = { on: f.turbo, strength: +f.loraStrength }; // a picture's own, as the page applies it
     drawLora();
+    drawQuant();
     showFields();
     syncSliders();
   }
@@ -145,10 +160,9 @@ if (typeof document !== 'undefined') {
     maxBatch = r.maxBatch || 20;
     pictures = r.pictures || [];
     if (!all) return drawGallery();
-    loras = {}; // the PC's switches afresh (a gallery-only load keeps the flips made here)
+    loras = {}; quantPicks = {}; // the PC's switches and quants afresh (a gallery-only load keeps the flips made here)
     $('#imgnomodels').hidden = models.some(m => m.source === 'local');
-    field('model').replaceChildren(...groupModels(models).map(([label, ms]) =>
-      h('optgroup', { label }, ms.map(m => h('option', { value: m.id }, m.name + (m.note ? ` (${m.note})` : ''))))));
+    drawModels('');
     aspects = r.aspects || []; // {name, ratio} from the server
     field('count').replaceChildren(...Array.from({ length: maxBatch }, (_, i) => h('option', { value: i + 1 }, i + 1)));
     fill(r.settings || {});
@@ -247,6 +261,7 @@ if (typeof document !== 'undefined') {
       field('model').addEventListener('change', () => {
         const m = model();
         drawLora();
+        drawQuant();
         const run = runOf(m, turboOn());
         if (run.steps) field('steps').value = run.steps; // a new model brings its own steps and guidance, as on the PC
         if (run.cfg != null) field('cfg').value = run.cfg;
@@ -254,6 +269,7 @@ if (typeof document !== 'undefined') {
         showFields();
         relock();
       });
+      field('quant').addEventListener('change', e => { if (model()) quantPicks[model().id] = e.target.value; });
       field('aspect').addEventListener('change', relock);
       $('#imgswap').addEventListener('click', () => {
         drawAspects(flipRatio(field('aspect').value));
@@ -285,6 +301,13 @@ if (typeof document !== 'undefined') {
         try { r = await api.post('/api/images/generate', { settings: s }); } catch (err) { fail(err); return; }
         toast(r?.queued > 1 ? `${r.queued} pictures queued` : 'Picture queued');
         poll(gen);
+        if (s.quant) { // a file on this PC as the quant makes the row's id local:<file>: the PC's models afresh, the rest of the form kept
+          const mine = gen;
+          try { r = await api.get('/api/images'); } catch { return; }
+          if (mine !== gen) return;
+          models = r.models || [];
+          drawModels(r.settings?.model || s.model);
+        }
       });
       $('#imgqueued').addEventListener('click', () => { $('#imgqueue').hidden = !$('#imgqueue').hidden; });
       $('#imgcancel').addEventListener('click', () => api.post('/api/images/cancel').then(() => poll(gen), fail));

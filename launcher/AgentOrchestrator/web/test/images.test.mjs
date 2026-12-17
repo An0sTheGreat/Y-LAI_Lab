@@ -53,6 +53,14 @@ test('form -> settings: count kept to 1..maxBatch, a bad seed is random, no nega
   assert.equal(formToSettings(f, local).negative, 'blur');
 });
 
+test('form -> settings: a model with quants sends the picked one; shared and OpenRouter models send none', () => {
+  const q = { ...local, quants: [{ key: 'a/Q5_K_M.gguf', label: 'Q5_K_M · 8.3 GB ✓' }, { key: 'a/Q8_0.gguf', label: 'Q8_0 · 12 GB' }], quant: 'a/Q5_K_M.gguf' };
+  const f = { model: 'sdxl', prompt: 'a fox', negative: '', steps: '20', cfg: '3', aspect: '1:1', width: '', height: '', count: '1', seed: '', quant: 'a/Q8_0.gguf' };
+  assert.equal(formToSettings(f, q).quant, 'a/Q8_0.gguf');
+  assert.equal('quant' in formToSettings(f, { ...shared, quants: null }), false);
+  assert.equal('quant' in formToSettings(f, remote), false);
+});
+
 test('status -> stage: busy shows the text, the percentage and the frame; a finished job seen here shows the newest picture', () => {
   assert.deepEqual(stageView({ busy: true, text: 'Step 3/30', progress: 0.104, frame: 3 }, false),
     { mode: 'busy', text: 'Step 3/30', pct: '10%', frame: 3 });
