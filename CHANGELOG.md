@@ -6,6 +6,15 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## e4c547d — 2026-12-16
+### Desktop App
+- A picture dragged onto the Images page sets its real width, height and aspect ratio, including pictures made in chat with Auto Aspect. A picture without saved settings sets its own size.
+- The gallery's "Use these settings" loads a picture at its real size too.
+
+### Web App
+- The Images tab has a Quant picker for this PC's image models, with the same choices as the desktop. A quant that isn't downloaded yet downloads when you generate.
+- "Use these settings" loads a picture at its real size.
+
 ## 63d6867 — 2026-12-16
 ### Web App
 - Code blocks in replies wrap to the screen's width, so long commands show in full, and each block has its own copy button that copies just that block.
