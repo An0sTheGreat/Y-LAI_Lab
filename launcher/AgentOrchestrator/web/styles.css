@@ -1463,6 +1463,16 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
 .lockopts { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
 .lockopts:hover { color: var(--text); }
 .lockunset { margin: 0; color: var(--muted); }
+/* Choose a PC (lock.js): each known PC a button with its online dot */
+.lockpclist { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.lockpcbtn { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left;
+  width: 100%; padding: 12px 14px; background: var(--field); border: 1px solid var(--border); border-radius: var(--r-ctl); }
+.lockpcbtn:hover, .lockpcbtn.current { border-color: var(--accent); }
+.lockpcbtn:disabled { opacity: .6; }
+.lockpcbtn .dot { grid-row: span 2; width: 9px; height: 9px; border-radius: 50%; background: #34c759; }
+.lockpcbtn .dot.off { background: #7c7c7c; }
+.lockpcbtn b { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lockpcbtn small { color: var(--muted); font-size: 12px; }
 
 /* ===== explorer (files.js): the PC's files, Explorer style. Every rule is under #view-files: its class names (.seg, .btn, .list,
    .crumbs, .menu, .row, .item) are the shell's too. Colours are the theme's variables, so light and dark both work. Its dialogs and

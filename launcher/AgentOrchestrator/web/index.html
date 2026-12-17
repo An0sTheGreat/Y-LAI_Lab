@@ -36,7 +36,12 @@
 <body>
 <!-- the web app lock's sign-in (lock.js): over everything until signed in -->
 <div class="lock" id="lock" hidden>
-  <div class="lockcard">
+  <div class="lockcard lockchoose" id="lockpcs" hidden>
+    <h1 class="lockhello">Choose a PC</h1>
+    <p class="lockpc">Then sign in with its PIN or password</p>
+    <div class="lockpclist" id="lockpclist"></div>
+  </div>
+  <div class="lockcard" id="locklogin">
     <div class="lockpic"><span id="lockinitial"></span><img id="lockimg" alt=""></div>
     <h1 class="lockhello" id="lockhello">Hello</h1>
     <p class="lockpc" id="lockpc"></p>
@@ -47,6 +52,7 @@
     <p class="lockmsg" id="lockmsg" role="alert"></p>
     <button class="lockopts" id="lockopts" type="button" hidden>Sign-in options</button>
     <p class="lockunset" id="lockunset" hidden>Set a password or PIN on the PC (Settings &gt; Security)</p>
+    <button class="lockopts" id="lockback" type="button" hidden>‹ Other PCs</button>
   </div>
 </div>
 <div class="statusbar-strip" aria-hidden="true"></div>

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withFt, apiUrl, setToken, api } from '../js/api.js';
-import { pinDigits, lockBox } from '../js/lock.js';
+import { pinDigits, lockBox, lockPcs } from '../js/lock.js';
 import { readFileSync } from 'node:fs';
 
 test('index.html has the sign-in screen lock.js wires, hidden until the lock asks', () => {
@@ -132,4 +132,12 @@ test('a sign-in that sets no token is not followed by a resend: the 401 comes ba
 test('the PIN box takes a paste whole: no maxLength cutting it before pinDigits', () => {
   assert.equal(pinDigits('1234-5678'), '12345678');
   assert.doesNotMatch(readFileSync(new URL('../js/lock.js', import.meta.url), 'utf8'), /maxLength\s*=\s*8/);
+});
+
+test('lockPcs: the kept PCs with a DNS name, each with its API base, the one the app talks to marked', () => {
+  const kept = [{ pc: 'DESK', dnsName: 'desk.tail.ts.net.', self: true }, { pc: 'LAP', dnsName: 'lap.tail.ts.net' }, { pc: 'OLD' }];
+  assert.deepEqual(lockPcs(kept, 'https://lap.tail.ts.net', 'desk.tail.ts.net'), [
+    { pc: 'DESK', dnsName: 'desk.tail.ts.net.', base: '', current: false },
+    { pc: 'LAP', dnsName: 'lap.tail.ts.net', base: 'https://lap.tail.ts.net', current: true }]);
+  assert.deepEqual(lockPcs(null, '', 'x'), []);
 });
