@@ -169,6 +169,18 @@ internal sealed class ConversationStore
         return true;
     }
 
+    // The files under `folder` that conversation `id`'s messages show and no other conversation does: a deleted chat's own
+    // screenshots (MainWindow.Sidebar.cs DeleteChatNow). A path that can't be read as one is skipped.
+    public List<string> FilesOnlyIn(string id, string folder)
+    {
+        if (Get(id) is not { } conv)
+            return [];
+        var root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+        bool Under(string p) { try { return Path.GetFullPath(p).StartsWith(root, StringComparison.OrdinalIgnoreCase); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; } }
+        var others = _conversations.Where(kv => kv.Key != id).SelectMany(kv => kv.Value.Messages).SelectMany(m => m.Images ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return conv.Messages.SelectMany(m => m.Images ?? []).Where(p => Under(p) && !others.Contains(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     // Within its list, past chats of the other archived state (so a visible chat swaps with its visible neighbour).
     public bool MoveUp(string id) => Move(id, -1);
     public bool MoveDown(string id) => Move(id, 1);
@@ -434,7 +446,13 @@ internal sealed class ConversationStore
             Check(a.Id != b.Id && IdName.IsMatch(a.Id) && File.Exists(Path.Combine(conversations, a.Id + ".json")), "create");
             a.Messages.Add(new("user", "  Fix   the\nlogin bug please, it fails whenever the password has a space ", new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.FromHours(2))));
             a.Messages.Add(new("assistant", "Done."));
-            a.Folders.Add(new(@"C:\Ref", "read"));
+            // a chat's own screenshots: those under the folder, less any another chat shows too (the generated picture stays out)
+            b.Messages.Add(new("assistant", "x", null, [@"C:\D\screenshots\one.png", @"C:\D\screenshots\shared.png", @"C:\D\images\made.png"]));
+            c.Messages.Add(new("assistant", "y", null, [@"C:\D\screenshots\shared.png"]));
+            Check(s.FilesOnlyIn(b.Id, @"C:\D\screenshots") is [@"C:\D\screenshots\one.png"] && s.FilesOnlyIn("nope", @"C:\D\screenshots") is [], "a chat's own screenshots");
+            b.Messages.Clear();
+            c.Messages.Clear();
+a.Folders.Add(new(@"C:\Ref", "read"));
             a.Worker = "reviewer";
             a.Todo = [new("plan", "done"), new("build", "")];
             Check(s.Save(a), "save");

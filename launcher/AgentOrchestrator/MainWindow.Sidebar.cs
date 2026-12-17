@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -675,7 +676,11 @@ public partial class MainWindow
         }
         if (_chatConv?.Id == id)
             ClearChatConversation();
+        var shots = _store.FilesOnlyIn(id, Path.Combine(AppSettings.DataRoot, "screenshots")); // its browser screenshots go with it; generated pictures stay
         StoreChange(() => _store.Delete(id));
+        if (_store.Get(id) is null)
+            foreach (var shot in shots)
+                try { File.Delete(shot); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // in use: left behind
         if (AppSettings.Unified && wasOpen) // the test build: a fresh chat, not the folder's PROJECT.md prompts
             NewSidebarChat();
     }
