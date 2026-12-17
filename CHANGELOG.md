@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 8474ac7 — 2026-12-17
+### Web App
+- Files: "Copy as path" in the right-click menu (a long press on a phone), or Ctrl+Shift+C, copies the chosen items' full paths in quotes, one a line.
+- Files: typing letters jumps to the file or folder whose name starts with them, as in Windows Explorer; the same letter again steps to the next one.
+
 ## e4c547d — 2026-12-16
 ### Desktop App
 - A picture dragged onto the Images page sets its real width, height and aspect ratio, including pictures made in chat with Auto Aspect. A picture without saved settings sets its own size.
