@@ -414,7 +414,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const probe = base => fetch(base + '/api/hello', { credentials: 'omit', signal: AbortSignal.timeout(5000) })
     .then(r => r.ok || Promise.reject({ status: r.status }));
   api.base = await startBase(localStorage.getItem(LAST_PC), location.host, probe, () => localStorage.removeItem(LAST_PC));
-  await signIn();
+  await signIn(true);
   connect();
   registerWorker();
 });
