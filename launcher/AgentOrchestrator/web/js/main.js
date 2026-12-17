@@ -411,12 +411,12 @@ function registerWorker() {
 api.onLocked = signIn;
 document.addEventListener('DOMContentLoaded', async () => {
   applyOnline();
+  registerWorker(); // first, so a new publish (the sign-in screen's own included) reaches a locked app: /api/hello needs no sign-in
   const probe = base => fetch(base + '/api/hello', { credentials: 'omit', signal: AbortSignal.timeout(5000) })
     .then(r => r.ok || Promise.reject({ status: r.status }));
   api.base = await startBase(localStorage.getItem(LAST_PC), location.host, probe, () => localStorage.removeItem(LAST_PC));
   await signIn(true);
   connect();
-  registerWorker();
 });
 
 /* ---------- gestures: a swipe right goes back (at the root it opens the drawer), a pull down from the top reloads the app ---------- */
