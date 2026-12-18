@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- On a connected PC, a chat on the primary's Basalt no longer stops with "the reply hit the output limit" after the primary PC restarted: it knows Basalt's real context size again instead of assuming 32k.
+
 ## 59ea3fd — 2026-12-18
 ### Desktop App
 - A chat on Basalt or Strata keeps working after it makes a picture: the model starts again before the chat goes on, instead of the next step failing with "Basalt is not running". Plain chats now carry on after a picture too, so the model may add a line about it.

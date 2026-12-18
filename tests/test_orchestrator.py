@@ -3780,6 +3780,12 @@ class CodeTests(unittest.TestCase):
             orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]("a fox", count=99)
         self.assertEqual((len(asked), orchestrator.IMAGE_MAX_COUNT), (20, 20))
 
+    def test_a_one_model_server_gives_its_window_under_an_older_name(self):
+        basalt = {"data": [{"id": "Qwen4 v1.3", "meta": {"n_ctx": 512000}}]}
+        self.assertEqual(orchestrator.remote_context(lambda *a: basalt, "u", "Qwen4-NVFP4"), 512000)  # the worker kept the pack's name
+        two = {"data": [{"id": "a", "context_length": 8192}, {"id": "b", "context_length": 4096}]}
+        self.assertEqual((orchestrator.remote_context(lambda *a: two, "u", "b"), orchestrator.remote_context(lambda *a: two, "u", "c")), (4096, None))
+
     def test_image_gen_says_when_more_pictures_follow_in_the_reply(self):
         two = {"role": "assistant", "content": "", "tool_calls": [
             {"id": f"i{n}", "type": "function", "function": {"name": "generate_image", "arguments": json.dumps(a)}}

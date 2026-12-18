@@ -817,7 +817,9 @@ def remote_entry(request_at: Any, base_url: str, model: str) -> dict[str, Any] |
         listed = request_at(base_url, "GET", "/models").get("data") or []
     except (WorkflowError, OSError, ValueError, AttributeError):
         return None
-    return next((entry for entry in listed if isinstance(entry, dict) and entry.get("id") == model), None)
+    listed = [entry for entry in listed if isinstance(entry, dict)]
+    # a one-model server (Basalt, Strata) answers whatever id it is sent: its one entry is that model, even under an older name
+    return next((entry for entry in listed if entry.get("id") == model), listed[0] if len(listed) == 1 else None)
 
 
 def remote_context(request_at: Any, base_url: str, model: str) -> int | None:

@@ -1174,11 +1174,10 @@ public partial class MainWindow
         RefreshBasalt(); // off clears the pack, context and preset
         if (state != "off")
             (_basaltPack, _basaltContextSize, _basaltPresetName) = ((string?)reply?["pack"] ?? "", (int?)reply?["context"] ?? 0, (string?)reply?["preset"] ?? "");
+        if (state == "running") // the model /health named, however it got there (one found running after the primary restarted never was "starting")
+            EnsureBasaltWorker(); // (no change: nothing saved)
         if (was == "starting" && state == "running")
-        {
             Toast("Basalt is ready on the primary PC");
-            EnsureBasaltWorker(); // the model /health named
-        }
         else if (was == "starting" && state == "off" && (string?)reply?["error"] is { Length: > 0 } error)
             Toast("Basalt: " + error, "#FF667A");
     }
