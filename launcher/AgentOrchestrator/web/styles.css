@@ -152,6 +152,10 @@ body.landscape :is(#view-chat, #view-code).on, body.pinned :is(#view-chat, #view
 #view-chat > .composer { grid-row: 3; }
 /* a new chat on a large screen: the heading and the full box centred; phones and portrait keep the box at the bottom */
 #view-chat > .hero { display: none; }
+/* files dragged over the Chat screen (composer.js): it dims under "Drop files here", as the PC's chat does */
+#view-chat.dropping::after { content: 'Drop files here'; position: absolute; inset: 6px; z-index: 50; display: flex; align-items: center;
+  justify-content: center; border: 2px solid var(--accent); border-radius: 10px; background: rgb(16 16 18 / .6); color: #fff;
+  font-size: 13px; font-weight: 600; pointer-events: none; }
 body.pinned.atroot [data-back] { display: none; } /* the list is beside it: Back would lead nowhere */
 @media (orientation: landscape) {
   body.pinned #view-chat.fresh.on { grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); }

@@ -10,6 +10,7 @@ sections without the headings show as they are.
 ### Web App
 - With the PC's app closed or crashed, the phone app opens its saved copy instead of a blank white screen.
 - The Images gallery loads far faster: each square is a small thumbnail (about 200× smaller than the picture), the newest first, and pictures are kept on the phone, so going back to the gallery loads instantly. The PC makes each thumbnail once and keeps it.
+- Drop files or pictures anywhere on the Chat screen, or paste a copied picture or files into the message box, to attach them. In Remote mode this sends files from the PC you're on to the PC the chat runs on.
 
 ## 82c980a — 2026-12-17
 ### Desktop App

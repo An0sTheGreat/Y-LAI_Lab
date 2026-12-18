@@ -387,8 +387,27 @@ if (typeof document !== 'undefined') {
     el.setRangeText((before && !before.endsWith('\n') ? '\n' : '') + md + '\n', el.selectionStart, el.selectionEnd, 'end');
     el.dispatchEvent(new Event('input'));
   };
-  box.addEventListener('paste', pasteTable);
+  box.addEventListener('paste', e => {
+    const files = [...e.clipboardData.files]; // a copied picture (a screenshot) or files copied in Explorer: attached, as the PC's Ctrl+V
+    if (!files.length) return pasteTable(e);
+    e.preventDefault();
+    upload(files);
+  });
   codeBox.addEventListener('paste', pasteTable);
+  // Files dropped anywhere on the Chat screen are attached (the PC's own chat does the same; in Remote mode this page runs in the
+  // window, so a file from this computer goes up to the PC the chat runs on). The screen dims under "Drop files here" meanwhile.
+  const chatView = $('#view-chat'), dragged = e => [...e.dataTransfer.types].includes('Files');
+  let depth = 0; // enter/leave fire for every child crossed: shown while any is under the pointer
+  chatView.addEventListener('dragenter', e => { if (dragged(e)) { depth++; chatView.classList.add('dropping'); } });
+  chatView.addEventListener('dragleave', e => { if (dragged(e) && --depth <= 0) { depth = 0; chatView.classList.remove('dropping'); } });
+  chatView.addEventListener('dragover', e => { if (dragged(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  chatView.addEventListener('drop', e => {
+    depth = 0;
+    chatView.classList.remove('dropping');
+    if (!dragged(e)) return;
+    e.preventDefault();
+    upload([...e.dataTransfer.files]);
+  });
   document.addEventListener('click', e => {
     if (!e.target.closest('[data-sheet="sheet-tools"]')) return;
     $('#purposerow').classList.toggle('incode', !!e.target.closest('#view-code'));
