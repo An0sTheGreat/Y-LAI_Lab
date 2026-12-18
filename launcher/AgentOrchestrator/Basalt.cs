@@ -74,12 +74,26 @@ internal static class Basalt
 
     // `basalt.exe serve` runs `python -m serve.server` from the folder above the exe's, with its .venv's python, else python on
     // PATH. A release ships no venv, so its first start makes one (SetupPythonAsync); a Basalt with its own .venv or no
-    // requirements.txt (a source build) is left alone.
+    // package list is left alone.
     public static bool NeedsPythonSetup(string exe) =>
         Path.GetDirectoryName(Path.GetDirectoryName(exe)) is { Length: > 0 } root && File.Exists(Path.Combine(root, "serve", "server.py"))
-        && File.Exists(Path.Combine(root, "requirements.txt")) && !File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe"));
+        && PipArgs(root) is not null && !File.Exists(Path.Combine(root, ".venv", "Scripts", "python.exe"));
 
-    // A Python 3.12+ (the py launcher, else python on PATH) makes <root>\.venv and pip installs requirements.txt into it, all hidden
+    // What pip installs: requirements.txt (Basalt before 0.8.0), else pyproject.toml's pinned [project] dependencies (0.8.0 on;
+    // made for `uv sync`, which not every PC has, and its pins are uv.lock's). Null: neither.
+    public static string[]? PipArgs(string root)
+    {
+        if (File.Exists(Path.Combine(root, "requirements.txt")))
+            return ["-r", Path.Combine(root, "requirements.txt")];
+        var toml = Path.Combine(root, "pyproject.toml");
+        if (!File.Exists(toml)
+            || System.Text.RegularExpressions.Regex.Match(File.ReadAllText(toml), @"(?ms)^\[project\].*?^dependencies\s*=\s*\[(.*?)\]") is not { Success: true } list)
+            return null;
+        var pins = System.Text.RegularExpressions.Regex.Matches(list.Groups[1].Value, "\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToArray();
+        return pins.Length > 0 ? pins : null;
+    }
+
+    // A Python 3.12+ (the py launcher, else python on PATH) makes <root>\.venv and pip installs PipArgs into it, all hidden
     // and logged to log. Null when done, else why not; a half-made .venv is removed so the next start tries again.
     public static async Task<string?> SetupPythonAsync(string exe, string log)
     {
@@ -96,7 +110,7 @@ internal static class Basalt
             return "Basalt needs Python 3.12 or newer on PATH";
         var venv = Path.Combine(root, ".venv");
         if (await RunLoggedAsync(py.File, log, [.. py.Pre, "-m", "venv", venv]) is (0, _)
-            && await RunLoggedAsync(Path.Combine(venv, "Scripts", "python.exe"), log, ["-m", "pip", "install", "--disable-pip-version-check", "-r", Path.Combine(root, "requirements.txt")]) is (0, _))
+            && await RunLoggedAsync(Path.Combine(venv, "Scripts", "python.exe"), log, ["-m", "pip", "install", "--disable-pip-version-check", .. PipArgs(root)!]) is (0, _))
             return null;
         try { Directory.Delete(venv, true); }
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
@@ -169,10 +183,12 @@ internal static class Basalt
 
     // The --kv formats each architecture's adapter takes (src/models/*: the rest are refused at the flags); an unknown or
     // unreadable pack is offered them all.
-    public static readonly string[] KvAll = ["fp16", "fp8", "int8", "q4_0", "nvfp4", "k8v4", "k8v5"];
+    public static readonly string[] KvAll = ["fp16", "fp8", "int8", "nvfp4", "k8v4", "k8v5"];
+    // Basalt 0.8.0 refuses --kv q4_0 (it was a second spelling of nvfp4, the same packed block): a choice saved before it runs as nvfp4.
+    public static string KvChoice(string kv) => kv == "q4_0" ? "nvfp4" : kv;
     private static readonly Dictionary<string, string[]> KvByArch = new()
     {
-        ["qwen4exp"] = ["fp16", "int8", "q4_0", "nvfp4", "k8v4", "k8v5"],
+        ["qwen4exp"] = ["fp16", "int8", "nvfp4", "k8v4", "k8v5"],
         ["qwen35"] = ["fp16", "int8", "nvfp4", "k8v5"], ["qwen35moe"] = ["fp16", "int8", "nvfp4", "k8v5"],
         ["inkling2"] = ["fp16", "fp8", "int8", "nvfp4"],
         ["gemma4"] = ["fp16", "fp8"], ["hy4flash"] = ["fp16", "fp8"],
@@ -332,7 +348,7 @@ internal static class Basalt
         string? arch = null, string pleIo = "direct", string drafter = "", bool learnPlacement = false, string? profiles = null, bool relaxedDrafting = false)
     {
         // --fit-max-tokens: a max_tokens over the room the prompt leaves is shortened to it, not refused with a 400
-        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(kv) ? kv : "int8", "--fit-max-tokens" };
+        var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(KvChoice(kv)) ? KvChoice(kv) : "int8", "--fit-max-tokens" };
         if (kvResident > 0)
             args.AddRange(["--kv-resident", kvResident.ToString()]);
         if (oneAtATime)
@@ -465,7 +481,7 @@ internal static class Basalt
         Assert(Defaults("qwen4exp", "Qwen3.8-Flash-Next-IQ3") is { Kv: "int8", KvResident: 32768, RamReserve: 0, ResidentGib: 35, Spec: 4, OneAtATime: true }
             && Defaults("qwen4exp", "Qwen4-35B") is { Kv: "int8", KvResident: 32768, RamReserve: 4096, ResidentGib: 0, Spec: 12, OneAtATime: true }
             && Defaults("inkling2", "Inkling") is { Kv: "int8", Spec: 4, Vision: true } && Defaults(null, "x") is null && Defaults("gemma4", "g") is null, "the family defaults");
-        Assert(ServeArgs("p", 1, 2, false, false, "k8v5")[8] == "k8v5" && ServeArgs("p", 1, 2, false, false, "q4_0")[8] == "q4_0", "the 4- and 5-bit kv formats pass");
+        Assert(ServeArgs("p", 1, 2, false, false, "k8v5")[8] == "k8v5" && ServeArgs("p", 1, 2, false, false, "q4_0")[8] == "nvfp4", "the 4- and 5-bit kv formats pass; a saved q4_0 runs as nvfp4");
 
         Assert(ParseHealth(200, """{"status":"ok","model":"qwen3.8-flash-next","max_context":131072,"loaded":true,"loading":false}""")
             == new Health("ready", "qwen3.8-flash-next", 131072), "a ready health");
@@ -497,9 +513,11 @@ internal static class Basalt
             var exe = Path.Combine(root, @"bin\basalt.exe");
             Directory.CreateDirectory(Path.Combine(root, "serve"));
             File.WriteAllText(Path.Combine(root, @"serve\server.py"), "");
-            Assert(!NeedsPythonSetup(exe), "no requirements.txt: a source build, left alone");
+            Assert(!NeedsPythonSetup(exe), "no package list: left alone");
+            File.WriteAllText(Path.Combine(root, "pyproject.toml"), "[project]\nname = \"basalt\"\ndependencies = [\n    \"numpy==2.5.3\",\n    \"pyyaml==6.0.3\",      # gguf-py's\n]\n\n[dependency-groups]\ntest = [\n    \"pytest==9.1.1\",\n]\n");
+            Assert(NeedsPythonSetup(exe) && PipArgs(root) is ["numpy==2.5.3", "pyyaml==6.0.3"], "a 0.8.0 release root installs pyproject's pins: " + string.Join(' ', PipArgs(root) ?? []));
             File.WriteAllText(Path.Combine(root, "requirements.txt"), "");
-            Assert(NeedsPythonSetup(exe), "a release root without .venv needs setup");
+            Assert(NeedsPythonSetup(exe) && PipArgs(root) is ["-r", _], "an older release root installs requirements.txt");
             Directory.CreateDirectory(Path.Combine(root, @".venv\Scripts"));
             File.WriteAllText(Path.Combine(root, @".venv\Scripts\python.exe"), "");
             Assert(!NeedsPythonSetup(exe) && !NeedsPythonSetup(@"C:\basalt.exe"), "a root with its .venv is left alone");

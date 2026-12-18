@@ -891,7 +891,7 @@ public partial class MainWindow
             foreach (var format in Basalt.KvFormats(Arch()))
                 kv.Items.Add(new ComboBoxItem { Content = format, Tag = format });
             var items = kv.Items.OfType<ComboBoxItem>().ToList();
-            kv.SelectedItem = items.Find(i => (string)i.Tag == want) ?? items.Find(i => (string)i.Tag == "int8") ?? items[0];
+            kv.SelectedItem = items.Find(i => (string)i.Tag == Basalt.KvChoice(want)) ?? items.Find(i => (string)i.Tag == "int8") ?? items[0];
         }
         // A row of numbered choices, the one nearest `selected` chosen.
         (ComboBox Box, TextBlock Hint) Pick(string name, string hint, int[] values, Func<int, string> label, int selected)

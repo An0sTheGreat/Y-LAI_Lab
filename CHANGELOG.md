@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Ready for Basalt 0.8.0: the q4_0 K/V choice is gone (0.8.0 refuses it), and a preset saved with it runs as nvfp4, the same format.
+- A Basalt 0.8.0 release sets up its Python packages on first start from its pyproject.toml (it no longer has requirements.txt).
+
 ## a624247 — 2026-12-17
 ### Web App
 - The app checks for its update before the sign-in screen, so a new sign-in screen (like Choose a PC) shows without signing in first.
