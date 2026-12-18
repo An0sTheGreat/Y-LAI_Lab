@@ -113,7 +113,9 @@ internal sealed class WebServer
             response.Headers["X-Frame-Options"] = "DENY";
             response.Headers["X-Content-Type-Options"] = "nosniff";
             response.Headers["Referrer-Policy"] = "no-referrer"; // the lock's token travels in URLs (?ft=)
-            if (path.StartsWith("/api/"))
+            if (path == "/api/file" && request.QueryString["v"] is not null)
+                response.Headers["Cache-Control"] = "private, max-age=31536000, immutable"; // v is the picture's write time: a changed picture is a new URL
+            else if (path.StartsWith("/api/"))
                 response.Headers["Cache-Control"] = "no-store";
             else if (path == "/sw.js")
                 response.Headers["Cache-Control"] = "no-cache"; // the browser revalidates the service worker on every load, so updates reach phones

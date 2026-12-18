@@ -9,6 +9,7 @@ sections without the headings show as they are.
 ## Next publish
 ### Web App
 - With the PC's app closed or crashed, the phone app opens its saved copy instead of a blank white screen.
+- The Images gallery loads far faster: each square is a small thumbnail (about 200× smaller than the picture), the newest first, and pictures are kept on the phone, so going back to the gallery loads instantly. The PC makes each thumbnail once and keeps it.
 
 ## 82c980a — 2026-12-17
 ### Desktop App

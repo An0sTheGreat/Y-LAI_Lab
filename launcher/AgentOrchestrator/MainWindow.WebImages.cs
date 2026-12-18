@@ -63,9 +63,13 @@ public partial class MainWindow
             }).ToList(),
             aspects = ImageGen.Presets.Select(p => new { name = p.Name, ratio = p.Ratio.Length > 0 ? p.Ratio : "Custom" }).ToList(),
             maxBatch = ImageGen.MaxBatch,
-            pictures = GalleryPictures().Select(p => new { path = p, url = "/api/file?path=" + Uri.EscapeDataString(p), time = File.GetLastWriteTimeUtc(p) }).ToList(),
+            // url: the file, thumb: a small JPEG for the grid (WebSmaller); v (the write time) lets the phone keep both (WebServer)
+            pictures = GalleryPictures().Select(p => new { path = p, url = GalleryUrl(p), thumb = GalleryUrl(p) + "&w=480", time = File.GetLastWriteTimeUtc(p) }).ToList(),
         });
     }
+
+    private static string GalleryUrl(string picture) =>
+        "/api/file?path=" + Uri.EscapeDataString(picture) + "&v=" + File.GetLastWriteTimeUtc(picture).Ticks;
 
     // A quant entry as the phone names it: a repo quant's path in its repo, else the file's path on this PC.
     private static string QuantKey(ImageFile? repo, string local) => repo?.Path ?? local;
@@ -243,7 +247,7 @@ public partial class MainWindow
             if (await Call("/api/images") is not (200, { } gallery) || gallery["settings"]?["prompt"] is null || gallery["maxBatch"]?.GetValue<int>() != 20 ||
                 gallery["aspects"]?.AsArray().Count is not > 1 || gallery["models"]?.AsArray() is not { Count: > 0 } models ||
                 gallery["pictures"]?.AsArray().FirstOrDefault() is not { } first || first["path"]?.ToString() != picture ||
-                first["url"]?.ToString() != "/api/file?path=" + Uri.EscapeDataString(picture))
+                first["url"]?.ToString() != GalleryUrl(picture) || first["thumb"]?.ToString() != GalleryUrl(picture) + "&w=480")
                 return Fail("the gallery and form: " + (await Call("/api/images")).Body?.ToJsonString());
             if (models[0]?["source"]?.ToString() != "local" || models[0]?["multiple"]?.GetValue<int>() is not > 0)
                 return Fail("a model's fields: " + models[0]?.ToJsonString());

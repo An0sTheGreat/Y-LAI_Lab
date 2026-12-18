@@ -924,16 +924,26 @@ public partial class MainWindow
         catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return WebNotFound; }
     }
 
-    // ponytail: the last 64 smaller copies in memory, flushed whole; a disk cache if galleries make the PC re-encode often.
+    // The last 64 smaller copies in memory, flushed whole, and every one on disk (the data folder's thumbs), so a gallery is
+    // encoded once. ponytail: the disk copies are never pruned (a few dozen KB each); prune by age if the folder grows.
     // always: a JPEG even when the picture is not wider (the explorer's thumbnails), at its own width then.
     private static readonly Dictionary<(string, DateTime, int, bool), byte[]> WebSmall = [];
     private const long WebSmallerMaxPixels = 100_000_000;
+    private static string WebSmallFolder => Path.Combine(AppSettings.DataRoot, "thumbs");
     private static byte[]? WebSmaller(string full, int width, bool always = false)
     {
         var key = (full, File.GetLastWriteTimeUtc(full), width, always);
         lock (WebSmall)
             if (WebSmall.TryGetValue(key, out var kept))
                 return kept;
+        var disk = Path.Combine(WebSmallFolder, Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{key.full}|{key.Item2.Ticks}|{width}|{always}"))) + ".jpg");
+        try
+        {
+            if (File.Exists(disk))
+                return Remember(File.ReadAllBytes(disk));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // made again below
         try
         {
             using var header = File.OpenRead(full);
@@ -956,6 +966,21 @@ public partial class MainWindow
             using var output = new MemoryStream();
             jpeg.Save(output);
             var small = output.ToArray();
+            try
+            {
+                Directory.CreateDirectory(WebSmallFolder);
+                var part = disk + "." + Guid.NewGuid().ToString("N"); // whole or not at all: a reader never sees half a JPEG
+                File.WriteAllBytes(part, small);
+                File.Move(part, disk, overwrite: true);
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { } // memory only this time
+            return Remember(small);
+        }
+        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException or OutOfMemoryException
+                                      or System.Runtime.InteropServices.COMException) { return null; } // not decodable: the file itself
+
+        byte[] Remember(byte[] small)
+        {
             lock (WebSmall)
             {
                 if (WebSmall.Count >= 64)
@@ -964,8 +989,6 @@ public partial class MainWindow
             }
             return small;
         }
-        catch (Exception x) when (x is NotSupportedException or ArgumentException or InvalidOperationException or FileFormatException or OutOfMemoryException
-                                      or System.Runtime.InteropServices.COMException) { return null; } // not decodable: the file itself
     }
 
     private async void WebAppToggle_Click(object sender, RoutedEventArgs e)

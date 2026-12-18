@@ -132,9 +132,11 @@ if (typeof document !== 'undefined') {
   const read = () => formToSettings({ ...Object.fromEntries(new FormData(form)), unlocked: lock.classList.contains('on'),
     lowVram: lowVram.classList.contains('on'), turbo: turboOn() }, model(), maxBatch);
 
+  // The grid shows each picture's thumb (a small JPEG the phone keeps), newest first; the viewer and big view load the file.
   function drawGallery() {
     $('#imggallery').replaceChildren(...pictures.map((p, i) => {
-      const el = h('img', { class: 'imgthumb' + (i === sel ? ' on' : ''), src: apiUrl(p.url), alt: '', loading: 'lazy',
+      const el = h('img', { class: 'imgthumb' + (i === sel ? ' on' : ''), loading: 'lazy', decoding: 'async', // lazy before src: set after, a fetch may have begun
+        fetchpriority: i < 12 ? 'high' : 'low', src: apiUrl(p.thumb || p.url), alt: '',
         onclick: () => pinned.matches ? pick(i) : showPicture(i) });
       longPress(el, () => askDelete(p.path));
       return el;
