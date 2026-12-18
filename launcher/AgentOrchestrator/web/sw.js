@@ -21,12 +21,13 @@ export function route({ url, method, mode }, origin) {
 }
 
 // A page's response: `net` (the network's) when it answers within `ms`, else `cached()` (the cached shell): a Tailscale peer
-// that is off often leaves the connect hanging. With nothing cached yet, the network is still waited for.
+// that is off often leaves the connect hanging. A 5xx is no answer either: with the app closed or crashed, Tailscale's proxy
+// still answers, with an empty 502 (a blank white screen). With nothing cached yet, the network is still waited for.
 export function page(net, cached, ms = 4000) {
   let timer;
   const late = new Promise(resolve => { timer = setTimeout(resolve, ms); });
   return Promise.race([net, late]).finally(() => clearTimeout(timer))
-    .then(r => r || cached().then(c => c || net), () => cached());
+    .then(r => r && !(r.status >= 500) ? r : cached().then(c => c || r || net), () => cached());
 }
 
 if (typeof ServiceWorkerGlobalScope !== 'undefined') {

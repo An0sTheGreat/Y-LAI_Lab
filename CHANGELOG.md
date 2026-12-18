@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Web App
+- With the PC's app closed or crashed, the phone app opens its saved copy instead of a blank white screen.
+
 ## 82c980a — 2026-12-17
 ### Desktop App
 - Ready for Basalt 0.8.0: the q4_0 K/V choice is gone (0.8.0 refuses it), and a preset saved with it runs as nvfp4, the same format.

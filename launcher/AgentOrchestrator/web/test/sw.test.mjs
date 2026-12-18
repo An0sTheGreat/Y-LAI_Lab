@@ -45,6 +45,12 @@ test('a page: the network when it answers in time, else the cached shell (a PC t
   const shown = page(slow, async () => undefined, 20);
   setTimeout(() => answer('net'), 40);
   assert.equal(await shown, 'net');
+  // the app down but Tailscale up: its proxy answers an empty 502, which is no page; with nothing cached it is still shown
+  const bad = { status: 502 };
+  assert.equal(await page(Promise.resolve(bad), cached, 50), 'cached');
+  assert.equal(await page(Promise.resolve(bad), async () => undefined, 50), bad);
+  const signedOut = { status: 403 }; // a reachable PC's signed-out page still shows
+  assert.equal(await page(Promise.resolve(signedOut), cached, 50), signedOut);
 });
 
 test('the shell holds the page, its styles, manifest and every script, font and icon in web/', () => {
