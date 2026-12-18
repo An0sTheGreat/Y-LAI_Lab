@@ -975,7 +975,6 @@ KEEP_TOOL_ROUNDS, STUB_OVER = 6, 600  # pi/agent_orchestrator.ts's "context" han
 # the whole conversation each time an earlier message changes.
 SLIM_STEP = 8
 SHOT_NOTE = "The screenshot the tool took:"  # the user message code_loop puts a tool's screenshot in
-PICTURE_REPLY = ""  # the picture line a code_loop turn ended on (the turn's reply): a reviewed turn that ends so is not reviewed
 STEERED: list[dict[str, Any]] = []  # the Send now messages code_loop delivered this turn: a review's fix round starts from the original messages
 SLIM_AT = 0.5  # share of the window the history must pass before older results become notes (Pi gets it as AO_SLIM_CHARS)
 
@@ -5547,9 +5546,8 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     `nudge` (text, or a function returning it), such a reply gets it sent back instead (at most 3 times in a row, then an
     error), and only `stop()` turning true after a tool batch ends the loop. At most config[cap[0]] (default cap[1]) model
     calls. After a batch that ran another model (delegate, generate_image), the role's model is ensured again: a single-model server may
-    have swapped it (ensure_model keeps a compatible loaded model, so this reloads only when the worker needed another). Without
-    `nudge`, a batch that made a picture ends the turn there: its reply is the picture's details line (the last one's), the model
-    not asked again; a steer still waiting is left undelivered. `todo`: the checklist the turn starts with (the lead's fed-back
+    have swapped it (ensure_model keeps a compatible loaded model, so this reloads only when the worker needed another). A batch
+    that made a picture goes on like any other: the model sees its result and carries on. `todo`: the checklist the turn starts with (the lead's fed-back
     one); while the latest one has an item not done, TODO_REMINDER_CALLS calls without a todo call get TODO_REMINDER after the batch.
     `check_edits` (a function returning text): asked when the model replies without a tool call; text goes back to it as a user
     message and the loop continues, "" accepts the reply. Separate from `nudge`. `tandem` (default: tandem_for, the request's
@@ -5562,6 +5560,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
     last_run: tuple[str, str] | None = None  # this turn's last run_command (command, result): a repeat that changed nothing is said so
     repeats: dict[tuple[str, str, str], int] = {}  # (tool, arguments, result): how often (the repeat guard)
     since_todo = 0  # tool calls since the last todo call (the todo reminder)
+    painted = False  # a picture was made this turn: its details line in the reply is an echo, not a fake
     printed_call = re.compile(r'"name"\s*:\s*"(?:' + "|".join(handlers) + ')"')
 
     def switch_to(switch: dict[str, Any]) -> None:  # Tandem's hand-over or hand-back: the other agent's model, with its note
@@ -5620,7 +5619,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 messages.pop()  # the looped reply is not replayed
                 switch_to(switch)
                 continue
-        if not calls and "generate_image" in handlers and fake_picture(content) and nudges < 1:
+        if not calls and "generate_image" in handlers and fake_picture(content) and nudges < 1 and not painted:
             nudges += 1  # the details line written as text: no picture exists; once, then the reply stands
             messages.append({"role": "user", "content": FAKE_PICTURE})
             continue
@@ -5649,14 +5648,15 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             nudges += 1
             messages.append({"role": "user", "content": nudge() if callable(nudge) else nudge})
             continue
-        nudges, results, images, acted, picture, swaps = 0, [], [], False, "", TANDEM_SWAPS[0]
-        for call in calls:
+        nudges, results, images, acted, swaps = 0, [], [], False, TANDEM_SWAPS[0]
+        for i, call in enumerate(calls):
             function = call.get("function") or {}
             tool = str(function.get("name") or "?")
             try:
                 arguments = json.loads(function.get("arguments") or "{}")
                 if tool not in handlers or not isinstance(arguments, dict):
                     raise WorkflowError(f"tool {tool!r} is unavailable" if tool not in handlers else "arguments must be an object")
+                MORE_PICTURES[0] = any((c.get("function") or {}).get("name") == "generate_image" for c in calls[i + 1:])
                 if tool == "computer" and acted:  # each action changes the screen the next one was planned on
                     raise WorkflowError("not run: one computer call per reply, since the screen changes after each; look at the "
                                         "screenshot the first one returned, then decide. To chain actions you are sure of, put them in `steps`")
@@ -5683,8 +5683,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
             since_todo = 0 if tool == "todo" else since_todo + 1
             if tool == "todo" and (items := todo_items(function.get("arguments"))) is not None:
                 todo = items
-            if tool == "generate_image" and not result.startswith("ERROR"):
-                picture = f"{picture}\n{result}" if picture else str(result)  # several in one reply: each picture's line
+            painted = painted or tool == "generate_image" and not str(result).startswith("ERROR")
             if getattr(result, "images", None) and (blind := vision_problem(config, role)):
                 result = f"{result} (Left out: {blind}.)"
             images += getattr(result, "images", [])
@@ -5692,10 +5691,6 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 messages.append({"role": "tool", "tool_call_id": call.get("id", "tool"), "content": str(result)})
             else:
                 results.append(f"{tool}: {result}")
-        if picture and not nudge:  # the user sees the picture: no commentary after it
-            global PICTURE_REPLY
-            PICTURE_REPLY = picture
-            return picture
         if not native:
             messages.append({"role": "user", "content": "TOOL RESULTS\n" + "\n".join(results)})
         if images:  # tool messages carry text only: a screenshot goes to the model in a user message after them
@@ -6153,6 +6148,7 @@ IMAGE_GENERIC_TIP = "Describe the subject, setting, lighting, camera and style i
 
 # The end of a failed picture's tool result (a made one ends the turn: code_loop).
 IMAGE_FAILED = "No picture was made. Briefly explain the failure to the user."
+MORE_PICTURES = [False]  # code_loop: a later call of this reply makes a picture too (the launcher keeps the image model loaded)
 IMAGE_MAX_COUNT = 20  # generate_image's count: pictures of one prompt in one call (the launcher's ImageGen.MaxBatch)
 IMAGE_AUTO_ASPECTS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9", "9:21")  # Auto Aspect's shapes (the launcher's ImageGen.AutoAspects)
 
@@ -6209,7 +6205,8 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
         for n in range(count):  # one after another: the launcher paints one picture at a time
             if gen.get("unload_chat") is True:
                 unload_models()  # the image model paints on this PC's GPU: the chat model leaves it until code_loop loads it again
-            answer = launcher_call("image", prompt=str(prompt), negative=str(negative or "") if takes_negative else "", seed=seed if n == 0 else None, **start, **shape)
+            answer = launcher_call("image", prompt=str(prompt), negative=str(negative or "") if takes_negative else "", seed=seed if n == 0 else None,
+                                   more=n < count - 1 or MORE_PICTURES[0], **start, **shape)
             if answer is None:
                 return f"ERROR: image generation is only there when the app runs this turn\n{IMAGE_FAILED}"
             result, image = str(answer.get("result") or ""), str(answer.get("image") or "")
@@ -6231,7 +6228,7 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
             + (" Put what to keep out of the picture (such as blur, extra fingers, watermarks or text) in negative." if takes_negative else "")
             + " To adjust an earlier picture, call it again with the revised full prompt and the same seed. When the user asks "
             "for several pictures, set count (one idea) or call generate_image once per picture in the same reply (different ones): "
-            "make every picture asked for in that one reply, since your turn ends once pictures are made. "
+            "make every picture asked for in that one reply, so the image model loads once for them. "
             + ("To start from an existing picture (such as an attachment's path, to restyle or rework it), set image to its full "
                "path and strength from 0 (keep it) to 1 (ignore it), default 0.75; the new picture then has the start picture's own "
                "size. " if exact else "")
@@ -7772,8 +7769,6 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     messages = blind_images(config, role, messages)
     before = project_texts(folders) if request.get("review") else {}
     STEERED.clear()
-    global PICTURE_REPLY
-    PICTURE_REPLY = ""
     lead = pi_lead_turn if request.get("engine") == "pi" else lead_loop
     global THINKING
     THINKING = ThinkingFile(folders[0]["path"], role)
@@ -7783,7 +7778,7 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
         THINKING = None
     if not text:
         raise WorkflowError("The model returned an empty reply")
-    if request.get("review") and not (PICTURE_REPLY and text == PICTURE_REPLY and before == project_texts(folders)):  # a picture that changed no files: nothing to review, the reply stays the bare caption line
+    if request.get("review"):
         text = reviewed_turn(config, folders, messages, request, role, lead, text, before)
     emit("code_reply", role=role, text=text)
     if request.get("title") and (title := chat_title(plain, role, messages, text)):

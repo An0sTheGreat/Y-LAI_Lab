@@ -7,6 +7,8 @@ with the first 7 characters of the commit the publish was built from (the commit
 sections without the headings show as they are.
 
 ## Next publish
+### Desktop App
+- A chat on Basalt or Strata keeps working after it makes a picture: the model starts again before the chat goes on, instead of the next step failing with "Basalt is not running". Plain chats now carry on after a picture too, so the model may add a line about it.
 ### Web App
 - With the PC's app closed or crashed, the phone app opens its saved copy instead of a blank white screen.
 - The Images gallery loads far faster: each square is a small thumbnail (about 200× smaller than the picture), the newest first, and pictures are kept on the phone, so going back to the gallery loads instantly. The PC makes each thumbnail once and keeps it.

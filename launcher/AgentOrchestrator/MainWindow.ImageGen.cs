@@ -1263,9 +1263,9 @@ public partial class MainWindow
     private bool _chatPicture; // a chat's own picture is being made (PaintForChatAsync): Keep both does not keep its model
     private bool _chatTurnPicture; // ...for the running chat/Code turn, which ends with its pictures: the restore waits (RestoreLater)
 
-    // A turn's pictures come in a row (count, or several generate_image calls), and the turn ends on them: the image model stays
-    // loaded between them and the text model it displaced comes back RestoreDelay after the last one (each new one restarts the
-    // wait). A chat message sent meanwhile brings it back at once (RestoreNowAsync, before the turn's readiness check).
+    // A turn's pictures come in a row (count, or several generate_image calls): the image model stays loaded between them and the
+    // text model it displaced comes back after the reply's last one (AnswerImageAsync, before the turn goes on), else RestoreDelay
+    // after the last one (each new one restarts the wait). A chat message sent meanwhile brings it back at once (RestoreNowAsync).
     internal static TimeSpan RestoreDelay = TimeSpan.FromSeconds(10); // --strata-smoke shortens it
     private System.Windows.Threading.DispatcherTimer? _restoreTimer;
 
@@ -1899,16 +1899,19 @@ public partial class MainWindow
             Log($"Image Gen failed: {x.Message}");
             result = "ERROR: " + x.Message;
         }
-        // A Strata (Basalt) worker's turn: the picture pushed it off and it is starting again (RestoreAfterImageAsync); the reply
-        // carries on once it is back, or the turn's next call would find none. The turn's Stop (its process ends) ends the wait.
-        while (asker is not null && asker == _chatProcess && !asker.HasExited
-            && (StrataWorker(_turnRole) && _strataState == "starting" || BasaltWorker(_turnRole) && _basaltState == "starting"))
-        {
-            var (name, since) = _basaltState == "starting" && BasaltWorker(_turnRole) ? ("Basalt", DateTime.Now - _basaltSince) : ("Strata", DateTime.Now - _strataSince);
-            SetChatStatus($"Waiting for {name} to start again… {(int)since.TotalMinutes}:{since.Seconds:00}");
-            _llamaProgressMs = _clockMs(); // a live status: the silence timer leaves it alone (ShowQuiet)
-            await Task.Delay(1000);
-        }
+        // A Strata (Basalt) worker's turn goes on after its pictures: after the reply's last one ("more": another follows) the model
+        // the pictures pushed off the GPU (this PC's, or the primary's on a connected PC) is started again and the answer waits until
+        // it is ready, or the turn's next call would find none (the primary's share: a 502). The turn's Stop ends the wait.
+        if (!(ev.TryGetProperty("more", out var more) && more.ValueKind == JsonValueKind.True)
+            && asker is not null && asker == _chatProcess && !asker.HasExited && ServerAgent(_turnRole))
+            try
+            {
+                await RestoreNowAsync(); // this PC: the displaced model starts now, not after RestoreDelay
+                if (_settings.ShareHost.Length > 0) // a connected PC: the primary's state now, not at the next 10 s look
+                    await (BasaltWorker(_turnRole) ? BasaltPollAsync() : StrataPollAsync());
+                await ReadyAgentAsync(_turnRole);
+            }
+            catch (Exception x) { Log($"Image Gen: the chat model did not come back: {x.Message}"); } // the turn's next call says so
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, image }));
     }
 

@@ -3724,8 +3724,8 @@ class CodeTests(unittest.TestCase):
         with patch.object(orchestrator, "launcher_call", answer):
             seen = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]("a red fox, snow", "blur", 7)
             blind = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN}, vision=False)[1]["generate_image"]("a fox")
-        self.assertEqual(asked, [("image", {"prompt": "a red fox, snow", "negative": "blur", "seed": 7}),
-                                 ("image", {"prompt": "a fox", "negative": "", "seed": None})])
+        self.assertEqual(asked, [("image", {"prompt": "a red fox, snow", "negative": "blur", "seed": 7, "more": False}),
+                                 ("image", {"prompt": "a fox", "negative": "", "seed": None, "more": False})])
         self.assertEqual((seen, seen.images), ("Painted 1536x1152, seed 7", [image]))
         self.assertEqual((blind, getattr(blind, "images", None)), ("Painted 1536x1152, seed 7", None))  # a model that cannot see: text only
         with patch.object(orchestrator, "launcher_call", lambda event, **d: None):  # stdin closed
@@ -3739,7 +3739,7 @@ class CodeTests(unittest.TestCase):
             make = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]
             make("a fox, oil painting", image=str(start))
             make("a fox", image=f"  {start} ", strength=0.3, count=2)
-        self.assertEqual(asked[0], {"prompt": "a fox, oil painting", "negative": "", "seed": None, "init_image": str(start), "strength": 0.75})
+        self.assertEqual(asked[0], {"prompt": "a fox, oil painting", "negative": "", "seed": None, "more": False, "init_image": str(start), "strength": 0.75})
         self.assertEqual([(d["init_image"], d["strength"]) for d in asked[1:]], [(str(start), 0.3)] * 2)  # every picture of a count
         tools, _, note = orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})
         self.assertIn("start picture's own size", tools[0]["function"]["description"])
@@ -3780,27 +3780,26 @@ class CodeTests(unittest.TestCase):
             orchestrator.image_gen_extras({"image_gen": self.IMAGE_GEN})[1]["generate_image"]("a fox", count=99)
         self.assertEqual((len(asked), orchestrator.IMAGE_MAX_COUNT), (20, 20))
 
-    def test_image_gen_several_pictures_in_one_reply_end_the_turn_with_each_line(self):
-        lines = iter(["Image generated and shown to the user. Model: m. Size: 1x1. Seed: 1. Prompt: a fox",
-                      "Image generated and shown to the user. Model: m. Size: 1x1. Seed: 2. Prompt: an owl"])
+    def test_image_gen_says_when_more_pictures_follow_in_the_reply(self):
         two = {"role": "assistant", "content": "", "tool_calls": [
-            {"id": f"i{n}", "type": "function", "function": {"name": "generate_image", "arguments": json.dumps({"prompt": p})}}
-            for n, p in enumerate(["a fox", "an owl"])]}
-        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": next(lines), "image": ""}):
-            code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "image_gen": self.IMAGE_GEN}, {"planner": [two]})
-        self.assertEqual((code, len(log)), (0, 1))
-        self.assertEqual([d["text"] for e, d in events if e == "code_reply"],
-                         ["Image generated and shown to the user. Model: m. Size: 1x1. Seed: 1. Prompt: a fox\n"
-                          "Image generated and shown to the user. Model: m. Size: 1x1. Seed: 2. Prompt: an owl"])
+            {"id": f"i{n}", "type": "function", "function": {"name": "generate_image", "arguments": json.dumps(a)}}
+            for n, a in enumerate([{"prompt": "a fox", "count": 2}, {"prompt": "an owl"}])]}
+        sent = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: sent.append(d["more"]) or {"result": "ok", "image": ""}):
+            code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "image_gen": self.IMAGE_GEN}, {"planner": [two, "done"]})
+        self.assertEqual((code, len(log)), (0, 2))
+        self.assertEqual(sent, [True, True, False])  # the image model stays for the next picture; after the last the chat model comes back
 
-    def test_image_gen_a_made_picture_ends_the_turn_with_its_details_line(self):
+    def test_image_gen_a_made_picture_lets_the_model_carry_on(self):
         line = "Image generated and shown to the user. Model: SDXL Base. Size: 1536x1152. Seed: 7. Prompt: a fox"
-        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": line, "image": ""}):
+        sent = []
+        with patch.object(orchestrator, "launcher_call", lambda event, **d: sent.append(d["more"]) or {"result": line, "image": ""}):
             code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "image_gen": self.IMAGE_GEN},
-                                             {"planner": [self.image_call(prompt="a fox")]})  # a second model call would find no reply
-        self.assertEqual((code, len(log)), (0, 1))
-        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], [line])
-        self.assertEqual(self.ensured, ["planner"])  # the chat model is not loaded again after the picture
+                                             {"planner": [self.image_call(prompt="a fox"), "Here is the fox."]})
+        self.assertEqual((code, len(log)), (0, 2))
+        self.assertEqual(log[1]["messages"][-1]["content"], line)
+        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], ["Here is the fox."])
+        self.assertEqual(sent, [False])  # the reply's last picture: the launcher brings the chat model back before answering
 
     def test_image_gen_a_failed_picture_asks_the_model_to_explain(self):
         with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": "ERROR: out of memory"}):
@@ -3815,8 +3814,8 @@ class CodeTests(unittest.TestCase):
         history = [{"role": "user", "content": "a fox"}, {"role": "assistant", "content": line}, {"role": "user", "content": "another"}]
         with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": line, "image": ""}):
             code, log, events, _ = self.code({"action": "chat", "messages": history, "image_gen": self.IMAGE_GEN},
-                                             {"planner": [line, self.image_call(prompt="a fox")]})
-        self.assertEqual((code, len(log)), (0, 2))
+                                             {"planner": [line, self.image_call(prompt="a fox"), line]})  # after a real picture the echo stands
+        self.assertEqual((code, len(log)), (0, 3))
         # the past picture as the tool call it was: the model's generate_image call with its prompt, then the tool's result
         call, result = log[0]["messages"][-3], log[0]["messages"][-2]
         self.assertEqual((call["role"], call["tool_calls"][0]["function"]["name"], json.loads(call["tool_calls"][0]["function"]["arguments"])),
@@ -3830,8 +3829,8 @@ class CodeTests(unittest.TestCase):
         note = f"(I called generate_image; its result: {line})"  # what the model copied after a few pictures
         with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": line, "image": ""}):
             code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "image_gen": self.IMAGE_GEN},
-                                             {"planner": [note, self.image_call(prompt="a fox")]})
-        self.assertEqual((code, len(log)), (0, 2))
+                                             {"planner": [note, self.image_call(prompt="a fox"), line]})
+        self.assertEqual((code, len(log)), (0, 3))
         self.assertEqual(log[1]["messages"][-1]["content"], orchestrator.FAKE_PICTURE)
         self.assertEqual([d["text"] for e, d in events if e == "code_reply"], [line])
 
@@ -4603,14 +4602,6 @@ class CodeTests(unittest.TestCase):
                                          {"planner": ["a", "b", "c"], "reviewer": ["VERDICT: FAIL\nx", "VERDICT: FAIL\ny", "no verdict"]})
         self.assertEqual([c["role"] for c in log].count("reviewer"), orchestrator.TURN_REVIEW_FIXES + 1)
         self.assertIn("**Review: FAIL** after 2 fix rounds.", [d["text"] for e, d in events if e == "code_reply"][0])
-
-    def test_a_reviewed_turn_that_ends_on_a_picture_is_not_reviewed(self):
-        line = "Image generated and shown to the user. Model: SDXL Base. Size: 1536x1152. Seed: 7. Prompt: a fox"
-        with patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": line, "image": ""}):
-            code, log, events, _ = self.code({"action": "chat", "messages": self.MSGS, "image_gen": self.IMAGE_GEN, "review": True},
-                                             {"planner": [self.image_call(prompt="a fox")]})  # a reviewer call would find no script
-        self.assertEqual((code, [c["role"] for c in log]), (0, ["planner"]))
-        self.assertEqual([d["text"] for e, d in events if e == "code_reply"], [line])
 
     def test_the_last_picture_note_is_not_the_users_words(self):
         note = "[Your last picture: Model: X. Prompt: computer use, start-project]\n\n"
