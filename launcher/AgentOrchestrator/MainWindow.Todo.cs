@@ -9,11 +9,14 @@ namespace AgentOrchestrator;
 
 // The model's to-do list over each view's message box, as Claude shows it: the shown conversation's last `todo` call
 // (its saved Todo, the phone's TODO card too). Rebuilt when a todo arrives (KeepWebTodo) and when the shown chat or the running
-// reply changes (RefreshSidebarList); collapsed while the conversation has none. While its reply runs and the model marked no
-// item '[-]', the first open one spins. The grab bar on top folds both cards (AppSettings.TodoCollapsed) to the current item
-// alone, in the message box's rounder shape, sliding between the two heights.
+// reply changes (RefreshSidebarList); collapsed while the conversation has none or every item is done. When the shown list's
+// last item gets its check, the check shows a moment, then the card slides shut (CloseTodo). While its reply runs and the model
+// marked no item '[-]', the first open one spins. The grab bar on top folds both cards (AppSettings.TodoCollapsed) to the current
+// item alone, in the message box's rounder shape, sliding between the two heights.
 public partial class MainWindow
 {
+    private readonly HashSet<Border> _todoClosing = [];
+
     private void TodoHandle_Click(object sender, RoutedEventArgs e)
     {
         _settings.TodoCollapsed = !_settings.TodoCollapsed;
@@ -26,10 +29,20 @@ public partial class MainWindow
         var folded = _settings.TodoCollapsed;
         foreach (var (card, handle, scroll, list, conv) in new[] { (ChatTodo, ChatTodoHandle, ChatTodoScroll, ChatTodoList, _chatConv), (CodeTodo, CodeTodoHandle, CodeTodoScroll, CodeTodoList, _codeConv) })
         {
+            var items = conv is null ? null : _store.Get(conv.Id)?.Todo;
+            var finished = items is { Count: > 0 } && items.All(t => t.State == "done");
+            if (_todoClosing.Contains(card))
+            {
+                if (finished && Equals(card.Tag, conv!.Id))
+                    continue; // already sliding shut
+                StopClosingTodo(card);
+            }
+            // it was showing this list and the last item just got its check (a list loaded already done stays hidden)
+            var close = finished && card.Visibility == Visibility.Visible && Equals(card.Tag, conv!.Id);
+            card.Tag = conv?.Id;
             var from = scroll.ActualHeight;
             list.Children.Clear();
-            var items = conv is null ? null : _store.Get(conv.Id)?.Todo;
-            card.Visibility = items is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+            card.Visibility = items is { Count: > 0 } && (!finished || close) ? Visibility.Visible : Visibility.Collapsed;
             if (folded)
                 card.ClearValue(Border.CornerRadiusProperty); // the ChatBox style's radius
             else
@@ -50,9 +63,43 @@ public partial class MainWindow
                 list.Children.Add(TodoRow(items[now].Text, states[now], $"{now + 1} of {items.Count}"));
             else
                 list.Children.Add(TodoRow($"All done ({items.Count})", "done"));
-            if (slide && SystemParameters.ClientAreaAnimation && card.IsVisible && WindowState != WindowState.Minimized)
+            if (close)
+                CloseTodo(card);
+            else if (slide && SystemParameters.ClientAreaAnimation && card.IsVisible && WindowState != WindowState.Minimized)
                 SlideTodo(scroll, from);
         }
+    }
+
+    // The finished list: its last check shows for 0.7 s, then the card shrinks to nothing and fades (~250 ms) and collapses.
+    // Without animations (or minimized) it collapses at once.
+    private void CloseTodo(Border card)
+    {
+        if (!SystemParameters.ClientAreaAnimation || WindowState == WindowState.Minimized)
+        {
+            card.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _todoClosing.Add(card);
+        card.UpdateLayout();
+        var wait = TimeSpan.FromMilliseconds(700);
+        var shrink = new DoubleAnimation(card.ActualHeight, 0, TimeSpan.FromMilliseconds(250)) { BeginTime = wait, EasingFunction = Decelerate };
+        shrink.Completed += (_, _) =>
+        {
+            if (!_todoClosing.Contains(card))
+                return;
+            StopClosingTodo(card);
+            card.Visibility = Visibility.Collapsed;
+        };
+        card.ClipToBounds = true;
+        card.BeginAnimation(HeightProperty, shrink);
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(250)) { BeginTime = wait });
+    }
+
+    private void StopClosingTodo(Border card)
+    {
+        _todoClosing.Remove(card);
+        card.BeginAnimation(HeightProperty, null);
+        card.BeginAnimation(OpacityProperty, null);
     }
 
     // ~200 ms, decelerating, from the old height to the new one; the scroll bar hides while the height is in between.

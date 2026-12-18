@@ -10,6 +10,10 @@ sections without the headings show as they are.
 ### Desktop App
 - Ready for Basalt 0.8.0: the q4_0 K/V choice is gone (0.8.0 refuses it), and a preset saved with it runs as nvfp4, the same format.
 - A Basalt 0.8.0 release sets up its Python packages on first start from its pyproject.toml (it no longer has requirements.txt).
+- A finished to-do list goes away: when its last item is checked, the check shows a moment, then the card slides shut over the message box.
+
+### Web App
+- A finished to-do list goes away: when its last item is checked, the check shows a moment, then the card slides shut.
 
 ## a624247 — 2026-12-17
 ### Web App

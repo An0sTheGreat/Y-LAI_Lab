@@ -593,6 +593,9 @@ body:not(.pinned) .composer:not(.collapsed) .inputwrap > textarea:placeholder-sh
 /* the to-do card (chat.js), inside the composer right above the box and joined to it, with the desktop's centred grab bar */
 .composer .todo { margin: 0; background: var(--card); border: 1px solid var(--border); border-bottom: 0; border-radius: 12px 12px 0 0; padding: 0 14px 6px; }
 .composer .todo:not([hidden]) + .inputwrap { border-start-start-radius: 0; border-start-end-radius: 0; }
+/* a finished list (chat.js drawTodo): its last check shows a moment, then the card slides shut and hides */
+.composer .todo.closing { overflow: hidden; animation: todoshut .25s .7s var(--ios) forwards; }
+@keyframes todoshut { from { max-height: var(--h); } to { max-height: 0; opacity: 0; padding-bottom: 0; } }
 .todo .grab { display: block; width: 72px; margin: 0 auto; padding: 7px 0 5px; background: none; border: 0; cursor: pointer; }
 .todo .grab i { display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--muted); opacity: .5; margin: 0 auto; }
 .todo .grab:hover i { opacity: 1; }

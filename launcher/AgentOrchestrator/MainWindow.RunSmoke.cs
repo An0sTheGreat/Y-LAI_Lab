@@ -280,6 +280,20 @@ public partial class MainWindow
             if (_store.Get(b.Id)?.Messages is not [.., { Content: "Hello B" }, { Role: "assistant" } saidB] || !saidB.Content.Contains("B's reply") ||
                 _store.Get(a.Id)?.Messages.Count != 2 || _codeConv != a || _code.History.Count != 2 || sent.Count != 0)
                 return Fail("B's parked reply did not save to B alone");
+            // A's list gets its last check: the card shows it, slides shut and hides; reopened, a finished list stays hidden
+            RefreshTodoCards();
+            if (CodeTodo.Visibility != Visibility.Visible)
+                return Fail("A's open to-do list is not shown");
+            a.Todo = [new("one", "done"), new("two", "done")];
+            RefreshTodoCards();
+            if (CodeTodo.Visibility != Visibility.Visible && SystemParameters.ClientAreaAnimation)
+                return Fail("the finished to-do list vanished without its last check");
+            await Task.Delay(1300);
+            if (CodeTodo.Visibility != Visibility.Collapsed || _todoClosing.Count != 0)
+                return Fail("the finished to-do list did not slide shut");
+            RefreshTodoCards(); // as a reopen does
+            if (CodeTodo.Visibility != Visibility.Collapsed)
+                return Fail("a finished to-do list shows again");
             // Enter in A interrupts it, A is left before its turn ends: the message stays A's (its input), nothing goes into B
             StartTurn(_code, "Again A", "planner");
             CodeInput.Text = "Use red";

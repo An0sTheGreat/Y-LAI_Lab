@@ -493,11 +493,25 @@ if (typeof document !== 'undefined') {
   }
 
   // The to-do card over the box: rebuilt only when its rows change (a redraw mid-slide would cut the slide); folded (the grab bar,
-  // remembered on this phone) it shows the current item alone with its place.
+  // remembered on this phone) it shows the current item alone with its place. Hidden once every item is done: when the shown
+  // list's last item gets its check, the check shows a moment, then the card slides shut (.closing); a list loaded done stays hidden.
   const folded = () => localStorage.getItem('todoFolded') === '1';
   function drawTodo() {
     const card = view.querySelector('.composer .todo'), rows = todoRows(todoShown(todo, live.busy)), key = JSON.stringify(rows);
-    card.hidden = !rows.length;
+    const finished = rows.length > 0 && rows.every(r => r.state === 'done'), closing = card.classList.contains('closing');
+    const same = card.dataset.conv === String(id);
+    card.dataset.conv = id;
+    if (!finished || !same) card.classList.remove('closing');
+    if (finished && same && !card.hidden && !closing && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      card.style.setProperty('--h', card.offsetHeight + 'px'); // shrink from its own height, not a guess
+      card.classList.add('closing');
+      const shut = e => { // the card's own slide, not a row's animation bubbling up
+        if (e.target !== card) return;
+        card.removeEventListener('animationend', shut);
+        if (card.classList.contains('closing')) { card.hidden = true; card.classList.remove('closing'); }
+      };
+      card.addEventListener('animationend', shut);
+    } else if (!(finished && same && closing)) card.hidden = !rows.length || finished;
     card.classList.toggle('folded', folded());
     card.querySelector('.grab').ariaLabel = folded() ? 'Unfold the to-do list' : 'Fold the to-do list';
     if (card.dataset.key === key) return;
