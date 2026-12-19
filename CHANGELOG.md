@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## d98a726 — 2026-12-19
 ### Desktop App
 - The model picker no longer lists llama.cpp's vocabulary test files (ggml-vocab-…) or DFlash drafter files: neither is a model you can run.
 
