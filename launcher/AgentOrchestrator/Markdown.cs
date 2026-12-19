@@ -793,7 +793,8 @@ internal static class Markdown
         var image = new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxWidth = 560, MaxHeight = 560, Margin = new Thickness(0, 6, 0, 6),
             Cursor = System.Windows.Input.Cursors.Hand, ToolTip = alt.Length > 0 ? alt : Path.GetFileName(path), HorizontalAlignment = HorizontalAlignment.Left };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-        image.MouseLeftButtonUp += (_, e) =>
+        // the press, not the release: the reply's RichTextBox takes the mouse on a press (to select text), so a release never reaches the picture
+        image.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
             if (OpenPicture is { } open)
@@ -909,6 +910,15 @@ internal static class Markdown
             var pictures = shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().Count(c => c.Child is Image);
             if (pictures != 2 || !PlainText(shown).Contains("web") || !PlainText(shown).Contains("gone"))
                 throw new InvalidOperationException($"Markdown pictures: {pictures} shown, text '{PlainText(shown).Trim()}'");
+            // a press opens it full size and is kept from the RichTextBox (which would start a selection and swallow the release)
+            var opened = "";
+            var (before, picture) = (OpenPicture, shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().First().Child);
+            OpenPicture = path => opened = path;
+            var press = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent };
+            try { picture.RaiseEvent(press); }
+            finally { OpenPicture = before; }
+            if (opened != png || !press.Handled)
+                throw new InvalidOperationException($"Markdown pictures: a press opened '{opened}', handled {press.Handled}");
         }
         finally { Directory.Delete(folder, true); }
         // emoji become colour images in a heading, a list item, a table cell, bold text and a quote; code keeps them as text
