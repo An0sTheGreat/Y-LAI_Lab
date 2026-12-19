@@ -1633,19 +1633,21 @@ def llama_make_room(name: str, role: str, need: int, free: int, servers: list[di
 
 def not_weights(path: Path) -> bool:
     """A helper GGUF beside a model, not one to run (llama-server exits on Gemma's mtp-*.gguf head loaded alone): a vision
-    projector, or, by its header, general.type mmproj/imatrix or an "<arch>-assistant" draft/MTP head. Only a name with
-    mtp, draft or imatrix in it has its header read; unreadable, a name starting mtp- or draft- counts. A "-mtp" model (MTP
+    projector, llama.cpp's vocab-only test files (ggml-vocab-*), or, by its header, general.type mmproj/imatrix, an
+    "<arch>-assistant" draft/MTP head or a DFlash drafter (architecture dflash). Only a name with mtp, draft, dflash or
+    imatrix in it has its header read; unreadable, a name starting mtp-, draft- or dflash- counts. A "-mtp" model (MTP
     layers built in, e.g. Qwen3.8-27B-...-IQ3_S-mtp.gguf) is a model."""
     name = path.name.lower()
-    if "mmproj" in name:
+    if "mmproj" in name or name.startswith("ggml-vocab-"):
         return True
-    if not any(p in name for p in ("mtp", "draft", "imatrix")):
+    if not any(p in name for p in ("mtp", "draft", "dflash", "imatrix")):
         return False
     try:
         meta = gguf_metadata(path)
     except (OSError, ValueError, KeyError, TypeError, struct.error):
-        return name.startswith(("mtp-", "draft-"))
-    return str(meta.get("general.type") or "") in ("mmproj", "imatrix") or str(meta.get("general.architecture") or "").endswith("-assistant")
+        return name.startswith(("mtp-", "draft-", "dflash-"))
+    arch = str(meta.get("general.architecture") or "")
+    return str(meta.get("general.type") or "") in ("mmproj", "imatrix") or arch == "dflash" or arch.endswith("-assistant")
 
 
 def gguf_file(auto_load: dict[str, Any]) -> Path:

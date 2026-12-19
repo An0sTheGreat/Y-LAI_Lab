@@ -7745,6 +7745,11 @@ class LlamaCppTests(unittest.TestCase):
         self.assertEqual(orchestrator.gguf_file({"model_path": "x", "gguf_file": str(model)}), model)
         self.assertFalse(orchestrator.not_weights(model))
         self.assertTrue(all(orchestrator.not_weights(folder / n) for n in ("mtp-gemma-4-E4B-it-F16.gguf", "mtp-unreadable.gguf", "draft-unreadable.gguf", "mmproj-F16.gguf")))
+        # a DFlash drafter (by its header) and llama.cpp's vocab-only test files are not models either
+        MultiModelTests.gguf(folder / "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", {"general.architecture": "dflash", "general.type": "model"})
+        MultiModelTests.gguf(folder / "ggml-vocab-qwen35.gguf", {"general.architecture": "qwen2"})
+        self.assertTrue(orchestrator.not_weights(folder / "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"))
+        self.assertTrue(orchestrator.not_weights(folder / "ggml-vocab-qwen35.gguf"))
         args = orchestrator.llama_args(model, {"model_path": self.PATH}, 8899)  # auto: its own MTP layers, no separate head
         self.assertEqual(args[args.index("--spec-type") + 1], "draft-mtp")
         self.assertNotIn("-md", args)

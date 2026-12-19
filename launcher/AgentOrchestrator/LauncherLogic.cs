@@ -1571,20 +1571,22 @@ internal static class LauncherLogic
     }
 
     // orchestrator.not_weights: a helper GGUF beside a model, not one to run (llama-server exits on Gemma's mtp-*.gguf head
-    // loaded alone): a vision projector, or, by its header, general.type mmproj/imatrix or an "<arch>-assistant" draft/MTP
-    // head. Only a name with mtp, draft or imatrix in it has its header read; unreadable, a name starting mtp- or draft-
-    // counts. A "-mtp" model (MTP layers built in) is a model.
+    // loaded alone): a vision projector, llama.cpp's vocab-only test files (ggml-vocab-*), or, by its header, general.type
+    // mmproj/imatrix, an "<arch>-assistant" draft/MTP head or a DFlash drafter (architecture dflash). Only a name with mtp,
+    // draft, dflash or imatrix in it has its header read; unreadable, a name starting mtp-, draft- or dflash- counts. A "-mtp"
+    // model (MTP layers built in) is a model.
     public static bool NotWeights(string file)
     {
         var name = Path.GetFileName(file);
         bool Has(string part) => name.Contains(part, StringComparison.OrdinalIgnoreCase);
-        if (Has("mmproj"))
+        if (Has("mmproj") || name.StartsWith("ggml-vocab-", StringComparison.OrdinalIgnoreCase))
             return true;
-        if (!Has("mtp") && !Has("draft") && !Has("imatrix"))
+        if (!Has("mtp") && !Has("draft") && !Has("dflash") && !Has("imatrix"))
             return false;
         if (ReadGgufMetadata(file) is not { } meta)
-            return name.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase) || name.StartsWith("draft-", StringComparison.OrdinalIgnoreCase);
-        return meta.GetValueOrDefault("general.type") is "mmproj" or "imatrix" || meta.GetValueOrDefault("general.architecture")?.EndsWith("-assistant", StringComparison.Ordinal) == true;
+            return new[] { "mtp-", "draft-", "dflash-" }.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        var arch = meta.GetValueOrDefault("general.architecture");
+        return meta.GetValueOrDefault("general.type") is "mmproj" or "imatrix" || arch == "dflash" || arch?.EndsWith("-assistant", StringComparison.Ordinal) == true;
     }
 
     // orchestrator.mtp_head: a separate MTP draft head beside the model (Gemma 4's mtp-<model>.gguf, architecture
@@ -2630,8 +2632,12 @@ internal static class LauncherLogic
             // a "-mtp" model (MTP layers built in, by its header) is listed; the assistant heads are not, nor is a name-only mtp- file
             Arch("Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf", "qwen35");
             File.WriteAllText(Path.Combine(gemmaDir, "mtp-unreadable.gguf"), "");
+            // a DFlash drafter (by its header) and llama.cpp's vocab-only test files are not listed either
+            Arch("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf", "dflash");
+            Arch("ggml-vocab-qwen35.gguf", "qwen2");
             var listed = FindLocalGgufs(gemmaDir, Path.Combine(gemmaDir, "none")).Select(g => Path.GetFileName(g.File)).ToList();
             if (!listed.Contains("Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf") || listed.Contains("mtp-Qwen3.5-9B-F16.gguf") || listed.Contains("mtp-unreadable.gguf") ||
+                listed.Contains("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf") || listed.Contains("ggml-vocab-qwen35.gguf") ||
                 !listed.Contains("mtp-notes.gguf") || !listed.Contains("gemma-4-E4B-it-Q5_K_P.gguf")) // the header decides: mtp-notes is a llama model
                 throw new InvalidOperationException("Local GGUFs: " + string.Join(", ", listed));
             File.Delete(Path.Combine(gemmaDir, "mtp-gemma-4-E4B-it-F16.gguf"));
