@@ -2066,9 +2066,14 @@ public partial class MainWindow
     // sd-server on this PC (the Images page and the primary PC's share server): installs the runtime and downloads the model's
     // missing files first, writes the pictures into folder (run.Seed chosen), progress in the status line. Out of GPU memory
     // without Low VRAM: once more with it (onLowVram is told). Returns the pictures' names (ImageGen.OutputNames), not renamed.
+    private readonly Dictionary<string, double> _vramBudgets = new(); // recipe|local model: the GPU budget it ran within after running out
+
     private async Task<List<(string Written, string Final, long Seed)>> GenerateLocalAsync(ImageSettings run, string folder, Action? onLowVram, CancellationToken ct)
     {
         var recipe = ImageGen.Recipe(run.RecipeId).Turbo(run.TurboLora); // the switch off: no LoRA file, so another server context
+        var budgetKey = $"{run.RecipeId}|{run.LocalModel}";
+        if (run.LowVram && run.MaxVramGb == 0 && _vramBudgets.TryGetValue(budgetKey, out var budget))
+            run.MaxVramGb = budget; // this model ran out before: its budget from the start, not another failed run and reload
         if (!File.Exists(ImageGen.ServerPath))
             await InstallImageRuntimeAsync(ct);
         await DownloadImageModelsAsync(recipe, run.LocalModel, ct);
@@ -2149,6 +2154,14 @@ public partial class MainWindow
         {
             run.LowVram = true;
             onLowVram?.Invoke();
+            return await GenerateLocalAsync(run, folder, onLowVram, ct);
+        }
+        // out even with Low VRAM (sd.cpp keeps every weight it can on the card, and the desktop's own use can leave its buffers
+        // short): once more within a budget, smaller than the last one tried, which leaves room for them
+        if (outOfMemory && ImageGen.VramBudget(tail) is { } gib && (run.MaxVramGb == 0 || gib < run.MaxVramGb))
+        {
+            Log($"Image Gen: out of GPU memory with Low VRAM: once more within {gib:0} GiB (the rest of the weights from RAM)");
+            run.MaxVramGb = _vramBudgets[budgetKey] = gib; // ponytail: kept until the app restarts, even if the GPU frees up later
             return await GenerateLocalAsync(run, folder, onLowVram, ct);
         }
         throw new InvalidOperationException(outOfMemory

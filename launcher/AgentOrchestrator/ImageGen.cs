@@ -51,6 +51,9 @@ internal sealed class ImageSettings
     public string Scheduler { get; set; } = ""; // "" = sd-cli's default for the model (--scheduler)
     public int Batch { get; set; } = 1; // pictures per run, 1 to ImageGen.MaxBatch
     public bool LowVram { get; set; } = true; // one model on the GPU at a time: the text encoder, then the image model
+    // a GPU budget in GiB (--max-vram) after a run ran out of GPU memory even with Low VRAM: the weights past it stay in RAM and
+    // stream in, leaving room for the run's buffers (about 30% slower); 0 = none. Set by the app for this session, never saved.
+    [System.Text.Json.Serialization.JsonIgnore] public double MaxVramGb { get; set; }
     public double Strength { get; set; } = 0.75;
     public string InitImage { get; set; } = ""; // "" = text to image
     public string LocalModel { get; set; } = ""; // a main model from the user's models folder in place of the recipe's download
@@ -615,6 +618,8 @@ internal static class ImageGen
             args.AddRange(["--scheduler", s.Scheduler]);
         if (s.LowVram)
             args.AddRange(["--offload-to-cpu", "--vae-tiling"]);
+        if (s.LowVram && s.MaxVramGb > 0)
+            args.AddRange(["--max-vram", F(s.MaxVramGb)]);
         if (s.InitImage.Length > 0)
             args.AddRange(["-i", s.InitImage, "--strength", F(s.Strength)]);
         args.AddRange(["-o", output]);
@@ -630,6 +635,17 @@ internal static class ImageGen
     public static int RunSteps(ImageSettings s) => s.InitImage.Length > 0 && s.Strength is > 0 and < 1
         ? Math.Max(s.Steps, (int)Math.Ceiling(s.Steps / s.Strength - 1e-9) - 1)
         : s.Steps;
+
+    // The GPU budget for a run that ran out of GPU memory, from sd.cpp's last "model manager memory" line: what it had (free plus
+    // its own weights on the card) less 1 GiB for the desktop to grow into, in whole GiB; null without the line or under 4 GiB.
+    public static double? VramBudget(string log)
+    {
+        var m = Regex.Matches(log, @"reported free ([\d.]+) MB / total [\d.]+ MB, tracked weights ([\d.]+) MB").LastOrDefault();
+        if (m is null)
+            return null;
+        var gib = Math.Floor((double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)) / 1024 - 1);
+        return gib >= 4 ? gib : null;
+    }
 
     private static readonly string[] GenerationFlags = ["-p", "-n", "--cfg-scale", "--steps", "-W", "-H", "-s", "-b", "--sampling-method", "--scheduler", "-i", "--strength", "-o"];
 
@@ -866,6 +882,13 @@ internal static class ImageGen
         Check(RunSteps(new() { Steps = 8, InitImage = "i.png", Strength = 0.35 }) == 22 && RunSteps(new() { Steps = 8, InitImage = "i.png", Strength = 0.5 }) == 15 &&
             RunSteps(new() { Steps = 8, Strength = 0.35 }) == 8 && RunSteps(new() { Steps = 8, InitImage = "i.png", Strength = 1 }) == 8,
             "RunSteps: the steps that run with a start image are the Steps set");
+        // out of GPU memory with Low VRAM: a budget of what sd.cpp had less 1 GiB (Krea 2 at 1072x1920: 3190 free + 10252 weights: 12)
+        Check(VramBudget("[W] model manager memory on CUDA0: reported free 3190.74 MB / total 16275.44 MB, tracked weights 10252.19 MB / other runtime 0.00 MB") == 12 &&
+            VramBudget("[E] no line") is null && VramBudget("reported free 2000.00 MB / total 8000.00 MB, tracked weights 1000.00 MB") is null &&
+            Args(sdxl, new() { Prompt = "p", MaxVramGb = 12 }, Paths(sdxl, "", [], root), "o.png") is var budgeted && budgeted[budgeted.IndexOf("--max-vram") + 1] == "12" &&
+            !Args(sdxl, new() { Prompt = "p", MaxVramGb = 12, LowVram = false }, Paths(sdxl, "", [], root), "o.png").Contains("--max-vram") &&
+            !Args(sdxl, new() { Prompt = "p" }, Paths(sdxl, "", [], root), "o.png").Contains("--max-vram"),
+            "VramBudget: what sd.cpp had less 1 GiB, as --max-vram with Low VRAM only");
         s.Negative = "  ";
         Check(!Args(sdxl, s, Paths(sdxl, "", [], root), "o.png").Contains("-n"), "a blank negative prompt is left out");
         var omni = Recipe("qwen-image-2.1-omni");
