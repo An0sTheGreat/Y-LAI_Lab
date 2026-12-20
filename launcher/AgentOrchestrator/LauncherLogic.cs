@@ -196,14 +196,15 @@ internal static class LauncherLogic
         Regex.IsMatch(modelPathOrName, @"qwen3|qwq|deepseek-r1|r1-distill|gpt-oss|phi-4.*reasoning|magistral|glm-(4\.[5-9]|z1)|thinking|reasoning", RegexOptions.IgnoreCase));
 
     // A thinking model's template has a thinking switch, starts the reply with <think> in its generation prompt, or uses
-    // gpt-oss's / Magistral's reasoning markers. "<think>" or reasoning_content elsewhere is not enough: non-thinking
-    // models (Qwen3 Instruct 2507) mention them only to strip earlier reasoning from the history.
+    // gpt-oss's / Magistral's reasoning markers, or reads reasoning_effort (Muse Glimmer: a "Reasoning strength" line, no
+    // think tag). "<think>" or reasoning_content elsewhere is not enough: non-thinking models (Qwen3 Instruct 2507) mention
+    // them only to strip earlier reasoning from the history.
     internal static bool? ThinkingFromTemplate(string? template)
     {
         if (template is null)
             return null;
         var prompt = template.LastIndexOf("add_generation_prompt", StringComparison.Ordinal);
-        return new[] { "enable_thinking", "<|channel|>analysis", "[THINK]" }.Any(m => template.Contains(m, StringComparison.Ordinal)) ||
+        return new[] { "enable_thinking", "<|channel|>analysis", "[THINK]", "reasoning_effort" }.Any(m => template.Contains(m, StringComparison.Ordinal)) ||
             prompt >= 0 && template.IndexOf("<think>", prompt, StringComparison.Ordinal) >= 0;
     }
 
@@ -2563,6 +2564,11 @@ internal static class LauncherLogic
             foreach (var marker in new[] { "enable_thinking", "<|channel|>analysis", "[THINK]", "{% if add_generation_prompt %}<|im_start|>assistant\n<think>\n{% endif %}" })
                 if (!IsThinkingModel("Plain", Load(Gguf("m.gguf", "a " + marker + " b"), "Plain"), ""))
                     throw new InvalidOperationException($"Marker {marker} not detected.");
+            // Muse Glimmer's template: reasoning_effort with named levels and a default, no think tag.
+            const string glimmer = "{%- set reasoning_effort = reasoning_effort | default('xhigh', true) -%}{%- set m = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}";
+            if (!IsThinkingModel("Muse-Glimmer-1.5-30B", Load(Gguf("g.gguf", glimmer), "Muse-Glimmer-1.5-30B"), "") ||
+                string.Join(",", EffortLevels(glimmer)!) != "low,medium,high,xhigh" || EffortDefault(glimmer) != "xhigh")
+                throw new InvalidOperationException("A reasoning_effort template without a think tag is not a thinking model.");
             // Effort levels: the template's own, and none for a template without a thinking switch.
             const string qwen38 = "{%- if enable_thinking is true %}{%- set r = reasoning_effort|default('xhigh') %}{%- if r not in ('xhigh', 'medium', 'low') %}{{ raise_exception('x') }}{% endif %}";
             if (string.Join(",", EffortLevels(qwen38)!) != "off,low,medium,xhigh" || string.Join(",", EffortLevels("{{ reasoning_effort }}")!) != "low,medium,high" ||

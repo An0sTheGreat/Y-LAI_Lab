@@ -187,9 +187,12 @@ public partial class MainWindow
     {
         if (card is null)
             return ([], null);
-        // a worker on Basalt: the pack it runs (or will start) carries its own template; Off is reasoning_effort "none" there
-        if (BasaltWorker(card.Role) && new[] { _basaltPack, _settings.BasaltPack }.FirstOrDefault(p => p.Length > 0) is { } pack &&
-            Basalt.PackTemplate(pack) is { } packTemplate)
+        // a worker on Basalt: the pack it runs (or will start) carries its own template, or Basalt renders the model's format in
+        // code (Basalt.CodeEfforts); Off is reasoning_effort "none" there
+        var pack = BasaltWorker(card.Role) ? new[] { _basaltPack, _settings.BasaltPack }.FirstOrDefault(p => p.Length > 0) : null;
+        if (pack is not null && Basalt.PackTemplate(pack) is null && Basalt.CodeEfforts(Basalt.PackArch(pack)) is { } code)
+            return code;
+        if (pack is not null && Basalt.PackTemplate(pack) is { } packTemplate)
         {
             var levels = LauncherLogic.EffortLevels(packTemplate)!.ToList();
             if (!levels.Contains("off") && packTemplate.Contains("\"none\"", StringComparison.Ordinal))
@@ -211,7 +214,8 @@ public partial class MainWindow
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
         if (LauncherLogic.IsRemote(entry)) // a remote API decides for itself (and ignores a level its model lacks); names say little there
             return (AnyEfforts, null);
-        var load = entry?["auto_load"] as JsonObject;
+        // a custom worker is written to config.json only when a run starts: until then its own settings name the model
+        var load = entry?["auto_load"] as JsonObject ?? VisionLoad(card);
         var folder = _settings.ModelsFolder ?? "";
         if (!LauncherLogic.IsThinkingModel(entry?["model"]?.ToString() ?? load?["model_path"]?.ToString() ?? card.Config.ModelPath ?? card.ModelName, load, folder))
             return ([], null);

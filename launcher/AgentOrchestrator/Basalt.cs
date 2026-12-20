@@ -171,6 +171,16 @@ internal static class Basalt
         _ => null,
     };
 
+    // The effort levels of a pack with no chat template section, whose format Basalt renders in code (serve/models/<arch>.py:
+    // the levels it takes and its default); null: an arch with a template, or unknown. Off is reasoning_effort "none".
+    // ponytail: per-arch list; extend it when Basalt adds a template-less model.
+    public static (string[] Levels, string? Default)? CodeEfforts(string? arch) => arch switch
+    {
+        "mistral5" => (["low", "high", "max"], "high"), // medium runs as high, none as low
+        "museglimmer" => (["off", "low", "medium", "high", "xhigh"], "xhigh"),
+        _ => null,
+    };
+
     // Basalt 0.7.3's per-family options: Table I/O (--ple-io: the n-gram table's rows read from the SSD, or locked in RAM) for the
     // packs with one (Qwen4-35B-A3B, DeepSeek, Hy4); Drafter (--drafter) for Qwen4-35B-A3B; Learn expert placement
     // (--expert-profile-save) and Relaxed drafting for Flash Next. A pack they don't apply to is never passed them (ServeArgs).
@@ -546,6 +556,9 @@ internal static class Basalt
             var m5 = Path.Combine(tmp, "m5.basalt");
             WriteTestPack(m5, "mistral5", tower: true);
             Assert(PackVision(m5) == true && PackArch(m5) == "mistral5", "a pack with its vision tower built in: " + PackVision(m5));
+            // Its format is rendered in code (no template section): the efforts come from CodeEfforts.
+            Assert(PackTemplate(m5) is null && CodeEfforts(PackArch(m5)) is { Levels: ["low", "high", "max"], Default: "high" } && CodeEfforts("qwen4exp") is null,
+                "a template-less pack's efforts");
 
             // The refusal file: beside a Flash Next pack's folder (any case); none for another model, or with no file there.
             var fn = Path.Combine(tmp, "Qwen3.8-Flash-Next-IQ3_basalt", "Qwen3.8-Flash-Next-IQ3.basalt");
