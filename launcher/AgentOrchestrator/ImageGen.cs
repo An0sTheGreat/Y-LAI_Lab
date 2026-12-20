@@ -606,7 +606,7 @@ internal static class ImageGen
         args.AddRange(["-p", prompt]);
         if (recipe.Negative && s.Negative.Trim().Length > 0)
             args.AddRange(["-n", s.Negative]);
-        args.AddRange(["--cfg-scale", F(s.Cfg), "--steps", s.Steps.ToString(), "-W", s.Width.ToString(), "-H", s.Height.ToString(), "-s", s.Seed.ToString()]);
+        args.AddRange(["--cfg-scale", F(s.Cfg), "--steps", RunSteps(s).ToString(), "-W", s.Width.ToString(), "-H", s.Height.ToString(), "-s", s.Seed.ToString()]);
         if (s.Batch > 1)
             args.AddRange(["-b", s.Batch.ToString()]);
         if (s.Sampler.Length > 0)
@@ -624,6 +624,13 @@ internal static class ImageGen
     // sd-server (kept running between generations): Args split into what it starts with (the model files, Low VRAM: a change
     // restarts it) and one generation's /sdcpp/v1/img_gen body. Each generation flag takes a value; the rest are the context.
     private static readonly Regex LoraTag = new(@"\s*<lora:([^:>]+)(?::([^>]*))?>");
+    // The --steps that makes Steps the number that run. With a start image stable-diffusion.cpp runs only the last Strength
+    // part of the schedule (18 steps at 0.35 run 7), so it is asked for the n whose part is Steps: n * Strength just under
+    // Steps, which rounds to Steps whether it rounds up or takes the whole part plus one (8 at 0.35: 22, 7.7 run as 8).
+    public static int RunSteps(ImageSettings s) => s.InitImage.Length > 0 && s.Strength is > 0 and < 1
+        ? Math.Max(s.Steps, (int)Math.Ceiling(s.Steps / s.Strength - 1e-9) - 1)
+        : s.Steps;
+
     private static readonly string[] GenerationFlags = ["-p", "-n", "--cfg-scale", "--steps", "-W", "-H", "-s", "-b", "--sampling-method", "--scheduler", "-i", "--strength", "-o"];
 
     public static (List<string> Context, JsonObject Request) ServerArgs(ImageRecipe recipe, ImageSettings s, IReadOnlyList<string> paths, string? loraFolder = null)
@@ -853,8 +860,12 @@ internal static class ImageGen
         Check(string.Join(" ", Args(sdxl, s, Paths(sdxl, "", [], root), "o.png")) ==
             @"-m C:\m\stable-diffusion-xl-base-1.0\sd_xl_base_1.0.safetensors --vae C:\m\sdxl-vae-fp16-fix\sdxl_vae.safetensors " +
             @"--taesd C:\m\taesdxl\diffusion_pytorch_model.safetensors --taesd-preview-only -p a cat -n blurry " +
-            @"--cfg-scale 7.5 --steps 4 -W 512 -H 512 -s 42 -b 2 --sampling-method euler --offload-to-cpu --vae-tiling -i C:\in.png --strength 0.6 -o o.png",
-            "SDXL args with negative prompt, Low VRAM, init image");
+            @"--cfg-scale 7.5 --steps 6 -W 512 -H 512 -s 42 -b 2 --sampling-method euler --offload-to-cpu --vae-tiling -i C:\in.png --strength 0.6 -o o.png",
+            "SDXL args with negative prompt, Low VRAM, init image (4 steps at 0.6 asks for 6: 3.6 of them run, as 4)");
+        // with a start image Steps is what runs: 8 at 0.35 asks for 22 (7.7), at 0.5 for 15 (7.5, not 16's exact 8); none or 1: as set
+        Check(RunSteps(new() { Steps = 8, InitImage = "i.png", Strength = 0.35 }) == 22 && RunSteps(new() { Steps = 8, InitImage = "i.png", Strength = 0.5 }) == 15 &&
+            RunSteps(new() { Steps = 8, Strength = 0.35 }) == 8 && RunSteps(new() { Steps = 8, InitImage = "i.png", Strength = 1 }) == 8,
+            "RunSteps: the steps that run with a start image are the Steps set");
         s.Negative = "  ";
         Check(!Args(sdxl, s, Paths(sdxl, "", [], root), "o.png").Contains("-n"), "a blank negative prompt is left out");
         var omni = Recipe("qwen-image-2.1-omni");

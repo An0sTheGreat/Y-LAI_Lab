@@ -10,6 +10,10 @@ sections without the headings show as they are.
 ### Desktop App
 - Basalt models with vision built in (Mistral 5 Nano, Muse Glimmer) can now read pictures: the Vision switch was greyed out for them and they started text only.
 
+## Next publish
+### Desktop App
+- Image Gen with a start image now runs the number of steps you set: 8 steps at Strength 0.35 run 8, not 3. An 8-step model like Krea 2 Turbo stays at 8 when editing.
+
 ## d98a726 — 2026-12-19
 ### Desktop App
 - The model picker no longer lists llama.cpp's vocabulary test files (ggml-vocab-…) or DFlash drafter files: neither is a model you can run.
