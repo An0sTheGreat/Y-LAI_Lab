@@ -6172,21 +6172,23 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
         size = f"{gen.get('auto_resolution') or str(auto) + 'p'} ({auto} px on the short side, in the aspect you pick)"
     properties = {"prompt": {"type": "string", "description": "The full picture description, written for this image model."},
                   **({"negative": {"type": "string", "description": "What to keep out of the picture."}} if takes_negative else {}),
-                  "seed": {"type": "integer", "description": "To adjust an earlier picture, its seed; leave out for a new one."},
+                  "seed": {"type": "integer", "description": "Only to change a detail of an earlier picture while keeping its layout: "
+                           "its seed. Leave out for a new picture, a new version, a variation or another try."},
                   "count": {"type": "integer", "description": f"How many pictures of this prompt to make, 1 to {IMAGE_MAX_COUNT}, each "
                             "with a new seed, one after another (default 1)."},
                   **({"aspect": {"type": "string", "enum": list(IMAGE_AUTO_ASPECTS), "description": "The picture's shape, picked to suit it: "
                                  "16:9 or 21:9 for landscapes, scenes and banners; 9:16 or 9:21 for portraits of a standing person, phone "
                                  "wallpapers and posters; 1:1 for icons, avatars and single objects; 4:3, 3:4, 3:2 or 2:3 for photos."}} if auto else {}),
-                  **({"image": {"type": "string", "description": "To start from an existing picture (such as an attachment's path), its "
-                                "full path; the new picture then has that picture's own size. Leave out for a new picture."},
+                  **({"image": {"type": "string", "description": "Only when the user asks to edit a picture itself (one they attached, or "
+                                "one they say to edit, keep or build on): its full path; the new picture then has that picture's own "
+                                "size. Leave out otherwise, also for a new version of an earlier picture."},
                       "strength": {"type": "number", "description": "With image: how far to move from it, 0 (keep it) to 1 (ignore it); "
-                                   "default 0.75."}} if exact else {})}  # OpenRouter models take no start picture
+                                   "default 0.75, lower for a small edit."}} if exact else {})}  # OpenRouter models take no start picture
     tool = function_tool("generate_image", "Make a new picture for the user with the image model; the user sees it beside the chat. "
-                         f"The picture is {'always' if exact else 'about'} {size} pixels{' (with image: the start picture' + chr(39) + 's own size)' if exact else ' (the provider picks the exact size)'}. To adjust an earlier picture, call it again with the revised full "
-                         "prompt and the same seed. For several pictures of one idea set count; for several different pictures, call it "
-                         "once per picture in the same reply. Only when the user wants a new picture: to use an image file that already "
-                         "exists (in the project, or one made earlier), use that file instead.", properties, ["prompt", "aspect"] if auto else ["prompt"])
+                         f"The picture is {'always' if exact else 'about'} {size} pixels{' (with image: the start picture' + chr(39) + 's own size)' if exact else ' (the provider picks the exact size)'}. For another version, a variation or another "
+                         "try, write a revised full prompt and leave out seed and image: a new picture. Reuse a picture's seed only to "
+                         "change a detail while keeping its layout. For several pictures of one idea set count; for several different "
+                         "pictures, call it once per picture in the same reply.", properties, ["prompt", "aspect"] if auto else ["prompt"])
 
     def generate_image(prompt: str, negative: str = "", seed: Any = None, count: Any = 1, image: str = "", strength: Any = None, aspect: str = "") -> str:
         shape = {"aspect": str(aspect)} if auto and str(aspect) in IMAGE_AUTO_ASPECTS else {}  # anything else: the launcher's own
@@ -6230,14 +6232,15 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
             "to change one you made. Write the prompt yourself, refined for this image model, rather than passing the user's "
             f"words through. {IMAGE_STYLE_TIPS.get(str(gen.get('style') or ''), IMAGE_GENERIC_TIP)}"
             + (" Put what to keep out of the picture (such as blur, extra fingers, watermarks or text) in negative." if takes_negative else "")
-            + " To adjust an earlier picture, call it again with the revised full prompt and the same seed. When the user asks "
+            + " For another version, a variation or another try, write a revised full prompt with no seed and no image: a new "
+            "picture. Reuse a picture's seed only for a small change that keeps its layout (the same scene, at night). When the user asks "
             "for several pictures, set count (one idea) or call generate_image once per picture in the same reply (different ones): "
             "make every picture asked for in that one reply, so the image model loads once for them. "
-            + ("To start from an existing picture (such as an attachment's path, to restyle or rework it), set image to its full "
-               "path and strength from 0 (keep it) to 1 (ignore it), default 0.75; the new picture then has the start picture's own "
-               "size. " if exact else "")
-            + "To use an image file that already exists (in the project, or one made earlier), use that file: do not make a new "
-            "picture unless the user asks for one. Each picture is saved at the path its result gives (Saved: …): copy it or "
+            + ("Only when the user asks to edit a picture itself (they attached it, or said to edit, keep or build on that exact "
+               "picture), set image to its full path and strength from 0 (keep it) to 1 (ignore it), default 0.75, lower for a "
+               "small edit; the new picture then has the start picture's own size. " if exact else "")
+            + "When the user wants an existing picture file itself (to copy, send or use in the project), use that file rather "
+            "than painting it again. Each picture is saved at the path its result gives (Saved: …): copy it or "
             "point to it from there. Do not paste the "
             "prompt as a code block unless the user asks for it.")
     return [tool], {"generate_image": generate_image}, note

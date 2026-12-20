@@ -3682,6 +3682,11 @@ class CodeTests(unittest.TestCase):
         self.assertIn("1536x1152", tool["function"]["description"])
         self.assertEqual(set(tool["function"]["parameters"]["properties"]), {"prompt", "negative", "seed", "count", "image", "strength"})
         self.assertIn("use that file", log[0]["system"])  # an existing image file is used, not painted again
+        # another version is a new picture (no seed, no start image); a start image only when the user asks to edit that picture
+        self.assertIn("leave out seed and image", tool["function"]["description"])
+        self.assertIn("no seed and no image", log[0]["system"])
+        self.assertIn("asks to edit a picture itself", tool["function"]["parameters"]["properties"]["image"]["description"])
+        self.assertNotIn("one made earlier", log[0]["system"])
         self.assertIn("IMAGE GENERATION", log[0]["system"])
         self.assertIn("painted by SDXL Base", log[0]["system"])
         self.assertNotIn("1536x1152", log[0]["system"])  # the size lives in the tool, so the system prompt stays stable

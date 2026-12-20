@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Asking a chat for another version of a picture now makes a new picture with a revised prompt and a new seed, instead of editing the last one. It edits a picture only when you attach one or ask it to edit or keep a specific picture.
+
 ## e8ac890 — 2026-12-20
 ### Desktop App
 - Image Gen with a start image now runs the number of steps you set: 8 steps at Strength 0.35 run 8, not 3. An 8-step model like Krea 2 Turbo stays at 8 when editing.
