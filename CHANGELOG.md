@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 995eb94 — 2026-12-20
+### Desktop App
+- Basalt models with vision built in (Mistral 5 Nano, Muse Glimmer) can now read pictures: the Vision switch was greyed out for them and they started text only.
+
 ## d98a726 — 2026-12-19
 ### Desktop App
 - The model picker no longer lists llama.cpp's vocabulary test files (ggml-vocab-…) or DFlash drafter files: neither is a model you can run.
