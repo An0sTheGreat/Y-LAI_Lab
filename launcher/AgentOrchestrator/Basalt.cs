@@ -198,14 +198,18 @@ internal static class Basalt
 
     // The pack's general.architecture: the header's section table, then the meta section's JSON (a few MB, never the weights),
     // as tools/model_file.py writes them. Cached per path; null when it can't be read.
-    private static readonly Dictionary<string, string?> Arches = new(StringComparer.OrdinalIgnoreCase);
-    public static string? PackArch(string pack)
+    private static readonly Dictionary<string, (string? Arch, bool Tower)> Arches = new(StringComparer.OrdinalIgnoreCase);
+    public static string? PackArch(string pack) => PackMeta(pack).Arch;
+    // Tower: the vision tower stored with the text tensors (Mistral 5, Muse Glimmer): gguf_kv's `<arch>.vision.block_count`,
+    // the key Basalt's serve/models read.
+    private static (string? Arch, bool Tower) PackMeta(string pack)
     {
         lock (Arches)
         {
             if (Arches.TryGetValue(pack, out var known))
                 return known;
             string? arch = null;
+            var keys = new HashSet<string>();
             try
             {
                 using var file = File.OpenRead(pack);
@@ -226,10 +230,13 @@ internal static class Basalt
                             file.Position = offset;
                             var json = new Utf8JsonReader(r.ReadBytes((int)size));
                             while (json.Read()) // gguf_kv's keys are at depth 2
-                                if (json.TokenType == JsonTokenType.PropertyName && json.CurrentDepth == 2 && json.ValueTextEquals("general.architecture"))
+                                if (json.TokenType == JsonTokenType.PropertyName && json.CurrentDepth == 2)
                                 {
-                                    arch = json.Read() && json.TokenType == JsonTokenType.String ? json.GetString() : null;
-                                    break;
+                                    var key = json.GetString()!;
+                                    if (key == "general.architecture" && arch is null)
+                                        arch = json.Read() && json.TokenType == JsonTokenType.String ? json.GetString() : null;
+                                    else
+                                        keys.Add(key);
                                 }
                         }
                         break;
@@ -237,7 +244,7 @@ internal static class Basalt
                 }
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or JsonException) { }
-            return Arches[pack] = arch;
+            return Arches[pack] = (arch, arch is not null && keys.Contains(arch + ".vision.block_count"));
         }
     }
 
@@ -280,10 +287,10 @@ internal static class Basalt
         }
     }
 
-    // Whether the pack holds a vision projector: the `vision/mmproj` section Basalt's --vision reads (a loose mmproj file beside
-    // the pack is ignored, and the server refuses the model). The header's section table only; not cached, since a projector can
-    // be added to a pack. null when it can't be read (another PC's pack).
-    public static bool? PackVision(string pack) => PackHas(pack, "vision/mmproj");
+    // Whether the pack can read pictures: the `vision/mmproj` section Basalt's --vision reads (a loose mmproj file beside
+    // the pack is ignored, and the server refuses the model), or a tower stored with the text tensors (PackMeta). The section
+    // check is not cached, since a projector can be added to a pack. null when it can't be read (another PC's pack).
+    public static bool? PackVision(string pack) => PackHas(pack, "vision/mmproj") is var section && section is false && PackMeta(pack).Tower ? true : section;
 
     // Whether the pack's section table names this section (dmtp: the drafter Drafter's DMTP needs); null when it can't be read.
     // The pack section each --drafter needs: the DFlash 2 block drafter, the MTP head (mtp/dense, ...), the DMTP block drafter.
@@ -310,11 +317,12 @@ internal static class Basalt
         catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
-    // A pack of a header and a meta section (general.architecture `arch`), with an empty vision/mmproj section when `vision`:
-    // the self-test's and --basalt-smoke's.
-    internal static void WriteTestPack(string path, string arch, bool vision = false, string? template = null, bool dmtp = false)
+    // A pack of a header and a meta section (general.architecture `arch`), with an empty vision/mmproj section when `vision`
+    // and `<arch>.vision.block_count` in the meta when `tower`: the self-test's and --basalt-smoke's.
+    internal static void WriteTestPack(string path, string arch, bool vision = false, string? template = null, bool dmtp = false, bool tower = false)
     {
-        var meta = Encoding.UTF8.GetBytes("{\"format\":\"basalt\",\"gguf_kv\":{\"general.architecture\":\"" + arch + "\"}}");
+        var meta = Encoding.UTF8.GetBytes("{\"format\":\"basalt\",\"gguf_kv\":{\"general.architecture\":\"" + arch + "\"" +
+            (tower ? ",\"" + arch + ".vision.block_count\":24" : "") + "}}");
         var sections = new List<(string Name, byte[] Data)> { ("meta", meta) };
         if (vision)
             sections.Add(("vision/mmproj", []));
@@ -534,6 +542,10 @@ internal static class Basalt
                 PackTemplate(Path.Combine(tmp, "missing.basalt")) is null, "the pack's chat template");
             Assert(PackVision(v) == true && PackArch(v) == "qwen4exp" && PackVision(q) == false && PackVision(Path.Combine(tmp, "missing.basalt")) is null && PackVision(log) is null,
                 "the pack's vision projector: " + PackVision(v) + " " + PackVision(q));
+            // A tower stored with the text tensors (Mistral 5, Muse Glimmer) reads pictures too.
+            var m5 = Path.Combine(tmp, "m5.basalt");
+            WriteTestPack(m5, "mistral5", tower: true);
+            Assert(PackVision(m5) == true && PackArch(m5) == "mistral5", "a pack with its vision tower built in: " + PackVision(m5));
 
             // The refusal file: beside a Flash Next pack's folder (any case); none for another model, or with no file there.
             var fn = Path.Combine(tmp, "Qwen3.8-Flash-Next-IQ3_basalt", "Qwen3.8-Flash-Next-IQ3.basalt");
