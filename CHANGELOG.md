@@ -6,8 +6,9 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 623cb02 — 2026-12-20
 ### Desktop App
+- The Effort picker now offers the levels more models take: GGUFs whose chat template names its own levels (Muse Glimmer: low to xhigh), new custom workers before their first run, and Basalt packs without a template (Mistral 5 Nano: low, high, max).
 - Asking a chat for another version of a picture now makes a new picture with a revised prompt and a new seed, instead of editing the last one. It edits a picture only when you attach one or ask it to edit or keep a specific picture.
 
 ## e8ac890 — 2026-12-20
