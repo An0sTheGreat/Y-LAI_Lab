@@ -40,6 +40,7 @@ public partial class MainWindow
             "run_command" => ("\uE756", "Running a command", Arg("command")),
             "run_checks" => ("\uE9D5", "Running checks", ""),
             "generate_image" => ("\uE91B", "Making a picture", Arg("prompt")),
+            "generate_video" => ("\uE714", "Making a video", Arg("prompt")),
             "delegate" => ("\uE716", Arg("worker") is { Length: > 0 } worker ? $"Handing off to the {worker}" : "Handing off", Arg("brief")),
             "browser" => ("\uE774", "Using the browser", Arg("url") is { Length: > 0 } url ? Url(url) : Arg("action")),
             "computer" => ("\uE7F4", "Using the computer", Arg("app") is { Length: > 0 } app ? app : Arg("action")),
@@ -198,7 +199,7 @@ public partial class MainWindow
         {
             ("web_search", "Searching the web"), ("fetch_page", "Reading a page"), ("read_file", "Reading a file"), ("list_files", "Looking through files"),
             ("search_files", "Searching files"), ("write_file", "Editing a file"), ("replace_text", "Editing a file"), ("run_command", "Running a command"),
-            ("run_checks", "Running checks"), ("generate_image", "Making a picture"), ("delegate", "Handing off"), ("browser", "Using the browser"),
+            ("run_checks", "Running checks"), ("generate_image", "Making a picture"), ("generate_video", "Making a video"), ("delegate", "Handing off"), ("browser", "Using the browser"),
             ("computer", "Using the computer"), ("load_skill", "Loading a skill"), ("calculator", "Calculating"), ("current_time", "Checking the time"),
             ("todo", "Updating the plan"),
         })

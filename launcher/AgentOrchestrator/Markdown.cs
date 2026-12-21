@@ -119,6 +119,12 @@ internal static class Markdown
                     lists.Clear();
                 continue;
             }
+            if (VideoGen.ResultVideo(line.Trim()) is { } video) // a chat's generate_video line (saved with its reply): the video plays here
+            {
+                EndParagraph();
+                Add(new BlockUIContainer(VideoElement(video)) { Margin = new Thickness(0, 0, 0, R(8, 14)) });
+                continue;
+            }
             if (Heading.Match(line) is { Success: true } heading)
             {
                 EndParagraph();
@@ -813,6 +819,61 @@ internal static class Markdown
         return new StackPanel { Children = { image, edit } };
     }
 
+    // Where a video's Open goes (path, the button); null: the default app.
+    public static Action<string, FrameworkElement>? OpenVideo;
+
+    // A chat's video at most 560 px wide: play/pause, a scrubber and Open; "video missing: <name>" once the file is gone.
+    // Buttons act on the press, as the picture's: the reply's RichTextBox would take a release.
+    public static FrameworkElement VideoElement(string path)
+    {
+        if (!File.Exists(path))
+        {
+            var missing = new TextBlock { Text = "video missing: " + Path.GetFileName(path), FontStyle = FontStyles.Italic, Margin = new Thickness(0, 4, 0, 4) };
+            missing.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            return missing;
+        }
+        var player = new MediaElement { Source = new Uri(path), LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, ScrubbingEnabled = true,
+            Stretch = Stretch.Uniform, MaxWidth = 560, MaxHeight = 400, HorizontalAlignment = HorizontalAlignment.Left, ToolTip = Path.GetFileName(path) };
+        Button Glyph(string glyph, string tip)
+        {
+            var b = new Button { Content = glyph, ClickMode = ClickMode.Press, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(9, 3, 9, 3),
+                Cursor = System.Windows.Input.Cursors.Hand, ToolTip = tip };
+            b.SetResourceReference(FrameworkElement.StyleProperty, "GhostButton");
+            return b;
+        }
+        var play = Glyph("\uE768", "Play or pause");
+        var open = Glyph("\uE8A7", "Open the video");
+        var scrub = new Slider { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), IsMoveToPointEnabled = true };
+        var (playing, moving) = (false, false); // moving: the timer sets the slider, no seek back
+        var tick = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        tick.Tick += (_, _) => { moving = true; scrub.Value = player.Position.TotalSeconds; moving = false; };
+        void Play(bool on)
+        {
+            playing = on;
+            if (on) { player.Play(); tick.Start(); } else { player.Pause(); tick.Stop(); }
+            play.Content = on ? "\uE769" : "\uE768";
+        }
+        play.Click += (_, _) => Play(!playing);
+        open.Click += (_, _) =>
+        {
+            Play(false);
+            if (OpenVideo is { } go)
+                go(path, open);
+            else if (File.Exists(path))
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        };
+        player.MediaOpened += (_, _) => scrub.Maximum = player.NaturalDuration.HasTimeSpan ? player.NaturalDuration.TimeSpan.TotalSeconds : 0;
+        player.MediaEnded += (_, _) => { player.Position = TimeSpan.Zero; Play(false); };
+        player.Unloaded += (_, _) => { tick.Stop(); playing = false; play.Content = "\uE768"; }; // scrolled out of a virtualised list or the chat closed
+        scrub.ValueChanged += (_, _) => { if (!moving) player.Position = TimeSpan.FromSeconds(scrub.Value); };
+        DockPanel.SetDock(play, Dock.Left);
+        DockPanel.SetDock(open, Dock.Right);
+        var box = new StackPanel { MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 6),
+            Children = { player, new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { play, open, scrub } } } };
+        player.Loaded += (_, _) => { player.Play(); player.Pause(); }; // the first frame shows, not a blank box
+        return box;
+    }
+
     private static Image? Pic(UIElement e) => e as Image ?? (e as Panel)?.Children.OfType<Image>().FirstOrDefault();
 
     // links: false inside a link's own text, which would otherwise match itself again (a bare URL is its own label) and
@@ -942,6 +1003,24 @@ internal static class Markdown
                 throw new InvalidOperationException($"Markdown pictures: Edit this handed over '{edited}'");
         }
         finally { Directory.Delete(folder, true); }
+        // a chat's video line (VideoGen.ChatResult) plays in place; a video deleted since says so instead (a reopened chat never fails)
+        var videos = Directory.CreateTempSubdirectory("md videos ").FullName;
+        try
+        {
+            var mp4 = Path.Combine(videos, "a fox.mp4");
+            File.WriteAllBytes(mp4, [0, 0, 0, 0]);
+            var line = VideoGen.ChatResult(new("a fox", "", null, 10, 24, 5, "16:9"), 0, 0, mp4);
+            static IEnumerable<DependencyObject> Tree(DependencyObject root) => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>().SelectMany(Tree).Prepend(root);
+            IEnumerable<DependencyObject> Shown(FlowDocument d) => d.Blocks.OfType<BlockUIContainer>().SelectMany(b => Tree(b.Child));
+            var playing = ToDocument("Here it is:\n\n" + line + "\n\nEnjoy.", 14);
+            if (Shown(playing).OfType<MediaElement>().Count() != 1 || PlainText(playing).Contains("Video generated"))
+                throw new InvalidOperationException($"Markdown videos: {Shown(playing).OfType<MediaElement>().Count()} players, text '{PlainText(playing).Trim()}'");
+            File.Delete(mp4);
+            var gone = ToDocument(line, 14);
+            if (Shown(gone).OfType<MediaElement>().Any() || !Shown(gone).OfType<TextBlock>().Any(t => t.Text == "video missing: a fox.mp4"))
+                throw new InvalidOperationException("Markdown videos: a deleted video does not say it is missing");
+        }
+        finally { Directory.Delete(videos, true); }
         // emoji become colour images in a heading, a list item, a table cell, bold text and a quote; code keeps them as text
         var emoji = ToDocument("## ✅ Done\n\n- 📁 files\n\n| a |\n|---|\n| 🚀 |\n\n**🎮 bold**\n\n> 💡 tip\n\n```\n🚫\n```", 14);
         static IEnumerable<object> Everything(IEnumerable<Block> blocks) => blocks.SelectMany(b => b switch

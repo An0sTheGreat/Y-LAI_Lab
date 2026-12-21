@@ -149,12 +149,16 @@ internal static class LauncherLogic
     // Emoji: Settings > Appearance's emoji in replies (none, less, standard, more), an instruction the engine adds.
     // Computer: the names of the applications the lead may use with the computer tool (empty: Computer use is off).
     public sealed record Extras(bool Search, bool Tools, IReadOnlyList<string> Skills, IReadOnlyList<string>? Images = null, bool Vision = true,
-        string Emoji = "standard", IReadOnlyList<string>? Computer = null, ImageGenRequest? ImageGen = null, bool Research = false, bool RepeatGuard = true);
+        string Emoji = "standard", IReadOnlyList<string>? Computer = null, ImageGenRequest? ImageGen = null, bool Research = false, bool RepeatGuard = true,
+        VideoGenRequest? VideoGen = null);
 
     // Image Gen (a chat image model chosen, AppSettings.ChatImage): the generate_image tool's model (its display name), recipe id ("" = OpenRouter), size,
     // whether it reads a negative prompt, and UnloadChat: it paints on this PC's GPU, so the engine unloads its chat model around the call.
     // AutoResolution/AutoShort: Auto Aspect on ("1080p", 1080): the chat model picks each picture's shape (generate_image's aspect).
     public sealed record ImageGenRequest(string Model, string Style, int Width, int Height, bool Negative, bool UnloadChat, string AutoResolution = "", int AutoShort = 0);
+
+    // Video generation (ready and "Chats can make videos" on): the generate_video tool's default length and frame rate.
+    public sealed record VideoGenRequest(int Seconds, int Fps);
 
     private static object? ImageGenJson(Extras? extras) => extras?.ImageGen is { } g
         ? new { model = g.Model, style = g.Style, width = g.Width, height = g.Height, negative = g.Negative, unload_chat = g.UnloadChat, auto_resolution = g.AutoResolution, auto_short = g.AutoShort } : null;
@@ -415,7 +419,8 @@ internal static class LauncherLogic
             repeat_guard = extras?.RepeatGuard ?? true, // the engine's repeat guard (orchestrator.REPEAT_GUARD)
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
-            image_gen = ImageGenJson(extras), // absent when off (the only field that can be null)
+            image_gen = ImageGenJson(extras), // absent when off
+            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSeconds, model = "LTX 2.5" } : null, // absent when off
             title,
             suggest,
             effort,
@@ -533,7 +538,8 @@ internal static class LauncherLogic
             repeat_guard = extras?.RepeatGuard ?? true, // the engine's repeat guard (orchestrator.REPEAT_GUARD)
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
-            image_gen = ImageGenJson(extras), // absent when off (the only field that can be null)
+            image_gen = ImageGenJson(extras), // absent when off
+            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSeconds, model = "LTX 2.5" } : null, // absent when off
             title,
             effort,
         }, RequestJson);
@@ -2484,6 +2490,11 @@ internal static class LauncherLogic
             (string?)chatImage?["model"] != "SDXL 1.0" || (string?)chatImage?["style"] != "sdxl" || (int?)chatImage?["width"] != 1024 || (int?)chatImage?["height"] != 576 ||
             (bool?)chatImage?["negative"] != true || (bool?)chatImage?["unload_chat"] != true || codeImage?.ToJsonString() != chatImage?.ToJsonString())
             throw new InvalidOperationException("The image_gen request field failed.");
+        var chatVideo = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], VideoGen: new(10, 24))))!["video_gen"];
+        var codeVideo = JsonNode.Parse(BuildCodeRequest("chat", "implementer", chat, @"Y:\app", [], new(false, false, [], VideoGen: new(10, 24))))!["video_gen"];
+        if (single.AsObject().ContainsKey("video_gen") || code.AsObject().ContainsKey("video_gen") || (int?)chatVideo?["seconds"] != 10 || (int?)chatVideo?["fps"] != 24 ||
+            (int?)chatVideo?["max_seconds"] != 20 || (string?)chatVideo?["model"] != "LTX 2.5" || codeVideo?.ToJsonString() != chatVideo?.ToJsonString())
+            throw new InvalidOperationException("The video_gen request field failed.");
         var researching = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], Research: true)))!;
         if ((bool)single["research"]! || (bool)withExtras["research"]! || !(bool)researching["research"]! || !(bool)researching["search"]!)
             throw new InvalidOperationException("The research request field failed.");

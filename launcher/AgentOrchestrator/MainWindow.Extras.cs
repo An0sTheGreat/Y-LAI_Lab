@@ -22,7 +22,8 @@ public partial class MainWindow
                 .Select(s => s.Folder).ToList(), Vision: _settings.UseVision, Emoji: _settings.Emoji, RepeatGuard: _settings.RepeatGuard,
             Computer: _settings.ComputerUse ? _settings.ComputerApps.Select(ComputerLogic.AppName).ToList() : [],
             ImageGen: (_settings.ChatImage.SharedModel.Length == 0 || _settings.ShareHost.Length > 0) // the primary PC's: only while connected
-                ? AgentOrchestrator.ImageGen.ChatRequest(_settings.ChatImage, _settings.ImageKeepBoth) : null);
+                ? AgentOrchestrator.ImageGen.ChatRequest(_settings.ChatImage, _settings.ImageKeepBoth) : null,
+            VideoGen: _settings.VideoGen.ChatsCanMakeVideos && VideoReady(out _) ? new(_settings.VideoGen.Seconds, _settings.VideoGen.Fps) : null);
 
     // The user's skills (AppSettings.SkillsRoot) and the ones bundled with the app (<workflow root>\skills).
     private List<LauncherLogic.Skill> AllSkills() =>
@@ -45,7 +46,7 @@ public partial class MainWindow
     // The missing-tool prompt's grants. A tool's plain name, as the engine's TOOL_PLAIN (any other: its name, spaced).
     internal static string ToolPlain(string tool) => tool switch
     {
-        "generate_image" => "making pictures", "browser" => "the browser", "computer" => "computer control", "delegate" => "handing work to other workers",
+        "generate_image" => "making pictures", "generate_video" => "making videos", "browser" => "the browser", "computer" => "computer control", "delegate" => "handing work to other workers",
         _ => tool.Replace('_', ' '),
     };
 

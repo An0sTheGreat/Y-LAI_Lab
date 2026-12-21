@@ -10,7 +10,7 @@ namespace AgentOrchestrator;
 internal static class ChatPictures
 {
     internal static string Folder => Path.Combine(AppSettings.DataRoot, "chatpictures");
-    internal static readonly string[] OwnFolders = ["images", "pasted", "screenshots", "chatpictures"];
+    internal static readonly string[] OwnFolders = ["images", "pasted", "screenshots", "chatpictures", "videos"];
 
     private static readonly Regex Linked = new(@"!\[(?<alt>[^\]]*)\]\((?<src>[^)]+)\)");
     // in backticks (spaces allowed) or bare (up to whitespace or a quote/bracket; a sentence's closing punctuation is not the path's)
@@ -64,7 +64,7 @@ internal static class ChatPictures
                 Flush(); // a blank line or an opening fence ends the block
             if (line.TrimStart().StartsWith("```"))
                 fence = !fence;
-            if (fence || line.TrimStart().StartsWith("```") || line.StartsWith("Image generated and shown to the user.")) // generate_image's line: shown already
+            if (fence || line.TrimStart().StartsWith("```") || line.StartsWith("Image generated and shown to the user.") || line.StartsWith("Video generated and shown to the user.")) // generate_image's and generate_video's lines: shown already
             {
                 output.Add(line);
                 continue;

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text.Json;
 
 namespace AgentOrchestrator;
 
@@ -184,5 +186,43 @@ public partial class MainWindow
                 video.Done.TrySetException(error!);
             VideoChanged?.Invoke();
         }
+    }
+
+    // The chat model's generate_video (the request's video_gen): a chat job in the queue, which completes once the chat's model is
+    // back on the GPU. The running chat turn's reply shows the video now and keeps its ChatResult line (saved with the reply, so a
+    // reopened chat plays it again: Markdown's video line), with "Making a video… 42%" while it renders. Every outcome answers
+    // ("ERROR: …"), as the engine waits without a timeout; nothing may escape this async void-like handler.
+    private async Task AnswerVideoAsync(JsonElement ev, Process? asker)
+    {
+        string result, video = "";
+        var reply = asker is not null && asker == _chatProcess ? _reply : null;
+        void Progress()
+        {
+            if (_reply == reply && reply is not null)
+                SetChatStatus(VideoState.Percent > 0 ? $"Making a video… {VideoState.Percent:0}%" : $"Making a video… {VideoState.Status}");
+        }
+        try
+        {
+            var seed = ev.TryGetProperty("seed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var n) ? n : -1;
+            var seconds = ev.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var sn) ? sn : _settings.VideoGen.Seconds;
+            var (image, aspect) = (Str(ev, "image"), Str(ev, "aspect"));
+            var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9");
+            VideoChanged += Progress;
+            try { video = await EnqueueVideo(job, forChat: true); }
+            finally { VideoChanged -= Progress; }
+            result = VideoGen.ChatResult(job, 0, 0, video); // ponytail: 0x0, the sidecar has no size; read the mp4's header if the model needs it
+            if (reply is not null && reply == _reply)
+            {
+                DetachAnswer(reply); // text that streamed before the call stays above the video
+                reply.Earlier.Add(result);
+                reply.Content.Children.Add(Markdown.VideoElement(video));
+            }
+        }
+        catch (Exception x) // a ComfyException (failed, cancelled, taken out of the queue) or anything else: the engine must hear back
+        {
+            Log($"Video generation for the chat failed: {x.Message}");
+            result = "ERROR: " + x.Message;
+        }
+        ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, video }));
     }
 }

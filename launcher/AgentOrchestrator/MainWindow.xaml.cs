@@ -568,6 +568,9 @@ public partial class MainWindow : Window
             case "image": // the model's generate_image tool (Image Gen): painted with the Images page's generation
                 Forget(AnswerImageAsync(ev, _process));
                 break;
+            case "video": // the model's generate_video tool: rendered by the video queue (MainWindow.VideoQueue.cs)
+                Forget(AnswerVideoAsync(ev, _process));
+                break;
             case "computer": // the model's computer tool: one window of an approved application (MainWindow.Computer.cs)
                 Forget(AnswerComputerAsync(ev, _process));
                 break;

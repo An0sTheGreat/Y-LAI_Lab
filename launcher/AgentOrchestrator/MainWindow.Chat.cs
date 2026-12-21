@@ -1835,6 +1835,10 @@ public partial class MainWindow
                 SetChatStatus("Making a picture…");
                 Forget(AnswerImageAsync(ev, _chatProcess));
                 break;
+            case "video": // the model's generate_video tool: rendered by the video queue (MainWindow.VideoQueue.cs)
+                SetChatStatus("Making a video…");
+                Forget(AnswerVideoAsync(ev, _chatProcess));
+                break;
             case "computer": // the model's computer tool: one window of an approved application (MainWindow.Computer.cs)
                 SetChatStatus("Using an application on your computer… (Esc stops it)");
                 Forget(AnswerComputerAsync(ev, _chatProcess));
