@@ -6,6 +6,16 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- New Video Generation tab: makes short videos with LTX 2.5 through ComfyUI. It uses Comfy Desktop if you have it, or installs ComfyUI for you, and downloads the models.
+- The tab has a Hugging Face token box for the model downloads and a box for ComfyUI's startup arguments, with a button to add Sage Attention.
+- The video model file is made for RTX 50-series cards.
+- Chats can make videos with generate_video: the chat model steps off the GPU while the video renders and comes back after.
+
+### Web App
+- A Video Generation page, and videos made in a chat play in the web chat.
+
 ## 09312fc — 2026-12-21
 ### Desktop App
 - Load models opens a card like Strata's and Basalt's, just below the title bar.
