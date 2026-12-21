@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 69986cb — 2026-12-21
 ### Desktop App
 - New Video Generation tab: makes short videos with LTX 2.5 through ComfyUI. It uses Comfy Desktop if you have it, or installs ComfyUI for you, and downloads the models.
 - The tab has a Hugging Face token box for the model downloads and a box for ComfyUI's startup arguments, with a button to add Sage Attention.
