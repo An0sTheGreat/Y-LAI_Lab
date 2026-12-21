@@ -17,7 +17,7 @@ public partial class MainWindow
     private readonly List<QueuedVideo> _videoQueue = []; // [0]: the running one
     private CancellationTokenSource? _videoCts; // the run's; null: no run
     private bool _videoOnGpu; // a run holds the GPU: pictures wait (StartImageServerAsync), the pictures' restore too (RestoreNowAsync)
-    private ComfyServer? _videoServer; // the run's ComfyUI; window closing stops ours (StopVideoServer)
+    private volatile ComfyServer? _videoServer; // the run's ComfyUI, from its start (set off the UI thread then); window closing stops ours (StopVideoServer)
     internal Func<ComfyRunner>? _videoRunnerForSmoke; // --video-smoke: a runner pointed at FakeComfy
     internal Func<bool, Task>? _videoRestoreForSmoke; // --video-smoke: a spy in place of RestoreAfterImageAsync(chat)
     private static readonly HttpClient VideoHttp = new() { Timeout = TimeSpan.FromSeconds(60) }; // each API call; a render polls, so it never waits this long
@@ -136,7 +136,7 @@ public partial class MainWindow
             StopImageServer();
             var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
             SetVideoState(0, "Starting ComfyUI…");
-            srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct);
+            srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
             var template = VideoGen.LoadTemplate();
             while (_videoQueue.Count > 0)
             {
@@ -189,7 +189,7 @@ public partial class MainWindow
     }
 
     // The chat model's generate_video (the request's video_gen): a chat job in the queue, which completes once the chat's model is
-    // back on the GPU. The running chat turn's reply shows the video now and keeps its ChatResult line (saved with the reply, so a
+    // back on the GPU. The turn's reply (shown, parked or not, so a chat switch can't lose it) shows the video now and keeps its ChatResult line (saved with the reply, so a
     // reopened chat plays it again: Markdown's video line), with "Making a video… 42%" while it renders. Every outcome answers
     // ("ERROR: …"), as the engine waits without a timeout; nothing may escape this async void-like handler.
     private async Task AnswerVideoAsync(JsonElement ev, Process? asker)
@@ -211,7 +211,7 @@ public partial class MainWindow
             try { video = await EnqueueVideo(job, forChat: true); }
             finally { VideoChanged -= Progress; }
             result = VideoGen.ChatResult(job, 0, 0, video); // ponytail: 0x0, the sidecar has no size; read the mp4's header if the model needs it
-            if (reply is not null && reply == _reply)
+            if (reply is not null)
             {
                 DetachAnswer(reply); // text that streamed before the call stays above the video
                 reply.Earlier.Add(result);

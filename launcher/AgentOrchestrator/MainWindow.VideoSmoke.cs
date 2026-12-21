@@ -37,7 +37,7 @@ public partial class MainWindow
         int Prompts() { lock (fake.Calls) return fake.Calls.Count(c => c == "/prompt"); }
         ComfyRunner Runner() => new(http)
         {
-            StartOverride = (_, _, _, _) =>
+            StartOverride = (_, _, _, _, _) =>
             {
                 starts++;
                 return Task.FromResult(new ComfyServer($"http://127.0.0.1:{fake.Port}", true, () =>
@@ -111,7 +111,7 @@ public partial class MainWindow
                 await Task.Delay(50);
 
             // 3. Start failure: the job throws ComfyUI's lines, the status shows them, and a chat's model still comes back.
-            _videoRunnerForSmoke = () => new ComfyRunner(http) { StartOverride = (_, _, _, _) => throw new ComfyException("bad flag\nline2") };
+            _videoRunnerForSmoke = () => new ComfyRunner(http) { StartOverride = (_, _, _, _, _) => throw new ComfyException("bad flag\nline2") };
             var restored = restores.Count;
             var failed = await Thrown(EnqueueVideo(Job("bad", 4), true));
             if (failed != "bad flag\nline2" || !VideoState.Status.Contains("bad flag") || restores.Count != restored + 1 || !restores[^1].Chat)
@@ -206,6 +206,60 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (VideoBusy)
                 return Fail("closing: still busy");
+
+            // 7b. The window closing while our ComfyUI is still starting stops it too (its handle is published before it answers).
+            var heldStops = 0;
+            _videoRunnerForSmoke = () => new ComfyRunner(http)
+            {
+                StartOverride = async (_, _, _, started, ct) =>
+                {
+                    started?.Invoke(new ComfyServer($"http://127.0.0.1:{fake.Port}", true, () => { heldStops++; return Task.CompletedTask; }));
+                    await Task.Delay(Timeout.Infinite, ct);
+                    throw new ComfyException("unreachable");
+                },
+            };
+            var starting = EnqueueVideo(Job("starting", 13), false);
+            for (var i = 0; i < 100 && VideoState.Status != "Starting ComfyUI…"; i++)
+                await Task.Delay(50);
+            await Task.Delay(100);
+            StopVideoServer();
+            if (heldStops != 1 || await Thrown(starting) is null)
+                return Fail($"closing while starting: StopAsync calls {heldStops} (status \"{VideoState.Status}\")");
+            _videoRunnerForSmoke = Runner;
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+
+            // 7c. A chat's video that finishes after the turn's reply stopped being the one shown (_reply moved on): the reply still
+            //     gets its ChatResult line (saved with its message) and the video.
+            var (chatProcessBefore, replyBefore) = (_chatProcess, _reply);
+            var made = new List<ChatReply>();
+            ChatReply Reply() { made.Add(_reply = AddReply("implementer")); return _reply; } // its status line takes the progress
+            try
+            {
+                var asker = _chatProcess = Process.GetCurrentProcess(); // ToTurn's write to it fails quietly
+                var turnReply = Reply();
+                fake.Pending = true;
+                prompts = Prompts();
+                using var ev = System.Text.Json.JsonDocument.Parse("""{"id":"v1","prompt":"a parked cat","seconds":5}""");
+                var answering = AnswerVideoAsync(ev.RootElement.Clone(), asker);
+                if (!await Rendering(prompts))
+                    return Fail($"parked reply: the render never posted its prompt (status \"{VideoState.Status}\", answered {answering.IsCompleted}, queue {VideoQueue.Count})");
+                Reply();
+                fake.Pending = false;
+                await answering;
+                var saved = LauncherLogic.ShownReply(turnReply.Earlier, "Here it is.") ?? "";
+                if (!saved.Split("\n\n").Any(l => VideoGen.ResultVideo(l) is { } v && File.Exists(v)) || turnReply.Content.Children.Count != 1)
+                    return Fail($"parked reply: saved text \"{saved}\", {turnReply.Content.Children.Count} elements in the reply");
+            }
+            finally
+            {
+                (_chatProcess, _reply) = (chatProcessBefore, replyBefore);
+                foreach (var r in made)
+                    if (r.Content.Parent is Panel root && root.Parent is Panel host)
+                        host.Children.Remove(root);
+            }
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
             if (!await VideoTabSmoke(folder))
                 return false;
             if (RealCount() != realBefore)
@@ -280,6 +334,15 @@ public partial class MainWindow
                 ApiKeys.Remove("HF_TOKEN", "Hugging Face");
             if (saved != "hf_test" || left.Length > 0)
                 return Fail($"token: saved {(saved == "hf_test" ? "yes" : "no")}, box left {left.Length} chars");
+
+            // a save that throws (DPAPI, the keys file) must not escape: the status shows its message
+            box.Password = "hf_test";
+            _videoSaveTokenForSmoke = _ => throw new IOException("keys file locked");
+            try { await SaveVideoTokenAsync(); }
+            catch (Exception x) { return Fail($"a token save error escaped: {x.GetType().Name}"); }
+            finally { _videoSaveTokenForSmoke = null; box.Clear(); }
+            if (Find<TextBlock>("VideosStatus")?.Text is not { } shown || !shown.Contains("keys file locked") || shown.Contains("hf_test"))
+                return Fail($"the token save error is not in the status: \"{Find<TextBlock>("VideosStatus")?.Text}\"");
 
             // the gallery: a fake video and its sidecar
             Directory.CreateDirectory(VideoGen.VideosFolder);

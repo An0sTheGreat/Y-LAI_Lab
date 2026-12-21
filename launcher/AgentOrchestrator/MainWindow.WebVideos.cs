@@ -217,7 +217,7 @@ public partial class MainWindow
             _videoRestoreForSmoke = _ => Task.CompletedTask;
             _videoRunnerForSmoke = () => new ComfyRunner(comfyHttp)
             {
-                StartOverride = (_, _, _, _) => Task.FromResult(new ComfyServer($"http://127.0.0.1:{fake.Port}", true, () => Task.CompletedTask)),
+                StartOverride = (_, _, _, _, _) => Task.FromResult(new ComfyServer($"http://127.0.0.1:{fake.Port}", true, () => Task.CompletedTask)),
             };
             _videoEngineForSmoke = () => null;
 

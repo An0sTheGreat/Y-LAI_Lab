@@ -540,12 +540,20 @@ public partial class MainWindow
         _settings.Save();
     });
 
-    // Save on the token row: the token saved (never shown back), the box emptied, and a refused download tried again.
+    // Save on the token row: the token saved (never shown back), the box emptied, and a refused download tried again. A failed save
+    // (DPAPI, the keys file) shows its message, never the token.
+    internal Action<string>? _videoSaveTokenForSmoke; // --video-smoke: a save that throws
     private async Task SaveVideoTokenAsync()
     {
         if (_vidToken.Password.Trim().Length == 0)
             return;
-        VideoSetup.SaveToken(_vidToken.Password);
+        try { (_videoSaveTokenForSmoke ?? VideoSetup.SaveToken)(_vidToken.Password); }
+        catch (Exception x)
+        {
+            _vidStatus.Text = "Couldn't save the token: " + x.Message;
+            Toast("Couldn't save the Hugging Face token", "#F7C873");
+            return;
+        }
         _vidToken.Clear();
         Toast("Hugging Face token saved");
         if (_vidRetry)

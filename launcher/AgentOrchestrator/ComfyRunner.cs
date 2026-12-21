@@ -20,7 +20,10 @@ internal sealed class ComfyException(string message) : Exception(message);
 internal sealed class ComfyRunner(HttpClient http)
 {
     internal static TimeSpan? DelayOverride; // tests: a shorter VideoGen.ShutdownDelay
-    internal Func<VideoEngine, VideoGenSettings, int, CancellationToken, Task<ComfyServer>>? StartOverride { get; set; } // smokes: a start that fails
+    internal Func<VideoEngine, VideoGenSettings, int, Action<ComfyServer>?, CancellationToken, Task<ComfyServer>>? StartOverride { get; set; } // smokes: a start that fails or is held
+
+    // Every ComfyUI we start joins this job, which lives as long as the app: when the app exits or crashes, Windows kills it and its children.
+    private static readonly KillOnCloseJob Job = new();
 
     // Our own server's folders and model-paths YAML.
     public static string RunFolder => RunFolderOverride ?? Path.Combine(VideoGen.EngineRoot, "run");
@@ -48,10 +51,11 @@ internal sealed class ComfyRunner(HttpClient http)
 
     // Desktop's server when it answers on desktopPort (checked on every start, so two ComfyUIs never run), else e.Python main.py on a
     // free port, hidden, waited on up to 180 s. A process that exits first, or a timeout, throws with its last 20 output lines.
-    public async Task<ComfyServer> StartAsync(VideoEngine e, VideoGenSettings s, int desktopPort, CancellationToken ct)
+    // started: our server as soon as its process runs, before it answers, so the window closing can stop one still starting.
+    public async Task<ComfyServer> StartAsync(VideoEngine e, VideoGenSettings s, int desktopPort, CancellationToken ct, Action<ComfyServer>? started = null)
     {
         if (StartOverride is not null)
-            return await StartOverride(e, s, desktopPort, ct).ConfigureAwait(false);
+            return await StartOverride(e, s, desktopPort, started, ct).ConfigureAwait(false);
         if (await DesktopServingAsync(desktopPort, ct).ConfigureAwait(false) is { } desktop)
             return desktop;
 
@@ -100,6 +104,7 @@ internal sealed class ComfyRunner(HttpClient http)
             p.Dispose();
             throw new ComfyException($"Couldn't start ComfyUI ({e.Python}): {x.Message}");
         }
+        Job.Assign(p); // ponytail: best effort; a refused job leaves the Kill below as the only stop
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
         var stop = new Lazy<Task>(async () => // once, however many callers (release, window closing)
@@ -110,6 +115,7 @@ internal sealed class ComfyRunner(HttpClient http)
             p.Dispose();
         });
         var srv = new ComfyServer($"http://127.0.0.1:{port}", true, () => stop.Value);
+        started?.Invoke(srv);
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(180);
@@ -377,6 +383,23 @@ internal sealed class ComfyRunner(HttpClient http)
                 catch (ComfyException e) { Check(e.Message.Contains("stopped while starting") && e.Message.Split('\n') is [_, { Length: > 0 }, ..], "exit message carries output: " + e.Message); }
                 Check(File.ReadAllText(Path.Combine(RunFolder, "model-paths.yaml")).Contains(Path.Combine(dir, "models")) && Directory.Exists(Path.Combine(RunFolder, "input")), "own server's run folder");
             }).GetAwaiter().GetResult();
+
+            // the job: a long-running child assigned to it is killed when the job's handle closes (the app exiting or crashing)
+            using (var child = Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 30 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!)
+            {
+                try
+                {
+                    var job = new KillOnCloseJob();
+                    Check(job.Assign(child), "the child joins the job");
+                    job.Dispose();
+                    Check(child.WaitForExit(5000), "closing the job kills its process");
+                }
+                finally
+                {
+                    if (!child.HasExited)
+                        child.Kill(entireProcessTree: true);
+                }
+            }
         }
         finally
         {
@@ -385,6 +408,59 @@ internal sealed class ComfyRunner(HttpClient http)
             Directory.Delete(dir, true);
         }
     }
+}
+
+// A Windows job object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: closing its handle (Dispose, or the app's exit or crash) kills every
+// process in it, and the processes they started.
+internal sealed class KillOnCloseJob : IDisposable
+{
+    private IntPtr _handle = CreateJobObject(IntPtr.Zero, null);
+
+    public KillOnCloseJob()
+    {
+        var info = new ExtendedLimits { Basic = new BasicLimits { LimitFlags = 0x2000 } }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (_handle != IntPtr.Zero)
+            SetInformationJobObject(_handle, 9 /* JobObjectExtendedLimitInformation */, ref info, System.Runtime.InteropServices.Marshal.SizeOf<ExtendedLimits>());
+    }
+
+    public bool Assign(Process p)
+    {
+        try { return _handle != IntPtr.Zero && AssignProcessToJobObject(_handle, p.Handle); }
+        catch (InvalidOperationException) { return false; } // already exited
+    }
+
+    public void Dispose()
+    {
+        if (_handle != IntPtr.Zero)
+            CloseHandle(_handle);
+        _handle = IntPtr.Zero;
+    }
+
+    private struct BasicLimits
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    private struct ExtendedLimits
+    {
+        public BasicLimits Basic;
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; // IO_COUNTERS
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr attributes, string? name);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, int length);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
 }
 
 // An in-process ComfyUI for tests and smokes: one prompt id, a few bytes standing in for the mp4. FailPrompt: /prompt answers 400 with
