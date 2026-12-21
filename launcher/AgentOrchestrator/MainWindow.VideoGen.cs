@@ -489,7 +489,7 @@ public partial class MainWindow
         {
             _vidStatus.Text = what + ": cancelled";
         }
-        catch (Exception x) when (x is VideoSetupException or HttpRequestException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception x) // any failure (InvalidDataException, TimeoutException, Win32Exception...) is shown, never thrown into the dispatcher
         {
             _vidStatus.Text = what + " failed: " + x.Message;
             Log($"Video setup ({what}): {x.Message}");
@@ -499,8 +499,10 @@ public partial class MainWindow
         finally
         {
             _vidSetupCts = null;
+            var result = _vidStatus.Text; // ShowVideoState would replace it with the queue's last status
             RefreshVideoSetup();
             ShowVideoState();
+            _vidStatus.Text = result;
         }
     }
 

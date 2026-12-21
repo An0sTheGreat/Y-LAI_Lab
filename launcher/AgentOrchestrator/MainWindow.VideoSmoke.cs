@@ -218,13 +218,15 @@ public partial class MainWindow
     {
         bool Fail(string why) { Console.Error.WriteLine("video-smoke: tab: " + why); return false; }
         T? Find<T>(string tag) where T : FrameworkElement => SmokeFind<T>(VideosView, e => e.Tag as string == tag);
-        _settings.VideoGen.EngineFolder = Path.Combine(AppSettings.DataRoot, "no-comfy"); // not a ComfyUI: no engine (an install or Desktop could still be found)
+        _videoEngineForSmoke = () => null; // no engine, whatever an install or Comfy Desktop on this PC has
         OpenVideos();
         await Task.Delay(300);
         if (Find<Grid>("VideosPage") is not { } page || page.Parent != VideosView)
             return Fail("no page tagged VideosPage");
         var generate = Find<Button>("VideosGenerate")!;
-        if (CurrentVideoEngine() is null && (generate.IsEnabled || Find<TextBlock>("VideosBand")?.Text.Contains("Install video engine") != true))
+        if (CurrentVideoEngine() is not null)
+            return Fail("the engine seam did not force no engine");
+        if (generate.IsEnabled || Find<TextBlock>("VideosBand")?.Text.Contains("Install video engine") != true)
             return Fail($"no engine: Generate enabled {generate.IsEnabled}, band \"{Find<TextBlock>("VideosBand")?.Text}\"");
 
         // a ready engine: the fake one, its models present (sparse files of the exact sizes) in a temp models folder
@@ -237,8 +239,14 @@ public partial class MainWindow
             f.SetLength(m.Size);
         }
         (_settings.VideoGen.EngineFolder, _settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = (engineFolder, models, true);
+        _videoEngineForSmoke = null;
         try
         {
+            // a setup step whose work throws InvalidDataException (a size mismatch) must not escape: the status shows it
+            try { await RunVideoSetupAsync("Smoke step", _ => throw new InvalidDataException("size mismatch")); }
+            catch (Exception x) { return Fail($"a setup error escaped: {x.GetType().Name}"); }
+            if (Find<TextBlock>("VideosStatus")?.Text.Contains("size mismatch") != true || _vidSetupCts is not null)
+                return Fail($"the setup error is not in the status: \"{Find<TextBlock>("VideosStatus")?.Text}\"");
             RefreshVideoSetup();
             if (!generate.IsEnabled)
                 return Fail($"a ready engine: Generate disabled ({generate.ToolTip})");
@@ -273,10 +281,24 @@ public partial class MainWindow
             RefreshVideoGallery();
             if (Find<StackPanel>("VideosGallery")?.Children.OfType<Border>().FirstOrDefault(b => b.Tag as string == mp4) is not { ToolTip: "a smoke tab cat" })
                 return Fail("the gallery doesn't list the fake video with its sidecar's prompt");
+            if (Environment.GetEnvironmentVariable("AO_VIDEO_SCREENSHOTS") is { Length: > 0 } shots)
+            {
+                var (oldWidth, oldHeight) = (Width, Height);
+                (Width, Height) = (1600, 1000);
+                foreach (var (view, open, name) in new (FrameworkElement, Action, string)[] { (ImagesView, OpenImages, "images-tab.png"), (VideosView, OpenVideos, "videos-tab.png") })
+                {
+                    open();
+                    view.SetResourceReference(Panel.BackgroundProperty, "AppBackground");
+                    await Task.Delay(600);
+                    SavePicture(view, Path.Combine(shots, name));
+                }
+                (Width, Height) = (oldWidth, oldHeight);
+            }
             return true;
         }
         finally
         {
+            _videoEngineForSmoke = null;
             Directory.Delete(models, true);
             (_settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = ("", false);
         }

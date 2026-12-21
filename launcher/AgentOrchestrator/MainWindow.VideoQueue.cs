@@ -57,7 +57,8 @@ public partial class MainWindow
     }
 
     // The ComfyUI to use: the folder the owner picked, the one this app installed, else Comfy Desktop's.
-    internal VideoEngine? CurrentVideoEngine() =>
+    internal Func<VideoEngine?>? _videoEngineForSmoke; // --video-smoke: forces "no engine" whatever this PC has
+    internal VideoEngine? CurrentVideoEngine() => _videoEngineForSmoke is { } seam ? seam() :
         (_settings.VideoGen.EngineFolder.Length > 0 ? VideoGen.FromFolder(_settings.VideoGen.EngineFolder) : null)
         ?? VideoGen.Installed(VideoGen.EngineRoot) ?? VideoGen.FindDesktop(AppDataFolder);
 
