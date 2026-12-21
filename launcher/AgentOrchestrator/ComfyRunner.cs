@@ -179,7 +179,7 @@ internal sealed class ComfyRunner(HttpClient http)
             if ((string?)status?["status_str"] == "error")
                 throw new ComfyException("ComfyUI stopped the job before it finished.");
             var file = entry["outputs"]?.AsObject().SelectMany(o => o.Value?.AsObject().Select(v => v.Value).OfType<JsonArray>() ?? [])
-                .SelectMany(a => a).FirstOrDefault(f => f?["filename"] is not null && (string?)f["type"] == "output")
+                .SelectMany(a => a).OfType<JsonObject>().FirstOrDefault(f => f["filename"] is not null && (string?)f["type"] == "output")
                 ?? throw new ComfyException("ComfyUI finished without a video.");
 
             var seed = Input(workflow, "398:339", "noise_seed");
@@ -333,6 +333,22 @@ internal sealed class ComfyRunner(HttpClient http)
                 catch (ComfyException e) { Check(e.Message.Contains("Allocation on device"), "execution error message: " + e.Message); }
                 fake.ExecutionError = null;
 
+                // outputs holding non-object arrays (a text node's strings, "animated" first) still find the mp4; only previews: no video
+                fake.Outputs = new JsonObject
+                {
+                    ["9"] = new JsonObject { ["text"] = new JsonArray("a note") },
+                    ["75"] = new JsonObject { ["animated"] = new JsonArray(true), ["images"] = new JsonArray(new JsonObject { ["filename"] = "v.mp4", ["subfolder"] = "", ["type"] = "output" }) },
+                };
+                Check(File.Exists(await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None)), "render past non-object outputs");
+                fake.Outputs = new JsonObject { ["75"] = new JsonObject { ["animated"] = new JsonArray(true), ["images"] = new JsonArray(new JsonObject { ["filename"] = "p.png", ["subfolder"] = "", ["type"] = "temp" }) } };
+                try
+                {
+                    await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None);
+                    Check(false, "previews only must throw");
+                }
+                catch (ComfyException e) { Check(e.Message.Contains("finished without a video"), "previews only message: " + e.Message); }
+                fake.Outputs = null;
+
                 // release: Desktop's server is told to free memory; ours is stopped and nothing is posted; both wait the delay
                 var stops = 0;
                 fake.Calls.Clear();
@@ -386,6 +402,7 @@ internal sealed class FakeComfy : IDisposable
     public bool FailPrompt { get; set; }
     public string? ExecutionError { get; set; }
     public JsonObject? LastPrompt { get; private set; }
+    public JsonObject? Outputs { get; set; } // the history's outputs; null: one SaveVideo mp4
 
     public FakeComfy()
     {
@@ -429,7 +446,7 @@ internal sealed class FakeComfy : IDisposable
         var history = ExecutionError is { } error
             ? new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject(), ["status"] = new JsonObject { ["status_str"] = "error", ["completed"] = false,
                 ["messages"] = new JsonArray(new JsonArray("execution_error", new JsonObject { ["node_type"] = "SamplerCustomAdvanced", ["exception_message"] = error })) } } }
-            : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(
+            : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = Outputs?.DeepClone() ?? new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(
                 new JsonObject { ["filename"] = "yl-video_00001_.mp4", ["subfolder"] = "video", ["type"] = "output" }), ["animated"] = new JsonArray(true) } },
                 ["status"] = new JsonObject { ["status_str"] = "success", ["completed"] = true, ["messages"] = new JsonArray() } } };
         var (code, reply) = path switch
