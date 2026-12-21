@@ -1,6 +1,7 @@
 global using PendingCard = (System.Windows.FrameworkElement Root, System.Windows.Controls.TextBlock Percent, System.Windows.Controls.TextBlock Status,
     System.Windows.Controls.TextBlock Step, System.Windows.Threading.DispatcherTimer Timer); // a "Making a picture/video" card (below)
 using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -53,9 +54,20 @@ public partial class MainWindow
     }
 
     // A chat video's card in the reply that asked for it, in the video's shape; the phone gets it as a picture card marked video.
-    private PendingCard ShowPendingVideo(ChatReply reply, string aspect)
+    // The video's shape: the first frame's (the workflow keeps it), else the aspect's.
+    private PendingCard ShowPendingVideo(ChatReply reply, string aspect, string? firstFrame)
     {
         var (width, height) = VideoGen.AspectSize(aspect);
+        try
+        {
+            if (firstFrame is not null)
+            {
+                using var file = File.OpenRead(firstFrame);
+                var frame = BitmapFrame.Create(file, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                (width, height) = (frame.PixelWidth, frame.PixelHeight);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException) { } // the aspect's shape
         var card = PendingCardFor(width, height, "video", "PendingVideo");
         reply.Content.Children.Add(card.Root);
         reply.Status.Visibility = Visibility.Collapsed;

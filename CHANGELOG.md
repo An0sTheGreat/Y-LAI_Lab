@@ -12,9 +12,11 @@ sections without the headings show as they are.
 - The tab has a Hugging Face token box for the model downloads and a box for ComfyUI's startup arguments, with a button to add Sage Attention.
 - The video model file is made for RTX 50-series cards.
 - Chats can make videos with generate_video: the chat model steps off the GPU while the video renders and comes back after.
+- While a video renders, the chat shows a card in the video's shape with ComfyUI's current step (Load Diffusion Model, Step 3/8…) and its percent; the player takes its place. The tab shows the steps too and puts each new video on its stage.
 
 ### Web App
 - A Video Generation page, and videos made in a chat play in the web chat.
+- The same step-by-step card in web chats while a video renders.
 
 ## 09312fc — 2026-12-21
 ### Desktop App

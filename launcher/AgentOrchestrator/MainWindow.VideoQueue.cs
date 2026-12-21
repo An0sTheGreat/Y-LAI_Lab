@@ -222,7 +222,7 @@ public partial class MainWindow
             if (reply is not null)
             {
                 DetachAnswer(reply); // text that streamed before the call stays above the card and the video
-                card = ShowPendingVideo(reply, job.Aspect);
+                card = ShowPendingVideo(reply, job.Aspect, job.FirstFrame);
             }
             mine = EnqueueVideo(job, forChat: true);
             VideoChanged += Progress;
