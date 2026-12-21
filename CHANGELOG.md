@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## ada5f50 — 2026-12-21
 ### Desktop App
 - Video Generation has a Quality slider (0.25 to 2.0 MP) showing the size it makes and an estimate of the VRAM it needs, red when it is likely to run out (measured on a 16 GB card: 2.0 MP works up to about 13 seconds); the chat's Image Gen chip is now Img/Video Gen, with the video settings (Chats can make videos, Quality, Duration) in a second column.
 ### Web App
