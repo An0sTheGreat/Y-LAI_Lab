@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { formToJob, setupView, stageView, videoSrc, pollDelay } from '../js/videos.js';
+import { videoLines } from '../js/chat.js';
+
+test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1), the prompt is trimmed', () => {
+  assert.equal(formToJob({ seconds: '0' }).seconds, 1);
+  assert.equal(formToJob({ seconds: '99' }).seconds, 20);
+  assert.equal(formToJob({ seconds: '' }).seconds, 10);
+  assert.equal(formToJob({ seed: '' }).seed, -1);
+  assert.equal(formToJob({ seed: 'x' }).seed, -1);
+  assert.equal(formToJob({ seed: ' 42 ' }).seed, 42);
+  assert.deepEqual(formToJob({ prompt: ' a fox ', negative: ' n ', seconds: '5', fps: '30', aspect: '9:16', seed: '7' }),
+    { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7 });
+  assert.equal(formToJob({}).aspect, '16:9');
+  assert.equal(formToJob({}).fps, 24);
+});
+
+test('setupView: no engine installs, missing models download (or ask for the token), else ready', () => {
+  assert.equal(setupView({ engine: null }).show, 'install');
+  assert.equal(setupView({ engine: {}, missing: [{ name: 'a', size: 1 }] }).show, 'models');
+  assert.equal(setupView({ engine: {}, missing: [1], tokenNeeded: true }).show, 'token');
+  assert.equal(setupView({ engine: {}, missing: [] }).show, 'ready');
+  assert.ok(setupView({ engine: {}, missing: [{ name: 'a', size: 2 * 2 ** 30 }] }).text.includes('2.0 GB'));
+});
+
+test('stageView: busy shows the status and percent; a job seen running that has ended is done; setup shows its own words', () => {
+  assert.deepEqual(stageView({ busy: true, percent: 41.6, status: 'Sampling' }, false), { mode: 'busy', text: 'Sampling', pct: '42%' });
+  assert.equal(stageView({ busy: false }, true).mode, 'done');
+  assert.equal(stageView({ busy: false }, false).mode, 'none');
+  assert.deepEqual(stageView({ busy: false, setup: { running: true, percent: 10, text: 'Downloading' } }, false), { mode: 'setup', text: 'Downloading', pct: '10%' });
+});
+
+test('videoSrc encodes the path; pollDelay is 1 s busy, 5 s idle', () => {
+  assert.equal(videoSrc('C:\\v\\a b.mp4'), '/api/videos/file?path=C%3A%5Cv%5Ca%20b.mp4');
+  assert.equal(pollDelay(true), 1000);
+  assert.equal(pollDelay(false), 5000);
+});
+
+test("a chat's video ChatResult line becomes its path; the rest of the text stays", () => {
+  const line = 'Video generated and shown to the user. Size: 1344x768. Length: 10 s at 24 fps. Seed: 7. Saved: C:\\u\\videos\\a b.mp4. Prompt: a fox';
+  assert.deepEqual(videoLines(line), { text: '', videos: ['C:\\u\\videos\\a b.mp4'] });
+  assert.deepEqual(videoLines('Here:\n' + line), { text: 'Here:', videos: ['C:\\u\\videos\\a b.mp4'] });
+  assert.deepEqual(videoLines('Hello'), { text: 'Hello', videos: [] });
+});

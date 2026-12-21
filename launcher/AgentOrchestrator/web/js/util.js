@@ -120,3 +120,6 @@ export function todoRows(items) {
   if (all) at = n - 1;
   return list.map((i, k) => ({ ...i, cur: k === at, cnt: k !== at ? '' : all ? 'All done' : `${at + 1} of ${n}` }));
 }
+
+// A saved video's URL on the PC (the Video Generation page and a chat's video line).
+export const videoSrc = path => '/api/videos/file?path=' + encodeURIComponent(path);

@@ -58,3 +58,8 @@ test('the shell holds the page, its styles, manifest and every script, font and 
   const want = ['/', '/index.html', '/styles.css', '/manifest.webmanifest', ...dir('js'), ...dir('assets/fonts'), ...dir('icons')];
   assert.deepEqual([...SHELL].sort(), want.sort());
 });
+
+test('a video file is never intercepted or cached', () => {
+  const r = { url: 'https://pc.example/api/videos/file?path=x.mp4', method: 'GET', mode: 'no-cors' };
+  assert.equal(route(r, 'https://pc.example'), 'pass');
+});

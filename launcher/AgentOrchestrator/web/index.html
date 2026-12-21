@@ -19,6 +19,7 @@
 <script type="module" src="js/pcs.js"></script>
 <script type="module" src="js/composer.js"></script>
 <script type="module" src="js/images.js"></script>
+<script type="module" src="js/videos.js"></script>
 <script type="module" src="js/settings.js"></script>
 <script type="module" src="js/profile.js"></script>
 <script type="module" src="js/skills.js"></script>
@@ -308,6 +309,43 @@
             </div>
           </section>
 
+          <!-- ============================= VIDEO GENERATION ============================= -->
+          <section class="view spage" id="view-videos">
+            <header class="vhead">
+              <button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
+              <button class="iconbtn" data-drawer aria-label="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
+              <div class="vhead-main"><h2 class="vtitle">Video Generation</h2><p class="vsub" data-pc-subtitle></p></div>
+            </header>
+            <div class="vbody">
+              <div class="card" id="vidsetup" hidden>
+                <p id="vidsetuptext"></p>
+                <button class="btn" type="button" id="vidinstall" hidden>Install ComfyUI</button>
+                <button class="btn" type="button" id="vidmodels" hidden>Download the models</button>
+                <div id="vidtoken" hidden><label class="field"><span>Hugging Face token</span><input type="password" id="vidtokenbox" autocomplete="off" placeholder="hf_..."></label><button class="btn" type="button" id="vidtokensave">Save and download</button></div>
+                <button class="chip" type="button" id="vidsage" hidden>Add Sage Attention</button>
+              </div>
+              <form id="vidform" class="card" autocomplete="off">
+                <label class="field"><span>Prompt</span><textarea name="prompt" rows="3" placeholder="What to film"></textarea></label>
+                <label class="field"><span>Negative prompt</span><textarea name="negative" rows="2" placeholder="What to leave out"></textarea></label>
+                <div class="fields">
+                  <label><span>Seconds</span><input name="seconds" inputmode="numeric"></label>
+                  <label><span>Frames per second</span><input name="fps" inputmode="numeric"></label>
+                  <label><span>Aspect ratio</span><select name="aspect"></select></label>
+                  <label><span>Seed</span><input name="seed" inputmode="numeric" placeholder="Empty: random"></label>
+                  <label class="span"><span>First frame (optional)</span><input type="file" name="frame" accept="image/*"></label>
+                </div>
+                <p class="muted" id="vidreason" hidden></p>
+                <button class="btn imggo" type="submit" id="vidgo"><svg class="ic sm"><use href="#i-video"/></svg> Generate</button>
+                <div class="imgqrow"><button type="button" class="chip" id="vidqueued" hidden></button><button type="button" class="chip" id="vidcancel" hidden>Cancel</button></div>
+                <div id="vidqueue" hidden></div>
+              </form>
+              <div class="card" id="vidstage" hidden><b id="vidstatus"></b> <span class="pill" id="vidpct" hidden></span></div>
+              <div class="imggal"><div class="imggal-head"><p class="secthead">Gallery</p><span class="muted" id="vidcount"></span></div>
+              <p class="muted" id="vidempty" hidden>No videos yet.</p>
+              <div id="vidgallery"></div></div>
+            </div>
+          </section>
+
           <!-- ============================= SKILLS ============================= -->
           <section class="view spage" id="view-skills">
             <header class="vhead">
@@ -593,6 +631,7 @@
           <button class="tab on" data-open="view-chat"><svg class="ic"><use href="#i-chat"/></svg><span>Chat</span></button>
           <button class="tab" data-open="view-code"><svg class="ic"><use href="#i-code"/></svg><span>Code</span></button>
           <button class="tab" data-open="view-images"><svg class="ic"><use href="#i-image"/></svg><span>Images</span></button>
+          <button class="tab" data-open="view-videos"><svg class="ic"><use href="#i-video"/></svg><span>Video</span></button>
           <button class="tab" data-open="view-skills"><svg class="ic"><use href="#i-spark"/></svg><span>Skills</span></button>
           <button class="tab" data-open="view-settings"><svg class="ic"><use href="#i-gear"/></svg><span>Settings</span></button>
         </nav>
@@ -622,6 +661,7 @@
             <div class="navhead"><button data-fold>Creator suite <svg class="ic sm"><use href="#i-down"/></svg></button></div>
             <div class="navrows">
               <button class="drawer-item" data-open="view-images"><svg class="ic sm"><use href="#i-image"/></svg> Images</button>
+              <button class="drawer-item" data-open="view-videos"><svg class="ic sm"><use href="#i-video"/></svg> Video Generation</button>
               <button class="drawer-item" data-files><svg class="ic sm"><use href="#i-folder"/></svg> Files</button>
             </div>
           </div>
@@ -997,6 +1037,7 @@
   <symbol id="i-tools" viewBox="0 0 24 24"><path d="M14 5.5a4 4 0 105 5l-8 8-3.5-3.5z"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l8 4-8 4-8-4z"/><path d="M4 13l8 4 8-4"/></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3.5" y="6" width="12" height="12" rx="2.5"/><path d="M15.5 10.5l5-3v9l-5-3"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l5-5 4 4 2-2 3 3"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1116 0"/><path d="M12 13l4-3"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19c1.5-3.4 4-5 7-5s5.5 1.6 7 5"/></symbol>

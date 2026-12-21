@@ -58,7 +58,7 @@ test("a regular chat's header has the Browser button just left of the thinking t
 
 test("every screen's header starts with the Show the sidebar button, and the sidebar's header has the one that collapses it", () => {
   const views = html.match(/<section class="view[^"]*" id="view-[^"]+"/g);
-  assert.equal(views.length, 20);
+  assert.equal(views.length, 21);
   for (const v of views) {
     const id = v.match(/id="([^"]+)"/)[1], s = section(id);
     assert.match(s, /<header class="vhead">\s*<button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"\/>/, id);
@@ -135,4 +135,12 @@ test("the options sheet's Purpose: the Chat worker's purpose, a pick saves it fo
   const composer = readFileSync(new URL('../js/composer.js', import.meta.url), 'utf8');
   assert.match(composer, /api\.post\('\/api\/worker\/' \+ encodeURIComponent\(w\.role\) \+ '\/save', \{ fields: \{\}, purpose: e\.target\.value \}\)/);
   assert.match(composer, /\$\('#purposerow'\)\.classList\.toggle\('incode', !!e\.target\.closest\('#view-code'\)\)/);
+});
+
+test('the Video Generation page, its tab and drawer item, its icon and its script are in the page', () => {
+  assert.match(html, /<section class="view spage" id="view-videos">/);
+  assert.match(html, /<button class="tab" data-open="view-videos">/);
+  assert.match(html, /<button class="drawer-item" data-open="view-videos">/);
+  assert.match(html, /<symbol id="i-video"/);
+  assert.match(html, /<script type="module" src="js\/videos\.js"><\/script>/);
 });

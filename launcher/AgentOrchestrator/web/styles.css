@@ -1152,6 +1152,13 @@ html { background-color: #1E1E1E; }
   .drawer-top { padding-top: max(52px, calc(env(safe-area-inset-top) + 24px)); }
 }
 
+/* ============================== phone app: Video Generation ============================== */
+#vidsetup .btn, #vidsetup .chip, #vidtoken { margin-top: 8px; }
+.vidcard { margin-bottom: 12px; }
+.vidcard video, .msg video.vid { display: block; width: 100%; max-width: 560px; border-radius: var(--r-small); background: #000; }
+#vidgallery { display: block; }
+#vidqueue { margin-top: 8px; }
+
 /* ============================== phone app: Images ============================== */
 .imgsize { display: flex; align-items: center; gap: 4px; }
 .imgsize > select, .imgsize > input { flex: 1; min-width: 0; }

@@ -4,7 +4,7 @@
 import { api, apiUrl } from './api.js';
 import { h, icon } from './h.js';
 import { renderMarkdown } from './markdown.js';
-import { ago, longPress, todoFromTool, todoShown, todoRows } from './util.js';
+import { ago, longPress, todoFromTool, todoShown, todoRows, videoSrc } from './util.js';
 import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 
 /* ---------- the live reply: pure ---------- */
@@ -43,6 +43,17 @@ export function pictureLines(text) {
     else rest.push(line);
   }
   return { text: pictures.length ? rest.join('\n').trim() : String(text ?? ''), pictures };
+}
+// A reply's video lines (VideoGen.ChatResult: "Video generated and shown to the user. … Saved: path. Prompt: ..."): each becomes its
+// video; the rest of the text stays. videos: the saved paths in order.
+const VIDEO = /^Video generated and shown to the user\. .*? Saved: ([^\r\n]+?)\. Prompt: /;
+export function videoLines(text) {
+  const videos = [], rest = [];
+  for (const line of String(text ?? '').split('\n')) {
+    const m = VIDEO.exec(line.trim());
+    if (m) videos.push(m[1]); else rest.push(line);
+  }
+  return { text: videos.length ? rest.join('\n').trim() : String(text ?? ''), videos };
 }
 const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (Loading model…)
 // A picture being made (the `picture` events, or hello's `picture`): its card until `done` makes it the picture, or `end` drops it.
@@ -259,8 +270,11 @@ if (typeof document !== 'undefined') {
   };
   // A text's picture lines: the pictures (unless this reply shows them already) with their captions; the rest as Markdown.
   const withPictures = (text, shown = new Set()) => {
-    const { text: rest, pictures } = pictureLines(text);
+    const { text: noVideos, videos } = videoLines(text);
+    const { text: rest, pictures } = pictureLines(noVideos);
     const out = rest ? [md(rest)] : [];
+    for (const v of videos) out.push(h('video', { class: 'pic vid', controls: true, playsinline: true, preload: 'metadata', src: apiUrl(videoSrc(v)),
+      onerror: e => e.currentTarget.replaceWith(missing('video missing')) }));
     for (const p of pictures) {
       const src = p.path && picture(p.path);
       if (src && !shown.has(src)) { out.push(steady(src)); shown.add(src); }
