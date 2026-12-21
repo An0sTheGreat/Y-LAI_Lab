@@ -85,8 +85,11 @@ internal static class VideoGen
     public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots)
     {
         var roots = modelRoots.ToList();
-        return Models.Where(m => !roots.Any(r => new FileInfo(Path.Combine(r, m.Folder, m.Name)) is { Exists: true } f && f.Length == m.Size)).ToList();
+        return Models.Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
     }
+
+    // A link (a model moved to another drive) reports its own size, 0: look at what it points to.
+    private static FileInfo Real(FileInfo f) => f.LinkTarget is null ? f : f.ResolveLinkTarget(true) as FileInfo ?? f;
 
     // Where to look for the model files: the picked models folder, then the engine's own (a Desktop install's YAML base paths, or <ComfyUI>\models).
     public static IReadOnlyList<string> ModelRoots(VideoEngine e, string modelsFolder)
@@ -239,6 +242,11 @@ internal static class VideoGen
             var file = Path.Combine(root, "vae", audio.Name);
             using (var fs = File.Create(file)) fs.SetLength(audio.Size);
             Check(MissingModels([root]).Count == 4 && MissingModels([root]).All(m => m.Name != audio.Name), "missing models: an exact size counts");
+            var moved = Path.Combine(dir, audio.Name); // a model moved to another drive, a link left in its place
+            File.Move(file, moved);
+            try { File.CreateSymbolicLink(file, moved); } catch (IOException) { File.Move(moved, file); } catch (UnauthorizedAccessException) { File.Move(moved, file); } // no link rights: skip
+            Check(MissingModels([root]).Count == 4, "missing models: a link counts its target's size");
+            if (File.Exists(moved)) { File.Delete(file); File.Move(moved, file); }
             using (var fs = File.OpenWrite(file)) fs.SetLength(audio.Size - 1);
             Check(MissingModels([root]).Count == 5 && MissingModels([]).Count == 5, "missing models: a wrong size does not");
 
