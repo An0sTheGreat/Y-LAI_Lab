@@ -1071,6 +1071,7 @@ public partial class MainWindow
             c.Input.Clear();
         try
         {
+            await WaitForVideoAsync(LocalWorker(role) || ServerAgent(role)); // a video holds this PC's GPU: its restore brings the model back
             await RestoreNowAsync(); // pictures' wait still running: the model they displaced starts now
             if (ServerAgent(role))
                 await ReadyAgentAsync(role); // throws why not

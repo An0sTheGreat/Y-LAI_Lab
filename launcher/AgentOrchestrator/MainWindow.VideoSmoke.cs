@@ -27,7 +27,7 @@ public partial class MainWindow
         var clock = Stopwatch.StartNew();
         var (starts, stops, interruptedFirst) = (0, 0, false);
         var stoppedAt = TimeSpan.Zero;
-        var restores = new List<(TimeSpan At, bool Chat)>();
+        var restores = new List<(TimeSpan At, bool Chat, int Prompts)>();
         int Prompts() { lock (fake.Calls) return fake.Calls.Count(c => c == "/prompt"); }
         ComfyRunner Runner() => new(http)
         {
@@ -61,7 +61,7 @@ public partial class MainWindow
         _videoRunnerForSmoke = Runner;
         _videoRestoreForSmoke = chat =>
         {
-            restores.Add((clock.Elapsed, chat));
+            restores.Add((clock.Elapsed, chat, Prompts()));
             return Task.CompletedTask;
         };
         try
@@ -146,7 +146,46 @@ public partial class MainWindow
             if (cancelled is null || chatCancelled is null || stops != stopsBefore + 1 || !interruptedFirst || restores.Count != restoresBefore + 1 || !restores[^1].Chat)
                 return Fail($"cancel: thrown \"{cancelled}\"/\"{chatCancelled}\", stops {stops - stopsBefore}, interrupted first {interruptedFirst}, restores {restores.Count - restoresBefore}");
 
-            // 5. The window closing stops our own server at once.
+            // 5. [page A running, chat C, page B]: the run ends after C (one release, one restore, then C's Done), and B runs after.
+            fake.Pending = true;
+            (prompts, stopsBefore, restoresBefore) = (Prompts(), stops, restores.Count);
+            var startsBefore = starts;
+            var pageA = EnqueueVideo(Job("page A", 9), false);
+            if (!await Rendering(prompts))
+                return Fail("chat next: page A never posted its prompt");
+            var chatC = EnqueueVideo(Job("chat C", 10), true);
+            var pageB = EnqueueVideo(Job("page B", 11), false);
+            fake.Pending = false;
+            await pageA;
+            await chatC;
+            if (stops != stopsBefore + 1 || restores.Count != restoresBefore + 1 || !restores[^1].Chat || restores[^1].Prompts != prompts + 2 || pageB.IsCompleted)
+                return Fail($"chat next: at C's end stops {stops - stopsBefore}, restores {restores.Count - restoresBefore}, prompts at the restore {(restores.Count > restoresBefore ? restores[^1].Prompts - prompts : -1)} (2: A and C), B done {pageB.IsCompleted}");
+            await pageB;
+            if (starts != startsBefore + 2)
+                return Fail($"chat next: B on a new run: starts {starts - startsBefore}");
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+
+            // 6. A turn on this PC's GPU waits while a page video holds it, until the run has restored; a remote one doesn't.
+            fake.Pending = true;
+            (prompts, restoresBefore) = (Prompts(), restores.Count);
+            var held = EnqueueVideo(Job("held", 12), false);
+            if (!await Rendering(prompts))
+                return Fail("turn wait: the render never posted its prompt");
+            var turnWait = WaitForVideoAsync(true);
+            await Task.Delay(500);
+            if (turnWait.IsCompleted || !WaitForVideoAsync(false).IsCompleted)
+                return Fail($"turn wait: a local turn done {turnWait.IsCompleted} while the video renders, a remote one waited");
+            fake.Pending = false;
+            await held;
+            await turnWait;
+            if (restores.Count != restoresBefore + 1)
+                return Fail($"turn wait: the turn went on before the restore (restores {restores.Count - restoresBefore})");
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+
+            // 7. The window closing stops our own server at once.
+            fake.Pending = true;
             prompts = Prompts();
             var closing = EnqueueVideo(Job("closing", 8), false);
             if (!await Rendering(prompts))

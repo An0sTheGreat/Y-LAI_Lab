@@ -85,6 +85,19 @@ public partial class MainWindow
         catch (Exception x) { Log($"Video: ComfyUI did not stop: {x.Message}"); }
     }
 
+    // A turn on this PC's GPU (onThisGpu: a local, Strata or Basalt worker) waits while a video holds it; its model comes back with the
+    // video's restore. A turn's own generate_video can't wait on this: it runs after the turn started.
+    internal async Task WaitForVideoAsync(bool onThisGpu)
+    {
+        if (!onThisGpu || !_videoOnGpu)
+            return;
+        var (text, dot, shown) = (StatusText.Text, StatusDot.Fill, StatusPill.Visibility);
+        SetStatus("Waiting for the video to finish…", "#F7C873");
+        while (_videoOnGpu) // ponytail: the turn's Stop doesn't end this wait (no process yet); the video's Cancel does
+            await Task.Delay(250);
+        (StatusText.Text, StatusDot.Fill, StatusPill.Visibility) = (text, dot, shown);
+    }
+
     private async Task RunVideosAsync()
     {
         using var cts = _videoCts = new CancellationTokenSource();
@@ -92,13 +105,12 @@ public partial class MainWindow
         finally
         {
             _videoCts = null;
-            if (_videoQueue.Count > 0) // queued after a Cancel took the rest: a new run
+            if (_videoQueue.Count > 0) // the page's videos after a chat's, or queued after a Cancel took the rest: a new run
                 _ = RunVideosAsync();
             VideoChanged?.Invoke();
         }
     }
 
-    // ponytail: a chat's video waits for page videos queued behind it (one release per run); hand the GPU back between them if that bites.
     private async Task RunVideoSegmentAsync(CancellationToken ct)
     {
         var runner = _videoRunnerForSmoke?.Invoke() ?? new ComfyRunner(VideoHttp);
@@ -137,6 +149,8 @@ public partial class MainWindow
                 else
                     next.Done.TrySetResult(mp4);
                 SetVideoState(100, "Done");
+                if (saved.Count > 0 && _videoQueue.Count > 0 && !_videoQueue[0].ForChat)
+                    break; // a chat's video is saved: its model comes back now, the page's videos go on in a new run
             }
         }
         catch (Exception x)
