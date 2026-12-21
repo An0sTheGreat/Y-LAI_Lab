@@ -1009,7 +1009,7 @@ internal static class Markdown
         {
             var mp4 = Path.Combine(videos, "a fox.mp4");
             File.WriteAllBytes(mp4, [0, 0, 0, 0]);
-            var line = VideoGen.ChatResult(new("a fox", "", null, 10, 24, 5, "16:9"), 0, 0, mp4);
+            var line = VideoGen.ChatResult(new("a fox", "", null, 10, 24, 5, "16:9", 1.0), 0, 0, mp4);
             static IEnumerable<DependencyObject> Tree(DependencyObject root) => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>().SelectMany(Tree).Prepend(root);
             IEnumerable<DependencyObject> Shown(FlowDocument d) => d.Blocks.OfType<BlockUIContainer>().SelectMany(b => Tree(b.Child));
             var playing = ToDocument("Here it is:\n\n" + line + "\n\nEnjoy.", 14);

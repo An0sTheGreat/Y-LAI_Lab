@@ -50,7 +50,7 @@ public partial class MainWindow
                 }));
             },
         };
-        static VideoJob Job(string prompt, long seed) => new(prompt, "", null, 5, 24, seed, "16:9");
+        static VideoJob Job(string prompt, long seed) => new(prompt, "", null, 5, 24, seed, "16:9", 1.0);
         async Task<bool> Rendering(int prompts) // the render has posted its prompt and is polling the history
         {
             for (var i = 0; i < 100 && Prompts() <= prompts; i++)
@@ -438,7 +438,7 @@ public partial class MainWindow
                 return Fail("the gallery doesn't list the fake video with its sidecar's prompt");
 
             // a page's job, once saved, is on the stage and in the gallery (no click on its tile)
-            var made = await EnqueueVideo(new VideoJob("a new tab cat", "", null, 5, 24, 77, "16:9"), false);
+            var made = await EnqueueVideo(new VideoJob("a new tab cat", "", null, 5, 24, 77, "16:9", 1.0), false);
             if (_vidShown != made || _vidPlayer.Source != new Uri(made) || Find<StackPanel>("VideosGallery")?.Children.OfType<Border>().Any(b => b.Tag as string == made) != true)
                 return Fail($"the new video isn't on the stage: shown \"{_vidShown}\", made \"{made}\"");
             for (var i = 0; i < 40 && VideoBusy; i++)

@@ -29,7 +29,7 @@ public sealed class VideoGenSettings
     public double Megapixels { get; set; } = 1.0; // Quality: the video's size (node 413:409), 0.25-2.0
 }
 
-internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels = 1.0);
+internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels);
 internal sealed record VideoModelFile(string Name, string Folder, long Size);
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
 internal sealed record VideoEngine(string Python, string MainPy, string? ModelPathsYaml, string Source);
@@ -242,17 +242,17 @@ internal static class VideoGen
         var t = LoadTemplate();
         Check(!t.ToJsonString().Contains("gemma4_e2b") && t["398:364"]!["inputs"]!["text"]!.ToJsonString() == """["398:376",0]""", "template: enhance branch gone");
         Check((string)t["398:376"]!["inputs"]!["value"]! == "" && (string)t["395"]!["inputs"]!["image"]! == "first-frame.png", "template: cleaned");
-        var w = FillWorkflow(t, new("a fox runs", "blur", @"C:\x\f.png", 7, 30, 123, "16:9"), "up.png", "y-lai/v1");
+        var w = FillWorkflow(t, new("a fox runs", "blur", @"C:\x\f.png", 7, 30, 123, "16:9", 1.0), "up.png", "y-lai/v1");
         Check((string)w["398:376"]!["inputs"]!["value"]! == "a fox runs" && (string)w["398:373"]!["inputs"]!["text"]! == "blur" && (string)w["395"]!["inputs"]!["image"]! == "up.png", "fill: prompt, negative, image");
         Check((int)w["398:362"]!["inputs"]!["value"]! == 7 && (int)w["398:361"]!["inputs"]!["value"]! == 30 && (long)w["398:339"]!["inputs"]!["noise_seed"]! == 123 && (long)w["398:338"]!["inputs"]!["noise_seed"]! == 123, "fill: seconds, fps, seed");
         Check((string)w["75"]!["inputs"]!["filename_prefix"]! == "y-lai/v1" && (bool)w["398:363"]!["inputs"]!["value"]! == false, "fill: prefix, image to video");
-        var tv = FillWorkflow(t, new("sky", "", null, 5, 24, 1, "9:16"), null, "p");
+        var tv = FillWorkflow(t, new("sky", "", null, 5, 24, 1, "9:16", 1.0), null, "p");
         Check((bool)tv["398:363"]!["inputs"]!["value"]! && (string)tv["395"]!["class_type"]! == "EmptyImage" && (int)tv["395"]!["inputs"]!["width"]! == 1080 && (int)tv["395"]!["inputs"]!["height"]! == 1920, "fill: text to video");
-        Check(FillWorkflow(t, new("p", "", null, 99, 24, 1, "16:9"), null, "p")["398:362"]!["inputs"]!["value"]!.GetValue<int>() == MaxSeconds, "fill: seconds capped");
-        Check((long)FillWorkflow(t, new("p", "", null, 5, 24, -1, "16:9"), null, "p")["398:339"]!["inputs"]!["noise_seed"]! >= 0, "fill: random seed");
+        Check(FillWorkflow(t, new("p", "", null, 99, 24, 1, "16:9", 1.0), null, "p")["398:362"]!["inputs"]!["value"]!.GetValue<int>() == MaxSeconds, "fill: seconds capped");
+        Check((long)FillWorkflow(t, new("p", "", null, 5, 24, -1, "16:9", 1.0), null, "p")["398:339"]!["inputs"]!["noise_seed"]! >= 0, "fill: random seed");
         Check(!t.ToJsonString().Contains("a fox runs"), "fill: template untouched");
         double Mp(double mp) => FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", mp), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>();
-        Check(FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9"), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>() == 1.0 && Mp(1.5) == 1.5 && Mp(3) == 2.0 && Mp(0.1) == 0.25, "fill: megapixels, clamped");
+        Check(FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>() == 1.0 && Mp(1.5) == 1.5 && Mp(3) == 2.0 && Mp(0.1) == 0.25, "fill: megapixels, clamped");
         Check(System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>("""{"Seconds":5}""")!.Megapixels == 1.0, "settings: an old file's Quality is 1.0 MP");
         Check(ScaledSize(1920, 1080, 1.0) == (1344, 768) && ScaledSize(1080, 1920, 1.0) == (768, 1344), "scaled size: 1 MP of 16:9 is 1344x768");
         Check(EstimateVramGb(2.0, 10, 24) > EstimateVramGb(1.0, 10, 24) && EstimateVramGb(1.0, 20, 24) > EstimateVramGb(1.0, 10, 24), "vram estimate grows with quality and duration");
@@ -320,7 +320,7 @@ internal static class VideoGen
         Check(args[0] == @"C:\c\main.py" && args.IndexOf("--use-sage-attention") < args.LastIndexOf("--port") && args[args.LastIndexOf("--port") + 1] == "8199" && args.Contains("--disable-auto-launch") && args.Contains("127.0.0.1"), "server args: user first, app last");
         Check(ServerArgs(new("py.exe", "m.py", null, "folder"), "--x \"a b\"", 1, "i", "o", "y").Contains("a b"), "server args: quoted user value");
         Check(ModelPathsYaml(@"D:\models").Contains(@"base_path: D:\models") && ModelPathsYaml(@"D:\models").Contains("latent_upscale_models: latent_upscale_models"), "model paths yaml");
-        var line = ChatResult(new("a fox", "", null, 10, 24, 5, "16:9"), 1344, 768, @"C:\v\a.mp4");
+        var line = ChatResult(new("a fox", "", null, 10, 24, 5, "16:9", 1.0), 1344, 768, @"C:\v\a.mp4");
         Check(line.StartsWith("Video generated and shown to the user.") && ResultVideo(line) == @"C:\v\a.mp4" && ResultVideo("hello") is null, "chat result line");
     }
 }

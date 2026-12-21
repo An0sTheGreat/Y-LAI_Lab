@@ -323,7 +323,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 throw new InvalidOperationException($"ComfyUI client self-test: {what}");
         }
         // the step a /ws message shows: a node's title, else its class (text to video's blank first frame has none); a progress message's step
-        var steps = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", null, 5, 24, 42, "16:9"), null, "yl-video");
+        var steps = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", null, 5, 24, 42, "16:9", 1.0), null, "yl-video");
         static JsonNode Ws(string json) => JsonNode.Parse(json)!;
         Check(StepOf(Ws("""{"type":"executing","data":{"node":"398:384","prompt_id":"p"}}"""), steps, "") is ("Load Diffusion Model", null), "executing names the node's title");
         Check(StepOf(Ws("""{"type":"executing","data":{"node":"395"}}"""), steps, "") is ("EmptyImage", null), "a node without a title: its class_type");
@@ -343,7 +343,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 var srv = new ComfyServer($"http://127.0.0.1:{fake.Port}", false, () => Task.CompletedTask);
                 var frame = Path.Combine(dir, "frame.png");
                 File.WriteAllBytes(frame, [1, 2, 3]);
-                var workflow = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", frame, 5, 24, 42, "16:9"), "frame.png", "yl-video");
+                var workflow = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", frame, 5, 24, 42, "16:9", 1.0), "frame.png", "yl-video");
 
                 // a render with a first frame: upload, prompt, history, view; the mp4 and its sidecar land in the folder
                 var mp4 = await runner.RenderAsync(srv, workflow, frame, dir, new Null<(double, string)>(), CancellationToken.None);
