@@ -747,6 +747,7 @@ internal static class Markdown
 
     // Where a picture's click opens it full size (the window's viewer); null: the default app.
     public static Action<string>? OpenPicture;
+    public static Action<string, FrameworkElement>? EditPicture; // set: a reply's picture has an "Edit this" button (the button, to find its conversation)
     private static readonly string[] PictureTypes = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"];
     private static readonly Dictionary<(string Path, DateTime Changed), System.Windows.Media.Imaging.BitmapImage> Pictures = new();
 
@@ -802,8 +803,17 @@ internal static class Markdown
             else
                 Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         };
-        return image;
+        if (EditPicture is null)
+            return image;
+        // ClickMode.Press: the reply's RichTextBox would take a release, as with the picture above
+        var edit = new Button { Content = "Edit this", ClickMode = ClickMode.Press, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 0, 6),
+            HorizontalAlignment = HorizontalAlignment.Left, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Attach this picture to a message that asks for an edit" };
+        edit.SetResourceReference(FrameworkElement.StyleProperty, "GhostButton");
+        edit.Click += (_, _) => EditPicture?.Invoke(path, edit);
+        return new StackPanel { Children = { image, edit } };
     }
+
+    private static Image? Pic(UIElement e) => e as Image ?? (e as Panel)?.Children.OfType<Image>().FirstOrDefault();
 
     // links: false inside a link's own text, which would otherwise match itself again (a bare URL is its own label) and
     // recurse until the stack overflows.
@@ -907,18 +917,29 @@ internal static class Markdown
             using (var file = File.Create(png))
                 encoder.Save(file);
             var shown = ToDocument($"![Key art]({new Uri(png).AbsoluteUri.Replace("%20", " ")})\n\nand ![plain]({png}) ![web](https://example.com/a.png) ![gone](C:\\nope\\x.png)", 14);
-            var pictures = shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().Count(c => c.Child is Image);
+            var pictures = shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().Count(c => Pic(c.Child) is not null);
             if (pictures != 2 || !PlainText(shown).Contains("web") || !PlainText(shown).Contains("gone"))
                 throw new InvalidOperationException($"Markdown pictures: {pictures} shown, text '{PlainText(shown).Trim()}'");
             // a press opens it full size and is kept from the RichTextBox (which would start a selection and swallow the release)
             var opened = "";
-            var (before, picture) = (OpenPicture, shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().First().Child);
+            var (before, picture) = (OpenPicture, shown.Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().Select(c => Pic(c.Child)!).First());
             OpenPicture = path => opened = path;
             var press = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent };
             try { picture.RaiseEvent(press); }
             finally { OpenPicture = before; }
             if (opened != png || !press.Handled)
                 throw new InvalidOperationException($"Markdown pictures: a press opened '{opened}', handled {press.Handled}");
+            // with EditPicture set, the picture comes with an "Edit this" button that hands over its file
+            var (editBefore, edited) = (EditPicture, "");
+            EditPicture = (path, _) => edited = path;
+            try
+            {
+                var button = ((StackPanel)ToDocument($"![a]({png})", 14).Blocks.OfType<Paragraph>().SelectMany(p => All(p.Inlines)).OfType<InlineUIContainer>().First().Child).Children.OfType<Button>().Single();
+                button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            }
+            finally { EditPicture = editBefore; }
+            if (edited != png)
+                throw new InvalidOperationException($"Markdown pictures: Edit this handed over '{edited}'");
         }
         finally { Directory.Delete(folder, true); }
         // emoji become colour images in a heading, a list item, a table cell, bold text and a quote; code keeps them as text

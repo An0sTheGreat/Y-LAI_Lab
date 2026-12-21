@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Pictures in a chat or Code chat have an "Edit this" button: it attaches the picture to your next message and starts it with "Edit this picture: ", so you only type the change.
+
 ## 623cb02 — 2026-12-20
 ### Desktop App
 - The Effort picker now offers the levels more models take: GGUFs whose chat template names its own levels (Muse Glimmer: low to xhigh), new custom workers before their first run, and Basalt packs without a template (Mistral 5 Nano: low, high, max).

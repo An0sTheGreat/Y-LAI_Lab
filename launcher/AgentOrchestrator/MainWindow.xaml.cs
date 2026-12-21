@@ -132,6 +132,14 @@ public partial class MainWindow : Window
         RefreshProfile();
         Markdown.OpenLink = OpenLink;
         Markdown.OpenPicture = path => ShowImage(path); // a reply's inline picture, full size
+        Markdown.EditPicture = (path, from) => // attached to the message being written, with an edit request to finish
+        {
+            var c = _code.Panel.IsAncestorOf(from) ? _code : _chat;
+            Attach(c, path);
+            if (c.Input.Text.Length == 0)
+                c.Input.Text = "Edit this picture: ";
+            c.Input.CaretIndex = c.Input.Text.Length;
+        };
         if (_settings.BrowserOpen)
             OpenBrowser(null);
         InitSyncApply(); // MainWindow.SyncApply.cs: after the start's own saves (migrations), which are not edits to sync
