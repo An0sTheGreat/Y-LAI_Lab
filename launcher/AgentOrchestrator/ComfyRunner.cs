@@ -403,6 +403,7 @@ internal sealed class FakeComfy : IDisposable
     public string? ExecutionError { get; set; }
     public JsonObject? LastPrompt { get; private set; }
     public JsonObject? Outputs { get; set; } // the history's outputs; null: one SaveVideo mp4
+    public bool Pending { get; set; } // the history doesn't have the job yet: a render that never ends (until cancelled)
 
     public FakeComfy()
     {
@@ -443,7 +444,7 @@ internal sealed class FakeComfy : IDisposable
             body = await reader.ReadToEndAsync().ConfigureAwait(false);
         if (path == "/prompt" && !FailPrompt)
             LastPrompt = JsonNode.Parse(body)?["prompt"] as JsonObject;
-        var history = ExecutionError is { } error
+        var history = Pending ? new JsonObject() : ExecutionError is { } error
             ? new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject(), ["status"] = new JsonObject { ["status_str"] = "error", ["completed"] = false,
                 ["messages"] = new JsonArray(new JsonArray("execution_error", new JsonObject { ["node_type"] = "SamplerCustomAdvanced", ["exception_message"] = error })) } } }
             : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = Outputs?.DeepClone() ?? new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(

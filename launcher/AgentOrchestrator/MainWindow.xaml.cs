@@ -6946,6 +6946,7 @@ public partial class MainWindow : Window
         Chatterbox.Shutdown(); // the Chatterbox engine, if a voice loaded it
         CancelImageGen();
         StopImageServer();
+        StopVideoServer(); // our own ComfyUI must not outlive the app
         StopLocalServer();
         FlushPendingRecords(); // synced worker records held while the cards were busy (MainWindow.SyncApply.cs)
         _settings.Save();

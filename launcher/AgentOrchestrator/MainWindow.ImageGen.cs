@@ -1288,7 +1288,7 @@ public partial class MainWindow
         if (_restoreTimer is not { IsEnabled: true } timer)
             return;
         timer.Stop();
-        if (ImageBusy)
+        if (ImageBusy || _videoOnGpu) // a video holding the GPU restores it when done
             return;
         await RestoreAfterImageAsync(chat: true);
         if (!ImageBusy) // a chat's picture is not kept, even with Keep both on: the GPU back for the chat model
@@ -2196,13 +2196,14 @@ public partial class MainWindow
 
     private async Task<bool> StartImageServerAsync(List<string> context, CancellationToken ct)
     {
+        while (_videoOnGpu) // one GPU job at a time: a video holds it (MainWindow.VideoQueue.cs)
+        {
+            ImageStatus("Waiting for the video to finish…", indeterminate: true);
+            await Task.Delay(250, ct);
+        }
         if (_sdServer is { HasExited: false } && _sdContext.SequenceEqual(context))
             return false;
-        if (_strataState != "off" && _settings.ShareHost.Length == 0)
-            _restoreStrata ??= (_settings.StrataVision, _settings.StrataProjection, _strataContextSize);
-        if (_basaltState != "off" && _settings.ShareHost.Length == 0)
-            _restoreBasalt ??= (_basaltPack.Length > 0 ? _basaltPack : BasaltDefaultPack(Basalt.FindPacks(BasaltModelsDir)), _settings.BasaltVision, _basaltContextSize); // found running, not started here: the saved pack, else the first
-        await GpuMakeWayAsync("an image model");
+        await PushOffGpuAsync("an image model");
         StopImageServer();
         ImageStatus("Loading…", indeterminate: true);
         using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
@@ -2277,6 +2278,16 @@ public partial class MainWindow
             StopImageServer(); // cancelled while loading: nothing loaded to keep
             throw;
         }
+    }
+
+    // A GPU job (a picture's model, a video) pushes Strata and Basalt off this PC's GPU, remembered for RestoreAfterImageAsync.
+    private async Task PushOffGpuAsync(string why)
+    {
+        if (_strataState != "off" && _settings.ShareHost.Length == 0)
+            _restoreStrata ??= (_settings.StrataVision, _settings.StrataProjection, _strataContextSize);
+        if (_basaltState != "off" && _settings.ShareHost.Length == 0)
+            _restoreBasalt ??= (_basaltPack.Length > 0 ? _basaltPack : BasaltDefaultPack(Basalt.FindPacks(BasaltModelsDir)), _settings.BasaltVision, _basaltContextSize); // found running, not started here: the saved pack, else the first
+        await GpuMakeWayAsync(why);
     }
 
     // Idempotent; stops only the sd-server this app started (its own process).
