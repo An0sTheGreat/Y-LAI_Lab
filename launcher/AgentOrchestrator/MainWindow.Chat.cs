@@ -541,34 +541,52 @@ public partial class MainWindow
 
     // Load models (the title bar's top left): a menu to load one worker's model now, before the first message, so a 3-model,
     // 2-model or Lead-only setup has the model it is about to use ready; and Unload all models. Greyed out while working.
+    // Shown in a popover like Strata's and Basalt's (PopoverCard), just below the title bar.
+    private Popup? _loadModelsPopover;
+    private DateTime _loadModelsClosedAt;
+
     private void LoadModels_Click(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu { PlacementTarget = LoadModelsButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        if (DateTime.UtcNow - _loadModelsClosedAt < TimeSpan.FromMilliseconds(400)) // the press that closed it: its release must not reopen it
+            return;
+        var rows = new StackPanel();
+        var card = PopoverCard("Load models");
+        card.Width = 260;
+        card.Child = rows;
+        var popup = new Popup { Child = card, PlacementTarget = LoadModelsButton, Placement = PlacementMode.Bottom, AllowsTransparency = true,
+            StaysOpen = false, PopupAnimation = PopupAnimation.Fade, VerticalOffset = BelowTitleBar(LoadModelsButton) };
+        void Row(string text, Action click, bool enabled = true)
+        {
+            var b = new Button { Content = text, Style = (Style)FindResource("GhostButton"), HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(-10, 0, -10, 0), IsEnabled = enabled };
+            b.Click += (_, _) => { popup.IsOpen = false; click(); };
+            rows.Children.Add(b);
+        }
+        rows.Children.Add(new TextBlock { Text = "LOAD MODELS", Style = (Style)FindResource("SectionHeader"), Margin = new Thickness(0, 0, 0, 8) });
         foreach (var role in Roles)
         {
-            var card = CardFor(role);
+            var card2 = CardFor(role);
             // a worker not set up (its tab hidden) or VOICE on the Lead's model has nothing of its own to load: not listed
-            if (role != "planner" && (card is null || card.Hidden || LauncherLogic.FollowerRoles.Contains(role) && card.FollowsMain))
+            if (role != "planner" && (card2 is null || card2.Hidden || LauncherLogic.FollowerRoles.Contains(role) && card2.FollowsMain))
                 continue;
-            var item = new MenuItem { Header = $"Load {card?.Title ?? role.ToUpperInvariant()}" };
-            item.Click += (_, _) => Forget(LoadRoleAsync(role, card?.Title ?? role.ToUpperInvariant()));
-            menu.Items.Add(item);
+            var title = card2?.Title ?? role.ToUpperInvariant();
+            Row($"Load {title}", () => Forget(LoadRoleAsync(role, title)));
         }
         // custom workers: the engine's --load-role takes a custom worker id as well
         var custom = _cards.Where(c => c.IsCustom).ToList();
         if (custom.Count > 0)
-            menu.Items.Add(new Separator());
-        foreach (var card in custom)
+            rows.Children.Add(PopoverLine());
+        foreach (var c in custom)
+            Row($"Load {c.Title}", () => Forget(LoadRoleAsync(c.Role, c.Title)));
+        rows.Children.Add(PopoverLine());
+        Row("Unload all models", () => UnloadModels_Click(LoadModelsButton, new RoutedEventArgs()), AnythingLoaded);
+        popup.Closed += (_, _) =>
         {
-            var item = new MenuItem { Header = $"Load {card.Title}" };
-            item.Click += (_, _) => Forget(LoadRoleAsync(card.Role, card.Title));
-            menu.Items.Add(item);
-        }
-        menu.Items.Add(new Separator());
-        var unload = new MenuItem { Header = "Unload all models", IsEnabled = AnythingLoaded };
-        unload.Click += UnloadModels_Click;
-        menu.Items.Add(unload);
-        menu.IsOpen = true;
+            if (Mouse.LeftButton == MouseButtonState.Pressed)
+                _loadModelsClosedAt = DateTime.UtcNow;
+        };
+        _loadModelsPopover = popup;
+        popup.IsOpen = true;
     }
 
     private string? _loadingRole; // the role Load models is loading; null: none

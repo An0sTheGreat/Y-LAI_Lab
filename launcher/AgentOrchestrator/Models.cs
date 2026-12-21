@@ -19,7 +19,7 @@ internal sealed class RoleCard : INotifyPropertyChanged
     {
         Role = role;
         IsCustom = custom;
-        _title = title ?? (role == "planner" ? "LEAD" : role.ToUpperInvariant());
+        _title = title ?? DefaultTitle(role);
     }
 
     // The planner's tab: the built-in roles it currently covers ("Planner · Implementer · Reviewer"); "" on other tabs.
@@ -34,7 +34,9 @@ internal sealed class RoleCard : INotifyPropertyChanged
     public string Role { get; }
     public bool IsCustom { get; }
     public bool IsBuiltIn => !IsCustom;
-    public string Title { get => _title; set => Set(ref _title, IsCustom ? value : _title); }
+    public string Title { get => _title; set => Set(ref _title, value); } // a built-in worker can be renamed too: its Role stays what the workflow uses
+    // A built-in worker's own name before any rename (LEAD, VOICE, IMPLEMENTER...).
+    public static string DefaultTitle(string role) => role == "planner" ? "LEAD" : role.ToUpperInvariant();
     // The worker tab whose settings the column shows (MainWindow.WorkerTabs.cs); a selected tab stays shown even when Hidden.
     public bool IsSelected { get => _selected; set => Set(ref _selected, value); }
     // Collapsed in the worker panel (MainWindow.RefreshCardVisibility: an implementer or reviewer not added).

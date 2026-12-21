@@ -1847,7 +1847,7 @@ internal static class LauncherLogic
         title = title.Trim();
         if (title.Length == 0)
             return "Enter a title.";
-        if (ReservedTitles.Contains(title, StringComparer.OrdinalIgnoreCase))
+        if (ReservedTitles.Contains(title, StringComparer.OrdinalIgnoreCase) && !title.Equals(RoleCard.DefaultTitle(selfId), StringComparison.OrdinalIgnoreCase)) // a built-in may take its own name back
             return $"\"{title}\" is reserved for a built-in worker. Choose another title.";
         if (workers.Any(w => w.Id != selfId && string.Equals(w.Title.Trim(), title, StringComparison.OrdinalIgnoreCase)))
             return $"Another worker is already titled \"{title}\".";
@@ -3241,6 +3241,9 @@ internal static class LauncherLogic
             if (TitleProblem("reviewer", "a", peers) is null || TitleProblem(" Planner ", "a", peers) is null || TitleProblem("IMPLEMENTER", "a", peers) is null ||
                 TitleProblem("TESTER", "b", peers) is null || TitleProblem("  ", "a", peers) is null || TitleProblem("tester", "a", peers) is not null || TitleProblem("Docs", "a", peers) is not null)
                 throw new InvalidOperationException("Custom worker title validation failed.");
+            if (TitleProblem("Lead", "planner", peers) is not null || TitleProblem("voice", "voice", peers) is not null || TitleProblem("LEAD", "voice", peers) is null ||
+                TitleProblem("Narrator", "voice", peers) is not null || TitleProblem("tester", "planner", peers) is null)
+                throw new InvalidOperationException("Built-in worker rename: a built-in takes a new name or its own back, never another's.");
             var run = new System.Windows.Documents.Run("12 tokens");
             var tokens = new System.Windows.Controls.TextBlock();
             tokens.Inlines.Add(run);

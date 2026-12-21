@@ -5804,7 +5804,9 @@ public partial class MainWindow : Window
         string[] order = AppSettings.Unified ? ["planner", "partner", "voice", "implementer", "reviewer"] : Roles;
         foreach (var w in order.Select(r => saved.FirstOrDefault(x => x.Id == r && !x.Custom) ?? new WorkerSetting { Id = r }).Concat(saved.Where(x => x.Custom)))
         {
-            var card = new RoleCard(w.Id, w.Custom ? w.Title : null, w.Custom) { ModelId = w.ModelId, ModelVariant = w.ModelVariant, Config = w.Clone() };
+            // a built-in's saved name (a rename); an old save's PLANNER, LEAD and such is its default name
+            var title = w.Custom ? w.Title : w.Title.Trim().Length > 0 && !LauncherLogic.ReservedTitles.Contains(w.Title.Trim(), StringComparer.OrdinalIgnoreCase) ? w.Title.Trim() : null;
+            var card = new RoleCard(w.Id, title, w.Custom) { ModelId = w.ModelId, ModelVariant = w.ModelVariant, Config = w.Clone() };
             if (w.Custom && w.Remote is not null)
                 card.SetModel(LauncherLogic.RemoteModelInfo(w.Remote.Model));
             else if (w.Custom && w.ModelId is not null)
@@ -6354,7 +6356,7 @@ public partial class MainWindow : Window
         }
     }
 
-    // Same rules as the standard card's title box: custom workers only, at most 32 characters, never empty,
+    // Same rules as the standard card's title box: at most 32 characters, never empty,
     // never a reserved built-in title or another worker's title. Returns the problem (nothing changed) or null.
     private string? RenameTo(RoleCard card, string title)
     {

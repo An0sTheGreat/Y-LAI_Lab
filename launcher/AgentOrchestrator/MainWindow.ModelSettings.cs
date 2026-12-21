@@ -657,6 +657,14 @@ public partial class MainWindow
                 panel.Children.Add(part);
         }
 
+        if (!card.IsCustom) // a built-in worker's name: only what the app shows; its role and workflow stay the same
+        {
+            var namePanel = Section("Worker", $"This worker's name in the app. It keeps the {RoleCard.DefaultTitle(card.Role)} worker's job.");
+            nameBox = Box(card.Title, "Name");
+            nameBox.MaxLength = 32;
+            namePanel.Children.Add(new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { Label("Name"), nameBox, (fieldErrors["Name"] = ErrorLine()) } });
+        }
+
         TextBox? chatPrompt = null;
         var promptEdits = new List<(string File, TextBox Box)>(); // the editable workflow prompts (PromptEditor)
         if (!card.IsCustom)
@@ -1750,6 +1758,15 @@ public partial class MainWindow
                 return true;
             }
 
+            if (nameBox!.Text.Trim() != card.Title) // a built-in's rename: checked and saved first
+            {
+                if (RenameTo(card, nameBox.Text) is { } nameProblem)
+                {
+                    ShowErrors(new() { ["Name"] = nameProblem });
+                    return false;
+                }
+                Log($"Worker renamed: {card.Title}");
+            }
             if (!SavePromptOverrides(promptEdits))
             {
                 ShowErrors(new() { [""] = "A prompt could not be saved: see the log." });
