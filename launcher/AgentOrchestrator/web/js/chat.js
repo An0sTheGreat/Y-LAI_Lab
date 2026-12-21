@@ -59,7 +59,7 @@ export function videoLines(text) {
 // (gen) already used it (the same media twice in one draw gets its own) or `fresh`; `make()`'s result is cached when `keep(el)`.
 export function reuse(cache, key, gen, make, fresh = false, keep = () => true) {
   let el = cache.get(key);
-  if (!el || el.dataset.gen === String(gen) || fresh) { el = make(); if (keep(el)) cache.set(key, el); }
+  if (!el || String(el.dataset.gen) === String(gen) || fresh) { el = make(); if (keep(el)) cache.set(key, el); }
   el.dataset.gen = gen;
   return el;
 }
