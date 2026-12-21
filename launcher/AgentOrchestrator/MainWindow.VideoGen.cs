@@ -445,7 +445,7 @@ public partial class MainWindow
         if (busy)
         {
             (_vidProgress.IsIndeterminate, _vidProgress.Value) = (percent <= 0, percent);
-            _vidStatus.Text = status;
+            _vidStatus.Text = percent > 0 ? $"{status} · {percent:0}%" : status;
         }
         else if (_vidSetupCts is null && status.Length > 0)
             _vidStatus.Text = status;
@@ -464,11 +464,20 @@ public partial class MainWindow
         }
         try
         {
-            var mp4 = await EnqueueVideo(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect), false);
-            _vidShown = mp4;
-            RefreshVideoGallery();
+            await EnqueueVideo(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect), false); // the queue shows it (ShowNewVideo)
         }
         catch (ComfyException) { } // the status line shows it (the queue's state)
+    }
+
+    // A page's video (this tab's or the web app's) was saved: the stage shows it, the gallery lists it; it plays only with the page in view.
+    private void ShowNewVideo(string mp4)
+    {
+        if (_vidPlayer is null)
+            return;
+        ShowVideo(mp4);
+        if (VideosView.Visibility != Visibility.Visible)
+            ((Action<bool>)_vidPlayer.Tag)(false);
+        RefreshVideoGallery();
     }
 
     // A setup step (install, model download, Sage Attention): one at a time, its progress in the bar and status, Cancel stops it.

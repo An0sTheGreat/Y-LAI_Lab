@@ -219,7 +219,7 @@ public partial class MainWindow
                 },
             };
             var starting = EnqueueVideo(Job("starting", 13), false);
-            for (var i = 0; i < 100 && VideoState.Status != "Starting ComfyUI…"; i++)
+            for (var i = 0; i < 100 && VideoState.Status != "Starting ComfyUI server…"; i++)
                 await Task.Delay(50);
             await Task.Delay(100);
             StopVideoServer();
@@ -250,6 +250,50 @@ public partial class MainWindow
                 var saved = LauncherLogic.ShownReply(turnReply.Earlier, "Here it is.") ?? "";
                 if (!saved.Split("\n\n").Any(l => VideoGen.ResultVideo(l) is { } v && File.Exists(v)) || turnReply.Content.Children.Count != 1)
                     return Fail($"parked reply: saved text \"{saved}\", {turnReply.Content.Children.Count} elements in the reply");
+                for (var i = 0; i < 40 && VideoBusy; i++)
+                    await Task.Delay(50);
+
+                // 7d. A chat video's steps and card: the status passes through the server's start, a node's title and its step; the reply
+                //     holds a card in the video's shape (9:16) until the player takes its place; a failed video leaves no card.
+                var statuses = new List<string>();
+                void Record() { if (statuses.Count == 0 || statuses[^1] != VideoState.Status) statuses.Add(VideoState.Status); }
+                FrameworkElement? Card(ChatReply r) => r.Content.Children.OfType<FrameworkElement>().FirstOrDefault(e => e.Tag is "PendingVideoCard");
+                VideoChanged += Record;
+                fake.Steps = true;
+                try
+                {
+                    var stepReply = Reply();
+                    fake.Pending = true;
+                    using var tall = System.Text.Json.JsonDocument.Parse("""{"id":"v2","prompt":"a tall cat","seconds":5,"aspect":"9:16"}""");
+                    var making = AnswerVideoAsync(tall.RootElement.Clone(), asker);
+                    TextBlock? Line(string tag) => Card(stepReply) is { } c ? SmokeFind<TextBlock>(c, t => t.Tag as string == tag) : null;
+                    for (var i = 0; i < 100 && Line("PendingVideoStep")?.Text.Contains("Step 1/2") != true; i++)
+                        await Task.Delay(50);
+                    var field = Card(stepReply) is { } shown ? SmokeFind<Border>(shown, b => b.Tag as string == "PendingVideo") : null;
+                    if (field?.Height != PictureShape(1080, 1920).Height || Line("PendingVideoStep")?.Text.Contains("Step 1/2") != true ||
+                        Line("PendingVideoStatus")?.Text.StartsWith("Making a video", StringComparison.Ordinal) != true || stepReply.Status.Visibility == Visibility.Visible)
+                        return Fail($"the video's card: height {field?.Height}, step \"{Line("PendingVideoStep")?.Text}\", top \"{Line("PendingVideoStatus")?.Text}\", status line {stepReply.Status.Visibility}");
+                    fake.Pending = false;
+                    await making;
+                    if (Card(stepReply) is not null || stepReply.Content.Children.Count != 1)
+                        return Fail($"the player in the card's place: card left {Card(stepReply) is not null}, {stepReply.Content.Children.Count} elements");
+                    if (!statuses.Contains("Starting ComfyUI server…") || !statuses.Contains("Load Diffusion Model") || !statuses.Contains("EmptyImage") || !statuses.Any(s => s.Contains("Step 1/2")))
+                        return Fail("the steps: " + string.Join(" | ", statuses));
+                    for (var i = 0; i < 40 && VideoBusy; i++)
+                        await Task.Delay(50);
+
+                    var failReply = Reply();
+                    fake.ExecutionError = "out of memory";
+                    using var bad = System.Text.Json.JsonDocument.Parse("""{"id":"v3","prompt":"a failing cat","seconds":5}""");
+                    await AnswerVideoAsync(bad.RootElement.Clone(), asker);
+                    if (Card(failReply) is not null || failReply.Content.Children.Count != 0)
+                        return Fail($"a failed video's card: left {Card(failReply) is not null}, {failReply.Content.Children.Count} elements");
+                }
+                finally
+                {
+                    VideoChanged -= Record;
+                    (fake.Steps, fake.Pending, fake.ExecutionError) = (false, false, null);
+                }
             }
             finally
             {
@@ -352,6 +396,13 @@ public partial class MainWindow
             RefreshVideoGallery();
             if (Find<StackPanel>("VideosGallery")?.Children.OfType<Border>().FirstOrDefault(b => b.Tag as string == mp4) is not { ToolTip: "a smoke tab cat" })
                 return Fail("the gallery doesn't list the fake video with its sidecar's prompt");
+
+            // a page's job, once saved, is on the stage and in the gallery (no click on its tile)
+            var made = await EnqueueVideo(new VideoJob("a new tab cat", "", null, 5, 24, 77, "16:9"), false);
+            if (_vidShown != made || _vidPlayer.Source != new Uri(made) || Find<StackPanel>("VideosGallery")?.Children.OfType<Border>().Any(b => b.Tag as string == made) != true)
+                return Fail($"the new video isn't on the stage: shown \"{_vidShown}\", made \"{made}\"");
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
             if (Environment.GetEnvironmentVariable("AO_VIDEO_SCREENSHOTS") is { Length: > 0 } shots)
             {
                 var (oldWidth, oldHeight) = (Width, Height);

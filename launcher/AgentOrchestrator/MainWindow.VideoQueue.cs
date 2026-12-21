@@ -25,7 +25,7 @@ public partial class MainWindow
     internal event Action? VideoChanged;
     internal bool VideoBusy => _videoCts is not null || _videoQueue.Count > 0; // until the run has handed the GPU back and restored
     internal IReadOnlyList<QueuedVideo> VideoQueue => [.. _videoQueue];
-    internal (double Percent, string Status) VideoState { get; private set; } = (0, "");
+    internal (double Percent, string Status) VideoState { get; private set; } = (0, ""); // Status: the run's step (ComfyUI's running node while it renders)
 
     private void SetVideoState(double percent, string status)
     {
@@ -135,7 +135,7 @@ public partial class MainWindow
             await PushOffGpuAsync("a video");
             StopImageServer();
             var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
-            SetVideoState(0, "Starting ComfyUI…");
+            SetVideoState(0, "Starting ComfyUI server…");
             srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
             var template = VideoGen.LoadTemplate();
             while (_videoQueue.Count > 0)
@@ -143,14 +143,17 @@ public partial class MainWindow
                 var next = _videoQueue[0];
                 forChat |= next.ForChat;
                 var frame = next.Job.FirstFrame is { Length: > 0 } f ? f : null;
-                SetVideoState(0, "Rendering…");
+                SetVideoState(0, "Queued…");
                 var mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
-                    frame, VideoGen.VideosFolder, new Progress<double>(p => SetVideoState(p * 100, "Rendering…")), ct);
+                    frame, VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), ct);
                 _videoQueue.RemoveAt(0);
                 if (next.ForChat)
                     saved.Add((next, mp4));
                 else
+                {
                     next.Done.TrySetResult(mp4);
+                    ShowNewVideo(mp4);
+                }
                 SetVideoState(100, "Done");
                 if (saved.Count > 0 && _videoQueue.Count > 0 && !_videoQueue[0].ForChat)
                     break; // a chat's video is saved: its model comes back now, the page's videos go on in a new run
@@ -190,16 +193,22 @@ public partial class MainWindow
 
     // The chat model's generate_video (the request's video_gen): a chat job in the queue, which completes once the chat's model is
     // back on the GPU. The turn's reply (shown, parked or not, so a chat switch can't lose it) shows the video now and keeps its ChatResult line (saved with the reply, so a
-    // reopened chat plays it again: Markdown's video line), with "Making a video… 42%" while it renders. Every outcome answers
-    // ("ERROR: …"), as the engine waits without a timeout; nothing may escape this async void-like handler.
+    // reopened chat plays it again: Markdown's video line). Meanwhile its card (ShowPendingVideo) shows the step and percent, which
+    // the player replaces; a failure removes it. Every outcome answers ("ERROR: …"), as the engine waits without a timeout; nothing
+    // may escape this async void-like handler.
     private async Task AnswerVideoAsync(JsonElement ev, Process? asker)
     {
         string result, video = "";
         var reply = asker is not null && asker == _chatProcess ? _reply : null;
+        Task<string>? mine = null;
+        PendingCard? card = null;
         void Progress()
         {
+            var (percent, step) = _videoQueue.Skip(1).Any(v => v.Done.Task == mine) ? (0.0, "Waiting for the video ahead…") : VideoState; // the queue's state is the running job's
+            if (card is { } c)
+                PendingCardStep(c, step, percent > 0 ? percent / 100 : null);
             if (_reply == reply && reply is not null)
-                SetChatStatus(VideoState.Percent > 0 ? $"Making a video… {VideoState.Percent:0}%" : $"Making a video… {VideoState.Status}");
+                SetChatStatus(percent > 0 ? $"Making a video… {step} · {percent:0}%" : $"Making a video… {step}");
         }
         try
         {
@@ -207,21 +216,33 @@ public partial class MainWindow
             var seconds = ev.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var sn) ? sn : _settings.VideoGen.Seconds;
             var (image, aspect) = (Str(ev, "image"), Str(ev, "aspect"));
             var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9");
+            if (reply is not null)
+            {
+                DetachAnswer(reply); // text that streamed before the call stays above the card and the video
+                card = ShowPendingVideo(reply, job.Aspect);
+            }
+            mine = EnqueueVideo(job, forChat: true);
             VideoChanged += Progress;
-            try { video = await EnqueueVideo(job, forChat: true); }
+            Progress();
+            try { video = await mine; }
             finally { VideoChanged -= Progress; }
             result = VideoGen.ChatResult(job, 0, 0, video); // ponytail: 0x0, the sidecar has no size; read the mp4's header if the model needs it
             if (reply is not null)
             {
-                DetachAnswer(reply); // text that streamed before the call stays above the video
                 reply.Earlier.Add(result);
-                reply.Content.Children.Add(Markdown.VideoElement(video));
+                var at = card is { } c ? reply.Content.Children.IndexOf(c.Root) : -1;
+                reply.Content.Children.Insert(at >= 0 ? at : reply.Content.Children.Count, Markdown.VideoElement(video)); // in the card's place
             }
         }
         catch (Exception x) // a ComfyException (failed, cancelled, taken out of the queue) or anything else: the engine must hear back
         {
             Log($"Video generation for the chat failed: {x.Message}");
             result = "ERROR: " + x.Message;
+        }
+        finally
+        {
+            if (card is { } c)
+                RemovePendingCard(c);
         }
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, video }));
     }

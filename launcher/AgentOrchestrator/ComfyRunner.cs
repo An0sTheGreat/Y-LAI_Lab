@@ -140,9 +140,10 @@ internal sealed class ComfyRunner(HttpClient http)
         }
     }
 
-    // One job: uploads the first frame into node 395 (ComfyUI may rename it), queues the prompt, follows /ws for the percent, polls the
-    // history once a second, then saves <outFolder>\<yyyyMMdd-HHmmss>-<seed>.mp4 and a .json sidecar of the job. Returns the mp4.
-    public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<double> progress, CancellationToken ct)
+    // One job: uploads the first frame into node 395 (ComfyUI may rename it), queues the prompt, follows /ws for the step and its
+    // fraction (StepOf), polls the history once a second, then saves <outFolder>\<yyyyMMdd-HHmmss>-<seed>.mp4 and a .json sidecar of
+    // the job. Returns the mp4.
+    public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<(double Fraction, string Step)> progress, CancellationToken ct)
     {
         workflow = (JsonObject)workflow.DeepClone();
         var clientId = Guid.NewGuid().ToString("N");
@@ -159,7 +160,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 var name = (string)uploaded["name"]!;
                 workflow["395"]!["inputs"]!["image"] = uploaded["subfolder"]?.GetValue<string>() is { Length: > 0 } sub ? sub + "/" + name : name;
             }
-            watch = WatchAsync(srv.BaseUrl, clientId, progress, watching.Token);
+            watch = WatchAsync(srv.BaseUrl, clientId, workflow, progress, watching.Token);
 
             using var queued = await http.PostAsync(srv.BaseUrl + "/prompt",
                 new StringContent(new JsonObject { ["prompt"] = workflow, ["client_id"] = clientId }.ToJsonString(), Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
@@ -203,7 +204,6 @@ internal sealed class ComfyRunner(HttpClient http)
                 ["seconds"] = Input(workflow, "398:362", "value"), ["fps"] = Input(workflow, "398:361", "value"),
                 ["seed"] = seed, ["firstFrame"] = firstFrame,
             }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
-            progress.Report(1);
             return mp4;
         }
         catch (HttpRequestException x) { throw new ComfyException("ComfyUI stopped answering: " + x.Message); }
@@ -237,8 +237,25 @@ internal sealed class ComfyRunner(HttpClient http)
         return parts.Count > 0 ? string.Join("; ", parts) : $"HTTP {(int)code}";
     }
 
-    // The percent from ComfyUI's progress messages; a socket that fails or closes only loses the percent.
-    private static async Task WatchAsync(string baseUrl, string clientId, IProgress<double> progress, CancellationToken ct)
+    // The job's step from one /ws message: "executing" -> the node now running, by its _meta.title, else its class_type (node null: the
+    // job ended: no step); "progress" -> "<its node> · Step v/max" and v/max as the fraction (a message naming no node: running's).
+    internal static (string Step, double? Fraction)? StepOf(JsonNode? m, JsonObject workflow, string running)
+    {
+        string Name(string id) => (string?)workflow[id]?["_meta"]?["title"] ?? (string?)workflow[id]?["class_type"] ?? id;
+        var (type, data) = ((string?)m?["type"], m?["data"]);
+        var id = (string?)data?["node"];
+        if (type == "executing" && id is not null)
+            return (Name(id), null);
+        var max = type == "progress" ? data?["max"]?.GetValue<double>() ?? 0 : 0;
+        if (max <= 0)
+            return null;
+        var value = data!["value"]!.GetValue<double>();
+        return ($"{(id is null ? running : Name(id))} · Step {value:0}/{max:0}".TrimStart(' ', '·'), value / max);
+    }
+
+    // The step and fraction from ComfyUI's messages (the fraction stays while the next node runs); a socket that fails or closes only
+    // loses them.
+    private static async Task WatchAsync(string baseUrl, string clientId, JsonObject workflow, IProgress<(double Fraction, string Step)> progress, CancellationToken ct)
     {
         try
         {
@@ -246,6 +263,7 @@ internal sealed class ComfyRunner(HttpClient http)
             await ws.ConnectAsync(new Uri("ws" + baseUrl["http".Length..] + "/ws?clientId=" + clientId), ct).ConfigureAwait(false);
             var buffer = new byte[64 * 1024];
             using var message = new MemoryStream();
+            var (running, fraction) = ("", 0.0);
             while (ws.State == WebSocketState.Open)
             {
                 var r = await ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
@@ -257,8 +275,13 @@ internal sealed class ComfyRunner(HttpClient http)
                     continue;
                 var m = JsonNode.Parse(message.ToArray());
                 message.SetLength(0);
-                if ((string?)m?["type"] == "progress" && m["data"]?["max"]?.GetValue<double>() is > 0 and var max)
-                    progress.Report(m["data"]!["value"]!.GetValue<double>() / max);
+                if (StepOf(m, workflow, running) is not var (step, f))
+                    continue;
+                if (f is { } v)
+                    fraction = v;
+                else
+                    running = step;
+                progress.Report((fraction, step));
             }
         }
         catch (Exception x) when (x is WebSocketException or OperationCanceledException or JsonException or InvalidOperationException) { }
@@ -299,6 +322,15 @@ internal sealed class ComfyRunner(HttpClient http)
             if (!ok)
                 throw new InvalidOperationException($"ComfyUI client self-test: {what}");
         }
+        // the step a /ws message shows: a node's title, else its class (text to video's blank first frame has none); a progress message's step
+        var steps = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", null, 5, 24, 42, "16:9"), null, "yl-video");
+        static JsonNode Ws(string json) => JsonNode.Parse(json)!;
+        Check(StepOf(Ws("""{"type":"executing","data":{"node":"398:384","prompt_id":"p"}}"""), steps, "") is ("Load Diffusion Model", null), "executing names the node's title");
+        Check(StepOf(Ws("""{"type":"executing","data":{"node":"395"}}"""), steps, "") is ("EmptyImage", null), "a node without a title: its class_type");
+        Check(StepOf(Ws("""{"type":"progress","data":{"value":1,"max":2,"node":"398:344"}}"""), steps, "") is ("SamplerCustomAdvanced · Step 1/2", 0.5), "progress: the node's step");
+        Check(StepOf(Ws("""{"type":"progress","data":{"value":3,"max":4}}"""), steps, "Load VAE") is ("Load VAE · Step 3/4", 0.75), "progress naming no node: the running one's");
+        Check(StepOf(Ws("""{"type":"executing","data":{"node":null}}"""), steps, "x") is null && StepOf(Ws("""{"type":"status","data":{}}"""), steps, "x") is null, "the end and other messages: no step");
+
         var dir = Directory.CreateTempSubdirectory("ao-comfy-").FullName;
         DelayOverride = TimeSpan.FromMilliseconds(200);
         try
@@ -314,7 +346,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 var workflow = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", frame, 5, 24, 42, "16:9"), "frame.png", "yl-video");
 
                 // a render with a first frame: upload, prompt, history, view; the mp4 and its sidecar land in the folder
-                var mp4 = await runner.RenderAsync(srv, workflow, frame, dir, new Null<double>(), CancellationToken.None);
+                var mp4 = await runner.RenderAsync(srv, workflow, frame, dir, new Null<(double, string)>(), CancellationToken.None);
                 Check(fake.Calls.Where(c => c != "/ws").SequenceEqual(["/upload/image", "/prompt", "/history/" + FakeComfy.PromptId, "/view"]),
                     "render calls: " + string.Join(", ", fake.Calls));
                 Check(File.Exists(mp4) && mp4.EndsWith("-42.mp4") && Path.GetDirectoryName(mp4) == dir && File.ReadAllBytes(mp4).SequenceEqual(FakeComfy.Video), "render saves the mp4");
@@ -324,7 +356,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 fake.FailPrompt = true;
                 try
                 {
-                    await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None);
+                    await runner.RenderAsync(srv, workflow, null, dir, new Null<(double, string)>(), CancellationToken.None);
                     Check(false, "a refused prompt must throw");
                 }
                 catch (ComfyException e) { Check(e.Message.Contains(FakeComfy.NodeError), "refused prompt carries node_errors: " + e.Message); }
@@ -333,7 +365,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 fake.ExecutionError = "Allocation on device";
                 try
                 {
-                    await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None);
+                    await runner.RenderAsync(srv, workflow, null, dir, new Null<(double, string)>(), CancellationToken.None);
                     Check(false, "an execution error must throw");
                 }
                 catch (ComfyException e) { Check(e.Message.Contains("Allocation on device"), "execution error message: " + e.Message); }
@@ -345,11 +377,11 @@ internal sealed class ComfyRunner(HttpClient http)
                     ["9"] = new JsonObject { ["text"] = new JsonArray("a note") },
                     ["75"] = new JsonObject { ["animated"] = new JsonArray(true), ["images"] = new JsonArray(new JsonObject { ["filename"] = "v.mp4", ["subfolder"] = "", ["type"] = "output" }) },
                 };
-                Check(File.Exists(await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None)), "render past non-object outputs");
+                Check(File.Exists(await runner.RenderAsync(srv, workflow, null, dir, new Null<(double, string)>(), CancellationToken.None)), "render past non-object outputs");
                 fake.Outputs = new JsonObject { ["75"] = new JsonObject { ["animated"] = new JsonArray(true), ["images"] = new JsonArray(new JsonObject { ["filename"] = "p.png", ["subfolder"] = "", ["type"] = "temp" }) } };
                 try
                 {
-                    await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None);
+                    await runner.RenderAsync(srv, workflow, null, dir, new Null<(double, string)>(), CancellationToken.None);
                     Check(false, "previews only must throw");
                 }
                 catch (ComfyException e) { Check(e.Message.Contains("finished without a video"), "previews only message: " + e.Message); }
@@ -464,7 +496,8 @@ internal sealed class KillOnCloseJob : IDisposable
 }
 
 // An in-process ComfyUI for tests and smokes: one prompt id, a few bytes standing in for the mp4. FailPrompt: /prompt answers 400 with
-// node_errors; ExecutionError: the history reports that error. Calls: every path asked for, in order.
+// node_errors; ExecutionError: the history reports that error. Calls: every path asked for, in order. Steps: /ws takes the socket and,
+// once each prompt is posted, sends StepMessages; that prompt's history waits until they are sent.
 internal sealed class FakeComfy : IDisposable
 {
     public const string PromptId = "fake-prompt";
@@ -480,6 +513,13 @@ internal sealed class FakeComfy : IDisposable
     public JsonObject? LastPrompt { get; private set; }
     public JsonObject? Outputs { get; set; } // the history's outputs; null: one SaveVideo mp4
     public bool Pending { get; set; } // the history doesn't have the job yet: a render that never ends (until cancelled)
+    public bool Steps { get; set; }
+    public static readonly string[] StepMessages = [
+        """{"type":"executing","data":{"node":"398:384","prompt_id":"fake-prompt"}}""", // Load Diffusion Model (its _meta.title)
+        """{"type":"executing","data":{"node":"395","prompt_id":"fake-prompt"}}""", // text to video's EmptyImage: no title
+        """{"type":"progress","data":{"value":1,"max":2,"node":"398:344","prompt_id":"fake-prompt"}}""",
+    ];
+    private int _prompts, _stepsSent; // prompts posted; the last one whose steps went out
 
     public FakeComfy()
     {
@@ -515,12 +555,20 @@ internal sealed class FakeComfy : IDisposable
         var path = c.Request.Url!.AbsolutePath;
         lock (Calls)
             Calls.Add(path);
+        if (path == "/ws" && Steps && c.Request.IsWebSocketRequest)
+        {
+            _ = Task.Run(() => Socket(c)); // held open: the loop serves the render's other calls meanwhile
+            return;
+        }
         string body;
         using (var reader = new StreamReader(c.Request.InputStream))
             body = await reader.ReadToEndAsync().ConfigureAwait(false);
         if (path == "/prompt" && !FailPrompt)
+        {
             LastPrompt = JsonNode.Parse(body)?["prompt"] as JsonObject;
-        var history = Pending ? new JsonObject() : ExecutionError is { } error
+            Interlocked.Increment(ref _prompts);
+        }
+        var history = Pending || (Steps && Volatile.Read(ref _stepsSent) < Volatile.Read(ref _prompts)) ? new JsonObject() : ExecutionError is { } error
             ? new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject(), ["status"] = new JsonObject { ["status_str"] = "error", ["completed"] = false,
                 ["messages"] = new JsonArray(new JsonArray("execution_error", new JsonObject { ["node_type"] = "SamplerCustomAdvanced", ["exception_message"] = error })) } } }
             : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = Outputs?.DeepClone() ?? new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(
@@ -546,5 +594,21 @@ internal sealed class FakeComfy : IDisposable
         var bytes = path == "/view" ? Video : Encoding.UTF8.GetBytes(reply);
         await c.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
         c.Response.Close();
+    }
+
+    private async Task Socket(HttpListenerContext c)
+    {
+        try
+        {
+            using var ws = (await c.AcceptWebSocketAsync(null).ConfigureAwait(false)).WebSocket;
+            for (var i = 0; i < 200 && Volatile.Read(ref _stepsSent) >= Volatile.Read(ref _prompts); i++) // the render's prompt
+                await Task.Delay(50).ConfigureAwait(false);
+            var prompts = Volatile.Read(ref _prompts);
+            foreach (var m in StepMessages)
+                await ws.SendAsync(Encoding.UTF8.GetBytes(m), WebSocketMessageType.Text, true, CancellationToken.None).ConfigureAwait(false);
+            Volatile.Write(ref _stepsSent, prompts);
+            await ws.ReceiveAsync(new byte[16], CancellationToken.None).ConfigureAwait(false); // until the client goes
+        }
+        catch (Exception e) when (e is WebSocketException or HttpListenerException or ObjectDisposedException or IOException) { }
     }
 }

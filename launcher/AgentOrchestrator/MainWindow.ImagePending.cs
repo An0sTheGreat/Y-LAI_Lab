@@ -1,3 +1,5 @@
+global using PendingCard = (System.Windows.FrameworkElement Root, System.Windows.Controls.TextBlock Percent, System.Windows.Controls.TextBlock Status,
+    System.Windows.Controls.TextBlock Step, System.Windows.Threading.DispatcherTimer Timer); // a "Making a picture/video" card (below)
 using System.Diagnostics;
 using System.Text.Json;
 using System.Windows;
@@ -12,9 +14,10 @@ namespace AgentOrchestrator;
 // The chat's picture while it is made (generate_image, /image): a field of dots in the picture's shape that light in slow drifting
 // glows, "Making a picture" in its upper left (its dots counting . .. ... until the picture comes), the current step in its lower
 // left (Loading model…, Step 5/8…) and the percentage in its lower right; once the generation sends step previews, the latest takes the dots' place. The reply's status line stays hidden meanwhile (SetChatStatus): the card says it. The picture replaces it.
+// A chat's video gets the same card ("Making a video", ShowPendingVideo), held by its generate_video call (AnswerVideoAsync).
 public partial class MainWindow
 {
-    private (FrameworkElement Root, TextBlock Percent, TextBlock Status, TextBlock Step, DispatcherTimer Timer)? _pendingPicture;
+    private PendingCard? _pendingPicture;
 
     // The card as the phone app sees it (the `picture` events on its conversation's stream, the hello's `picture`, GET .../picture):
     // set when the card opens in a turn, cleared when it closes.
@@ -38,6 +41,29 @@ public partial class MainWindow
         RemovePendingPicture();
         if (_reply is null)
             return;
+        var card = PendingCardFor(width, height, "picture", "PendingPicture");
+        _pendingPicture = card;
+        _reply.Content.Children.Add(card.Root);
+        _reply.Status.Visibility = Visibility.Collapsed; // the card says the step
+        if (RunningId is not { } id)
+            return;
+        _webPicture = new WebPicture(id, width, height);
+        PublishPicture(new { e = "picture", state = "start", width, height });
+    }
+
+    // A chat video's card in the reply that asked for it, in the video's shape; no phone events (the web app reads VideoState).
+    private PendingCard ShowPendingVideo(ChatReply reply, string aspect)
+    {
+        var (width, height) = VideoGen.AspectSize(aspect);
+        var card = PendingCardFor(width, height, "video", "PendingVideo");
+        reply.Content.Children.Add(card.Root);
+        reply.Status.Visibility = Visibility.Collapsed;
+        return card;
+    }
+
+    // The card, its dots already drifting: "Making a <what>", tagged <tag> (its root <tag>Card, its lines <tag>Status and <tag>Step).
+    private static PendingCard PendingCardFor(int width, int height, string what, string tag)
+    {
         const double w = 256, step = 11;
         var h = PictureShape(width, height).Height; // a tall picture's field stops at 320: still upright, not a tower; the finished picture keeps this size (ThumbRow)
         var canvas = new Canvas { Width = w, Height = h };
@@ -57,17 +83,18 @@ public partial class MainWindow
         var pill = new Border { Child = percent, CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8), Visibility = Visibility.Collapsed };
         pill.SetResourceReference(Border.BackgroundProperty, "Hover");
-        var status = new TextBlock { Text = "Making a picture.", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(12, 10, 0, 0), Tag = "PendingPictureStatus" };
+        var making = "Making a " + what;
+        var status = new TextBlock { Text = making + ".", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(12, 10, 0, 0), Tag = tag + "Status" };
         status.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var stepText = new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, MaxWidth = w - 84,
-            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0, 0, 11), Tag = "PendingPictureStep" }; // clear of the percentage
+            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0, 0, 11), Tag = tag + "Step" }; // clear of the percentage
         stepText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var field = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), ClipToBounds = true,
-            Child = new Grid { Children = { canvas, status, stepText, pill } }, Tag = "PendingPicture" };
+            Child = new Grid { Children = { canvas, status, stepText, pill } }, Tag = tag };
         field.SetResourceReference(Border.BackgroundProperty, "Card");
         field.SetResourceReference(Border.BorderBrushProperty, "Border");
-        var root = new StackPanel { Margin = new Thickness(0, 2, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, Children = { field } };
+        var root = new StackPanel { Margin = new Thickness(0, 2, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, Children = { field }, Tag = tag + "Card" };
         static double Glow(double x, double y, double cx, double cy) => Math.Exp(-((x - cx) * (x - cx) + (y - cy) * (y - cy)) / 0.035);
         var clock = Stopwatch.StartNew();
         var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
@@ -78,32 +105,38 @@ public partial class MainWindow
             var (bx, by) = (0.5 + 0.32 * Math.Cos(t * 0.55 + 2), 0.5 + 0.3 * Math.Cos(t * 0.8));
             foreach (var (dot, x, y) in dots)
                 dot.Opacity = 0.08 + 0.8 * Math.Min(1, Glow(x, y, ax, ay) + Glow(x, y, bx, by)) * (0.65 + 0.35 * Math.Sin(t * 3 + (x + y) * 9));
-            status.Text = "Making a picture" + new string('.', 1 + (int)(t * 2.5) % 3); // . .. ... and again, 0.4 s each
+            status.Text = making + new string('.', 1 + (int)(t * 2.5) % 3); // . .. ... and again, 0.4 s each
         };
         timer.Start();
-        _reply.Content.Children.Add(root);
-        _reply.Status.Visibility = Visibility.Collapsed; // the card says the step
-        _pendingPicture = (root, percent, status, stepText, timer);
-        if (RunningId is not { } id)
-            return;
-        _webPicture = new WebPicture(id, width, height);
-        PublishPicture(new { e = "picture", state = "start", width, height });
+        return (root, percent, status, stepText, timer);
+    }
+
+    // The card's step text, and the percentage once there is one.
+    private static void PendingCardStep(PendingCard card, string text, double? progress)
+    {
+        card.Step.Text = text.TrimEnd('…', '.', ' ');
+        if (progress is { } p && card.Percent.Parent is Border pill)
+        {
+            card.Percent.Text = $"{Math.Clamp(p, 0, 1) * 100:0}%";
+            pill.Visibility = Visibility.Visible;
+        }
+    }
+
+    private static void RemovePendingCard(PendingCard card)
+    {
+        card.Timer.Stop();
+        (card.Root.Parent as Panel)?.Children.Remove(card.Root);
     }
 
     // The generation's progress (ImageStatus): its step text, and the percentage once there is one.
     private void PendingPictureProgress(string text, double? progress)
     {
-        if (_pendingPicture is not var (_, percent, _, stepText, _))
+        if (_pendingPicture is not { } card)
             return;
-        stepText.Text = text.TrimEnd('…', '.', ' ');
-        if (progress is { } p && percent.Parent is Border pill)
-        {
-            percent.Text = $"{Math.Clamp(p, 0, 1) * 100:0}%";
-            pill.Visibility = Visibility.Visible;
-        }
+        PendingCardStep(card, text, progress);
         if (_webPicture is not { } web)
             return;
-        (web.Text, web.Progress) = (stepText.Text, progress is { } f ? Math.Round(Math.Clamp(f, 0, 1), 2) : null);
+        (web.Text, web.Progress) = (card.Step.Text, progress is { } f ? Math.Round(Math.Clamp(f, 0, 1), 2) : null);
         SendPictureProgress();
     }
 
@@ -159,10 +192,9 @@ public partial class MainWindow
             PublishPicture(new { e = "picture", state = "end" });
             _webPicture = null;
         }
-        if (_pendingPicture is not var (root, _, _, _, timer))
+        if (_pendingPicture is not { } card)
             return;
         _pendingPicture = null;
-        timer.Stop();
-        (root.Parent as Panel)?.Children.Remove(root);
+        RemovePendingCard(card);
     }
 }
