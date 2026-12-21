@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 09312fc — 2026-12-21
+### Desktop App
+- Load models opens a card like Strata's and Basalt's, just below the title bar.
+- LEAD, VOICE, IMPLEMENTER and REVIEWER can be renamed: Model settings has a Name box for them. They keep their jobs; type the old name to get it back.
+
 ## 0094ffd — 2026-12-21
 ### Desktop App
 - Load models is now a pill like Strata and Basalt, with a dot: green while a model is loaded, pulsing amber while one loads, grey when none is.
