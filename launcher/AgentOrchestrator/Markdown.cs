@@ -820,7 +820,7 @@ internal static class Markdown
     }
 
     // Where a video's Open goes (path, the button); null: the default app.
-    public static Action<string, FrameworkElement>? OpenVideo;
+    public static Action<string, FrameworkElement>? OpenVideo { get; set; }
 
     // A chat's video at most 560 px wide: play/pause, a scrubber and Open; "video missing: <name>" once the file is gone.
     // Buttons act on the press, as the picture's: the reply's RichTextBox would take a release.
