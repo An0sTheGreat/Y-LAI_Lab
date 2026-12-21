@@ -56,10 +56,10 @@ export function videoLines(text) {
   return { text: videos.length ? rest.join('\n').trim() : String(text ?? ''), videos };
 }
 // One element per key across redraws (a new element would reload, and a playing video would restart): the cached one unless this draw
-// (gen) already used it (the same media twice in one draw gets its own) or `fresh`; `make()`'s result is cached when `keep(el)`.
+// (gen) already used it (the same media twice in one draw gets its own) an errored one (dataset.failed: its swap detached it) or `fresh`; `make()`'s result is cached when `keep(el)`.
 export function reuse(cache, key, gen, make, fresh = false, keep = () => true) {
   let el = cache.get(key);
-  if (!el || String(el.dataset.gen) === String(gen) || fresh) { el = make(); if (keep(el)) cache.set(key, el); }
+  if (!el || String(el.dataset.gen) === String(gen) || el.dataset.failed || fresh) { el = make(); if (keep(el)) cache.set(key, el); }
   el.dataset.gen = gen;
   return el;
 }
@@ -275,7 +275,7 @@ if (typeof document !== 'undefined') {
   };
   const vids = new Map(); // the same, for a chat's videos (a playing one survives the redraws of a reply still streaming)
   const steadyVideo = path => reuse(vids, path, drawGen, () => h('video', { class: 'pic vid', controls: true, playsinline: true, preload: 'metadata',
-    src: apiUrl(videoSrc(path)), onerror: e => e.currentTarget.replaceWith(missing('video missing')) }), false, el => el.tagName === 'VIDEO');
+    src: apiUrl(videoSrc(path)), onerror: e => { e.currentTarget.dataset.failed = '1'; e.currentTarget.replaceWith(missing('video missing')); } }), false, el => el.tagName === 'VIDEO');
   // A text's picture lines: the pictures (unless this reply shows them already) with their captions; the rest as Markdown.
   const withPictures = (text, shown = new Set()) => {
     const { text: noVideos, videos } = videoLines(text);

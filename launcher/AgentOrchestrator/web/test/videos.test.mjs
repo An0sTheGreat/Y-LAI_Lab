@@ -53,3 +53,13 @@ test('reuse: the same key in a later draw is the same element; twice in one draw
   assert.notEqual(b, a);
   assert.notEqual(reuse(cache, 'k', 3, make, true), b);
 });
+
+test('reuse: an element that errored (and was swapped for "video missing") is not handed back by the next draw', async () => {
+  const { reuse } = await import('../js/chat.js');
+  const cache = new Map(), make = () => ({ dataset: {} });
+  const a = reuse(cache, 'k', 1, make);
+  a.dataset.failed = '1'; // what the video's onerror sets before it replaces itself
+  const b = reuse(cache, 'k', 2, make);
+  assert.notEqual(b, a);
+  assert.equal(reuse(cache, 'k', 3, make), b); // the fresh one is kept as usual
+});
