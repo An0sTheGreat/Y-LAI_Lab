@@ -24,6 +24,10 @@ public partial class MainWindow
         if (CurrentVideoEngine() is not { Source: "folder" })
             return Fail("the fake engine folder is not the current engine");
 
+        var realVideos = Path.Combine(AppSettings.DataRoot, "videos");
+        int RealCount() => Directory.Exists(realVideos) ? Directory.GetFiles(realVideos).Length : 0;
+        var realBefore = RealCount();
+        var smokeVideos = VideoGen.VideosFolderOverride = Path.Combine(AppSettings.DataRoot, "smoke-videos");
         using var fake = new FakeComfy();
         using var http = new HttpClient();
         var clock = Stopwatch.StartNew();
@@ -204,12 +208,16 @@ public partial class MainWindow
                 return Fail("closing: still busy");
             if (!await VideoTabSmoke(folder))
                 return false;
+            if (RealCount() != realBefore)
+                return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
             Console.Error.WriteLine("video-smoke: OK");
             return true;
         }
         finally
         {
             (_videoRunnerForSmoke, _videoRestoreForSmoke, ComfyRunner.DelayOverride) = (null, null, null);
+            VideoGen.VideosFolderOverride = null;
+            try { Directory.Delete(smokeVideos, true); } catch (DirectoryNotFoundException) { }
         }
     }
 

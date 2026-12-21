@@ -50,7 +50,8 @@ internal static class VideoGen
     public const int MaxSeconds = 20;
     public static readonly TimeSpan ShutdownDelay = TimeSpan.FromSeconds(3);
     public static readonly string[] Aspects = ["16:9", "9:16", "1:1"];
-    public static string VideosFolder => Path.Combine(AppSettings.DataRoot, "videos");
+    internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
+    public static string VideosFolder => VideosFolderOverride ?? Path.Combine(AppSettings.DataRoot, "videos");
     public static string EngineRoot => Path.Combine(AppSettings.DataRoot, "video-engine");
 
     public static JsonObject LoadTemplate() =>
