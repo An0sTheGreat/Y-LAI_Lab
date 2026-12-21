@@ -1074,9 +1074,9 @@ def purpose_of(config: dict[str, Any], role: str, worker: dict[str, Any] | None 
 
 GRANTED_TOOLS: set[str] = set()  # the request's granted_tools plus this message's yeses (main clears it after the turn)
 REFUSED_TOOLS: set[str] = set()  # this message's noes: a lead rerun (Review every turn) never asks again (main clears it)
-TOOL_PLAIN = {"generate_image": "making pictures", "browser": "the browser", "computer": "computer control",
+TOOL_PLAIN = {"generate_image": "making pictures", "generate_video": "making videos", "browser": "the browser", "computer": "computer control",
               "delegate": "handing work to other workers"}  # the approval card's words; any other tool: its name, spaced
-TOOL_JOBS = {"generate_image": "make and edit pictures", "browser": "open and read web pages", "computer": "use the PC's apps",
+TOOL_JOBS = {"generate_image": "make and edit pictures", "generate_video": "make videos", "browser": "open and read web pages", "computer": "use the PC's apps",
              "delegate": "hand work to another worker"}  # ask_for_tool's list; any other tool: its own description's first sentence
 
 
@@ -5094,12 +5094,14 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
+    video_tools, video_handlers, video_note = video_gen_extras(request)
+    extras = ([*extras[0], *video_tools], {**extras[1], **video_handlers}, extras[2] + ("" if "generate_video" in purpose_drops(purpose, "chat") else video_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
     learn_tools, learn_handlers, learn_note, turn_note = learning_extras(request, query, memory_on, memory_used, remembered)  # the answering model's only
     extras = ([*extras[0], *learn_tools], {**extras[1], **learn_handlers}, extras[2] + learn_note)
     TURN_PURPOSE = purpose
-    extras = (*purpose_extras(extras[0], extras[1], purpose, "chat", {"generate_image": image_note}), extras[2])
+    extras = (*purpose_extras(extras[0], extras[1], purpose, "chat", {"generate_image": image_note, "generate_video": video_note}), extras[2])
     system = chat + SHOW_PICTURES_NOTE + (role_block(config, role, worker) or f"\n\nYou are the {worker['title'] if worker else role.capitalize()} worker.\n")
     if request.get("voice"):  # a spoken call (the launcher's call mode): spoken replies; the turn's tools stay, so it can act
         system += VOICE_NOTE
@@ -6246,6 +6248,51 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
     return [tool], {"generate_image": generate_image}, note
 
 
+VIDEO_MAX_SECONDS = 20  # generate_video's duration cap (the launcher's VideoGen.MaxSeconds)
+
+
+def video_gen_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+    """The "Chats can make videos" switch (the request's "video_gen"): the generate_video tool, its handler and the
+    system prompt note, the answering model's only; nothing when it is off. The launcher renders the video (a "video"
+    request) and shows it; the chat models leave the GPU first."""
+    gen = request.get("video_gen")
+    if not isinstance(gen, dict):
+        return [], {}, ""
+    top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SECONDS)
+    default = int(gen.get("seconds") or 10)
+    model = gen.get("model") or "LTX 2.5"
+    tool = function_tool("generate_video", f"Make a short video for the user with {model}; the user sees it beside the chat. It takes minutes. "
+                         "Give image to animate a picture; leave it out for text to video.",
+                         {"prompt": {"type": "string", "description": "The full video description: the subject, the action over time, the setting, the camera and the light."},
+                          "image": {"type": "string", "description": "Only to animate a picture: its full path."},
+                          "duration": {"type": "integer", "description": f"Seconds, 1 to {top} (default {default})."},
+                          "negative": {"type": "string", "description": "What to keep out of the video."},
+                          "seed": {"type": "integer", "description": "Only to repeat an earlier video's look: its seed."},
+                          "aspect": {"type": "string", "description": "Text to video only: the shape, such as 16:9 or 9:16 (default 16:9)."}}, ["prompt"])
+
+    def generate_video(prompt: str, image: str = "", duration: Any = None, negative: str = "", seed: Any = None, aspect: str = "") -> str:
+        if not str(prompt or "").strip():
+            raise WorkflowError("prompt is empty: describe the video")
+        if str(image or "").strip():
+            path = Path(str(image).strip())
+            if not path.is_absolute() or not path.is_file():
+                raise WorkflowError(f"image must be the full path of an existing picture, such as an attachment's path: {image}")
+            image = str(path)
+        seconds = min(max(int(default if duration is None else duration), 1), top)
+        unload_models()  # the video model renders on this PC's GPU: the chat model leaves it until code_loop loads it again
+        answer = launcher_call("video", prompt=str(prompt), negative=str(negative or ""), image=str(image or ""), seconds=seconds,
+                               seed=None if seed is None else int(seed), aspect=str(aspect or ""))
+        if answer is None:
+            return "ERROR: video generation is only there when the app runs this turn"
+        return str(answer.get("result") or "")
+
+    note = (f"\n\nVIDEO GENERATION\nYou can make short videos with generate_video, rendered by {model} (it takes minutes). Use it when the user asks "
+            "for a video or clip. Write the prompt yourself: the subject, the action over time, the setting, the camera and the light. "
+            "To animate a picture, set image to its full path. Set duration in seconds (1 to " + str(top) + f", default {default}) only when the user asks for a length. "
+            "The video is saved at the path its result gives.")
+    return [tool], {"generate_video": generate_video}, note
+
+
 COMPUTER_ACTIONS =("apps", "open", "screenshot", "zoom", *BROWSER_INPUT)
 
 
@@ -6897,6 +6944,9 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
     tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
+    video_tools, video_handlers, video_note = video_gen_extras(request)  # the lead's only
+    tools, note = tools + video_tools, note + ("" if purpose and "generate_video" in purpose_drops(purpose, "code") else video_note)
+    handlers.update(video_handlers)
     if asked_to_start(request):
         def start_project() -> str:
             if not (Path(folders[0]["path"]) / "PROJECT.md").is_file():
@@ -6906,7 +6956,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
                     "Tell the user in a sentence or two and stop.")
         tools, handlers["start_project"] = tools + [START_PROJECT_TOOL], start_project
     if purpose:  # a Code turn's purpose (the autonomous project run passes none)
-        tools, handlers = purpose_extras(tools, handlers, purpose, "code", {"generate_image": image_note}, granted)
+        tools, handlers = purpose_extras(tools, handlers, purpose, "code", {"generate_image": image_note, "generate_video": video_note}, granted)
     return tools, handlers, note, [s for s in skills if Path(s).is_absolute() and (Path(s) / "SKILL.md").is_file()]
 
 
@@ -7338,6 +7388,7 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
     n_ctx = client.context_size() or int((client.auto_load or {}).get("max_seq_length") or 32768)
     if isinstance(request.get("image_gen"), dict) and request["image_gen"].get("unload_chat") is True and client.llama_port:
         request = {**request, "image_gen": None}  # Pi talks to this llama-server itself: it is never stopped mid-turn for a picture
+    request = {**request, "video_gen": None}  # nor for a video (it needs the GPU as a picture does)
     purpose = lead_purpose(config, role)
     rerun: list[str] = []  # the tool a yes turned on: Pi cannot call it, so the turn ends there and the launcher re-runs it
 

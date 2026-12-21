@@ -3042,6 +3042,61 @@ class ChatTests(unittest.TestCase):
         self.assertIn("read_file", names)
         self.assertIn("read_file", handlers)
 
+    VIDEO_GEN = {"seconds": 10, "fps": 24, "max_seconds": 20, "model": "LTX 2.5"}
+
+    def test_video_gen_extras_absent_without_request(self):
+        self.assertEqual(orchestrator.video_gen_extras({}), ([], {}, ""))
+
+    def test_video_gen_extras_tool_and_note(self):
+        tools, handlers, note = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})
+        self.assertEqual([t["function"]["name"] for t in tools], ["generate_video"])
+        self.assertEqual(tools[0]["function"]["parameters"]["required"], ["prompt"])
+        self.assertIn("generate_video", handlers)
+        self.assertIn("LTX 2.5", note)
+
+    def test_generate_video_rejects_bad_image(self):
+        make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
+        with tempfile.TemporaryDirectory() as folder:
+            for image in ("relative.png", str(Path(folder) / "missing.png")):
+                with self.assertRaises(orchestrator.WorkflowError) as caught:
+                    make("a fox", image=image)
+                self.assertIn("full path", str(caught.exception))
+
+    def test_generate_video_clamps_duration(self):
+        order, sent = [], []
+        def call(event, **d):
+            order.append("video")
+            sent.append(d)
+            return {"result": "Made 10 s", "video": "x.mp4"}
+        make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
+        with patch.object(orchestrator, "unload_models", lambda: order.append("unload")), patch.object(orchestrator, "launcher_call", call):
+            self.assertEqual(make("a fox", duration=99), "Made 10 s")
+            make("a fox")
+            make("a fox", duration=0)
+        self.assertEqual([d["seconds"] for d in sent], [20, 10, 1])
+        self.assertEqual(order[:2], ["unload", "video"])
+        with patch.object(orchestrator, "unload_models", lambda: None), patch.object(orchestrator, "launcher_call", lambda event, **d: None):
+            self.assertEqual(make("a fox"), "ERROR: video generation is only there when the app runs this turn")
+
+    def test_purposes_video_follows_image(self):
+        for p in orchestrator.purposes():
+            for k in ("drop_chat", "drop_code"):
+                self.assertEqual("generate_video" in p[k], "generate_image" in p[k], (p["id"], k))
+
+    def test_chat_and_code_offer_generate_video(self):
+        names = lambda log: [t["function"]["name"] for t in log[0]["tools"]]
+        _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS, "video_gen": self.VIDEO_GEN})
+        self.assertIn("generate_video", names(log))
+        self.assertIn("VIDEO GENERATION", log[0]["system"])
+        _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS})
+        self.assertNotIn("generate_video", names(log))
+        # a Coding worker drops it but can ask for it: kept aside through purpose_extras
+        _, log, *_ = self.chat({"worker": "coding1", "messages": self.MSGS, "video_gen": self.VIDEO_GEN}, {"coding1": ["ok"]}, workers=self.CODER)
+        self.assertNotIn("generate_video", names(log))
+        self.assertNotIn("VIDEO GENERATION", log[0]["system"])
+        ask = next(t for t in log[0]["tools"] if t["function"]["name"] == "ask_for_tool")["function"]
+        self.assertIn("generate_video:", ask["description"])
+
     def test_image_gen_tool_and_note_reach_the_chat_answer_only_when_switched_on(self):
         gen = {"model": "Z-Image Turbo", "style": "z-image-turbo", "width": 1024, "height": 1024, "negative": False, "unload_chat": True}
         _, log, *_ = self.chat({"worker": "planner", "messages": self.MSGS, "image_gen": gen})
@@ -3701,6 +3756,14 @@ class CodeTests(unittest.TestCase):
         self.assertNotIn("negative", tools[0]["function"]["parameters"]["properties"])
         self.assertNotIn("in negative", note)
         self.assertIn(orchestrator.IMAGE_GENERIC_TIP, note)
+
+    def test_code_lead_offers_generate_video_only_when_switched_on(self):
+        video = {"seconds": 10, "fps": 24, "max_seconds": 20, "model": "LTX 2.5"}
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS, "video_gen": video}, {"planner": ["done"]})
+        self.assertIn("generate_video", [t["function"]["name"] for t in log[0]["tools"]])
+        self.assertIn("VIDEO GENERATION", log[0]["system"])
+        _, log, *_ = self.code({"action": "chat", "messages": self.MSGS}, {"planner": ["done"]})
+        self.assertNotIn("generate_video", [t["function"]["name"] for t in log[0]["tools"]])
 
     def test_image_gen_openrouter_size_is_not_promised_exactly(self):
         tools, _, note = orchestrator.image_gen_extras({"image_gen": {**self.IMAGE_GEN, "style": ""}})
@@ -5270,6 +5333,13 @@ class PiEngineTests(unittest.TestCase):
         self.assertTrue(names)
         self.assertTrue({"generate_image", "browser", "computer"}.isdisjoint(names), names)
         self.assertIn("run_checks", names)
+
+    def test_pi_turn_has_no_video_gen(self):
+        video = {"seconds": 10, "fps": 24, "max_seconds": 20, "model": "LTX 2.5"}
+        code, _, requests = self.turn(["Done."], [{"role": "user", "content": "hi"}], video_gen=video)
+        self.assertEqual(code, 0)
+        self.assertNotIn("generate_video", [t["function"]["name"] for t in requests[-1].get("tools") or []])
+        self.assertNotIn("VIDEO GENERATION", json.dumps(requests[-1]))
 
     def test_a_pi_grant_ends_the_turn_for_a_rerun(self):
         # Pi's tools are fixed when it starts: a yes ends the turn (no reply saved) and the launcher sends the message again
