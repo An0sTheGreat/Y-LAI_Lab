@@ -9,8 +9,8 @@ using System.Windows.Media;
 
 namespace AgentOrchestrator;
 
-// The composers' Image Gen chip (Chat and Code): a dropdown (the whole chip) with the chat's own image model, size and steps (AppSettings.ChatImage and ChatImageSteps, apart from the Images page's) and the
-// keep-both switch (AppSettings.ImageKeepBoth). Image Gen is always on: once a model is chosen, the chat model can paint. The size controls are the Images page's (ImageSizeControls), one more set.
+// The composers' Img/Video Gen chip (Chat and Code): a dropdown (the whole chip), two columns: left the chat's own image model, size and steps (AppSettings.ChatImage and ChatImageSteps, apart from the Images page's) and the
+// keep-both switch (AppSettings.ImageKeepBoth); right the Video Generation tab's Chats can make videos, Quality and Duration. Image Gen is always on: once a model is chosen, the chat model can paint. The size controls are the Images page's (ImageSizeControls), one more set.
 public partial class MainWindow
 {
     internal Popup? _imageChipPopup; // the dropdown open last (--ui-smoke)
@@ -256,10 +256,58 @@ public partial class MainWindow
         var line = new Border { Height = 1, Margin = new Thickness(0, 12, 0, 10) };
         line.SetResourceReference(Border.BackgroundProperty, "Border");
 
+        // VIDEO: the Video Generation tab's own settings (Chats can make videos, Quality, Duration); a change here shows there and back
+        var vs = _settings.VideoGen;
+        var chats = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = "ChatVideoChats", IsChecked = vs.ChatsCanMakeVideos, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(chats, "Chats can make videos");
+        DockPanel.SetDock(chats, Dock.Right);
+        chats.Click += (_, _) => { vs.ChatsCanMakeVideos = chats.IsChecked == true; VideoSettingsEdited(); RefreshExtras(); };
+        var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
+        var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSeconds, TickFrequency = 1, IsSnapToTickEnabled = true,
+            IsMoveToPointEnabled = true, Value = vs.Seconds, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(duration, "Duration");
+        var durationText = Text($"{vs.Seconds} s", size: 11.5);
+        duration.ValueChanged += (_, _) =>
+        {
+            if ((int)duration.Value == vs.Seconds)
+                return;
+            vs.Seconds = (int)duration.Value;
+            VideoSettingsEdited();
+            RefreshExtras();
+        };
+        void ShowVideo() // the tab (or this column) changed them
+        {
+            chats.IsChecked = vs.ChatsCanMakeVideos;
+            duration.Value = vs.Seconds;
+            durationText.Text = $"{vs.Seconds} s";
+            showQuality();
+        }
+        VideoSettingsChanged += ShowVideo;
+        var videoColumn = new StackPanel
+        {
+            Children =
+            {
+                Head("Video", 0),
+                new DockPanel { Children = { chats, new TextBlock { Text = "Chats can make videos", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } },
+                new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
+                quality,
+                new TextBlock { Text = "Duration", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
+                duration, durationText,
+            },
+        };
+        var columnLine = new Border { Width = 1, Margin = new Thickness(12, 0, 12, 0) };
+        columnLine.SetResourceReference(Border.BackgroundProperty, "Border");
+        var columns = new Grid();
+        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(316) });
+        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+
         var card = new Border
         {
-            BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 12), Width = 340,
-            Child = new StackPanel
+            BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 12),
+            Child = columns,
+        };
+        var imageColumn = new StackPanel
             {
                 Children =
                 {
@@ -269,8 +317,12 @@ public partial class MainWindow
                     new DockPanel { Children = { keep, new TextBlock { Text = "Keep both models loaded", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } },
                     keepHint,
                 },
-            },
-        };
+            };
+        foreach (var (element, column) in new (UIElement, int)[] { (imageColumn, 0), (columnLine, 1), (videoColumn, 2) })
+        {
+            Grid.SetColumn(element, column);
+            columns.Children.Add(element);
+        }
         card.SetResourceReference(Border.BackgroundProperty, "Card");
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
         card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
@@ -297,6 +349,7 @@ public partial class MainWindow
         {
             PreviewMouseDown -= OnPress;
             PreviewKeyDown -= OnKey;
+            VideoSettingsChanged -= ShowVideo;
             if (Mouse.LeftButton == MouseButtonState.Pressed)
                 _imageChipClosedAt = DateTime.UtcNow;
         };

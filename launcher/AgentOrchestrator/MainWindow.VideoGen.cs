@@ -33,6 +33,75 @@ public partial class MainWindow
     private CancellationTokenSource? _vidSetupCts; // an install, model download or Sage Attention in progress
     private bool _vidRetry; // a model download was refused: Save on the token row tries it again
     private bool _vidSageChecked; // the first-ready Sage Attention check ran this session
+    private Action? _vidQualityShow; // the tab's Quality line, redrawn
+    private event Action? VideoSettingsChanged; // Quality, Duration or Chats can make videos changed (the tab or the chat chip's video column)
+
+    private void VideoSettingsEdited()
+    {
+        _settings.Save();
+        VideoSettingsChanged?.Invoke();
+    }
+
+    // The Quality slider (AppSettings.VideoGen.Megapixels), the size it makes and the VRAM estimate against the card (the tab's and the chat
+    // chip's). now: the duration, frame rate and source size the lines use. Show redraws it from the settings.
+    private (FrameworkElement Block, Action Show) VideoQualityBlock(string tag, Func<(int Seconds, int Fps, (int W, int H) Source)> now)
+    {
+        var slider = new Slider { Tag = tag, Minimum = VideoGen.MinMegapixels, Maximum = VideoGen.MaxMegapixels, TickFrequency = 0.05, IsSnapToTickEnabled = true,
+            SmallChange = 0.05, LargeChange = 0.25, IsMoveToPointEnabled = true, Value = _settings.VideoGen.Megapixels, VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "The video's size in megapixels: higher is sharper, slower and needs more VRAM" };
+        System.Windows.Automation.AutomationProperties.SetName(slider, "Quality");
+        var size = new TextBlock { Tag = tag + "Size", FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) };
+        size.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        var vram = new TextBlock { Tag = tag + "Vram", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        vram.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        DockPanel.SetDock(dot, Dock.Left);
+        void Show()
+        {
+            var (seconds, fps, source) = now();
+            var mp = _settings.VideoGen.Megapixels = VideoGen.ClampMegapixels(_settings.VideoGen.Megapixels);
+            if (slider.Value != mp)
+                slider.Value = mp;
+            var (w, h) = VideoGen.ScaledSize(source.W, source.H, mp);
+            size.Text = $"{mp:0.00} MP · about {w}×{h}";
+            var estimate = VideoGen.EstimateVramGb(mp, seconds, fps);
+            var total = _gpuMemory is { IsCompletedSuccessfully: true, Result: long bytes and > 0 } ? bytes / (double)(1L << 30) : 0;
+            var band = VideoGen.VramBand(estimate, total);
+            vram.Text = total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : "") : $"≈ {estimate:0.0} GB VRAM";
+            dot.Visibility = band.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            dot.Fill = (Brush)new BrushConverter().ConvertFromString(band switch { "red" => "#F87171", "amber" => "#F7C873", _ => "#6BCB77" })!;
+            dot.Tag = band; // --video-smoke reads it
+        }
+        slider.ValueChanged += (_, _) =>
+        {
+            var v = VideoGen.ClampMegapixels(slider.Value);
+            if (v == _settings.VideoGen.Megapixels)
+                return;
+            _settings.VideoGen.Megapixels = v;
+            Show();
+            VideoSettingsEdited();
+        };
+        _gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes);
+        if (!_gpuMemory.IsCompleted)
+            _gpuMemory.ContinueWith(_ => Show(), TaskScheduler.FromCurrentSynchronizationContext());
+        Show();
+        return (new StackPanel { Children = { slider, size, new DockPanel { Margin = new Thickness(0, 2, 0, 0), Children = { dot, vram } } } }, Show);
+    }
+
+    // The source the size line scales: the first frame's own size (read from the file), else the aspect's.
+    private static (int W, int H) VideoSource(string firstFrame, string aspect)
+    {
+        if (firstFrame.Length > 0)
+            try
+            {
+                using var f = File.OpenRead(firstFrame);
+                var frame = System.Windows.Media.Imaging.BitmapFrame.Create(f, System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None);
+                if (frame.PixelWidth > 0 && frame.PixelHeight > 0)
+                    return (frame.PixelWidth, frame.PixelHeight);
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException or ArgumentException) { }
+        return VideoGen.AspectSize(aspect);
+    }
 
     private void OpenVideos()
     {
@@ -179,9 +248,19 @@ public partial class MainWindow
             box.KeyDown += (_, e) => { if (e.Key == Key.Enter) ReadVideoSettings(); };
         }
         _vidAspect = new ComboBox { Tag = "VideosAspect", ItemsSource = VideoGen.Aspects, ToolTip = "Text to video only: a first frame keeps its own shape" };
+        int Box(TextBox box, int fallback, int lo, int hi) => Math.Clamp(int.TryParse(box.Text.Trim(), out var v) ? v : fallback, lo, hi);
+        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds),
+            Box(_vidFps, _settings.VideoGen.Fps, 1, 60), VideoSource(_vidFirst, _vidAspect.SelectedItem as string ?? VideoGen.Aspects[0])));
+        _vidQualityShow = showQuality;
+        foreach (var box in new[] { _vidSeconds, _vidFps })
+            box.TextChanged += (_, _) => _vidQualityShow?.Invoke();
+        _vidAspect.SelectionChanged += (_, _) => _vidQualityShow?.Invoke();
+        var qualityLabel = new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 8, 0) };
+        DockPanel.SetDock(qualityLabel, Dock.Left);
         var paramsSection = Section(new StackPanel
         {
-            Children = { Inline("First frame", firstZone), Pair(8, Inline("Duration (s)", _vidSeconds), Inline("Frame rate", _vidFps), Inline("Aspect", _vidAspect)) },
+            Children = { Inline("First frame", firstZone), Pair(8, Inline("Duration (s)", _vidSeconds), Inline("Frame rate", _vidFps), Inline("Aspect", _vidAspect)),
+                new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { qualityLabel, quality } } },
         });
 
         // ADVANCED SETTINGS (collapsible): Seed, Startup arguments, Add Sage Attention, Chats can make videos
@@ -199,7 +278,7 @@ public partial class MainWindow
         _vidChats.Click += (_, _) =>
         {
             _settings.VideoGen.ChatsCanMakeVideos = _vidChats.IsChecked == true;
-            _settings.Save();
+            VideoSettingsEdited();
         };
         DockPanel.SetDock(_vidSage, Dock.Right);
         var advanced = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0),
@@ -362,6 +441,13 @@ public partial class MainWindow
         };
 
         ApplyVideoSettings(_settings.VideoGen);
+        VideoSettingsChanged += () => // the chat chip's video column changed them
+        {
+            _vidChats.IsChecked = _settings.VideoGen.ChatsCanMakeVideos;
+            if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
+                _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
+            _vidQualityShow?.Invoke();
+        };
         VideoChanged += ShowVideoState;
         ShowVideoState();
     }
@@ -374,6 +460,7 @@ public partial class MainWindow
         _vidAspect.IsEnabled = path.Length == 0;
         _settings.VideoGen.FirstFrame = path;
         _settings.Save();
+        _vidQualityShow?.Invoke();
     }
 
     private void ApplyVideoSettings(VideoGenSettings s)
@@ -386,7 +473,7 @@ public partial class MainWindow
         _vidSeed.Text = s.Seed >= 0 ? s.Seed.ToString() : "";
         _vidArgs.Text = s.StartupArgs;
         _vidChats.IsChecked = s.ChatsCanMakeVideos;
-        SetFirstFrame(s.FirstFrame);
+        SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
     // The page's values into the settings (saved): Duration clamped to 1-20 s and Frame rate to 1-60, the boxes showing what is used.
@@ -399,7 +486,7 @@ public partial class MainWindow
         (s.Prompt, s.Negative, s.FirstFrame) = (_vidPrompt.Text, _vidNegative.Text, _vidFirst);
         s.Aspect = _vidAspect.SelectedItem as string ?? VideoGen.Aspects[0];
         s.Seed = long.TryParse(_vidSeed.Text.Trim(), out var seed) && seed >= 0 ? seed : -1;
-        _settings.Save();
+        VideoSettingsEdited();
         return s;
     }
 
@@ -464,7 +551,7 @@ public partial class MainWindow
         }
         try
         {
-            await EnqueueVideo(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect), false); // the queue shows it (ShowNewVideo)
+            await EnqueueVideo(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect, s.Megapixels), false); // the queue shows it (ShowNewVideo)
         }
         catch (ComfyException) { } // the status line shows it (the queue's state)
     }

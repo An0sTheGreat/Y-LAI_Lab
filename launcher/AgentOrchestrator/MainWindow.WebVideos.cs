@@ -35,8 +35,10 @@ public partial class MainWindow
             ? new DirectoryInfo(VideoGen.VideosFolder).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTimeUtc).Take(200).Select(f => f.FullName).ToList() : [];
         return (200, new
         {
-            settings = new { prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos },
-            aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds,
+            settings = new { prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels },
+            aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
+            // the Quality line's estimate, computed on the page from these (VideoGen.EstimateVramGb's constants) and the card's total
+            vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)) is long total and > 0 ? total / (double)(1L << 30) : 0 },
             ready, reason, engine = engine is null ? null : new { source = engine.Source },
             missing = missing.Select(m => new { name = m.Name, size = m.Size }).ToList(),
             tokenNeeded = _vidRetry, // a model download was refused (RunVideoSetupAsync)
@@ -80,6 +82,7 @@ public partial class MainWindow
         var seconds = (int)Math.Clamp(Number("seconds") ?? _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds);
         var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
         var seed = Number("seed") is >= 0 and var sd ? (long)sd : -1;
+        var megapixels = VideoGen.ClampMegapixels(Number("megapixels") ?? _settings.VideoGen.Megapixels);
         var negative = WebField(s, "negative");
         string? frame = null;
         if (WebField(body, "firstFrame") is { Length: > 0 } b64)
@@ -92,11 +95,11 @@ public partial class MainWindow
             }
             catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "The first frame isn't a picture" }); }
         var page = _settings.VideoGen; // the form's values are the page's last-used, as the images route's
-        (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed) = (prompt, negative, seconds, fps, aspect, seed);
+        (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed, page.Megapixels) = (prompt, negative, seconds, fps, aspect, seed, megapixels);
         _settings.Save();
         if (_vidPrompt is not null)
             ApplyVideoSettings(page);
-        var job = EnqueueVideo(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect), false);
+        var job = EnqueueVideo(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect, megapixels), false);
         _ = job.ContinueWith(t => Log($"Video generation from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted); // the status shows it; observed here
         return (200, new { queued = 1 });
     }

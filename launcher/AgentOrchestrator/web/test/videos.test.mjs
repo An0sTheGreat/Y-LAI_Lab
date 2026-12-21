@@ -11,7 +11,7 @@ test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1),
   assert.equal(formToJob({ seed: 'x' }).seed, -1);
   assert.equal(formToJob({ seed: ' 42 ' }).seed, 42);
   assert.deepEqual(formToJob({ prompt: ' a fox ', negative: ' n ', seconds: '5', fps: '30', aspect: '9:16', seed: '7' }),
-    { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7 });
+    { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7, megapixels: 1 });
   assert.equal(formToJob({}).aspect, '16:9');
   assert.equal(formToJob({}).fps, 24);
 });
@@ -70,4 +70,19 @@ test('reuse: an element that errored (and was swapped for "video missing") is no
   const b = reuse(cache, 'k', 2, make);
   assert.notEqual(b, a);
   assert.equal(reuse(cache, 'k', 3, make), b); // the fresh one is kept as usual
+});
+
+test('formToJob keeps Quality to 0.25..2 MP; qualityLine sizes it, estimates VRAM and turns red over the card', async () => {
+  assert.equal(formToJob({ megapixels: '3' }).megapixels, 2);
+  assert.equal(formToJob({ megapixels: '0.1' }).megapixels, 0.25);
+  assert.equal(formToJob({}).megapixels, 1);
+  const { qualityLine } = await import('../js/videos.js');
+  const vram = { fixedGb: 9, perMpFrameGb: 0.012, totalGb: 16 };
+  assert.equal(qualityLine('1', '10', '24', '16:9', vram).size, '1.00 MP · about 1344×768');
+  assert.equal(qualityLine('1', '10', '24', '16:9', vram).band, 'green');
+  const big = qualityLine('2', '20', '24', '16:9', vram);
+  assert.equal(big.band, 'red');
+  assert.ok(big.text.includes('of 16 GB VRAM') && big.text.includes('run out'));
+  assert.equal(qualityLine('1', '10', '24', '16:9', { ...vram, totalGb: 13 }).band, 'amber');
+  assert.equal(qualityLine('1', '10', '24', '16:9', { ...vram, totalGb: 0 }).band, '');
 });

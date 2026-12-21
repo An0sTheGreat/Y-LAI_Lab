@@ -9,10 +9,23 @@ export { videoSrc };
 
 /* ---------- pure ---------- */
 const clamp = (v, lo, hi, fallback) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback; };
-// The job to send from the form's strings: seconds kept to 1..20, a blank or bad seed is random (-1).
+const mpOf = v => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(Math.min(2, Math.max(0.25, n)) * 100) / 100 : 1; };
+// The job to send from the form's strings: seconds kept to 1..20, Quality to 0.25..2 MP, a blank or bad seed is random (-1).
 export const formToJob = f => ({
   prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, 20, 10), fps: clamp(f.fps, 1, 60, 24),
-  aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1 });
+  aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels) });
+
+// The Quality line, as the desktop's (VideoGen.ScaledSize, EstimateVramGb, VramBand): the size the aspect makes at mp (each side to 64),
+// the peak VRAM from the PC's constants (GET /api/videos' vram) and its band against the card's total (green, amber, red; '' unknown).
+const ASPECT = { '9:16': [1080, 1920], '1:1': [1080, 1080] };
+export function qualityLine(mp, seconds, fps, aspect, vram) {
+  const [w, h] = ASPECT[aspect] || [1920, 1080], m = mpOf(mp), k = Math.sqrt(m * 1024 * 1024 / (w * h));
+  const size = `${m.toFixed(2)} MP · about ${Math.max(1, Math.round(w * k / 64)) * 64}×${Math.max(1, Math.round(h * k / 64)) * 64}`;
+  const est = (vram?.fixedGb ?? 0) + (vram?.perMpFrameGb ?? 0) * m * (clamp(seconds, 1, 20, 10) * clamp(fps, 1, 60, 24) + 1), total = vram?.totalGb || 0;
+  const band = total <= 0 ? '' : est > total ? 'red' : est > total * 0.85 ? 'amber' : 'green';
+  const text = total > 0 ? `≈ ${est.toFixed(1)} GB of ${total.toFixed(0)} GB VRAM` + (band === 'red' ? ' · likely to run out of GPU memory: lower Quality or Duration' : '') : `≈ ${est.toFixed(1)} GB VRAM`;
+  return { size, text, band };
+}
 
 const gb = bytes => (bytes / 2 ** 30).toFixed(1) + ' GB';
 // Which setup step the card shows: install (no engine), models (files missing), token (a download was refused), or ready.
@@ -42,7 +55,15 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
-  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [];
+  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [], vram = null;
+
+  function drawQuality() {
+    const q = qualityLine(field('megapixels').value, field('seconds').value, field('fps').value, field('aspect').value, vram);
+    $('#vidqsize').textContent = q.size;
+    $('#vidqvram').textContent = q.text;
+    $('#vidqdot').className = 'vramdot ' + q.band;
+    $('#vidqdot').hidden = !q.band;
+  }
 
   function drawSetup(r) {
     const v = setupView(r);
@@ -93,6 +114,9 @@ if (typeof document !== 'undefined') {
     field('seconds').value = s.seconds ?? 10; field('fps').value = s.fps ?? 24;
     field('aspect').value = s.aspect || '16:9'; field('seed').value = s.seed >= 0 ? s.seed : '';
     field('seconds').min = r.minSeconds || 1; field('seconds').max = r.maxSeconds || 20;
+    field('megapixels').value = s.megapixels ?? 1;
+    vram = r.vram || null;
+    drawQuality();
   }
 
   function drawStage(st) {
@@ -155,6 +179,8 @@ if (typeof document !== 'undefined') {
         toast('Video queued');
         poll(gen);
       });
+      form.addEventListener('input', drawQuality); // Quality, seconds, fps
+      form.addEventListener('change', drawQuality); // the aspect
       field('frame').addEventListener('change', e => {
         const f = e.target.files[0];
         if (!f) { frame = null; return; }

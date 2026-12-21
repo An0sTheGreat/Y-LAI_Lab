@@ -366,6 +366,46 @@ public partial class MainWindow
             if (low != 1 || high != 20 || seconds.Text != "20")
                 return Fail($"duration clamp: 0 -> {low}, 30 -> {high} (box {seconds.Text})");
 
+            // Quality: the tab's slider and the chat chip's video column are one setting (AppSettings.VideoGen.Megapixels); on a fake
+            // 16 GB card the VRAM line turns red at 2.0 MP and 20 s
+            var oldGpu = _gpuMemory;
+            _gpuMemory = Task.FromResult<long?>(16L << 30);
+            try
+            {
+                if (Find<Slider>("VideosQuality") is not { } tabQuality || Find<TextBlock>("VideosQualityVram") is not { } vramLine || Find<TextBlock>("VideosQualitySize") is not { } sizeLine)
+                    return Fail("no Quality slider, size or VRAM line on the tab");
+                Find<TextBox>("VideosFps")!.Text = "24";
+                ReadVideoSettings();
+                tabQuality.Value = 1.0;
+                tabQuality.Value = 2.0;
+                var band = (vramLine.Parent as DockPanel)?.Children.OfType<System.Windows.Shapes.Ellipse>().FirstOrDefault()?.Tag as string;
+                if (_settings.VideoGen.Megapixels != 2.0 || band != "red" || !vramLine.Text.Contains("of 16 GB VRAM") || !vramLine.Text.Contains("run out"))
+                    return Fail($"2.0 MP, 20 s on 16 GB: setting {_settings.VideoGen.Megapixels}, band {band}, \"{vramLine.Text}\"");
+                tabQuality.Value = 0.5;
+                band = (vramLine.Parent as DockPanel)?.Children.OfType<System.Windows.Shapes.Ellipse>().FirstOrDefault()?.Tag as string;
+                if (band != "green" || !sizeLine.Text.StartsWith("0.50 MP · about "))
+                    return Fail($"0.5 MP: band {band}, size \"{sizeLine.Text}\"");
+                _imageChipClosedAt = default;
+                OpenImageChip(ChatImageGenToggle);
+                if (_imageChipPopup is not { IsOpen: true, Child: { } chipCard } popup || SmokeFind<Slider>(chipCard, e => e.Tag as string == "ChatVideoQuality") is not { } chipQuality
+                    || SmokeFind<Slider>(chipCard, e => e.Tag as string == "ChatVideoSeconds") is not { } chipSeconds || SmokeFind<System.Windows.Controls.Primitives.ToggleButton>(chipCard, e => e.Tag as string == "ChatVideoChats") is not { } chipChats)
+                    return Fail("the chat chip has no video column (Quality, Duration, Chats can make videos)");
+                if (chipQuality.Value != 0.5 || chipSeconds.Value != 20)
+                    return Fail($"the chip's column opened at {chipQuality.Value} MP, {chipSeconds.Value} s, not the tab's 0.5 MP, 20 s");
+                chipQuality.Value = 1.5;
+                chipSeconds.Value = 7;
+                if (_settings.VideoGen.Megapixels != 1.5 || tabQuality.Value != 1.5 || _settings.VideoGen.Seconds != 7 || seconds.Text != "7")
+                    return Fail($"the chip's change didn't reach the tab: setting {_settings.VideoGen.Megapixels} MP {_settings.VideoGen.Seconds} s, tab {tabQuality.Value} MP {seconds.Text} s");
+                tabQuality.Value = 1.25;
+                Find<CheckBox>("VideosChats")!.IsChecked = false;
+                Find<CheckBox>("VideosChats")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                if (chipQuality.Value != 1.25 || chipChats.IsChecked != false || _settings.VideoGen.ChatsCanMakeVideos)
+                    return Fail($"the tab's change didn't reach the chip: {chipQuality.Value} MP, chats {chipChats.IsChecked}");
+                popup.IsOpen = false;
+                (_settings.VideoGen.ChatsCanMakeVideos, _settings.VideoGen.Megapixels) = (true, 1.0);
+            }
+            finally { _gpuMemory = oldGpu; }
+
             // the token: saved, the box emptied; the previous key restored after
             var (label, before, hadHf) = (ApiKeys.Active("HF_TOKEN"), ApiKeys.Get("HF_TOKEN"), ApiKeys.Labels("HF_TOKEN").Contains("Hugging Face"));
             var box = Find<PasswordBox>("VideosToken")!;

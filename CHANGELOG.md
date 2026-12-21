@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Video Generation has a Quality slider (0.25 to 2.0 MP) showing the size it makes and an estimate of the VRAM it needs, red when it is likely to run out; the chat's Image Gen chip is now Img/Video Gen, with the video settings (Chats can make videos, Quality, Duration) in a second column.
+### Web App
+- The Video page has the same Quality slider with its size and VRAM estimate.
+
 ## 3fa8aaa — 2026-12-21
 ### Desktop App
 - Video models moved to another drive and linked from their old folder count as installed again, so chats are offered generate_video.

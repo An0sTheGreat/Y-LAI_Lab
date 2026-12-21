@@ -1657,3 +1657,9 @@ body.landscape .wsitem, body.pinned .wsitem { display: none; }
   #view-files .status .count.has-sel { display: none; }
 }
 /* ===== /explorer ===== */
+
+/* the Video page's Quality line: the VRAM estimate's dot (VideoGen.VramBand) */
+.vramline { display: flex; align-items: center; gap: 6px; }
+.vramdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #6BCB77; }
+.vramdot.amber { background: #F7C873; }
+.vramdot.red { background: #F87171; }

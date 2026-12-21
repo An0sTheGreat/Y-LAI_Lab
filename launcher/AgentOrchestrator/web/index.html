@@ -332,6 +332,8 @@
                   <label><span>Frames per second</span><input name="fps" inputmode="numeric"></label>
                   <label><span>Aspect ratio</span><select name="aspect"></select></label>
                   <label><span>Seed</span><input name="seed" inputmode="numeric" placeholder="Empty: random"></label>
+                  <label class="span"><span>Quality</span><input type="range" name="megapixels" min="0.25" max="2" step="0.05" value="1" aria-label="Quality in megapixels">
+                    <small class="muted" id="vidqsize"></small><small class="muted vramline"><span class="vramdot" id="vidqdot" hidden></span><span id="vidqvram"></span></small></label>
                   <label class="span"><span>First frame (optional)</span><input type="file" name="frame" accept="image/*"></label>
                 </div>
                 <p class="muted" id="vidreason" hidden></p>

@@ -26,9 +26,10 @@ public sealed class VideoGenSettings
     public string EngineFolder { get; set; } = "";
     public string ModelsFolder { get; set; } = "";
     public bool ChatsCanMakeVideos { get; set; } = true;
+    public double Megapixels { get; set; } = 1.0; // Quality: the video's size (node 413:409), 0.25-2.0
 }
 
-internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect);
+internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels = 1.0);
 internal sealed record VideoModelFile(string Name, string Folder, long Size);
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
 internal sealed record VideoEngine(string Python, string MainPy, string? ModelPathsYaml, string Source);
@@ -48,6 +49,9 @@ internal static class VideoGen
     ];
     public const int MinSeconds = 1;
     public const int MaxSeconds = 20;
+    public const double MinMegapixels = 0.25, MaxMegapixels = 2.0;
+    // Peak GPU memory = VramFixedGb + VramPerMpFrameGb * megapixels * frames. Calibrated from measured runs (placeholders until then).
+    public const double VramFixedGb = 9.0, VramPerMpFrameGb = 0.012;
     public static readonly TimeSpan ShutdownDelay = TimeSpan.FromSeconds(3);
     public static readonly string[] Aspects = ["16:9", "9:16", "1:1"];
     internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
@@ -72,12 +76,29 @@ internal static class VideoGen
         w["398:338"]!["inputs"]!["noise_seed"] = seed;
         w["75"]!["inputs"]!["filename_prefix"] = prefix;
         w["398:363"]!["inputs"]!["value"] = uploadedImage is null;
+        w["413:409"]!["inputs"]!["megapixels"] = ClampMegapixels(job.Megapixels);
         if (uploadedImage is null)
             w["395"] = new JsonObject { ["inputs"] = new JsonObject { ["width"] = width, ["height"] = height, ["batch_size"] = 1, ["color"] = 0 }, ["class_type"] = "EmptyImage" };
         else
             w["395"]!["inputs"]!["image"] = uploadedImage;
         return w;
     }
+
+    public static double ClampMegapixels(double mp) => Math.Round(Math.Clamp(double.IsFinite(mp) ? mp : 1.0, MinMegapixels, MaxMegapixels), 2);
+
+    // The size node 413:409 (ComfyUI's ImageScaleToTotalPixels) makes of a w x h picture: scaled to mp * 2^20 pixels, each side rounded to 64.
+    public static (int W, int H) ScaledSize(int w, int h, double mp)
+    {
+        var scale = Math.Sqrt(ClampMegapixels(mp) * 1024 * 1024 / ((double)w * h));
+        return (Math.Max(1, (int)Math.Round(w * scale / 64)) * 64, Math.Max(1, (int)Math.Round(h * scale / 64)) * 64);
+    }
+
+    public static double EstimateVramGb(double megapixels, int seconds, int fps) =>
+        VramFixedGb + VramPerMpFrameGb * ClampMegapixels(megapixels) * (Math.Clamp(seconds, MinSeconds, MaxSeconds) * Math.Clamp(fps, 1, 60) + 1);
+
+    // The estimate against the card's total: green up to 85%, amber to 100%, red over; "" with no total known.
+    public static string VramBand(double estimateGb, double totalGb) =>
+        totalGb <= 0 ? "" : estimateGb > totalGb ? "red" : estimateGb > totalGb * 0.85 ? "amber" : "green";
 
     public static (int W, int H) AspectSize(string aspect) => aspect switch { "9:16" => (1080, 1920), "1:1" => (1080, 1080), _ => (1920, 1080) };
 
@@ -230,6 +251,12 @@ internal static class VideoGen
         Check(FillWorkflow(t, new("p", "", null, 99, 24, 1, "16:9"), null, "p")["398:362"]!["inputs"]!["value"]!.GetValue<int>() == MaxSeconds, "fill: seconds capped");
         Check((long)FillWorkflow(t, new("p", "", null, 5, 24, -1, "16:9"), null, "p")["398:339"]!["inputs"]!["noise_seed"]! >= 0, "fill: random seed");
         Check(!t.ToJsonString().Contains("a fox runs"), "fill: template untouched");
+        double Mp(double mp) => FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", mp), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>();
+        Check(FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9"), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>() == 1.0 && Mp(1.5) == 1.5 && Mp(3) == 2.0 && Mp(0.1) == 0.25, "fill: megapixels, clamped");
+        Check(System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>("""{"Seconds":5}""")!.Megapixels == 1.0, "settings: an old file's Quality is 1.0 MP");
+        Check(ScaledSize(1920, 1080, 1.0) == (1344, 768) && ScaledSize(1080, 1920, 1.0) == (768, 1344), "scaled size: 1 MP of 16:9 is 1344x768");
+        Check(EstimateVramGb(2.0, 10, 24) > EstimateVramGb(1.0, 10, 24) && EstimateVramGb(1.0, 20, 24) > EstimateVramGb(1.0, 10, 24), "vram estimate grows with quality and duration");
+        Check(VramBand(10, 16) == "green" && VramBand(14.5, 16) == "amber" && VramBand(17, 16) == "red" && VramBand(10, 0) == "", "vram bands");
         Check(AspectSize("16:9") == (1920, 1080) && AspectSize("1:1") == (1080, 1080) && AspectSize("bad") == (1920, 1080), "aspects");
         Check(Models.Count == 5 && Models.Sum(m => m.Size) == 36927386420, "model list");
 
