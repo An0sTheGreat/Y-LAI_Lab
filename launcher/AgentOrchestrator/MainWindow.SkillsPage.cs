@@ -18,6 +18,7 @@ public partial class MainWindow
         CloseModelHub();
         CloseModelSettings();
         CloseImages();
+        CloseVideos();
         CloseTts();
         CloseSystemMonitor();
         CloseProfile();

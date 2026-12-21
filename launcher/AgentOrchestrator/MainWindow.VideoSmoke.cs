@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace AgentOrchestrator;
 
@@ -200,6 +202,8 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (VideoBusy)
                 return Fail("closing: still busy");
+            if (!await VideoTabSmoke(folder))
+                return false;
             Console.Error.WriteLine("video-smoke: OK");
             return true;
         }
@@ -208,4 +212,76 @@ public partial class MainWindow
             (_videoRunnerForSmoke, _videoRestoreForSmoke, ComfyRunner.DelayOverride) = (null, null, null);
         }
     }
+
+    // 8. The Video Generation tab (MainWindow.VideoGen.cs): the page, Generate's gate, Duration's clamp, the token box and the gallery.
+    private async Task<bool> VideoTabSmoke(string engineFolder)
+    {
+        bool Fail(string why) { Console.Error.WriteLine("video-smoke: tab: " + why); return false; }
+        T? Find<T>(string tag) where T : FrameworkElement => SmokeFind<T>(VideosView, e => e.Tag as string == tag);
+        _settings.VideoGen.EngineFolder = Path.Combine(AppSettings.DataRoot, "no-comfy"); // not a ComfyUI: no engine (an install or Desktop could still be found)
+        OpenVideos();
+        await Task.Delay(300);
+        if (Find<Grid>("VideosPage") is not { } page || page.Parent != VideosView)
+            return Fail("no page tagged VideosPage");
+        var generate = Find<Button>("VideosGenerate")!;
+        if (CurrentVideoEngine() is null && (generate.IsEnabled || Find<TextBlock>("VideosBand")?.Text.Contains("Install video engine") != true))
+            return Fail($"no engine: Generate enabled {generate.IsEnabled}, band \"{Find<TextBlock>("VideosBand")?.Text}\"");
+
+        // a ready engine: the fake one, its models present (sparse files of the exact sizes) in a temp models folder
+        var models = Path.Combine(AppSettings.DataRoot, "fake-video-models");
+        foreach (var m in VideoGen.Models)
+        {
+            Directory.CreateDirectory(Path.Combine(models, m.Folder));
+            using var f = new FileStream(Path.Combine(models, m.Folder, m.Name), FileMode.Create);
+            DeviceIoControl(f.SafeFileHandle, 0x900C4 /* FSCTL_SET_SPARSE */, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
+            f.SetLength(m.Size);
+        }
+        (_settings.VideoGen.EngineFolder, _settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = (engineFolder, models, true);
+        try
+        {
+            RefreshVideoSetup();
+            if (!generate.IsEnabled)
+                return Fail($"a ready engine: Generate disabled ({generate.ToolTip})");
+
+            // Duration: 0 -> 1, 30 -> 20
+            var seconds = Find<TextBox>("VideosSeconds")!;
+            seconds.Text = "0";
+            var low = ReadVideoSettings().Seconds;
+            seconds.Text = "30";
+            var high = ReadVideoSettings().Seconds;
+            if (low != 1 || high != 20 || seconds.Text != "20")
+                return Fail($"duration clamp: 0 -> {low}, 30 -> {high} (box {seconds.Text})");
+
+            // the token: saved, the box emptied; the previous key restored after
+            var (label, before, hadHf) = (ApiKeys.Active("HF_TOKEN"), ApiKeys.Get("HF_TOKEN"), ApiKeys.Labels("HF_TOKEN").Contains("Hugging Face"));
+            var box = Find<PasswordBox>("VideosToken")!;
+            box.Password = "hf_test";
+            await SaveVideoTokenAsync();
+            var (saved, left) = (ApiKeys.Get("HF_TOKEN"), box.Password);
+            if (before is not null && label is not null)
+                ApiKeys.Save("HF_TOKEN", label, before);
+            if (!hadHf || before is null)
+                ApiKeys.Remove("HF_TOKEN", "Hugging Face");
+            if (saved != "hf_test" || left.Length > 0)
+                return Fail($"token: saved {(saved == "hf_test" ? "yes" : "no")}, box left {left.Length} chars");
+
+            // the gallery: a fake video and its sidecar
+            Directory.CreateDirectory(VideoGen.VideosFolder);
+            var mp4 = Path.Combine(VideoGen.VideosFolder, "smoke-tab.mp4");
+            File.WriteAllBytes(mp4, []);
+            File.WriteAllText(Path.ChangeExtension(mp4, ".json"), "{\"prompt\":\"a smoke tab cat\",\"seconds\":5}");
+            RefreshVideoGallery();
+            if (Find<StackPanel>("VideosGallery")?.Children.OfType<Border>().FirstOrDefault(b => b.Tag as string == mp4) is not { ToolTip: "a smoke tab cat" })
+                return Fail("the gallery doesn't list the fake video with its sidecar's prompt");
+            return true;
+        }
+        finally
+        {
+            Directory.Delete(models, true);
+            (_settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = ("", false);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle h, uint code, IntPtr inBuf, int inSize, IntPtr outBuf, int outSize, out int returned, IntPtr overlapped);
 }

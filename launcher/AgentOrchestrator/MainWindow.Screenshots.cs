@@ -339,6 +339,7 @@ public partial class MainWindow
         (Width, Height) = (1920, 1080);
         await Settle();
         CloseImages();
+        CloseVideos();
         CloseTts();
         CloseSystemMonitor();
         // Model Hub on the canned /api/models replies, the first model's detail open.

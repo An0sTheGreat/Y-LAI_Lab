@@ -96,6 +96,7 @@ public partial class MainWindow
             SidebarList.Children.Add(SidebarAction("", "Remote API", () => OpenRemoteApi()));
             SidebarList.Children.Add(SidebarGroup("CREATOR SUITE"));
             SidebarList.Children.Add(SidebarAction("", "Images", OpenImages));
+            SidebarList.Children.Add(SidebarAction("\uE714", "Video Generation", OpenVideos));
             SidebarList.Children.Add(SidebarAction("\uE767", "Text to Speech", () => OpenTts("studio")));
             SidebarList.Children.Add(SidebarGroup("INTELLIGENCE LAB"));
             SidebarList.Children.Add(SidebarAction("", "Skills", OpenSkills));
@@ -113,6 +114,7 @@ public partial class MainWindow
             SidebarList.Children.Add(SidebarAction("", "Search", OpenSearch));
             SidebarList.Children.Add(SidebarAction("", "New project", NewSidebarProject));
             SidebarList.Children.Add(SidebarAction("", "Images", OpenImages));
+            SidebarList.Children.Add(SidebarAction("\uE714", "Video Generation", OpenVideos));
             AddSidebarSection(view, NavChat.IsChecked == true, null);
         }
         ApplySections();

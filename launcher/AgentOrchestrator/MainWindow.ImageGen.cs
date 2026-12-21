@@ -126,6 +126,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseTts();
+        CloseVideos();
         CloseSystemMonitor();
         CloseProfile();
         ScanImageFolder();

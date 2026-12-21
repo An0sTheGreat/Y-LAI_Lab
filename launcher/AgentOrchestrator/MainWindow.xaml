@@ -1535,6 +1535,8 @@
             <!-- The Memory & Knowledge page (the sidebar's Memory &amp; Knowledge), built by MainWindow.LearningPages.cs; in place of Code and Chat while open -->
             <Grid x:Name="LearningView" Grid.Column="1" Visibility="Collapsed" />
             <Grid x:Name="ImagesView" Grid.Column="1" Visibility="Collapsed" />
+            <!-- The Video Generation page (the sidebar's Video Generation), built by MainWindow.VideoGen.cs; in place of Code and Chat while open -->
+            <Grid x:Name="VideosView" Grid.Column="1" Visibility="Collapsed" />
             <!-- The Text to Speech tab (the sidebar's Text to Speech): a code-built WPF page, no WebView2 (MainWindow.TtsPage.cs); in place of Code and Chat while open -->
             <Grid x:Name="TtsView" Grid.Column="1" Visibility="Collapsed" />
             <!-- The System Monitoring page (the sidebar's System Monitoring), built by MainWindow.SystemMonitorPage.cs; in place of Code and Chat while open -->

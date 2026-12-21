@@ -6466,6 +6466,7 @@ public partial class MainWindow : Window
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseVideos();
         CloseTts();
         CloseSystemMonitor();
         CloseProfile();

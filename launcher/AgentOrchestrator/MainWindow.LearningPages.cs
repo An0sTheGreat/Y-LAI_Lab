@@ -69,6 +69,7 @@ public partial class MainWindow
         CloseModelSettings();
         CloseSkills();
         CloseImages();
+        CloseVideos();
         CloseTts();
         CloseSystemMonitor();
         CloseProfile();

@@ -21,6 +21,7 @@ public partial class MainWindow
         CloseSkills();
         CloseLearning();
         CloseImages();
+        CloseVideos();
         CloseTts();
         CloseProfile();
         Reveal(CodeView, false);
