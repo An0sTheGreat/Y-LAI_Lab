@@ -450,6 +450,14 @@ public partial class MainWindow
             ("POST", "/api/images/generate") => await await Dispatcher.InvokeAsync(async () => WebImagesGenerate(WebBody(body), await WebSharedImageModels())),
             ("POST", "/api/images/cancel") => await Dispatcher.InvokeAsync(WebImagesCancel),
             ("POST", "/api/images/unqueue") => await Dispatcher.InvokeAsync(() => WebImagesUnqueue(WebBody(body))),
+            ("GET", "/api/videos") => await await Dispatcher.InvokeAsync(WebVideos),
+            ("GET", "/api/videos/status") => await Dispatcher.InvokeAsync(WebVideosStatus),
+            ("GET", "/api/videos/file") => WebVideosFile(query.GetValueOrDefault("path")),
+            ("POST", "/api/videos/generate") => await Dispatcher.InvokeAsync(() => WebVideosGenerate(WebBody(body))),
+            ("POST", "/api/videos/cancel") => await Dispatcher.InvokeAsync(WebVideosCancel),
+            ("POST", "/api/videos/unqueue") => await Dispatcher.InvokeAsync(() => WebVideosUnqueue(WebBody(body))),
+            ("POST", "/api/videos/setup") => await Dispatcher.InvokeAsync(() => WebVideosSetup(WebBody(body))),
+            ("POST", "/api/videos/delete") => await Dispatcher.InvokeAsync(() => WebVideosDelete(WebBody(body))),
             ("GET", _) when path.StartsWith(one) => await Dispatcher.InvokeAsync(() => WebConversation(path[one.Length..])),
             ("GET", "/api/file") => WebFile(query.GetValueOrDefault("path"), int.TryParse(query.GetValueOrDefault("w"), out var fileWidth) ? fileWidth : 0),
             ("GET", "/api/settings") => (200, await Dispatcher.InvokeAsync(WebSettings)),
@@ -1114,7 +1122,7 @@ public partial class MainWindow
                 return Fail($"renamed back: served [{string.Join(",", served)}], address {WebAppAddress}");
             served.Clear(); // the checks below count from the first publish
             served.Enqueue(bound);
-            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
+            if (!await WebApiSmoke(bound) || !await WebEventsSmoke(bound) || !await WebSendSmoke(bound) || !await WebImagesSmoke(bound) || !await WebVideosSmoke(bound) || !await WebSettingsSmoke(bound) || !await WebManageSmoke(bound) || !await WebCodeSmoke(bound) || !await LockSmoke(bound) || !await FilesReadSmoke(bound) || !await FilesWriteSmoke(bound) || !await WebModelsSmoke(bound) || !await WebModelsSmoke2(bound) ||!await WebToolsSmoke(bound) || !await WebVoiceSmoke(bound) || !await WebSpeakSmoke(bound) || !await LocalApiSmoke())
                 return false;
             if (await WebSystemSmoke() is { } system)
                 return Fail("system: " + system);

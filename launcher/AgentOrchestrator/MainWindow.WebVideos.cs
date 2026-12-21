@@ -1,0 +1,294 @@
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentOrchestrator;
+
+// The phone app's Video Generation page: the form's last-used settings and what the PC has (engine, models, Sage Attention), the
+// gallery, generate into the video queue (MainWindow.VideoQueue.cs), the queue's status, the setup steps (the tab's own runner), and a
+// video's bytes with Range (the phone's player seeks). Everything runs on the UI thread, as the images routes do.
+public partial class MainWindow
+{
+    private static string? WebVideoPath(string? path) // a full path to an mp4 directly inside the videos folder; null for anything else
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathFullyQualified(path))
+            return null;
+        var full = Path.GetFullPath(path);
+        var folder = Path.GetFullPath(VideoGen.VideosFolder);
+        return string.Equals(Path.GetDirectoryName(full), folder.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase) &&
+            full.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) && File.Exists(full) ? full : null;
+    }
+
+    private static string WebVideoUrl(string mp4) => "/api/videos/file?path=" + Uri.EscapeDataString(mp4) + "&v=" + File.GetLastWriteTimeUtc(mp4).Ticks;
+
+    private async Task<(int, object)> WebVideos()
+    {
+        var s = _settings.VideoGen;
+        var engine = CurrentVideoEngine();
+        var ready = VideoReady(out var reason);
+        var missing = engine is null ? VideoGen.Models : VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder));
+        // ponytail: asks Python each time (about a second), the page asks once on opening; cache it if the page ever polls this route
+        var sage = engine is not null && await Task.Run(() => { try { return VideoSetup.HasSageAttention(engine); } catch (Exception) { return false; } });
+        var gallery = Directory.Exists(VideoGen.VideosFolder)
+            ? new DirectoryInfo(VideoGen.VideosFolder).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTimeUtc).Take(200).Select(f => f.FullName).ToList() : [];
+        return (200, new
+        {
+            settings = new { prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos },
+            aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds,
+            ready, reason, engine = engine is null ? null : new { source = engine.Source },
+            missing = missing.Select(m => new { name = m.Name, size = m.Size }).ToList(),
+            tokenNeeded = _vidRetry, // a model download was refused (RunVideoSetupAsync)
+            sage = new { has = sage, canAdd = engine is not null && !sage && _vidSetupCts is null },
+            gallery = gallery.Select(path =>
+            {
+                var info = ReadVideoSidecar(path);
+                return new
+                {
+                    path, url = WebVideoUrl(path), prompt = info?["prompt"]?.ToString() ?? "", seed = info?["seed"]?.GetValue<long>(), seconds = info?["seconds"]?.GetValue<int>(),
+                    fps = info?["fps"]?.GetValue<int>(), width = (int?)info?["width"]?.GetValue<int>(), height = (int?)info?["height"]?.GetValue<int>(),
+                };
+            }).ToList(),
+        });
+    }
+
+    // setup: an install, model download or Sage Attention in progress (the tab's runner), with its bar and words.
+    private (int, object) WebVideosStatus() => (200, new
+    {
+        busy = VideoBusy, percent = VideoState.Percent, status = VideoState.Status,
+        queue = VideoQueue.Select((v, i) => new { index = i, prompt = v.Job.Prompt, seed = v.Job.Seed }).ToList(),
+        setup = new { running = _vidSetupCts is not null, percent = _vidProgress?.Value ?? 0, text = _vidSetupCts is not null ? _vidStatus?.Text ?? "" : "" },
+    });
+
+    private (int, object) WebVideosGenerate(JsonElement body)
+    {
+        var s = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("settings", out var v) && v.ValueKind == JsonValueKind.Object ? v : default;
+        if (s.ValueKind != JsonValueKind.Object)
+            return (400, new { error = "Expected {settings}" });
+        double? Number(string name) => s.TryGetProperty(name, out var n) && n.ValueKind == JsonValueKind.Number ? n.GetDouble() : null;
+        var prompt = WebField(s, "prompt").Trim();
+        if (prompt.Length == 0)
+            return (400, new { error = "Write a prompt first" });
+        var aspect = WebField(s, "aspect") is { Length: > 0 } a ? a : "16:9";
+        if (!VideoGen.Aspects.Contains(aspect))
+            return (400, new { error = "No such aspect ratio" });
+        if (!VideoReady(out var reason))
+            return (409, new { error = reason });
+        if (_vidSetupCts is not null)
+            return (409, new { error = "A setup step is running" });
+        var seconds = (int)Math.Clamp(Number("seconds") ?? _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds);
+        var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
+        var seed = Number("seed") is >= 0 and var sd ? (long)sd : -1;
+        var negative = WebField(s, "negative");
+        string? frame = null;
+        if (WebField(body, "firstFrame") is { Length: > 0 } b64)
+            try
+            {
+                var bytes = Convert.FromBase64String(b64.Contains(',') ? b64[(b64.IndexOf(',') + 1)..] : b64); // a data: URL's payload too
+                frame = Path.Combine(VideoGen.VideosFolder, "frames", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24] + (bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? ".jpg" : ".png"));
+                Directory.CreateDirectory(Path.GetDirectoryName(frame)!);
+                File.WriteAllBytes(frame, bytes);
+            }
+            catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "The first frame isn't a picture" }); }
+        var page = _settings.VideoGen; // the form's values are the page's last-used, as the images route's
+        (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed) = (prompt, negative, seconds, fps, aspect, seed);
+        _settings.Save();
+        if (_vidPrompt is not null)
+            ApplyVideoSettings(page);
+        var job = EnqueueVideo(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect), false);
+        _ = job.ContinueWith(t => Log($"Video generation from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted); // the status shows it; observed here
+        return (200, new { queued = 1 });
+    }
+
+    private (int, object) WebVideosCancel()
+    {
+        CancelVideos();
+        for (var i = VideoQueue.Count - 1; i >= 1; i--) // the waiting ones too, as the images route's Cancel
+            UnqueueVideo(i);
+        return (200, new { ok = true });
+    }
+
+    private (int, object) WebVideosUnqueue(JsonElement body) =>
+        body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var i) && i.TryGetInt32(out var index) && UnqueueVideo(index) ? (200, new { ok = true }) : WebNotFound;
+
+    // install, models, sage, token: the tab's own steps (they report through its page, so it is built first); "another folder" is the PC's.
+    private (int, object) WebVideosSetup(JsonElement body)
+    {
+        var action = WebField(body, "action");
+        if (action is not ("install" or "models" or "sage" or "token"))
+            return (400, new { error = "No such setup step" });
+        if (action == "token")
+        {
+            try { VideoSetup.SaveToken(WebField(body, "token")); } // never echoed, logged or kept
+            catch (ArgumentException) { return (400, new { error = "Paste the token first" }); }
+            if (!_vidRetry)
+                return (200, new { ok = true });
+            _vidRetry = false;
+            action = "models"; // the refused download, tried again
+        }
+        if (_vidSetupCts is not null || VideoBusy)
+            return (409, new { error = "Something is already running" });
+        if (VideosView.Children.Count == 0)
+            BuildVideosPage();
+        var step = action switch { "install" => InstallVideoEngineAsync(), "models" => DownloadVideoModelsAsync(), _ => AddVideoSageAsync() };
+        _ = step.ContinueWith(t => Log($"Video setup from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
+        return (200, new { ok = true });
+    }
+
+    // Bytes with Range: WebServer answers it (FileBody.Ranged); 404 for anything not directly in the videos folder.
+    private static (int, object) WebVideosFile(string? path) =>
+        WebVideoPath(path) is { } full ? (200, new WebServer.FileBody(full, "video/mp4", null) { Ranged = true }) : WebNotFound;
+
+    private (int, object) WebVideosDelete(JsonElement body)
+    {
+        if (WebVideoPath(WebField(body, "path")) is not { } full)
+            return WebNotFound;
+        if (string.Equals(full, _vidShown, StringComparison.OrdinalIgnoreCase) && _vidPlayer is not null)
+            ShowVideo(null);
+        try
+        {
+            foreach (var file in new[] { full, Path.ChangeExtension(full, ".json") }.Where(File.Exists))
+                File.Delete(file);
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return (409, new { error = "Couldn't delete it: " + x.Message }); }
+        RefreshVideoGallery();
+        return (200, new { ok = true });
+    }
+
+    // --webapp-smoke: against FakeComfy and a fake engine folder (as --video-smoke), a temp videos folder holding a 1000-byte fake mp4:
+    // the gallery lists it; Range 0-99 is 206 with Content-Range and 100 bytes, 900- is 100 bytes, 5000- is 416; a path outside the
+    // folder is 404; a blank prompt is 400 and no engine 409; generate (one with a first frame) queues, shows busy, and saves; unqueue of
+    // an unknown index is 404; the token is saved and never echoed; the seams and the previous key are restored.
+    private async Task<bool> WebVideosSmoke(int port)
+    {
+        static bool Fail(string what) { Console.Error.WriteLine($"webapp-smoke: videos: {what}"); return false; }
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.Add("Tailscale-User-Login", "smoke@example.com");
+        async Task<(int Status, JsonNode? Body)> Call(string path, object? post = null)
+        {
+            using var response = post is null ? await http.GetAsync($"http://127.0.0.1:{port}{path}")
+                : await http.PostAsync($"http://127.0.0.1:{port}{path}", new StringContent(JsonSerializer.Serialize(post), System.Text.Encoding.UTF8, "application/json"));
+            var text = await response.Content.ReadAsStringAsync();
+            try { return ((int)response.StatusCode, JsonNode.Parse(text)); }
+            catch (JsonException) { return ((int)response.StatusCode, null); }
+        }
+        async Task<(int Status, string? ContentRange, string? AcceptRanges, string? Type, int Length)> Bytes(string path, string? range)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/api/videos/file?path=" + Uri.EscapeDataString(path));
+            if (range is not null)
+                request.Headers.TryAddWithoutValidation("Range", range);
+            using var response = await http.SendAsync(request);
+            return ((int)response.StatusCode, response.Content.Headers.ContentRange?.ToString() ?? (response.Headers.TryGetValues("Content-Range", out var cr) ? cr.First() : null),
+                response.Headers.TryGetValues("Accept-Ranges", out var ar) ? ar.First() : null, response.Content.Headers.ContentType?.MediaType, (await response.Content.ReadAsByteArrayAsync()).Length);
+        }
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==");
+        var engineFolder = Path.Combine(AppSettings.DataRoot, "fake-comfy-web");
+        var models = Path.Combine(AppSettings.DataRoot, "fake-video-models-web");
+        var smokeVideos = Path.Combine(AppSettings.DataRoot, "smoke-videos-web");
+        var outside = Path.Combine(AppSettings.DataRoot, "smoke-videos-outside.mp4");
+        var (settingsBefore, engineSeam) = (JsonSerializer.Serialize(_settings.VideoGen), _videoEngineForSmoke);
+        var (label, before, hadHf) = (ApiKeys.Active("HF_TOKEN"), ApiKeys.Get("HF_TOKEN"), ApiKeys.Labels("HF_TOKEN").Contains("Hugging Face"));
+        using var fake = new FakeComfy();
+        using var comfyHttp = new HttpClient();
+        try
+        {
+            if (VideoBusy || ImageBusy)
+                return Fail("a job is already running");
+            Directory.CreateDirectory(Path.Combine(engineFolder, "python_embeded"));
+            File.WriteAllText(Path.Combine(engineFolder, "main.py"), "");
+            File.WriteAllText(Path.Combine(engineFolder, "python_embeded", "python.exe"), "");
+            foreach (var m in VideoGen.Models)
+            {
+                Directory.CreateDirectory(Path.Combine(models, m.Folder));
+                using var f = new FileStream(Path.Combine(models, m.Folder, m.Name), FileMode.Create);
+                DeviceIoControl(f.SafeFileHandle, 0x900C4 /* FSCTL_SET_SPARSE */, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
+                f.SetLength(m.Size);
+            }
+            Directory.CreateDirectory(smokeVideos);
+            VideoGen.VideosFolderOverride = smokeVideos;
+            var mp4 = Path.Combine(smokeVideos, "smoke-web.mp4");
+            File.WriteAllBytes(mp4, new byte[1000]);
+            File.WriteAllBytes(outside, new byte[1000]);
+            File.WriteAllText(Path.ChangeExtension(mp4, ".json"), """{"prompt":"a smoke web cat","seconds":5,"fps":24,"seed":7}""");
+            File.SetLastWriteTimeUtc(mp4, DateTime.UtcNow.AddMinutes(-5));
+            (_settings.VideoGen.EngineFolder, _settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = (engineFolder, models, true);
+            ComfyRunner.DelayOverride = TimeSpan.FromMilliseconds(100);
+            _videoRestoreForSmoke = _ => Task.CompletedTask;
+            _videoRunnerForSmoke = () => new ComfyRunner(comfyHttp)
+            {
+                StartOverride = (_, _, _, _) => Task.FromResult(new ComfyServer($"http://127.0.0.1:{fake.Port}", true, () => Task.CompletedTask)),
+            };
+            _videoEngineForSmoke = () => null;
+
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "  " } }) is not (400, _))
+                return Fail("a blank prompt was not 400");
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "a cat" } }) is not (409, { } noEngine) || noEngine["error"]?.ToString() != "ComfyUI isn't installed")
+                return Fail("no engine was not 409 with its reason");
+            _videoEngineForSmoke = null; // the fake folder, with its models present
+            if (await Call("/api/videos") is not (200, { } page) || page["ready"]?.GetValue<bool>() != true || page["engine"]?["source"]?.ToString() != "folder" ||
+                page["missing"]?.AsArray().Count != 0 || page["settings"]?["seconds"] is null || page["sage"]?["has"] is null ||
+                page["gallery"]?.AsArray().FirstOrDefault() is not { } first || first["path"]?.ToString() != mp4 || first["prompt"]?.ToString() != "a smoke web cat" || first["seconds"]?.GetValue<int>() != 5)
+                return Fail("the page: " + (await Call("/api/videos")).Body?.ToJsonString());
+
+            if (await Bytes(mp4, null) is not (200, null, "bytes", "video/mp4", 1000))
+                return Fail("the whole file: " + await Bytes(mp4, null));
+            if (await Bytes(mp4, "bytes=0-99") is not (206, "bytes 0-99/1000", _, _, 100))
+                return Fail("bytes=0-99: " + await Bytes(mp4, "bytes=0-99"));
+            if (await Bytes(mp4, "bytes=900-") is not (206, "bytes 900-999/1000", _, _, 100))
+                return Fail("bytes=900-: " + await Bytes(mp4, "bytes=900-"));
+            if (await Bytes(mp4, "bytes=5000-") is not (416, "bytes */1000", _, _, 0))
+                return Fail("bytes=5000-: " + await Bytes(mp4, "bytes=5000-"));
+            foreach (var path in new[] { outside, Path.Combine(smokeVideos, "..", "smoke-videos-outside.mp4"), Path.Combine(smokeVideos, "frames", "x.mp4"), "smoke-web.mp4", "" })
+                if ((await Bytes(path, null)).Status != 404)
+                    return Fail($"{path} was not 404");
+
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11, aspect = "4:3" } }) is not (400, _))
+                return Fail("an unknown aspect was not 400");
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11 }, firstFrame = Convert.ToBase64String(png) }) is not (200, { } queued) || queued["queued"]?.GetValue<int>() != 1)
+                return Fail("generate with a first frame");
+            if (await Call("/api/videos/status") is not (200, { } busy) || busy["busy"]?.GetValue<bool>() != true || busy["queue"]?[0]?["prompt"]?.ToString() != "a web cat" || busy["queue"]?[0]?["seed"]?.GetValue<long>() != 11)
+                return Fail("the status while queued: " + (await Call("/api/videos/status")).Body?.ToJsonString());
+            if ((await Call("/api/videos/unqueue", new { index = 5 })).Status != 404 || (await Call("/api/videos/unqueue", new { index = 0 })).Status != 404)
+                return Fail("unqueue of an unknown or running index was not 404");
+            for (var i = 0; i < 100 && VideoBusy; i++)
+                await Task.Delay(100);
+            if (VideoBusy)
+                return Fail("the job never finished: " + VideoState.Status);
+            var saved = (await Call("/api/videos")).Body?["gallery"]?.AsArray().FirstOrDefault(g => g?["seed"]?.GetValue<long>() == 11);
+            if (saved is null || saved["prompt"]?.ToString() != "a web cat" || saved["seconds"]?.GetValue<int>() != 20 || saved["fps"]?.GetValue<int>() != 1)
+                return Fail("the saved job (seconds clamped to 20, fps to 1): " + saved?.ToJsonString());
+            lock (fake.Calls)
+                if (!fake.Calls.Contains("/upload/image"))
+                    return Fail("the first frame was not uploaded");
+            if (await Call("/api/videos/delete", new { path = saved["path"]!.ToString() }) is not (200, _) || File.Exists(saved["path"]!.ToString()) || File.Exists(Path.ChangeExtension(saved["path"]!.ToString(), ".json")))
+                return Fail("delete");
+            if ((await Call("/api/videos/delete", new { path = outside })).Status != 404 || !File.Exists(outside))
+                return Fail("delete outside the folder was not 404");
+
+            if ((await Call("/api/videos/setup", new { action = "other" })).Status != 400)
+                return Fail("an unknown setup step was not 400");
+            if ((await Call("/api/videos/setup", new { action = "token", token = "  " })).Status != 400)
+                return Fail("a blank token was not 400");
+            var tokenReply = await http.PostAsync($"http://127.0.0.1:{port}/api/videos/setup", new StringContent("""{"action":"token","token":"hf_web_test"}""", System.Text.Encoding.UTF8, "application/json"));
+            var tokenText = await tokenReply.Content.ReadAsStringAsync();
+            if ((int)tokenReply.StatusCode != 200 || tokenText.Contains("hf_web_test") || ApiKeys.Get("HF_TOKEN") != "hf_web_test")
+                return Fail($"the token: {(int)tokenReply.StatusCode} {tokenText}, saved {ApiKeys.Get("HF_TOKEN") == "hf_web_test"}");
+            return true;
+        }
+        finally
+        {
+            if (before is not null && label is not null)
+                ApiKeys.Save("HF_TOKEN", label, before);
+            if (!hadHf || before is null)
+                ApiKeys.Remove("HF_TOKEN", "Hugging Face");
+            (_videoRunnerForSmoke, _videoRestoreForSmoke, _videoEngineForSmoke, ComfyRunner.DelayOverride) = (null, null, engineSeam, null);
+            VideoGen.VideosFolderOverride = null;
+            _settings.VideoGen = JsonSerializer.Deserialize<VideoGenSettings>(settingsBefore)!;
+            _settings.Save();
+            foreach (var dir in new[] { engineFolder, models, smokeVideos })
+                try { Directory.Delete(dir, true); } catch (DirectoryNotFoundException) { }
+            File.Delete(outside);
+        }
+    }
+}

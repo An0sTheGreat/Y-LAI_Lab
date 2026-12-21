@@ -28,7 +28,27 @@ internal sealed class WebServer
     }
 
     // A file on the PC (the explorer's download), streamed from disk whatever its size, as an attachment named `DownloadName`.
-    public sealed record FileBody(string Path, string Type, string DownloadName) : Response(200, Type, []);
+    // Ranged: played, not downloaded (a video): inline, with Accept-Ranges and the request's Range answered (206, or 416 past the end).
+    public sealed record FileBody(string Path, string Type, string? DownloadName) : Response(200, Type, [])
+    {
+        public bool Ranged { get; init; }
+    }
+
+    // "bytes=a-b", "bytes=a-" or "bytes=-n" against a file of `size` bytes: the (first, last) it names, null for no range or one this
+    // server ignores (several, malformed: the whole file), (-1, -1) when it starts past the end.
+    internal static (long First, long Last)? ParseRange(string? header, long size)
+    {
+        if (header is null || !header.StartsWith("bytes=") || header.Contains(',') || header["bytes=".Length..].Split('-') is not [var a, var b])
+            return null;
+        long first, last;
+        if (a.Length == 0 && long.TryParse(b, out var tail) && tail > 0)
+            (first, last) = (Math.Max(0, size - tail), size - 1);
+        else if (long.TryParse(a, out first) && first >= 0 && (b.Length == 0 ? (last = size - 1) >= 0 : long.TryParse(b, out last) && last >= first))
+            last = Math.Min(last, size - 1);
+        else
+            return null;
+        return first >= size ? (-1, -1) : (first, last);
+    }
 
     // A zip of files and folders on the PC, written straight to the response: folders recursed, each entry relative to its path's
     // parent, hidden names (MainWindow.WebShown) and links inside a folder left out.
@@ -160,6 +180,23 @@ internal sealed class WebServer
             await using var opened = source;
             response.StatusCode = r.Status;
             response.ContentType = r.Type;
+            long start = 0, length = source?.Length ?? 0;
+            if (source is not null && r is FileBody { Ranged: true })
+            {
+                response.Headers["Accept-Ranges"] = "bytes";
+                if (ParseRange(request.Headers["Range"], source.Length) is var (first, last))
+                    if (first < 0)
+                    {
+                        (response.StatusCode, source) = (416, null); // the empty body below
+                        response.Headers["Content-Range"] = $"bytes */{length}";
+                    }
+                    else
+                    {
+                        (response.StatusCode, start, length) = (206, first, last - first + 1);
+                        response.Headers["Content-Range"] = $"bytes {first}-{last}/{source.Length}";
+                        source.Position = start;
+                    }
+            }
             foreach (var (name, value) in r.Headers ?? new Dictionary<string, string>())
                 response.Headers[name] = value;
             if (r.Headers is { Count: > 0 } && response.Headers["Access-Control-Allow-Origin"] is not null)
@@ -167,7 +204,7 @@ internal sealed class WebServer
             if (source is not null)
             {
                 // exactly the length announced: a file that grows meanwhile is cut there, one that shrinks fails the download
-                var left = response.ContentLength64 = source.Length;
+                var left = response.ContentLength64 = length;
                 var buffer = new byte[CopyBuffer];
                 streaming = true;
                 for (int read; left > 0; left -= read)
