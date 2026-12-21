@@ -293,6 +293,13 @@ public partial class MainWindow
         ChatKeepToggle.IsEnabled = !_chatBusy;
         MultiModelOptions.IsEnabled = !_chatBusy && !runActive; // the engine reads it when it starts
         LoadModelsButton.IsEnabled = !_chatBusy && !runActive && _loadingRole is null;
+        LoadModelsDot.Fill = _loadingRole is not null ? StrataAmber : ModelsLoaded ? StrataGreen : StrataGrey; // the pill's dot, as Strata's
+        var loadPulse = _loadingRole is not null && SystemParameters.ClientAreaAnimation;
+        if (loadPulse != _loadModelsPulse)
+        {
+            _loadModelsPulse = loadPulse;
+            LoadModelsDot.BeginAnimation(OpacityProperty, loadPulse ? new System.Windows.Media.Animation.DoubleAnimation(1, 0.3, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever } : null);
+        }
         CodeFoldersList.IsEnabled = AddCodeFolderButton.IsEnabled = !_chatBusy && !runActive;
         var hasMd = HasProjectMd();
         var runs = IsProjectShown && _settings.WorkflowMode != "tandem" && !InRemote; // projects only, no project runs in Tandem, none on this PC in Remote
@@ -705,6 +712,7 @@ public partial class MainWindow
         _ = Task.Run(() => { Chatterbox.Unload(); Tts.Release(); Speech.Release(); });
     }
 
+    private bool _loadModelsPulse;
     private bool ModelsLoaded => _modelsLoadedStub?.Invoke() ?? File.Exists(_llamaStateFile);
 
     // Unload all models has something to do: a chat model, the image model (sd-server, kept after a picture), Strata, a speech
