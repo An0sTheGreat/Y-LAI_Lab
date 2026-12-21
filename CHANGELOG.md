@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 3fa8aaa — 2026-12-21
+### Desktop App
+- Video models moved to another drive and linked from their old folder count as installed again, so chats are offered generate_video.
+
 ## 69986cb — 2026-12-21
 ### Desktop App
 - New Video Generation tab: makes short videos with LTX 2.5 through ComfyUI. It uses Comfy Desktop if you have it, or installs ComfyUI for you, and downloads the models.
