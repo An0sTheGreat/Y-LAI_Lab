@@ -73,6 +73,7 @@ public partial class App : Application
             ConversationStore.SelfTest();
             Markdown.SelfTest();
             VideoGen.SelfTest();
+            VideoSetup.SelfTest();
             UsageStats.SelfTest();
             VramEstimate.SelfTest();
             AgentOrchestrator.MainWindow.BrowserSelfTest();
