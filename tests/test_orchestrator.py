@@ -3943,6 +3943,15 @@ class CodeTests(unittest.TestCase):
         self.assertEqual((seen, unloaded), ([["planner"]], [1]))
         self.assertEqual(self.ensured, ["planner", "planner"])  # loaded again after the call (an error too), before the next model call
 
+    def test_generate_video_loads_the_chat_model_again_before_the_next_model_call(self):
+        call = {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "v1", "type": "function", "function": {"name": "generate_video", "arguments": json.dumps({"prompt": "a fox"})}}]}
+        video_gen = {"seconds": 10, "fps": 24, "max_seconds": 20, "model": "LTX 2.5"}
+        with patch.object(orchestrator, "unload_models", lambda: None), \
+                patch.object(orchestrator, "launcher_call", lambda event, **d: {"result": "Made a video", "video": "x.mp4"}):
+            self.code({"action": "chat", "messages": self.MSGS, "video_gen": video_gen}, {"planner": [call, "done"]})
+        self.assertEqual(self.ensured, ["planner", "planner"])  # the video unloaded it: loaded again before "done"
+
     def test_read_file_reads_a_window_of_lines_and_says_where_to_read_on(self):
         (self.root / "big.py").write_text("\n".join(f"line {n}" for n in range(1, 701)), encoding="utf-8", newline="\n")
         read = orchestrator.code_handlers(self.folders)["read_file"]

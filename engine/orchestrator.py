@@ -5711,7 +5711,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 messages.append(message)
                 STEERED.append(message)
                 emit("steered", role=role, key=key)
-        if {"delegate", "generate_image"} & {str((c.get("function") or {}).get("name")) for c in calls} and not getattr(client, "remote", False):
+        if {"delegate", "generate_image", "generate_video"} & {str((c.get("function") or {}).get("name")) for c in calls} and not getattr(client, "remote", False):
             model = client.ensure_model(role, False)  # (a remote model needs no load; Tandem's swapped id stays)
         if TANDEM_SWAPS[0] != swaps and (back := launcher_call("tandem_ready", agent=current, model=model)) and back.get("ok"):
             model = back.get("model") or client.ensure_model(current, False)  # a delegate's Tandem swapped models: ours back
