@@ -1,0 +1,456 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentOrchestrator;
+
+// A ComfyUI to render on. Ours: the app started it (StopAsync kills its process tree); otherwise Comfy Desktop's (StopAsync does nothing).
+internal sealed record ComfyServer(string BaseUrl, bool Ours, Func<Task> StopAsync);
+
+internal sealed class ComfyException(string message) : Exception(message);
+
+// The ComfyUI client: Desktop's server when it answers, else a hidden one of our own on a free port; a render goes upload → prompt →
+// history → view. The video queue (MainWindow.VideoQueue.cs) drives it, one GPU job at a time.
+internal sealed class ComfyRunner(HttpClient http)
+{
+    internal static TimeSpan? DelayOverride; // tests: a shorter VideoGen.ShutdownDelay
+    internal Func<VideoEngine, VideoGenSettings, int, CancellationToken, Task<ComfyServer>>? StartOverride { get; set; } // smokes: a start that fails
+
+    // Our own server's folders and model-paths YAML.
+    public static string RunFolder => RunFolderOverride ?? Path.Combine(VideoGen.EngineRoot, "run");
+    internal static string? RunFolderOverride; // tests: a temp folder
+
+    public async Task<ComfyServer?> DesktopServingAsync(int port, CancellationToken ct)
+    {
+        var url = $"http://127.0.0.1:{port}";
+        return await AnswersAsync(url, ct).ConfigureAwait(false) ? new ComfyServer(url, false, () => Task.CompletedTask) : null;
+    }
+
+    // GET /system_stats answers within 2 s.
+    private async Task<bool> AnswersAsync(string url, CancellationToken ct)
+    {
+        using var within = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        within.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            using var r = await http.GetAsync(url + "/system_stats", within.Token).ConfigureAwait(false);
+            return r.IsSuccessStatusCode;
+        }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    // Desktop's server when it answers on desktopPort (checked on every start, so two ComfyUIs never run), else e.Python main.py on a
+    // free port, hidden, waited on up to 180 s. A process that exits first, or a timeout, throws with its last 20 output lines.
+    public async Task<ComfyServer> StartAsync(VideoEngine e, VideoGenSettings s, int desktopPort, CancellationToken ct)
+    {
+        if (StartOverride is not null)
+            return await StartOverride(e, s, desktopPort, ct).ConfigureAwait(false);
+        if (await DesktopServingAsync(desktopPort, ct).ConfigureAwait(false) is { } desktop)
+            return desktop;
+
+        var input = Path.Combine(RunFolder, "input");
+        var output = Path.Combine(RunFolder, "output");
+        Directory.CreateDirectory(input);
+        Directory.CreateDirectory(output);
+        var yaml = e.ModelPathsYaml;
+        if (yaml is null)
+        {
+            yaml = Path.Combine(RunFolder, "model-paths.yaml");
+            var models = s.ModelsFolder.Length > 0 ? s.ModelsFolder : Path.Combine(Path.GetDirectoryName(e.MainPy)!, "models");
+            File.WriteAllText(yaml, VideoGen.ModelPathsYaml(models));
+        }
+        var port = FakeComfy.FreePort();
+        var psi = new ProcessStartInfo(e.Python)
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            WorkingDirectory = Path.GetDirectoryName(e.MainPy)!,
+        };
+        foreach (var a in VideoGen.ServerArgs(e, s.StartupArgs, port, input, output, yaml))
+            psi.ArgumentList.Add(a);
+        var lines = new Queue<string>();
+        void Line(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+            lock (lines)
+            {
+                lines.Enqueue(text);
+                if (lines.Count > 20)
+                    lines.Dequeue();
+            }
+        }
+        string Tail()
+        {
+            lock (lines)
+                return string.Join("\n", lines);
+        }
+        var p = new Process { StartInfo = psi };
+        p.OutputDataReceived += (_, a) => Line(a.Data); // read for the server's whole life, or a full pipe would stall it
+        p.ErrorDataReceived += (_, a) => Line(a.Data);
+        try { p.Start(); }
+        catch (System.ComponentModel.Win32Exception x)
+        {
+            p.Dispose();
+            throw new ComfyException($"Couldn't start ComfyUI ({e.Python}): {x.Message}");
+        }
+        p.BeginOutputReadLine();
+        p.BeginErrorReadLine();
+        var stop = new Lazy<Task>(async () => // once, however many callers (release, window closing)
+        {
+            try { p.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { } // already exited
+            await p.WaitForExitAsync().ConfigureAwait(false);
+            p.Dispose();
+        });
+        var srv = new ComfyServer($"http://127.0.0.1:{port}", true, () => stop.Value);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(180);
+            while (true)
+            {
+                if (p.HasExited)
+                {
+                    p.WaitForExit(); // flush the output handlers
+                    throw new ComfyException("ComfyUI stopped while starting. Its last output:\n" + Tail());
+                }
+                if (await AnswersAsync(srv.BaseUrl, ct).ConfigureAwait(false))
+                    return srv;
+                if (DateTime.UtcNow > deadline)
+                    throw new ComfyException("ComfyUI didn't start within 3 minutes. Its last output:\n" + Tail());
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            await srv.StopAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    // One job: uploads the first frame into node 395 (ComfyUI may rename it), queues the prompt, follows /ws for the percent, polls the
+    // history once a second, then saves <outFolder>\<yyyyMMdd-HHmmss>-<seed>.mp4 and a .json sidecar of the job. Returns the mp4.
+    public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<double> progress, CancellationToken ct)
+    {
+        workflow = (JsonObject)workflow.DeepClone();
+        var clientId = Guid.NewGuid().ToString("N");
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task? watch = null;
+        try
+        {
+            if (firstFrame is not null)
+            {
+                using var form = new MultipartFormDataContent();
+                form.Add(new ByteArrayContent(await File.ReadAllBytesAsync(firstFrame, ct).ConfigureAwait(false)), "image", Path.GetFileName(firstFrame));
+                using var up = await http.PostAsync(srv.BaseUrl + "/upload/image", form, ct).ConfigureAwait(false);
+                var uploaded = JsonNode.Parse(await Ok(up, "upload the first frame", ct).ConfigureAwait(false))!;
+                var name = (string)uploaded["name"]!;
+                workflow["395"]!["inputs"]!["image"] = uploaded["subfolder"]?.GetValue<string>() is { Length: > 0 } sub ? sub + "/" + name : name;
+            }
+            watch = WatchAsync(srv.BaseUrl, clientId, progress, watching.Token);
+
+            using var queued = await http.PostAsync(srv.BaseUrl + "/prompt",
+                new StringContent(new JsonObject { ["prompt"] = workflow, ["client_id"] = clientId }.ToJsonString(), Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
+            var reply = JsonNode.Parse(await queued.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            if (!queued.IsSuccessStatusCode || reply?["node_errors"] is JsonObject { Count: > 0 })
+                throw new ComfyException("ComfyUI refused the job: " + PromptErrors(reply, queued.StatusCode));
+            var id = (string)reply!["prompt_id"]!;
+
+            JsonNode entry;
+            while (true)
+            {
+                using var h = await http.GetAsync($"{srv.BaseUrl}/history/{id}", ct).ConfigureAwait(false);
+                if (JsonNode.Parse(await Ok(h, "read the job's history", ct).ConfigureAwait(false))?[id] is { } done)
+                {
+                    entry = done;
+                    break;
+                }
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+            }
+            var status = entry["status"];
+            if (status?["messages"]?.AsArray().FirstOrDefault(m => (string?)m?[0] == "execution_error")?[1] is { } error)
+                throw new ComfyException($"ComfyUI failed in {(string?)error["node_type"]}: {(string?)error["exception_message"]}");
+            if ((string?)status?["status_str"] == "error")
+                throw new ComfyException("ComfyUI stopped the job before it finished.");
+            var file = entry["outputs"]?.AsObject().SelectMany(o => o.Value?.AsObject().Select(v => v.Value).OfType<JsonArray>() ?? [])
+                .SelectMany(a => a).FirstOrDefault(f => f?["filename"] is not null && (string?)f["type"] == "output")
+                ?? throw new ComfyException("ComfyUI finished without a video.");
+
+            var seed = Input(workflow, "398:339", "noise_seed");
+            var mp4 = Path.Combine(outFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{seed}.mp4");
+            Directory.CreateDirectory(outFolder);
+            using var view = await http.GetAsync($"{srv.BaseUrl}/view?filename={Uri.EscapeDataString((string)file["filename"]!)}" +
+                $"&subfolder={Uri.EscapeDataString((string?)file["subfolder"] ?? "")}&type=output", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!view.IsSuccessStatusCode)
+                throw new ComfyException($"Couldn't fetch the video from ComfyUI ({(int)view.StatusCode}).");
+            await using (var target = File.Create(mp4))
+                await view.Content.CopyToAsync(target, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.ChangeExtension(mp4, ".json"), new JsonObject
+            {
+                ["prompt"] = Input(workflow, "398:376", "value"), ["negative"] = Input(workflow, "398:373", "text"),
+                ["seconds"] = Input(workflow, "398:362", "value"), ["fps"] = Input(workflow, "398:361", "value"),
+                ["seed"] = seed, ["firstFrame"] = firstFrame,
+            }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
+            progress.Report(1);
+            return mp4;
+        }
+        catch (HttpRequestException x) { throw new ComfyException("ComfyUI stopped answering: " + x.Message); }
+        finally
+        {
+            watching.Cancel();
+            if (watch is not null)
+                await watch.ConfigureAwait(false);
+        }
+    }
+
+    // The node input FillWorkflow set (VideoGen.cs holds the node ids).
+    private static JsonNode? Input(JsonObject w, string node, string name) => w[node]?["inputs"]?[name]?.DeepClone();
+
+    private static async Task<string> Ok(HttpResponseMessage r, string what, CancellationToken ct)
+    {
+        var text = await r.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return r.IsSuccessStatusCode ? text : throw new ComfyException($"Couldn't {what} ({(int)r.StatusCode}): {text}");
+    }
+
+    // /prompt's refusal: its error message, then each node's class and its errors' messages and details.
+    private static string PromptErrors(JsonNode? reply, HttpStatusCode code)
+    {
+        var parts = new List<string>();
+        if ((string?)reply?["error"]?["message"] is { } message)
+            parts.Add(message);
+        if (reply?["node_errors"] is JsonObject nodes)
+            foreach (var (id, node) in nodes)
+                foreach (var err in node?["errors"]?.AsArray() ?? [])
+                    parts.Add($"{(string?)node?["class_type"] ?? id}: {(string?)err?["message"]}: {(string?)err?["details"]}".TrimEnd(' ', ':'));
+        return parts.Count > 0 ? string.Join("; ", parts) : $"HTTP {(int)code}";
+    }
+
+    // The percent from ComfyUI's progress messages; a socket that fails or closes only loses the percent.
+    private static async Task WatchAsync(string baseUrl, string clientId, IProgress<double> progress, CancellationToken ct)
+    {
+        try
+        {
+            using var ws = new ClientWebSocket();
+            await ws.ConnectAsync(new Uri("ws" + baseUrl["http".Length..] + "/ws?clientId=" + clientId), ct).ConfigureAwait(false);
+            var buffer = new byte[64 * 1024];
+            using var message = new MemoryStream();
+            while (ws.State == WebSocketState.Open)
+            {
+                var r = await ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                if (r.MessageType == WebSocketMessageType.Close)
+                    return;
+                if (r.MessageType == WebSocketMessageType.Text)
+                    message.Write(buffer, 0, r.Count); // binary messages are preview frames: skipped
+                if (!r.EndOfMessage || message.Length == 0)
+                    continue;
+                var m = JsonNode.Parse(message.ToArray());
+                message.SetLength(0);
+                if ((string?)m?["type"] == "progress" && m["data"]?["max"]?.GetValue<double>() is > 0 and var max)
+                    progress.Report(m["data"]!["value"]!.GetValue<double>() / max);
+            }
+        }
+        catch (Exception x) when (x is WebSocketException or OperationCanceledException or JsonException or InvalidOperationException) { }
+    }
+
+    public async Task InterruptAsync(ComfyServer srv)
+    {
+        try { (await http.PostAsync(srv.BaseUrl + "/interrupt", null).ConfigureAwait(false)).Dispose(); }
+        catch (HttpRequestException) { } // the server is gone: nothing to interrupt
+    }
+
+    // Hands the GPU back: our own server stops; Desktop's unloads its models. Then the delay, so the memory is free when the caller goes on.
+    public async Task ReleaseAsync(ComfyServer srv)
+    {
+        if (srv.Ours)
+            await srv.StopAsync().ConfigureAwait(false);
+        else
+        {
+            try
+            {
+                (await http.PostAsync(srv.BaseUrl + "/free", new StringContent("""{"unload_models":true,"free_memory":true}""", Encoding.UTF8, "application/json"))
+                    .ConfigureAwait(false)).Dispose();
+            }
+            catch (HttpRequestException) { } // Desktop closed: its memory is free anyway
+        }
+        await Task.Delay(DelayOverride ?? VideoGen.ShutdownDelay).ConfigureAwait(false);
+    }
+
+    private sealed class Null<T> : IProgress<T>
+    {
+        public void Report(T value) { }
+    }
+
+    internal static void SelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException($"ComfyUI client self-test: {what}");
+        }
+        var dir = Directory.CreateTempSubdirectory("ao-comfy-").FullName;
+        DelayOverride = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            Task.Run(async () => // Task.Run: no UI-thread deadlock
+            {
+                using var http = new HttpClient();
+                var runner = new ComfyRunner(http);
+                using var fake = new FakeComfy();
+                var srv = new ComfyServer($"http://127.0.0.1:{fake.Port}", false, () => Task.CompletedTask);
+                var frame = Path.Combine(dir, "frame.png");
+                File.WriteAllBytes(frame, [1, 2, 3]);
+                var workflow = VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", frame, 5, 24, 42, "16:9"), "frame.png", "yl-video");
+
+                // a render with a first frame: upload, prompt, history, view; the mp4 and its sidecar land in the folder
+                var mp4 = await runner.RenderAsync(srv, workflow, frame, dir, new Null<double>(), CancellationToken.None);
+                Check(fake.Calls.Where(c => c != "/ws").SequenceEqual(["/upload/image", "/prompt", "/history/" + FakeComfy.PromptId, "/view"]),
+                    "render calls: " + string.Join(", ", fake.Calls));
+                Check(File.Exists(mp4) && mp4.EndsWith("-42.mp4") && Path.GetDirectoryName(mp4) == dir && File.ReadAllBytes(mp4).SequenceEqual(FakeComfy.Video), "render saves the mp4");
+                Check(File.Exists(Path.ChangeExtension(mp4, ".json")) && File.ReadAllText(Path.ChangeExtension(mp4, ".json")).Contains("a cat"), "render writes the sidecar");
+                Check((string?)fake.LastPrompt?["395"]?["inputs"]?["image"] == FakeComfy.UploadedName, "the prompt loads the uploaded first frame");
+
+                fake.FailPrompt = true;
+                try
+                {
+                    await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None);
+                    Check(false, "a refused prompt must throw");
+                }
+                catch (ComfyException e) { Check(e.Message.Contains(FakeComfy.NodeError), "refused prompt carries node_errors: " + e.Message); }
+                fake.FailPrompt = false;
+
+                fake.ExecutionError = "Allocation on device";
+                try
+                {
+                    await runner.RenderAsync(srv, workflow, null, dir, new Null<double>(), CancellationToken.None);
+                    Check(false, "an execution error must throw");
+                }
+                catch (ComfyException e) { Check(e.Message.Contains("Allocation on device"), "execution error message: " + e.Message); }
+                fake.ExecutionError = null;
+
+                // release: Desktop's server is told to free memory; ours is stopped and nothing is posted; both wait the delay
+                var stops = 0;
+                fake.Calls.Clear();
+                var clock = Stopwatch.StartNew();
+                await runner.ReleaseAsync(new ComfyServer(srv.BaseUrl, false, () => { stops++; return Task.CompletedTask; }));
+                Check(fake.Calls.SequenceEqual(["/free"]) && stops == 0 && clock.ElapsedMilliseconds >= 180, "release of Desktop's server");
+                fake.Calls.Clear();
+                clock.Restart();
+                await runner.ReleaseAsync(new ComfyServer(srv.BaseUrl, true, () => { stops++; return Task.CompletedTask; }));
+                Check(fake.Calls.Count == 0 && stops == 1 && clock.ElapsedMilliseconds >= 180, "release of our own server");
+
+                // Desktop serving: no launch (this engine's Python doesn't exist, so a launch would throw)
+                var ghost = new VideoEngine(Path.Combine(dir, "no-python.exe"), Path.Combine(dir, "main.py"), null, "folder");
+                var used = await runner.StartAsync(ghost, new VideoGenSettings(), fake.Port, CancellationToken.None);
+                Check(!used.Ours && used.BaseUrl == srv.BaseUrl, "desktop serving means no launch");
+                Check(await runner.DesktopServingAsync(FakeComfy.FreePort(), CancellationToken.None) is null, "a closed port isn't Desktop");
+
+                // our own launch: a "Python" that exits at once (where.exe refuses ComfyUI's flags) throws with its output; the YAML names the models folder
+                RunFolderOverride = Path.Combine(dir, "run");
+                var quits = new VideoEngine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "where.exe"), Path.Combine(dir, "main.py"), null, "folder");
+                try
+                {
+                    await runner.StartAsync(quits, new VideoGenSettings { ModelsFolder = Path.Combine(dir, "models") }, FakeComfy.FreePort(), CancellationToken.None);
+                    Check(false, "a server that exits must throw");
+                }
+                catch (ComfyException e) { Check(e.Message.Contains("stopped while starting") && e.Message.Split('\n') is [_, { Length: > 0 }, ..], "exit message carries output: " + e.Message); }
+                Check(File.ReadAllText(Path.Combine(RunFolder, "model-paths.yaml")).Contains(Path.Combine(dir, "models")) && Directory.Exists(Path.Combine(RunFolder, "input")), "own server's run folder");
+            }).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            DelayOverride = null;
+            RunFolderOverride = null;
+            Directory.Delete(dir, true);
+        }
+    }
+}
+
+// An in-process ComfyUI for tests and smokes: one prompt id, a few bytes standing in for the mp4. FailPrompt: /prompt answers 400 with
+// node_errors; ExecutionError: the history reports that error. Calls: every path asked for, in order.
+internal sealed class FakeComfy : IDisposable
+{
+    public const string PromptId = "fake-prompt";
+    public const string UploadedName = "first-frame (1).png";
+    public const string NodeError = "Value not in list: ckpt_name";
+    public static readonly byte[] Video = "not really an mp4"u8.ToArray();
+
+    private readonly HttpListener _listener = new();
+    public int Port { get; }
+    public List<string> Calls { get; } = [];
+    public bool FailPrompt { get; set; }
+    public string? ExecutionError { get; set; }
+    public JsonObject? LastPrompt { get; private set; }
+
+    public FakeComfy()
+    {
+        Port = FreePort();
+        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        _listener.Start();
+        _ = Task.Run(Loop);
+    }
+
+    public static int FreePort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        return ((IPEndPoint)l.LocalEndpoint).Port;
+    }
+
+    public void Dispose() => _listener.Close();
+
+    private async Task Loop()
+    {
+        while (_listener.IsListening)
+        {
+            HttpListenerContext c;
+            try { c = await _listener.GetContextAsync().ConfigureAwait(false); }
+            catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException) { return; }
+            try { await Serve(c).ConfigureAwait(false); }
+            catch (Exception e) when (e is HttpListenerException or IOException or ObjectDisposedException) { }
+        }
+    }
+
+    private async Task Serve(HttpListenerContext c)
+    {
+        var path = c.Request.Url!.AbsolutePath;
+        lock (Calls)
+            Calls.Add(path);
+        string body;
+        using (var reader = new StreamReader(c.Request.InputStream))
+            body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        if (path == "/prompt" && !FailPrompt)
+            LastPrompt = JsonNode.Parse(body)?["prompt"] as JsonObject;
+        var history = ExecutionError is { } error
+            ? new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject(), ["status"] = new JsonObject { ["status_str"] = "error", ["completed"] = false,
+                ["messages"] = new JsonArray(new JsonArray("execution_error", new JsonObject { ["node_type"] = "SamplerCustomAdvanced", ["exception_message"] = error })) } } }
+            : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(
+                new JsonObject { ["filename"] = "yl-video_00001_.mp4", ["subfolder"] = "video", ["type"] = "output" }), ["animated"] = new JsonArray(true) } },
+                ["status"] = new JsonObject { ["status_str"] = "success", ["completed"] = true, ["messages"] = new JsonArray() } } };
+        var (code, reply) = path switch
+        {
+            "/system_stats" => (200, """{"system":{"comfyui_version":"fake"},"devices":[]}"""),
+            "/upload/image" => (200, new JsonObject { ["name"] = UploadedName, ["subfolder"] = "", ["type"] = "input" }.ToJsonString()),
+            "/prompt" when FailPrompt => (400, new JsonObject
+            {
+                ["error"] = new JsonObject { ["type"] = "prompt_outputs_failed_validation", ["message"] = "Prompt outputs failed validation" },
+                ["node_errors"] = new JsonObject { ["398:341"] = new JsonObject { ["class_type"] = "CheckpointLoaderSimple",
+                    ["errors"] = new JsonArray(new JsonObject { ["type"] = "value_not_in_list", ["message"] = "Value not in list", ["details"] = NodeError }) } },
+            }.ToJsonString()),
+            "/prompt" => (200, new JsonObject { ["prompt_id"] = PromptId, ["number"] = 0, ["node_errors"] = new JsonObject() }.ToJsonString()),
+            "/history/" + PromptId => (200, history.ToJsonString()),
+            "/view" => (200, ""),
+            "/interrupt" or "/free" => (200, ""),
+            _ => (404, ""),
+        };
+        c.Response.StatusCode = code;
+        var bytes = path == "/view" ? Video : Encoding.UTF8.GetBytes(reply);
+        await c.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+        c.Response.Close();
+    }
+}

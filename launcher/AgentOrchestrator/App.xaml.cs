@@ -74,6 +74,7 @@ public partial class App : Application
             Markdown.SelfTest();
             VideoGen.SelfTest();
             VideoSetup.SelfTest();
+            ComfyRunner.SelfTest();
             UsageStats.SelfTest();
             VramEstimate.SelfTest();
             AgentOrchestrator.MainWindow.BrowserSelfTest();
