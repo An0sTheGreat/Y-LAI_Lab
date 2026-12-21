@@ -386,6 +386,7 @@ internal sealed class AppSettings
     public string SkillsSyncedHost { get; set; } = "";
     public Dictionary<string, string> SkillsSynced { get; set; } = new();
     public ImageSettings ImageGen { get; set; } = new(); // the Images page's last-used settings (MainWindow.ImageGen.cs)
+    public VideoGenSettings VideoGen { get; set; } = new(); // the Video Generation tab's last-used settings (VideoGen.cs)
     // The composer's Image Gen, always on once a model is chosen: the chat model may call generate_image (the request's "image_gen",
     // MainWindow.ImageGen.cs AnswerImageAsync). ChatImage: the chat's own image model (RecipeId/LocalModel, SharedModel or RemoteModel, as on the page) and size (Aspect, the
     // Width/Height boxes, SizeUnlocked); nothing else of it is read. ImageKeepBoth: the image model stays loaded beside the chat model.

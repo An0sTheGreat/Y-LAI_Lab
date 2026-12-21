@@ -1,0 +1,290 @@
+using System.IO;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace AgentOrchestrator;
+
+// Video generation (LTX 2.5 through a headless ComfyUI): the pure logic. The workflow is prompts\ltx-2.5-video.json (the owner's
+// image-to-video export with the prompt-enhance branch stripped); FillWorkflow puts a job into it. The ComfyUI client, setup and
+// queue build on this (ComfyRunner.cs, VideoSetup.cs, MainWindow.VideoQueue.cs).
+
+// The Video Generation tab's last-used settings (AppSettings.VideoGen). Seed -1 = random each time. StartupArgs: extra ComfyUI
+// flags, used once StartupArgsSet (the box was filled, even with ""). EngineFolder: a ComfyUI the owner picked; ModelsFolder:
+// where the models live ("" = the engine's own). ChatsCanMakeVideos: the chat model may call generate_video.
+public sealed class VideoGenSettings
+{
+    public string Prompt { get; set; } = "";
+    public string Negative { get; set; } = "";
+    public string FirstFrame { get; set; } = "";
+    public int Seconds { get; set; } = 10;
+    public int Fps { get; set; } = 24;
+    public string Aspect { get; set; } = "16:9";
+    public long Seed { get; set; } = -1;
+    public string StartupArgs { get; set; } = "";
+    public bool StartupArgsSet { get; set; }
+    public string EngineFolder { get; set; } = "";
+    public string ModelsFolder { get; set; } = "";
+    public bool ChatsCanMakeVideos { get; set; } = true;
+}
+
+internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect);
+internal sealed record VideoModelFile(string Name, string Folder, long Size);
+// Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
+internal sealed record VideoEngine(string Python, string MainPy, string? ModelPathsYaml, string Source);
+
+internal static class VideoGen
+{
+    public const string ModelRepo = "Lightricks/LTX-2.5";
+    public const string ModelRevision = "69ecadd4932572caf956135d41cbcdbd697aa442";
+    // Name, ComfyUI model folder (= the folder in the repo) and exact size: a file of another size counts as missing.
+    public static readonly IReadOnlyList<VideoModelFile> Models =
+    [
+        new("ltx-2.5-22b-distilled-transformer-nvfp4.safetensors", "diffusion_models", 18721548408),
+        new("gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors", "text_encoders", 15372969374),
+        new("ltx-2.5-video-vae-bf16.safetensors", "vae", 1472223346),
+        new("ltx-2.5-audio-vae-bf16.safetensors", "vae", 364866540),
+        new("ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors", "latent_upscale_models", 995778752),
+    ];
+    public const int MinSeconds = 1;
+    public const int MaxSeconds = 20;
+    public static readonly TimeSpan ShutdownDelay = TimeSpan.FromSeconds(3);
+    public static readonly string[] Aspects = ["16:9", "9:16", "1:1"];
+    public static string VideosFolder => Path.Combine(AppSettings.DataRoot, "videos");
+    public static string EngineRoot => Path.Combine(AppSettings.DataRoot, "video-engine");
+
+    public static JsonObject LoadTemplate() =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(LauncherLogic.FindWorkflowRoot() ?? throw new InvalidOperationException("Workflow root discovery failed."), "prompts", "ltx-2.5-video.json")))!.AsObject();
+
+    // A copy of the template for one job. uploadedImage: the first frame's name in ComfyUI's input folder (image to video); null:
+    // text to video, where the LoadImage node becomes a blank picture of the aspect's size (the workflow scales it to one megapixel).
+    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix)
+    {
+        var w = (JsonObject)template.DeepClone();
+        var (width, height) = AspectSize(job.Aspect);
+        var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48);
+        w["398:376"]!["inputs"]!["value"] = job.Prompt;
+        w["398:373"]!["inputs"]!["text"] = job.Negative;
+        w["398:362"]!["inputs"]!["value"] = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds);
+        w["398:361"]!["inputs"]!["value"] = job.Fps;
+        w["398:339"]!["inputs"]!["noise_seed"] = seed;
+        w["398:338"]!["inputs"]!["noise_seed"] = seed;
+        w["75"]!["inputs"]!["filename_prefix"] = prefix;
+        w["398:363"]!["inputs"]!["value"] = uploadedImage is null;
+        if (uploadedImage is null)
+            w["395"] = new JsonObject { ["inputs"] = new JsonObject { ["width"] = width, ["height"] = height, ["batch_size"] = 1, ["color"] = 0 }, ["class_type"] = "EmptyImage" };
+        else
+            w["395"]!["inputs"]!["image"] = uploadedImage;
+        return w;
+    }
+
+    public static (int W, int H) AspectSize(string aspect) => aspect switch { "9:16" => (1080, 1920), "1:1" => (1080, 1080), _ => (1920, 1080) };
+
+    // The model files no root has at their exact size.
+    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots)
+    {
+        var roots = modelRoots.ToList();
+        return Models.Where(m => !roots.Any(r => new FileInfo(Path.Combine(r, m.Folder, m.Name)) is { Exists: true } f && f.Length == m.Size)).ToList();
+    }
+
+    // Where to look for the model files: the picked models folder, then the engine's own (a Desktop install's YAML base paths, or <ComfyUI>\models).
+    public static IReadOnlyList<string> ModelRoots(VideoEngine e, string modelsFolder)
+    {
+        var roots = new List<string>();
+        if (modelsFolder.Length > 0)
+            roots.Add(modelsFolder);
+        if (e.ModelPathsYaml is { } yaml && File.Exists(yaml))
+            roots.AddRange(Regex.Matches(File.ReadAllText(yaml), @"^\s*base_path:\s*'?([^'\r\n]+?)'?\s*$", RegexOptions.Multiline).Select(m => m.Groups[1].Value));
+        else if (Path.GetDirectoryName(e.MainPy) is { } dir)
+            roots.Add(Path.Combine(dir, "models"));
+        return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // Comfy Desktop: <appData>\Comfy Desktop\installations.json lists its installs; the local one ("standalone") has installPath (main.py
+    // is <installPath>\ComfyUI\main.py), adoptedPythonPath and launchArgs; instance-model-paths\<id>.yaml is the models it uses.
+    // Only the layout of an adopted install is confirmed; a fresh Desktop install's Python is looked for in its .venv.
+    public static VideoEngine? FindDesktop(string appData)
+    {
+        var desktop = DesktopInstall(appData);
+        if (desktop is null)
+            return null;
+        var install = desktop["installPath"]?.GetValue<string>() ?? "";
+        var main = Path.Combine(install, "ComfyUI", "main.py");
+        var python = new[] { desktop["adoptedPythonPath"]?.GetValue<string>(), Path.Combine(install, ".venv", "Scripts", "python.exe") }
+            .FirstOrDefault(p => p is { Length: > 0 } && File.Exists(p));
+        if (python is null || !File.Exists(main))
+            return null;
+        var yaml = Path.Combine(appData, "Comfy Desktop", "instance-model-paths", (desktop["id"]?.GetValue<string>() ?? "") + ".yaml");
+        return new(python, main, File.Exists(yaml) ? yaml : null, "desktop");
+    }
+
+    // A ComfyUI folder the owner picked: the portable package's folder (ComfyUI\main.py, python_embeded beside it) or the ComfyUI folder itself
+    // (main.py there, python_embeded or .venv in it or beside it). null without a main.py and a Python.
+    public static VideoEngine? FromFolder(string folder) => Locate(folder, "folder");
+
+    public static VideoEngine? Installed(string engineRoot) => Locate(Path.Combine(engineRoot, "ComfyUI_windows_portable"), "installed");
+
+    private static VideoEngine? Locate(string folder, string source)
+    {
+        var main = new[] { Path.Combine(folder, "main.py"), Path.Combine(folder, "ComfyUI", "main.py") }.FirstOrDefault(File.Exists);
+        if (main is null)
+            return null;
+        var python = new[] { folder, Path.GetDirectoryName(Path.GetDirectoryName(main)) ?? folder }
+            .SelectMany(r => new[] { Path.Combine(r, "python_embeded", "python.exe"), Path.Combine(r, ".venv", "Scripts", "python.exe") })
+            .FirstOrDefault(File.Exists);
+        return python is null ? null : new(python, main, null, source);
+    }
+
+    // ComfyUI's extra_model_paths.yaml pointing the five model folders at <modelsFolder>.
+    public static string ModelPathsYaml(string modelsFolder) =>
+        "yl_video:\n  base_path: " + modelsFolder + "\n" + string.Concat(Models.Select(m => m.Folder).Distinct().Select(f => $"  {f}: {f}\n"));
+
+    // main.py, the owner's flags, then the app's own (later flags win in argparse, so the app's port and folders can't be overridden).
+    public static List<string> ServerArgs(VideoEngine e, string userArgs, int port, string inputDir, string outputDir, string modelPathsYaml)
+    {
+        var args = new List<string> { e.MainPy };
+        args.AddRange(SplitArgs(userArgs));
+        args.AddRange(["--listen", "127.0.0.1", "--port", port.ToString(), "--disable-auto-launch",
+            "--input-directory", inputDir, "--output-directory", outputDir, "--extra-model-paths-config", modelPathsYaml]);
+        return args;
+    }
+
+    // Splits like a command line: spaces separate, double quotes keep a value together (and are dropped).
+    private static List<string> SplitArgs(string text)
+    {
+        var parts = new List<string>();
+        var word = new StringBuilder();
+        var quoted = false;
+        var any = false;
+        foreach (var c in text)
+        {
+            if (c == '"') { quoted = !quoted; any = true; }
+            else if (char.IsWhiteSpace(c) && !quoted)
+            {
+                if (any) parts.Add(word.ToString());
+                word.Clear();
+                any = false;
+            }
+            else { word.Append(c); any = true; }
+        }
+        if (any) parts.Add(word.ToString());
+        return parts;
+    }
+
+    // The port Comfy Desktop serves on: its running process's port, else the --port in its launch arguments, else 8000.
+    public static int DesktopPort(string appData)
+    {
+        var desktop = DesktopInstall(appData);
+        var running = Path.Combine(appData, "Comfy Desktop", "comfy-procs", (desktop?["id"]?.GetValue<string>() ?? "") + ".json");
+        try
+        {
+            if (File.Exists(running) && JsonNode.Parse(File.ReadAllText(running))?["port"]?.GetValue<int>() is > 0 and var live)
+                return live;
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidOperationException or FormatException) { }
+        return Regex.Match(desktop?["launchArgs"]?.GetValue<string>() ?? "", @"--port\s+(\d+)") is { Success: true } m ? int.Parse(m.Groups[1].Value) : 8000;
+    }
+
+    private static JsonObject? DesktopInstall(string appData)
+    {
+        try
+        {
+            var file = Path.Combine(appData, "Comfy Desktop", "installations.json");
+            return File.Exists(file) && JsonNode.Parse(File.ReadAllText(file)) is JsonArray all
+                ? all.OfType<JsonObject>().FirstOrDefault(i => i["sourceId"]?.GetValue<string>() == "standalone" && i["installPath"] is not null) : null;
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidOperationException) { return null; }
+    }
+
+    private static string OneLine(string t) => string.Join(' ', t.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
+
+    // The chat model's one line about the video it made (file: where it was saved).
+    public static string ChatResult(VideoJob job, int w, int h, string file) =>
+        $"Video generated and shown to the user. Size: {w}x{h}. Length: {job.Seconds} s at {job.Fps} fps." + (job.Seed >= 0 ? $" Seed: {job.Seed}." : "") +
+        $" Saved: {file}. Prompt: {OneLine(job.Prompt)}" + (job.Negative.Trim().Length > 0 ? $" Negative: {OneLine(job.Negative)}" : "");
+
+    // The video file of a ChatResult line (its "Saved:" field); null for any other text.
+    public static string? ResultVideo(string text) =>
+        Regex.Match(text, @"\AVideo generated and shown to the user\. .*? Saved: ([^\r\n]+?)\. Prompt: ") is { Success: true } m ? m.Groups[1].Value : null;
+
+    internal static void SelfTest()
+    {
+        static void Check(bool ok, string what)
+        {
+            if (!ok)
+                throw new InvalidOperationException($"Video generation self-test: {what}");
+        }
+        var t = LoadTemplate();
+        Check(!t.ToJsonString().Contains("gemma4_e2b") && t["398:364"]!["inputs"]!["text"]!.ToJsonString() == """["398:376",0]""", "template: enhance branch gone");
+        Check((string)t["398:376"]!["inputs"]!["value"]! == "" && (string)t["395"]!["inputs"]!["image"]! == "first-frame.png", "template: cleaned");
+        var w = FillWorkflow(t, new("a fox runs", "blur", @"C:\x\f.png", 7, 30, 123, "16:9"), "up.png", "y-lai/v1");
+        Check((string)w["398:376"]!["inputs"]!["value"]! == "a fox runs" && (string)w["398:373"]!["inputs"]!["text"]! == "blur" && (string)w["395"]!["inputs"]!["image"]! == "up.png", "fill: prompt, negative, image");
+        Check((int)w["398:362"]!["inputs"]!["value"]! == 7 && (int)w["398:361"]!["inputs"]!["value"]! == 30 && (long)w["398:339"]!["inputs"]!["noise_seed"]! == 123 && (long)w["398:338"]!["inputs"]!["noise_seed"]! == 123, "fill: seconds, fps, seed");
+        Check((string)w["75"]!["inputs"]!["filename_prefix"]! == "y-lai/v1" && (bool)w["398:363"]!["inputs"]!["value"]! == false, "fill: prefix, image to video");
+        var tv = FillWorkflow(t, new("sky", "", null, 5, 24, 1, "9:16"), null, "p");
+        Check((bool)tv["398:363"]!["inputs"]!["value"]! && (string)tv["395"]!["class_type"]! == "EmptyImage" && (int)tv["395"]!["inputs"]!["width"]! == 1080 && (int)tv["395"]!["inputs"]!["height"]! == 1920, "fill: text to video");
+        Check(FillWorkflow(t, new("p", "", null, 99, 24, 1, "16:9"), null, "p")["398:362"]!["inputs"]!["value"]!.GetValue<int>() == MaxSeconds, "fill: seconds capped");
+        Check((long)FillWorkflow(t, new("p", "", null, 5, 24, -1, "16:9"), null, "p")["398:339"]!["inputs"]!["noise_seed"]! >= 0, "fill: random seed");
+        Check(!t.ToJsonString().Contains("a fox runs"), "fill: template untouched");
+        Check(AspectSize("16:9") == (1920, 1080) && AspectSize("1:1") == (1080, 1080) && AspectSize("bad") == (1920, 1080), "aspects");
+        Check(Models.Count == 5 && Models.Sum(m => m.Size) == 36927386420, "model list");
+
+        var dir = Directory.CreateTempSubdirectory("ao-video-").FullName;
+        try
+        {
+            var audio = Models.First(m => m.Name.Contains("audio-vae"));
+            var root = Path.Combine(dir, "models");
+            Directory.CreateDirectory(Path.Combine(root, "vae"));
+            var file = Path.Combine(root, "vae", audio.Name);
+            using (var fs = File.Create(file)) fs.SetLength(audio.Size);
+            Check(MissingModels([root]).Count == 4 && MissingModels([root]).All(m => m.Name != audio.Name), "missing models: an exact size counts");
+            using (var fs = File.OpenWrite(file)) fs.SetLength(audio.Size - 1);
+            Check(MissingModels([root]).Count == 5 && MissingModels([]).Count == 5, "missing models: a wrong size does not");
+
+            // Comfy Desktop's layout, faked: <appData>\Comfy Desktop\installations.json, <install>\ComfyUI\main.py, a Python, a model YAML.
+            var appData = Path.Combine(dir, "appdata");
+            var install = Path.Combine(dir, "comfy-install");
+            var py = Path.Combine(dir, "venv", "Scripts", "python.exe");
+            Check(FindDesktop(appData) is null && DesktopPort(appData) == 8000, "desktop: an empty tree has none, port 8000");
+            Directory.CreateDirectory(Path.Combine(appData, "Comfy Desktop", "instance-model-paths"));
+            Directory.CreateDirectory(Path.Combine(install, "ComfyUI"));
+            Directory.CreateDirectory(Path.GetDirectoryName(py)!);
+            File.WriteAllText(Path.Combine(install, "ComfyUI", "main.py"), "");
+            File.WriteAllText(py, "");
+            File.WriteAllText(Path.Combine(appData, "Comfy Desktop", "instance-model-paths", "inst-1.yaml"), $"a:\n  base_path: '{root}'\n  vae: 'vae/'\n");
+            var cloud = new JsonObject { ["id"] = "inst-0", ["sourceId"] = "cloud" };
+            var local = new JsonObject { ["id"] = "inst-1", ["sourceId"] = "standalone", ["installPath"] = install, ["adoptedPythonPath"] = py, ["launchArgs"] = "--port 8123 --use-sage-attention" };
+            File.WriteAllText(Path.Combine(appData, "Comfy Desktop", "installations.json"), new JsonArray(cloud, local).ToJsonString());
+            var desktop = FindDesktop(appData);
+            Check(desktop is { Source: "desktop" } && desktop.Python == py && desktop.MainPy == Path.Combine(install, "ComfyUI", "main.py") &&
+                desktop.ModelPathsYaml == Path.Combine(appData, "Comfy Desktop", "instance-model-paths", "inst-1.yaml"), "desktop: python, main.py and YAML found");
+            Check(DesktopPort(appData) == 8123 && ModelRoots(desktop!, "").SequenceEqual([root]) && ModelRoots(desktop!, @"D:\m").Count == 2, "desktop: port from its arguments, roots from its YAML");
+            Directory.CreateDirectory(Path.Combine(appData, "Comfy Desktop", "comfy-procs"));
+            File.WriteAllText(Path.Combine(appData, "Comfy Desktop", "comfy-procs", "inst-1.json"), """{"port":8001}""");
+            Check(DesktopPort(appData) == 8001, "desktop: a running server's port wins");
+            File.Delete(py);
+            Check(FindDesktop(appData) is null, "desktop: no Python, no engine");
+
+            var comfy = Path.Combine(dir, "portable");
+            Directory.CreateDirectory(Path.Combine(comfy, "python_embeded"));
+            File.WriteAllText(Path.Combine(comfy, "main.py"), "");
+            Check(FromFolder(comfy) is null, "folder: no Python, no engine");
+            File.WriteAllText(Path.Combine(comfy, "python_embeded", "python.exe"), "");
+            Check(FromFolder(comfy) is { Source: "folder" } f && f.MainPy == Path.Combine(comfy, "main.py") && f.Python == Path.Combine(comfy, "python_embeded", "python.exe") && FromFolder(Path.Combine(dir, "none")) is null, "folder: main.py and python_embeded");
+            var pkg = Path.Combine(dir, "engine", "ComfyUI_windows_portable");
+            Directory.CreateDirectory(Path.Combine(pkg, "ComfyUI"));
+            Directory.CreateDirectory(Path.Combine(pkg, "python_embeded"));
+            File.WriteAllText(Path.Combine(pkg, "ComfyUI", "main.py"), "");
+            File.WriteAllText(Path.Combine(pkg, "python_embeded", "python.exe"), "");
+            Check(Installed(Path.Combine(dir, "engine")) is { Source: "installed" } i && i.MainPy == Path.Combine(pkg, "ComfyUI", "main.py") && Installed(dir) is null, "installed: the portable package");
+        }
+        finally { Directory.Delete(dir, true); }
+
+        var args = ServerArgs(new("py.exe", @"C:\c\main.py", null, "folder"), "--use-sage-attention --port 1", 8199, @"C:\i", @"C:\o", @"C:\m.yaml");
+        Check(args[0] == @"C:\c\main.py" && args.IndexOf("--use-sage-attention") < args.LastIndexOf("--port") && args[args.LastIndexOf("--port") + 1] == "8199" && args.Contains("--disable-auto-launch") && args.Contains("127.0.0.1"), "server args: user first, app last");
+        Check(ServerArgs(new("py.exe", "m.py", null, "folder"), "--x \"a b\"", 1, "i", "o", "y").Contains("a b"), "server args: quoted user value");
+        Check(ModelPathsYaml(@"D:\models").Contains(@"base_path: D:\models") && ModelPathsYaml(@"D:\models").Contains("latent_upscale_models: latent_upscale_models"), "model paths yaml");
+        var line = ChatResult(new("a fox", "", null, 10, 24, 5, "16:9"), 1344, 768, @"C:\v\a.mp4");
+        Check(line.StartsWith("Video generated and shown to the user.") && ResultVideo(line) == @"C:\v\a.mp4" && ResultVideo("hello") is null, "chat result line");
+    }
+}
