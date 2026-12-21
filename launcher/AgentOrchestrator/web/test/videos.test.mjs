@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formToJob, setupView, stageView, videoSrc, pollDelay } from '../js/videos.js';
+import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo } from '../js/videos.js';
 import { videoLines } from '../js/chat.js';
 
 test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1), the prompt is trimmed', () => {
@@ -29,6 +29,14 @@ test('stageView: busy shows the status and percent; a job seen running that has 
   assert.equal(stageView({ busy: false }, true).mode, 'done');
   assert.equal(stageView({ busy: false }, false).mode, 'none');
   assert.deepEqual(stageView({ busy: false, setup: { running: true, percent: 10, text: 'Downloading' } }, false), { mode: 'setup', text: 'Downloading', pct: '10%' });
+});
+
+test("the stage shows ComfyUI's step and percent; a finished job's video (new in the gallery) goes on the stage", () => {
+  assert.deepEqual(stageView({ busy: true, percent: 37.5, status: 'Load Diffusion Model · Step 3/8' }, false), { mode: 'busy', text: 'Load Diffusion Model · Step 3/8', pct: '38%' });
+  const old = { path: 'C:\\v\\old.mp4' }, made = { path: 'C:\\v\\new.mp4', url: '/api/videos/file?path=new' };
+  assert.equal(newVideo([old], [made, old]), made);
+  assert.equal(newVideo([old], [old]), null);
+  assert.equal(newVideo([], []), null);
 });
 
 test('videoSrc encodes the path; pollDelay is 1 s busy, 5 s idle', () => {

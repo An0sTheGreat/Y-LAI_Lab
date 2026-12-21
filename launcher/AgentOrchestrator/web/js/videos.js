@@ -32,6 +32,8 @@ export function stageView(st, sawBusy) {
   if (st?.setup?.running) return { mode: 'setup', text: st.setup.text || '', pct: pct(st.setup.percent) };
   return { mode: sawBusy ? 'done' : 'none' };
 }
+// The video a finished job saved: the newest in the gallery after that was not in it before; null when none is new.
+export const newVideo = (before, after) => (after || []).find(v => !(before || []).some(b => b.path === v.path)) || null;
 // The next status poll: every second while something runs, every 5 s while idle.
 export const pollDelay = busy => busy ? 1000 : 5000;
 
@@ -79,7 +81,9 @@ if (typeof document !== 'undefined') {
     let r;
     try { r = await api.get('/api/videos'); } catch (err) { if (mine === gen) fail(err); return; }
     if (mine !== gen) return;
+    const made = all ? null : newVideo(gallery, r.gallery);
     gallery = r.gallery || [];
+    if (made) { const player = $('#vidplayer'); player.src = apiUrl(made.url); player.hidden = false; } // a job just ended: its video on the stage
     drawSetup(r);
     drawGallery();
     if (!all) return;
@@ -134,6 +138,8 @@ if (typeof document !== 'undefined') {
     const mine = ++gen;
     sawBusy = wasRunning = false;
     card.hidden = true;
+    $('#vidplayer').hidden = true;
+    $('#vidplayer').removeAttribute('src');
     load(mine).then(() => poll(mine));
   }
 

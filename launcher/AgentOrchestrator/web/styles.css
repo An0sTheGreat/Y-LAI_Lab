@@ -1155,7 +1155,8 @@ html { background-color: #1E1E1E; }
 /* ============================== phone app: Video Generation ============================== */
 #vidsetup .btn, #vidsetup .chip, #vidtoken { margin-top: 8px; }
 .vidcard { margin-bottom: 12px; }
-.vidcard video, .msg video.vid { display: block; width: 100%; max-width: 560px; border-radius: var(--r-small); background: #000; }
+#vidplayer { margin-top: 10px; }
+.vidcard video, .msg video.vid, #vidplayer { display: block; width: 100%; max-width: 560px; border-radius: var(--r-small); background: #000; }
 #vidgallery { display: block; }
 #vidqueue { margin-top: 8px; }
 

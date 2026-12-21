@@ -206,7 +206,10 @@ public partial class MainWindow
         {
             var (percent, step) = _videoQueue.Skip(1).Any(v => v.Done.Task == mine) ? (0.0, "Waiting for the video ahead…") : VideoState; // the queue's state is the running job's
             if (card is { } c)
+            {
                 PendingCardStep(c, step, percent > 0 ? percent / 100 : null);
+                WebCardProgress(c.Step.Text, percent > 0 ? percent / 100 : null, video: true);
+            }
             if (_reply == reply && reply is not null)
                 SetChatStatus(percent > 0 ? $"Making a video… {step} · {percent:0}%" : $"Making a video… {step}");
         }
@@ -232,6 +235,7 @@ public partial class MainWindow
                 reply.Earlier.Add(result);
                 var at = card is { } c ? reply.Content.Children.IndexOf(c.Root) : -1;
                 reply.Content.Children.Insert(at >= 0 ? at : reply.Content.Children.Count, Markdown.VideoElement(video)); // in the card's place
+                EndWebVideo(video); // the phone's player in its card's place too
             }
         }
         catch (Exception x) // a ComfyException (failed, cancelled, taken out of the queue) or anything else: the engine must hear back
@@ -242,7 +246,10 @@ public partial class MainWindow
         finally
         {
             if (card is { } c)
+            {
                 RemovePendingCard(c);
+                EndWebVideo(null);
+            }
         }
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, video }));
     }

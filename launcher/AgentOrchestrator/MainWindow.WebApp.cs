@@ -146,7 +146,7 @@ public partial class MainWindow
         var queue = WebQueue(id);
         _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(busy), queue));
         var life = new CancellationTokenSource();
-        var picture = _webPicture is { } p && p.Id == id ? new { width = p.Width, height = p.Height, text = p.Text, progress = p.Progress, frame = p.Frame } : null;
+        var picture = _webPicture is { } p && p.Id == id ? new { width = p.Width, height = p.Height, text = p.Text, progress = p.Progress, frame = p.Frame, video = p.Video } : null;
         var events = busy && _webTurn.TryGetValue(id, out var kept) && kept.All() is { Count: > 0 } all ? all.Select(j => JsonDocument.Parse(j).RootElement).ToList() : null;
         return (200, new WebServer.EventStream(JsonSerializer.Serialize(new { e = "hello", busy, queued, queue, prompt, reply, picture, events }), _webEvents.Subscribe(id, life.Token), life));
     }
@@ -1384,7 +1384,7 @@ public partial class MainWindow
             var pictures = (await ReadTo(a, "the picture's end", n => E(n) == "picture" && n["state"]?.ToString() == "end")).Where(n => E(n) == "picture").ToList();
             string Said(JsonNode n) => n["state"]?.ToString() switch
             {
-                "start" => $"start {n["width"]}x{n["height"]}",
+                "start" => $"start {n["width"]}x{n["height"]}" + (n["video"]?.GetValue<bool>() == true ? " video" : ""),
                 "progress" => $"progress {n["text"]} {n["progress"]}",
                 "preview" => $"preview {n["frame"]}",
                 "done" => $"done {(n["path"]?.ToString() == saved ? "path" : n["path"])}",
@@ -1396,6 +1396,25 @@ public partial class MainWindow
                 return Fail($"the picture's preview after the end: {after.Status}");
             if (!await Until(() => _webEvents.Count == 1))
                 return Fail($"the stream opened for the picture's hello is still subscribed ({_webEvents.Count})");
+
+            // a chat video's card (ShowPendingVideo's phone side): a picture card marked video with its step, done with the mp4, end;
+            // a stream opened meanwhile (a late joiner) gets it in its hello
+            StartWebVideo(1080, 1920);
+            WebCardProgress("Load Diffusion Model · Step 1/2", 0.5, video: true);
+            WebCardProgress("not this card's", 0.9, video: false); // a picture's step never lands on a video's card
+            var lateVideo = await Open(id);
+            var withVideo = (await One(lateVideo, "hello with the video"))["picture"];
+            lateVideo.Dispose();
+            if (withVideo?["video"]?.GetValue<bool>() != true || withVideo["width"]?.GetValue<int>() != 1080 || withVideo["height"]?.GetValue<int>() != 1920 ||
+                withVideo["text"]?.ToString() != "Load Diffusion Model · Step 1/2" || withVideo["progress"]?.GetValue<double>() != 0.5)
+                return Fail($"the hello's video: {withVideo?.ToJsonString() ?? "null"}");
+            var smokeMp4 = Path.Combine(VideoGen.VideosFolder, "smoke-video.mp4");
+            EndWebVideo(smokeMp4);
+            var videoCard = (await ReadTo(a, "the video's end", n => E(n) == "picture" && n["state"]?.ToString() == "end")).Where(n => E(n) == "picture").ToList();
+            if (string.Join(", ", videoCard.Select(n => n["path"]?.ToString() == smokeMp4 ? "done path" : Said(n))) != "start 1080x1920 video, progress Load Diffusion Model · Step 1/2 0.5, done path, end")
+                return Fail($"the video's events: {string.Join(" ", videoCard.Select(n => n.ToJsonString()))}");
+            if (!await Until(() => _webEvents.Count == 1))
+                return Fail($"the stream opened for the video's hello is still subscribed ({_webEvents.Count})");
 
             // one that leaves mid-turn is unsubscribed; one that reconnects gets the reply so far, then the rest, once
             var b = await Open(id);

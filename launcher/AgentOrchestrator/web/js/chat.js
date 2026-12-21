@@ -65,7 +65,9 @@ export function reuse(cache, key, gen, make, fresh = false, keep = () => true) {
 }
 const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (Loading model…)
 // A picture being made (the `picture` events, or hello's `picture`): its card until `done` makes it the picture, or `end` drops it.
-const card = c => ({ t: 'picture', width: c.width || 1, height: c.height || 1, text: c.text || '', progress: pct(c.progress), frame: c.frame || 0, open: true });
+// video: a chat video's card (generate_video), whose `done` makes it the video's player.
+const card = c => ({ t: 'picture', width: c.width || 1, height: c.height || 1, text: c.text || '', progress: pct(c.progress), frame: c.frame || 0, open: true,
+  ...(c.video ? { video: true } : {}) });
 
 // The line of the engine's `tandem` event (Tandem.Line on the desktop says the same).
 export function tandemLine({ phase, reason = '', model = '', partner = '' }) {
@@ -103,13 +105,16 @@ export function applyEvent(s, ev) {
       const put = q => ({ ...s, parts: s.parts.map((x, j) => j === i ? q : x) });
       if (ev.state === 'progress') return put({ ...p, text: ev.text || '', progress: pct(ev.progress) });
       if (ev.state === 'preview') return put({ ...p, frame: Math.max(p.frame || 0, ev.frame || 0) }); // never back to none
+      if (ev.state === 'done' && p.video) return put({ t: 'video', path: ev.path, turn: p.turn });
       if (ev.state === 'done') return put({ t: 'image', src: picture(ev.path), turn: p.turn, ar: p.height / p.width, frame: p.frame });
       if (ev.state === 'end') return { ...s, parts: s.parts.filter((_, j) => j !== i) }; // failed or cancelled: a done card is a picture already
       return s;
     }
-    case 'tool': { // a picture `done` showed already is not shown again
-      const pics = [...String(ev.result || '').matchAll(SAVED)].map(m => ({ t: 'image', src: picture(m[1]) }))
-        .filter(m => !s.parts.some(p => p.t === 'image' && p.src === m.src));
+    case 'tool': { // a picture or video `done` showed already is not shown again
+      const { text: noVideos, videos } = videoLines(ev.result || '');
+      const pics = [...noVideos.matchAll(SAVED)].map(m => ({ t: 'image', src: picture(m[1]) }))
+        .filter(m => !s.parts.some(p => p.t === 'image' && p.src === m.src))
+        .concat(videos.filter(v => !s.parts.some(p => p.t === 'video' && p.path === v)).map(path => ({ t: 'video', path })));
       const args = typeof ev.args === 'string' ? ev.args : JSON.stringify(ev.args ?? '');
       return { ...s, parts: [...s.parts, tag({ t: 'tool', name: ev.name || '', args, result: ev.result || '' }), ...pics.map(tag)] };
     }
@@ -355,12 +360,14 @@ if (typeof document !== 'undefined') {
     if (!el) {
       el = h('div', { class: 'pcard' }, h('div', { class: 'pcard-dots' }, h('i', { class: 'pcard-glow a' }), h('i', { class: 'pcard-glow b' })),
         h('img', { class: 'pcard-img', alt: '', hidden: true, onload: () => el.classList.add('shot') }), // shown: the dots stop under it
-        h('span', { class: 'pcard-status' }, 'Making a picture', h('i', { class: 'pcard-ell' }, '...')), h('span', { class: 'pcard-step' }),
+        h('span', { class: 'pcard-status' }, '', h('i', { class: 'pcard-ell' }, '...')), h('span', { class: 'pcard-step' }),
         h('span', { class: 'pcard-pct', hidden: true }));
       cards.set(key, el);
     }
     el.style.setProperty('--ar', p.height / p.width); // every time: a node kept for the same key may belong to a new picture
-    const [, shot, , step, pill] = el.children, pc = p.progress == null ? '' : Math.round(Math.min(1, Math.max(0, p.progress)) * 100) + '%';
+    const [, shot, status, step, pill] = el.children, making = p.video ? 'Making a video' : 'Making a picture';
+    if (status.firstChild.nodeValue !== making) status.firstChild.nodeValue = making;
+    const pc = p.progress == null ? '' : Math.round(Math.min(1, Math.max(0, p.progress)) * 100) + '%';
     if (step.textContent !== p.text) step.textContent = p.text;
     if (pill.textContent !== pc) { pill.textContent = pc; pill.hidden = !pc; }
     if (el.dataset.frame !== String(p.frame)) { // a new preview: the only time src is set; the old frame shows until the new one loads
@@ -378,7 +385,7 @@ if (typeof document !== 'undefined') {
   // one (rebuilding a long run's thinking, tool output and Markdown every frame kept a phone too busy to take a tap).
   const built = new WeakMap();
   function part(p, key, shown) {
-    if (p.t === 'image' || p.t === 'picture') return buildPart(p, key, shown); // kept by steady() and cards
+    if (p.t === 'image' || p.t === 'picture' || p.t === 'video') return buildPart(p, key, shown); // kept by steady(), steadyVideo() and cards
     let el = built.get(p);
     if (!el) built.set(p, el = buildPart(p, key, shown));
     return el;
@@ -396,6 +403,7 @@ if (typeof document !== 'undefined') {
       return el;
     }
     if (p.t === 'picture') return pictureCard(p, key);
+    if (p.t === 'video') return steadyVideo(p.path);
     if (p.t === 'thinking') {
       const el = clone('tpl-thinking');
       el.dataset.key = key; // which part this fold is, so an opened fold stays open across live redraws

@@ -20,11 +20,12 @@ public partial class MainWindow
     private PendingCard? _pendingPicture;
 
     // The card as the phone app sees it (the `picture` events on its conversation's stream, the hello's `picture`, GET .../picture):
-    // set when the card opens in a turn, cleared when it closes.
-    private sealed class WebPicture(string id, int width, int height)
+    // set when the card opens in a turn, cleared when it closes. Video: a chat video's card (StartWebVideo), which has no previews.
+    private sealed class WebPicture(string id, int width, int height, bool video = false)
     {
         public readonly string Id = id;
         public readonly int Width = width, Height = height;
+        public readonly bool Video = video;
         public string Text = "";
         public double? Progress;
         public int Frame; // previews so far
@@ -51,14 +52,35 @@ public partial class MainWindow
         PublishPicture(new { e = "picture", state = "start", width, height });
     }
 
-    // A chat video's card in the reply that asked for it, in the video's shape; no phone events (the web app reads VideoState).
+    // A chat video's card in the reply that asked for it, in the video's shape; the phone gets it as a picture card marked video.
     private PendingCard ShowPendingVideo(ChatReply reply, string aspect)
     {
         var (width, height) = VideoGen.AspectSize(aspect);
         var card = PendingCardFor(width, height, "video", "PendingVideo");
         reply.Content.Children.Add(card.Root);
         reply.Status.Visibility = Visibility.Collapsed;
+        StartWebVideo(width, height);
         return card;
+    }
+
+    // The phone's side of a chat video's card (the running chat's `picture` events with video: true, the hello's `picture`): start,
+    // its step (WebCardProgress), done with the mp4's path, end. Nothing while a picture's card is open or no chat runs.
+    private void StartWebVideo(int width, int height)
+    {
+        if (_webPicture is not null || RunningId is not { } id)
+            return;
+        _webPicture = new WebPicture(id, width, height, video: true);
+        PublishPicture(new { e = "picture", state = "start", width, height, video = true });
+    }
+
+    private void EndWebVideo(string? path)
+    {
+        if (_webPicture is not { Video: true })
+            return;
+        if (path is not null)
+            PublishPicture(new { e = "picture", state = "done", path });
+        PublishPicture(new { e = "picture", state = "end" });
+        _webPicture = null;
     }
 
     // The card, its dots already drifting: "Making a <what>", tagged <tag> (its root <tag>Card, its lines <tag>Status and <tag>Step).
@@ -134,9 +156,15 @@ public partial class MainWindow
         if (_pendingPicture is not { } card)
             return;
         PendingCardStep(card, text, progress);
-        if (_webPicture is not { } web)
+        WebCardProgress(card.Step.Text, progress, video: false);
+    }
+
+    // The phone's card (a picture's, or a video's when `video`): its step and percentage, sent by SendPictureProgress.
+    private void WebCardProgress(string text, double? progress, bool video)
+    {
+        if (_webPicture is not { } web || web.Video != video)
             return;
-        (web.Text, web.Progress) = (card.Step.Text, progress is { } f ? Math.Round(Math.Clamp(f, 0, 1), 2) : null);
+        (web.Text, web.Progress) = (text, progress is { } f ? Math.Round(Math.Clamp(f, 0, 1), 2) : null);
         SendPictureProgress();
     }
 

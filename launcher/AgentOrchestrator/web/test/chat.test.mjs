@@ -74,6 +74,26 @@ test("the tool result's Saved: line adds no second copy of a picture done alread
   assert.deepEqual(bare(s.parts).map(p => p.t), ['image', 'tool']);
 });
 
+const MP4 = 'C:\\d\\videos\\a b.mp4', VIDLINE = `Video generated and shown to the user. Size: 0x0. Length: 5 s at 24 fps. Saved: ${MP4}. Prompt: a cat`;
+
+test("a chat video's card: the video's shape, its step and percent, then the player in its place", () => {
+  const s = run({ e: 'delta', kind: 'text', text: 'On it' }, pic('start', { width: 1080, height: 1920, video: true }));
+  assert.deepEqual(bare(s.parts)[1], { t: 'picture', width: 1080, height: 1920, text: '', progress: null, frame: 0, open: true, video: true });
+  const p = applyEvent(s, pic('progress', { text: 'Load Diffusion Model · Step 1/2', progress: 0.5 }));
+  assert.deepEqual([p.parts[1].text, p.parts[1].progress], ['Load Diffusion Model · Step 1/2', 0.5]);
+  const d = [pic('done', { path: MP4 }), pic('end'), { e: 'tool', name: 'generate_video', args: '{}', result: VIDLINE }].reduce(applyEvent, p);
+  assert.deepEqual(bare(d.parts), [{ t: 'text', text: 'On it' }, { t: 'video', path: MP4 },
+    { t: 'tool', name: 'generate_video', args: '{}', result: VIDLINE }]); // the result's Saved: line adds no picture and no second player
+  assert.equal(d.parts[1].turn, s.parts[1].turn);
+});
+
+test('a failed chat video leaves no card; a hello mid-video shows its card; a late tool result alone shows the player', () => {
+  assert.deepEqual(run(pic('start', { width: 1920, height: 1080, video: true }), pic('end')).parts, []);
+  const late = run({ e: 'hello', busy: true, reply: { text: 'x' }, picture: { width: 1080, height: 1080, text: 'Queued', progress: null, frame: 0, video: true } });
+  assert.equal(late.parts[1].video, true);
+  assert.deepEqual(bare(run({ e: 'tool', name: 'generate_video', args: '{}', result: VIDLINE }).parts).map(p => p.t + (p.path ? ' ' + p.path : '')), ['tool', 'video ' + MP4]);
+});
+
 test('saved and resync set refetch', () => {
   assert.equal(run({ e: 'saved' }).refetch, true);
   assert.equal(run({ e: 'resync' }).refetch, true);
