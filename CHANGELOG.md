@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 0094ffd — 2026-12-21
+### Desktop App
+- Load models is now a pill like Strata and Basalt, with a dot: green while a model is loaded, pulsing amber while one loads, grey when none is.
+
 ## 60c616b — 2026-12-20
 ### Desktop App
 - Pictures in a chat or Code chat have an "Edit this" button: it attaches the picture to your next message and starts it with "Edit this picture: ", so you only type the change.
