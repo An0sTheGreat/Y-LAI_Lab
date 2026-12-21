@@ -43,3 +43,13 @@ test("a chat's video ChatResult line becomes its path; the rest of the text stay
   assert.deepEqual(videoLines('Here:\n' + line), { text: 'Here:', videos: ['C:\\u\\videos\\a b.mp4'] });
   assert.deepEqual(videoLines('Hello'), { text: 'Hello', videos: [] });
 });
+
+test('reuse: the same key in a later draw is the same element; twice in one draw, or fresh, makes a new one', async () => {
+  const { reuse } = await import('../js/chat.js');
+  const cache = new Map(), make = () => ({ dataset: {} });
+  const a = reuse(cache, 'k', 1, make);
+  assert.equal(reuse(cache, 'k', 2, make), a); // a redraw keeps the playing video
+  const b = reuse(cache, 'k', 2, make); // the same video twice in one draw
+  assert.notEqual(b, a);
+  assert.notEqual(reuse(cache, 'k', 3, make, true), b);
+});

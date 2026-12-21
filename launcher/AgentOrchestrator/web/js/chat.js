@@ -55,6 +55,14 @@ export function videoLines(text) {
   }
   return { text: videos.length ? rest.join('\n').trim() : String(text ?? ''), videos };
 }
+// One element per key across redraws (a new element would reload, and a playing video would restart): the cached one unless this draw
+// (gen) already used it (the same media twice in one draw gets its own) or `fresh`; `make()`'s result is cached when `keep(el)`.
+export function reuse(cache, key, gen, make, fresh = false, keep = () => true) {
+  let el = cache.get(key);
+  if (!el || el.dataset.gen === String(gen) || fresh) { el = make(); if (keep(el)) cache.set(key, el); }
+  el.dataset.gen = gen;
+  return el;
+}
 const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (Loading model…)
 // A picture being made (the `picture` events, or hello's `picture`): its card until `done` makes it the picture, or `end` drops it.
 const card = c => ({ t: 'picture', width: c.width || 1, height: c.height || 1, text: c.text || '', progress: pct(c.progress), frame: c.frame || 0, open: true });
@@ -263,18 +271,17 @@ if (typeof document !== 'undefined') {
   const pics = new Map();
   let drawGen = 0;
   const steady = (src, alt = '') => {
-    let el = pics.get(src);
-    if (!el || el.dataset.gen === String(drawGen) || deleted.has(src)) { el = img(src, alt); if (el.tagName === 'IMG') pics.set(src, el); }
-    el.dataset.gen = drawGen;
-    return el;
+    return reuse(pics, src, drawGen, () => img(src, alt), deleted.has(src), el => el.tagName === 'IMG');
   };
+  const vids = new Map(); // the same, for a chat's videos (a playing one survives the redraws of a reply still streaming)
+  const steadyVideo = path => reuse(vids, path, drawGen, () => h('video', { class: 'pic vid', controls: true, playsinline: true, preload: 'metadata',
+    src: apiUrl(videoSrc(path)), onerror: e => e.currentTarget.replaceWith(missing('video missing')) }), false, el => el.tagName === 'VIDEO');
   // A text's picture lines: the pictures (unless this reply shows them already) with their captions; the rest as Markdown.
   const withPictures = (text, shown = new Set()) => {
     const { text: noVideos, videos } = videoLines(text);
     const { text: rest, pictures } = pictureLines(noVideos);
     const out = rest ? [md(rest)] : [];
-    for (const v of videos) out.push(h('video', { class: 'pic vid', controls: true, playsinline: true, preload: 'metadata', src: apiUrl(videoSrc(v)),
-      onerror: e => e.currentTarget.replaceWith(missing('video missing')) }));
+    for (const v of videos) out.push(steadyVideo(v));
     for (const p of pictures) {
       const src = p.path && picture(p.path);
       if (src && !shown.has(src)) { out.push(steady(src)); shown.add(src); }
