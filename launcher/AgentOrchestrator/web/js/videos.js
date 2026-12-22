@@ -2,7 +2,7 @@
 // the gallery, delete). The form -> job mapping, the setup card's state and the stage's state are pure (Node tests them); the DOM
 // part loads only in a page.
 import { api, apiUrl } from './api.js';
-import { h } from './h.js';
+import { h, icon } from './h.js';
 import { videoSrc } from './util.js';
 
 export { videoSrc };
@@ -86,6 +86,7 @@ if (typeof document !== 'undefined') {
         onerror: e => e.currentTarget.replaceWith(h('span', { class: 'pic-missing' }, 'video missing')) }),
       h('div', { class: 'rowline' },
         h('div', {}, h('b', {}, p.prompt || 'Video'), h('small', {}, [p.seconds ? `${p.seconds} s` : '', p.fps ? `${p.fps} fps` : '', p.seed != null ? `seed ${p.seed}` : ''].filter(Boolean).join(' · '))),
+        h('a', { class: 'iconbtn sm', href: apiUrl(p.url + '&download=1'), download: '', 'aria-label': 'Download video', title: 'Download' }, icon('download', 'ic sm')),
         h('button', { class: 'iconbtn sm', 'aria-label': 'Delete video', onclick: () => askDelete(p.path) }, '✕')))));
   }
 

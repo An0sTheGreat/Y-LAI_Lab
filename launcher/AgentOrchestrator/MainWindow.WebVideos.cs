@@ -140,8 +140,10 @@ public partial class MainWindow
     }
 
     // Bytes with Range: WebServer answers it (FileBody.Ranged); 404 for anything not directly in the videos folder.
-    private static (int, object) WebVideosFile(string? path) =>
-        WebVideoPath(path) is { } full ? (200, new WebServer.FileBody(full, "video/mp4", null) { Ranged = true }) : WebNotFound;
+    // download: saved to the phone (an attachment named for the file), else played (ranged).
+    private static (int, object) WebVideosFile(string? path, bool download = false) =>
+        WebVideoPath(path) is not { } full ? WebNotFound
+        : (200, download ? new WebServer.FileBody(full, "video/mp4", Path.GetFileName(full)) : new WebServer.FileBody(full, "video/mp4", null) { Ranged = true });
 
     private (int, object) WebVideosDelete(JsonElement body)
     {
@@ -160,7 +162,7 @@ public partial class MainWindow
     }
 
     // --webapp-smoke: against FakeComfy and a fake engine folder (as --video-smoke), a temp videos folder holding a 1000-byte fake mp4:
-    // the gallery lists it; Range 0-99 is 206 with Content-Range and 100 bytes, 900- is 100 bytes, 5000- is 416; a path outside the
+    // the gallery lists it; download=1 is the whole file as an attachment named for it; Range 0-99 is 206 with Content-Range and 100 bytes, 900- is 100 bytes, 5000- is 416; a path outside the
     // folder is 404; a blank prompt is 400 and no engine 409; generate (one with a first frame) queues, shows busy, and saves; unqueue of
     // an unknown index is 404; the token is saved and never echoed; the seams and the previous key are restored.
     private async Task<bool> WebVideosSmoke(int port)
@@ -240,6 +242,10 @@ public partial class MainWindow
                 return Fail("bytes=0-99: " + await Bytes(mp4, "bytes=0-99"));
             if (await Bytes(mp4, "bytes=900-") is not (206, "bytes 900-999/1000", _, _, 100))
                 return Fail("bytes=900-: " + await Bytes(mp4, "bytes=900-"));
+            using (var dl = await http.GetAsync($"http://127.0.0.1:{port}/api/videos/file?download=1&path=" + Uri.EscapeDataString(mp4)))
+                if ((int)dl.StatusCode != 200 || dl.Content.Headers.ContentDisposition is not { DispositionType: "attachment" } cd || cd.FileNameStar != Path.GetFileName(mp4)
+                    || (await dl.Content.ReadAsByteArrayAsync()).Length != 1000)
+                    return Fail("the download: " + dl.StatusCode + " " + dl.Content.Headers.ContentDisposition);
             if (await Bytes(mp4, "bytes=5000-") is not (416, "bytes */1000", _, _, 0))
                 return Fail("bytes=5000-: " + await Bytes(mp4, "bytes=5000-"));
             foreach (var path in new[] { outside, Path.Combine(smokeVideos, "..", "smoke-videos-outside.mp4"), Path.Combine(smokeVideos, "frames", "x.mp4"), "smoke-web.mp4", "" })

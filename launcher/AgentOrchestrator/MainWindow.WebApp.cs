@@ -452,7 +452,7 @@ public partial class MainWindow
             ("POST", "/api/images/unqueue") => await Dispatcher.InvokeAsync(() => WebImagesUnqueue(WebBody(body))),
             ("GET", "/api/videos") => await await Dispatcher.InvokeAsync(WebVideos),
             ("GET", "/api/videos/status") => await Dispatcher.InvokeAsync(WebVideosStatus),
-            ("GET", "/api/videos/file") => WebVideosFile(query.GetValueOrDefault("path")),
+            ("GET", "/api/videos/file") => WebVideosFile(query.GetValueOrDefault("path"), query.GetValueOrDefault("download") == "1"),
             ("POST", "/api/videos/generate") => await Dispatcher.InvokeAsync(() => WebVideosGenerate(WebBody(body))),
             ("POST", "/api/videos/cancel") => await Dispatcher.InvokeAsync(WebVideosCancel),
             ("POST", "/api/videos/unqueue") => await Dispatcher.InvokeAsync(() => WebVideosUnqueue(WebBody(body))),

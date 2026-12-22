@@ -279,8 +279,11 @@ if (typeof document !== 'undefined') {
     return reuse(pics, src, drawGen, () => img(src, alt), deleted.has(src), el => el.tagName === 'IMG');
   };
   const vids = new Map(); // the same, for a chat's videos (a playing one survives the redraws of a reply still streaming)
-  const steadyVideo = path => reuse(vids, path, drawGen, () => h('video', { class: 'pic vid', controls: true, playsinline: true, preload: 'metadata',
-    src: apiUrl(videoSrc(path)), onerror: e => { e.currentTarget.dataset.failed = '1'; e.currentTarget.replaceWith(missing('video missing')); } }), false, el => el.tagName === 'VIDEO');
+  const steadyVideo = path => reuse(vids, path, drawGen, () => h('div', { class: 'vidwrap' },
+    h('video', { class: 'pic vid', controls: true, playsinline: true, preload: 'metadata', src: apiUrl(videoSrc(path)),
+      onerror: e => { const w = e.currentTarget.parentElement; w.dataset.failed = '1'; w.replaceWith(missing('video missing')); } }),
+    h('a', { class: 'btn ghost tight viddl', href: apiUrl(videoSrc(path) + '&download=1'), download: '' }, icon('download', 'ic sm'), 'Download')),
+    false, el => el.classList.contains('vidwrap'));
   // A text's picture lines: the pictures (unless this reply shows them already) with their captions; the rest as Markdown.
   const withPictures = (text, shown = new Set()) => {
     const { text: noVideos, videos } = videoLines(text);
