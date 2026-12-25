@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## d66fb8b — 2026-12-24
 ### Web App
 - Videos can be saved to your phone: a Download button on each video in Video Generation and under each video in a chat.
 
