@@ -15,6 +15,9 @@ import { speakButton, stopSpeech, autoSpeak } from './speak.js';
 export const emptyLive = () => ({ busy: false, queued: 0, queue: [], prompt: null, status: '', parts: [], context: null, refetch: false, reopen: false, turn: 0, epoch: 0, suggestion: '' });
 
 const picture = path => '/api/file?path=' + encodeURIComponent(path);
+// Whether `src` is one of the pictures in `shown` (the reply's own, generate_image's): the same file, whatever its slashes or case.
+const picKey = src => decodeURIComponent(String(src)).replace(/\//g, '\\').toLowerCase();
+export const seenPicture = (shown, src) => [...shown].some(s => picKey(s) === picKey(src));
 // The PC path of a generated picture's URL (one in an images folder), which a long press may delete; null for the user's photos
 // (pasted), screenshots or anything else. The server checks it is in the PC's own images folder.
 export const deletablePicture = src => {
@@ -288,7 +291,7 @@ if (typeof document !== 'undefined') {
   const withPictures = (text, shown = new Set()) => {
     const { text: noVideos, videos } = videoLines(text);
     const { text: rest, pictures } = pictureLines(noVideos);
-    const out = rest ? [md(rest)] : [];
+    const out = rest ? [md(rest, shown)] : [];
     for (const v of videos) out.push(steadyVideo(v));
     for (const p of pictures) {
       const src = p.path && picture(p.path);
@@ -306,7 +309,8 @@ if (typeof document !== 'undefined') {
     if (path) longPress(el, () => askDelete(src, path));
     return el;
   };
-  const md = text => renderMarkdown(text, { picture: (path, alt) => steady(picture(path), alt) }); // a reply's ![alt](C:\…) in place
+  // a reply's ![alt](C:\…) in place, unless the reply showed that picture already (shown: generate_image's)
+  const md = (text, shown) => renderMarkdown(text, { picture: (path, alt) => shown && seenPicture(shown, picture(path)) ? null : steady(picture(path), alt) });
   let viewThinking = true, autoThink = null; // the thinking fold foldThinking last opened
   try { viewThinking = localStorage.getItem('viewThinking') !== '0'; } catch {}
   const thinkBtns = document.querySelectorAll('[data-thinking]');

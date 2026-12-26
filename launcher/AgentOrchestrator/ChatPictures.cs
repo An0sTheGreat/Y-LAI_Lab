@@ -17,8 +17,11 @@ internal static class ChatPictures
     private static readonly Regex Named = new(@"`(?<p>[A-Za-z]:[\\/][^`]+?)`|(?<![\w`(\\/])(?<p>[A-Za-z]:[\\/][^\s`""*<>|?()\[\]]+?)(?=[.,;:!']*(?:\s|$))", RegexOptions.IgnoreCase);
 
     // The reply with its named pictures shown and kept; unchanged when it names none. own: the folders whose pictures stay put.
-    internal static string Keep(string reply, string folder, IEnumerable<string> own)
+    // already: pictures the turn showed itself (generate_image's): a link to one is dropped and a path named in text adds no copy.
+    internal static string Keep(string reply, string folder, IEnumerable<string> own, IEnumerable<string>? already = null)
     {
+        var done = new HashSet<string>((already ?? []).Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase);
+        bool Already(string src) => Markdown.LocalPicture(src) is { } p && done.Contains(Path.GetFullPath(p));
         var owned = own.Select(o => Path.GetFullPath(o).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar).ToArray();
         var copies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? Kept(string src)
@@ -71,6 +74,8 @@ internal static class ChatPictures
             }
             var linked = Linked.Replace(line, m =>
             {
+                if (Already(m.Groups["src"].Value))
+                    return "";
                 if (Kept(m.Groups["src"].Value) is not { } k)
                     return m.Value;
                 shown.Add(k);
@@ -79,7 +84,7 @@ internal static class ChatPictures
             changed |= linked != line;
             output.Add(linked);
             foreach (Match m in Named.Matches(Linked.Replace(line, "")))
-                if (Kept(m.Groups["p"].Value) is { } k && shown.Add(k))
+                if (!Already(m.Groups["p"].Value) && Kept(m.Groups["p"].Value) is { } k && shown.Add(k))
                 {
                     pending.Add($"![{Path.GetFileName(m.Groups["p"].Value).Replace(']', ')')}]({k})");
                     changed = true;
@@ -145,6 +150,13 @@ internal static class ChatPictures
             var generated = $"Image generated and shown to the user. Model: m. Size: 1x1. Seed: 1. Saved: {inFence}. Prompt: `{inFence}`";
             if (Run(generated) != generated)
                 return "generate_image's line changed";
+            var made = Png(kept, "made.png");
+            if (Keep($"Here it is:\n\n![Dragon]({made.Replace('\\', '/')})", kept, [kept], [made]) is var once && once.Contains("!["))
+                return $"a link to the picture generate_image showed: [{once}]";
+            if (Keep($"Saved to `{made}`.", kept, [kept], [made]) is var named && named != $"Saved to `{made}`.")
+                return $"a path to the picture generate_image showed: [{named}]";
+            if (!Keep($"Also ![Other]({ownPic})", kept, [kept], [made]).Contains($"![Other]({ownPic})"))
+                return "a different picture was dropped with the one generate_image showed";
 
             var plainDir = Path.Combine(root, "plain");
             Directory.CreateDirectory(plainDir);
