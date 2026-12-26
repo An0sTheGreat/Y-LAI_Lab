@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## e898159 — 2026-12-26
 ### Desktop App
 - A picture made in a chat shows once: when the model's reply links or names the picture it just made, it isn't shown a second time.
 ### Web App
