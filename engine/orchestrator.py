@@ -5685,10 +5685,10 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 result = repeat_warning(tool, repeats[key])
                 if tandem:
                     tandem.flag(f"it kept repeating the same {tool} call")
+            if tool == "todo" and (items := todo_items(function.get("arguments"))) is not None:
+                todo, function["arguments"] = items, json.dumps({"items": items})  # the launcher reads the marked form
             emit("tool", role=role, name=tool, args=str(function.get("arguments") or ""), result=result[:6000])
             since_todo = 0 if tool == "todo" else since_todo + 1
-            if tool == "todo" and (items := todo_items(function.get("arguments"))) is not None:
-                todo = items
             painted = painted or tool == "generate_image" and not str(result).startswith("ERROR")
             if getattr(result, "images", None) and (blind := vision_problem(config, role)):
                 result = f"{result} (Left out: {blind}.)"
@@ -5748,12 +5748,37 @@ def todo_open(items: Any) -> bool:
     return isinstance(items, list) and any(not str(i).lstrip().lower().startswith("[x]") for i in items)
 
 
-def todo_items(arguments: Any) -> list[Any] | None:
-    """A todo call's items (its arguments as sent: an object, or JSON text of one); None when it has none."""
+TODO_DONE, TODO_DOING = "x\u2713\u2714\u2705\u2611v*", "-~>\u2026\u25b6\u23f3\U0001f504"  # x ✓ ✔ ✅ ☑ v *; - ~ > … ▶ ⏳ 🔄
+TODO_STATES = {"done": "x", "completed": "x", "complete": "x", "finished": "x",
+               "doing": "-", "in_progress": "-", "in progress": "-", "active": "-", "current": "-", "started": "-"}
+TODO_MARK = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[(.?)\]|([\u2713\u2714\u2705\u2611\u2b1c\u2610\u23f3\u25b6\U0001f504]))\s*(.*)$", re.S)
+
+
+def todo_line(item: Any) -> str:
+    """One checklist item as the launcher reads it: '[x] ...' done, '[-] ...' doing, '[ ] ...' open. Takes the other marks models
+    use ('- [x] a', '[✓] a', '✅ a') and objects ({content|text|title, status|state: completed|in_progress|...}, or done: true)."""
+    if isinstance(item, dict):
+        text = next((str(item[k]) for k in ("text", "content", "title", "task", "name") if item.get(k) is not None), "")
+        flag = any(item.get(k) is True for k in ("done", "completed", "checked"))
+        mark = TODO_STATES.get(str(item.get("status") or item.get("state") or "").strip().lower()) or ("x" if flag else " ")
+        return f"[{mark}] {text.strip()}"
+    if not (m := TODO_MARK.match(str(item))):
+        return f"[ ] {str(item).strip()}"
+    c = (m.group(1) if m.group(1) is not None else m.group(2)).lower()
+    return f"[{'x' if c and c in TODO_DONE else '-' if c and c in TODO_DOING else ' '}] {m.group(3).strip()}"
+
+
+def todo_items(arguments: Any) -> list[str] | None:
+    """A todo call's items (its arguments as sent: an object, or JSON text of one), each marked as todo_line makes it; None when
+    it has none. The list may come as items, todos, todo, tasks or checklist, as JSON text, or as lines of text."""
     if isinstance(arguments, str):
         arguments = _parsed_arguments(arguments or "{}")
-    items = arguments.get("items") if isinstance(arguments, dict) else None
-    return None if items is None else items if isinstance(items, list) else [items]
+    items = (next((arguments[k] for k in ("items", "todos", "todo", "tasks", "checklist") if k in arguments), None)
+             if isinstance(arguments, dict) else arguments if isinstance(arguments, list) else None)
+    if isinstance(items, str):
+        parsed = _parsed_arguments(items)
+        items = parsed if isinstance(parsed, list) else [line for line in items.splitlines() if line.strip()]
+    return None if items is None else [todo_line(i) for i in (items if isinstance(items, list) else [items])]
 
 
 def todo_note(request: dict[str, Any]) -> str:
@@ -6930,7 +6955,8 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
         note += f"\n\nSkills: {folder} (read-only; run a skill's scripts from there, copy any output into the project)"
     lead_extras, research = with_research(extra_handlers)  # workers get the plain ones: their searches are not the lead's
     handlers = {**code_handlers(folders), **code_write_handlers(folders), **lead_extras}
-    handlers["todo"] = lambda items: "CHECKLIST\n" + "\n".join(map(str, items if isinstance(items, list) else [items]))
+    handlers["todo"] = lambda **a: ("CHECKLIST\n" + "\n".join(items) if (items := todo_items(a)) is not None
+                                    else "ERROR: pass the whole list as items: ['[x] done', '[-] doing', '[ ] to do']")
     runners = (command_runner(folders, request), command_runner(folders, request, read_only=True))
     handlers["run_checks"] = lambda: run_checks(config, folders, runners[0])
     handlers["run_command"] = runners[read_only_commands]
@@ -7671,10 +7697,10 @@ def pi_lead_turn(config: dict[str, Any], folders: list[dict[str, str]], messages
                     mark_edit(False)
                 result = pi_text((event.get("result") or {}).get("content"))
                 tool, args = str(event.get("toolName")), json.dumps(args_by_call.pop(event.get("toolCallId"), {}), sort_keys=True)
+                if tool == "todo" and (items := todo_items(json.loads(args))) is not None:
+                    todo, args = items, json.dumps({"items": items})  # the launcher reads the marked form
                 emit("tool", role=role, name=tool, args=args, result=(("ERROR: " if event.get("isError") else "") + result)[:PI_TOOL_RESULT_LIMIT])
                 since_todo = 0 if tool == "todo" else since_todo + 1
-                if tool == "todo" and (items := todo_items(json.loads(args))) is not None:
-                    todo = items
                 if since_todo >= TODO_REMINDER_CALLS and todo_open(todo) and not stopped:
                     since_todo = 0  # a steer: Pi delivers it after this reply's tool calls, before the next model call
                     notes.append(TODO_REMINDER)

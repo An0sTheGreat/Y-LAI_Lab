@@ -978,6 +978,17 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "")
         self.assertEqual(len(first.sent), 1)
 
+    def test_todo_items_read_the_marks_and_shapes_models_send(self):
+        self.assertEqual(orchestrator.todo_items('{"items": ["[x] a", "[-] b", "[ ] c", "plain"]}'), ["[x] a", "[-] b", "[ ] c", "[ ] plain"])
+        self.assertEqual(orchestrator.todo_items({"items": ["- [x] a", "1. [X] b", "[\u2713] c", "\u2705 d", "[\u2705] e", "\u2b1c f", "[~] g"]}),
+                         ["[x] a", "[x] b", "[x] c", "[x] d", "[x] e", "[ ] f", "[-] g"])
+        self.assertEqual(orchestrator.todo_items({"todos": [{"content": "a", "status": "completed"}, {"text": "b", "status": "in_progress"},
+                                                            {"title": "c", "done": True}, {"content": "d", "status": "pending"}]}),
+                         ["[x] a", "[-] b", "[x] c", "[ ] d"])
+        self.assertEqual(orchestrator.todo_items({"items": '["[x] a", "[ ] b"]'}), ["[x] a", "[ ] b"])
+        self.assertIsNone(orchestrator.todo_items({"list": ["a"]}))
+        self.assertFalse(orchestrator.todo_open(orchestrator.todo_items({"todos": [{"content": "a", "status": "completed"}]})))
+
     def test_an_open_todo_list_is_reminded_after_ten_calls_without_a_todo_call(self):
         tool = [{"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": {}}}} for n in ("look", "todo")]
 
