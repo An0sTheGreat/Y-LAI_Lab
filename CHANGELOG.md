@@ -8,6 +8,8 @@ sections without the headings show as they are.
 
 ## Next publish
 ### Desktop App
+- A picture in the model's reply opens full screen and stays open when clicked; it used to close as soon as the mouse button was let go.
+- A chat asked for a video it can't make (video generation off or not set up) says so, instead of installing tools to fake one.
 - When the model updates its to-do list without marks the app can read, the todo tool now tells it how to mark them, so it fixes the list itself instead of leaving items unchecked; more status words count as done or in progress.
 
 ## f31bf91 — 2026-12-28

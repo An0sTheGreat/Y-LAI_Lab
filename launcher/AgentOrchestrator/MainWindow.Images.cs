@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -119,6 +119,7 @@ public partial class MainWindow
         if (_viewIndex < 0)
             _viewSet = [];
         ShowViewCount();
+        _viewerPressed = false; // a reply's picture opens on the press: its release, over the viewer, must not close it
         ImageViewerPicture.Source = picture;
         ImageViewer.Visibility = Visibility.Visible;
         // The browser's page is a window of its own, drawn over anything WPF puts on top: hidden while the picture shows
@@ -139,7 +140,15 @@ public partial class MainWindow
         _webHiddenForImage = false;
     }
 
-    private void ImageViewer_MouseUp(object sender, MouseButtonEventArgs e) => CloseImage();
+    private bool _viewerPressed; // a press began on the open viewer, so its release is a click that closes it
+
+    private void ImageViewer_MouseDown(object sender, MouseButtonEventArgs e) => _viewerPressed = true;
+
+    private void ImageViewer_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_viewerPressed)
+            CloseImage();
+    }
 
     private void ShowViewCount()
     {
@@ -261,6 +270,15 @@ public partial class MainWindow
             ShowImage(photo);
             if (ImageViewer.Visibility != Visibility.Visible || ImageViewerPicture.Source is null)
                 return Fail("the viewer did not open");
+            MouseButtonEventArgs Button(RoutedEvent e) => new(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = e };
+            ImageViewer.RaiseEvent(Button(UIElement.MouseLeftButtonUpEvent)); // the release of the press that opened it (a reply's picture)
+            if (ImageViewer.Visibility != Visibility.Visible)
+                return Fail("the release of the opening press closed the viewer");
+            ImageViewer.RaiseEvent(Button(UIElement.MouseLeftButtonDownEvent));
+            ImageViewer.RaiseEvent(Button(UIElement.MouseLeftButtonUpEvent));
+            if (ImageViewer.Visibility != Visibility.Collapsed)
+                return Fail("a click on the viewer did not close it");
+            ShowImage(photo);
             ImageViewer_KeyDown(ImageViewer, new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this)!, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
             if (ImageViewer.Visibility != Visibility.Collapsed || ImageViewerPicture.Source is not null)
                 return Fail("Esc did not close the viewer");
