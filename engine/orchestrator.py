@@ -5749,8 +5749,12 @@ def todo_open(items: Any) -> bool:
 
 
 TODO_DONE, TODO_DOING = "x\u2713\u2714\u2705\u2611v*", "-~>\u2026\u25b6\u23f3\U0001f504"  # x ✓ ✔ ✅ ☑ v *; - ~ > … ▶ ⏳ 🔄
-TODO_STATES = {"done": "x", "completed": "x", "complete": "x", "finished": "x",
-               "doing": "-", "in_progress": "-", "in progress": "-", "active": "-", "current": "-", "started": "-"}
+TODO_STATES = {**dict.fromkeys(("done", "completed", "complete", "finished", "checked", "verified", "passed", "success", "ok", "yes",
+                                 "true", "closed", "resolved", "[x]"), "x"),
+               **dict.fromkeys(("doing", "in_progress", "active", "current", "started", "working", "wip", "ongoing", "running", "[-]"), "-"),
+               **dict.fromkeys(("pending", "todo", "to_do", "open", "not_started", "queued", "waiting", "[ ]"), " ")}
+TODO_HINT = ("\n(Some items had no mark, so they count as not done. Start each item with its mark: '[x] ' finished, '[-] ' the one "
+             "you are on, '[ ] ' to do.)")
 TODO_MARK = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\[(.?)\]|([\u2713\u2714\u2705\u2611\u2b1c\u2610\u23f3\u25b6\U0001f504]))\s*(.*)$", re.S)
 
 
@@ -5759,18 +5763,32 @@ def todo_line(item: Any) -> str:
     use ('- [x] a', '[✓] a', '✅ a') and objects ({content|text|title, status|state: completed|in_progress|...}, or done: true)."""
     if isinstance(item, dict):
         text = next((str(item[k]) for k in ("text", "content", "title", "task", "name") if item.get(k) is not None), "")
-        flag = any(item.get(k) is True for k in ("done", "completed", "checked"))
-        mark = TODO_STATES.get(str(item.get("status") or item.get("state") or "").strip().lower()) or ("x" if flag else " ")
-        return f"[{mark}] {text.strip()}"
+        return f"[{todo_mark(item) or ' '}] {text.strip()}"
     if not (m := TODO_MARK.match(str(item))):
         return f"[ ] {str(item).strip()}"
     c = (m.group(1) if m.group(1) is not None else m.group(2)).lower()
     return f"[{'x' if c and c in TODO_DONE else '-' if c and c in TODO_DOING else ' '}] {m.group(3).strip()}"
 
 
+def todo_mark(item: dict[str, Any]) -> str | None:
+    """An object item's mark ('x', '-' or ' ') from its status (or state, or done/completed/checked: true); None when it has none
+    todo_line can read."""
+    state = item.get("status", item.get("state", ""))
+    state = "true" if state is True else str(state or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if state in TODO_STATES:
+        return TODO_STATES[state]
+    return "x" if any(item.get(k) is True for k in ("done", "completed", "checked")) or (len(state) == 1 and state in TODO_DONE) else None
+
+
 def todo_items(arguments: Any) -> list[str] | None:
     """A todo call's items (its arguments as sent: an object, or JSON text of one), each marked as todo_line makes it; None when
-    it has none. The list may come as items, todos, todo, tasks or checklist, as JSON text, or as lines of text."""
+    it has none."""
+    return None if (sent := todo_sent(arguments)) is None else [todo_line(i) for i in sent]
+
+
+def todo_sent(arguments: Any) -> list[Any] | None:
+    """A todo call's items as the model sent them; None when it has none. The list may come as items, todos, todo, tasks or
+    checklist, as JSON text, or as lines of text."""
     if isinstance(arguments, str):
         arguments = _parsed_arguments(arguments or "{}")
     items = (next((arguments[k] for k in ("items", "todos", "todo", "tasks", "checklist") if k in arguments), None)
@@ -5778,7 +5796,16 @@ def todo_items(arguments: Any) -> list[str] | None:
     if isinstance(items, str):
         parsed = _parsed_arguments(items)
         items = parsed if isinstance(parsed, list) else [line for line in items.splitlines() if line.strip()]
-    return None if items is None else [todo_line(i) for i in (items if isinstance(items, list) else [items])]
+    return None if items is None else items if isinstance(items, list) else [items]
+
+
+def todo_reply(**arguments: Any) -> str:
+    """The todo tool: the list as the launcher keeps it, and a hint when an item came without a mark it reads (so it shows as not
+    done, whatever the model meant), so the model can call again with the marks in the same turn."""
+    if (sent := todo_sent(arguments)) is None:
+        return "ERROR: pass the whole list as items: ['[x] done', '[-] doing', '[ ] to do']"
+    unmarked = any(todo_mark(s) is None if isinstance(s, dict) else not TODO_MARK.match(str(s)) for s in sent)
+    return "CHECKLIST\n" + "\n".join(todo_line(i) for i in sent) + (TODO_HINT if unmarked else "")
 
 
 def todo_note(request: dict[str, Any]) -> str:
@@ -6955,8 +6982,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
         note += f"\n\nSkills: {folder} (read-only; run a skill's scripts from there, copy any output into the project)"
     lead_extras, research = with_research(extra_handlers)  # workers get the plain ones: their searches are not the lead's
     handlers = {**code_handlers(folders), **code_write_handlers(folders), **lead_extras}
-    handlers["todo"] = lambda **a: ("CHECKLIST\n" + "\n".join(items) if (items := todo_items(a)) is not None
-                                    else "ERROR: pass the whole list as items: ['[x] done', '[-] doing', '[ ] to do']")
+    handlers["todo"] = todo_reply
     runners = (command_runner(folders, request), command_runner(folders, request, read_only=True))
     handlers["run_checks"] = lambda: run_checks(config, folders, runners[0])
     handlers["run_command"] = runners[read_only_commands]

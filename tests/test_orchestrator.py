@@ -988,6 +988,17 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(orchestrator.todo_items({"items": '["[x] a", "[ ] b"]'}), ["[x] a", "[ ] b"])
         self.assertIsNone(orchestrator.todo_items({"list": ["a"]}))
         self.assertFalse(orchestrator.todo_open(orchestrator.todo_items({"todos": [{"content": "a", "status": "completed"}]})))
+        self.assertEqual(orchestrator.todo_items({"items": [{"text": "a", "status": "Checked"}, {"text": "b", "status": "x"}, {"text": "c", "status": True},
+                                                           {"text": "d", "status": "in-progress"}]}), ["[x] a", "[x] b", "[x] c", "[-] d"])
+
+    def test_the_todo_tool_says_how_to_mark_items_it_could_not_read(self):
+        marked = orchestrator.todo_reply(items=["[x] a", "[ ] b"])
+        self.assertEqual(marked, "CHECKLIST\n[x] a\n[ ] b")
+        for unread in ({"items": ["a", "b"]}, {"items": [{"text": "a", "status": "shipped"}]}):
+            reply = orchestrator.todo_reply(**unread)
+            self.assertTrue(reply.startswith("CHECKLIST\n[ ] a") and reply.endswith(orchestrator.TODO_HINT), reply)
+        self.assertFalse(orchestrator.todo_reply(todos=[{"content": "a", "status": "pending"}, "- [ ] b", "\u2b1c c"]).endswith(orchestrator.TODO_HINT))
+        self.assertTrue(orchestrator.todo_reply(list=["a"]).startswith("ERROR"))
 
     def test_an_open_todo_list_is_reminded_after_ten_calls_without_a_todo_call(self):
         tool = [{"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": {}}}} for n in ("look", "todo")]
