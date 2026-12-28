@@ -8,8 +8,13 @@ sections without the headings show as they are.
 
 ## Next publish
 ### Desktop App
+- A worker set to Run on the primary PC from a connected PC runs locally on the primary itself (Remote mode, the primary's own chats), instead of calling itself as an API with no key; the connected PC still runs it on the primary.
 - Chat videos and the Video Generation tab have a volume button: hover for a vertical volume slider, click to mute. The level and mute are remembered for every video, and after restarts and updates.
 - After the primary PC makes a video or picture for another PC, Strata or Basalt comes back on the primary, and that PC's next chat message waits for it instead of failing with "Basalt is not running on the primary PC".
+
+### Web App
+- The Video Generation screen shows the selected video on a stage with a strip of thumbnails below, as Images does.
+- A video or picture in a chat no longer flickers or moves the scroll while the model keeps working.
 
 ## f2a1432 — 2026-12-28
 ### Desktop App
