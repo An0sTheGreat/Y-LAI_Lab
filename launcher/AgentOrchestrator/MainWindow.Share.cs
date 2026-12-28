@@ -318,6 +318,17 @@ public partial class MainWindow
         catch (Exception x) when (x is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException) { return null; }
     }
 
+    // ImageShare's BeforeUpstream, on its thread: another PC's chat request waits while a video or picture holds this PC's GPU or its
+    // restore runs (Strata, Basalt or the shared model coming back), and one for Strata or Basalt while that server starts, polled at
+    // most 5 minutes; then it goes on (still down: the "not running" 502). No job and the server up: no wait at all.
+    internal async Task ShareBeforeUpstreamAsync(string prefix, CancellationToken ct)
+    {
+        var until = DateTime.UtcNow + TimeSpan.FromMinutes(5);
+        while (DateTime.UtcNow < until && (_videoOnGpu || ImageBusy || Volatile.Read(ref _restoring) > 0
+            || prefix == Basalt.Prefix && _basaltState == "starting" || prefix == Strata.Prefix && _strataState == "starting"))
+            await Task.Delay(500, ct);
+    }
+
     // ImageShare's BeforeChat, on its thread. Asleep: the model list (other PCs ask every minute) is answered here and never wakes
     // it, nor waits on a wake (their 5 s timeout would count the primary gone); anything else starts llama-server and waits until
     // it answers (up to two minutes) before the request goes through.
@@ -389,7 +400,8 @@ public partial class MainWindow
     // Idempotent; the key is read on every request, so New key signs other PCs out at once. Also --image-share-loopback (App.xaml.cs).
     internal void StartImageShare(IPAddress ip, int port) =>
         _imageShare ??= new ImageShare.Server(ip, port, ModelShare.ChatPort, () => Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv) ?? "", ServeImageShareAsync)
-            { Pair = ServePairAsync, Strata = StrataUpstream, Basalt = BasaltUpstream, MakeWay = () => GpuMakeWayAsync("a shared chat model"), BeforeChat = ShareBeforeChatAsync };
+            { Pair = ServePairAsync, Strata = StrataUpstream, Basalt = BasaltUpstream, MakeWay = () => GpuMakeWayAsync("a shared chat model"), BeforeChat = ShareBeforeChatAsync,
+              BeforeUpstream = ShareBeforeUpstreamAsync };
 
     // On the server's thread: the model list scans the folder here; a generation runs on the UI thread like the page's own.
     private async Task<ImageShare.Response> ServeImageShareAsync(ImageShare.Request request, CancellationToken ct)
@@ -547,9 +559,10 @@ public partial class MainWindow
         var fraction = 0.0;
         _imgStatusTap = (text, done) => progress.Value = ImageShare.ProgressJson(fraction = done ?? fraction, text);
         List<ImageShare.Picture>? pictures;
+        _chatPicture = true; // another PC's chat waits for the model it pushes off: Strata or Basalt comes back as for this PC's chat picture
         // the GPU for the picture: the shared chat models leave (the next chat request loads its model again)
         try { pictures = await GenerateInTempAsync(run, "another PC", async c => _restoreShared ??= (await UnloadSharedChatModelsAsync(c)).FirstOrDefault(), ct); }
-        finally { _imgStatusTap = null; }
+        finally { (_imgStatusTap, _chatPicture) = (null, false); }
         return pictures is null ? ImageShare.Error(500, _imgStatus.Text) : new(200, ImageShare.PicturesJson(pictures));
     }
 

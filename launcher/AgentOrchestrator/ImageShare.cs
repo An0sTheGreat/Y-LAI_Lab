@@ -432,6 +432,9 @@ internal static class ImageShare
         // Awaited before every keyed /v1/ request: a reply to send in its place, or null to proxy it (MainWindow.Share.cs: while
         // llama-server sleeps it answers GET /v1/models itself and starts llama-server for anything else).
         public Func<Request, Task<Response?>>? BeforeChat { get; set; }
+        // Awaited before a request goes on to its server (its prefix: ChatPrefix for a /v1/ request that loads a model, Strata.Prefix,
+        // Basalt.Prefix), the server's stop as its token: the primary PC holds it while its GPU or that server is not ready yet.
+        public Func<string, CancellationToken, Task>? BeforeUpstream { get; set; }
 
         // The /v1/ requests that load a model: how many are running, and when the last one began or ended (UTC ticks).
         private int _chats;
@@ -574,6 +577,8 @@ internal static class ImageShare
             {
                 if (BeforeChat is { } before && await before(request) is { } instead)
                     return instead;
+                if (BeforeUpstream is { } wait && loads)
+                    await wait(ChatPrefix, _stop.Token);
                 if (MakeWay is { } makeWay && loads)
                     await makeWay();
                 return await ProxyAsync(stream, lines, rest, _upstream, _stop.Token);
@@ -593,6 +598,8 @@ internal static class ImageShare
         {
             if (upstream is null || !request.Path.StartsWith(prefix, StringComparison.Ordinal))
                 return Error(404, $"No such path: {request.Path}");
+            if (BeforeUpstream is { } wait)
+                await wait(prefix, _stop.Token);
             var (port, key) = upstream();
             if (AgentOrchestrator.Strata.ForwardHead(lines, key, prefix) is null)
                 return Error(400, $"That path is not under {prefix}");
@@ -1002,5 +1009,51 @@ internal static class ImageShare
         using (var noBasalt = new HttpRequestMessage(HttpMethod.Get, strataBase + "/basalt/v1/models") { Headers = { Authorization = new("Bearer", "k") } })
         using (var noBasaltAnswer = http.Send(noBasalt))
             Assert((int)noBasaltAnswer.StatusCode == 404, "no Basalt: 404");
+
+        // BeforeUpstream: a /basalt/ request waits on it (Basalt starting: its server listens after 3 s, past Windows' ~2 s of retries
+        // on a refused loopback connect) and goes through, where with no hook the server still down is the "not running" 502; once up,
+        // the hook has nothing to wait for and delays nothing.
+        var latePort = ((IPEndPoint)basaltUp.LocalEndpoint).Port;
+        basaltUp.Stop();
+        using (var down = new HttpRequestMessage(HttpMethod.Get, basaltBase + "/basalt/v1/models") { Headers = { Authorization = new("Bearer", "k") } })
+        using (var downAnswer = http.Send(down))
+            Assert((int)downAnswer.StatusCode == 502 && downAnswer.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("Basalt is not running on the primary PC"), "no hook, Basalt down: the 502");
+        var lateUp = new TcpListener(IPAddress.Loopback, latePort);
+        var listening = Task.Run(async () => { await Task.Delay(3000); lateUp.Start(); });
+        var waitedFor = new List<string>();
+        using var waiting = new Server(IPAddress.Loopback, 0, closedPort, () => "k", (_, _) => Task.FromResult(Error(404, "x")))
+            { Basalt = () => (latePort, ""), BeforeUpstream = (p, _) => { lock (waitedFor) waitedFor.Add(p); return listening; } };
+        var lateServed = Task.Run(async () =>
+        {
+            await listening;
+            for (var i = 0; i < 2; i++)
+            {
+                using var up = await lateUp.AcceptTcpClientAsync();
+                var s = up.GetStream();
+                await s.ReadAsync(new byte[4096]);
+                await s.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"u8.ToArray());
+            }
+        });
+        try
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                using var late = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{waiting.Port}/basalt/v1/models") { Headers = { Authorization = new("Bearer", "k") } };
+                using var lateAnswer = http.Send(late);
+                Assert((int)lateAnswer.StatusCode == 200 && lateAnswer.Content.ReadAsStringAsync().GetAwaiter().GetResult() == "ok",
+                    $"request {i + 1}: BeforeUpstream holds a /basalt/ request until Basalt is up, not the 502 ({(int)lateAnswer.StatusCode})");
+                Assert(i == 0 || clock.ElapsedMilliseconds < 500, $"a hook with nothing to wait for delays nothing ({clock.ElapsedMilliseconds} ms)");
+            }
+            Assert(lateServed.Wait(TimeSpan.FromSeconds(3)), "Basalt served both");
+            using (var loadsChat = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{waiting.Port}/v1/chat/completions") { Headers = { Authorization = new("Bearer", "k") }, Content = new StringContent("{}") })
+                http.Send(loadsChat).Dispose();
+            using (var listsModels = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{waiting.Port}/v1/models") { Headers = { Authorization = new("Bearer", "k") } })
+                http.Send(listsModels).Dispose();
+            lock (waitedFor)
+                Assert(string.Join(",", waitedFor) == $"{AgentOrchestrator.Basalt.Prefix},{AgentOrchestrator.Basalt.Prefix},{ChatPrefix}",
+                    $"BeforeUpstream's prefixes (a /v1/ request only when it loads a model): {string.Join(",", waitedFor)}");
+        }
+        finally { lateUp.Stop(); }
     }
 }

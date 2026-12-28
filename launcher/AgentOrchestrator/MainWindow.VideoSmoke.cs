@@ -545,6 +545,30 @@ public partial class MainWindow
             await b;
             await Until(() => !VideoBusy);
 
+            // a shared video restores as a chat's (Strata, Basalt or the shared model it pushed off come back) and its reply waits for
+            // that restore; meanwhile the share's requests for this PC's GPU wait (ShareBeforeUpstreamAsync), and none waits once idle
+            if (!ShareBeforeUpstreamAsync(Basalt.Prefix, default).IsCompleted)
+                return Fail("idle: ShareBeforeUpstreamAsync waits for nothing");
+            var (gate, counting) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), _videoRestoreForSmoke);
+            bool? restoredAsChat = null;
+            _videoRestoreForSmoke = async chat => { restoredAsChat = chat; await gate.Task; await counting(chat); };
+            try
+            {
+                var waits = Ask("waits for the restore", [], default);
+                if (!await Until(() => restoredAsChat is not null))
+                    return Fail("restore wait: the shared video never restored");
+                await Task.Delay(300);
+                var held = ShareBeforeUpstreamAsync(Basalt.Prefix, default);
+                if (restoredAsChat != true || waits.IsCompleted || held.IsCompleted)
+                    return Fail($"restore wait: chat {restoredAsChat}, reply before the restore {waits.IsCompleted}, share request not held {held.IsCompleted}");
+                gate.SetResult();
+                await waits;
+                if (!await Until(() => held.IsCompleted))
+                    return Fail("restore wait: the share request still held after the restore");
+            }
+            finally { gate.TrySetResult(); _videoRestoreForSmoke = counting; }
+            await Until(() => !VideoBusy);
+
             // the other PC hangs up mid-render with a tab job behind it: only its job ends, the tab job renders, the restore runs, no temp folder
             var restoresBefore = restores;
             fake.Pending = true;

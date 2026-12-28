@@ -1299,9 +1299,17 @@ public partial class MainWindow
     // After the last image job: unless Keep both is on, or something else holds the GPU by now (a local chat model, Strata or
     // Basalt started meanwhile), the image model stops and the text model it displaced starts again. A running turn does not hold
     // it back: the chat's own picture (generate_image, /image) on a Strata (Basalt) worker needs it back; a shared model waits for no turn.
+    private int _restoring; // RestoreAfterImageAsync runs: the share's requests wait (ShareBeforeUpstreamAsync)
+
     private async Task RestoreAfterImageAsync(bool? chat = null)
     {
-        var forChat = chat ?? _chatPicture;
+        Interlocked.Increment(ref _restoring);
+        try { await RestoreDisplacedAsync(chat ?? _chatPicture); }
+        finally { Interlocked.Decrement(ref _restoring); }
+    }
+
+    private async Task RestoreDisplacedAsync(bool forChat)
+    {
         var (strata, basalt, shared) = (_restoreStrata, _restoreBasalt, _restoreShared);
         (_restoreStrata, _restoreBasalt, _restoreShared) = (null, null, null);
         if (!forChat) // the Images page's or an app's picture: Strata and Basalt stay off and the image model stays loaded

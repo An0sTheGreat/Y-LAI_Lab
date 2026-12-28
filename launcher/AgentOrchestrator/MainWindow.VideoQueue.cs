@@ -7,7 +7,11 @@ namespace AgentOrchestrator;
 
 // A video waiting or rendering. Done: the saved mp4, or a ComfyException (a failure, Cancel, taken out of the queue). OutFolder: another
 // PC's video (MainWindow.Share.cs), saved there and kept out of the gallery (null: VideoGen.VideosFolder); Gone cancels that job alone.
-internal sealed record QueuedVideo(VideoJob Job, bool ForChat, TaskCompletionSource<string> Done, string? OutFolder = null, CancellationToken Gone = default);
+// Waited: someone waits for the model it pushed off (a chat, another PC's chat model here): restored as a chat's, completed after it.
+internal sealed record QueuedVideo(VideoJob Job, bool ForChat, TaskCompletionSource<string> Done, string? OutFolder = null, CancellationToken Gone = default)
+{
+    public bool Waited => ForChat || OutFolder is not null;
+}
 
 // The one video queue: the tab, the chat's generate_video and the web app all go through EnqueueVideo (on the UI thread). A run takes
 // the GPU as a picture does (after any picture, which waits in turn while a video holds it), starts ComfyUI once, renders the queue in
@@ -284,7 +288,7 @@ public partial class MainWindow
             while (_videoQueue.Count > 0)
             {
                 var next = _videoQueue[0];
-                forChat |= next.ForChat;
+                forChat |= next.Waited;
                 var frame = next.Job.FirstFrame is { Length: > 0 } f ? f : null;
                 SetVideoState(0, "Queued…");
                 string mp4;
@@ -304,7 +308,7 @@ public partial class MainWindow
                         continue;
                     }
                 _videoQueue.RemoveAt(0);
-                if (next.ForChat)
+                if (next.Waited)
                     saved.Add((next, mp4));
                 else
                 {
@@ -313,7 +317,7 @@ public partial class MainWindow
                         ShowNewVideo(mp4);
                 }
                 SetVideoState(100, "Done");
-                if (saved.Count > 0 && _videoQueue.Count > 0 && !_videoQueue[0].ForChat)
+                if (saved.Count > 0 && _videoQueue.Count > 0 && !_videoQueue[0].Waited)
                     break; // a chat's video is saved: its model comes back now, the page's videos go on in a new run
             }
         }
@@ -323,7 +327,7 @@ public partial class MainWindow
             error = cancelled ? new ComfyException("The video was cancelled.") : x as ComfyException ?? new ComfyException(x.Message);
             failed.AddRange(_videoQueue);
             _videoQueue.Clear();
-            forChat |= failed.Any(v => v.ForChat);
+            forChat |= failed.Any(v => v.Waited);
             SetVideoState(0, cancelled ? "Cancelled" : "Failed: " + error.Message);
             if (!cancelled)
                 Log($"Video generation failed: {error.Message}");
