@@ -891,7 +891,8 @@ internal static class Markdown
         VolumeChanged?.Invoke();
         if (_volumeSave is null)
         {
-            _volumeSave = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _volumeSave = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(300) };
+            // Normal, not the timer's Background: a busy window's renders would hold the save back
             _volumeSave.Tick += (_, _) => { _volumeSave.Stop(); SaveVolume?.Invoke(); };
         }
         _volumeSave.Stop();
