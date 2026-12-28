@@ -978,6 +978,14 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(orchestrator.code_loop({}, "planner", "s", [{"role": "user", "content": "u"}], tool, {"look": lambda: "page"}), "")
         self.assertEqual(len(first.sent), 1)
 
+    def test_a_video_asked_for_without_video_generation_gets_the_no_video_note(self):
+        asked = {"messages": [{"role": "user", "content": "Turn the attached image into a video."}]}
+        self.assertEqual(orchestrator.video_gen_extras(asked), ([], {}, orchestrator.NO_VIDEO_NOTE))
+        self.assertEqual(orchestrator.video_gen_extras({"messages": [{"role": "user", "content": "Make a picture of a dragon."}]}), ([], {}, ""))
+        tools, _, note = orchestrator.video_gen_extras({**asked, "video_gen": {"seconds": 10, "fps": 24}})
+        self.assertEqual([t["function"]["name"] for t in tools], ["generate_video"])
+        self.assertNotIn("can't make videos", note)
+
     def test_todo_items_read_the_marks_and_shapes_models_send(self):
         self.assertEqual(orchestrator.todo_items('{"items": ["[x] a", "[-] b", "[ ] c", "plain"]}'), ["[x] a", "[-] b", "[ ] c", "[ ] plain"])
         self.assertEqual(orchestrator.todo_items({"items": ["- [x] a", "1. [X] b", "[\u2713] c", "\u2705 d", "[\u2705] e", "\u2b1c f", "[~] g"]}),

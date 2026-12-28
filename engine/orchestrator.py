@@ -6301,6 +6301,9 @@ def image_gen_extras(request: dict[str, Any], vision: bool = True) -> tuple[list
 
 
 VIDEO_MAX_SECONDS = 20  # generate_video's duration cap (the launcher's VideoGen.MaxSeconds)
+VIDEO_ASKED = re.compile(r"\b(videos?|animat(?:e|ed|ion|ions))\b", re.I)
+NO_VIDEO_NOTE = ("\n\nVIDEOS\nYou can't make videos here: video generation isn't set up or is off. If the user asks for one, say so in "
+                 "a line and point them to the Video Generation tab. Don't install tools or build a video from pictures yourself unless they ask for that.")
 
 
 def video_gen_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
@@ -6308,8 +6311,9 @@ def video_gen_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dic
     system prompt note, the answering model's only; nothing when it is off. The launcher renders the video (a "video"
     request) and shows it; the chat models leave the GPU first."""
     gen = request.get("video_gen")
-    if not isinstance(gen, dict):
-        return [], {}, ""
+    if not isinstance(gen, dict):  # off: the note only when the latest message asks for a video, so the model says so instead of improvising
+        users = [m for m in request.get("messages") or [] if isinstance(m, dict) and m.get("role") == "user"]
+        return [], {}, NO_VIDEO_NOTE if users and VIDEO_ASKED.search(message_text(users[-1].get("content"))) else ""
     top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SECONDS)
     default = int(gen.get("seconds") or 10)
     model = gen.get("model") or "LTX 2.5"
