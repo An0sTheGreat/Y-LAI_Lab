@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
@@ -346,7 +346,7 @@ public partial class MainWindow
     }
 
     // --updater-check: the helper script end to end against throwaway local repos (no network, nothing of the user's): a verified
-    // download is swapped in once the checkout is at its publish commit and restarts with --tray; a changed download or a merge
+    // download is swapped in once the checkout is at its publish commit and restarts with its window open (no --tray); a changed download or a merge
     // blocked by local changes restarts the old exe with --update-failed and the reason.
     internal static int UpdaterCheck()
     {
@@ -420,13 +420,13 @@ public partial class MainWindow
             await Task.Delay(300);
             try { return File.ReadAllText(ran); } catch (IOException) { return null; }
         }
-        // 1: behind is at one, origin at three; the publish is two: the checkout moves to two (not the tip), the new exe runs in the tray
-        if (await RunHelper(two) is not { } first || !first.Contains("NEW") || !first.Contains("--tray"))
+        // 1: behind is at one, origin at three; the publish is two: the checkout moves to two (not the tip), the new exe opens its window (no --tray)
+        if (await RunHelper(two) is not { } first || !first.Contains("NEW") || first.Contains("--tray"))
             return Fail("restart after an update");
         if (A() != "two" || File.Exists(fakeNew) || File.Exists(fake + ".old"))
             return Fail("move to the publish", A());
         // 2: a checkout already containing the publish (one) counts as success
-        if (await RunHelper(one) is not { } second || !second.Contains("NEW") || !second.Contains("--tray") || A() != "two")
+        if (await RunHelper(one) is not { } second || !second.Contains("NEW") || second.Contains("--tray") || A() != "two")
             return Fail("publish already contained");
         // 2b: the download can't be moved in (held open): the old exe is still there and restarts with --update-failed
         if (await RunHelper(two, holdNew: true) is not { } swapFailed || swapFailed.Contains("NEW") || !swapFailed.Contains("--update-failed"))

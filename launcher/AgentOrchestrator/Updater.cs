@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Diagnostics;
 using System.Text;
@@ -118,7 +118,7 @@ internal static class Updater
     // Windows PowerShell run hidden once the app is closing. It waits for the app to exit, checks exe + ".new" (the download the
     // app stamp-checked) still has the SHA-256 newHash, moves the checkout to publishSha (fetch, then a fast-forward merge unless
     // HEAD already contains it), swaps the new exe in (retried while antivirus holds the old one), copies it over the legacy
-    // Agent Orchestrator.exe when that exists, and restarts in the tray. Any failure deletes the download, writes the reason to
+    // Agent Orchestrator.exe when that exists, and restarts with its window open (so the user sees it is updated and ready). Any failure deletes the download, writes the reason to
     // failFile and restarts the old exe with --update-failed to show it.
     // An app that hasn't exited after waitSeconds is left alone: no git, no swap (its exe is locked) and no second copy, only the
     // reason in failFile. git never prompts for a sign-in and is stopped after 15 minutes in all, so the app always comes back.
@@ -186,7 +186,7 @@ internal static class Updater
             Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue
             if (Test-Path -LiteralPath {{Q(legacy)}}) { Copy-Item -LiteralPath {{Q(exe)}} -Destination {{Q(legacy)}} -Force -ErrorAction SilentlyContinue }
             & git -C {{Q(repo.TrimEnd('\\'))}} update-index --skip-worktree '--' {{Q("dist/" + Path.GetFileName(exe))}} 2>&1 | Out-Null
-            Start-Process -FilePath {{Q(exe)}} -ArgumentList '--tray'
+            Start-Process -FilePath {{Q(exe)}}
             """;
     }
 
@@ -269,7 +269,7 @@ internal static class Updater
         Check(Parts("### Desktop App\n- A\n\n### Web App\n- B").SequenceEqual([("Desktop App", "- A"), ("Web App", "- B")]), "desktop and web parts");
         Check(Parts("- Third").SequenceEqual([("", "- Third")]), "no parts");
         var script = HelperScript(42, @"C:\Users\O'Neil\Agent Setup", @"C:\Users\O'Neil\Agent Setup\dist\Y-LAI Lab.exe", @"C:\T\fail.txt", b, "ABC123DEF");
-        Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && script.Contains("'--tray'") && script.Contains("42"), "helper script");
+        Check(script.Contains(@"'""C:\Users\O''Neil\Agent Setup""'") && !script.Contains("'--tray'") && script.Contains("42"), "helper script");
         Check(script.Contains("merge --ff-only " + b) && script.Contains("merge-base") && script.Contains("--is-ancestor") && !script.Contains("'pull'"), "helper merges the publish");
         Check(script.Contains("ABC123DEF") && script.Contains("Get-FileHash") && script.Contains("--skip-worktree"), "helper verifies the download");
         Check(script.IndexOf("for (", StringComparison.Ordinal) is >= 0 and var loop && script.IndexOf("Move-Item", loop, StringComparison.Ordinal) > loop, "helper retries the swap");
