@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## f31bf91 — 2026-12-28
 ### Desktop App
 - The to-do list over the message box now checks items off, and slides away once all are done, whichever way the model marks them ("- [x]", "[✓]", "✅", or a list with statuses such as completed and in progress).
 
