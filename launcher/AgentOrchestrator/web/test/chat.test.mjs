@@ -369,3 +369,27 @@ test('seenPicture: the same file whatever its slashes or case; another file is n
   assert.equal(seenPicture(shown, url('C:\\AO\\images\\dragon 2.png')), false);
   assert.equal(seenPicture(new Set(), url('C:\\AO\\images\\dragon 1.png')), false);
 });
+
+test("a live reply shows each picture and video once: a text's line or a thought's ![](…) of one it shows adds no second element", async () => {
+  const { mediaShown, unshownVideos, videoLines, pictureLines } = await import('../js/chat.js');
+  // the video's card turned player, its tool result, then the model repeats the result line in its text while it works on
+  const s = run(pic('start', { width: 1920, height: 1080, video: true }), pic('done', { path: MP4 }), pic('end'),
+    { e: 'tool', name: 'generate_video', args: '{}', result: VIDLINE }, { e: 'delta', kind: 'text', text: 'Done:\n' + VIDLINE });
+  const shown = mediaShown(s.parts);
+  assert.ok(shown.has(MP4));
+  // without this every redraw made the text's copy anew (the same key twice in one draw): the player reloaded and the chat jumped
+  assert.deepEqual(unshownVideos(videoLines(s.parts.at(-1).text).videos, shown), []);
+  assert.deepEqual(unshownVideos([MP4, MP4], new Set()), [MP4]); // the same video twice in one text: once
+  // two generated pictures: both in shown, so their result lines in the text add none
+  const url = p => '/api/file?path=' + encodeURIComponent(p);
+  const two = run(pic('start', { width: 1, height: 1 }), pic('done', { path: 'C:\\AO\\images\\a.png' }), pic('end'),
+    pic('start', { width: 1, height: 1 }), pic('done', { path: 'C:\\AO\\images\\b.png' }), pic('end'));
+  const both = mediaShown(two.parts);
+  assert.ok(both.has(url('C:\\AO\\images\\a.png')) && both.has(url('C:\\AO\\images\\b.png')));
+  const line = 'Image generated and shown to the user. Model: m. Size: 1x1. Saved: C:\\AO\\images\\b.png. Prompt: p';
+  assert.ok(pictureLines(line).pictures.every(p => both.has(url(p.path))));
+  // a thought's ![](…) of a shown picture goes through md with the reply's shown (a thought without it made a copy each redraw)
+  const src = (await import('node:fs')).readFileSync(new URL('../js/chat.js', import.meta.url), 'utf8');
+  assert.match(src, /\.fold-body'\)\.append\(md\(p\.text, shown\)\)/);
+  assert.match(src, /syncThinking\(\);\r?\n\s*draw\(false\);/); // the View thinking toggle draws anew (drawLive alone remade every medium)
+});

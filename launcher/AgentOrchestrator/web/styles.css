@@ -1164,6 +1164,8 @@ html { background-color: #1E1E1E; }
 .vidthumb.on { border-color: var(--accent); }
 .vidthumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .vidthumb .vidplay { position: absolute; right: 4px; bottom: 4px; font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 8px; background: rgba(0, 0, 0, .65); color: #fff; }
+/* a chat video holds 16:9 until its metadata gives its own shape, so the reply does not jump as it loads (chat.js) */
+.msg video.vid { aspect-ratio: auto 16 / 9; }
 #vidqueue { margin-top: 8px; }
 
 /* ============================== phone app: Images ============================== */

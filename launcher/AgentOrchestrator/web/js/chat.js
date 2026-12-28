@@ -66,6 +66,11 @@ export function reuse(cache, key, gen, make, fresh = false, keep = () => true) {
   el.dataset.gen = gen;
   return el;
 }
+// The media a live reply shows by its own parts (pictures' src, videos' path): a text's picture or video line adds no second copy, which
+// would be a new element on every redraw (reuse: the same key twice in one draw) and reload, flicker and jump the scroll each time.
+export const mediaShown = parts => new Set(parts.flatMap(p => p.t === 'image' ? [p.src] : p.t === 'video' ? [p.path] : []));
+// A text's videos not shown yet, each once; they join `shown`.
+export const unshownVideos = (videos, shown) => videos.filter(v => !shown.has(v) && shown.add(v));
 const pct = p => typeof p === 'number' ? p : null; // null: no percentage yet (Loading model…)
 // A picture being made (the `picture` events, or hello's `picture`): its card until `done` makes it the picture, or `end` drops it.
 // video: a chat video's card (generate_video), whose `done` makes it the video's player.
@@ -292,7 +297,7 @@ if (typeof document !== 'undefined') {
     const { text: noVideos, videos } = videoLines(text);
     const { text: rest, pictures } = pictureLines(noVideos);
     const out = rest ? [md(rest, shown)] : [];
-    for (const v of videos) out.push(steadyVideo(v));
+    for (const v of unshownVideos(videos, shown)) out.push(steadyVideo(v));
     for (const p of pictures) {
       const src = p.path && picture(p.path);
       if (src && !shown.has(src)) { out.push(steady(src)); shown.add(src); }
@@ -320,7 +325,7 @@ if (typeof document !== 'undefined') {
     viewThinking = !viewThinking;
     try { localStorage.setItem('viewThinking', viewThinking ? '1' : '0'); } catch {}
     syncThinking();
-    drawLive();
+    draw(false); // a new draw (drawGen): drawLive alone reused this draw's media keys, so every picture and video was made anew
   }));
   // A fold's row opens on the tap's release, found again by its key: live redraws replace the reply's nodes every frame, so the
   // node a tap went down on can be gone by its click (the browser then fires the click on neither). A scroll cancels the pointer.
@@ -404,8 +409,9 @@ if (typeof document !== 'undefined') {
       if (el.tagName === 'IMG' && p.ar && !el.complete && !el.dataset.held) { // until it loads: the card's shape, its last preview behind
         el.dataset.held = '1';
         el.style.aspectRatio = String(1 / p.ar);
+        el.style.width = '100%'; // an image still loading has no width of its own: without one the shape held no space
         if (p.frame) el.style.backgroundImage = `url("${frameUrl(p.frame)}")`;
-        el.addEventListener('load', () => { el.style.aspectRatio = ''; el.style.backgroundImage = ''; }, { once: true });
+        el.addEventListener('load', () => { el.style.aspectRatio = ''; el.style.width = ''; el.style.backgroundImage = ''; }, { once: true });
       }
       return el;
     }
@@ -415,7 +421,7 @@ if (typeof document !== 'undefined') {
       const el = clone('tpl-thinking');
       el.dataset.key = key; // which part this fold is, so an opened fold stays open across live redraws
       el.querySelector('.fold-text').textContent = p.text.trim().split('\n')[0];
-      el.querySelector('.fold-body').append(md(p.text));
+      el.querySelector('.fold-body').append(md(p.text, shown)); // a picture the reply shows already: not again
       return el;
     }
     if (p.t === 'tool') {
@@ -464,7 +470,7 @@ if (typeof document !== 'undefined') {
     if (live.parts.length) {
       const el = clone('tpl-msg-reply');
       const items = keyed(live), nodes = [];
-      const shown = new Set(live.parts.filter(p => p.t === 'image').map(p => p.src)); // a text's picture line adds no second copy
+      const shown = mediaShown(live.parts);
       for (let i = 0; i < items.length; i++) {
         if (viewThinking || !isWork(items[i][0])) { nodes.push(part(...items[i], shown)); continue; }
         let j = i;
