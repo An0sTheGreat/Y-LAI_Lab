@@ -304,7 +304,7 @@ public partial class MainWindow
             }
             for (var i = 0; i < 40 && VideoBusy; i++)
                 await Task.Delay(50);
-            if (!await VideoTabSmoke(folder))
+            if (!await VideoTabSmoke(folder, fake))
                 return false;
             if (RealCount() != realBefore)
                 return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
@@ -320,7 +320,7 @@ public partial class MainWindow
     }
 
     // 8. The Video Generation tab (MainWindow.VideoGen.cs): the page, Generate's gate, Duration's clamp, the token box and the gallery.
-    private async Task<bool> VideoTabSmoke(string engineFolder)
+    private async Task<bool> VideoTabSmoke(string engineFolder, FakeComfy fake)
     {
         bool Fail(string why) { Console.Error.WriteLine("video-smoke: tab: " + why); return false; }
         T? Find<T>(string tag) where T : FrameworkElement => SmokeFind<T>(VideosView, e => e.Tag as string == tag);
@@ -356,6 +356,8 @@ public partial class MainWindow
             RefreshVideoSetup();
             if (!generate.IsEnabled)
                 return Fail($"a ready engine: Generate disabled ({generate.ToolTip})");
+            if (!await VideoShareSmoke(fake))
+                return false;
 
             // Duration: 0 -> 1, 30 -> 20
             var seconds = Find<TextBox>("VideosSeconds")!;
@@ -463,6 +465,68 @@ public partial class MainWindow
             _videoEngineForSmoke = null;
             Directory.Delete(models, true);
             (_settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = ("", false);
+        }
+    }
+
+    // 9. Another PC's video (MainWindow.Share.cs) through a real loopback share server: /videos/info reports ready and the constants; the
+    //    mp4's bytes come back after progress lines, and this PC keeps no copy (no new file, nothing in the gallery or on the stage, the
+    //    temp folder gone); a not-ready PC answers 409 with its reason.
+    private async Task<bool> VideoShareSmoke(FakeComfy fake)
+    {
+        bool Fail(string why) { Console.Error.WriteLine("video-smoke: share: " + why); return false; }
+        int Files() => Directory.Exists(VideoGen.VideosFolder) ? Directory.GetFiles(VideoGen.VideosFolder).Length : 0;
+        int Temps() => Directory.GetDirectories(Path.GetTempPath(), "AgentOrchestrator-share-video-*").Length;
+        var (filesBefore, tempsBefore, shownBefore, tick) = (Files(), Temps(), _vidShown, ImageShare.ProgressTick);
+        var gallery = SmokeFind<StackPanel>(VideosView, e => e.Tag as string == "VideosGallery")?.Children.Count;
+        ImageShare.ProgressTick = TimeSpan.FromMilliseconds(20);
+        using var share = new ImageShare.Server(System.Net.IPAddress.Loopback, 0, FakeComfy.FreePort(), () => "k", ServeImageShareAsync) { Progress = () => _shareProgress };
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var at = $"http://127.0.0.1:{share.Port}";
+        try
+        {
+            var info = await Task.Run(() => ImageShare.FetchVideoInfoAsync(http, at, "k", default));
+            if (info is not { Ready: true, Reason: "" } || info.FixedGb != VideoGen.VramFixedGb || info.PerMpFrameGb != VideoGen.VramPerMpFrameGb || info.MaxSeconds != VideoGen.MaxSeconds)
+                return Fail($"the info: {info}");
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder(); // a 4x2 first frame: the size comes from it
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(4, 2, 96, 96, System.Windows.Media.PixelFormats.Gray8, null, new byte[8], 4)));
+            using var pngBytes = new MemoryStream();
+            png.Save(pngBytes);
+            var lines = new List<ImageShare.ProgressLine>();
+            fake.Pending = true;
+            var making = Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k", new("a shared cat", "", 5, 24, 42, "16:9", 1.0, Convert.ToBase64String(pngBytes.ToArray()), "frame.png"), default,
+                new Progress<ImageShare.ProgressLine>(l => { lock (lines) lines.Add(l); })));
+            for (var i = 0; i < 100 && (VideoQueue.Count == 0 || lines.Count == 0); i++)
+                await Task.Delay(50);
+            var queued = VideoQueue.FirstOrDefault();
+            fake.Pending = false;
+            var made = await making;
+            if (Convert.FromBase64String(made.Video) is var bytes && !bytes.SequenceEqual(FakeComfy.Video) || made.Seed != 42 || (made.Width, made.Height) != VideoGen.ScaledSize(4, 2, 1.0))
+                return Fail($"the reply: {made.Video.Length} base64 chars, seed {made.Seed}, {made.Width}x{made.Height}");
+            if (lines.Count == 0 || queued is not { OutFolder: not null })
+                return Fail($"progress lines {lines.Count}, queued on this PC's queue with a temp folder {queued?.OutFolder}");
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+            var galleryAfter = SmokeFind<StackPanel>(VideosView, e => e.Tag as string == "VideosGallery")?.Children.Count;
+            if (Files() != filesBefore || Temps() != tempsBefore || _vidShown != shownBefore || galleryAfter != gallery)
+                return Fail($"a copy kept: files {filesBefore} -> {Files()}, temp folders {tempsBefore} -> {Temps()}, shown \"{_vidShown}\", gallery {gallery} -> {galleryAfter}");
+
+            _videoEngineForSmoke = () => null; // not ready: 409 with the reason, nothing queued
+            try
+            {
+                var thrown = "";
+                try { await Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k", new("a shared cat", "", 5, 24, 42, "16:9", 1.0), default)); }
+                catch (InvalidOperationException x) { thrown = x.Message; }
+                var notReady = await Task.Run(() => ImageShare.FetchVideoInfoAsync(http, at, "k", default));
+                if (thrown != "The primary PC: ComfyUI isn't installed" || notReady is not { Ready: false, Reason: "ComfyUI isn't installed" } || VideoBusy)
+                    return Fail($"not ready: \"{thrown}\", info {notReady}, busy {VideoBusy}");
+            }
+            finally { _videoEngineForSmoke = null; }
+            return true;
+        }
+        finally
+        {
+            ImageShare.ProgressTick = tick;
+            fake.Pending = false;
         }
     }
 

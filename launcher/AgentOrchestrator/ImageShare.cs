@@ -42,6 +42,11 @@ internal static class ImageShare
     public static bool SyncTooOld(string message) => message == SyncMissing || message.StartsWith("The primary PC: " + SyncStore.OlderApp, StringComparison.Ordinal);
     // GET /system/stats on the stats-only listener (ModelShare.StatsPort), for a PC signed in to this PC's Tailscale account (Server.Stats, SystemStats.ServeAsync).
     public const string StatsPath = "/system/stats";
+    // GET: whether this PC can render videos, its GPU total and the VRAM constants (VideoInfo); POST a VideoAsk: one video rendered on
+    // this PC's queue for another PC, streamed like GeneratePath and answered as a VideoResult (MainWindow.Share.cs). Its body may be up to
+    // MaxSkillBody (a first frame), for a caller with the key. A primary on an older app answers 404: VideoUpdate.
+    public const string VideoInfoPath = "/videos/info", VideoGeneratePath = "/videos/generate";
+    public const string VideoUpdate = "Update the primary PC's app to make videos there.";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     // Query: what follows the path's "?" ("" = none). Remote: the caller's address (set by Server).
@@ -125,7 +130,7 @@ internal static class ImageShare
     {
         if (Unauthorized(request, key) is { } refused)
             return refused;
-        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath or AgentOrchestrator.Basalt.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
+        var method = request.Path switch { ModelsPath => "GET", GeneratePath => "POST", UnloadPath => "POST", PresetsPath => request.Method == "POST" ? "POST" : "GET", EstimatePath => "POST", UsagePath => "POST", MemoryPath => "POST", SyncPath => "POST", VideoInfoPath => "GET", VideoGeneratePath => "POST", LoadPath or ProfilePath or FeedsPath or SkillsPath or AgentOrchestrator.Strata.SharePath or AgentOrchestrator.Basalt.SharePath => request.Method == "POST" ? "POST" : "GET", _ => null };
         return method is null ? Error(404, $"No such path: {request.Path}") : request.Method == method ? null : Error(405, $"{request.Path} takes {method}");
     }
 
@@ -320,17 +325,40 @@ internal static class ImageShare
     // The reply is 200 from its first byte (Server.HeartbeatAsync): progress lines as the primary PC works (reported to progress),
     // then the outcome on the last line; a failure is {"error","status"} there.
     public static async Task<List<Picture>> GenerateAsync(HttpClient http, string baseUrl, string key, ImageSettings settings, CancellationToken ct,
-        IProgress<ProgressLine>? progress = null)
+        IProgress<ProgressLine>? progress = null) =>
+        ParsePictures(await StreamAsync(http, baseUrl + GeneratePath, JsonSerializer.Serialize(settings), key, ct, progress, ErrorText));
+
+    // A video for the other PC (VideoGeneratePath). FirstFrame: the picture's bytes as base64 (null: text to video); FirstFrameName its file name.
+    public sealed record VideoAsk(string Prompt, string Negative, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string? FirstFrame = null, string? FirstFrameName = null);
+    // Reason: why it can't (VideoReady's); TotalGb: its GPU's memory (0: unknown).
+    public sealed record VideoInfo(bool Ready, string Reason, double TotalGb, double FixedGb, double PerMpFrameGb, int MaxSeconds);
+    // Video: the mp4 as base64.
+    public sealed record VideoResult(string Video, long Seed, int Width, int Height);
+    public static string VideoJson<T>(T value) => JsonSerializer.Serialize(value, Web);
+
+    // A video route's failure: 404 is a primary too old for videos; 409 carries VideoReady's reason (not ErrorText's busy picture).
+    private static string VideoErrorText(int status, string body) => status == 404 ? VideoUpdate : ErrorText(status == 409 ? 500 : status, body);
+
+    public static async Task<VideoInfo> FetchVideoInfoAsync(HttpClient http, string baseUrl, string key, CancellationToken ct) =>
+        JsonSerializer.Deserialize<VideoInfo>(await SendAsync(http, new(HttpMethod.Get, baseUrl + VideoInfoPath), key, ct, VideoErrorText), Web)
+            ?? throw new InvalidOperationException("The primary PC sent no video info");
+
+    public static async Task<VideoResult> GenerateVideoAsync(HttpClient http, string baseUrl, string key, VideoAsk job, CancellationToken ct, IProgress<ProgressLine>? progress = null) =>
+        JsonSerializer.Deserialize<VideoResult>(await StreamAsync(http, baseUrl + VideoGeneratePath, VideoJson(job), key, ct, progress, VideoErrorText), Web) is { Video.Length: > 0 } result
+            ? result : throw new InvalidOperationException("The primary PC sent no video");
+
+    // A POST answered by Server.HeartbeatAsync: each progress line reported, the outcome's line returned; a failure throws errorText's message.
+    private static async Task<string> StreamAsync(HttpClient http, string url, string json, string key, CancellationToken ct, IProgress<ProgressLine>? progress, Func<int, string, string> errorText)
     {
         string body = "";
-        using (var request = new HttpRequestMessage(HttpMethod.Post, baseUrl + GeneratePath) { Content = new StringContent(JsonSerializer.Serialize(settings), Encoding.UTF8, "application/json") })
+        using (var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") })
         {
             request.Headers.Authorization = new("Bearer", key);
             try
             {
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
                 if (!response.IsSuccessStatusCode)
-                    throw new InvalidOperationException(ErrorText((int)response.StatusCode, await response.Content.ReadAsStringAsync(ct)));
+                    throw new InvalidOperationException(errorText((int)response.StatusCode, await response.Content.ReadAsStringAsync(ct)));
                 using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct), Encoding.UTF8);
                 while (await reader.ReadLineAsync(ct) is { } line)
                 {
@@ -354,11 +382,11 @@ internal static class ImageShare
         try { failed = JsonSerializer.Deserialize<ErrorReply>(body, Web); }
         catch (JsonException) { }
         if (failed is { Error.Length: > 0 })
-            throw new InvalidOperationException(ErrorText(failed.Status ?? 500, body));
-        return ParsePictures(body);
+            throw new InvalidOperationException(errorText(failed.Status ?? 500, body));
+        return body;
     }
 
-    private static async Task<string> SendAsync(HttpClient http, HttpRequestMessage request, string key, CancellationToken ct)
+    private static async Task<string> SendAsync(HttpClient http, HttpRequestMessage request, string key, CancellationToken ct, Func<int, string, string>? errorText = null)
     {
         using (request)
         {
@@ -367,7 +395,7 @@ internal static class ImageShare
             {
                 using var response = await http.SendAsync(request, ct);
                 var body = await response.Content.ReadAsStringAsync(ct);
-                return response.IsSuccessStatusCode ? body : throw new InvalidOperationException(ErrorText((int)response.StatusCode, body));
+                return response.IsSuccessStatusCode ? body : throw new InvalidOperationException((errorText ?? ErrorText)((int)response.StatusCode, body));
             }
             catch (HttpRequestException x) when (x.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError)
             {
@@ -501,7 +529,7 @@ internal static class ImageShare
                         (request, lines, rest) = await ReadHeadAsync(stream, read.Token);
                         if (!Proxied(request.Path))
                             request = await ReadBodyAsync(stream, request, rest, read.Token,
-                                request.Path is SkillsPath or MemoryPath or SyncPath && Unauthorized(request, key()) is null ? MaxSkillBody : MaxBody); // only the key's holder sends a big one
+                                request.Path is SkillsPath or MemoryPath or SyncPath or VideoGeneratePath && Unauthorized(request, key()) is null ? MaxSkillBody : MaxBody); // only the key's holder sends a big one
                     }
                     var remote = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
                     request = request with { Remote = remote is { IsIPv4MappedToIPv6: true } ? remote.MapToIPv4() : remote };
@@ -515,7 +543,7 @@ internal static class ImageShare
                         ? request.Method == "GET" ? await pair(request) : Error(405, $"{PairPath} takes GET")
                         : request.Path == StatsPath && Stats is { } stats
                         ? request.Method == "GET" ? await stats(request) : Error(405, $"{StatsPath} takes GET")
-                        : Check(request, key()) ?? (request.Path == GeneratePath
+                        : Check(request, key()) ?? (request.Path is GeneratePath or VideoGeneratePath
                             ? await GenerateUntilGoneAsync(client.Client, stream, request, handle)
                             : await handle(request, _stop.Token));
                     if (response is null)
@@ -782,6 +810,43 @@ internal static class ImageShare
         var closedPort = ((IPEndPoint)closed.LocalEndpoint).Port;
         closed.Stop();
         Assert(Thrown(() => FetchModelsAsync(http, $"http://127.0.0.1:{closedPort}", "k", default)) == CannotReach, "nothing listening: CannotReach");
+
+        // /videos/info and /videos/generate: the key gates them, generate streams progress like pictures, 409 carries the reason, and
+        // an older primary's 404 reads as VideoUpdate.
+        Assert(Check(R("GET", VideoInfoPath, null), "key")?.Status == 401 && Check(R("GET", VideoInfoPath, "Bearer key"), "key") is null &&
+            Check(R("POST", VideoInfoPath, "Bearer key"), "key")?.Status == 405, "/videos/info: GET with the key, 401 without");
+        Assert(Check(R("POST", VideoGeneratePath, null), "key")?.Status == 401 && Check(R("POST", VideoGeneratePath, "Bearer key"), "key") is null &&
+            Check(R("GET", VideoGeneratePath, "Bearer key"), "key")?.Status == 405, "/videos/generate: POST with the key, 401 without");
+        var videoTick = ProgressTick;
+        ProgressTick = TimeSpan.FromMilliseconds(20);
+        try
+        {
+            var bigFrame = new string('A', MaxBody); // a first frame over MaxBody still arrives
+            using var videos = new Server(IPAddress.Loopback, 0, upstreamPort, () => "k", async (r, ct) =>
+            {
+                if (r.Path == VideoInfoPath)
+                    return new Response(200, VideoJson(new VideoInfo(true, "", 16, 9, 0.0105, 20)));
+                var ask = JsonSerializer.Deserialize<VideoAsk>(r.Body, Web)!;
+                if (ask.Prompt == "not ready")
+                    return Error(409, "ComfyUI isn't installed");
+                if (ask.Prompt == "old")
+                    return Error(404, "No such path: " + VideoGeneratePath);
+                await Task.Delay(200, ct);
+                return new Response(200, VideoJson(new VideoResult("AAEC", ask.Seed, ask.FirstFrame == bigFrame ? 1344 : 1, 768)));
+            }) { Progress = () => ProgressJson(0.25, "Load Diffusion Model") };
+            var at = $"http://127.0.0.1:{videos.Port}";
+            Assert(Task.Run(() => FetchVideoInfoAsync(http, at, "k", default)).GetAwaiter().GetResult() == new VideoInfo(true, "", 16, 9, 0.0105, 20), "the video info round trip");
+            var lines = new List<ProgressLine>();
+            var made = Task.Run(() => GenerateVideoAsync(http, at, "k", new("a fox", "", 5, 24, 7, "16:9", 1.0, bigFrame, "f.png"), default, new Sync<ProgressLine>(l => { lock (lines) lines.Add(l); }))).GetAwaiter().GetResult();
+            Assert(made == new VideoResult("AAEC", 7, 1344, 768), $"the client makes a video: {made}");
+            Assert(lines.Count > 0 && lines[0] == new ProgressLine(0.25, "Load Diffusion Model"), "the video's progress reaches the other PC");
+            Assert(Thrown(() => GenerateVideoAsync(http, at, "k", new("not ready", "", 5, 24, 7, "16:9", 1.0), default)) == "The primary PC: ComfyUI isn't installed", "a not-ready primary: its reason");
+            Assert(Thrown(() => GenerateVideoAsync(http, at, "k", new("old", "", 5, 24, 7, "16:9", 1.0), default)) == VideoUpdate, "a 404 for /videos/generate: VideoUpdate");
+            Assert(Thrown(() => GenerateVideoAsync(http, at, "wrong", new("a fox", "", 5, 24, 7, "16:9", 1.0), default)) == ErrorText(401, ""), "a video with a wrong key: ErrorText");
+            using var older = new Server(IPAddress.Loopback, 0, upstreamPort, () => "k", (_, _) => Task.FromResult(Error(404, "No such path: " + VideoInfoPath)));
+            Assert(Thrown(() => FetchVideoInfoAsync(http, $"http://127.0.0.1:{older.Port}", "k", default)) == VideoUpdate, "a 404 for /videos/info: VideoUpdate");
+        }
+        finally { ProgressTick = videoTick; }
 
         // /share/estimate: the primary PC's VramEstimate for its shared model's GGUF with the options sent, and its GPU; the key
         // gates it, an unknown model is 404.

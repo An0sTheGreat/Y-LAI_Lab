@@ -454,6 +454,14 @@ public partial class MainWindow
                 await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)));
         if (request.Path == ImageShare.ModelsPath)
             return new(200, ImageShare.ModelsJson(ImageShare.Models(ImageGen.ScanImages(ImageGen.ModelsRoot, await Dispatcher.InvokeAsync(() => ImageModelsFolders.Append(_settings.HubDownloadFolder).ToArray())).Models)));
+        if (request.Path == ImageShare.VideoInfoPath)
+        {
+            var (ready, reason) = await Dispatcher.InvokeAsync(() => (VideoReady(out var why), why));
+            var total = await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)) is long bytes ? bytes / (double)(1L << 30) : 0;
+            return new(200, ImageShare.VideoJson(new ImageShare.VideoInfo(ready, reason, total, VideoGen.VramFixedGb, VideoGen.VramPerMpFrameGb, VideoGen.MaxSeconds)));
+        }
+        if (request.Path == ImageShare.VideoGeneratePath)
+            return await await Dispatcher.InvokeAsync(() => GenerateVideoForShareAsync(request.Body, ct));
         ImageSettings? asked;
         try { asked = JsonSerializer.Deserialize<ImageSettings>(request.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); }
         catch (JsonException) { asked = null; }
@@ -544,6 +552,72 @@ public partial class MainWindow
         try { pictures = await GenerateInTempAsync(run, "another PC", async c => _restoreShared ??= (await UnloadSharedChatModelsAsync(c)).FirstOrDefault(), ct); }
         finally { _imgStatusTap = null; }
         return pictures is null ? ImageShare.Error(500, _imgStatus.Text) : new(200, ImageShare.PicturesJson(pictures));
+    }
+
+    // One video for another PC on this PC's own queue (after any videos and pictures ahead of it), rendered into a temp folder that is
+    // deleted once its bytes are read: never in the Videos gallery. ct (the other PC hanging up) takes this job alone out of the queue.
+    private async Task<ImageShare.Response> GenerateVideoForShareAsync(byte[] body, CancellationToken ct)
+    {
+        ImageShare.VideoAsk? asked;
+        try { asked = JsonSerializer.Deserialize<ImageShare.VideoAsk>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+        catch (JsonException) { asked = null; }
+        if (asked is null)
+            return ImageShare.Error(400, "The body is not a video job");
+        if (!VideoReady(out var reason))
+            return ImageShare.Error(409, reason);
+        if ((asked.Prompt ?? "").Trim().Length == 0)
+            return ImageShare.Error(400, "The prompt is empty");
+        var folder = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-share-video-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var aspect = VideoGen.Aspects.Contains(asked.Aspect) ? asked.Aspect : "16:9";
+            var mp = VideoGen.ClampMegapixels(asked.Megapixels);
+            var (w, h) = VideoGen.AspectSize(aspect);
+            string? frame = null;
+            if (asked.FirstFrame is { Length: > 0 } frameBase64)
+            {
+                var name = Path.GetFileName(asked.FirstFrameName ?? "");
+                frame = Path.Combine(folder, name.Length > 0 && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? name : "first-frame.png");
+                try { await File.WriteAllBytesAsync(frame, Convert.FromBase64String(frameBase64), ct); }
+                catch (FormatException) { return ImageShare.Error(400, "The first frame is not base64"); }
+                try // the workflow scales the frame itself to the megapixels
+                {
+                    using var read = File.OpenRead(frame);
+                    var decoded = System.Windows.Media.Imaging.BitmapFrame.Create(read, System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None);
+                    (w, h) = (decoded.PixelWidth, decoded.PixelHeight);
+                }
+                catch (Exception x) when (x is NotSupportedException or FileFormatException or ArgumentException or IOException) { } // ComfyUI says what it makes of it
+            }
+            var seed = asked.Seed >= 0 ? asked.Seed : Random.Shared.NextInt64(1L << 48); // chosen here, so the reply can carry it
+            var job = new VideoJob(asked.Prompt!.Trim(), asked.Negative ?? "", frame, Math.Clamp(asked.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds),
+                Math.Clamp(asked.Fps, 1, 60), seed, aspect, mp);
+            _shareProgress = null;
+            Task<string>? mine = null;
+            void Tap() => _shareProgress = _videoQueue.FindIndex(v => v.Done.Task == mine) is var at && at > 0
+                ? ImageShare.ProgressJson(0, "Waiting for the video ahead…") : ImageShare.ProgressJson(VideoState.Percent / 100, VideoState.Status);
+            VideoChanged += Tap;
+            try
+            {
+                mine = EnqueueVideo(job, forChat: false, folder, ct);
+                Tap();
+                using var drop = ct.Register(() => Dispatcher.BeginInvoke(() => // a waiting job leaves the queue; the running one ends in the run (QueuedVideo.Gone)
+                {
+                    if (_videoQueue.FindIndex(v => v.Done.Task == mine) is > 0 and var i)
+                        UnqueueVideo(i);
+                }));
+                var mp4 = await mine;
+                var (width, height) = VideoGen.ScaledSize(w, h, mp);
+                return new(200, ImageShare.VideoJson(new ImageShare.VideoResult(Convert.ToBase64String(await File.ReadAllBytesAsync(mp4, ct)), seed, width, height)));
+            }
+            catch (ComfyException x) { return ImageShare.Error(500, x.Message); }
+            finally { VideoChanged -= Tap; }
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     // One picture job for another PC or an app (forWhom, on the status line) in a temp folder deleted after; ct cancels it, freeGpu runs first.

@@ -5,8 +5,9 @@ using System.Text.Json;
 
 namespace AgentOrchestrator;
 
-// A video waiting or rendering. Done: the saved mp4, or a ComfyException (a failure, Cancel, taken out of the queue).
-internal sealed record QueuedVideo(VideoJob Job, bool ForChat, TaskCompletionSource<string> Done);
+// A video waiting or rendering. Done: the saved mp4, or a ComfyException (a failure, Cancel, taken out of the queue). OutFolder: another
+// PC's video (MainWindow.Share.cs), saved there and kept out of the gallery (null: VideoGen.VideosFolder); Gone cancels that job alone.
+internal sealed record QueuedVideo(VideoJob Job, bool ForChat, TaskCompletionSource<string> Done, string? OutFolder = null, CancellationToken Gone = default);
 
 // The one video queue: the tab, the chat's generate_video and the web app all go through EnqueueVideo (on the UI thread). A run takes
 // the GPU as a picture does (after any picture, which waits in turn while a video holds it), starts ComfyUI once, renders the queue in
@@ -34,9 +35,9 @@ public partial class MainWindow
     }
 
     // A chat job goes to the front: after the running one and any chats already waiting.
-    internal Task<string> EnqueueVideo(VideoJob job, bool forChat)
+    internal Task<string> EnqueueVideo(VideoJob job, bool forChat, string? outFolder = null, CancellationToken gone = default)
     {
-        var video = new QueuedVideo(job, forChat, new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously));
+        var video = new QueuedVideo(job, forChat, new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously), outFolder, gone);
         _videoQueue.Insert(!forChat || _videoQueue.Count == 0 ? _videoQueue.Count : 1 + _videoQueue.Skip(1).TakeWhile(v => v.ForChat).Count(), video);
         VideoChanged?.Invoke();
         if (_videoCts is null)
@@ -144,15 +145,29 @@ public partial class MainWindow
                 forChat |= next.ForChat;
                 var frame = next.Job.FirstFrame is { Length: > 0 } f ? f : null;
                 SetVideoState(0, "Queued…");
-                var mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
-                    frame, VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), ct);
+                string mp4;
+                using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct, next.Gone))
+                    try
+                    {
+                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
+                            frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token);
+                    }
+                    catch (Exception) when (next.Gone.IsCancellationRequested && !ct.IsCancellationRequested) // the other PC hung up: only its job ends
+                    {
+                        _videoQueue.RemoveAt(0);
+                        next.Done.TrySetException(new ComfyException("The other PC hung up."));
+                        try { await runner.InterruptAsync(srv); }
+                        catch (Exception y) { Log($"Video: ComfyUI's interrupt failed: {y.Message}"); }
+                        continue;
+                    }
                 _videoQueue.RemoveAt(0);
                 if (next.ForChat)
                     saved.Add((next, mp4));
                 else
                 {
                     next.Done.TrySetResult(mp4);
-                    ShowNewVideo(mp4);
+                    if (next.OutFolder is null)
+                        ShowNewVideo(mp4);
                 }
                 SetVideoState(100, "Done");
                 if (saved.Count > 0 && _videoQueue.Count > 0 && !_videoQueue[0].ForChat)
