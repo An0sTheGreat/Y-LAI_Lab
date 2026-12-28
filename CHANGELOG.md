@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Chat videos and the Video Generation tab have a volume button: hover for a vertical volume slider, click to mute. The level and mute are remembered for every video, and after restarts and updates.
+- After the primary PC makes a video or picture for another PC, Strata or Basalt comes back on the primary, and that PC's next chat message waits for it instead of failing with "Basalt is not running on the primary PC".
+
 ## f2a1432 — 2026-12-28
 ### Desktop App
 - A connected PC can make videos with the primary PC's ComfyUI and LTX models, as it already does pictures: chats get generate_video, the Video Generation tab renders there, and the VRAM estimate uses the primary's card. When both PCs can render, a Render on choice picks one. The primary keeps no copy of another PC's video. Both PCs need this update.
