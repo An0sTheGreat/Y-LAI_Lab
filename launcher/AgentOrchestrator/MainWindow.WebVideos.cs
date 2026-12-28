@@ -28,7 +28,7 @@ public partial class MainWindow
         var s = _settings.VideoGen;
         var engine = CurrentVideoEngine();
         var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there
-        var missing = engine is null ? VideoGen.Models : VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder));
+        var missing = engine is null ? VideoGen.ModelsFor(s.Model) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder), s.Model);
         // ponytail: asks Python each time (about a second), the page asks once on opening; cache it if the page ever polls this route
         var sage = engine is not null && await Task.Run(() => { try { return VideoSetup.HasSageAttention(engine); } catch (Exception) { return false; } });
         var gallery = Directory.Exists(VideoGen.VideosFolder)

@@ -23,7 +23,7 @@ public partial class MainWindow
     private FrameworkElement _vidTokenRow = null!;
     private PasswordBox _vidToken = null!;
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
-    private ComboBox _vidAspect = null!;
+    private ComboBox _vidAspect = null!, _vidModel = null!;
     private CheckBox _vidChats = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
@@ -201,11 +201,25 @@ public partial class MainWindow
         licence.Inlines.AddRange(new System.Windows.Documents.Inline[] { new System.Windows.Documents.Run("Hugging Face refused the download: "), link, new System.Windows.Documents.Run(", then paste a token") });
         var saveToken = Small("Save", "VideosSaveToken", SaveVideoTokenAsync);
         _vidTokenRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed, Children = { licence, _vidToken, saveToken } };
+        // LTX 2.5 or the uncensored merge: this PC's renders use it; its files are the checklist
+        _vidModel = new ComboBox { Tag = "VideosModel", Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 300,
+            ItemsSource = VideoGen.ModelNames, ToolTip = "Image or text to video, with sound",
+            SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0 };
+        _vidModel.SelectionChanged += (_, _) =>
+        {
+            var model = _vidModel.SelectedIndex == 1 ? VideoGen.Uncensored : "";
+            if (model == _settings.VideoGen.Model)
+                return;
+            _settings.VideoGen.Model = model;
+            VideoSettingsEdited(); // the chat chip's video column shows it
+            RefreshVideoSetup();
+            RefreshExtras();
+        };
         var modelSection = Section(Inline("Model", new StackPanel
         {
             Children =
             {
-                new TextBlock { Text = "LTX 2.5 (image or text to video, with sound)", FontSize = 12, Margin = new Thickness(0, 0, 0, 6) },
+                _vidModel,
                 new DockPanel { Children = { engineButtons, _vidEngineText } },
                 new DockPanel { Margin = new Thickness(0, 6, 0, 0), Children = { _vidDownload, _vidModelsText } },
                 _vidTokenRow,
@@ -315,7 +329,7 @@ public partial class MainWindow
             Grid.SetRow(sections[i], i);
             cardGrid.Children.Add(sections[i]);
         }
-        foreach (var field in new Control[] { _vidPrompt, _vidNegative, _vidSeconds, _vidFps, _vidAspect, _vidSeed, _vidArgs, _vidToken })
+        foreach (var field in new Control[] { _vidPrompt, _vidNegative, _vidSeconds, _vidFps, _vidAspect, _vidModel, _vidSeed, _vidArgs, _vidToken })
         {
             field.SetResourceReference(Control.BackgroundProperty, "Field");
             field.SetResourceReference(Control.BorderBrushProperty, "Border");
@@ -461,6 +475,8 @@ public partial class MainWindow
         VideoSettingsChanged += () => // the chat chip's video column changed them
         {
             _vidChats.IsChecked = _settings.VideoGen.ChatsCanMakeVideos;
+            _vidModel.SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0;
+            RefreshVideoSetup(); // the checklist: that model's files
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
             _vidQualityShow?.Invoke();
@@ -515,15 +531,16 @@ public partial class MainWindow
             return;
         var engine = CurrentVideoEngine();
         var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there: this PC's setup stays, but doesn't block
-        var missing = engine is null ? VideoGen.Models : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder));
+        var model = _settings.VideoGen.Model;
+        var missing = engine is null ? VideoGen.ModelsFor(model) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model);
         _vidEngineText.Text = engine is null ? "ComfyUI: not found" : $"ComfyUI ({engine.Source}): {Path.GetDirectoryName(engine.MainPy)}";
         _vidEngineText.ToolTip = engine?.MainPy;
         _vidInstall.Visibility = engine is null ? Visibility.Visible : Visibility.Collapsed;
-        _vidModelsText.Text = string.Join("\n", VideoGen.Models.Select(m => (missing.Contains(m) ? "○ " : "✓ ") + m.Name));
+        _vidModelsText.Text = string.Join("\n", VideoGen.ModelsFor(model).Select(m => (missing.Contains(m) ? "○ " : "✓ ") + m.Name));
         _vidDownload.Visibility = engine is not null && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidSage.IsEnabled = engine is not null && _vidSetupCts is null;
         _vidBand.Text = VideoOnPrimary ? $"Renders on the primary PC ({_settings.ShareHost})" + (ready ? "" : " · " + reason) : (engine is null ? "Install video engine (ComfyUI) to make videos"
-            : ready ? $"Ready · ComfyUI from {engine.Source}" : reason) + " · the model file is made for RTX 50-series cards";
+            : ready ? $"Ready · ComfyUI from {engine.Source}" : reason) + (model == VideoGen.Uncensored ? "" : " · the model file is made for RTX 50-series cards");
         _vidGenerate.IsEnabled = ready && _vidSetupCts is null;
         var both = VideoBothReady; // Render on: offered only when either PC could render
         (_vidPrimaryPc.Visibility, _vidPrimaryPc.IsChecked, _vidThisPc.IsChecked) = (both ? Visibility.Visible : Visibility.Collapsed, both && VideoOnPrimary, !(both && VideoOnPrimary));
@@ -641,7 +658,7 @@ public partial class MainWindow
         {
             (_vidProgress.IsIndeterminate, _vidProgress.Value) = (false, 100.0 * p.DoneBytes / Math.Max(1, p.TotalBytes));
             _vidStatus.Text = $"Downloading {p.File}: {VideoGb(p.DoneBytes)} of {VideoGb(p.TotalBytes)}";
-        }), ct);
+        }), ct, _settings.VideoGen.Model);
         _vidTokenRow.Visibility = Visibility.Collapsed;
     });
 

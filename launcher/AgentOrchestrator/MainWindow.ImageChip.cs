@@ -263,6 +263,17 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(chats, "Chats can make videos");
         DockPanel.SetDock(chats, Dock.Right);
         chats.Click += (_, _) => { vs.ChatsCanMakeVideos = chats.IsChecked == true; VideoSettingsEdited(); RefreshExtras(); };
+        var model = new ComboBox { Tag = "ChatVideoModel", ItemsSource = VideoGen.ModelNames, SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        System.Windows.Automation.AutomationProperties.SetName(model, "Video model");
+        model.SelectionChanged += (_, _) =>
+        {
+            var m = model.SelectedIndex == 1 ? VideoGen.Uncensored : "";
+            if (m == vs.Model)
+                return;
+            vs.Model = m;
+            VideoSettingsEdited(); // the tab shows it, and its checklist
+            RefreshExtras(); // ready or not with this model's files
+        };
         var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
         var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSeconds, TickFrequency = 1, IsSnapToTickEnabled = true,
             IsMoveToPointEnabled = true, Value = vs.Seconds, VerticalAlignment = VerticalAlignment.Center };
@@ -279,6 +290,7 @@ public partial class MainWindow
         void ShowVideo() // the tab (or this column) changed them
         {
             chats.IsChecked = vs.ChatsCanMakeVideos;
+            model.SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0;
             duration.Value = vs.Seconds;
             durationText.Text = $"{vs.Seconds} s";
             showQuality();
@@ -290,6 +302,8 @@ public partial class MainWindow
             {
                 Head("Video", 0),
                 new DockPanel { Children = { chats, new TextBlock { Text = "Chats can make videos", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } },
+                new TextBlock { Text = "Model", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
+                model,
                 new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
                 quality,
                 new TextBlock { Text = "Duration", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },

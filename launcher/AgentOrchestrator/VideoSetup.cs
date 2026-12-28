@@ -82,22 +82,22 @@ internal static class VideoSetup
 
     // The hub files of the models: "<ComfyUI folder>/<name>" (the repo's folders are ComfyUI's).
     internal static IReadOnlyList<HubDownloadFile> DownloadList(IEnumerable<VideoModelFile> models) =>
-        models.Select(m => new HubDownloadFile(m.Folder + "/" + m.Name, m.Size)).ToList();
+        models.Select(m => new HubDownloadFile(m.RepoDir + m.Folder + "/" + m.Name, m.Size)).ToList();
 
     // Each ComfyUI folder is one downloader call (folder: puts a call's files flat in one folder), the progress spanning all of them.
-    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct)
+    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "")
     {
-        var missing = VideoGen.MissingModels([modelsFolder]);
+        var missing = VideoGen.MissingModels([modelsFolder], model);
         var total = missing.Sum(m => m.Size);
         long before = 0;
-        foreach (var group in missing.GroupBy(m => m.Folder))
+        foreach (var group in missing.GroupBy(m => (m.Folder, m.Repo, m.Revision)))
         {
             var offset = before;
             var files = DownloadList(group);
-            var target = Path.Combine(modelsFolder, group.Key);
+            var target = Path.Combine(modelsFolder, group.Key.Folder);
             Directory.CreateDirectory(target);
             await new HubDownloader(http, modelsFolder, HubLayout.Flat, HubDownloader.EnvToken(), folder: target)
-                .DownloadAsync(VideoGen.ModelRepo, VideoGen.ModelRevision, files, new Relay(p => progress.Report(p with { DoneBytes = p.DoneBytes + offset, TotalBytes = total })), ct)
+                .DownloadAsync(group.Key.Repo, group.Key.Revision, files, new Relay(p => progress.Report(p with { DoneBytes = p.DoneBytes + offset, TotalBytes = total })), ct)
                 .ConfigureAwait(false);
             before += files.Sum(f => f.Size);
         }
@@ -221,6 +221,7 @@ internal static class VideoSetup
             var names = DownloadList(VideoGen.Models.Where(m => m.Name.Contains("audio-vae"))).Select(f => f.Name);
             Check(names.SequenceEqual(["vae/ltx-2.5-audio-vae-bf16.safetensors"]), "download names carry the folder");
             Check(DownloadList(VideoGen.Models).Count == 5 && DownloadList(VideoGen.Models).All(f => f.Name.Contains('/')), "download list");
+            Check(DownloadList(VideoGen.UncensoredModels.Take(1)).Single().Name == "split/diffusion_models/ltx25_uncensored_v1.1-fp8_scaled.safetensors", "download list: the uncensored repo's folder");
         }
         finally { Directory.Delete(dir, true); }
     }

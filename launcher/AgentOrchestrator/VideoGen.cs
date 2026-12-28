@@ -28,10 +28,12 @@ public sealed class VideoGenSettings
     public bool ChatsCanMakeVideos { get; set; } = true;
     public double Megapixels { get; set; } = 1.0; // Quality: the video's size (node 413:409), 0.25-2.0
     public string RenderOn { get; set; } = "auto"; // a connected PC: "auto" (this PC when ready, else the primary PC), "this" or "primary"
+    public string Model { get; set; } = ""; // "" = LTX 2.5, VideoGen.Uncensored = the community uncensored merge (this PC's renders use it)
 }
 
-internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels);
-internal sealed record VideoModelFile(string Name, string Folder, long Size);
+internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "");
+// RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
+internal sealed record VideoModelFile(string Name, string Folder, long Size, string Repo = VideoGen.ModelRepo, string Revision = VideoGen.ModelRevision, string RepoDir = "");
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
 internal sealed record VideoEngine(string Python, string MainPy, string? ModelPathsYaml, string Source);
 
@@ -48,6 +50,16 @@ internal static class VideoGen
         new("ltx-2.5-audio-vae-bf16.safetensors", "vae", 364866540),
         new("ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors", "latent_upscale_models", 995778752),
     ];
+    // The uncensored merge (community, NSFW LoRA and a 4-step distill baked in): its own model and text encoder (Models' first two), the rest shared.
+    public const string Uncensored = "uncensored";
+    public static readonly IReadOnlyList<VideoModelFile> UncensoredModels =
+    [
+        new("ltx25_uncensored_v1.1-fp8_scaled.safetensors", "diffusion_models", 21473651432, "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8", "592aaa11f13a7e480169455aa885f58c42d89766", "split/"),
+        new("gemma4_12b_ltx25_uncensored-int8.safetensors", "text_encoders", 13157517698, "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8", "592aaa11f13a7e480169455aa885f58c42d89766", "split/"),
+        .. Models.Skip(2),
+    ];
+    public static readonly string[] ModelNames = ["LTX 2.5", "LTX 2.5 Uncensored (community merge, NSFW)"]; // the pickers' items: index 1 = Uncensored
+    public static IReadOnlyList<VideoModelFile> ModelsFor(string model) => model == Uncensored ? UncensoredModels : Models;
     public const int MinSeconds = 1;
     public const int MaxSeconds = 20;
     public const double MinMegapixels = 0.25, MaxMegapixels = 2.0;
@@ -80,6 +92,9 @@ internal static class VideoGen
         w["75"]!["inputs"]!["filename_prefix"] = prefix;
         w["398:363"]!["inputs"]!["value"] = uploadedImage is null;
         w["413:409"]!["inputs"]!["megapixels"] = ClampMegapixels(job.Megapixels);
+        var files = ModelsFor(job.Model);
+        w["398:384"]!["inputs"]!["unet_name"] = files[0].Name;
+        w["398:387"]!["inputs"]!["clip_name"] = files[1].Name;
         if (uploadedImage is null)
             w["395"] = new JsonObject { ["inputs"] = new JsonObject { ["width"] = width, ["height"] = height, ["batch_size"] = 1, ["color"] = 0 }, ["class_type"] = "EmptyImage" };
         else
@@ -106,10 +121,10 @@ internal static class VideoGen
     public static (int W, int H) AspectSize(string aspect) => aspect switch { "9:16" => (1080, 1920), "1:1" => (1080, 1080), _ => (1920, 1080) };
 
     // The model files no root has at their exact size.
-    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots)
+    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots, string model = "")
     {
         var roots = modelRoots.ToList();
-        return Models.Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
+        return ModelsFor(model).Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
     }
 
     // A link (a model moved to another drive) reports its own size, 0: look at what it points to.
@@ -269,6 +284,10 @@ internal static class VideoGen
         Check(VramBand(10, 16) == "green" && VramBand(14.5, 16) == "amber" && VramBand(17, 16) == "red" && VramBand(10, 0) == "", "vram bands");
         Check(AspectSize("16:9") == (1920, 1080) && AspectSize("1:1") == (1080, 1080) && AspectSize("bad") == (1920, 1080), "aspects");
         Check(Models.Count == 5 && Models.Sum(m => m.Size) == 36927386420, "model list");
+        var un = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Uncensored), null, "p");
+        Check((string)un["398:384"]!["inputs"]!["unet_name"]! == UncensoredModels[0].Name && (string)un["398:387"]!["inputs"]!["clip_name"]! == UncensoredModels[1].Name &&
+            (string)w["398:384"]!["inputs"]!["unet_name"]! == Models[0].Name && (string)w["398:387"]!["inputs"]!["clip_name"]! == Models[1].Name, "fill: the uncensored model and text encoder");
+        Check(UncensoredModels.Count == 5 && UncensoredModels.Skip(2).SequenceEqual(Models.Skip(2)) && ModelsFor("") == Models && MissingModels([], Uncensored).SequenceEqual(UncensoredModels), "uncensored model list");
 
         var dir = Directory.CreateTempSubdirectory("ao-video-").FullName;
         try

@@ -78,7 +78,7 @@ public partial class MainWindow
             reason = "ComfyUI isn't installed";
             return false;
         }
-        var missing = VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder));
+        var missing = VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), _settings.VideoGen.Model);
         reason = missing.Count == 0 ? "" : $"{missing.Count} model file{(missing.Count == 1 ? " is" : "s are")} missing: " + string.Join(", ", missing.Select(m => m.Name));
         return missing.Count == 0;
     }
@@ -295,7 +295,7 @@ public partial class MainWindow
                 using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct, next.Gone))
                     try
                     {
-                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
+                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job with { Model = _settings.VideoGen.Model }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
                             frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
                             removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
                     }
