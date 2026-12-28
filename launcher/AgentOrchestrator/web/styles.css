@@ -1157,6 +1157,8 @@ html { background-color: #1E1E1E; }
 .vidcard { margin-bottom: 12px; }
 #vidplayer { margin-top: 10px; }
 .vidcard video, .msg video.vid, #vidplayer { display: block; width: 100%; max-width: 560px; border-radius: var(--r-small); background: #000; }
+/* a chat video holds 16:9 until its metadata gives its own shape, so the reply does not jump as it loads (chat.js) */
+.msg video.vid { aspect-ratio: auto 16 / 9; }
 #vidgallery { display: block; }
 #vidqueue { margin-top: 8px; }
 
