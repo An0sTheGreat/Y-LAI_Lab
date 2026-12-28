@@ -49,8 +49,6 @@ export function stageView(st, sawBusy) {
 export const newVideo = (before, after) => (after || []).find(v => !(before || []).some(b => b.path === v.path)) || null;
 // The line under the setup when videos render on the primary PC (a connected PC); '' otherwise.
 export const renderNote = r => r?.onPrimary ? 'Renders on the primary PC' : '';
-// The line under the setup when videos render on the primary PC (a connected PC); '' otherwise.
-export const renderNote = r => r?.onPrimary ? 'Renders on the primary PC' : '';
 // The next status poll: every second while something runs, every 5 s while idle.
 export const pollDelay = busy => busy ? 1000 : 5000;
 
