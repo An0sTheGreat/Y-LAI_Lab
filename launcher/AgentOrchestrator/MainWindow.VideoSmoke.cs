@@ -304,7 +304,7 @@ public partial class MainWindow
             }
             for (var i = 0; i < 40 && VideoBusy; i++)
                 await Task.Delay(50);
-            if (!await VideoTabSmoke(folder, fake) || !await VideoPrimarySmoke())
+            if (!await VideoTabSmoke(folder, fake) || !await VideoPrimarySmoke(folder))
                 return false;
             if (RealCount() != realBefore)
                 return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
@@ -533,12 +533,13 @@ public partial class MainWindow
     // 10. A connected PC whose own engine isn't ready renders on the primary PC (a loopback fake): chats get generate_video only while the
     //     primary says ready, "this" keeps videos here; a chat and a page job each come back as an mp4 with its sidecar in this PC's
     //     folder, with "Primary PC: " progress, the frame sent, no ComfyUI start and no GPU restore; an older primary's 404 reads VideoUpdate.
-    private async Task<bool> VideoPrimarySmoke()
+    private async Task<bool> VideoPrimarySmoke(string engineFolder)
     {
         bool Fail(string why) { Console.Error.WriteLine("video-smoke: primary: " + why); return false; }
         var (host, key, settings, tick) = (_settings.ShareHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), System.Text.Json.JsonSerializer.Serialize(_settings.VideoGen), ImageShare.ProgressTick);
         var (engineSeam, runnerSeam, restoreSeam) = (_videoEngineForSmoke, _videoRunnerForSmoke, _videoRestoreForSmoke);
         var (starts, restores, primaryReady) = (0, 0, true);
+        var models = Path.Combine(AppSettings.DataRoot, "fake-video-models");
         var asked = new List<ImageShare.VideoAsk>();
         var statuses = new List<string>();
         void Record() => statuses.Add(VideoState.Status);
@@ -603,6 +604,38 @@ public partial class MainWindow
             if (old != ImageShare.VideoUpdate)
                 return Fail($"an older primary: \"{old}\"");
 
+            // Render on: both PCs ready offers PRIMARY PC (this PC's engine and models are the tab smoke's fake ones); clicking sets where it renders
+            foreach (var m in VideoGen.Models) // this PC's models: sparse files of the exact sizes
+            {
+                Directory.CreateDirectory(Path.Combine(models, m.Folder));
+                using var f = new FileStream(Path.Combine(models, m.Folder, m.Name), FileMode.Create);
+                DeviceIoControl(f.SafeFileHandle, 0x900C4 /* FSCTL_SET_SPARSE */, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, IntPtr.Zero);
+                f.SetLength(m.Size);
+            }
+            (_settings.VideoGen.EngineFolder, _settings.VideoGen.ModelsFolder, _videoEngineForSmoke) = (engineFolder, models, null);
+            _settings.VideoGen.RenderOn = "auto";
+            await RefreshPrimaryVideoAsync();
+            RefreshVideoSetup();
+            static void Click(RadioButton b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (!VideoBothReady || _vidPrimaryPc.Visibility != Visibility.Visible)
+                return Fail($"both ready: PRIMARY PC radio {_vidPrimaryPc.Visibility}, both ready {VideoBothReady}, this PC \"{(VideoReady(out var why) ? "ready" : why)}\", primary {PrimaryVideoInfo?.Ready}");
+            Click(_vidPrimaryPc);
+            if (_settings.VideoGen.RenderOn != "primary" || !VideoOnPrimary || _vidPrimaryPc.IsChecked != true)
+                return Fail($"PRIMARY PC clicked: RenderOn {_settings.VideoGen.RenderOn}, on the primary {VideoOnPrimary}, checked {_vidPrimaryPc.IsChecked}");
+            Click(_vidThisPc);
+            if (_settings.VideoGen.RenderOn != "this" || VideoOnPrimary || _vidThisPc.IsChecked != true)
+                return Fail($"THIS PC clicked: RenderOn {_settings.VideoGen.RenderOn}, on the primary {VideoOnPrimary}, checked {_vidThisPc.IsChecked}");
+            _videoEngineForSmoke = () => null; // only the primary ready: no choice offered
+            _settings.VideoGen.RenderOn = "auto";
+            RefreshVideoSetup();
+            if (_vidPrimaryPc.Visibility == Visibility.Visible)
+                return Fail("only the primary ready: the PRIMARY PC radio shows");
+            _settings.ShareHost = ""; // disconnected: the primary's card is dropped and its ready no longer counts
+            PrimaryVideoDisconnected();
+            if (_primaryVideo is not null || VideoSourceReady(out _) || VideoOnPrimary)
+                return Fail("disconnected: the primary still counts");
+            _settings.ShareHost = "primary-smoke.invalid";
+
             (primaryReady, _primaryVideo) = (false, null); // neither can render
             await RefreshPrimaryVideoAsync();
             if (CurrentExtras().VideoGen is not null || VideoOnPrimary || VideoSourceReady(out _))
@@ -614,6 +647,8 @@ public partial class MainWindow
             for (var i = 0; i < 40 && VideoBusy; i++)
                 await Task.Delay(50);
             (_settings.ShareHost, _primaryUrlForSmoke, _primaryVideo, ImageShare.ProgressTick) = (host, null, null, tick);
+            if (Directory.Exists(models))
+                Directory.Delete(models, true);
             Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
             _settings.VideoGen = System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>(settings)!;
             (_videoEngineForSmoke, _videoRunnerForSmoke, _videoRestoreForSmoke) = (engineSeam, runnerSeam, restoreSeam);

@@ -729,6 +729,7 @@ public partial class MainWindow
             var models = await RemoteCatalog.FetchModelsAsync(http, ModelShare.ChatUrl(host), key, CancellationToken.None);
             ApiKeys.Save(ModelShare.KeyEnv, ShareLabel, key);
             _settings.ShareHost = RemoteCatalog.ShareHost = host;
+            Forget(RefreshPrimaryVideoAsync()); // videos can render on the primary PC
             RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
             PairedWithPrimary();
             _settings.Save();
@@ -787,6 +788,7 @@ public partial class MainWindow
         if (ApiKeys.Labels(ModelShare.KeyEnv).Contains(ShareLabel))
             ApiKeys.Remove(ModelShare.KeyEnv, ShareLabel);
         _settings.ShareHost = RemoteCatalog.ShareHost = "";
+        PrimaryVideoDisconnected();
         RefreshWorkerTab(); // the Run on the primary PC switch follows (kept while edits are unsaved)
         _settings.Save();
         RefreshModeSwitch(); // Synced becomes available, or not

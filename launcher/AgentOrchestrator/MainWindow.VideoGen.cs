@@ -33,6 +33,7 @@ public partial class MainWindow
     private CancellationTokenSource? _vidSetupCts; // an install, model download or Sage Attention in progress
     private bool _vidRetry; // a model download was refused: Save on the token row tries it again
     private bool _vidSageChecked; // the first-ready Sage Attention check ran this session
+    private RadioButton _vidThisPc = null!, _vidPrimaryPc = null!; // the header pill's Render on: shown when both PCs can render
     private Action? _vidQualityShow; // the tab's Quality line, redrawn
     private event Action? VideoSettingsChanged; // Quality, Duration or Chats can make videos changed (the tab or the chat chip's video column)
 
@@ -381,7 +382,12 @@ public partial class MainWindow
         // the header: the title left, CONNECTION (this PC only) in a pill exactly centred, the model badge right
         var title = new TextBlock { Text = "Video Generation", FontFamily = (FontFamily)FindResource("DisplayFont"), FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         var local = new RadioButton { Content = "THIS PC", GroupName = "VideosConnection", Style = (Style)FindResource("HeaderSeg"), IsChecked = true, ToolTip = "Videos render on this PC" };
-        var segments = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left, Child = local };
+        var primaryPc = new RadioButton { Content = "PRIMARY PC", GroupName = "VideosConnection", Style = (Style)FindResource("HeaderSeg"), Visibility = Visibility.Collapsed, ToolTip = "Videos render on the primary PC" };
+        (_vidThisPc, _vidPrimaryPc) = (local, primaryPc);
+        void RenderOn(string where) { _settings.VideoGen.RenderOn = where; VideoSettingsEdited(); RefreshVideoSetup(); }
+        local.Click += (_, _) => RenderOn("this");
+        primaryPc.Click += (_, _) => RenderOn("primary");
+        var segments = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left, Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { local, primaryPc } } };
         segments.SetResourceReference(Border.BorderBrushProperty, "Border");
         segments.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
         var connectionHead = Head("Connection", 3);
@@ -509,6 +515,8 @@ public partial class MainWindow
         _vidBand.Text = VideoOnPrimary ? $"Renders on the primary PC ({_settings.ShareHost})" + (ready ? "" : " · " + reason) : (engine is null ? "Install video engine (ComfyUI) to make videos"
             : ready ? $"Ready · ComfyUI from {engine.Source}" : reason) + " · the model file is made for RTX 50-series cards";
         _vidGenerate.IsEnabled = ready && _vidSetupCts is null;
+        var both = VideoBothReady; // Render on: offered only when either PC could render
+        (_vidPrimaryPc.Visibility, _vidPrimaryPc.IsChecked, _vidThisPc.IsChecked) = (both ? Visibility.Visible : Visibility.Collapsed, both && VideoOnPrimary, !(both && VideoOnPrimary));
         _vidGenerate.ToolTip = ready ? null : reason;
         if (ready && !_settings.VideoGen.StartupArgsSet && !_vidSageChecked && engine is not null)
         {

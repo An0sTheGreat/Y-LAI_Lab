@@ -47,6 +47,10 @@ export function stageView(st, sawBusy) {
 }
 // The video a finished job saved: the newest in the gallery after that was not in it before; null when none is new.
 export const newVideo = (before, after) => (after || []).find(v => !(before || []).some(b => b.path === v.path)) || null;
+// The line under the setup when videos render on the primary PC (a connected PC); '' otherwise.
+export const renderNote = r => r?.onPrimary ? 'Renders on the primary PC' : '';
+// The line under the setup when videos render on the primary PC (a connected PC); '' otherwise.
+export const renderNote = r => r?.onPrimary ? 'Renders on the primary PC' : '';
 // The next status poll: every second while something runs, every 5 s while idle.
 export const pollDelay = busy => busy ? 1000 : 5000;
 
@@ -76,6 +80,8 @@ if (typeof document !== 'undefined') {
     $('#vidgo').disabled = !r.ready;
     $('#vidreason').hidden = r.ready || !r.reason;
     $('#vidreason').textContent = r.reason || '';
+    $('#vidonprimary').textContent = renderNote(r);
+    $('#vidonprimary').hidden = !renderNote(r);
   }
 
   function drawGallery() {

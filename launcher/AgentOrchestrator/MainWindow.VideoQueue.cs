@@ -103,6 +103,14 @@ public partial class MainWindow
         }
     }
 
+    // Disconnected: the old primary's card is dropped (a later connection asks afresh) and the tab and Quality lines redraw for this PC.
+    internal void PrimaryVideoDisconnected()
+    {
+        _primaryVideo = null;
+        RefreshVideoSetup();
+        VideoSettingsChanged?.Invoke();
+    }
+
     // Where videos render: the primary PC (connected) or this PC. Auto: this PC when it's ready, else the primary when it says ready;
     // "primary" falls back to this PC only when the primary can't and this PC can.
     internal bool VideoOnPrimary => _settings.ShareHost.Length > 0 && _settings.VideoGen.RenderOn switch

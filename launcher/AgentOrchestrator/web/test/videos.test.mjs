@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo } from '../js/videos.js';
+import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo, renderNote } from '../js/videos.js';
 import { videoLines } from '../js/chat.js';
 
 test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1), the prompt is trimmed', () => {
@@ -85,4 +85,11 @@ test('formToJob keeps Quality to 0.25..2 MP; qualityLine sizes it, estimates VRA
   assert.ok(big.text.includes('of 16 GB VRAM') && big.text.includes('run out'));
   assert.equal(qualityLine('1', '10', '24', '16:9', { ...vram, totalGb: 13 }).band, 'amber');
   assert.equal(qualityLine('1', '10', '24', '16:9', { ...vram, totalGb: 0 }).band, '');
+});
+
+test('renderNote: a line only when the primary PC renders the videos', () => {
+  assert.equal(renderNote({ onPrimary: true }), 'Renders on the primary PC');
+  assert.equal(renderNote({ onPrimary: false }), '');
+  assert.equal(renderNote({}), '');
+  assert.equal(renderNote(null), '');
 });
