@@ -1079,7 +1079,7 @@ public partial class MainWindow
         if (StartOf(role) is not null)
             return false; // Start with Basalt/Strata: that server, not its own local model
         if (CardFor(role) is { IsCustom: true } card)
-            return card.Config.Remote is null;
+            return LauncherLogic.RunsHere(card.Config, _settings.ShareHost, OwnModel).Remote is null;
         try
         {
             var path = ActiveConfigPath();

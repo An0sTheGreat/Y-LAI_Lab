@@ -626,7 +626,7 @@ public partial class MainWindow
                 await ReadyAgentAsync(role); // throws why not
             else
             {
-                var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot!, CurrentWorkers(), out _);
+                var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot!, RunWorkers(), out _);
                 (folder, temp) = (prepared.Path, prepared.IsTemp ? prepared.Path : null);
                 var info = LauncherLogic.BuildLoadRoleStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, role);
                 await FreeGpuForChatAsync(role);
@@ -1078,7 +1078,7 @@ public partial class MainWindow
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
             c.Scratch ??= Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{(c.IsCode ? _codeConv?.Id : _chatConv?.Id) ?? Guid.NewGuid().ToString("N")}");
-            var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out var tempSkipped, keep: c.Scratch);
+            var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out var tempSkipped, keep: c.Scratch);
             var folder = _turnFolder = prepared.Path;
             if (prepared.IsTemp)
             {

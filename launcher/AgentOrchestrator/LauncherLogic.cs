@@ -1961,6 +1961,43 @@ internal static class LauncherLogic
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { return new(); }
     }
 
+    // "Run on the primary PC" (MainWindow.ModelSettings.cs): a custom worker's Remote on a primary PC's shared models
+    // (ModelShare.ChatUrl of any host).
+    public static bool PrimaryShareRemote(RemoteRole? r) =>
+        r?.BaseUrl.Trim().TrimEnd('/').EndsWith($":{ModelShare.ImagePort}/v1", StringComparison.OrdinalIgnoreCase) == true;
+
+    // A local GGUF as the model picker assigns it (MainWindow.FetchModelChoicesAsync): display id, variant, load path,
+    // expected name and gguf_file.
+    public static (string Id, string? Variant, string Path, string Expected, string? File) LocalModelFields(LocalGguf g)
+    {
+        var variant = g.Variant.Length > 0 ? g.Variant : null;
+        if (g.Repo.Length > 0)
+            return (g.Repo, variant, g.Repo, g.Repo.Split('/')[^1], null);
+        var name = System.IO.Path.GetFileNameWithoutExtension(g.File);
+        return (name, variant, name, name, g.File);
+    }
+
+    // The worker as this PC runs it; the saved (and synced) record keeps its Remote. A primary-share Remote on a connected PC
+    // (shareHost set) aims at the current primary; on any other PC (the primary itself) the worker runs here: own(id), this PC's
+    // model the primary shares by that id, else the local model it had (as Switch to Local restores it), else none.
+    public static WorkerSetting RunsHere(WorkerSetting w, string shareHost, Func<string, LocalGguf?> own)
+    {
+        if (w.Remote is not { } remote || !PrimaryShareRemote(remote))
+            return w;
+        var run = w.Clone();
+        if (shareHost.Length > 0)
+        {
+            run.Remote = remote with { BaseUrl = ModelShare.ChatUrl(shareHost) };
+            return run;
+        }
+        run.Remote = null;
+        if (own(remote.Model.Trim()) is { } g)
+            (run.ModelId, run.ModelVariant, run.ModelPath, run.ModelExpected, run.GgufFile) = LocalModelFields(g);
+        else
+            (run.ModelId, run.ModelVariant) = w.LocalModelId is not null ? (w.LocalModelId, w.LocalModelVariant) : (w.ModelExpected, null);
+        return run;
+    }
+
     // Rewrites the top-level custom_workers array (every other key stays). Each local worker copies the Implementer's
     // local connection settings and auto_load defaults (see LocalImplementer) and its sampling, then applies its own
     // model and settings.
@@ -3248,6 +3285,26 @@ internal static class LauncherLogic
             cloud.Remote = cloud.Remote with { BaseUrl = "ftp://x" };
             if (WriteCustomWorkers(cwConfig, [cloud], cwTemplate) is not [var badCloud] || !badCloud.Contains("Base URL"))
                 throw new InvalidOperationException("Custom workers: a remote worker with a bad base URL was written.");
+            // "Run on the primary PC" (RunsHere): on a PC not connected it runs here (this PC's model of that id, else the stashed
+            // one), never as an API on itself; on a connected PC on the current primary. The saved record keeps its Remote.
+            if (!PrimaryShareRemote(new("http://100.64.0.9:8782/v1/", "m", ModelShare.KeyEnv, "")) || !PrimaryShareRemote(new(" http://pc.example:8782/v1", "m", "", "")) ||
+                PrimaryShareRemote(new("https://openrouter.ai/api/v1", "m", "", "")) || PrimaryShareRemote(new("http://127.0.0.1:8782/strata/v1", "m", "", "")) || PrimaryShareRemote(null))
+                throw new InvalidOperationException("Custom workers: a primary PC's shared models URL was told wrong.");
+            var onPrimary = Ok("v3", "Shared");
+            var primaryRemote = new RemoteRole("http://100.64.0.1:8782/v1", "Mine-GGUF  ·  Q4_K_M", ModelShare.KeyEnv, "");
+            (onPrimary.LocalModelId, onPrimary.LocalModelVariant, onPrimary.Remote) = ("org/Stash-GGUF", "Q8_0", primaryRemote);
+            var mine = new LocalGguf("org/Mine-GGUF", "Q4_K_M", @"C:\hub\mine-Q4_K_M.gguf");
+            if (WriteCustomWorkers(cwConfig, [RunsHere(onPrimary, "", id => id == ModelShare.DisplayId(mine) ? mine : null)], cwTemplate).Length != 0 || IsRemote(Worker()) ||
+                (string?)Worker()["auto_load"]?["model_path"] != "org/Mine-GGUF" || (string?)Worker()["auto_load"]?["gguf_variant"] != "Q4_K_M" ||
+                (string?)Worker()["base_url"] != "http://h/v1" || (string?)Worker()["api_key_env"] != "K" || onPrimary.Remote != primaryRemote) // the local Implementer's connection
+                throw new InvalidOperationException($"Custom workers: Run on the primary PC on the primary should run its own model: {Worker().ToJsonString()}");
+            if (WriteCustomWorkers(cwConfig, [RunsHere(onPrimary, "", _ => null)], cwTemplate).Length != 0 || IsRemote(Worker()) ||
+                (string?)Worker()["auto_load"]?["model_path"] != "m" || (string?)Worker()["auto_load"]?["gguf_variant"] != "Q8_0" || (string?)Worker()["display_name"] != "org/Stash-GGUF")
+                throw new InvalidOperationException($"Custom workers: Run on the primary PC without that model should run the stashed one: {Worker().ToJsonString()}");
+            if (WriteCustomWorkers(cwConfig, [RunsHere(onPrimary, "100.64.0.2", _ => throw new InvalidOperationException("resolved on a connected PC"))], cwTemplate).Length != 0 ||
+                !IsRemote(Worker()) || (string?)Worker()["base_url"] != "http://100.64.0.2:8782/v1" || (string?)Worker()["api_key_env"] != ModelShare.KeyEnv ||
+                (string?)Worker()["model"] != "Mine-GGUF  ·  Q4_K_M" || !ReferenceEquals(RunsHere(cloud, "", _ => null), cloud))
+                throw new InvalidOperationException($"Custom workers: Run on the primary PC on a connected PC should use the current primary: {Worker().ToJsonString()}");
             var peers = new[] { new WorkerSetting { Id = "a", Title = "Tester" }, new WorkerSetting { Id = "b", Title = "Other" } };
             if (TitleProblem("reviewer", "a", peers) is null || TitleProblem(" Planner ", "a", peers) is null || TitleProblem("IMPLEMENTER", "a", peers) is null ||
                 TitleProblem("TESTER", "b", peers) is null || TitleProblem("  ", "a", peers) is null || TitleProblem("tester", "a", peers) is not null || TitleProblem("Docs", "a", peers) is not null)

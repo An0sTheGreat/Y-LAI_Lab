@@ -272,7 +272,7 @@ public partial class MainWindow
                     return (busy, null);
                 if (_workflowRoot is null)
                     throw new InvalidOperationException("The engine folder is not set");
-                var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out _);
+                var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
                 temp = prepared.IsTemp ? prepared.Path : null;
                 var info = LauncherLogic.BuildApiTargetStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, role, busy);
                 free = !busy && autoLoad;

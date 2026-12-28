@@ -2368,7 +2368,7 @@ public partial class MainWindow : Window
             {
                 var projectConfigFile = Path.Combine(realProject, "config.json");
                 File.WriteAllText(projectConfigFile, "{\"keep\":1}");
-                var kept = LauncherLogic.PrepareChatFolder(realProject, _workflowRoot!, CurrentWorkers(), out _);
+                var kept = LauncherLogic.PrepareChatFolder(realProject, _workflowRoot!, RunWorkers(), out _);
                 var made = LauncherLogic.PrepareChatFolder("", _workflowRoot!, CurrentWorkers(), out _);
                 var madeExists = made.IsTemp && Directory.Exists(made.Path);
                 if (made.IsTemp) Directory.Delete(made.Path, true);
@@ -5816,10 +5816,11 @@ public partial class MainWindow : Window
             // a built-in's saved name (a rename); an old save's PLANNER, LEAD and such is its default name
             var title = w.Custom ? w.Title : w.Title.Trim().Length > 0 && !LauncherLogic.ReservedTitles.Contains(w.Title.Trim(), StringComparer.OrdinalIgnoreCase) ? w.Title.Trim() : null;
             var card = new RoleCard(w.Id, title, w.Custom) { ModelId = w.ModelId, ModelVariant = w.ModelVariant, Config = w.Clone() };
-            if (w.Custom && w.Remote is not null)
-                card.SetModel(LauncherLogic.RemoteModelInfo(w.Remote.Model));
-            else if (w.Custom && w.ModelId is not null)
-                card.SetModel(LauncherLogic.DescribeModel(w.ModelId, w.ModelVariant));
+            var shown = w.Custom ? LauncherLogic.RunsHere(w, _settings.ShareHost, OwnModel) : w; // the model as this PC runs it
+            if (w.Custom && shown.Remote is not null)
+                card.SetModel(LauncherLogic.RemoteModelInfo(shown.Remote.Model));
+            else if (w.Custom && shown.ModelId is not null)
+                card.SetModel(LauncherLogic.DescribeModel(shown.ModelId, shown.ModelVariant));
             _cards.Add(card);
         }
         RefreshSetupProblems();
@@ -5844,7 +5845,7 @@ public partial class MainWindow : Window
     // Cards of custom workers the orchestrator would ignore show a light warning.
     private void RefreshSetupProblems()
     {
-        var workers = CurrentWorkers();
+        var workers = RunWorkers();
         var path = ActiveConfigPath();
         var problems = LauncherLogic.CustomProblems(workers, !File.Exists(path) || LauncherLogic.ImplementerHasBaseUrl(path));
         for (var i = 0; i < workers.Count; i++)
@@ -5892,7 +5893,7 @@ public partial class MainWindow : Window
                         Log(notice);
                         Toast(notice, "#F7C873");
                     }
-                skipped = LauncherLogic.WriteCustomWorkers(path, CurrentWorkers(), LauncherLogic.TemplateConfig(_workflowRoot));
+                skipped = LauncherLogic.WriteCustomWorkers(path, RunWorkers(), LauncherLogic.TemplateConfig(_workflowRoot));
             }
             if (collectSkipped is not null)
                 collectSkipped.AddRange(skipped);
@@ -6446,14 +6447,24 @@ public partial class MainWindow : Window
         (await Task.Run(() => LauncherLogic.FindLocalGgufs(_settings.ModelsFolder, LauncherLogic.HubCache())))
             .Select(g =>
             {
-                if (g.Repo.Length > 0)
-                {
-                    var tail = g.Repo.Split('/')[^1];
-                    return new ModelChoice(ModelShare.DisplayId(g), g.Repo, g.Repo, g.Variant.Length > 0 ? g.Variant : null, tail);
-                }
-                var name = Path.GetFileNameWithoutExtension(g.File);
-                return new ModelChoice(name, name, name, g.Variant.Length > 0 ? g.Variant : null, name, g.File);
-            }).DistinctBy(c => c.Label).OrderBy(c => c.Label, StringComparer.OrdinalIgnoreCase).ToList();
+                var f = LauncherLogic.LocalModelFields(g);
+                return new ModelChoice(ModelShare.DisplayId(g), f.Id, f.Path, f.Variant, f.Expected, f.File);
+            })
+            .DistinctBy(c => c.Label).OrderBy(c => c.Label, StringComparer.OrdinalIgnoreCase).ToList();
+
+    // This PC's GGUF the primary shares by id (ModelShare.DisplayId), for LauncherLogic.RunsHere.
+    private (int Version, string Folder, List<LauncherLogic.LocalGguf> Ggufs)? _ownGgufs;
+    private LauncherLogic.LocalGguf? OwnModel(string id)
+    {
+        var folder = _settings.ModelsFolder ?? "";
+        if (_ownGgufs is not { } c || c.Version != _localModelsVersion || c.Folder != folder)
+            // ponytail: a scan on the UI thread, once per models version; only a "Run on the primary PC" worker on a PC not connected asks
+            _ownGgufs = c = (_localModelsVersion, folder, LauncherLogic.FindLocalGgufs(folder, LauncherLogic.HubCache()));
+        return c.Ggufs.FirstOrDefault(g => ModelShare.DisplayId(g) == id);
+    }
+
+    // The workers as this PC runs them (LauncherLogic.RunsHere): what config.json gets; the saved ones are CurrentWorkers.
+    private List<WorkerSetting> RunWorkers() => CurrentWorkers().Select(w => LauncherLogic.RunsHere(w, _settings.ShareHost, OwnModel)).ToList();
 
     // ---------------------------------------------------------------- navigation, theme, window chrome
 

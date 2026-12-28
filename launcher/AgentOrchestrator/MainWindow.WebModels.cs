@@ -26,7 +26,7 @@ public partial class MainWindow
     // UI thread; throws when config.json can't be read (as ModelSettingsBody's read).
     private WebWorkerState WebState(RoleCard card)
     {
-        var (folder, hub, w) = (_settings.ModelsFolder ?? "", LauncherLogic.HubCache(), card.Config);
+        var (folder, hub, w) = (_settings.ModelsFolder ?? "", LauncherLogic.HubCache(), LauncherLogic.RunsHere(card.Config, _settings.ShareHost, OwnModel)); // as this PC runs it
         if (card.IsCustom)
             return new(card, "", null, false, w.Remote, ModelOptions.Effective(w),
                 w.ModelPath is { } p ? new JsonObject { ["model_path"] = p, ["gguf_variant"] = w.ModelVariant, ["gguf_file"] = w.GgufFile } : null,

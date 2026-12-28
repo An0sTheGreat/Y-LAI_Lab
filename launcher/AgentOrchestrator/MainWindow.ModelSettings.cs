@@ -218,7 +218,7 @@ public partial class MainWindow
     {
         var path = card.IsCustom ? "" : ActiveConfigPath();
         JsonObject? role = null;
-        var remoteNow = card.IsCustom ? card.Config.Remote : null; // set on the Remote API page; Save keeps it as it is
+        var remoteNow = card.IsCustom ? LauncherLogic.RunsHere(card.Config, _settings.ShareHost, OwnModel).Remote : null; // set on the Remote API page; Save keeps it as it is (as this PC runs it: LauncherLogic.RunsHere)
         var followsMain = false; // VOICE on MAIN's model: MAIN's settings show, and Save gives it its own only when they change
         if (!card.IsCustom)
         {
@@ -926,13 +926,14 @@ public partial class MainWindow
         modelStatus.Margin = new Thickness(0, 4, 0, 0);
         // Run on the primary PC: on, a pick from its models puts the worker on it (as API Model does); off, Switch to Local.
         var connected = _settings.ShareHost is { Length: > 0 };
-        var primarySwitch = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = onPrimary, IsEnabled = connected, Tag = "RunOnPrimary", VerticalAlignment = VerticalAlignment.Center };
+        var sharedHere = !connected && card.IsCustom && LauncherLogic.PrimaryShareRemote(card.Config.Remote); // set on a connected PC: it runs here
+        var primarySwitch = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), IsChecked = onPrimary || sharedHere, IsEnabled = connected, Tag = "RunOnPrimary", VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(primarySwitch, Dock.Right);
         var primaryLabel = Label("Run on the primary PC");
         primaryLabel.VerticalAlignment = VerticalAlignment.Center;
         var primaryRow = new StackPanel { Children ={ new DockPanel { Children = { primarySwitch, primaryLabel } } } };
         if (!connected)
-            primaryRow.Children.Add(Muted("Connect to a primary PC in Settings › Connections"));
+            primaryRow.Children.Add(Muted(sharedHere ? "Connected PCs run it on this PC" : "Connect to a primary PC in Settings › Connections"));
         // Top: the picker, quantization, source, memory, context length with its slider, then the Advanced switch.
         var top = Section("Model", "The model this worker runs, its quantization and where it runs.");
         var modelFields = Fields("Model");

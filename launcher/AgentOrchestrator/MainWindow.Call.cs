@@ -187,7 +187,7 @@ public partial class MainWindow
         if (_workflowRoot is null || !RuntimeReady())
             return [];
         var file = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-summary-{Guid.NewGuid():N}.json");
-        var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, CurrentWorkers(), out _);
+        var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
         try
         {
             File.WriteAllText(file, request);
