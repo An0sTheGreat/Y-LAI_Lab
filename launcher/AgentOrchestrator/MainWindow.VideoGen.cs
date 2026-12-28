@@ -346,8 +346,11 @@ public partial class MainWindow
         _vidPlayer.MediaEnded += (_, _) => { _vidPlayer.Position = TimeSpan.Zero; Play(false); };
         _vidScrub.ValueChanged += (_, _) => { if (!moving) _vidPlayer.Position = TimeSpan.FromSeconds(_vidScrub.Value); };
         _vidPlayer.Tag = (Action<bool>)Play; // ShowVideo starts it
+        var volume = Markdown.VolumeButton(_vidPlayer);
+        volume.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(_vidPlay, Dock.Left);
-        var controls = new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { _vidPlay, _vidScrub } };
+        DockPanel.SetDock(volume, Dock.Right);
+        var controls = new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { _vidPlay, volume, _vidScrub } };
         DockPanel.SetDock(controls, Dock.Bottom);
         var stage = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(12), ClipToBounds = true,
             Child = new DockPanel { Children = { controls, new Grid { Children = { _vidPlayer, _vidPlaceholder } } } } };

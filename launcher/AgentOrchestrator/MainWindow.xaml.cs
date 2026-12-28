@@ -63,6 +63,12 @@ public partial class MainWindow : Window
         foreach (var (id, main) in _settings.ImageQuants)
             ImageGen.SetQuant(id, main); // the image models' picked quants
         ImageGen.DownloadFolder = _settings.ImageDownloadFolder; // where image models download ("" = the default)
+        (Markdown.VideoVolume, Markdown.VideoMuted) = (Math.Clamp(_settings.VideoVolume, 0, 1), _settings.VideoMuted); // every video player's volume button
+        Markdown.SaveVolume = () =>
+        {
+            (_settings.VideoVolume, _settings.VideoMuted) = (Markdown.VideoVolume, Markdown.VideoMuted);
+            _settings.Save();
+        };
         InitializeComponent();
         // Chatterbox voices ("cb:" + Name) resolve against the library; a read whose Chatterbox voice could not read says so once
         VoiceChoice.Library = () => _settings.ChatterboxVoices;

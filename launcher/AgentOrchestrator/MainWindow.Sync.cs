@@ -222,6 +222,7 @@ public partial class MainWindow
         "HubDownloadFolder", "ImageParts", "ImageLoras", "StrataCommand", "StrataDataDir", "StrataProjectionFile", // picked on their own pages or by detection
         "LocalApiPort", "WebAppPort", "ProfilePicture", // ports are fixed or set by the app; the picture is on the Profile page, synced as a record
         "Microphone", "CallMicMode", // voice page and call bar
+        "VideoVolume", "VideoMuted", // a video player's volume button
         "FeedsSyncedHost", "FeedsFetchedUtc", "SkillsSyncedHost", "SkillsSynced", "LoadSeconds", "HubFitsGpu", "SyncMode", // bookkeeping and measurements
         "Tts", "CustomVoices", "TtsStudio", "ChatterboxVoices", // voice pages
         "SuperAccess", "CommandPermissions", // no Settings control

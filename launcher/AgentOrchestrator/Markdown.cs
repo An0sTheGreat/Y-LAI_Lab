@@ -866,12 +866,99 @@ internal static class Markdown
         player.MediaEnded += (_, _) => { player.Position = TimeSpan.Zero; Play(false); };
         player.Unloaded += (_, _) => { tick.Stop(); playing = false; play.Content = "\uE768"; }; // scrolled out of a virtualised list or the chat closed
         scrub.ValueChanged += (_, _) => { if (!moving) player.Position = TimeSpan.FromSeconds(scrub.Value); };
+        var volume = VolumeButton(player);
         DockPanel.SetDock(play, Dock.Left);
         DockPanel.SetDock(open, Dock.Right);
+        DockPanel.SetDock(volume, Dock.Right);
         var box = new StackPanel { MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 6),
-            Children = { player, new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { play, open, scrub } } } };
+            Children = { player, new DockPanel { Margin = new Thickness(0, 4, 0, 0), Children = { play, open, volume, scrub } } } };
         player.Loaded += (_, _) => { player.Play(); player.Pause(); }; // the first frame shows, not a blank box
         return box;
+    }
+
+    // Every video player's volume (0-1, kept while muted so an unmute restores it) and mute, shared by each VolumeButton: a change in one
+    // reaches every live player at once. MainWindow loads them from the settings; SaveVolume stores them (a mute at once, a slider 300 ms
+    // after its last move).
+    public static double VideoVolume = 1;
+    public static bool VideoMuted;
+    public static Action? SaveVolume;
+    private static event Action? VolumeChanged;
+    private static System.Windows.Threading.DispatcherTimer? _volumeSave;
+
+    private static void SetVolume(double level, bool muted, bool now)
+    {
+        (VideoVolume, VideoMuted) = (level, muted);
+        VolumeChanged?.Invoke();
+        if (_volumeSave is null)
+        {
+            _volumeSave = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _volumeSave.Tick += (_, _) => { _volumeSave.Stop(); SaveVolume?.Invoke(); };
+        }
+        _volumeSave.Stop();
+        if (now)
+            SaveVolume?.Invoke();
+        else
+            _volumeSave.Start();
+    }
+
+    // A player's volume button: the glyph follows the level (muted, low, mid, high) and a click mutes or unmutes. Hover or keyboard focus
+    // opens a vertical slider (0-100) above it, closed once the pointer has left both (checked every 300 ms); Up/Down on the focused button
+    // move it by 10. Tag: the popup (--video-smoke reads it). Press, as VideoElement's buttons: a reply's RichTextBox would take a release.
+    internal static Button VolumeButton(MediaElement player)
+    {
+        var button = new Button { ClickMode = ClickMode.Press, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(9, 3, 9, 3),
+            Cursor = System.Windows.Input.Cursors.Hand };
+        button.SetResourceReference(FrameworkElement.StyleProperty, "GhostButton");
+        // the app's Slider template is horizontal only: turned a quarter, 0 at the bottom
+        var slider = new Slider { Maximum = 100, Width = 96, SmallChange = 5, LargeChange = 10, IsMoveToPointEnabled = true, LayoutTransform = new RotateTransform(-90) };
+        System.Windows.Automation.AutomationProperties.SetName(slider, "Video volume");
+        var card = new Border { Child = slider, BorderThickness = new Thickness(1), Padding = new Thickness(4, 10, 4, 10) };
+        card.SetResourceReference(Border.BackgroundProperty, "Card");
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
+        var popup = new Popup { Child = card, PlacementTarget = button, Placement = PlacementMode.Custom, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade,
+            CustomPopupPlacementCallback = (size, target, _) => [new CustomPopupPlacement(new Point((target.Width - size.Width) / 2, -size.Height - 4), PopupPrimaryAxis.Horizontal)] };
+        button.Tag = popup;
+        var syncing = false; // Sync sets the slider: no SetVolume back
+        void Sync()
+        {
+            var on = VideoMuted ? 0 : VideoVolume;
+            (player.Volume, player.IsMuted) = (on, on <= 0);
+            syncing = true;
+            slider.Value = on * 100;
+            syncing = false;
+            button.Content = on <= 0 ? "\uE74F" : on < 0.34 ? "\uE993" : on < 0.67 ? "\uE994" : "\uE995";
+            button.ToolTip = on <= 0 ? "Muted" : $"Volume {Math.Round(on * 100)}%";
+            System.Windows.Automation.AutomationProperties.SetName(button, on <= 0 ? "Unmute video" : "Mute video");
+        }
+        slider.ValueChanged += (_, _) => { if (!syncing) SetVolume(slider.Value > 0 ? slider.Value / 100 : VideoVolume, slider.Value <= 0, now: false); };
+        button.Click += (_, _) =>
+        {
+            var muted = VideoMuted || VideoVolume <= 0;
+            SetVolume(VideoVolume > 0 ? VideoVolume : 1, !muted, now: true);
+        };
+        var close = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        close.Tick += (_, _) =>
+        {
+            if (button.IsMouseOver || card.IsMouseOver || card.IsMouseCaptureWithin || button.IsKeyboardFocused)
+                return;
+            close.Stop();
+            popup.IsOpen = false;
+        };
+        void Open() { popup.IsOpen = true; close.Start(); }
+        button.MouseEnter += (_, _) => Open();
+        button.GotKeyboardFocus += (_, _) => Open();
+        button.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is not (System.Windows.Input.Key.Up or System.Windows.Input.Key.Down))
+                return;
+            slider.Value += e.Key == System.Windows.Input.Key.Up ? 10 : -10;
+            e.Handled = true;
+        };
+        button.Loaded += (_, _) => { VolumeChanged -= Sync; VolumeChanged += Sync; Sync(); };
+        button.Unloaded += (_, _) => { VolumeChanged -= Sync; close.Stop(); popup.IsOpen = false; }; // scrolled out of a virtualised list or the chat closed
+        Sync(); // the saved state from the start, before the player is shown
+        return button;
     }
 
     private static Image? Pic(UIElement e) => e as Image ?? (e as Panel)?.Children.OfType<Image>().FirstOrDefault();
