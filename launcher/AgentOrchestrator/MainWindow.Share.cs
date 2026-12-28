@@ -43,6 +43,8 @@ public partial class MainWindow
         idle.Start();
         RemoteCatalog.ShareHost = _settings.ShareHost;
         ShareNote(_settings.ShareHost.Length > 0 ? $"Connected to {_settings.ShareHost}" : "");
+        if (_settings.ShareHost.Length > 0)
+            Forget(RefreshPrimaryVideoAsync()); // the first chat after a start can make videos on the primary PC
         if (_settings.ShareModels)
             StartShare();
         else

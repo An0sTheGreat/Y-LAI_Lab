@@ -384,7 +384,14 @@ public partial class MainWindow
         var local = new RadioButton { Content = "THIS PC", GroupName = "VideosConnection", Style = (Style)FindResource("HeaderSeg"), IsChecked = true, ToolTip = "Videos render on this PC" };
         var primaryPc = new RadioButton { Content = "PRIMARY PC", GroupName = "VideosConnection", Style = (Style)FindResource("HeaderSeg"), Visibility = Visibility.Collapsed, ToolTip = "Videos render on the primary PC" };
         (_vidThisPc, _vidPrimaryPc) = (local, primaryPc);
-        void RenderOn(string where) { _settings.VideoGen.RenderOn = where; VideoSettingsEdited(); RefreshVideoSetup(); }
+        void RenderOn(string where) // only while the choice is offered: the lone THIS PC pill changes nothing
+        {
+            if (!VideoBothReady)
+                return;
+            _settings.VideoGen.RenderOn = where;
+            VideoSettingsEdited();
+            RefreshVideoSetup();
+        }
         local.Click += (_, _) => RenderOn("this");
         primaryPc.Click += (_, _) => RenderOn("primary");
         var segments = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left, Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { local, primaryPc } } };

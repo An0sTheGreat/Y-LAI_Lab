@@ -80,8 +80,11 @@ public partial class MainWindow
     }
 
     // A connected PC: the primary PC's /videos/info for Host, or Error (ImageShare's VideoUpdate, CannotReach...). Fetched when the tab or
-    // the chip's popover opens, and when a new connection is first asked about (VideoSourceReady); never per keystroke.
+    // the chip's popover opens, at start when connected, and when VideoSourceReady finds none for this host or one older than
+    // PrimaryVideoMaxAge (the old one is used meanwhile); never per keystroke. A failed render on the primary marks it failed.
     private (string Host, ImageShare.VideoInfo? Info, string Error)? _primaryVideo;
+    private DateTime _primaryVideoAt; // when _primaryVideo was set (UTC)
+    internal TimeSpan PrimaryVideoMaxAge = TimeSpan.FromSeconds(60); // --video-smoke shortens it
     private Task? _primaryVideoFetch;
     internal string? _primaryUrlForSmoke; // --video-smoke: a loopback fake primary in place of ModelShare.ImagesUrl(ShareHost)
     private string PrimaryUrl => _primaryUrlForSmoke ?? ModelShare.ImagesUrl(_settings.ShareHost);
@@ -92,12 +95,14 @@ public partial class MainWindow
     {
         if (_settings.ShareHost.Length == 0)
             return Task.CompletedTask;
-        return _primaryVideoFetch ??= Fetch(_settings.ShareHost);
+        if (_primaryVideoFetch is { IsCompleted: false } running) // one at a time; a finished one (even synchronously) is never reused
+            return running;
+        return _primaryVideoFetch = Fetch(_settings.ShareHost);
         async Task Fetch(string host)
         {
             try { _primaryVideo = (host, await ImageShare.FetchVideoInfoAsync(VideoHttp, PrimaryUrl, ShareKey, default), ""); }
             catch (Exception x) { _primaryVideo = (host, null, x.Message); } // shown where the reason is
-            _primaryVideoFetch = null;
+            _primaryVideoAt = DateTime.UtcNow;
             RefreshVideoSetup();
             VideoSettingsChanged?.Invoke(); // the Quality lines' card
         }
@@ -111,14 +116,10 @@ public partial class MainWindow
         VideoSettingsChanged?.Invoke();
     }
 
-    // Where videos render: the primary PC (connected) or this PC. Auto: this PC when it's ready, else the primary when it says ready;
-    // "primary" falls back to this PC only when the primary can't and this PC can.
-    internal bool VideoOnPrimary => _settings.ShareHost.Length > 0 && _settings.VideoGen.RenderOn switch
-    {
-        "this" => false,
-        "primary" => PrimaryVideoInfo is { Ready: true } || !VideoReady(out _),
-        _ => !VideoReady(out _) && PrimaryVideoInfo is { Ready: true },
-    };
+    // Where videos render: the primary PC (connected) or this PC. "this"/"primary" count only while both can render (the tab's choice);
+    // otherwise, and for "auto": this PC when it's ready, else the primary when it says ready.
+    internal bool VideoOnPrimary => _settings.ShareHost.Length > 0
+        && (VideoBothReady ? _settings.VideoGen.RenderOn == "primary" : !VideoReady(out _) && PrimaryVideoInfo is { Ready: true });
 
     // Both can render: the tab offers "Render on".
     internal bool VideoBothReady => _settings.ShareHost.Length > 0 && PrimaryVideoInfo is { Ready: true } && VideoReady(out _);
@@ -126,8 +127,8 @@ public partial class MainWindow
     // The chosen source's readiness (chats, the tab, the web app).
     internal bool VideoSourceReady(out string reason)
     {
-        if (_settings.ShareHost.Length > 0 && _settings.VideoGen.RenderOn != "this" && _primaryVideo?.Host != _settings.ShareHost)
-            _ = RefreshPrimaryVideoAsync(); // a new connection: asked once
+        if (_settings.ShareHost.Length > 0 && (_primaryVideo?.Host != _settings.ShareHost || DateTime.UtcNow - _primaryVideoAt > PrimaryVideoMaxAge))
+            _ = RefreshPrimaryVideoAsync(); // a new connection, or an old answer: asked again, the old one used meanwhile
         if (!VideoOnPrimary)
             return VideoReady(out reason);
         reason = _primaryVideo is not { } p || p.Host != _settings.ShareHost ? "Asking the primary PC…"
@@ -180,7 +181,7 @@ public partial class MainWindow
     private async Task RunVideosOnPrimaryAsync(CancellationToken ct)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-        var (url, key) = (PrimaryUrl, ShareKey);
+        var (url, key, host) = (PrimaryUrl, ShareKey, _settings.ShareHost);
         var shown = new Progress<ImageShare.ProgressLine>(p => { if (VideoBusy) SetVideoState(p.Progress * 100, "Primary PC: " + p.Status); }); // posts to the UI thread
         try
         {
@@ -192,10 +193,10 @@ public partial class MainWindow
                 var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
                 SetVideoState(0, "Primary PC: Queued…");
                 var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
-                    frame is null ? null : Convert.ToBase64String(await File.ReadAllBytesAsync(frame, ct)), frame is null ? null : Path.GetFileName(frame)), ct, shown);
+                    frame is null ? null : Convert.ToBase64String(await Task.Run(() => FirstFrameJpeg(frame), ct)), frame is null ? null : "first-frame.jpg"), ct, shown);
                 var bytes = Convert.FromBase64String(made.Video);
                 var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, job with { Seed = made.Seed }, null, "video/yl-video"), frame, VideoGen.VideosFolder,
-                    (target, c) => target.WriteAsync(bytes, c).AsTask(), ct);
+                    (target, c) => target.WriteAsync(bytes, c).AsTask(), CancellationToken.None); // the video is here: a Cancel now keeps it whole
                 _videoQueue.RemoveAt(0);
                 next.Done.TrySetResult(mp4);
                 if (!next.ForChat)
@@ -211,10 +212,29 @@ public partial class MainWindow
             _videoQueue.Clear();
             SetVideoState(0, cancelled ? "Cancelled" : "Failed: " + error.Message);
             if (!cancelled)
+            {
                 Log($"Video generation on the primary PC failed: {error.Message}");
+                (_primaryVideo, _primaryVideoAt) = ((host, null, error.Message), DateTime.UtcNow); // chats lose generate_video until it answers again
+                RefreshVideoSetup();
+            }
             foreach (var video in failed)
                 video.Done.TrySetException(error);
         }
+    }
+
+    // The first frame as the primary PC gets it: a JPEG at most 2048 px long (never upscaled), well inside its body cap and read timeout;
+    // its workflow rescales to the megapixels anyway.
+    internal static byte[] FirstFrameJpeg(string file)
+    {
+        var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(File.ReadAllBytes(file)), System.Windows.Media.Imaging.BitmapCreateOptions.None,
+            System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+        var scale = Math.Min(1, 2048.0 / Math.Max(frame.PixelWidth, frame.PixelHeight));
+        var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 92 };
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(scale < 1
+            ? new System.Windows.Media.Imaging.TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale, scale)) : frame));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
     }
 
     // Every job whose other PC hung up (QueuedVideo.Gone) leaves the queue; true: none is left.

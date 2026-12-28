@@ -338,8 +338,10 @@ internal static class ImageShare
     public sealed record VideoResult(string Video, long Seed, int Width, int Height);
     public static string VideoJson<T>(T value) => JsonSerializer.Serialize(value, Web);
 
-    // A video route's failure: 404 is a primary too old for videos; 409 carries VideoReady's reason (not ErrorText's busy picture).
-    private static string VideoErrorText(int status, string body) => status == 404 ? VideoUpdate : ErrorText(status == 409 ? 500 : status, body);
+    // A video route's failure: 404 is a primary too old for videos; 409 carries VideoReady's reason (not ErrorText's busy picture);
+    // 413 is a first frame over its MaxSkillBody.
+    public const string FrameTooLarge = "The first frame is too large for the primary PC.";
+    private static string VideoErrorText(int status, string body) => status switch { 404 => VideoUpdate, 413 => FrameTooLarge, _ => ErrorText(status == 409 ? 500 : status, body) };
 
     public static async Task<VideoInfo> FetchVideoInfoAsync(HttpClient http, string baseUrl, string key, CancellationToken ct) =>
         JsonSerializer.Deserialize<VideoInfo>(await SendAsync(http, new(HttpMethod.Get, baseUrl + VideoInfoPath), key, ct, VideoErrorText), Web)
