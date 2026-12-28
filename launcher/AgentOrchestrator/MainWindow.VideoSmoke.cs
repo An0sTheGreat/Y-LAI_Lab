@@ -304,7 +304,7 @@ public partial class MainWindow
             }
             for (var i = 0; i < 40 && VideoBusy; i++)
                 await Task.Delay(50);
-            if (!await VideoTabSmoke(folder, fake))
+            if (!await VideoTabSmoke(folder, fake) || !await VideoPrimarySmoke())
                 return false;
             if (RealCount() != realBefore)
                 return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
@@ -527,6 +527,96 @@ public partial class MainWindow
         {
             ImageShare.ProgressTick = tick;
             fake.Pending = false;
+        }
+    }
+
+    // 10. A connected PC whose own engine isn't ready renders on the primary PC (a loopback fake): chats get generate_video only while the
+    //     primary says ready, "this" keeps videos here; a chat and a page job each come back as an mp4 with its sidecar in this PC's
+    //     folder, with "Primary PC: " progress, the frame sent, no ComfyUI start and no GPU restore; an older primary's 404 reads VideoUpdate.
+    private async Task<bool> VideoPrimarySmoke()
+    {
+        bool Fail(string why) { Console.Error.WriteLine("video-smoke: primary: " + why); return false; }
+        var (host, key, settings, tick) = (_settings.ShareHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), System.Text.Json.JsonSerializer.Serialize(_settings.VideoGen), ImageShare.ProgressTick);
+        var (engineSeam, runnerSeam, restoreSeam) = (_videoEngineForSmoke, _videoRunnerForSmoke, _videoRestoreForSmoke);
+        var (starts, restores, primaryReady) = (0, 0, true);
+        var asked = new List<ImageShare.VideoAsk>();
+        var statuses = new List<string>();
+        void Record() => statuses.Add(VideoState.Status);
+        ImageShare.ProgressTick = TimeSpan.FromMilliseconds(20);
+        using var primary = new ImageShare.Server(System.Net.IPAddress.Loopback, 0, FakeComfy.FreePort(), () => "k", async (r, ct) =>
+        {
+            if (r.Path == ImageShare.VideoInfoPath)
+                return new ImageShare.Response(200, ImageShare.VideoJson(new ImageShare.VideoInfo(primaryReady, primaryReady ? "" : "ComfyUI isn't installed", 24, VideoGen.VramFixedGb, VideoGen.VramPerMpFrameGb, VideoGen.MaxSeconds)));
+            var ask = System.Text.Json.JsonSerializer.Deserialize<ImageShare.VideoAsk>(r.Body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+            lock (asked)
+                asked.Add(ask);
+            if (ask.Prompt == "old")
+                return ImageShare.Error(404, "No such path: " + ImageShare.VideoGeneratePath);
+            await Task.Delay(200, ct);
+            return new ImageShare.Response(200, ImageShare.VideoJson(new ImageShare.VideoResult(Convert.ToBase64String(FakeComfy.Video), ask.Seed >= 0 ? ask.Seed : 77, 1344, 768)));
+        }) { Progress = () => ImageShare.ProgressJson(0.5, "Load Diffusion Model") };
+        System.Text.Json.Nodes.JsonNode? Sidecar(string mp4) => File.Exists(Path.ChangeExtension(mp4, ".json")) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(mp4, ".json"))) : null;
+        try
+        {
+            (_settings.ShareHost, _primaryUrlForSmoke, _primaryVideo) = ("primary-smoke.invalid", $"http://127.0.0.1:{primary.Port}", null);
+            Environment.SetEnvironmentVariable(ModelShare.KeyEnv, "k");
+            (_settings.VideoGen.RenderOn, _settings.VideoGen.ChatsCanMakeVideos) = ("auto", true);
+            _videoEngineForSmoke = () => null; // this PC can't render
+            _videoRunnerForSmoke = () => new ComfyRunner(new HttpClient()) { StartOverride = (_, _, _, _, _) => { starts++; throw new ComfyException("ComfyUI started on this PC"); } };
+            _videoRestoreForSmoke = _ => { restores++; return Task.CompletedTask; };
+            await RefreshPrimaryVideoAsync();
+            if (CurrentExtras().VideoGen is null || !VideoOnPrimary || VideoTotalGb() != 24)
+                return Fail($"only the primary ready: chats' video {CurrentExtras().VideoGen}, on the primary {VideoOnPrimary}, card {VideoTotalGb()} GB");
+            _settings.VideoGen.RenderOn = "this";
+            if (VideoSourceReady(out _) || CurrentExtras().VideoGen is not null)
+                return Fail("\"this\" with this PC not ready: ready");
+            _settings.VideoGen.RenderOn = "auto";
+
+            Directory.CreateDirectory(VideoGen.VideosFolder);
+            var frame = Path.Combine(VideoGen.VideosFolder, "frame-smoke.png");
+            File.WriteAllBytes(frame, [1, 2, 3]);
+            string chatMp4, pageMp4;
+            VideoChanged += Record;
+            try
+            {
+                var chat = EnqueueVideo(new VideoJob("a primary chat cat", "", null, 5, 24, -1, "16:9", 1.0), true);
+                var page = EnqueueVideo(new VideoJob("a primary page cat", "blur", frame, 5, 24, 9, "16:9", 1.0), false);
+                (chatMp4, pageMp4) = (await chat, await page);
+            }
+            catch (ComfyException x) { return Fail("a job failed: " + x.Message); }
+            finally { VideoChanged -= Record; }
+            if (!File.Exists(chatMp4) || !File.ReadAllBytes(chatMp4).SequenceEqual(FakeComfy.Video) || !chatMp4.EndsWith("-77.mp4") || Path.GetDirectoryName(chatMp4) != VideoGen.VideosFolder
+                || Sidecar(chatMp4) is not { } cs || cs["prompt"]?.ToString() != "a primary chat cat" || cs["seed"]?.GetValue<long>() != 77 || cs["seconds"]?.GetValue<int>() != 5 || cs["fps"]?.GetValue<int>() != 24
+                || VideoGen.ResultVideo(VideoGen.ChatResult(new("a primary chat cat", "", null, 5, 24, -1, "16:9", 1.0), 0, 0, chatMp4)) != chatMp4)
+                return Fail($"the chat's video: {chatMp4}, sidecar {Sidecar(chatMp4)?.ToJsonString()}");
+            if (!File.Exists(pageMp4) || Sidecar(pageMp4) is not { } ps || ps["negative"]?.ToString() != "blur" || ps["firstFrame"]?.ToString() != frame || ps["seed"]?.GetValue<long>() != 9 || _vidShown != pageMp4)
+                return Fail($"the page's video: {pageMp4}, sidecar {Sidecar(pageMp4)?.ToJsonString()}, shown \"{_vidShown}\"");
+            lock (asked)
+                if (asked.Count != 2 || asked[0].FirstFrame is not null || asked[1].FirstFrame != Convert.ToBase64String(new byte[] { 1, 2, 3 }) || asked[1].FirstFrameName != "frame-smoke.png")
+                    return Fail($"what the primary was sent: {string.Join(" | ", asked)}");
+            if (starts != 0 || restores != 0 || !statuses.Any(s => s.StartsWith("Primary PC: Load Diffusion Model", StringComparison.Ordinal)))
+                return Fail($"ComfyUI starts {starts}, restores {restores}, statuses {string.Join(" | ", statuses.Distinct())}");
+
+            var old = "";
+            try { await EnqueueVideo(new VideoJob("old", "", null, 5, 24, 1, "16:9", 1.0), true); }
+            catch (ComfyException x) { old = x.Message; }
+            if (old != ImageShare.VideoUpdate)
+                return Fail($"an older primary: \"{old}\"");
+
+            (primaryReady, _primaryVideo) = (false, null); // neither can render
+            await RefreshPrimaryVideoAsync();
+            if (CurrentExtras().VideoGen is not null || VideoOnPrimary || VideoSourceReady(out _))
+                return Fail("neither ready: chats still get generate_video");
+            return true;
+        }
+        finally
+        {
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+            (_settings.ShareHost, _primaryUrlForSmoke, _primaryVideo, ImageShare.ProgressTick) = (host, null, null, tick);
+            Environment.SetEnvironmentVariable(ModelShare.KeyEnv, key);
+            _settings.VideoGen = System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>(settings)!;
+            (_videoEngineForSmoke, _videoRunnerForSmoke, _videoRestoreForSmoke) = (engineSeam, runnerSeam, restoreSeam);
         }
     }
 

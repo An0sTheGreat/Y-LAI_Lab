@@ -258,6 +258,7 @@ public partial class MainWindow
 
         // VIDEO: the Video Generation tab's own settings (Chats can make videos, Quality, Duration); a change here shows there and back
         var vs = _settings.VideoGen;
+        _ = RefreshPrimaryVideoAsync(); // the Quality line's card, once the primary PC answers
         var chats = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = "ChatVideoChats", IsChecked = vs.ChatsCanMakeVideos, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(chats, "Chats can make videos");
         DockPanel.SetDock(chats, Dock.Right);

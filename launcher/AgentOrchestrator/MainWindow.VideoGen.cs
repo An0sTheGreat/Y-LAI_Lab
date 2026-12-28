@@ -65,7 +65,7 @@ public partial class MainWindow
             var (w, h) = VideoGen.ScaledSize(source.W, source.H, mp);
             size.Text = $"{mp:0.00} MP · about {w}×{h}";
             var estimate = VideoGen.EstimateVramGb(mp, seconds, fps);
-            var total = _gpuMemory is { IsCompletedSuccessfully: true, Result: long bytes and > 0 } ? bytes / (double)(1L << 30) : 0;
+            var total = VideoTotalGb();
             var band = VideoGen.VramBand(estimate, total);
             vram.Text = total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : "") : $"≈ {estimate:0.0} GB VRAM";
             dot.Visibility = band.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -116,6 +116,7 @@ public partial class MainWindow
         CloseProfile();
         if (VideosView.Children.Count == 0)
             BuildVideosPage();
+        _ = RefreshPrimaryVideoAsync(); // redraws the setup once the primary PC answers
         RefreshVideoSetup();
         RefreshVideoGallery();
         Reveal(CodeView, false);
@@ -497,7 +498,7 @@ public partial class MainWindow
         if (_vidBand is null)
             return;
         var engine = CurrentVideoEngine();
-        var ready = VideoReady(out var reason);
+        var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there: this PC's setup stays, but doesn't block
         var missing = engine is null ? VideoGen.Models : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder));
         _vidEngineText.Text = engine is null ? "ComfyUI: not found" : $"ComfyUI ({engine.Source}): {Path.GetDirectoryName(engine.MainPy)}";
         _vidEngineText.ToolTip = engine?.MainPy;
@@ -505,7 +506,7 @@ public partial class MainWindow
         _vidModelsText.Text = string.Join("\n", VideoGen.Models.Select(m => (missing.Contains(m) ? "○ " : "✓ ") + m.Name));
         _vidDownload.Visibility = engine is not null && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidSage.IsEnabled = engine is not null && _vidSetupCts is null;
-        _vidBand.Text = (engine is null ? "Install video engine (ComfyUI) to make videos"
+        _vidBand.Text = VideoOnPrimary ? $"Renders on the primary PC ({_settings.ShareHost})" + (ready ? "" : " · " + reason) : (engine is null ? "Install video engine (ComfyUI) to make videos"
             : ready ? $"Ready · ComfyUI from {engine.Source}" : reason) + " · the model file is made for RTX 50-series cards";
         _vidGenerate.IsEnabled = ready && _vidSetupCts is null;
         _vidGenerate.ToolTip = ready ? null : reason;

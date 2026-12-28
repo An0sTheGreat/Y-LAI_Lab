@@ -27,18 +27,20 @@ public partial class MainWindow
     {
         var s = _settings.VideoGen;
         var engine = CurrentVideoEngine();
-        var ready = VideoReady(out var reason);
+        var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there
         var missing = engine is null ? VideoGen.Models : VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder));
         // ponytail: asks Python each time (about a second), the page asks once on opening; cache it if the page ever polls this route
         var sage = engine is not null && await Task.Run(() => { try { return VideoSetup.HasSageAttention(engine); } catch (Exception) { return false; } });
         var gallery = Directory.Exists(VideoGen.VideosFolder)
             ? new DirectoryInfo(VideoGen.VideosFolder).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTimeUtc).Take(200).Select(f => f.FullName).ToList() : [];
+        await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // VideoTotalGb reads it
         return (200, new
         {
             settings = new { prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels },
             aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
             // the Quality line's estimate, computed on the page from these (VideoGen.EstimateVramGb's constants) and the card's total
-            vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)) is long total and > 0 ? total / (double)(1L << 30) : 0 },
+            vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = VideoTotalGb() },
+            onPrimary = VideoOnPrimary, // a connected PC: videos render on the primary PC (its card above)
             ready, reason, engine = engine is null ? null : new { source = engine.Source },
             missing = missing.Select(m => new { name = m.Name, size = m.Size }).ToList(),
             tokenNeeded = _vidRetry, // a model download was refused (RunVideoSetupAsync)
@@ -75,7 +77,7 @@ public partial class MainWindow
         var aspect = WebField(s, "aspect") is { Length: > 0 } a ? a : "16:9";
         if (!VideoGen.Aspects.Contains(aspect))
             return (400, new { error = "No such aspect ratio" });
-        if (!VideoReady(out var reason))
+        if (!VideoSourceReady(out var reason))
             return (409, new { error = reason });
         if (_vidSetupCts is not null)
             return (409, new { error = "A setup step is running" });

@@ -189,22 +189,11 @@ internal sealed class ComfyRunner(HttpClient http)
                 .SelectMany(a => a).OfType<JsonObject>().FirstOrDefault(f => f["filename"] is not null && (string?)f["type"] == "output")
                 ?? throw new ComfyException("ComfyUI finished without a video.");
 
-            var seed = Input(workflow, "398:339", "noise_seed");
-            var mp4 = Path.Combine(outFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{seed}.mp4");
-            Directory.CreateDirectory(outFolder);
             using var view = await http.GetAsync($"{srv.BaseUrl}/view?filename={Uri.EscapeDataString((string)file["filename"]!)}" +
                 $"&subfolder={Uri.EscapeDataString((string?)file["subfolder"] ?? "")}&type=output", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!view.IsSuccessStatusCode)
                 throw new ComfyException($"Couldn't fetch the video from ComfyUI ({(int)view.StatusCode}).");
-            await using (var target = File.Create(mp4))
-                await view.Content.CopyToAsync(target, ct).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.ChangeExtension(mp4, ".json"), new JsonObject
-            {
-                ["prompt"] = Input(workflow, "398:376", "value"), ["negative"] = Input(workflow, "398:373", "text"),
-                ["seconds"] = Input(workflow, "398:362", "value"), ["fps"] = Input(workflow, "398:361", "value"),
-                ["seed"] = seed, ["firstFrame"] = firstFrame,
-            }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
-            return mp4;
+            return await SaveAsync(workflow, firstFrame, outFolder, (target, c) => view.Content.CopyToAsync(target, c), ct).ConfigureAwait(false);
         }
         catch (HttpRequestException x) { throw new ComfyException("ComfyUI stopped answering: " + x.Message); }
         finally
@@ -217,6 +206,23 @@ internal sealed class ComfyRunner(HttpClient http)
 
     // The node input FillWorkflow set (VideoGen.cs holds the node ids).
     private static JsonNode? Input(JsonObject w, string node, string name) => w[node]?["inputs"]?[name]?.DeepClone();
+
+    // <outFolder>\<yyyyMMdd-HHmmss>-<seed>.mp4 written by write, and its .json sidecar of the job (a render here, or one from the primary PC).
+    public static async Task<string> SaveAsync(JsonObject workflow, string? firstFrame, string outFolder, Func<Stream, CancellationToken, Task> write, CancellationToken ct)
+    {
+        var seed = Input(workflow, "398:339", "noise_seed");
+        var mp4 = Path.Combine(outFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{seed}.mp4");
+        Directory.CreateDirectory(outFolder);
+        await using (var target = File.Create(mp4))
+            await write(target, ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.ChangeExtension(mp4, ".json"), new JsonObject
+        {
+            ["prompt"] = Input(workflow, "398:376", "value"), ["negative"] = Input(workflow, "398:373", "text"),
+            ["seconds"] = Input(workflow, "398:362", "value"), ["fps"] = Input(workflow, "398:361", "value"),
+            ["seed"] = seed, ["firstFrame"] = firstFrame,
+        }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
+        return mp4;
+    }
 
     private static async Task<string> Ok(HttpResponseMessage r, string what, CancellationToken ct)
     {

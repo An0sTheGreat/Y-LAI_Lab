@@ -79,6 +79,58 @@ public partial class MainWindow
         return missing.Count == 0;
     }
 
+    // A connected PC: the primary PC's /videos/info for Host, or Error (ImageShare's VideoUpdate, CannotReach...). Fetched when the tab or
+    // the chip's popover opens, and when a new connection is first asked about (VideoSourceReady); never per keystroke.
+    private (string Host, ImageShare.VideoInfo? Info, string Error)? _primaryVideo;
+    private Task? _primaryVideoFetch;
+    internal string? _primaryUrlForSmoke; // --video-smoke: a loopback fake primary in place of ModelShare.ImagesUrl(ShareHost)
+    private string PrimaryUrl => _primaryUrlForSmoke ?? ModelShare.ImagesUrl(_settings.ShareHost);
+    private static string ShareKey => Environment.GetEnvironmentVariable(ModelShare.KeyEnv) ?? "";
+    private ImageShare.VideoInfo? PrimaryVideoInfo => _primaryVideo is { } p && p.Host == _settings.ShareHost ? p.Info : null;
+
+    internal Task RefreshPrimaryVideoAsync()
+    {
+        if (_settings.ShareHost.Length == 0)
+            return Task.CompletedTask;
+        return _primaryVideoFetch ??= Fetch(_settings.ShareHost);
+        async Task Fetch(string host)
+        {
+            try { _primaryVideo = (host, await ImageShare.FetchVideoInfoAsync(VideoHttp, PrimaryUrl, ShareKey, default), ""); }
+            catch (Exception x) { _primaryVideo = (host, null, x.Message); } // shown where the reason is
+            _primaryVideoFetch = null;
+            RefreshVideoSetup();
+            VideoSettingsChanged?.Invoke(); // the Quality lines' card
+        }
+    }
+
+    // Where videos render: the primary PC (connected) or this PC. Auto: this PC when it's ready, else the primary when it says ready;
+    // "primary" falls back to this PC only when the primary can't and this PC can.
+    internal bool VideoOnPrimary => _settings.ShareHost.Length > 0 && _settings.VideoGen.RenderOn switch
+    {
+        "this" => false,
+        "primary" => PrimaryVideoInfo is { Ready: true } || !VideoReady(out _),
+        _ => !VideoReady(out _) && PrimaryVideoInfo is { Ready: true },
+    };
+
+    // Both can render: the tab offers "Render on".
+    internal bool VideoBothReady => _settings.ShareHost.Length > 0 && PrimaryVideoInfo is { Ready: true } && VideoReady(out _);
+
+    // The chosen source's readiness (chats, the tab, the web app).
+    internal bool VideoSourceReady(out string reason)
+    {
+        if (_settings.ShareHost.Length > 0 && _settings.VideoGen.RenderOn != "this" && _primaryVideo?.Host != _settings.ShareHost)
+            _ = RefreshPrimaryVideoAsync(); // a new connection: asked once
+        if (!VideoOnPrimary)
+            return VideoReady(out reason);
+        reason = _primaryVideo is not { } p || p.Host != _settings.ShareHost ? "Asking the primary PC…"
+            : p.Info is { Ready: true } ? "" : p.Error.Length > 0 ? p.Error : "The primary PC: " + p.Info!.Reason;
+        return reason.Length == 0;
+    }
+
+    // The card the VRAM estimate is against (GB, 0: unknown): the primary PC's while videos render there.
+    private double VideoTotalGb() => VideoOnPrimary ? PrimaryVideoInfo?.TotalGb ?? 0
+        : _gpuMemory is { IsCompletedSuccessfully: true, Result: long bytes and > 0 } ? bytes / (double)(1L << 30) : 0;
+
     // Window closing: the run ends and our own ComfyUI stops now (Desktop's StopAsync does nothing), so it can't outlive the app.
     private void StopVideoServer()
     {
@@ -115,8 +167,55 @@ public partial class MainWindow
         }
     }
 
+    // A connected PC's run on the primary PC: no GPU freeing, no ComfyUI, no restore. Each job goes with its frame; the mp4 comes back into
+    // VideoGen.VideosFolder with its sidecar, as a render here saves it. Cancel cancels the request; a failure ends every job left.
+    private async Task RunVideosOnPrimaryAsync(CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        var (url, key) = (PrimaryUrl, ShareKey);
+        var shown = new Progress<ImageShare.ProgressLine>(p => { if (VideoBusy) SetVideoState(p.Progress * 100, "Primary PC: " + p.Status); }); // posts to the UI thread
+        try
+        {
+            var template = VideoGen.LoadTemplate();
+            while (_videoQueue.Count > 0)
+            {
+                var next = _videoQueue[0];
+                var job = next.Job;
+                var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
+                SetVideoState(0, "Primary PC: Queued…");
+                var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
+                    frame is null ? null : Convert.ToBase64String(await File.ReadAllBytesAsync(frame, ct)), frame is null ? null : Path.GetFileName(frame)), ct, shown);
+                var bytes = Convert.FromBase64String(made.Video);
+                var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, job with { Seed = made.Seed }, null, "video/yl-video"), frame, VideoGen.VideosFolder,
+                    (target, c) => target.WriteAsync(bytes, c).AsTask(), ct);
+                _videoQueue.RemoveAt(0);
+                next.Done.TrySetResult(mp4);
+                if (!next.ForChat)
+                    ShowNewVideo(mp4);
+                SetVideoState(100, "Done");
+            }
+        }
+        catch (Exception x)
+        {
+            var cancelled = ct.IsCancellationRequested;
+            var error = new ComfyException(cancelled ? "The video was cancelled." : x.Message);
+            List<QueuedVideo> failed = [.. _videoQueue];
+            _videoQueue.Clear();
+            SetVideoState(0, cancelled ? "Cancelled" : "Failed: " + error.Message);
+            if (!cancelled)
+                Log($"Video generation on the primary PC failed: {error.Message}");
+            foreach (var video in failed)
+                video.Done.TrySetException(error);
+        }
+    }
+
     private async Task RunVideoSegmentAsync(CancellationToken ct)
     {
+        if (VideoOnPrimary)
+        {
+            await RunVideosOnPrimaryAsync(ct);
+            return;
+        }
         var runner = _videoRunnerForSmoke?.Invoke() ?? new ComfyRunner(VideoHttp);
         var (freed, forChat) = (false, false);
         ComfyServer? srv = null;

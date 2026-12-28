@@ -27,6 +27,7 @@ public sealed class VideoGenSettings
     public string ModelsFolder { get; set; } = "";
     public bool ChatsCanMakeVideos { get; set; } = true;
     public double Megapixels { get; set; } = 1.0; // Quality: the video's size (node 413:409), 0.25-2.0
+    public string RenderOn { get; set; } = "auto"; // a connected PC: "auto" (this PC when ready, else the primary PC), "this" or "primary"
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels);
