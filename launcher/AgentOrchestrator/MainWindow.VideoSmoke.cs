@@ -47,7 +47,7 @@ public partial class MainWindow
                     lock (fake.Calls)
                         interruptedFirst = fake.Calls.Contains("/interrupt");
                     return Task.CompletedTask;
-                }));
+                }, Path.Combine(SmokeComfy, "input"), Path.Combine(SmokeComfy, "output")));
             },
         };
         static VideoJob Job(string prompt, long seed) => new(prompt, "", null, 5, 24, seed, "16:9", 1.0);
@@ -471,6 +471,8 @@ public partial class MainWindow
     // 9. Another PC's video (MainWindow.Share.cs) through a real loopback share server: /videos/info reports ready and the constants; the
     //    mp4's bytes come back after progress lines, and this PC keeps no copy (no new file, nothing in the gallery or on the stage, the
     //    temp folder gone); a not-ready PC answers 409 with its reason.
+    private static string SmokeComfy => Path.Combine(AppSettings.DataRoot, "smoke-comfy"); // the fake ComfyUI's input and output folders
+
     private async Task<bool> VideoShareSmoke(FakeComfy fake)
     {
         bool Fail(string why) { Console.Error.WriteLine("video-smoke: share: " + why); return false; }
@@ -479,9 +481,11 @@ public partial class MainWindow
         var (filesBefore, tempsBefore, shownBefore, tick) = (Files(), Temps(), _vidShown, ImageShare.ProgressTick);
         var gallery = SmokeFind<StackPanel>(VideosView, e => e.Tag as string == "VideosGallery")?.Children.Count;
         ImageShare.ProgressTick = TimeSpan.FromMilliseconds(20);
-        using var share = new ImageShare.Server(System.Net.IPAddress.Loopback, 0, FakeComfy.FreePort(), () => "k", ServeImageShareAsync) { Progress = () => _shareProgress };
+        using var share = new ImageShare.Server(System.Net.IPAddress.Loopback, 0, FakeComfy.FreePort(), () => "k", ServeImageShareAsync);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var at = $"http://127.0.0.1:{share.Port}";
+        var (restoreSeam, restores) = (_videoRestoreForSmoke, 0);
+        _videoRestoreForSmoke = chat => { restores++; return restoreSeam?.Invoke(chat) ?? Task.CompletedTask; };
         try
         {
             var info = await Task.Run(() => ImageShare.FetchVideoInfoAsync(http, at, "k", default));
@@ -491,6 +495,13 @@ public partial class MainWindow
             png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(4, 2, 96, 96, System.Windows.Media.PixelFormats.Gray8, null, new byte[8], 4)));
             using var pngBytes = new MemoryStream();
             png.Save(pngBytes);
+            // ComfyUI's own copies (FakeComfy's history and upload names): a shared render deletes both
+            var comfyCopies = new[] { Path.Combine(SmokeComfy, "output", "video", "yl-video_00001_.mp4"), Path.Combine(SmokeComfy, "input", FakeComfy.UploadedName) };
+            foreach (var c in comfyCopies)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(c)!);
+                File.WriteAllBytes(c, [1]);
+            }
             var lines = new List<ImageShare.ProgressLine>();
             fake.Pending = true;
             var making = Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k", new("a shared cat", "", 5, 24, 42, "16:9", 1.0, Convert.ToBase64String(pngBytes.ToArray()), "frame.png"), default,
@@ -509,6 +520,74 @@ public partial class MainWindow
             var galleryAfter = SmokeFind<StackPanel>(VideosView, e => e.Tag as string == "VideosGallery")?.Children.Count;
             if (Files() != filesBefore || Temps() != tempsBefore || _vidShown != shownBefore || galleryAfter != gallery)
                 return Fail($"a copy kept: files {filesBefore} -> {Files()}, temp folders {tempsBefore} -> {Temps()}, shown \"{_vidShown}\", gallery {gallery} -> {galleryAfter}");
+            if (comfyCopies.Where(File.Exists).ToList() is { Count: > 0 } kept)
+                return Fail("ComfyUI's copies kept: " + string.Join(", ", kept));
+
+            int Prompts() { lock (fake.Calls) return fake.Calls.Count(c => c == "/prompt"); }
+            async Task<bool> Until(Func<bool> done) { for (var i = 0; i < 100 && !done(); i++) await Task.Delay(50); return done(); }
+            Task<ImageShare.VideoResult> Ask(string prompt, List<ImageShare.ProgressLine> seen, CancellationToken hangUp) => Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k",
+                new(prompt, "", 5, 24, 1, "16:9", 1.0), hangUp, new Progress<ImageShare.ProgressLine>(l => { lock (seen) seen.Add(l); })));
+            bool Saw(List<ImageShare.ProgressLine> seen, string status) { lock (seen) return seen.Any(l => l.Status == status); }
+            const string Waiting = "Waiting for the video ahead…";
+
+            // two shared videos at once (A renders, B waits): each sees its own progress
+            fake.Pending = true;
+            var prompts = Prompts();
+            var (linesA, linesB) = (new List<ImageShare.ProgressLine>(), new List<ImageShare.ProgressLine>());
+            var a = Ask("shared A", linesA, default);
+            if (!await Until(() => Prompts() > prompts))
+                return Fail("two at once: A never rendered");
+            var b = Ask("shared B", linesB, default);
+            if (!await Until(() => Saw(linesB, Waiting)) || !await Until(() => Saw(linesA, "Queued…")) || Saw(linesA, Waiting))
+                return Fail($"two at once: A {string.Join(" | ", linesA.Select(l => l.Status))}; B {string.Join(" | ", linesB.Select(l => l.Status))}");
+            fake.Pending = false;
+            await a;
+            await b;
+            await Until(() => !VideoBusy);
+
+            // the other PC hangs up mid-render with a tab job behind it: only its job ends, the tab job renders, the restore runs, no temp folder
+            var restoresBefore = restores;
+            fake.Pending = true;
+            prompts = Prompts();
+            using (var hangUp = new CancellationTokenSource())
+            {
+                var gone = Ask("hung up", [], hangUp.Token);
+                if (!await Until(() => Prompts() > prompts))
+                    return Fail("hang-up mid-render: never rendered");
+                var tab = EnqueueVideo(new VideoJob("behind the hang-up", "", null, 5, 24, 31, "16:9", 1.0), false);
+                hangUp.Cancel();
+                if (!await Until(() => VideoQueue.Count == 1 && VideoQueue[0].Done.Task == tab))
+                    return Fail($"hang-up mid-render: queue [{string.Join(",", VideoQueue.Select(v => v.Job.Prompt))}]");
+                fake.Pending = false;
+                string? tabFailed = null;
+                try { await tab; }
+                catch (ComfyException x) { tabFailed = x.Message; }
+                try { await gone; } catch (Exception) { } // the caller's own cancel
+                await Until(() => !VideoBusy && Temps() == tempsBefore);
+                if (tabFailed is not null || restores != restoresBefore + 1 || Temps() != tempsBefore || VideoBusy)
+                    return Fail($"hang-up mid-render: tab job \"{tabFailed}\", restores {restores - restoresBefore}, temp folders {tempsBefore} -> {Temps()}, busy {VideoBusy}");
+            }
+
+            // the other PC hangs up while its job waits: it leaves the queue and nothing renders for it
+            fake.Pending = true;
+            prompts = Prompts();
+            var ahead = EnqueueVideo(new VideoJob("ahead of the waiter", "", null, 5, 24, 32, "16:9", 1.0), false);
+            if (!await Until(() => Prompts() > prompts))
+                return Fail("hang-up while waiting: the job ahead never rendered");
+            using (var hangUp = new CancellationTokenSource())
+            {
+                var waiter = Ask("hung up waiting", [], hangUp.Token);
+                if (!await Until(() => VideoQueue.Count == 2))
+                    return Fail("hang-up while waiting: never queued");
+                hangUp.Cancel();
+                var left = await Until(() => VideoQueue.Count == 1);
+                fake.Pending = false;
+                await ahead;
+                try { await waiter; } catch (Exception) { }
+                await Until(() => !VideoBusy);
+                if (!left || Prompts() != prompts + 1)
+                    return Fail($"hang-up while waiting: unqueued {left}, prompts {Prompts() - prompts} (1: the job ahead)");
+            }
 
             _videoEngineForSmoke = () => null; // not ready: 409 with the reason, nothing queued
             try
@@ -527,6 +606,9 @@ public partial class MainWindow
         {
             ImageShare.ProgressTick = tick;
             fake.Pending = false;
+            _videoRestoreForSmoke = restoreSeam;
+            if (Directory.Exists(SmokeComfy))
+                Directory.Delete(SmokeComfy, true);
         }
     }
 
@@ -553,9 +635,10 @@ public partial class MainWindow
                 asked.Add(ask);
             if (ask.Prompt == "old")
                 return ImageShare.Error(404, "No such path: " + ImageShare.VideoGeneratePath);
+            r.Progress!.Value = ImageShare.ProgressJson(0.5, "Load Diffusion Model");
             await Task.Delay(200, ct);
             return new ImageShare.Response(200, ImageShare.VideoJson(new ImageShare.VideoResult(Convert.ToBase64String(FakeComfy.Video), ask.Seed >= 0 ? ask.Seed : 77, 1344, 768)));
-        }) { Progress = () => ImageShare.ProgressJson(0.5, "Load Diffusion Model") };
+        });
         System.Text.Json.Nodes.JsonNode? Sidecar(string mp4) => File.Exists(Path.ChangeExtension(mp4, ".json")) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(mp4, ".json"))) : null;
         try
         {

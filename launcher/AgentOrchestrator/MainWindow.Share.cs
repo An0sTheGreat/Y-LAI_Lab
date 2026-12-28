@@ -387,7 +387,7 @@ public partial class MainWindow
     // Idempotent; the key is read on every request, so New key signs other PCs out at once. Also --image-share-loopback (App.xaml.cs).
     internal void StartImageShare(IPAddress ip, int port) =>
         _imageShare ??= new ImageShare.Server(ip, port, ModelShare.ChatPort, () => Environment.GetEnvironmentVariable(ModelShare.OwnKeyEnv) ?? "", ServeImageShareAsync)
-            { Progress = () => _shareProgress, Pair = ServePairAsync, Strata = StrataUpstream, Basalt = BasaltUpstream, MakeWay = () => GpuMakeWayAsync("a shared chat model"), BeforeChat = ShareBeforeChatAsync };
+            { Pair = ServePairAsync, Strata = StrataUpstream, Basalt = BasaltUpstream, MakeWay = () => GpuMakeWayAsync("a shared chat model"), BeforeChat = ShareBeforeChatAsync };
 
     // On the server's thread: the model list scans the folder here; a generation runs on the UI thread like the page's own.
     private async Task<ImageShare.Response> ServeImageShareAsync(ImageShare.Request request, CancellationToken ct)
@@ -461,11 +461,11 @@ public partial class MainWindow
             return new(200, ImageShare.VideoJson(new ImageShare.VideoInfo(ready, reason, total, VideoGen.VramFixedGb, VideoGen.VramPerMpFrameGb, VideoGen.MaxSeconds)));
         }
         if (request.Path == ImageShare.VideoGeneratePath)
-            return await await Dispatcher.InvokeAsync(() => GenerateVideoForShareAsync(request.Body, ct));
+            return await await Dispatcher.InvokeAsync(() => GenerateVideoForShareAsync(request.Body, request.Progress!, ct));
         ImageSettings? asked;
         try { asked = JsonSerializer.Deserialize<ImageSettings>(request.Body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); }
         catch (JsonException) { asked = null; }
-        return asked is null ? ImageShare.Error(400, "The body is not image settings JSON") : await await Dispatcher.InvokeAsync(() => GenerateForShareAsync(asked, ct));
+        return asked is null ? ImageShare.Error(400, "The body is not image settings JSON") : await await Dispatcher.InvokeAsync(() => GenerateForShareAsync(asked, request.Progress!, ct));
     }
 
     // GET /share/load?model=<id>: a shared model's saved load options (ModelShare.SavedOptions). POST: saves them as this PC's own
@@ -528,11 +528,9 @@ public partial class MainWindow
         return http;
     }
 
-    // The generation for another PC: its latest {"progress","status"} line (ImageShare.Server.Progress reads it off the UI thread).
-    private volatile string? _shareProgress;
-
     // One generation for the other PC through the Images page's job (409 while one runs), in a temp folder that is deleted after.
-    private async Task<ImageShare.Response> GenerateForShareAsync(ImageSettings asked, CancellationToken ct)
+    // progress: this request's {"progress","status"} line (ImageShare.Request.Progress, its heartbeat reads it off the UI thread).
+    private async Task<ImageShare.Response> GenerateForShareAsync(ImageSettings asked, System.Runtime.CompilerServices.StrongBox<string?> progress, CancellationToken ct)
     {
         ScanImageFolder();
         if (ImagesView.Children.Count == 0)
@@ -544,9 +542,8 @@ public partial class MainWindow
         var run = ImageShare.Run(asked, recipe, local);
         if (run.Prompt.Length == 0)
             return ImageShare.Error(400, "The prompt is empty");
-        _shareProgress = null;
         var fraction = 0.0;
-        _imgStatusTap = (text, progress) => _shareProgress = ImageShare.ProgressJson(fraction = progress ?? fraction, text);
+        _imgStatusTap = (text, done) => progress.Value = ImageShare.ProgressJson(fraction = done ?? fraction, text);
         List<ImageShare.Picture>? pictures;
         // the GPU for the picture: the shared chat models leave (the next chat request loads its model again)
         try { pictures = await GenerateInTempAsync(run, "another PC", async c => _restoreShared ??= (await UnloadSharedChatModelsAsync(c)).FirstOrDefault(), ct); }
@@ -556,7 +553,7 @@ public partial class MainWindow
 
     // One video for another PC on this PC's own queue (after any videos and pictures ahead of it), rendered into a temp folder that is
     // deleted once its bytes are read: never in the Videos gallery. ct (the other PC hanging up) takes this job alone out of the queue.
-    private async Task<ImageShare.Response> GenerateVideoForShareAsync(byte[] body, CancellationToken ct)
+    private async Task<ImageShare.Response> GenerateVideoForShareAsync(byte[] body, System.Runtime.CompilerServices.StrongBox<string?> progress, CancellationToken ct)
     {
         ImageShare.VideoAsk? asked;
         try { asked = JsonSerializer.Deserialize<ImageShare.VideoAsk>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
@@ -577,8 +574,8 @@ public partial class MainWindow
             string? frame = null;
             if (asked.FirstFrame is { Length: > 0 } frameBase64)
             {
-                var name = Path.GetFileName(asked.FirstFrameName ?? "");
-                frame = Path.Combine(folder, name.Length > 0 && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? name : "first-frame.png");
+                var ext = Path.GetExtension(asked.FirstFrameName ?? "").TrimStart('.').ToLowerInvariant(); // never the caller's name in a path
+                frame = Path.Combine(folder, "first-frame." + (ext is "png" or "jpg" or "jpeg" or "webp" ? ext : "png"));
                 try { await File.WriteAllBytesAsync(frame, Convert.FromBase64String(frameBase64), ct); }
                 catch (FormatException) { return ImageShare.Error(400, "The first frame is not base64"); }
                 try // the workflow scales the frame itself to the megapixels
@@ -592,9 +589,8 @@ public partial class MainWindow
             var seed = asked.Seed >= 0 ? asked.Seed : Random.Shared.NextInt64(1L << 48); // chosen here, so the reply can carry it
             var job = new VideoJob(asked.Prompt!.Trim(), asked.Negative ?? "", frame, Math.Clamp(asked.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds),
                 Math.Clamp(asked.Fps, 1, 60), seed, aspect, mp);
-            _shareProgress = null;
             Task<string>? mine = null;
-            void Tap() => _shareProgress = _videoQueue.FindIndex(v => v.Done.Task == mine) is var at && at > 0
+            void Tap() => progress.Value = _videoQueue.FindIndex(v => v.Done.Task == mine) is var at && at > 0
                 ? ImageShare.ProgressJson(0, "Waiting for the video ahead…") : ImageShare.ProgressJson(VideoState.Percent / 100, VideoState.Status);
             VideoChanged += Tap;
             try
@@ -608,10 +604,16 @@ public partial class MainWindow
                 }));
                 var mp4 = await mine;
                 var (width, height) = VideoGen.ScaledSize(w, h, mp);
-                return new(200, ImageShare.VideoJson(new ImageShare.VideoResult(Convert.ToBase64String(await File.ReadAllBytesAsync(mp4, ct)), seed, width, height)));
+                var bytes = await File.ReadAllBytesAsync(mp4, ct);
+                return new(200, await Task.Run(() => ImageShare.VideoJson(new ImageShare.VideoResult(Convert.ToBase64String(bytes), seed, width, height)))); // off the UI thread: tens of MB
             }
             catch (ComfyException x) { return ImageShare.Error(500, x.Message); }
             finally { VideoChanged -= Tap; }
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) // its message names this PC's folders: logged here, not sent
+        {
+            Log("Video for another PC: " + x.Message);
+            return ImageShare.Error(500, "The primary PC could not read or write the video's files");
         }
         finally
         {

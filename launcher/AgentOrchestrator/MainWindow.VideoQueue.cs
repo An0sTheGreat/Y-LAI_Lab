@@ -185,7 +185,7 @@ public partial class MainWindow
         try
         {
             var template = VideoGen.LoadTemplate();
-            while (_videoQueue.Count > 0)
+            while (_videoQueue.Count > 0 && _videoQueue[0].OutFolder is null) // another PC's video renders here (RunVideoSegmentAsync), never onward
             {
                 var next = _videoQueue[0];
                 var job = next.Job;
@@ -217,9 +217,20 @@ public partial class MainWindow
         }
     }
 
+    // Every job whose other PC hung up (QueuedVideo.Gone) leaves the queue; true: none is left.
+    private bool DropGoneVideos()
+    {
+        foreach (var gone in _videoQueue.Where(v => v.Gone.IsCancellationRequested).ToList())
+        {
+            _videoQueue.Remove(gone);
+            gone.Done.TrySetException(new ComfyException("The other PC hung up."));
+        }
+        return _videoQueue.Count == 0;
+    }
+
     private async Task RunVideoSegmentAsync(CancellationToken ct)
     {
-        if (VideoOnPrimary)
+        if (VideoOnPrimary && _videoQueue[0].OutFolder is null)
         {
             await RunVideosOnPrimaryAsync(ct);
             return;
@@ -237,12 +248,16 @@ public partial class MainWindow
                 SetVideoState(0, "Waiting for the picture to finish…");
                 await Task.Delay(250, ct);
             }
+            if (DropGoneVideos())
+                return; // nobody left to render for: the GPU stays as it is
             _videoOnGpu = freed = true;
             SetVideoState(0, "Freeing the GPU…");
             await FreeGpuForImageAsync(new ImageSettings(), ct);
             await PushOffGpuAsync("a video");
             StopImageServer();
             var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
+            if (DropGoneVideos())
+                return; // no ComfyUI started for nobody; the restore still runs
             SetVideoState(0, "Starting ComfyUI server…");
             srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
             var template = VideoGen.LoadTemplate();
@@ -257,7 +272,8 @@ public partial class MainWindow
                     try
                     {
                         mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
-                            frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token);
+                            frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
+                            removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
                     }
                     catch (Exception) when (next.Gone.IsCancellationRequested && !ct.IsCancellationRequested) // the other PC hung up: only its job ends
                     {

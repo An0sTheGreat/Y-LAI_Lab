@@ -50,7 +50,9 @@ internal static class ImageShare
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     // Query: what follows the path's "?" ("" = none). Remote: the caller's address (set by Server).
-    public sealed record Request(string Method, string Path, Dictionary<string, string> Headers, byte[] Body, string Query = "", IPAddress? Remote = null);
+    // Progress: a generation's own {"progress","status"} line (Server.GenerateUntilGoneAsync's, polled by its heartbeat; null elsewhere).
+    public sealed record Request(string Method, string Path, Dictionary<string, string> Headers, byte[] Body, string Query = "", IPAddress? Remote = null,
+        System.Runtime.CompilerServices.StrongBox<string?>? Progress = null);
     public sealed record Response(int Status, string Json);
     public sealed class HttpError(int status, string message) : Exception(message) { public int Status => status; }
 
@@ -414,8 +416,6 @@ internal static class ImageShare
 
         private readonly int _upstream;
         private readonly bool _statsOnly;
-        // The current {"progress","status"} line of the generation in progress (null: none yet); read from the accept loop's threads.
-        public Func<string?>? Progress { get; set; }
         // GET /share/pair, answered without the key (it checks the caller itself); null = 401 like any path without the key.
         public Func<Request, Task<Response>>? Pair { get; set; }
         // GET /system/stats, answered without the key (it checks the caller itself, as Pair); null = 401 like any path without the key.
@@ -602,7 +602,8 @@ internal static class ImageShare
         private async Task<Response?> GenerateUntilGoneAsync(Socket socket, Stream stream, Request request, Func<Request, CancellationToken, Task<Response>> handle)
         {
             using var gone = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-            return await HeartbeatAsync(stream, handle(request, gone.Token), Progress, _stop.Token, () =>
+            var progress = new System.Runtime.CompilerServices.StrongBox<string?>(); // this request's alone: two at once each see their own
+            return await HeartbeatAsync(stream, handle(request with { Progress = progress }, gone.Token), () => progress.Value, _stop.Token, () =>
             {
                 if (!Closed(socket))
                     return false;
@@ -772,8 +773,12 @@ internal static class ImageShare
         {
             var tick = ProgressTick;
             ProgressTick = TimeSpan.FromMilliseconds(20);
-            using var slow = new Server(IPAddress.Loopback, 0, upstreamPort, () => "k", async (_, ct) => { await Task.Delay(300, ct); return new Response(200, PicturesJson([new("AA==", 9)])); })
-                { Progress = () => ProgressJson(0.5, "Step 1/2") };
+            using var slow = new Server(IPAddress.Loopback, 0, upstreamPort, () => "k", async (r, ct) =>
+            {
+                r.Progress!.Value = ProgressJson(0.5, "Step 1/2");
+                await Task.Delay(300, ct);
+                return new Response(200, PicturesJson([new("AA==", 9)]));
+            });
             using var raw = new TcpClient();
             raw.Connect(IPAddress.Loopback, slow.Port);
             var wire = raw.GetStream();
@@ -831,9 +836,10 @@ internal static class ImageShare
                     return Error(409, "ComfyUI isn't installed");
                 if (ask.Prompt == "old")
                     return Error(404, "No such path: " + VideoGeneratePath);
+                r.Progress!.Value = ProgressJson(0.25, "Load Diffusion Model");
                 await Task.Delay(200, ct);
                 return new Response(200, VideoJson(new VideoResult("AAEC", ask.Seed, ask.FirstFrame == bigFrame ? 1344 : 1, 768)));
-            }) { Progress = () => ProgressJson(0.25, "Load Diffusion Model") };
+            });
             var at = $"http://127.0.0.1:{videos.Port}";
             Assert(Task.Run(() => FetchVideoInfoAsync(http, at, "k", default)).GetAwaiter().GetResult() == new VideoInfo(true, "", 16, 9, 0.0105, 20), "the video info round trip");
             var lines = new List<ProgressLine>();

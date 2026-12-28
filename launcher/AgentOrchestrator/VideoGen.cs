@@ -213,6 +213,10 @@ internal static class VideoGen
         return Regex.Match(desktop?["launchArgs"]?.GetValue<string>() ?? "", @"--port\s+(\d+)") is { Success: true } m ? int.Parse(m.Groups[1].Value) : 8000;
     }
 
+    // Comfy Desktop's input and output folders (installations.json's inputDir and outputDir; null: not listed).
+    public static (string? Input, string? Output) DesktopFolders(string appData) =>
+        DesktopInstall(appData) is { } d ? ((string?)d["inputDir"], (string?)d["outputDir"]) : (null, null);
+
     private static JsonObject? DesktopInstall(string appData)
     {
         try

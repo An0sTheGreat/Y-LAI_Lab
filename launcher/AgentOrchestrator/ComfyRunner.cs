@@ -11,7 +11,8 @@ using System.Text.Json.Nodes;
 namespace AgentOrchestrator;
 
 // A ComfyUI to render on. Ours: the app started it (StopAsync kills its process tree); otherwise Comfy Desktop's (StopAsync does nothing).
-internal sealed record ComfyServer(string BaseUrl, bool Ours, Func<Task> StopAsync);
+// InputDir/OutputDir: its --input-directory and --output-directory (null: not known), where RenderAsync's removeCopies deletes its files.
+internal sealed record ComfyServer(string BaseUrl, bool Ours, Func<Task> StopAsync, string? InputDir = null, string? OutputDir = null);
 
 internal sealed class ComfyException(string message) : Exception(message);
 
@@ -32,7 +33,8 @@ internal sealed class ComfyRunner(HttpClient http)
     public async Task<ComfyServer?> DesktopServingAsync(int port, CancellationToken ct)
     {
         var url = $"http://127.0.0.1:{port}";
-        return await AnswersAsync(url, ct).ConfigureAwait(false) ? new ComfyServer(url, false, () => Task.CompletedTask) : null;
+        var (input, output) = VideoGen.DesktopFolders(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+        return await AnswersAsync(url, ct).ConfigureAwait(false) ? new ComfyServer(url, false, () => Task.CompletedTask, input, output) : null;
     }
 
     // GET /system_stats answers within 2 s.
@@ -114,7 +116,7 @@ internal sealed class ComfyRunner(HttpClient http)
             await p.WaitForExitAsync().ConfigureAwait(false);
             p.Dispose();
         });
-        var srv = new ComfyServer($"http://127.0.0.1:{port}", true, () => stop.Value);
+        var srv = new ComfyServer($"http://127.0.0.1:{port}", true, () => stop.Value, input, output);
         started?.Invoke(srv);
         try
         {
@@ -142,13 +144,16 @@ internal sealed class ComfyRunner(HttpClient http)
 
     // One job: uploads the first frame into node 395 (ComfyUI may rename it), queues the prompt, follows /ws for the step and its
     // fraction (StepOf), polls the history once a second, then saves <outFolder>\<yyyyMMdd-HHmmss>-<seed>.mp4 and a .json sidecar of
-    // the job. Returns the mp4.
-    public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<(double Fraction, string Step)> progress, CancellationToken ct)
+    // the job. Returns the mp4. removeCopies (another PC's video): ComfyUI's own output file and the uploaded frame are deleted after,
+    // whatever the outcome; a folder not known is logged (log) and the copy stays.
+    public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<(double Fraction, string Step)> progress, CancellationToken ct,
+        bool removeCopies = false, Action<string>? log = null)
     {
         workflow = (JsonObject)workflow.DeepClone();
         var clientId = Guid.NewGuid().ToString("N");
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? watch = null;
+        JsonNode? uploaded = null, file = null;
         try
         {
             if (firstFrame is not null)
@@ -156,7 +161,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 using var form = new MultipartFormDataContent();
                 form.Add(new ByteArrayContent(await File.ReadAllBytesAsync(firstFrame, ct).ConfigureAwait(false)), "image", Path.GetFileName(firstFrame));
                 using var up = await http.PostAsync(srv.BaseUrl + "/upload/image", form, ct).ConfigureAwait(false);
-                var uploaded = JsonNode.Parse(await Ok(up, "upload the first frame", ct).ConfigureAwait(false))!;
+                uploaded = JsonNode.Parse(await Ok(up, "upload the first frame", ct).ConfigureAwait(false))!;
                 var name = (string)uploaded["name"]!;
                 workflow["395"]!["inputs"]!["image"] = uploaded["subfolder"]?.GetValue<string>() is { Length: > 0 } sub ? sub + "/" + name : name;
             }
@@ -185,7 +190,7 @@ internal sealed class ComfyRunner(HttpClient http)
                 throw new ComfyException($"ComfyUI failed in {(string?)error["node_type"]}: {(string?)error["exception_message"]}");
             if ((string?)status?["status_str"] == "error")
                 throw new ComfyException("ComfyUI stopped the job before it finished.");
-            var file = entry["outputs"]?.AsObject().SelectMany(o => o.Value?.AsObject().Select(v => v.Value).OfType<JsonArray>() ?? [])
+            file = entry["outputs"]?.AsObject().SelectMany(o => o.Value?.AsObject().Select(v => v.Value).OfType<JsonArray>() ?? [])
                 .SelectMany(a => a).OfType<JsonObject>().FirstOrDefault(f => f["filename"] is not null && (string?)f["type"] == "output")
                 ?? throw new ComfyException("ComfyUI finished without a video.");
 
@@ -201,7 +206,32 @@ internal sealed class ComfyRunner(HttpClient http)
             watching.Cancel();
             if (watch is not null)
                 await watch.ConfigureAwait(false);
+            if (removeCopies)
+            {
+                Remove(srv.InputDir, uploaded, "the first frame");
+                Remove(srv.OutputDir, file, "the video");
+            }
         }
+        void Remove(string? folder, JsonNode? made, string what)
+        {
+            if (made is null || ((string?)made["name"] ?? (string?)made["filename"]) is not { Length: > 0 } name)
+                return;
+            if (folder is null || Inside(folder, (string?)made["subfolder"] ?? "", name) is not { } path)
+            {
+                log?.Invoke($"Video: ComfyUI's copy of {what} could not be removed (its folder is not known)");
+                return;
+            }
+            try { File.Delete(path); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { log?.Invoke($"Video: ComfyUI's copy of {what} could not be removed: {x.Message}"); }
+        }
+    }
+
+    // <folder>\<subfolder>\<name>, or null when that leaves the folder.
+    internal static string? Inside(string folder, string subfolder, string name)
+    {
+        var root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var path = Path.GetFullPath(Path.Combine(root, subfolder, name));
+        return path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && Path.GetFileName(path) == name ? path : null;
     }
 
     // The node input FillWorkflow set (VideoGen.cs holds the node ids).
