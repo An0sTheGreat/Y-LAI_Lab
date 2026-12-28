@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## f2a1432 — 2026-12-28
 ### Desktop App
 - A connected PC can make videos with the primary PC's ComfyUI and LTX models, as it already does pictures: chats get generate_video, the Video Generation tab renders there, and the VRAM estimate uses the primary's card. When both PCs can render, a Render on choice picks one. The primary keeps no copy of another PC's video. Both PCs need this update.
 - A picture in the model's reply opens full screen and stays open when clicked; it used to close as soon as the mouse button was let go.
