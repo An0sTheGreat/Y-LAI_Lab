@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 6f4dd0b — 2026-12-28
 ### Desktop App
 - A worker set to Run on the primary PC from a connected PC runs locally on the primary itself (Remote mode, the primary's own chats), instead of calling itself as an API with no key; the connected PC still runs it on the primary.
 - Chat videos and the Video Generation tab have a volume button: hover for a vertical volume slider, click to mute. The level and mute are remembered for every video, and after restarts and updates.
