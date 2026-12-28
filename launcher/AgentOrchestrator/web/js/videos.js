@@ -47,6 +47,8 @@ export function stageView(st, sawBusy) {
 }
 // The video a finished job saved: the newest in the gallery after that was not in it before; null when none is new.
 export const newVideo = (before, after) => (after || []).find(v => !(before || []).some(b => b.path === v.path)) || null;
+// Which video the stage shows after a refresh: a just-finished job's new one, else the selected path if it is still there, else the newest.
+export const pickVideo = (gallery, selPath, made) => made?.path || ((gallery || []).some(v => v.path === selPath) ? selPath : gallery?.[0]?.path || '');
 // The line under the setup when videos render on the primary PC (a connected PC); '' otherwise.
 export const renderNote = r => r?.onPrimary ? 'Renders on the primary PC' : '';
 // The next status poll: every second while something runs, every 5 s while idle.
@@ -57,7 +59,7 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
-  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [], vram = null;
+  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null;
 
   function drawQuality() {
     const q = qualityLine(field('megapixels').value, field('seconds').value, field('fps').value, field('aspect').value, vram);
@@ -82,16 +84,52 @@ if (typeof document !== 'undefined') {
     $('#vidonprimary').hidden = !renderNote(r);
   }
 
-  function drawGallery() {
-    $('#vidempty').hidden = gallery.length > 0;
-    $('#vidcount').textContent = gallery.length || '';
-    $('#vidgallery').replaceChildren(...gallery.map(p => h('div', { class: 'vidcard' },
+  // Thumbnails load their first frame only when near the screen (a plain src where there is no IntersectionObserver).
+  const lazySrc = v => {
+    if (typeof IntersectionObserver === 'undefined') { v.src = v.dataset.src; return; }
+    watcher ||= new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return;
+      watcher.unobserve(e.target);
+      e.target.src = e.target.dataset.src;
+    }), { rootMargin: '200px' });
+    watcher.observe(v);
+  };
+
+  // The stage's selected video; its element is kept while the path is unchanged, so a poll never restarts playback.
+  function drawMain() {
+    const p = gallery.find(v => v.path === selPath), box = $('#vidmain');
+    box.hidden = !p;
+    if (!p) { box.replaceChildren(); delete box.dataset.path; return; }
+    if (box.dataset.path === p.path) return;
+    box.dataset.path = p.path;
+    const prompt = h('p', { class: 'vidprompt', onclick: e => e.currentTarget.classList.toggle('open') }, p.prompt || 'Video');
+    box.replaceChildren(
       h('video', { controls: true, playsinline: true, preload: 'metadata', src: apiUrl(p.url),
         onerror: e => e.currentTarget.replaceWith(h('span', { class: 'pic-missing' }, 'video missing')) }),
+      prompt,
       h('div', { class: 'rowline' },
-        h('div', {}, h('b', {}, p.prompt || 'Video'), h('small', {}, [p.seconds ? `${p.seconds} s` : '', p.fps ? `${p.fps} fps` : '', p.seed != null ? `seed ${p.seed}` : ''].filter(Boolean).join(' · '))),
+        h('small', {}, [p.seconds ? `${p.seconds} s` : '', p.fps ? `${p.fps} fps` : '', p.seed != null ? `seed ${p.seed}` : ''].filter(Boolean).join(' · ')),
         h('a', { class: 'iconbtn sm', href: apiUrl(p.url + '&download=1'), download: '', 'aria-label': 'Download video', title: 'Download' }, icon('download', 'ic sm')),
-        h('button', { class: 'iconbtn sm', 'aria-label': 'Delete video', onclick: () => askDelete(p.path) }, '✕')))));
+        h('button', { class: 'iconbtn sm', 'aria-label': 'Delete video', onclick: () => askDelete(p.path) }, '✕')));
+  }
+
+  function pickPath(path) { selPath = path; drawGallery(); }
+
+  function drawGallery() {
+    selPath = pickVideo(gallery, selPath);
+    $('#vidempty').hidden = gallery.length > 0;
+    $('#vidcount').textContent = gallery.length || '';
+    watcher?.disconnect();
+    $('#vidgallery').replaceChildren(...gallery.map(p => {
+      const clip = h('video', { muted: true, playsinline: true, preload: 'metadata', 'data-src': apiUrl(p.url) + '#t=0.1' });
+      clip.muted = true;
+      lazySrc(clip);
+      return h('div', { class: 'vidthumb' + (p.path === selPath ? ' on' : ''), role: 'button', tabindex: '0',
+        'aria-label': 'Select video: ' + (p.prompt || 'Video').slice(0, 60), onclick: () => pickPath(p.path),
+        onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickPath(p.path); } } },
+        clip, h('span', { class: 'vidplay' }, '▶'));
+    }));
+    drawMain();
   }
 
   function askDelete(path) {
@@ -109,7 +147,7 @@ if (typeof document !== 'undefined') {
     if (mine !== gen) return;
     const made = all ? null : newVideo(gallery, r.gallery);
     gallery = r.gallery || [];
-    if (made) { const player = $('#vidplayer'); player.src = apiUrl(made.url); player.hidden = false; } // a job just ended: its video on the stage
+    selPath = pickVideo(gallery, selPath, made); // a job just ended: its video on the stage
     drawSetup(r);
     drawGallery();
     if (!all) return;
@@ -167,8 +205,6 @@ if (typeof document !== 'undefined') {
     const mine = ++gen;
     sawBusy = wasRunning = false;
     card.hidden = true;
-    $('#vidplayer').hidden = true;
-    $('#vidplayer').removeAttribute('src');
     load(mine).then(() => poll(mine));
   }
 

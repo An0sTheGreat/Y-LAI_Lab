@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo, renderNote } from '../js/videos.js';
+import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo, renderNote, pickVideo } from '../js/videos.js';
 import { videoLines } from '../js/chat.js';
 
 test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1), the prompt is trimmed', () => {
@@ -92,4 +92,14 @@ test('renderNote: a line only when the primary PC renders the videos', () => {
   assert.equal(renderNote({ onPrimary: false }), '');
   assert.equal(renderNote({}), '');
   assert.equal(renderNote(null), '');
+});
+
+test('pickVideo keeps the selected path while it is in the gallery, else the newest; a finished job selects its new video', () => {
+  const g = [{ path: 'c' }, { path: 'b' }, { path: 'a' }];
+  assert.equal(pickVideo(g, 'b'), 'b');
+  assert.equal(pickVideo(g, 'gone'), 'c');
+  assert.equal(pickVideo(g, ''), 'c');
+  assert.equal(pickVideo(g, 'b', { path: 'c' }), 'c');
+  assert.equal(pickVideo([], 'b'), '');
+  assert.equal(pickVideo(undefined, ''), '');
 });
