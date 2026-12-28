@@ -306,6 +306,7 @@ public partial class MainWindow
                 await Task.Delay(50);
             if (!await VideoTabSmoke(folder, fake) || !await VideoPrimarySmoke(folder))
                 return false;
+            if (!await VolumeSmoke()) return false;
             if (RealCount() != realBefore)
                 return Fail($"the run changed the real videos folder: {realBefore} -> {RealCount()} files");
             Console.Error.WriteLine("video-smoke: OK");

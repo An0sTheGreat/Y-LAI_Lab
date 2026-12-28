@@ -29,6 +29,7 @@ internal static class Profiles
         "SyncMode", "RemoteMode",
         "FilePasswordHash", "FilePasswordSalt", "WebLock", "PinHash", "PinSalt", // the web app lock: this PC's, asked on this PC's web app
         "SidebarSectionsCollapsed", "TodoCollapsed",
+        "VideoVolume", "VideoMuted", // this PC's speakers
         // the profile picture is a path; name and picture sync as the "profile" record (SettingsRecords.OwnRecord, MainWindow.SyncApply.cs)
         "ProfilePicture",
         // this device's command sandbox and computer use: tools run here in Synced mode, so another PC never loosens them

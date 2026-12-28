@@ -265,6 +265,9 @@ internal sealed class AppSettings
     public string SelectedWorker { get; set; } = ""; // the worker tab shown in the details column ("" = the first)
     public bool SidebarCollapsed { get; set; }
     public bool TodoCollapsed { get; set; } // the to-do cards over the message boxes show only the current item (MainWindow.Todo.cs)
+    // Every video player's volume (0-1, the level kept while muted) and mute: chat videos and the Video Generation tab (Markdown.VolumeButton).
+    public double VideoVolume { get; set; } = 1.0;
+    public bool VideoMuted { get; set; }
     // The sidebar's section headers (MODEL CONTROL, CHAT, ...) the user collapsed; empty = all expanded. (SidebarCollapsed is the whole sidebar.)
     public List<string> SidebarSectionsCollapsed { get; set; } = new();
     public bool Projects { get; set; } = true; // Settings: off hides + New Project, the PROJECTS section and every project control (projects stay saved)
