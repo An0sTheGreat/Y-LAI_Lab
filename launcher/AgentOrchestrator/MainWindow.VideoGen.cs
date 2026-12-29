@@ -190,6 +190,7 @@ public partial class MainWindow
         var engineButtons = new StackPanel { Orientation = Orientation.Horizontal, Children = { _vidInstall, useFolder } };
         DockPanel.SetDock(engineButtons, Dock.Right);
         _vidModelsText = Muted("", 11.5);
+        _vidModelsText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x66, 0x7A));
         _vidModelsText.Tag = "VideosModels";
         _vidDownload = Small("Download missing", "VideosDownload", DownloadVideoModelsAsync);
         _vidDownload.VerticalAlignment = VerticalAlignment.Top;
@@ -536,7 +537,8 @@ public partial class MainWindow
         _vidEngineText.Text = engine is null ? "ComfyUI: not found" : $"ComfyUI ({engine.Source}): {Path.GetDirectoryName(engine.MainPy)}";
         _vidEngineText.ToolTip = engine?.MainPy;
         _vidInstall.Visibility = engine is null ? Visibility.Visible : Visibility.Collapsed;
-        _vidModelsText.Text = string.Join("\n", VideoGen.ModelsFor(model).Select(m => (missing.Contains(m) ? "○ " : "✓ ") + m.Name));
+        _vidModelsText.Text = string.Join("\n", missing.Select(m => "✗ " + m.Name)); // only what is missing, in red; all there: hidden
+        _vidModelsText.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidDownload.Visibility = engine is not null && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidSage.IsEnabled = engine is not null && _vidSetupCts is null;
         _vidBand.Text = VideoOnPrimary ? $"Renders on the primary PC ({_settings.ShareHost})" + (ready ? "" : " · " + reason) : (engine is null ? "Install video engine (ComfyUI) to make videos"

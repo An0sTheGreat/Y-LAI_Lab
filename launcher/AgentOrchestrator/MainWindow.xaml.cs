@@ -3410,26 +3410,27 @@ public partial class MainWindow : Window
                     return Fail();
                 var lastRecipe = ImageGen.Recipes[^1];
                 T? InChip<T>(string tag) where T : FrameworkElement => SmokeFind<T>(_imageChipPopup!.Child, e => e.Tag as string == tag);
-                if (_chipSize is null || InChip<Button>("chatimg:" + lastRecipe.Id) is not { } recipeRow ||
-                    !SmokeVisuals(recipeRow).OfType<TextBlock>().Any(t => t.Text == "Downloaded" || t.Text.StartsWith("Download (", StringComparison.Ordinal))) // the Images page's label
+                ChipModelItem? ChipRow(string tag) => InChip<ComboBox>("ChatImageModel")?.Items.OfType<ChipModelItem>().FirstOrDefault(i => i.Tag == tag);
+                if (_chipSize is null || ChipRow("chatimg:" + lastRecipe.Id) is not { } recipeRow ||
+                    !(recipeRow.Note == "Downloaded" || recipeRow.Note.StartsWith("Download (", StringComparison.Ordinal))) // the Images page's label
                     return Fail();
                 // Hide models not downloaded: no Download row is left (none is the pick yet); off again, they are back
                 InChip<ToggleButton>("ChatImageHideMissing")!.IsChecked ^= true; // as a real click: the switch flips, then Click
                 SmokeClick(InChip<ToggleButton>("ChatImageHideMissing")!);
                 await Settle(); // the rows are rebuilt
-                var hidden = SmokeVisuals(_imageChipPopup!.Child).OfType<Button>().Any(b => (b.Tag as string)?.StartsWith("chatimg:", StringComparison.Ordinal) == true &&
-                    SmokeVisuals(b).OfType<TextBlock>().Any(t => t.Text.StartsWith("Download (", StringComparison.Ordinal)));
+                var hidden = InChip<ComboBox>("ChatImageModel")!.Items.OfType<ChipModelItem>().Any(i => i.Tag.StartsWith("chatimg:", StringComparison.Ordinal) &&
+                    i.Note.StartsWith("Download (", StringComparison.Ordinal));
                 var saved = AppSettings.Load()?.ImageHideMissing;
                 InChip<ToggleButton>("ChatImageHideMissing")!.IsChecked ^= true; // as a real click: the switch flips, then Click
                 SmokeClick(InChip<ToggleButton>("ChatImageHideMissing")!);
                 await Settle(); // the rows are rebuilt
                 if (_settings.ImageHideMissing || hidden || saved != true)
                     return Fail();
-                if (InChip<Button>("chatimg:" + lastRecipe.Id) is not { } recipeRowAgain)
+                if (ChipRow("chatimg:" + lastRecipe.Id) is not { } recipeRowAgain)
                     return Fail();
-                recipeRow = recipeRowAgain;
                 // picking a model there is all it takes (no download until the first picture)
-                SmokeClick(recipeRow);
+                InChip<ComboBox>("ChatImageModel")!.SelectedItem = recipeRowAgain;
+                await Settle(); // the pick runs after the selection event
                 if (_settings.ChatImage.RecipeId != lastRecipe.Id || AppSettings.Load() is not { } imgLoaded || imgLoaded.ChatImage.RecipeId != lastRecipe.Id ||
                     CodeImageGenToggle.IsChecked != true || ImgReq() is null || JsonNode.Parse(RunRequest(@"Y:\P"))!.AsObject().ContainsKey("image_gen")) // a project run: never
                     return Fail();

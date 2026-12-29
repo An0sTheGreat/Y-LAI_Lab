@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The chat box's image/video menu picks the image model from a dropdown, like the video model.
+- The Video Generation tab lists a model's files only when some are missing, in red; with everything there the list is hidden.
+
 ## 386c592 — 2026-12-28
 ### Desktop App
 - Video generation can use LTX 2.5 Uncensored, a community merge: pick the model on the Video Generation tab or in the chat box's image/video menu. Download missing fetches its files.

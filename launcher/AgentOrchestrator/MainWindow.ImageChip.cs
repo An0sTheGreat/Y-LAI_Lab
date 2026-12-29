@@ -13,6 +13,20 @@ namespace AgentOrchestrator;
 // keep-both switch (AppSettings.ImageKeepBoth); right the Video Generation tab's Chats can make videos, Quality and Duration. Image Gen is always on: once a model is chosen, the chat model can paint. The size controls are the Images page's (ImageSizeControls), one more set.
 public partial class MainWindow
 {
+    // The chip's image model dropdown: a group head (Header: greyed, can't be picked) or a model (Tag: chatimg:<id> and the like).
+    private sealed record ChipModelItem(string Tag, string Name, string Note, string Tip, bool Header = false)
+    {
+        public override string ToString() => Name; // typing a name finds it
+    }
+    private const string ChipXmlns = "xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'";
+    private static readonly Lazy<DataTemplate> ChipModelTemplate = new(() => (DataTemplate)System.Windows.Markup.XamlReader.Parse(
+        $"<DataTemplate {ChipXmlns}><DockPanel><TextBlock DockPanel.Dock='Right' Text='{{Binding Note}}' FontSize='11' Margin='10,0,0,0' Foreground='{{DynamicResource Muted}}' " +
+        "VerticalAlignment='Center'/><TextBlock Text='{Binding Name}' FontSize='12' TextTrimming='CharacterEllipsis' VerticalAlignment='Center'/></DockPanel></DataTemplate>"));
+    private static readonly Lazy<Style> ChipModelItemStyle = new(() => (Style)System.Windows.Markup.XamlReader.Parse(
+        $"<Style {ChipXmlns} TargetType='ComboBoxItem'><Setter Property='ToolTip' Value='{{Binding Tip}}'/><Setter Property='HorizontalContentAlignment' Value='Stretch'/>" +
+        "<Style.Triggers><DataTrigger Binding='{Binding Header}' Value='True'><Setter Property='IsEnabled' Value='False'/><Setter Property='FontWeight' Value='SemiBold'/>" +
+        "</DataTrigger></Style.Triggers></Style>"));
+
     internal Popup? _imageChipPopup; // the dropdown open last (--ui-smoke)
     private ImageSizeControls? _chipSize;
     private DateTime _imageChipClosedAt;
@@ -99,7 +113,19 @@ public partial class MainWindow
         ScanImageFolder();
         List<ImageShare.Model>? shared = null;
         var sharedNote = "";
-        var rows = new StackPanel();
+        // a dropdown: the group heads (This PC, Primary PC, OpenRouter) can't be picked; each model shows its note right of its name
+        var models = new ComboBox { Tag = "ChatImageModel", HorizontalContentAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 320, ItemTemplate = ChipModelTemplate.Value,
+            ItemContainerStyle = ChipModelItemStyle.Value };
+        System.Windows.Automation.AutomationProperties.SetName(models, "Image model");
+        models.SetResourceReference(Control.BackgroundProperty, "Field");
+        models.SetResourceReference(Control.BorderBrushProperty, "Border");
+        var picks = new Dictionary<ChipModelItem, Action>();
+        var filling = false;
+        models.SelectionChanged += (_, _) =>
+        {
+            if (!filling && models.SelectedItem is ChipModelItem i && picks.TryGetValue(i, out var pick))
+                Dispatcher.BeginInvoke(pick); // after the event: the pick rebuilds the list
+        };
         void Pick(ChatImageChoice m)
         {
             PickChatImage(m);
@@ -108,50 +134,40 @@ public partial class MainWindow
             ShowRows();
             RefreshExtras();
         }
-        // note: right of the name, which gets the room first; tip: the tooltip's extra (the recipe's own note)
+        void GroupHead(string text) => models.Items.Add(new ChipModelItem("", text.ToUpperInvariant(), "", "", true));
+        // note: right of the name; tip: the tooltip's extra (the recipe's own note)
         void Row(string tag, string name, string note, bool current, Action click, string tip = "")
         {
-            var check = Text(current ? "" : "", "AccentLight", 11);
-            (check.FontFamily, check.Width) = (new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), 18);
-            var label = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            DockPanel.SetDock(label, Dock.Left);
-            var cells = new DockPanel { Children = { check, label } };
-            if (note.Length > 0)
-            {
-                var n = Text(note, size: 11);
-                (n.TextWrapping, n.TextTrimming, n.TextAlignment, n.Margin) = (TextWrapping.NoWrap, TextTrimming.CharacterEllipsis, TextAlignment.Right, new Thickness(8, 0, 0, 0));
-                cells.Children.Add(n);
-            }
-            var row = new Button { Content = cells, Tag = tag, Style = (Style)FindResource("GhostButton"), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(6, 4, 8, 4), FontSize = 12, ToolTip = string.Join(" · ", new[] { name, tip, note }.Where(t => t.Length > 0)) };
-            row.Click += (_, _) => click();
-            rows.Children.Add(row);
+            var item = new ChipModelItem(tag, name, note, string.Join(" · ", new[] { name, tip, note }.Where(t => t.Length > 0)));
+            picks[item] = click;
+            models.Items.Add(item);
+            if (current)
+                models.SelectedItem = item;
         }
         void ShowRows()
         {
             var c = _settings.ChatImage;
             var (choices, current) = (ChatImageChoices(shared), ChatImageKey());
-            rows.Children.Clear();
-            rows.Children.Add(Head("This PC", 0, 6));
+            filling = true;
+            picks.Clear();
+            models.Items.Clear();
+            GroupHead("This PC");
             foreach (var m in choices.Where(m => !m.Primary))
                 Row("chatimg:" + m.Id, m.Name, m.Note, m.Key.Equals(current, StringComparison.OrdinalIgnoreCase), () => Pick(m), m.Tip);
             if (_settings.ShareHost.Length > 0)
             {
-                rows.Children.Add(Head("Primary PC", 8, 6));
+                GroupHead("Primary PC");
                 if (shared is null || shared.Count == 0)
-                {
-                    var note = Text(sharedNote, size: 11);
-                    note.Margin = new Thickness(6, 0, 0, 0);
-                    rows.Children.Add(note);
-                }
+                    models.Items.Add(new ChipModelItem("", sharedNote, "", sharedNote, true));
                 foreach (var m in choices.Where(m => m.Primary))
                     Row("chatimgshared:" + m.Id, m.Name, m.Note, m.Key == current, () => Pick(m));
             }
             if (c.SharedModel.Length == 0 && c.RemoteModel.Length > 0) // chosen before; OpenRouter models are not offered here
             {
-                rows.Children.Add(Head("OpenRouter", 8, 6));
+                GroupHead("OpenRouter");
                 Row("chatimgremote:" + c.RemoteModel, c.RemoteModel, "", true, () => { });
             }
+            filling = false;
         }
         async void LoadShared()
         {
@@ -171,7 +187,6 @@ public partial class MainWindow
         if (_settings.ShareHost.Length > 0)
             LoadShared(); // shows "Loading…" until it answers
         ShowRows();
-        var models = new ScrollViewer { Content = rows, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(-6, 0, -6, 0) };
         var hide = HideMissingSwitch("ChatImageHideMissing", ShowRows);
         hide.Margin = new Thickness(0, 6, 0, 0);
 
