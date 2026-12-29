@@ -887,8 +887,8 @@ public partial class MainWindow : Window
             {
                 if (_cur != t)
                     prev = _cur; // the tick moved on (a turn that ended in it started the next): that one stays current
-                else if (_turns.Contains(prev) || !running.Contains(prev)) // never one that ended in this tick
-                    Use(prev);
+                else if (_turns.Contains(prev) || !running.Contains(prev) && !MultiReplyOn) // never one that ended in this tick
+                    Use(prev); // Multi: nor one that ended before it (a running one stays current)
             }
         }
     }
@@ -5787,7 +5787,7 @@ public partial class MainWindow : Window
                 StartCodeProject();
                 break;
             case Key.X when shift && (_process is not null || _chatBusy) && Keyboard.FocusedElement is not (TextBox or PasswordBox):
-                StopWork_Click(CodeStop, new RoutedEventArgs());
+                StopWork_Click(MultiReplyOn && NavChat.IsChecked == true ? ChatStop : CodeStop, new RoutedEventArgs()); // Multi: the shown view's reply
                 break;
             case Key.D1 or Key.NumPad1 when !shift:
                 ShowView(chat: true);

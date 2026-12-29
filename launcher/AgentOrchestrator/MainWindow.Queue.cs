@@ -93,6 +93,8 @@ public partial class MainWindow
         attachments.Clear();
         c.Input.Clear();
         RefreshAttachments(c);
+        if (MultiReplyOn && TurnOf(c) is { } own)
+            Use(own); // Multi: c's own reply is the one Enter interrupts or Ctrl+Enter steers, whichever turn was current
         var running = Queues(c) && c == _turn && !IsCommand(typed);
         if (running && steers && _turnSteers && _chatProcess is not null)
         {

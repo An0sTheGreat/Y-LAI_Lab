@@ -76,13 +76,14 @@ public partial class MainWindow
     private bool WaitsForSlot(Conversation c) => MultiReplyOn && BasaltSlots > 1 && _turns.Count >= BasaltSlots && TurnOf(c) is null;
 
     // The saved conversations replies (and a project run) are using: none of them can be deleted meanwhile. RunningId for each
-    // running turn, and the current one's as before.
+    // running turn, and the current one's as before (Multi: not one that ended while others run, unless a project run is going).
     private IReadOnlySet<string> RunningIds
     {
         get
         {
             var (prev, ids) = (_cur, new HashSet<string>());
-            foreach (var t in _turns.Append(prev).Distinct().ToList())
+            var withPrev = !MultiReplyOn || prev.Busy || _process is not null || _turns.Count == 0;
+            foreach (var t in (withPrev ? _turns.Append(prev) : _turns).Distinct().ToList())
             {
                 Use(t);
                 if (RunningId is { } id)

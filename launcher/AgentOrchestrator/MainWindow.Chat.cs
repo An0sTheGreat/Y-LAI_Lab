@@ -39,7 +39,7 @@ public partial class MainWindow
         public bool MemoryUsed; // memory touched a turn (memory_used; saved with it): the engine refuses hosted models
         public string? Scratch; // the temp folder a chat without a project works in: kept across its turns, so its files stay
         public (string File, string Line)? LastPicture; // the chat's last generated picture, for the model with the next message only
-        public bool Owns(object o) => o == Input || o == Send || o == Scroll || o == Jump || o == Plus || o == Chip;
+        public bool Owns(object o) => o == Input || o == Send || o == Stop || o == Scroll || o == Jump || o == Plus || o == Chip;
     }
 
     private Conversation _chat = null!, _code = null!; // _turn (its ChatTurn's): the conversation of the running (or last) turn
@@ -227,9 +227,10 @@ public partial class MainWindow
         var runActive = _process is not null;
         foreach (var c in new[] { _chat, _code })
         {
-            var mine = _chatBusy && _turn == c;
+            var own = MultiReplyOn ? TurnOf(c) : _chatBusy && _turn == c ? _cur : null; // Multi: c's own reply, whichever is current
+            var mine = own is not null;
             // the target chip (the picker) stays open too: a change applies from the next message (PickWorkflow)
-            c.Stop.Visibility = _chatBusy || runActive ? Visibility.Visible : Visibility.Collapsed;
+            c.Stop.Visibility = (MultiReplyOn && _turns.Count > 0 ? mine : _chatBusy) || runActive ? Visibility.Visible : Visibility.Collapsed; // Multi: its own reply's
             var hasInput = c.Input.Text.Trim().Length > 0 || AttachmentsOf(c).Count > 0;
             var away = _remoteOffline; // Remote with the primary away: greyed, the text kept (MainWindow.RemoteChat.cs)
             c.Input.IsEnabled = !away;
@@ -276,7 +277,7 @@ public partial class MainWindow
             c.Busy.ToolTip = status;
             c.Busy.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             // Placeholder, as Claude's: in the empty box only, saying what Enter does now.
-            c.Hint.Text = runActive ? "" : mine ? (_turnSteers ? "Enter interrupts · Ctrl+Enter steers" : "Enter interrupts · Ctrl+Enter queues")
+            c.Hint.Text = runActive ? "" : own is not null ? (own.Steers ? "Enter interrupts · Ctrl+Enter steers" : "Enter interrupts · Ctrl+Enter queues")
                 : _chatBusy && Queues(c) ? "Enter to queue for later, Shift+Enter for a new line" : ShownSuggestion(c) ?? "Enter to send, Shift+Enter for a new line";
             c.Hint.Visibility = c.Input.Text.Length == 0 && c.Hint.Text.Length > 0 && _dictationBox != c.Input ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -799,12 +800,16 @@ public partial class MainWindow
             Forget(StopPrimary(remote));
         else if (_process is not null)
             Stop_Click(sender, e);
-        else
+        else if (MultiReplyOn && _turns.Count > 0) // Multi: the reply in the view's conversation, whichever turn was current; none: nothing
         {
-            if (MultiReplyOn && TurnOf(ConvOf(sender)) is { } shown)
-                Use(shown); // Multi: the reply in the conversation shown, whichever turn was current
-            StopTurn();
+            if (TurnOf(ConvOf(sender)) is { } shown)
+            {
+                Use(shown);
+                StopTurn();
+            }
         }
+        else
+            StopTurn();
     }
 
     // The running reply stops (InterruptWith too); RunTurn's end keeps what it said and did so far (FinishChatTurn).
@@ -1139,7 +1144,8 @@ public partial class MainWindow
         finally
         {
             Use(t); // after an await that threw
-            _poll.Stop();
+            if (!_turns.Any(x => x != t && x.Busy)) // another reply still streams: its live speed goes on
+                _poll.Stop();
             StopPump();
             _suggesting = null;
             if (!handedOver)

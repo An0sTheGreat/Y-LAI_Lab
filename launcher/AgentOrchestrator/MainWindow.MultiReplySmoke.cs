@@ -1,13 +1,15 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace AgentOrchestrator;
 
 // --multi-reply-smoke: replies through a stand-in engine (an orchestrator.py that prints events), checked per chat.
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
 // M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
-// 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). M2, M3, G3: side by side (SideBySideCheck).
+// 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). S1: each view's Stop (StopRoutingCheck).
+// M2, M3, M4 (M4b, M4c), G3: side by side (SideBySideCheck).
 public partial class MainWindow
 {
     internal async Task<bool> MultiReplySmoke()
@@ -40,7 +42,7 @@ public partial class MainWindow
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
             if (ReplyQueuesCheck() is { } why)
                 return Fail("M1", why);
-            if ((TurnSwitchCheck() ?? await SideBySideCheck(engine)) is { } failed)
+            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? await SideBySideCheck(engine)) is { } failed)
             {
                 Console.Error.WriteLine($"multi-reply-smoke: {failed}");
                 return false;
@@ -94,6 +96,63 @@ public partial class MainWindow
             _turns.RemoveAll(t => t == a || t == b || t == c);
             Use(prev);
             StopPump();
+        }
+    }
+
+    // S1: a Chat reply and a Code reply at once in Multi, the chat's current: the Code view's Stop, and Ctrl+Shift+X with the Code
+    // view shown, stop the Code reply only; the Chat view's Stop, and Ctrl+Shift+X with it shown, the chat's only; a third chat with no reply of its own shows no
+    // Stop, and its Stop stops nothing. The turns' processes never started: a stop only marks them. Returns "check: why not".
+    private string? StopRoutingCheck()
+    {
+        var (prev, oneAtATime) = (_cur, _settings.BasaltOneAtATime);
+        var (a, k) = (new ChatTurn { Busy = true, Conv = _chat, Process = new System.Diagnostics.Process() },
+            new ChatTurn { Busy = true, Conv = _code, Process = new System.Diagnostics.Process() });
+        string Stopped() => (a.StopRequested, k.StopRequested) switch { (true, true) => "both", (true, false) => "the chat's", (false, true) => "the Code one", _ => "neither" };
+        string? Stop(object sender, string what, string expected)
+        {
+            (a.StopRequested, k.StopRequested) = (false, false);
+            Use(a);
+            if (sender is Key)
+            {
+                Keyboard.ClearFocus();
+                WindowShortcut(Key.X, shift: true);
+            }
+            else
+                StopWork_Click(sender, new RoutedEventArgs());
+            return Stopped() == expected ? null : $"S1: {what} stopped {Stopped()}, not {expected}";
+        }
+        try
+        {
+            _settings.BasaltOneAtATime = false;
+            _turns.AddRange([a, k]);
+            ShowView(chat: true);
+            var failed =Stop(CodeStop, "the Code view's Stop", "the Code one") ?? Stop(ChatStop, "the Chat view's Stop", "the chat's")
+                ?? Stop(Key.X, "Ctrl+Shift+X in the Chat view", "the chat's");
+            if (failed is not null)
+                return failed;
+            ShowView(chat: false);
+            failed = Stop(Key.X, "Ctrl+Shift+X in the Code view", "the Code one");
+            ShowView(chat: true);
+            if (failed is not null)
+                return failed;
+            Use(a);
+            NewChat_Click(this, new RoutedEventArgs()); // a's chat parks: the third one shows
+            RefreshChatInput();
+            if (ChatStop.Visibility == Visibility.Visible)
+                return "S1: a chat with no reply of its own shows Stop";
+            return Stop(ChatStop, "a third chat's Stop", "neither");
+        }
+        finally
+        {
+            _turns.RemoveAll(t => t == a || t == k);
+            Use(a);
+            if (_parked is not null)
+                UnparkChatTurn();
+            Use(prev);
+            _settings.BasaltOneAtATime = oneAtATime;
+            a.Process!.Dispose();
+            k.Process!.Dispose();
+            RefreshChatInput();
         }
     }
 
@@ -171,15 +230,42 @@ public partial class MainWindow
                     return $"{(k == 'Z' ? "M3" : "M2")}: chat {k} saved {saved}";
 
             // M4: A (S) ends while B (T) runs: the header, B's card and B's Stop stay; that Stop stops B
-            if (!await Start('S') || !await Start('T') || _turns.Count != 2)
+            if (!await Start('S'))
+                return "M4: A's reply did not start";
+            var endedA = TurnOf(_chat)!;
+            if (!await Start('T') || _turns.Count != 2)
                 return $"M4: the two replies did not start ({_turns.Count} running)";
-            var card = CardFor(TurnOf(_chat)!.Role)!;
+            var b = TurnOf(_chat)!;
+            var card = CardFor(b.Role)!;
             (card.IsActive, card.Status) = (true, "Replying"); // B streaming on it
             Go('S');
             if (!await Until(() => _turns.Count == 1))
                 return "M4: A did not end";
             if (StatusText.Text != "Replying" || !card.IsActive || ChatStop.Visibility != Visibility.Visible)
                 return $"M4: with B still running the header says \"{StatusText.Text}\", B's card active {card.IsActive}, Stop {ChatStop.Visibility}";
+            if (!_poll.IsEnabled) // M4c
+                return "M4c: live speed stopped with A's end while B still runs";
+            // M4b: A's turn is current where it ended (RunTurn's end): B's chat still reads as B's reply, the sidebar marks only B,
+            // a pump tick makes B current again, and Enter in B's chat interrupts B (not queued for later)
+            Use(endedA);
+            RefreshChatInput();
+            if (!_chat.Busy.Text.StartsWith("Replying…") || !ChatHint.Text.StartsWith("Enter interrupts"))
+                return $"M4b: with A ended B's chat says \"{_chat.Busy.Text}\", hint \"{ChatHint.Text}\"";
+            OpenChatConversation(ids['S']); // A's chat, with no reply now (B's parks)
+            Use(endedA);
+            if (RunningIds is var running && !running.SetEquals([ids['T']]))
+                return $"M4b: the sidebar marks {running.Count} chats running ({(running.Contains(ids['S']) ? "A's too" : "not B's")})";
+            OpenChatConversation(ids['T']); // B's back
+            EachTurn(() => { });
+            if (_cur != b)
+                return $"M4b: after a pump tick the current turn is {(_cur == endedA ? "A's, which ended" : "another")}, not B's";
+            Use(endedA);
+            ChatInput.Text = "Hello T again";
+            SendOrQueue(_chat, interrupts: true);
+            if (_chatQueue.Count != 0)
+                return "M4b: Enter in B's chat queued the message instead of interrupting B";
+            if (!await Until(() => TurnOf(_chat) is { Process: not null } next && next != b))
+                return "M4b: the interrupting message did not start a reply in B's chat";
             StopWork_Click(ChatStop, new RoutedEventArgs());
             if (!await Until(() => !_chatBusy))
                 return "M4: Stop did not stop B";
