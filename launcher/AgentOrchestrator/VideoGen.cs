@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -37,7 +37,9 @@ public sealed class VideoGenSettings
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
-    double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression);
+    double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression, IReadOnlyList<VideoShot>? Shots = null);
+// One shot of a split video (MainWindow.VideoShots.cs): its length and its own prompt.
+internal sealed record VideoShot(int Seconds, string Prompt);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
 internal sealed record VideoModelFile(string Name, string Folder, long Size, string Repo = VideoGen.ModelRepo, string Revision = VideoGen.ModelRevision, string RepoDir = "");
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
@@ -72,6 +74,8 @@ internal static class VideoGen
     // The Mode toggle's defaults: Fast is the owner's exported workflow as it was; Quality holds the first frame fully and compresses it less.
     public const double FastStrength = 0.7, QualityStrength = 1.0, MinStrength = 0.5, MaxStrength = 1.0;
     public const int FastCompression = 18, QualityCompression = 8;
+    // Shots (SplitShots on): a video up to MaxSplitSeconds as shots of ShotMin..ShotMax s; one under SplitNeverUnder s is never split.
+    public const int MaxSplitSeconds = 30, ShotMin = 3, ShotMax = 6, SplitNeverUnder = 6;
     // GPU memory a video needs = VramFixedGb + VramPerMpFrameGb * megapixels * frames. ComfyUI streams the weights, so the card always
     // looks full; what runs out is room for the frames. Measured on a 16 GB card (15.92 GiB) at 24 fps: megapixels x frames of 626
     // (2.0 MP, 13 s) rendered and 722 (2.0 MP 15 s, 1.5 MP 20 s) ran out, so the estimate reaches the total at about 660.
@@ -87,7 +91,8 @@ internal static class VideoGen
 
     // A copy of the template for one job. uploadedImage: the first frame's name in ComfyUI's input folder (image to video); null:
     // text to video, where the LoadImage node becomes a blank picture of the aspect's size (the workflow scales it to one megapixel).
-    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix)
+    // lastFrame: also save the video's last frame as a picture (a shot the next one starts from).
+    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix, bool lastFrame = false)
     {
         var w = (JsonObject)template.DeepClone();
         var (width, height) = AspectSize(job.Aspect);
@@ -106,6 +111,11 @@ internal static class VideoGen
         var files = ModelsFor(job.Model);
         w["398:384"]!["inputs"]!["unet_name"] = files[0].Name;
         w["398:387"]!["inputs"]!["clip_name"] = files[1].Name;
+        if (lastFrame) // ImageFromBatch clamps the index to the last frame the decode made
+        {
+            w["yl:last"] = new JsonObject { ["inputs"] = new JsonObject { ["image"] = new JsonArray("398:374", 0), ["batch_index"] = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds) * job.Fps, ["length"] = 1 }, ["class_type"] = "ImageFromBatch" };
+            w["yl:lastsave"] = new JsonObject { ["inputs"] = new JsonObject { ["images"] = new JsonArray("yl:last", 0), ["filename_prefix"] = prefix + "-last" }, ["class_type"] = "SaveImage" };
+        }
         if (uploadedImage is null)
             w["395"] = new JsonObject { ["inputs"] = new JsonObject { ["width"] = width, ["height"] = height, ["batch_size"] = 1, ["color"] = 0 }, ["class_type"] = "EmptyImage" };
         else
@@ -294,6 +304,12 @@ internal static class VideoGen
         Check((double)hq["398:357"]!["inputs"]!["strength"]! == 1.0 && (int)hq["398:350"]!["inputs"]!["img_compression"]! == 8 && (double)hq["398:349"]!["inputs"]!["strength"]! == 1.0, "fill: frame strength, compression");
         var odd = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, "", 0.1, 150), "up.png", "p");
         Check((double)odd["398:357"]!["inputs"]!["strength"]! == MinStrength && (int)odd["398:350"]!["inputs"]!["img_compression"]! == 100, "fill: strength and compression clamped");
+        var last = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0), "up.png", "p", lastFrame: true);
+        Check(last["yl:last"]!["class_type"]!.GetValue<string>() == "ImageFromBatch" && last["yl:last"]!["inputs"]!["image"]!.ToJsonString() == """["398:374",0]""" &&
+            (int)last["yl:last"]!["inputs"]!["batch_index"]! == 120 && (int)last["yl:last"]!["inputs"]!["length"]! == 1, "fill: the last frame picked from the decoded video");
+        Check(last["yl:lastsave"]!["class_type"]!.GetValue<string>() == "SaveImage" && last["yl:lastsave"]!["inputs"]!["images"]!.ToJsonString() == """["yl:last",0]""" &&
+            (string)last["yl:lastsave"]!["inputs"]!["filename_prefix"]! == "p-last", "fill: the last frame saved");
+        Check(!hq.ContainsKey("yl:last") && !hq.ContainsKey("yl:lastsave"), "fill: no last frame unless asked");
         var old = System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>("""{"Seconds":5}""")!;
         Check(old.Mode == "fast" && old.FrameStrength == FastStrength && old.Compression == FastCompression, "settings: an old file renders as before (Fast)");
         Check(ScaledSize(1920, 1080, 1.0) == (1344, 768) && ScaledSize(1080, 1920, 1.0) == (768, 1344), "scaled size: 1 MP of 16:9 is 1344x768");

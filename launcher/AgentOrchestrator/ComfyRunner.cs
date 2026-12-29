@@ -147,13 +147,13 @@ internal sealed class ComfyRunner(HttpClient http)
     // the job. Returns the mp4. removeCopies (another PC's video): ComfyUI's own output file and the uploaded frame are deleted after,
     // whatever the outcome; a folder not known is logged (log) and the copy stays.
     public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<(double Fraction, string Step)> progress, CancellationToken ct,
-        bool removeCopies = false, Action<string>? log = null)
+        bool removeCopies = false, Action<string>? log = null, string? lastFrameTo = null)
     {
         workflow = (JsonObject)workflow.DeepClone();
         var clientId = Guid.NewGuid().ToString("N");
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? watch = null;
-        JsonNode? uploaded = null, file = null;
+        JsonNode? uploaded = null, file = null, still = null;
         try
         {
             if (firstFrame is not null)
@@ -190,12 +190,21 @@ internal sealed class ComfyRunner(HttpClient http)
                 throw new ComfyException($"ComfyUI failed in {(string?)error["node_type"]}: {(string?)error["exception_message"]}");
             if ((string?)status?["status_str"] == "error")
                 throw new ComfyException("ComfyUI stopped the job before it finished.");
-            file = entry["outputs"]?.AsObject().SelectMany(o => o.Value?.AsObject().Select(v => v.Value).OfType<JsonArray>() ?? [])
-                .SelectMany(a => a).OfType<JsonObject>().FirstOrDefault(f => f["filename"] is not null && (string?)f["type"] == "output")
-                ?? throw new ComfyException("ComfyUI finished without a video.");
+            var outputs = entry["outputs"]?.AsObject().SelectMany(o => o.Value?.AsObject().Select(v => v.Value).OfType<JsonArray>() ?? [])
+                .SelectMany(a => a).OfType<JsonObject>().Where(f => f["filename"] is not null && (string?)f["type"] == "output").ToList() ?? [];
+            static bool Png(JsonObject f) => ((string)f["filename"]!).EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+            file = outputs.FirstOrDefault(f => !Png(f)) ?? throw new ComfyException("ComfyUI finished without a video.");
+            if (lastFrameTo is not null)
+            {
+                still = outputs.FirstOrDefault(Png) ?? throw new ComfyException("ComfyUI finished without the last frame.");
+                using var pic = await http.GetAsync(ViewUrl(srv, still), ct).ConfigureAwait(false);
+                if (!pic.IsSuccessStatusCode)
+                    throw new ComfyException($"Couldn't fetch the last frame from ComfyUI ({(int)pic.StatusCode}).");
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(lastFrameTo))!);
+                await File.WriteAllBytesAsync(lastFrameTo, await pic.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            }
 
-            using var view = await http.GetAsync($"{srv.BaseUrl}/view?filename={Uri.EscapeDataString((string)file["filename"]!)}" +
-                $"&subfolder={Uri.EscapeDataString((string?)file["subfolder"] ?? "")}&type=output", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var view = await http.GetAsync(ViewUrl(srv, file), HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             if (!view.IsSuccessStatusCode)
                 throw new ComfyException($"Couldn't fetch the video from ComfyUI ({(int)view.StatusCode}).");
             return await SaveAsync(workflow, firstFrame, outFolder, (target, c) => view.Content.CopyToAsync(target, c), ct).ConfigureAwait(false);
@@ -210,6 +219,7 @@ internal sealed class ComfyRunner(HttpClient http)
             {
                 Remove(srv.InputDir, uploaded, "the first frame");
                 Remove(srv.OutputDir, file, "the video");
+                Remove(srv.OutputDir, still, "the last frame");
             }
         }
         void Remove(string? folder, JsonNode? made, string what)
@@ -226,6 +236,9 @@ internal sealed class ComfyRunner(HttpClient http)
         }
     }
 
+    private static string ViewUrl(ComfyServer srv, JsonNode f) =>
+        $"{srv.BaseUrl}/view?filename={Uri.EscapeDataString((string)f["filename"]!)}&subfolder={Uri.EscapeDataString((string?)f["subfolder"] ?? "")}&type=output";
+
     // <folder>\<subfolder>\<name>, or null when that leaves the folder.
     internal static string? Inside(string folder, string subfolder, string name)
     {
@@ -238,19 +251,24 @@ internal sealed class ComfyRunner(HttpClient http)
     private static JsonNode? Input(JsonObject w, string node, string name) => w[node]?["inputs"]?[name]?.DeepClone();
 
     // <outFolder>\<yyyyMMdd-HHmmss>-<seed>.mp4 written by write, and its .json sidecar of the job (a render here, or one from the primary PC).
-    public static async Task<string> SaveAsync(JsonObject workflow, string? firstFrame, string outFolder, Func<Stream, CancellationToken, Task> write, CancellationToken ct)
+    // extra: keys written into the sidecar over the job's (a joined video's "shots" and full "seconds").
+    public static async Task<string> SaveAsync(JsonObject workflow, string? firstFrame, string outFolder, Func<Stream, CancellationToken, Task> write, CancellationToken ct,
+        JsonObject? extra = null)
     {
         var seed = Input(workflow, "398:339", "noise_seed");
         var mp4 = Path.Combine(outFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{seed}.mp4");
         Directory.CreateDirectory(outFolder);
         await using (var target = File.Create(mp4))
             await write(target, ct).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.ChangeExtension(mp4, ".json"), new JsonObject
+        var sidecar = new JsonObject
         {
             ["prompt"] = Input(workflow, "398:376", "value"), ["negative"] = Input(workflow, "398:373", "text"),
             ["seconds"] = Input(workflow, "398:362", "value"), ["fps"] = Input(workflow, "398:361", "value"),
             ["seed"] = seed, ["firstFrame"] = firstFrame,
-        }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
+        };
+        foreach (var (key, value) in extra ?? [])
+            sidecar[key] = value?.DeepClone();
+        await File.WriteAllTextAsync(Path.ChangeExtension(mp4, ".json"), sidecar.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
         return mp4;
     }
 
@@ -388,6 +406,22 @@ internal sealed class ComfyRunner(HttpClient http)
                 Check(File.Exists(mp4) && mp4.EndsWith("-42.mp4") && Path.GetDirectoryName(mp4) == dir && File.ReadAllBytes(mp4).SequenceEqual(FakeComfy.Video), "render saves the mp4");
                 Check(File.Exists(Path.ChangeExtension(mp4, ".json")) && File.ReadAllText(Path.ChangeExtension(mp4, ".json")).Contains("a cat"), "render writes the sidecar");
                 Check((string?)fake.LastPrompt?["395"]?["inputs"]?["image"] == FakeComfy.UploadedName, "the prompt loads the uploaded first frame");
+
+                // a shot of several: the last frame is saved too, the video still the mp4 output
+                var shotDir = Path.Combine(dir, "shot");
+                var lastPng = Path.Combine(dir, "last.png");
+                var shot = await runner.RenderAsync(srv, VideoGen.FillWorkflow(VideoGen.LoadTemplate(), new VideoJob("a cat", "", frame, 5, 24, 42, "16:9", 1.0), "frame.png", "yl-video", lastFrame: true),
+                    frame, shotDir, new Null<(double, string)>(), CancellationToken.None, lastFrameTo: lastPng);
+                Check(shot.EndsWith(".mp4") && File.ReadAllBytes(shot).SequenceEqual(FakeComfy.Video) && File.ReadAllBytes(lastPng).SequenceEqual(FakeComfy.Frame), "render fetches the last frame beside the mp4");
+                try
+                {
+                    await runner.RenderAsync(srv, workflow, frame, shotDir, new Null<(double, string)>(), CancellationToken.None, lastFrameTo: lastPng);
+                    Check(false, "a render asked for a last frame it didn't save must throw");
+                }
+                catch (ComfyException e) { Check(e.Message.Contains("without the last frame"), "no last frame: " + e.Message); }
+                var withShots = await SaveAsync(workflow, frame, shotDir, (s, c) => Task.CompletedTask, CancellationToken.None, new JsonObject { ["shots"] = "x-shots/shots.json", ["seconds"] = 12 });
+                var side = JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(withShots, ".json")))!;
+                Check((string?)side["shots"] == "x-shots/shots.json" && (int?)side["seconds"] == 12 && (string?)side["prompt"] == "a cat", "the sidecar takes extra keys");
 
                 fake.FailPrompt = true;
                 try
@@ -540,6 +574,7 @@ internal sealed class FakeComfy : IDisposable
     public const string UploadedName = "first-frame (1).png";
     public const string NodeError = "Value not in list: ckpt_name";
     public static readonly byte[] Video = "not really an mp4"u8.ToArray();
+    public static readonly byte[] Frame = "not really a png"u8.ToArray(); // a workflow's saved last frame (VideoGen.FillWorkflow lastFrame)
 
     private readonly HttpListener _listener = new();
     public int Port { get; }
@@ -547,6 +582,7 @@ internal sealed class FakeComfy : IDisposable
     public bool FailPrompt { get; set; }
     public string? ExecutionError { get; set; }
     public JsonObject? LastPrompt { get; private set; }
+    public List<JsonObject> Prompts { get; } = []; // every prompt posted, in order
     public JsonObject? Outputs { get; set; } // the history's outputs; null: one SaveVideo mp4
     public bool Pending { get; set; } // the history doesn't have the job yet: a render that never ends (until cancelled)
     public bool Steps { get; set; }
@@ -602,6 +638,9 @@ internal sealed class FakeComfy : IDisposable
         if (path == "/prompt" && !FailPrompt)
         {
             LastPrompt = JsonNode.Parse(body)?["prompt"] as JsonObject;
+            lock (Prompts)
+                if (LastPrompt is not null)
+                    Prompts.Add(LastPrompt);
             Interlocked.Increment(ref _prompts);
         }
         var history = Pending || (Steps && Volatile.Read(ref _stepsSent) < Volatile.Read(ref _prompts)) ? new JsonObject() : ExecutionError is { } error
@@ -610,6 +649,8 @@ internal sealed class FakeComfy : IDisposable
             : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = Outputs?.DeepClone() ?? new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(
                 new JsonObject { ["filename"] = "yl-video_00001_.mp4", ["subfolder"] = "video", ["type"] = "output" }), ["animated"] = new JsonArray(true) } },
                 ["status"] = new JsonObject { ["status_str"] = "success", ["completed"] = true, ["messages"] = new JsonArray() } } };
+        if (history[PromptId]?["outputs"] is JsonObject made && Outputs is null && LastPrompt?["yl:lastsave"]?["inputs"]?["filename_prefix"]?.GetValue<string>() is { } still)
+            made["yl:lastsave"] = new JsonObject { ["images"] = new JsonArray(new JsonObject { ["filename"] = still + "_00001_.png", ["subfolder"] = "", ["type"] = "output" }) };
         var (code, reply) = path switch
         {
             "/system_stats" => (200, """{"system":{"comfyui_version":"fake"},"devices":[]}"""),
@@ -627,7 +668,7 @@ internal sealed class FakeComfy : IDisposable
             _ => (404, ""),
         };
         c.Response.StatusCode = code;
-        var bytes = path == "/view" ? Video : Encoding.UTF8.GetBytes(reply);
+        var bytes = path == "/view" ? (c.Request.QueryString["filename"]?.EndsWith(".png") == true ? Frame : Video) : Encoding.UTF8.GetBytes(reply);
         await c.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
         c.Response.Close();
     }
