@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The official LTX 2.5 now renders in one full-size pass, like the Uncensored merge, instead of a half-size pass that was upscaled and refined. Hair and fine lines in motion should smear less. Neither model needs the latent upscaler file now.
+
 ## c78d445 — 2026-12-29
 ### Desktop App
 - Video Generation has a new option, "Split long videos into shots" (off by default). With it on, a video of 10 s or more, or one with more than 3 beats, is split by the chat model into 3 to 6 s shots. Each shot starts from the last frame of the one before, and the shots are joined into one smooth video, sound included. Videos can be up to 30 s with the option on.

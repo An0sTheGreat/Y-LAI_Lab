@@ -220,7 +220,7 @@ internal static class VideoSetup
 
             var names = DownloadList(VideoGen.Models.Where(m => m.Name.Contains("audio-vae"))).Select(f => f.Name);
             Check(names.SequenceEqual(["vae/ltx-2.5-audio-vae-bf16.safetensors"]), "download names carry the folder");
-            Check(DownloadList(VideoGen.Models).Count == 5 && DownloadList(VideoGen.Models).All(f => f.Name.Contains('/')), "download list");
+            Check(DownloadList(VideoGen.Models).Count == 4 && DownloadList(VideoGen.Models).All(f => f.Name.Contains('/')), "download list");
             Check(DownloadList(VideoGen.UncensoredModels.Take(1)).Single().Name == "split/diffusion_models/ltx25_uncensored_v1.1-fp8_scaled.safetensors", "download list: the uncensored repo's folder");
         }
         finally { Directory.Delete(dir, true); }
