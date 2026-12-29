@@ -285,7 +285,7 @@ public partial class MainWindow
             var m = model.SelectedIndex == 1 ? VideoGen.Uncensored : "";
             if (m == vs.Model)
                 return;
-            vs.Model = m;
+            (vs.Model, vs.TextEncoder) = (m, ""); // a model starts on its recommended encoder
             VideoSettingsEdited(); // the tab shows it, and its checklist
             RefreshExtras(); // ready or not with this model's files
         };

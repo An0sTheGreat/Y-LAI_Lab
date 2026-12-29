@@ -23,7 +23,16 @@ public partial class MainWindow
     private FrameworkElement _vidTokenRow = null!;
     private PasswordBox _vidToken = null!;
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
-    private ComboBox _vidAspect = null!, _vidModel = null!;
+    private ComboBox _vidAspect = null!, _vidModel = null!, _vidEncoder = null!;
+
+    // The Text encoder picker: its labels for the model (its own marked recommended), the setting's choice selected.
+    private void ShowVideoEncoder()
+    {
+        var v = _settings.VideoGen;
+        var chosen = VideoGen.ModelsFor(v.Model, v.TextEncoder)[1];
+        _vidEncoder.ItemsSource = VideoGen.EncoderLabels(v.Model);
+        _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.TextEncoders.ToList().IndexOf(chosen));
+    }
     private CheckBox _vidChats = null!;
     private CheckBox _vidSplit = null!, _vidTwos = null!;
     private ProgressBar _vidProgress = null!;
@@ -212,9 +221,28 @@ public partial class MainWindow
             var model = _vidModel.SelectedIndex == 1 ? VideoGen.Uncensored : "";
             if (model == _settings.VideoGen.Model)
                 return;
-            _settings.VideoGen.Model = model;
+            (_settings.VideoGen.Model, _settings.VideoGen.TextEncoder) = (model, ""); // a model starts on its recommended encoder
+            ShowVideoEncoder();
             VideoSettingsEdited(); // the chat chip's video column shows it
             RefreshVideoSetup();
+            RefreshExtras();
+        };
+        // the text encoder: the model's recommended one ("" in the settings) or the other model's
+        _vidEncoder = new ComboBox { Tag = "VideosEncoder", Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 300,
+            ToolTip = "The text model that reads the prompt. Each video model has a recommended one; picking a model goes back to it." };
+        System.Windows.Automation.AutomationProperties.SetName(_vidEncoder, "Text encoder");
+        ShowVideoEncoder();
+        _vidEncoder.SelectionChanged += (_, _) =>
+        {
+            if (_vidEncoder.SelectedIndex < 0)
+                return;
+            var chosen = VideoGen.TextEncoders[_vidEncoder.SelectedIndex];
+            var encoder = chosen == VideoGen.RecommendedEncoder(_settings.VideoGen.Model) ? "" : chosen.Name;
+            if (encoder == _settings.VideoGen.TextEncoder)
+                return;
+            _settings.VideoGen.TextEncoder = encoder;
+            VideoSettingsEdited();
+            RefreshVideoSetup(); // the checklist follows the encoder
             RefreshExtras();
         };
         var modelSection = Section(Inline("Model", new StackPanel
@@ -222,6 +250,7 @@ public partial class MainWindow
             Children =
             {
                 _vidModel,
+                Inline("Text encoder", _vidEncoder),
                 new DockPanel { Children = { engineButtons, _vidEngineText } },
                 new DockPanel { Margin = new Thickness(0, 6, 0, 0), Children = { _vidDownload, _vidModelsText } },
                 _vidTokenRow,
@@ -540,6 +569,7 @@ public partial class MainWindow
         {
             _vidChats.IsChecked = _settings.VideoGen.ChatsCanMakeVideos;
             _vidModel.SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0;
+            ShowVideoEncoder();
             RefreshVideoSetup(); // the checklist: that model's files
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
@@ -598,7 +628,8 @@ public partial class MainWindow
         var engine = CurrentVideoEngine();
         var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there: this PC's setup stays, but doesn't block
         var model = _settings.VideoGen.Model;
-        var missing = engine is null ? VideoGen.ModelsFor(model) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model);
+        var encoder = _settings.VideoGen.TextEncoder;
+        var missing = engine is null ? VideoGen.ModelsFor(model, encoder) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model, encoder);
         _vidEngineText.Text = engine is null ? "ComfyUI: not found" : $"ComfyUI ({engine.Source}): {Path.GetDirectoryName(engine.MainPy)}";
         _vidEngineText.ToolTip = engine?.MainPy;
         _vidInstall.Visibility = engine is null ? Visibility.Visible : Visibility.Collapsed;
@@ -725,7 +756,7 @@ public partial class MainWindow
         {
             (_vidProgress.IsIndeterminate, _vidProgress.Value) = (false, 100.0 * p.DoneBytes / Math.Max(1, p.TotalBytes));
             _vidStatus.Text = $"Downloading {p.File}: {VideoGb(p.DoneBytes)} of {VideoGb(p.TotalBytes)}";
-        }), ct, _settings.VideoGen.Model);
+        }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder);
         _vidTokenRow.Visibility = Visibility.Collapsed;
     });
 

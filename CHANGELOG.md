@@ -10,6 +10,8 @@ sections without the headings show as they are.
 ### Desktop App
 - Video Generation has a new option, "Split long videos into shots" (off by default). With it on, a video of 10 s or more, or one with more than 3 beats, is split by the chat model into 3 to 6 s shots. Each shot starts from the last frame of the one before, and the shots are joined into one smooth video, sound included. Videos can be up to 30 s with the option on.
 - The shots of a joined video are kept in a folder beside it, with each shot's prompt.
+- The LTX 2.5 Uncensored merge now renders with its own settings, as its makers' example workflow does: one full-size pass, the euler sampler on the simple schedule, 8 steps. The official LTX 2.5 keeps its own two-pass schedule. The merge no longer needs the latent upscaler file.
+- New Text encoder picker below the video model on the Video Generation tab. It starts on the model's recommended encoder, marked "(recommended)", and goes back to it when you change the model.
 - New "Anime timing (on 2s)" option, on the Video Generation tab and in the chat's video settings (off by default). It holds every other frame for two, like hand-drawn anime: 12 drawings a second in a 24 fps video, with the sound unchanged. It applies to the finished video, after the shots are joined.
 
 ### Web App

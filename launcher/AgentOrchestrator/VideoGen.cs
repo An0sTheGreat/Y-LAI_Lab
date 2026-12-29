@@ -38,10 +38,13 @@ public sealed class VideoGenSettings
     public bool SplitShots { get; set; }
     // Anime timing on 2s: every other frame of the final video held for two (12 drawings a second at 24 fps), the sound unchanged.
     public bool OnTwos { get; set; }
+    // The text encoder's file name (VideoGen.TextEncoders), "" = the model's recommended one; picking a model sets it back to "".
+    public string TextEncoder { get; set; } = "";
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
-    double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression, IReadOnlyList<VideoShot>? Shots = null);
+    double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression, IReadOnlyList<VideoShot>? Shots = null,
+    string Encoder = ""); // Encoder: a text encoder's file name, "" = the model's recommended one
 // One shot of a split video (MainWindow.VideoShots.cs): its length and its own prompt.
 internal sealed record VideoShot(int Seconds, string Prompt);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
@@ -62,16 +65,29 @@ internal static class VideoGen
         new("ltx-2.5-audio-vae-bf16.safetensors", "vae", 364866540),
         new("ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors", "latent_upscale_models", 995778752),
     ];
-    // The uncensored merge (community, NSFW LoRA and a 4-step distill baked in): its own model and text encoder (Models' first two), the rest shared.
+    // The uncensored merge (community, NSFW LoRA and an 8-step distill baked in): its own model and text encoder (Models' first two), the VAEs
+    // shared; it renders in one stage (FillWorkflow), so it needs no latent upscaler.
     public const string Uncensored = "uncensored";
     public static readonly IReadOnlyList<VideoModelFile> UncensoredModels =
     [
         new("ltx25_uncensored_v1.1-fp8_scaled.safetensors", "diffusion_models", 21473651432, "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8", "592aaa11f13a7e480169455aa885f58c42d89766", "split/"),
         new("gemma4_12b_ltx25_uncensored-int8.safetensors", "text_encoders", 13157517698, "ChrisColeTech/LTX-2.5-uncensored-v1.1-FP8", "592aaa11f13a7e480169455aa885f58c42d89766", "split/"),
-        .. Models.Skip(2),
+        .. Models.Skip(2).Take(2),
     ];
     public static readonly string[] ModelNames = ["LTX 2.5", "LTX 2.5 Uncensored (community merge, NSFW)"]; // the pickers' items: index 1 = Uncensored
-    public static IReadOnlyList<VideoModelFile> ModelsFor(string model) => model == Uncensored ? UncensoredModels : Models;
+    // The text encoders either model can use (the tab's Text encoder picker), each model's own first.
+    public static readonly IReadOnlyList<VideoModelFile> TextEncoders = [Models[1], UncensoredModels[1]];
+    public static readonly string[] TextEncoderNames = ["Gemma 4 12B (LTX 2.5)", "Gemma 4 12B uncensored (community merge)"];
+    public static VideoModelFile RecommendedEncoder(string model) => (model == Uncensored ? UncensoredModels : Models)[1];
+    public static string[] EncoderLabels(string model) =>
+        [.. TextEncoders.Select((e, k) => TextEncoderNames[k] + (e == RecommendedEncoder(model) ? " (recommended)" : ""))];
+
+    // A model's files, with the chosen text encoder ("" or an unknown name: the model's own) in its encoder's place.
+    public static IReadOnlyList<VideoModelFile> ModelsFor(string model, string encoder = "")
+    {
+        var files = model == Uncensored ? UncensoredModels : Models;
+        return TextEncoders.FirstOrDefault(e => e.Name == encoder) is { } chosen && chosen != files[1] ? [files[0], chosen, .. files.Skip(2)] : files;
+    }
     public const int MinSeconds = 1;
     public const int MaxSeconds = 20;
     public const double MinMegapixels = 0.25, MaxMegapixels = 2.0;
@@ -112,9 +128,19 @@ internal static class VideoGen
         w["413:409"]!["inputs"]!["megapixels"] = ClampMegapixels(job.Megapixels);
         w["398:357"]!["inputs"]!["strength"] = ClampStrength(job.FrameStrength);
         w["398:350"]!["inputs"]!["img_compression"] = Math.Clamp(job.Compression, 0, 100);
-        var files = ModelsFor(job.Model);
+        var files = ModelsFor(job.Model, job.Encoder);
         w["398:384"]!["inputs"]!["unet_name"] = files[0].Name;
         w["398:387"]!["inputs"]!["clip_name"] = files[1].Name;
+        if (job.Model == Uncensored) // the merge's own schedule (its model card's example): one full-size stage, euler on the simple scheduler, 8 steps
+        {
+            w["398:352"]!["inputs"]!["sampler_name"] = "euler";
+            w["398:397"] = new JsonObject { ["inputs"] = new JsonObject { ["scheduler"] = "simple", ["steps"] = 8, ["denoise"] = 1.0, ["model"] = new JsonArray("398:384", 0) }, ["class_type"] = "BasicScheduler" };
+            w["398:353"]!["inputs"]!["expression"] = "a"; // the first pass at full size, not half
+            w["398:355"]!["inputs"]!["expression"] = "a";
+            w["398:369"]!["inputs"]!["av_latent"] = new JsonArray("398:344", 0); // decode the first stage: no x2 upscale and refine
+            foreach (var stage2 in new[] { "398:338", "398:340", "398:341", "398:348", "398:349", "398:368", "398:371", "398:391", "398:396" })
+                w.Remove(stage2);
+        }
         if (lastFrame) // ImageFromBatch clamps the index to the last frame the decode made
         {
             w["yl:last"] = new JsonObject { ["inputs"] = new JsonObject { ["image"] = new JsonArray("398:374", 0), ["batch_index"] = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds) * job.Fps, ["length"] = 1 }, ["class_type"] = "ImageFromBatch" };
@@ -153,10 +179,10 @@ internal static class VideoGen
     public static (int W, int H) AspectSize(string aspect) => aspect switch { "9:16" => (1080, 1920), "1:1" => (1080, 1080), _ => (1920, 1080) };
 
     // The model files no root has at their exact size.
-    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots, string model = "")
+    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots, string model = "", string encoder = "")
     {
         var roots = modelRoots.ToList();
-        return ModelsFor(model).Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
+        return ModelsFor(model, encoder).Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
     }
 
     // A link (a model moved to another drive) reports its own size, 0: look at what it points to.
@@ -337,7 +363,27 @@ internal static class VideoGen
         var un = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Uncensored), null, "p");
         Check((string)un["398:384"]!["inputs"]!["unet_name"]! == UncensoredModels[0].Name && (string)un["398:387"]!["inputs"]!["clip_name"]! == UncensoredModels[1].Name &&
             (string)w["398:384"]!["inputs"]!["unet_name"]! == Models[0].Name && (string)w["398:387"]!["inputs"]!["clip_name"]! == Models[1].Name, "fill: the uncensored model and text encoder");
-        Check(UncensoredModels.Count == 5 && UncensoredModels.Skip(2).SequenceEqual(Models.Skip(2)) && ModelsFor("") == Models && MissingModels([], Uncensored).SequenceEqual(UncensoredModels), "uncensored model list");
+        // the merge needs no latent upscaler: it renders in one stage (its own example workflow)
+        Check(UncensoredModels.Count == 4 && UncensoredModels.Skip(2).SequenceEqual(Models.Skip(2).Take(2)) && ModelsFor("") == Models && MissingModels([], Uncensored).SequenceEqual(UncensoredModels), "uncensored model list");
+        // each model's own schedule: the official distill in two stages (euler_ancestral, its sigmas, the x2 upscale and refine); the merge in one
+        // full-size stage, euler on the simple scheduler at 8 steps, as its model card's example
+        static bool Linked(JsonObject g) => g.All(n => n.Value!["inputs"]!.AsObject().All(i => i.Value is not JsonArray { Count: 2 } l || l[0] is not JsonValue v || v.TryGetValue<string>(out var id) is false || g.ContainsKey(id)));
+        Check((string)w["398:352"]!["inputs"]!["sampler_name"]! == "euler_ancestral" && w["398:397"]!["class_type"]!.GetValue<string>() == "ManualSigmas" && w.ContainsKey("398:368") &&
+            w["398:369"]!["inputs"]!["av_latent"]!.ToJsonString() == """["398:368",0]""" && (string)w["398:353"]!["inputs"]!["expression"]! == "a/2" && Linked(w), "fill: the official schedule, two stages");
+        Check((string)un["398:352"]!["inputs"]!["sampler_name"]! == "euler" && un["398:397"]!["class_type"]!.GetValue<string>() == "BasicScheduler" &&
+            (string)un["398:397"]!["inputs"]!["scheduler"]! == "simple" && (int)un["398:397"]!["inputs"]!["steps"]! == 8 && (double)un["398:397"]!["inputs"]!["denoise"]! == 1 &&
+            un["398:397"]!["inputs"]!["model"]!.ToJsonString() == """["398:384",0]""" && un["398:369"]!["inputs"]!["av_latent"]!.ToJsonString() == """["398:344",0]""" &&
+            (string)un["398:353"]!["inputs"]!["expression"]! == "a" && (string)un["398:355"]!["inputs"]!["expression"]! == "a" &&
+            new[] { "398:338", "398:340", "398:341", "398:348", "398:349", "398:368", "398:371", "398:391", "398:396" }.All(n => !un.ContainsKey(n)) && Linked(un), "fill: the merge's schedule, one stage");
+        Check(Linked(FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Uncensored), null, "p", lastFrame: true)), "fill: the merge with a last frame");
+        // the text encoder: "" is the model's recommended one; another is used and checked for in its place
+        var swapped = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Encoder: UncensoredModels[1].Name), null, "p");
+        var swappedUn = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Uncensored, Encoder: Models[1].Name), null, "p");
+        Check((string)swapped["398:387"]!["inputs"]!["clip_name"]! == UncensoredModels[1].Name && (string)swappedUn["398:387"]!["inputs"]!["clip_name"]! == Models[1].Name &&
+            (string)FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Encoder: "not a file"), null, "p")["398:387"]!["inputs"]!["clip_name"]! == Models[1].Name, "fill: the chosen text encoder");
+        Check(ModelsFor("", UncensoredModels[1].Name).Select(m => m.Name).SequenceEqual([Models[0].Name, UncensoredModels[1].Name, .. Models.Skip(2).Select(m => m.Name)]) &&
+            MissingModels([], Uncensored, Models[1].Name)[1] == Models[1] && TextEncoders.Count == 2 && RecommendedEncoder(Uncensored) == UncensoredModels[1] && RecommendedEncoder("") == Models[1] &&
+            EncoderLabels("").SequenceEqual([TextEncoderNames[0] + " (recommended)", TextEncoderNames[1]]) && EncoderLabels(Uncensored)[1].EndsWith("(recommended)"), "text encoders");
 
         var dir = Directory.CreateTempSubdirectory("ao-video-").FullName;
         try

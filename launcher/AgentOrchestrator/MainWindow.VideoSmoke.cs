@@ -595,6 +595,22 @@ public partial class MainWindow
             if (splitHigh != 30 || seconds.Text != "20" || _settings.VideoGen.Seconds != 20 || _settings.VideoGen.SplitShots)
                 return Fail($"switch off clamps: on 40 -> {splitHigh}, off: box {seconds.Text}, setting {_settings.VideoGen.Seconds}, split {_settings.VideoGen.SplitShots}");
 
+            // text encoder: each model starts on its recommended one; another is kept as its file name until the model changes
+            var modelBox = Find<ComboBox>("VideosModel")!;
+            var encoderBox = Find<ComboBox>("VideosEncoder")!;
+            var modelBefore = _settings.VideoGen.Model;
+            modelBox.SelectedIndex = 1;
+            var unLabels = encoderBox.Items.Cast<string>().ToList();
+            var unPicked = (encoderBox.SelectedIndex, _settings.VideoGen.TextEncoder);
+            encoderBox.SelectedIndex = 0;
+            var chosenOther = _settings.VideoGen.TextEncoder;
+            modelBox.SelectedIndex = 0;
+            var backTo = (encoderBox.SelectedIndex, _settings.VideoGen.TextEncoder, encoderBox.Items.Cast<string>().First());
+            _settings.VideoGen.Model = modelBefore;
+            if (!unLabels[1].EndsWith("(recommended)") || unLabels[0].EndsWith("(recommended)") || unPicked != (1, "") || chosenOther != VideoGen.Models[1].Name ||
+                backTo != (0, "", VideoGen.TextEncoderNames[0] + " (recommended)"))
+                return Fail($"text encoder: merge labels {string.Join(" / ", unLabels)}, picked {unPicked}, other {chosenOther}, back {backTo}");
+
             // on 2s: the tab's checkbox is the setting, which the chat chip shows too
             var twos = Find<CheckBox>("VideosOnTwos")!;
             twos.IsChecked = true;

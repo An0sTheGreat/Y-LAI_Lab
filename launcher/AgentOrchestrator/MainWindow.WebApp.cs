@@ -815,7 +815,8 @@ public partial class MainWindow
         if (videoModel is not null || videoMp is not null || videoSeconds is not null || videoChats is not null)
         {
             var v = _settings.VideoGen;
-            v.Model = videoModel ?? v.Model;
+            if (videoModel is not null && videoModel != v.Model)
+                (v.Model, v.TextEncoder) = (videoModel, ""); // a model starts on its recommended encoder
             v.Megapixels = videoMp is { } mp ? VideoGen.ClampMegapixels(mp) : v.Megapixels;
             v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)) : v.Seconds;
             v.ChatsCanMakeVideos = videoChats ?? v.ChatsCanMakeVideos;
