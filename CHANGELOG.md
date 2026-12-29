@@ -6,6 +6,14 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Video Generation has a new option, "Split long videos into shots" (off by default). With it on, a video of 10 s or more, or one with more than 3 beats, is split by the chat model into 3 to 6 s shots. Each shot starts from the last frame of the one before, and the shots are joined into one smooth video, sound included. Videos can be up to 30 s with the option on.
+- The shots of a joined video are kept in a folder beside it, with each shot's prompt.
+
+### Web App
+- With the shots option on, the phone app's videos can also be up to 30 s.
+
 ## 9c446c2 — 2026-12-29
 ### Desktop App
 - Video Generation has a Mode toggle: Fast (the original settings) or Quality, which keeps the first frame's character and style for longer. Picking one sets the two new sliders, First frame strength and Compression, and you can adjust both yourself.
