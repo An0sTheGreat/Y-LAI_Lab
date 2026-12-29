@@ -615,7 +615,7 @@ public partial class MainWindow
         }
         menu.Items.Add(new Separator { Style = (Style)FindResource("MenuSeparator") });
         menu.Items.Add(PresetItem(archived ? "Unarchive" : "Archive", () => StoreChange(() => _store.Archive(entry.Id, !archived))));
-        menu.Items.Add(PresetItem("Delete…", () => DeleteChat(entry), entry.Id != RunningId));
+        menu.Items.Add(PresetItem("Delete…", () => DeleteChat(entry), !RunningIds.Contains(entry.Id)));
         return menu;
     }
 
@@ -657,7 +657,7 @@ public partial class MainWindow
     // The open chat is closed first (its view emptied); refused for the chat a reply or run is using.
     private void DeleteChat(Entry entry)
     {
-        if (entry.Id == RunningId)
+        if (RunningIds.Contains(entry.Id))
         {
             Toast("Stop its reply or run first", "#F7C873");
             return;

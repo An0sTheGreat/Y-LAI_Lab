@@ -235,11 +235,11 @@ public partial class MainWindow
             c.Send.IsEnabled = !runActive && _workflowRoot is not null && hasInput && !away;
             c.Send.Visibility = hasInput ? Visibility.Visible : Visibility.Collapsed;
             c.Send.ToolTip = mine ? "Interrupt (Enter): stops the reply and sends this, then it carries on; Ctrl+Enter steers it in instead"
-                : Queues ? "Queue (Enter): sent when the current reply finishes" : "Send (Enter)";
+                : Queues(c) ? "Queue (Enter): sent when the current reply finishes" : "Send (Enter)";
             // The status sits beside the stop square (top row); the bottom row keeps only the idle hint.
             var queued = QueueOf(c).Count > 0 ? $" {QueueOf(c).Count} queued." : "";
             var status = runActive ? $"A project run is using the models; {(c.IsCode ? "Code" : "chat")} is available when it finishes."
-                : mine ? "Replying…" + queued : _chatBusy ? $"{(_turn.IsCode == c.IsCode ? (c.IsCode ? "Another conversation's" : "Another chat's") : c.IsCode ? "A chat" : "A Code")} reply is using the models;" + queued
+                : mine ? "Replying…" + queued : WaitsForSlot(c) && QueueOf(c).Count > 0 ? "Waiting for a free slot…" : _chatBusy ? $"{(_turn.IsCode == c.IsCode ? (c.IsCode ? "Another conversation's" : "Another chat's") : c.IsCode ? "A chat" : "A Code")} reply is using the models;" + queued
                 : "";
             // A model loading (Strata starting: a turn waiting for it, a start after a picture, the pill's; Load models; a turn's own
             // model load): a spinner and what loads in the box
@@ -827,6 +827,8 @@ public partial class MainWindow
     private void NewChat_Click(object sender, RoutedEventArgs e)
     {
         EndCall(); // another conversation: the call's chat is left as saved
+        if (MultiReplyOn && TurnOf(_chat) is { } shown)
+            Use(shown); // the reply on screen parks, whichever turn was current
         if (ChatTurnShown)
             ParkChatTurn();
         ShowView(chat: true);
@@ -1030,7 +1032,7 @@ public partial class MainWindow
             Toast("Wait for the model to finish loading", "#F7C873");
             return false;
         }
-        if ((_chatBusy && !rerun) || _process is not null || _workflowRoot is null || !SaveWorkerEditsFirst() || !RuntimeReady()) // a re-run: still busy from its turn
+        if ((_chatBusy && !rerun && !CanRunAlongside(c, role)) || _process is not null || _workflowRoot is null || !SaveWorkerEditsFirst() || !RuntimeReady()) // a re-run: still busy from its turn
             return false;
         var skipped = new List<string>();
         if (!SyncCustomWorkers(skipped))
@@ -1135,6 +1137,7 @@ public partial class MainWindow
         }
         var completed = false;
         string? rerunTool = null;
+        var latest = _turnId; // a turn started after this one's end began is its follow-up (others may have started meanwhile in Multi)
         try
         {
             DrainLines();
@@ -1150,13 +1153,13 @@ public partial class MainWindow
         {
             // An exception after the process ended must not leave the app busy (unless a newer turn already started). A
             // re-run stays busy (no "Ready", no new-reply dot, no other turn in between) until it starts or is refused.
-            if (_chatBusy && _turnId == turn && rerunTool is null)
+            if ((t.Busy || _chatBusy && _turns.Count == 0) && _turnId == latest && rerunTool is null)
                 SetChatBusy(false);
             RefreshCodeFolder(); // a folder change during the turn takes effect now that its history is saved
-            if (_turnId == turn && rerunTool is null)
+            if (_turnId == latest && rerunTool is null)
                 AfterTurn(completed); // the next queued message, or the queue back into the input
         }
-        if (rerunTool is null || _turnId != turn)
+        if (rerunTool is null || _turnId != latest)
             return completed;
         var ran = false;
         try
@@ -1167,7 +1170,7 @@ public partial class MainWindow
         {
             // refused at its checks (a model loading, worker edits not saved, no runtime, ...): no turn started, so the
             // message stays with what arrived and a note, as a turn that ended without a reply, and the queue goes on
-            if (_turnId == turn)
+            if (_turnId == latest || MultiReplyOn && t.Busy) // Multi: others may have started meanwhile; still busy = not re-run
             {
                 Use(t); // only then: a newer turn (one started while the re-run's end waited on a dialog) stays current
                 FinishChatTurn(0, false, $"{rerunTool} was turned on, but the message could not run again.");
@@ -1610,6 +1613,8 @@ public partial class MainWindow
         _turns.Remove(_cur);
         if (busy)
             _turns.Add(_cur);
+        if (!busy && _turns.Count == 0 && _process is null)
+            StopPump(); // the last reply ended (a refused re-run's too): the pump stops with it
         if (!busy)
             EndRunningCommand(); // a turn that ended mid-command: no timer left ticking
         if (!busy)

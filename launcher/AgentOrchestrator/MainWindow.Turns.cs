@@ -60,6 +60,39 @@ public partial class MainWindow
     private ChatTurn? TurnOf(Conversation c) => _turns.FirstOrDefault(t => t.Conv == c);
     private void Use(ChatTurn t) => _cur = t;
 
+    internal Func<string, bool>? AlongsideWorkerHook; // --multi-reply-smoke: stands in for BasaltWorker in the gate
+
+    // Multi: a reply in c on role can start while others run, each on Basalt, up to its slot count, with nothing else holding the
+    // models (a project run, a load, a call, Remote, a picture or video, Tandem/Dual/Tri).
+    private bool CanRunAlongside(Conversation c, string role)
+    {
+        var basalt = AlongsideWorkerHook ?? BasaltWorker;
+        return MultiReplyOn && BasaltSlots > 1 && basalt(role) && _turns.All(t => basalt(t.Role)) && TurnOf(c) is null
+            && !(c.IsCode && _turns.Any(t => t.Conv.IsCode)) && _settings.WorkflowMode == "solo" && !InCall && !InRemote
+            && _process is null && _loadingRole is null && !ImageBusy && !VideoBusy && _turns.Count < BasaltSlots;
+    }
+
+    // Multi with every slot taken: a message to a conversation with no reply of its own waits ("Waiting for a free slot…").
+    private bool WaitsForSlot(Conversation c) => MultiReplyOn && BasaltSlots > 1 && _turns.Count >= BasaltSlots && TurnOf(c) is null;
+
+    // The saved conversations replies (and a project run) are using: none of them can be deleted meanwhile. RunningId for each
+    // running turn, and the current one's as before.
+    private IReadOnlySet<string> RunningIds
+    {
+        get
+        {
+            var (prev, ids) = (_cur, new HashSet<string>());
+            foreach (var t in _turns.Append(prev).Distinct().ToList())
+            {
+                Use(t);
+                if (RunningId is { } id)
+                    ids.Add(id);
+            }
+            Use(prev);
+            return ids;
+        }
+    }
+
     // a reply is running, or the lock is held
     private bool _chatBusy { get => _busyHeld || _turns.Any(t => t.Busy); set => _busyHeld = value; }
 

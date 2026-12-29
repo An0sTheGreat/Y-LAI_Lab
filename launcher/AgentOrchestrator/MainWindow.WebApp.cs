@@ -923,7 +923,7 @@ public partial class MainWindow
     {
         if (_store.Get(id) is null)
             return (404, new { error = "No such conversation" });
-        if (id == RunningId)
+        if (RunningIds.Contains(id))
             return (409, new { error = "Stop its reply or run first" });
         DeleteChatNow(id);
         return (200, new { ok = true });

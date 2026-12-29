@@ -34,7 +34,8 @@ public partial class MainWindow
     private int _basaltStopping; // stops in flight: a probe then sees a server that is about to end
     internal static bool NoBasaltWatch; // smokes: no background looks for a Basalt started elsewhere (App sets it)
     private int _basaltSlots = 1; // replies Basalt runs at once: 1, or in Multi its /metrics slot count (at most Basalt.MaxReplies)
-    internal int BasaltSlots => _basaltSlots;
+    internal int? BasaltSlotsHook; // --multi-reply-smoke: a slot count that Basalt being off doesn't reset
+    internal int BasaltSlots => BasaltSlotsHook ?? _basaltSlots;
     private bool MultiReplyOn => !_settings.BasaltOneAtATime; // Replies at once: Multi
 
     private string BasaltModelsDir => _settings.BasaltModelsDir.Trim() is { Length: > 0 } dir ? dir : Basalt.DefaultModelsDir;

@@ -1,11 +1,13 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 
 namespace AgentOrchestrator;
 
 // --multi-reply-smoke: replies through a stand-in engine (an orchestrator.py that prints events), checked per chat.
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
 // M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
+// 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). M2, M3, G3: side by side (SideBySideCheck).
 public partial class MainWindow
 {
     internal async Task<bool> MultiReplySmoke()
@@ -36,13 +38,161 @@ public partial class MainWindow
                 return Fail("M0", $"the saved history: {System.Text.Json.JsonSerializer.Serialize(_chatConv is null ? null : _store.Get(_chatConv.Id)?.Messages)}");
             if (_chatBusy || _turns.Count != 0)
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
-            return ReplyQueuesCheck() is not { } why || Fail("M1", why);
+            if (ReplyQueuesCheck() is { } why)
+                return Fail("M1", why);
+            if ((TurnSwitchCheck() ?? await SideBySideCheck(engine)) is { } failed)
+            {
+                Console.Error.WriteLine($"multi-reply-smoke: {failed}");
+                return false;
+            }
+            return true;
         }
         finally
         {
             (_workflowRoot, _projectPath) = (root, project);
             if (placeholder)
                 File.Delete(LauncherLogic.LlamaServerPath);
+        }
+    }
+
+    // 4a: a tick whose first turn's drain ends it and starts another leaves that one current, not the one current before.
+    // 4b: two replies end one after the other: the pump runs until the last has ended, then stops. Returns "check: why not".
+    private string? TurnSwitchCheck()
+    {
+        var prev = _cur;
+        var (a, b, c) = (new ChatTurn { Busy = true, Conv = _chat }, new ChatTurn { Busy = true, Conv = _chat }, new ChatTurn { Busy = true, Conv = _chat });
+        try
+        {
+            _turns.AddRange([b, a]);
+            Use(a);
+            EachTurn(() =>
+            {
+                if (_cur == b) // b's drain: b ends and c starts
+                {
+                    _turns.Remove(b);
+                    _turns.Add(c);
+                    Use(c);
+                }
+            });
+            if (_cur != c)
+                return $"4a: after the tick the current turn is {(_cur == a ? "A" : _cur == b ? "B" : "another")}, not the one B's end started";
+            _turns.Remove(c);
+            _turns.Add(b);
+            StartPump();
+            Use(a);
+            SetChatBusy(false);
+            if (!_pump.IsEnabled || !_quiet.IsEnabled)
+                return "4b: the pump stopped while B still runs";
+            Use(b);
+            SetChatBusy(false);
+            if (_pump.IsEnabled || _quiet.IsEnabled)
+                return "4b: the pump ticks on after the last reply ended";
+            return null;
+        }
+        finally
+        {
+            _turns.RemoveAll(t => t == a || t == b || t == c);
+            Use(prev);
+            StopPump();
+        }
+    }
+
+    // M2: two chats' replies at once in Multi (a stand-in Basalt worker, 3 slots): B starts while A runs, B is released first,
+    // and each saved chat holds only its own message and reply. M3: a third starts; a fourth waits for a free slot (its row and
+    // hint say so) and starts when one ends. G3: in Single a second chat's send queues as today and goes when the first ends.
+    // The engine waits for a go-file per message ("Hello W" waits for go-W) and replies "Reply W1". Returns "check: why not".
+    private async Task<string?> SideBySideCheck(string engine)
+    {
+        var script = LauncherLogic.EngineFile(engine, "orchestrator.py");
+        var dir = Path.GetDirectoryName(script)!;
+        File.WriteAllText(script, "import json, os, sys, time\n" +
+            "def ev(**e): print('@@AO ' + json.dumps(e), flush=True)\n" +
+            "req = open(sys.argv[sys.argv.index('--chat') + 1], encoding='utf-8').read()\n" +
+            "k = next(x for x in 'UVWXYZ' if 'Hello ' + x in req)\n" +
+            "go = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'go-' + k)\n" +
+            "while not os.path.exists(go): time.sleep(0.05)\n" +
+            "ev(e='delta', role='planner', kind='text', text='Reply ' + k + '1')\nev(e='chat_reply', role='planner', text='Reply ' + k + '1')\n");
+        var (oneAtATime, slots, hook, mode) = (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode);
+        var ids = new Dictionary<char, string>();
+        async Task<bool> Until(Func<bool> done)
+        {
+            for (var i = 0; i < 300 && !done(); i++)
+                await Task.Delay(50);
+            return done();
+        }
+        async Task<bool> Start(char k) // a new chat, "Hello k" sent from its composer: true when its reply started
+        {
+            NewChat_Click(this, new RoutedEventArgs());
+            ChatInput.Text = $"Hello {k}";
+            SendOrQueue(_chat);
+            var view = _chat;
+            if (!await Until(() => TurnOf(view)?.Process is not null))
+                return false;
+            ids[k] = _chatConv!.Id;
+            return true;
+        }
+        void Go(char k) => File.WriteAllText(Path.Combine(dir, "go-" + k), "");
+        static IEnumerable<TextBlock> Texts(DependencyObject d) => LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()
+            .SelectMany(k => k is TextBlock t ? [t] : Texts(k));
+        string? Saved(char k) => _store.Get(ids[k])?.Messages is [{ Role: "user" } user, { Role: "assistant" } reply] && user.Content.StartsWith($"Hello {k}")
+            && reply.Content == $"Reply {k}1" ? null : System.Text.Json.JsonSerializer.Serialize(_store.Get(ids[k])?.Messages);
+        try
+        {
+            (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode) = (false, 3, _ => true, "solo");
+            if (!await Start('W'))
+                return "M2: A's reply did not start";
+            if (!await Start('X') || _turns.Count != 2)
+                return $"M2: B's reply did not start beside A's ({_turns.Count} running)";
+            if (!await Start('Y') || _turns.Count != 3)
+                return $"M3: a third reply did not start ({_turns.Count} running)";
+            NewChat_Click(this, new RoutedEventArgs());
+            ChatInput.Text = "Hello Z";
+            SendOrQueue(_chat);
+            var waiting = _chat;
+            RefreshChatInput();
+            if (_turns.Count != 3 || TurnOf(waiting) is not null || _chatQueue.Count != 1)
+                return $"M3: the fourth did not queue ({_turns.Count} running, {_chatQueue.Count} queued)";
+            if (!Texts(ChatQueueList).Any(t => t.Text == "Waiting for a free slot…") || _chat.Busy.Text != "Waiting for a free slot…")
+                return $"M3: the fourth's row and hint say [{string.Join(", ", Texts(ChatQueueList).Select(t => t.Text))}] and \"{_chat.Busy.Text}\"";
+            Go('X');
+            if (!await Until(() => TurnOf(waiting)?.Process is not null))
+                return $"M3: the fourth did not start when B ended ({_turns.Count} running, {_chatQueue.Count} queued)";
+            ids['Z'] = _chatConv!.Id;
+            foreach (var k in "WYZ")
+                Go(k);
+            if (!await Until(() => !_chatBusy))
+                return $"M2: {_turns.Count} replies still running";
+            foreach (var k in "WXYZ")
+                if (Saved(k) is { } saved)
+                    return $"{(k == 'Z' ? "M3" : "M2")}: chat {k} saved {saved}";
+
+            _settings.BasaltOneAtATime = true; // G3: Single
+            if (!await Start('U'))
+                return "G3: the first reply did not start in Single";
+            NewChat_Click(this, new RoutedEventArgs());
+            ChatInput.Text = "Hello V";
+            SendOrQueue(_chat);
+            var second = _chat;
+            if (_turns.Count != 1 || TurnOf(second) is not null || _chatQueue.Count != 1 || !Texts(ChatQueueList).Any(t => t.Text == "Queued"))
+                return $"G3: in Single the second send did not queue ({_turns.Count} running, {_chatQueue.Count} queued)";
+            Go('U');
+            if (!await Until(() => TurnOf(second)?.Process is not null))
+                return "G3: the queued message did not go when the first reply ended";
+            ids['V'] = _chatConv!.Id;
+            Go('V');
+            if (!await Until(() => !_chatBusy))
+                return "G3: the second reply did not end";
+            var single = Saved('U') ?? Saved('V');
+            return single is null ? null : $"G3: saved {single}";
+        }
+        finally
+        {
+            foreach (var k in "UVWXYZ")
+                Go(k); // nothing left waiting
+            await Until(() => !_chatBusy);
+            (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode) = (oneAtATime, slots, hook, mode);
+            foreach (var k in "UVWXYZ")
+                File.Delete(Path.Combine(dir, "go-" + k));
         }
     }
 

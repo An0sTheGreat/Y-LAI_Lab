@@ -22,8 +22,8 @@ public partial class MainWindow
 
     private List<QueuedMessage> QueueOf(Conversation c) => c.IsCode ? _codeQueue : _chatQueue;
 
-    // While this is true, Send queues instead of sending.
-    private bool Queues => _chatBusy;
+    // While this is true, Send in c queues instead of sending: c has a reply running, or another does and c's can't run beside it.
+    private bool Queues(Conversation c) => TurnOf(c) is not null || _chatBusy && !CanRunAlongside(c, TargetOf(c)?.Role ?? "");
 
     private bool _resuming; // set while SendQueued sends a Resumes message: ForModel adds the interrupted note to its request
     private Action<Conversation, QueuedMessage>? _sendQueuedHook; // --ui-smoke: stands in for SendQueued's send
@@ -80,7 +80,7 @@ public partial class MainWindow
         if (RunLocalCommand(c, remote))
             return;
         var behind = QueueOf(c).Count > 0;
-        if (!Queues && !behind)
+        if (!Queues(c) && !behind)
         {
             Send(c);
             return;
@@ -93,7 +93,7 @@ public partial class MainWindow
         attachments.Clear();
         c.Input.Clear();
         RefreshAttachments(c);
-        var running = Queues && c == _turn && !IsCommand(typed);
+        var running = Queues(c) && c == _turn && !IsCommand(typed);
         if (running && steers && _turnSteers && _chatProcess is not null)
         {
             QueueOf(c).Add(item);
@@ -107,7 +107,7 @@ public partial class MainWindow
         }
         QueueOf(c).Add(item);
         RefreshQueue(c);
-        if (!Queues)
+        if (!Queues(c))
             Dispatcher.InvokeAsync(SendQueued, DispatcherPriority.Background);
     }
 
@@ -120,7 +120,7 @@ public partial class MainWindow
         foreach (var item in QueueOf(c))
         {
             var steering = _steering.Values.Any(s => s.Item == item);
-            var label = new TextBlock { Text = steering ? "Steering…" : "Queued", FontSize = 11, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var label = new TextBlock { Text = steering ? "Steering…" : WaitsForSlot(c) ? "Waiting for a free slot…" : "Queued", FontSize = 11, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             label.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             var files = item.Attachments.Count switch { 0 => "", 1 => "  · 1 attachment", var n => $"  · {n} attachments" };
             var text = new TextBlock { Text = (item.Text.Length > 0 ? item.Text.ReplaceLineEndings(" ") : "(attachments)") + files, FontSize = 12,
@@ -256,7 +256,7 @@ public partial class MainWindow
             CallFire(CallEvent.Done);
     }
 
-    // RunTurn's end (only the latest turn's). Completed: send the next queued message once the dispatcher is idle (after the
+    // RunTurn's end (any turn's, unless its end started a follow-up). Completed: send the next queued message once the dispatcher is idle (after the
     // turn's own saving); otherwise every queued message goes back into its input.
     // An interruption goes first, the queue stays behind it; it carries the interrupted note unless the turn completed anyway.
     // One whose Code turn ended parked (its conversation was left) stays with it: back in its input when it is opened again.
@@ -308,7 +308,8 @@ public partial class MainWindow
 
     private void SendQueued()
     {
-        if (_sendingQueued || _chatBusy)
+        var alongside = _chatBusy; // Multi: other replies run; only a view whose reply can run beside them sends
+        if (_sendingQueued || alongside && !CanRunAlongside(_chat, ChatTarget()?.Role ?? "") && !CanRunAlongside(_code, CodeTarget()?.Role ?? ""))
             return;
         if (_workflowRoot is null)
         {
@@ -332,7 +333,7 @@ public partial class MainWindow
             foreach (var c in _turn.IsCode ? new[] { _code, _chat } : [_chat, _code])
             {
                 var queue = QueueOf(c);
-                if (queue.Count == 0)
+                if (queue.Count == 0 || alongside && !CanRunAlongside(c, TargetOf(c)?.Role ?? ""))
                     continue;
                 var next = queue[0];
                 queue.RemoveAt(0);
@@ -356,7 +357,7 @@ public partial class MainWindow
                 {
                     _resuming = false;
                 }
-                if (_chatBusy)
+                if (alongside ? TurnOf(c) is not null : _chatBusy) // it started
                     return;
                 queue.Insert(0, next);
                 Unqueue(c);

@@ -885,7 +885,9 @@ public partial class MainWindow : Window
             try { act(); }
             finally
             {
-                if (_cur == t)
+                if (_cur != t)
+                    prev = _cur; // the tick moved on (a turn that ended in it started the next): that one stays current
+                else if (_turns.Contains(prev) || !running.Contains(prev)) // never one that ended in this tick
                     Use(prev);
             }
         }
