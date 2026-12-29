@@ -12,6 +12,10 @@ sections without the headings show as they are.
 - The Video Generation tab's settings column is regrouped and calmer. The model, text encoder, engine and model files fold into one status line, which opens by itself when something is missing. The negative prompt folds into the prompt box. Duration and frame rate have − and + buttons, Aspect is three buttons, and the VRAM estimate is a coloured bar. Fast/Quality shows its two values on one line, with the sliders under Fine-tune. Split into shots and Anime timing are switches. Generate stays at the bottom while the column scrolls.
 - The first-frame box shows the picture's thumbnail, with Replace and ✕. You can drop a picture on it (or anywhere on the page) or click it to browse. It lights up while a picture is dragged over the page.
 
+### Web App
+- The Video screen has the desktop tab's new grouping, and its settings: video model, text encoder, Split into shots, Anime timing, and Fast/Quality with its two sliders. The first-frame box takes a dropped picture or a tap to browse.
+- On an iPad or a computer, the Video screen matches the desktop: the settings on the left, the video on the right with the gallery under it.
+
 ## c78d445 — 2026-12-29
 ### Desktop App
 - Video Generation has a new option, "Split long videos into shots" (off by default). With it on, a video of 10 s or more, or one with more than 3 beats, is split by the chat model into 3 to 6 s shots. Each shot starts from the last frame of the one before, and the shots are joined into one smooth video, sound included. Videos can be up to 30 s with the option on.
