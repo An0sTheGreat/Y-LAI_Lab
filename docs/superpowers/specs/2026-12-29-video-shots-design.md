@@ -61,7 +61,8 @@ splitting.
 
 ### Settings and UI
 
-- `VideoGenSettings.SplitShots` (bool, default true). A checkbox on the tab, "Split long videos into shots", below the Mode
+- `VideoGenSettings.SplitShots` (bool, default **false**). Shots are an option beside today's video generation, not a
+  replacement (owner, 2026-12-29): with the switch off, every path renders exactly as it does today. A checkbox on the tab, "Split long videos into shots", below the Mode
   row. Its tooltip gives the rule (10 s or more, or more than 3 beats; shots of 4 to 6 s).
 - The longest video goes from 20 s to 30 s when SplitShots is on (owner's decision, 2026-12-29): five 6 s shots. One
   shot stays capped at 20 s, a VRAM limit. The tab's Duration field, `VideoGen.MaxSeconds`, the phone app's limits and
@@ -140,12 +141,12 @@ Who calls it:
 
 - Approach B. Split when the video is 10 s or more or has more than 3 beats. Seamless joining is wanted. The prompter skill
   and the general video tool stay as they are. Best quality is deferred. With splitting on, the maximum is 30 s.
+  Splitting is an option, off by default; today's generation stays as it is.
 
 ## Calls made in this design (for the owner to check)
 
-- Shots are 3 to 6 s (4 to 6 preferred), with 2 to 5 per video. Videos under 6 s are never split. The split is on by
-  default and can be switched off. With the tab's default Duration of 10 s, every default render splits, which follows
-  the owner's rule.
+- Shots are 3 to 6 s (4 to 6 preferred), with 2 to 5 per video. Videos under 6 s are never split. With the switch on
+  and the tab's default Duration of 10 s, every render splits, which follows the owner's rule.
 - Jobs queued during a render are planned after it ends, so the text model and ComfyUI never share the GPU.
 - A joined video's sidecar keeps the original prompt, so reuse plans the shots again.
 - Jobs other PCs send to this one render unsplit.
