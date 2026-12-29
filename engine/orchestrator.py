@@ -4631,6 +4631,70 @@ def chat_title(config: dict[str, Any], role: str, messages: list[dict[str, str]]
     return line[:60].rstrip(" .:;,")
 
 
+SHOT_MIN, SHOT_MAX, SHOTS_MAX = 3, 6, 5  # a video's shots: 3 to 6 s each, at most 5
+SPLIT_NEVER_UNDER = 6  # seconds: a shorter video is one shot whatever its beats
+VIDEO_MAX_SPLIT_SECONDS = 30  # generate_video's cap with shots on (one shot stays VIDEO_MAX_SECONDS)
+SPLIT_PROMPT = (
+    "You split one video prompt into shots for an image-to-video model that keeps a character best in short clips. "
+    "A beat is one change the viewer can see: an action, a reaction, a camera arrival.\n"
+    "If the duration is under 10 seconds and the prompt has 3 beats or fewer, return one shot: the whole duration, the prompt unchanged.\n"
+    "Otherwise make 2 to 5 shots of 3 to 6 whole seconds each (4 to 6 preferred) whose seconds add up exactly to the duration. "
+    "Keep the beats in their order; never add or drop one.\n"
+    "Each shot's prompt opens with the original prompt's style description and its description of the subject and the "
+    "scene, copied word for word. Then it describes only that shot's beats, starting where the previous shot ended: a shot "
+    "after the first describes the subject as it stands at that moment (its pose and place), not as the first frame showed it. "
+    "End each shot's prompt with one sentence on its sound.\n"
+    'Reply with a JSON array only, like [{"seconds": 5, "prompt": "..."}]: no other text.')
+
+
+def parse_shots(text: str, prompt: str, seconds: int) -> list[dict[str, Any]]:
+    """The shots a split reply gives, their seconds clamped to SHOT_MIN..SHOT_MAX and corrected to add up to `seconds`.
+    One shot with the original prompt when the reply holds one item, none usable, too many, or can't reach the total."""
+    one = [{"seconds": seconds, "prompt": prompt}]
+    start, end = text.find("["), text.rfind("]")
+    try:
+        items = json.loads(text[start:end + 1]) if 0 <= start < end else []
+    except ValueError:
+        items = []
+    shots = [{"seconds": i["seconds"], "prompt": i["prompt"].strip()} for i in items if isinstance(i, dict)
+             and type(i.get("seconds")) is int and isinstance(i.get("prompt"), str) and i["prompt"].strip()] if isinstance(items, list) else []
+    if len(shots) < 2 or len(shots) > SHOTS_MAX:
+        return one
+    for s in shots:
+        s["seconds"] = min(max(s["seconds"], SHOT_MIN), SHOT_MAX)
+    diff = seconds - sum(s["seconds"] for s in shots)
+    for s in reversed(shots):  # spread the difference from the last shot back, each staying in range
+        step = min(max(diff, SHOT_MIN - s["seconds"]), SHOT_MAX - s["seconds"])
+        s["seconds"] += step
+        diff -= step
+    return one if diff else shots
+
+
+def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int) -> list[dict[str, Any]]:
+    """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
+    seconds, and when the model fails (the reason is printed)."""
+    global EVENTS
+    one = [{"seconds": seconds, "prompt": prompt}]
+    if seconds < SPLIT_NEVER_UNDER:
+        return one
+    messages = [{"role": "system", "content": SPLIT_PROMPT}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
+    events, EVENTS = EVENTS, False
+    try:
+        client, sampling = role_settings(config, role)
+        model = client.ensure_model(role, False)
+        sampling = {**sampling, "max_tokens": 4000, "temperature": 0.2, "enable_thinking": False}
+        text = answer_text(client.complete(model, messages, sampling))
+    except (WorkflowError, OSError, ValueError) as error:
+        print(f"Shots: planning failed, rendering one shot: {error}")
+        return one
+    finally:
+        EVENTS = events
+    shots = parse_shots(text, prompt, seconds)
+    if len(shots) == 1:
+        print("Shots: one shot (the plan kept the prompt whole or was unusable)")
+    return shots
+
+
 SUGGEST_PROMPT = ("Write the message the user is most likely to send next: a few words to one sentence, in the user's own voice "
                   "(for example: Add unit tests for the cache class). Reply with that message only: no quotes, no explanation.")
 SUGGEST_MAX = 150  # characters; a longer line is no suggestion
