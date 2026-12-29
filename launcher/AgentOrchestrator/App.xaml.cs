@@ -362,6 +362,7 @@ public partial class App : Application
     {
         Basalt.Spawn = (_, _, _) => Task.FromResult(-1);
         Basalt.Probe = _ => Task.FromResult((0, ""));
+        Basalt.Metrics = _ => Task.FromResult((0, ""));
         (Basalt.Leftovers, Basalt.Kill) = (() => [], _ => { });
         AgentOrchestrator.MainWindow.NoBasaltWatch = true;
     }

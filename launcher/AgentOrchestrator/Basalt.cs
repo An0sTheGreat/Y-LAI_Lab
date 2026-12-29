@@ -50,6 +50,18 @@ internal static class Basalt
         catch (Exception x) when (x is HttpRequestException or OperationCanceledException or IOException) { return (0, ""); }
     };
 
+    public const int MaxReplies = 5; // Multi's --max-running, and the most replies at once
+    // GET /metrics on 127.0.0.1 -> (status, body), as Probe.
+    public static Func<int, Task<(int Status, string Body)>> Metrics = async port =>
+    {
+        try
+        {
+            using var reply = await Http.GetAsync($"http://127.0.0.1:{port}/metrics");
+            return ((int)reply.StatusCode, await reply.Content.ReadAsStringAsync());
+        }
+        catch (Exception x) when (x is HttpRequestException or OperationCanceledException or IOException) { return (0, ""); }
+    };
+
     // The Basalt servers running (one started by hand, or by an AO that has since quit): basalt.exe and its vision helper. The
     // bench and probe tools are left alone.
     public static Func<IReadOnlyList<(int Pid, string Name)>> Leftovers = () =>
@@ -369,8 +381,7 @@ internal static class Basalt
         var args = new List<string> { "serve", "--model", pack, "--port", port.ToString(), "--max-context", context.ToString(), "--kv", KvAll.Contains(KvChoice(kv)) ? KvChoice(kv) : "int8", "--fit-max-tokens" };
         if (kvResident > 0)
             args.AddRange(["--kv-resident", kvResident.ToString()]);
-        if (oneAtATime)
-            args.AddRange(["--max-running", "1"]);
+        args.AddRange(["--max-running", oneAtATime ? "1" : MaxReplies.ToString()]); // Single or Multi; since 0.7.2 none also means 1
         if (spec > 0)
             args.AddRange(["--spec", spec.ToString()]);
         args.AddRange(["--vision", vision ? "dynamic" : "off", "--ram-reserve-mib", (ramReserve >= 0 ? ramReserve : DefaultRamReserve).ToString()]);
@@ -430,6 +441,13 @@ internal static class Basalt
         catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { return new("down", "", 0); }
     }
 
+    // The slots Basalt started (/metrics' live.slots.total; it may start fewer than --max-running asks); 1 when unreadable.
+    public static int SlotsFrom(string metricsJson)
+    {
+        try { return JsonNode.Parse(metricsJson)?["live"]?["slots"]?["total"]?.GetValue<int>() is > 0 and var n ? n : 1; }
+        catch (Exception x) when (x is JsonException or InvalidOperationException or FormatException) { return 1; }
+    }
+
     // The log's last non-blank line: why a server that exited by itself stopped. The server may still hold the file.
     public static string LastLine(string log)
     {
@@ -479,11 +497,12 @@ internal static class Basalt
         var on = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true));
         Assert(on == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --fit-max-tokens --max-running 1 --spec 4 --vision dynamic --ram-reserve-mib 4096", "the serve args: " + on);
         var off = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 131072, false, false));
-        Assert(off == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --fit-max-tokens --spec 4 --vision off --ram-reserve-mib 4096", "the serve args, vision off, many at a time: " + off);
+        Assert(off == @"serve --model W:\m\a b.basalt --port 8090 --max-context 131072 --kv int8 --fit-max-tokens --max-running 5 --spec 4 --vision off --ram-reserve-mib 4096", "the serve args, vision off, Multi: " + off);
         var fp8 = string.Join(' ', ServeArgs(@"W:\m\a b.basalt", 8090, 98304, true, true, "fp8", 0));
         Assert(fp8 == @"serve --model W:\m\a b.basalt --port 8090 --max-context 98304 --kv fp8 --fit-max-tokens --max-running 1 --vision dynamic --ram-reserve-mib 4096", "the serve args, kv fp8, spec 0: " + fp8);
         var bogus = string.Join(' ', ServeArgs("p", 1, 2, false, false, "bogus", 2));
-        Assert(bogus == "serve --model p --port 1 --max-context 2 --kv int8 --fit-max-tokens --spec 2 --vision off --ram-reserve-mib 4096", "an unknown kv is int8: " + bogus);
+        Assert(bogus == "serve --model p --port 1 --max-context 2 --kv int8 --fit-max-tokens --max-running 5 --spec 2 --vision off --ram-reserve-mib 4096", "an unknown kv is int8: " + bogus);
+        Assert(SlotsFrom("""{"live":{"slots":{"total":3,"active":0}}}""") == 3 && SlotsFrom("{}") == 1 && SlotsFrom("nope") == 1, "the slot count from /metrics");
         var ram = string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 10240));
         Assert(ram.EndsWith("--ram-reserve-mib 10240") && ServeArgs("p", 1, 2, false, false, "int8", 0, 0)[^1] == "0"
             && ServeArgs("p", 1, 2, false, false, "int8", 0, -1)[^1] == "4096", "the ram reserve: " + ram);
@@ -571,7 +590,7 @@ internal static class Basalt
             // Table I/O and Drafter: Qwen4-35B-A3B (Table I/O also DeepSeek and Hy4); the defaults are left out.
             const string q4 = @"W:\m\Qwen4-35B-A3B.basalt", fnx = @"W:\m\Qwen3.8-Flash-Next-IQ3.basalt";
             string More(string pack, string? arch, string pleIo = "direct", string drafter = "", bool learn = false, string? profiles = null, bool relaxed = false) =>
-                string.Join(' ', ServeArgs(pack, 1, 2, false, false, "int8", 0, arch: arch, pleIo: pleIo, drafter: drafter, learnPlacement: learn, profiles: profiles, relaxedDrafting: relaxed)[14..]); // after --ram-reserve-mib 4096
+                string.Join(' ', ServeArgs(pack, 1, 2, false, false, "int8", 0, arch: arch, pleIo: pleIo, drafter: drafter, learnPlacement: learn, profiles: profiles, relaxedDrafting: relaxed)[16..]); // after --ram-reserve-mib 4096
             Assert(More(q4, "qwen4exp", "ram") == "--ple-io ram" && More(@"W:\m\DS.basalt", "deepseek41", "ram") == "--ple-io ram" && More(@"W:\m\Hy.basalt", "hy4flash", "ram") == "--ple-io ram"
                 && More(q4, "qwen4exp", "direct") == "" && More(fnx, "qwen4exp", "ram") == "" && More(@"W:\m\I.basalt", "inkling2", "ram") == "" && More(q4, null, "ram") == "",
                 "Table I/O: " + More(q4, "qwen4exp", "ram") + " / " + More(fnx, "qwen4exp", "ram"));

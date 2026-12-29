@@ -33,6 +33,9 @@ public partial class MainWindow
     private int _basaltDown; // looks in a row that found a Basalt not started here down
     private int _basaltStopping; // stops in flight: a probe then sees a server that is about to end
     internal static bool NoBasaltWatch; // smokes: no background looks for a Basalt started elsewhere (App sets it)
+    private int _basaltSlots = 1; // replies Basalt runs at once: 1, or in Multi its /metrics slot count (at most Basalt.MaxReplies)
+    internal int BasaltSlots => _basaltSlots;
+    private bool MultiReplyOn => !_settings.BasaltOneAtATime; // Replies at once: Multi
 
     private string BasaltModelsDir => _settings.BasaltModelsDir.Trim() is { Length: > 0 } dir ? dir : Basalt.DefaultModelsDir;
 
@@ -55,7 +58,7 @@ public partial class MainWindow
         if (_basaltState != "running")
             _basaltTps = 0;
         if (_basaltState == "off")
-            (_basaltPack, _basaltContextSize, _basaltVram, _basaltPresetName) = ("", 0, "", "");
+            (_basaltPack, _basaltContextSize, _basaltVram, _basaltPresetName, _basaltSlots) = ("", 0, "", "", 1);
         var since = DateTime.Now - _basaltSince;
         var clock = $"{(int)since.TotalMinutes}:{since.Seconds:00}";
         var speed = _basaltTps > 0 ? $"{_basaltTps:0} tok/s" : "";
@@ -211,6 +214,17 @@ public partial class MainWindow
         if (was == "starting")
             ShowModelLoaded("Basalt");
         EnsureBasaltWorker();
+        if (was != "running" && MultiReplyOn && _settings.ShareHost.Length == 0) // a connected PC: Multi is off
+            Forget(BasaltSlotsAsync());
+    }
+
+    // Multi: the slots Basalt really started, read once it is ready (a failed read leaves 1).
+    private async Task BasaltSlotsAsync()
+    {
+        var gen = _basaltGen;
+        var (status, body) = await Basalt.Metrics(_settings.BasaltPort);
+        if (gen == _basaltGen && _basaltState == "running" && status == 200)
+            _basaltSlots = Math.Min(Basalt.MaxReplies, Basalt.SlotsFrom(body));
     }
 
     // A turn to a Basalt worker while Basalt is off or starting: it starts with the saved choices and the turn waits until it is
@@ -860,7 +874,9 @@ public partial class MainWindow
             model.SelectionChanged += (_, _) => ShowUncensored();
         var context = PopoverContext(body, from.Context, Basalt.Contexts, form);
         ComboBox? ram = null, kv = null, kvResident = null, spec = null, budget = null, vramReserve = null; // a connected PC starts the primary's Basalt with the primary's engine settings
-        ToggleButton? oneAtATime = null;
+        ComboBox? replies = null; // Replies at once: Tag true = Single (BasaltPreset.OneAtATime), false = Multi
+        var setReplies = false; // a preset or the family's defaults setting it: not refused
+        void SelectReplies(bool one) { setReplies = true; replies!.SelectedIndex = one ? 0 : 1; setReplies = false; }
         ComboBox? pleIo = null, drafter = null;
         ToggleButton? learn = null, relaxed = null;
         StackPanel? tableIoRow = null, drafterRow = null, learnRow = null, relaxedRow = null;
@@ -916,7 +932,26 @@ public partial class MainWindow
             kvResident = Pick("KV resident", "Conversation memory kept on the graphics card; the rest waits in RAM. Off lets it grow into the experts' room, which long chats can run out of",
                 Basalt.KvResidents, c => c == 0 ? "Off" : $"{c / 1024}K", from.KvResident == 0 && Arch() == "qwen4exp" ? 32768 : from.KvResident).Box; // Flash Next and Qwen4 default to 32K
             spec = Pick("Spec", "Words drafted ahead each step; Off leaves it to the engine", Basalt.Specs, n => n == 0 ? "Off" : $"{n}", from.Spec).Box;
-            oneAtATime = PopoverToggle(body, "One at a time", "On: one reply at a time, a little faster; others wait", "Off: the phone and other PCs are answered alongside", from.OneAtATime, form);
+            replies = new ComboBox { Tag = "Replies at once", MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            AutomationProperties.SetName(replies, "Replies at once");
+            replies.Items.Add(new ComboBoxItem { Content = "Single", Tag = true });
+            replies.Items.Add(new ComboBoxItem { Content = "Multi (up to 5)", Tag = false });
+            SelectReplies(from.OneAtATime);
+            var keptReplies = from.OneAtATime;
+            // Basalt restarts for a change, so none while a reply runs: the choice goes back
+            replies.SelectionChanged += (_, _) =>
+            {
+                if (Of(replies, keptReplies) == keptReplies)
+                    return;
+                if (_chatBusy && !setReplies)
+                {
+                    SelectReplies(keptReplies);
+                    Toast("Wait for the replies to finish");
+                    return;
+                }
+                keptReplies = Of(replies, keptReplies);
+            };
+            PopoverRow(body, replies, "Replies at once", "Single: one reply at a time, a little faster. Multi: chats reply side by side, as many as Basalt fits", form);
             ram = Pick("RAM reserve", "RAM kept free for other programs; replies stop when free RAM stays under it. Off: never stopped, as Strata",
                 [.. Basalt.RamReserves.Select(gb => gb * 1024)], m => m == 0 ? "Off" : $"{m / 1024} GB", from.RamReserve).Box;
             const string budgetSays = "The most RAM the experts' copy takes. Auto: the engine plans it from the free RAM";
@@ -984,7 +1019,7 @@ public partial class MainWindow
             FillKv(d.Kv);
             SelectRam(kvResident!, d.KvResident);
             SelectRam(spec!, d.Spec);
-            oneAtATime!.IsChecked = d.OneAtATime;
+            SelectReplies(d.OneAtATime);
             SelectRam(ram, d.RamReserve);
             SelectRam(budget!, d.ResidentGib);
             SelectRam(vramReserve!, d.VramReserve);
@@ -1006,7 +1041,7 @@ public partial class MainWindow
                 FillKv(p.Kv);
                 SelectRam(kvResident!, p.KvResident);
                 SelectRam(spec!, p.Spec);
-                oneAtATime!.IsChecked = p.OneAtATime;
+                SelectReplies(p.OneAtATime);
                 SelectRam(ram, p.RamReserve);
                 SelectRam(budget!, p.ResidentGib);
                 SelectRam(vramReserve!, p.VramReserve);
@@ -1020,7 +1055,7 @@ public partial class MainWindow
         BasaltPreset Shown(string name) => new()
         {
             Name = name, Pack = Of(model, from.Pack), Vision = wantVision, Context = Of(context, from.Context), Kv = Of(kv, from.Kv),
-            KvResident = Of(kvResident, from.KvResident), Spec = Of(spec, from.Spec), OneAtATime = oneAtATime?.IsChecked ?? from.OneAtATime,
+            KvResident = Of(kvResident, from.KvResident), Spec = Of(spec, from.Spec), OneAtATime = Of(replies, from.OneAtATime),
             RamReserve = Of(ram, from.RamReserve), ResidentGib = Of(budget, from.ResidentGib), VramReserve = Of(vramReserve, from.VramReserve),
             Uncensored = uncensoredRow.Visibility == Visibility.Visible && uncensored.IsChecked == true, // a hidden row's switch is not saved
             // the 0.7.3 rows: as shown, the default while hidden (none on a connected PC: from's)
@@ -1037,10 +1072,10 @@ public partial class MainWindow
                 model.SelectionChanged += (_, _) => { if (custom()) Defaults(); };
             }
             context.SelectionChanged += (_, _) => byHand();
-            foreach (var box in new[] { ram, kv, kvResident, spec, budget, vramReserve, pleIo, drafter })
+            foreach (var box in new[] { ram, kv, kvResident, spec, budget, vramReserve, pleIo, drafter, replies })
                 if (box is not null)
                     box.SelectionChanged += (_, _) => byHand();
-            foreach (var toggle in new[] { vision, uncensored, oneAtATime, learn, relaxed })
+            foreach (var toggle in new[] { vision, uncensored, learn, relaxed })
                 if (toggle is not null)
                 {
                     toggle.Checked += (_, _) => byHand();
@@ -1064,6 +1099,8 @@ public partial class MainWindow
             lines.Add($"Context {_basaltContextSize / 1024}k");
         if (_basaltVram.Length > 0)
             lines.Add("VRAM " + _basaltVram);
+        if (MultiReplyOn && _settings.ShareHost.Length == 0)
+            lines.Add($"Multi: {_basaltSlots} replies at once");
         lines.Add(_basaltTps > 0 ? $"Last reply {_basaltTps:0} tok/s" : "No reply yet");
         return string.Join("\n", lines);
     }
@@ -1617,7 +1654,9 @@ public partial class MainWindow
                 new() { Name = "Gone", Pack = Path.Combine(tmp, "gone.basalt") }];
             (_settings.BasaltPreset, _settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltContext, _settings.BasaltPack, _settings.BasaltVision) = ("", "int8", 4, 131072, one, true);
             lock (spawns) spawns.Clear();
-            var fast = $"--port 18090 --max-context 98304 --kv fp8 --fit-max-tokens --vision off --ram-reserve-mib 10240";
+            var fast = $"--port 18090 --max-context 98304 --kv fp8 --fit-max-tokens --max-running 5 --vision off --ram-reserve-mib 10240";
+            var metrics = Basalt.Metrics;
+            Basalt.Metrics = _ => Task.FromResult((200, """{"live":{"slots":{"total":3,"active":0,"queue_depth":0}}}"""));
             if (!await PressStart(true, preset: "Fast") || Spawns() != $"{exe} serve --model {two} {fast}")
                 return Fail($"26: the preset's start: spawns [{Spawns()}]");
             if (AppSettings.Load() is not { BasaltPreset: "Fast", BasaltKv: "fp8", BasaltSpec: 0, BasaltOneAtATime: false, BasaltContext: 98304, BasaltVision: false, BasaltRamReserve: 10240 } saved26 || saved26.BasaltPack != two)
@@ -1625,7 +1664,13 @@ public partial class MainWindow
             health = (200, Ready);
             if (!await Until(() => _basaltState == "running") || !BasaltLive(TimeSpan.Zero).StartsWith("Preset Fast\n"))
                 return Fail($"26: the running details: {BasaltLive(TimeSpan.Zero)}");
+            // Multi: the slots Basalt reports, in the details; 1 again once it stops
+            if (!await Until(() => BasaltSlots == 3) || !BasaltLive(TimeSpan.Zero).Contains("\nMulti: 3 replies at once\n"))
+                return Fail($"26: Multi's slots {BasaltSlots}, details: {BasaltLive(TimeSpan.Zero)}");
             await BasaltStopHereAsync();
+            Basalt.Metrics = metrics;
+            if (BasaltSlots != 1)
+                return Fail($"26: the slots after the stop: {BasaltSlots}");
             health = (0, "");
             SmokeClick(BasaltPill);
             if (_basaltPopover is not { IsOpen: true, Child: var card26 } || SmokeFind<ComboBox>(card26, c => "Preset".Equals(c.Tag)) is not { Items.Count: 2 } presetBox
@@ -1637,6 +1682,17 @@ public partial class MainWindow
             modelBox.SelectedItem = modelBox.Items.OfType<ComboBoxItem>().First(i => (string)i.Content == "one");
             if ((presetBox.SelectedItem as ComboBoxItem)?.Content as string != "Custom")
                 return Fail("26: Model by hand left the preset chosen");
+            // Replies at once: refused while a reply runs (the choice goes back), taken otherwise
+            var replies26 = SmokeFind<ComboBox>(card26, c => "Replies at once".Equals(c.Tag))!;
+            _chatBusy = true;
+            replies26.SelectedIndex = 0;
+            _chatBusy = false;
+            var refused26 = replies26.SelectedIndex;
+            replies26.SelectedIndex = 0;
+            var taken26 = replies26.SelectedIndex;
+            replies26.SelectedIndex = 1;
+            if ((refused26, taken26, replies26.SelectedIndex) != (1, 0, 1))
+                return Fail($"26: Replies at once: busy {refused26}, idle {taken26}, back {replies26.SelectedIndex}");
             lock (spawns) spawns.Clear();
             SmokeClick(SmokeFind<Button>(card26, b => b.Content as string == "Start")!);
             if (!await Until(() => Spawns().Length > 0) || Spawns() != $"{exe} serve --model {one} {fast}" || AppSettings.Load().BasaltPreset != "")
@@ -1959,7 +2015,7 @@ public partial class MainWindow
                 if (!Shown(section36) || At(section36, model36) <= At(Editor("max_seq_length"), model36) || At(model36, (Panel)chat36.Parent) >= At(chat36, (Panel)chat36.Parent)
                     || new[] { "Model", "KV", "KV resident", "Spec", "RAM reserve", "RAM for experts", "VRAM reserve" }.Any(t => Row36(t) is not { } r || !Shown(r))
                     || SmokeFind<Slider>(section36, s => "Context slider".Equals(s.Tag)) is not { } slider36 || !Shown(slider36) // Context: its slider (the dropdown hides)
-                    || SmokeFind<ToggleButton>(section36, b => "One at a time".Equals(b.Tag)) is not { } one36 || !Shown(one36))
+                    || Row36("Replies at once") is not { } one36 || !Shown(one36))
                     return Fail("36c: BASALT SETTINGS is not below Context length and above System prompt (Chat), or misses a row");
                 _settings.BasaltPresets.Add(new BasaltPreset { Name = "S36", Pack = q, Context = 65536, Kv = "int8", Vision = mine.Vision, Uncensored = true }); // on, though its row is hidden here (no refusal file): never saved
                 try

@@ -448,7 +448,8 @@ internal sealed class AppSettings
     public bool SlashFavoritesOnly { get; set; } // the "/" list's Show Favorites: only starred skills (commands always show)
     public string StrataProjectionFile { get; set; } = ""; // Projection on: this vector (.gguf) in place of the install's, while it exists; "" = the install's
     // Start Basalt (Basalt.cs): its exe ("" = basalt.exe on PATH, else the default build), the folder searched for packs ("" =
-    // Basalt.DefaultModelsDir), the last chosen pack (full path) and the popover's last choices. OneAtATime: --max-running 1.
+    // Basalt.DefaultModelsDir), the last chosen pack (full path) and the popover's last choices. OneAtATime: Replies at once,
+    // true = Single (--max-running 1), false = Multi (--max-running 5, chats reply side by side).
     public string BasaltExe { get; set; } = "";
     public string BasaltModelsDir { get; set; } = "";
     public string BasaltPack { get; set; } = "";
