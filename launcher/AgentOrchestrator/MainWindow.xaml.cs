@@ -6943,7 +6943,7 @@ public partial class MainWindow : Window
             RelaunchStopped();
             return;
         }
-        if ((_process is { HasExited: false } || _chatProcess is { HasExited: false }) &&
+        if ((_process is { HasExited: false } || _chatProcess is { HasExited: false } || _turns.Any(t => t.Process is { HasExited: false })) &&
             SidebarAsk("Task running", "A task is still running. Closing the app now will stop it.", "Close and stop") is null)
         {
             e.Cancel = true; // the user chose to let the running task finish
@@ -6973,16 +6973,10 @@ public partial class MainWindow : Window
             RecordStopNote(activity);
         }
         FlushRunLog();
-        if (_chatProcess is { HasExited: false } chat)
-        {
-            DrainLines(); // the reply's last output first
-            SaveInterruptedTurn();
-            chat.Kill(entireProcessTree: true);
-            chat.WaitForExit(2000);
-        }
+        SaveInterruptedTurn(); // every running reply
         DropSuggestion(); // one still being made
-        CleanupChatTemp(); // a reply cut off by closing leaves its conversation and temp config behind otherwise
-        DrainLines(); // a loading event that arrived just before the kill still counts
+        EachTurn(CleanupChatTemp); // a reply cut off by closing leaves its conversation and temp config behind otherwise
+        EachTurn(DrainLines); // a loading event that arrived just before the kill still counts
         _llamaDownload?.Cancel();
         _speechDownload?.Cancel();
         foreach (var download in _ttsDownloads.Values)

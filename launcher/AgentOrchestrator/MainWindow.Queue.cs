@@ -57,7 +57,7 @@ public partial class MainWindow
             return;
         }
         _interruption = message;
-        StopTurn();
+        StopTurn(_cur);
     }
 
     // A view with messages still queued queues the next one too (between a turn's end and SendQueued), so none jumps ahead.
@@ -95,7 +95,7 @@ public partial class MainWindow
         RefreshAttachments(c);
         if (MultiReplyOn && TurnOf(c) is { } own)
             Use(own); // Multi: c's own reply is the one Enter interrupts or Ctrl+Enter steers, whichever turn was current
-        var running = Queues(c) && c == _turn && !IsCommand(typed);
+        var running = Queues(c) && c == _turn && !IsCommand(typed) && (!MultiReplyOn || TurnOf(c) is not null); // Multi: never a turn that ended
         if (running && steers && _turnSteers && _chatProcess is not null)
         {
             QueueOf(c).Add(item);

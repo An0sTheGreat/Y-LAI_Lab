@@ -8,7 +8,9 @@ namespace AgentOrchestrator;
 // --multi-reply-smoke: replies through a stand-in engine (an orchestrator.py that prints events), checked per chat.
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
 // M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
-// 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). S1: each view's Stop (StopRoutingCheck).
+// 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). S1: each view's Stop, S3: the only running
+// reply's, Q1: Enter after the current turn ended (StopRoutingCheck). M6: a phone send beside a desktop reply, M8: no delete of
+// either, P1: the phone's Stop for the chat it names, M7: closing with two running (SideBySideCheck).
 // T6, T6b: tool answers go to the reply that asked; its picture waits for the others (ToolAnswerCheck).
 // C1, L1: each reply's card and live speed (OwnTurnCheck). R1: a project run's live speed (RunPollCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, M5, G3: side by side (SideBySideCheck).
 public partial class MainWindow
@@ -141,7 +143,23 @@ public partial class MainWindow
             RefreshChatInput();
             if (ChatStop.Visibility == Visibility.Visible)
                 return "S1: a chat with no reply of its own shows Stop";
-            return Stop(ChatStop, "a third chat's Stop", "neither");
+            if (Stop(ChatStop, "a third chat's Stop", "neither") is { } none)
+                return none;
+            _turns.Remove(k); // S3: only the chat's reply runs: Ctrl+Shift+X in a third chat stops that one
+            if (Stop(Key.X, "Ctrl+Shift+X in a third chat with one reply running", "the chat's") is { } only)
+                return only.Replace("S1:", "S3:");
+            // Q1: Enter in a chat whose current turn has ended, another reply running and no slot free: the message queues, it
+            // never becomes the ended turn's interruption
+            _turns.Remove(a);
+            _turns.Add(k);
+            var ended = new ChatTurn { Conv = _chat };
+            Use(ended);
+            ChatInput.Text = "after the end";
+            SendOrQueue(_chat, interrupts: true);
+            var queued = _chatQueue.Count;
+            _chatQueue.Clear();
+            RefreshQueue(_chat);
+            return queued == 1 && ended.Interruption is null ? null : $"Q1: Enter in a chat whose turn ended {(ended.Interruption is not null ? "interrupted the ended turn" : "was not queued")}";
         }
         finally
         {
@@ -320,8 +338,7 @@ public partial class MainWindow
             ChatInput.Text = "Hello Q";
             SendOrQueue(_chat);
             var fourth = _chat;
-            Use(stopped);
-            StopTurn();
+            StopTurn(stopped);
             if (!await Until(() => TurnOf(fourth)?.Process is not null))
                 return $"M3b: the fourth did not start when a reply was stopped (its input \"{fourth.Input.Text}\", {_chatQueue.Count} queued)";
             if (fourth.Input.Text.Contains("Hello Q"))
@@ -411,6 +428,54 @@ public partial class MainWindow
             if (_store.Get(_chatConv?.Id ?? "")?.Messages is not [.., { Role: "assistant", Content: "Reply R1" }] || _chat != rerunIn)
                 return $"M5: the re-run's chat saved {System.Text.Json.JsonSerializer.Serialize(_store.Get(_chatConv?.Id ?? "")?.Messages)}";
 
+            // M6: A replies on the desktop; the phone's send to a new chat B starts B at once while A streams in its parked view,
+            // the phone shows both replying, and each saves its own. M8: neither running chat can be deleted.
+            if (!await Start('A'))
+                return "M6: A's reply did not start";
+            var (viewA6, turnA6) = (_chat, TurnOf(_chat)!);
+            static string Json(object o) => System.Text.Json.JsonSerializer.Serialize(o);
+            var sent = WebSend(WebBody(System.Text.Encoding.UTF8.GetBytes("""{"id":"","text":"Hello B"}""")));
+            if (sent is not (200, var sentBody) || !Json(sentBody).Contains("\"queued\":false"))
+                return $"M6: the phone's send answered {sent.Item1} {Json(sent.Item2)}";
+            if (!await Until(() => TurnOf(_chat)?.Process is not null) || _turns.Count != 2 || turnA6.ParkedView != viewA6)
+                return $"M6: B did not start beside A ({_turns.Count} running, A {(turnA6.ParkedView == viewA6 ? "parked" : "not parked")})";
+            ids['B'] = _chatConv!.Id;
+            foreach (var k in "AB")
+                if (ConversationNow(ids[k]) is not { Busy: true } || !System.Text.RegularExpressions.Regex.IsMatch(Json(WebConversations().Item2), $"\"id\":\"{ids[k]}\"[^}}]*\"busy\":true"))
+                    return $"M6: the phone shows chat {k} not replying";
+            foreach (var k in "AB")
+                if (WebDeleteChat(ids[k]) is not (409, _) || !RunningIds.Contains(ids[k]))
+                    return $"M8: deleting running chat {k} was not refused";
+            Go('A');
+            Go('B');
+            if (!await Until(() => !_chatBusy))
+                return $"M6: {_turns.Count} replies still running";
+            foreach (var k in "AB")
+                if (Saved(k) is { } saved6)
+                    return $"M6: chat {k} saved {saved6}";
+
+            // P1: the phone's Stop for a parked chat C stops C, not D shown on the desktop
+            if (!await Start('C') || TurnOf(_chat) is not { } turnC || !await Start('D') || TurnOf(_chat) is not { } turnD)
+                return "P1: C and D did not start";
+            Use(turnD);
+            if (RemoteAct("POST", "/api/stop", WebBody(System.Text.Encoding.UTF8.GetBytes($$"""{"id":"{{ids['C']}}"}"""))) is not (200, _) || !turnC.StopRequested || turnD.StopRequested)
+                return $"P1: the phone's Stop for C stopped {(turnD.StopRequested ? "D" : "neither")}";
+            if (!await Until(() => !_turns.Contains(turnC)))
+                return "P1: C did not stop";
+
+            // M7: closing with D and E running: both are saved with the interrupted note and both engines have exited
+            if (!await Start('E') || _turns.Count != 2)
+                return $"M7: E did not start beside D ({_turns.Count} running)";
+            var engines = _turns.Select(t => t.Process!).ToList();
+            SaveInterruptedTurn();
+            foreach (var k in "DE")
+                if (_store.Get(ids[k])?.Messages is not [.., { Role: "assistant" } note] || !note.Content.EndsWith(InterruptedReply))
+                    return $"M7: chat {k} saved {Json(_store.Get(ids[k])?.Messages!)}";
+            if (engines.Count(p => !p.HasExited) is var alive && alive > 0)
+                return $"M7: {alive} engine processes still running after the close";
+            if (!await Until(() => !_chatBusy))
+                return $"M7: {_turns.Count} replies still running";
+
             _settings.BasaltOneAtATime = true; // G3: Single
             if (!await Start('U'))
                 return "G3: the first reply did not start in Single";
@@ -447,7 +512,7 @@ public partial class MainWindow
         }
     }
 
-    private const string Keys = "KLNOPQRSTUVWXYZ"; // the stand-in engine's messages: "Hello K" ... "Hello Z"
+    private const string Keys = "ABCDEKLNOPQRSTUVWXYZ"; // the stand-in engine's messages: "Hello A" ... "Hello Z"
 
     // Pid alive (the check's own engine processes only).
     private static bool Alive(int pid)

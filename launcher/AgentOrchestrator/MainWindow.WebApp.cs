@@ -125,7 +125,7 @@ public partial class MainWindow
     // status: the reply's status line as the desktop shows it ("Lead is working…", "Writing run_command… 598 characters"); "" when hidden.
     private static string WebState(bool busy, int queued, object? prompt, string status, object queue) => JsonSerializer.Serialize(new { e = "state", busy, queued, prompt, status, queue });
 
-    private string WebStatus(bool busy) => busy && _chatBusy && _reply is { } r && r.Status.Visibility == Visibility.Visible ? r.Status.Text : "";
+    private string WebStatus(string id, bool busy) => AsTurnIn(id, () => busy && _chatBusy && _reply is { } r && r.Status.Visibility == Visibility.Visible ? r.Status.Text : "");
 
     private void PollWebStates()
     {
@@ -134,7 +134,7 @@ public partial class MainWindow
         foreach (var gone in _webStates.Keys.Except(watched).ToList())
             _webStates.Remove(gone);
         foreach (var id in watched)
-            if (ConversationNow(id) is (_, var busy, _, var queued, var prompt, _) && WebState(busy, queued, prompt, WebStatus(busy), WebQueue(id)) is var state && _webStates.GetValueOrDefault(id) != state)
+            if (ConversationNow(id) is (_, var busy, _, var queued, var prompt, _) && WebState(busy, queued, prompt, WebStatus(id, busy), WebQueue(id)) is var state && _webStates.GetValueOrDefault(id) != state)
                 PublishWebEvent(id, _webStates[id] = state);
     }
 
@@ -144,7 +144,7 @@ public partial class MainWindow
         if (ConversationNow(id) is not (_, var busy, _, var queued, var prompt, var reply))
             return (404, new { error = "No such conversation" });
         var queue = WebQueue(id);
-        _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(busy), queue));
+        _webStates.TryAdd(id, WebState(busy, queued, prompt, WebStatus(id, busy), queue));
         var life = new CancellationTokenSource();
         var picture = _webPicture is { } p && p.Id == id ? new { width = p.Width, height = p.Height, text = p.Text, progress = p.Progress, frame = p.Frame, video = p.Video } : null;
         var events = busy && _webTurn.TryGetValue(id, out var kept) && kept.All() is { Count: > 0 } all ? all.Select(j => JsonDocument.Parse(j).RootElement).ToList() : null;
@@ -870,8 +870,8 @@ public partial class MainWindow
 
     private (int, object) WebConversations()
     {
-        var (view, running) = (_store.View(), RunningId);
-        var item = (ConversationStore.Entry e) => new { id = e.Id, title = e.Title, kind = Kind(e.Kind), updated = e.Updated, busy = e.Id == running, folder = e.Folder,
+        var (view, running) = (_store.View(), RunningIds);
+        var item = (ConversationStore.Entry e) => new { id = e.Id, title = e.Title, kind = Kind(e.Kind), updated = e.Updated, busy = running.Contains(e.Id), folder = e.Folder,
             worker = WebWorker(_store.Get(e.Id)), project = e.Project };
         List<object> Items(IEnumerable<ConversationStore.Entry> entries, bool projects) => entries.Where(e => e.Project == projects).Select(item).ToList<object>();
         // projects (the API's name for the sidebar's groups) and recents hold regular chats only; project conversations are in

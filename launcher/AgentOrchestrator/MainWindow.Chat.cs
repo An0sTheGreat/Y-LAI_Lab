@@ -792,8 +792,13 @@ public partial class MainWindow
             SendOrQueue(ConvOf(sender), interrupts: true); // as Enter
     }
 
-    // The stop icon (and Ctrl+Shift+X): stops the project run, else the reply.
-    private void StopWork_Click(object sender, RoutedEventArgs e)
+    // The stop icon (and Ctrl+Shift+X): stops the project run, else the reply. Multi: the reply in the view's conversation,
+    // whichever turn was current; none there: the only one running, if one is.
+    private void StopWork_Click(object sender, RoutedEventArgs e) =>
+        StopWork(sender, e, MultiReplyOn ? TurnOf(ConvOf(sender)) ?? (_turns.Count == 1 ? _turns[0] : null) : _cur);
+
+    // target: the reply to stop (Multi: the view's, or the one the phone names; null: none). Single: always the current one.
+    private void StopWork(object sender, RoutedEventArgs e, ChatTurn? target)
     {
         InterruptCall(); // in a call, the stop icon stops its speech too
         StopSpeaking();
@@ -801,21 +806,19 @@ public partial class MainWindow
             Forget(StopPrimary(remote));
         else if (_process is not null)
             Stop_Click(sender, e);
-        else if (MultiReplyOn && _turns.Count > 0) // Multi: the reply in the view's conversation, whichever turn was current; none: nothing
+        else if (MultiReplyOn && _turns.Count > 0)
         {
-            if (TurnOf(ConvOf(sender)) is { } shown)
-            {
-                Use(shown);
-                StopTurn();
-            }
+            if (target is not null)
+                StopTurn(target);
         }
         else
-            StopTurn();
+            StopTurn(_cur);
     }
 
-    // The running reply stops (InterruptWith too); RunTurn's end keeps what it said and did so far (FinishChatTurn).
-    private void StopTurn()
+    // The running reply t stops (InterruptWith too), made current; RunTurn's end keeps what it said and did so far (FinishChatTurn).
+    private void StopTurn(ChatTurn t)
     {
+        Use(t);
         if (_chatBusy && _chatProcess is { } p)
         {
             try
@@ -1576,11 +1579,21 @@ public partial class MainWindow
         return stopped;
     }
 
-    // Closing mid-reply: the message and the reply so far stay saved, with the interrupted note.
+    // Closing mid-reply: every running reply's message and reply so far stay saved, with the interrupted note, and its engine
+    // stops, so it cannot overwrite the note.
     private void SaveInterruptedTurn()
     {
-        if (_chatBusy && _pendingUser is { } user && _turn != _parked)
-            SavePendingTurn(_turn, user, _reply?.AnswerText.ToString() ?? "");
+        var prev = _cur;
+        foreach (var t in _turns.Append(_cur).Distinct().Where(t => t.Process is { HasExited: false }).ToList())
+        {
+            Use(t);
+            DrainLines(); // the reply's last output first
+            if (_chatBusy && _pendingUser is { } user && _turn != _parked)
+                SavePendingTurn(_turn, user, _reply?.AnswerText.ToString() ?? "");
+            t.Process!.Kill(entireProcessTree: true);
+            t.Process.WaitForExit(2000);
+        }
+        Use(prev);
     }
 
     internal const string InterruptedReply = "(No reply: the app closed before this reply finished.)";

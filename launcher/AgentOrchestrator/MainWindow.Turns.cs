@@ -145,6 +145,24 @@ public partial class MainWindow
         }
     }
 
+    // The running turn using saved conversation id (null: none).
+    private ChatTurn? TurnRunningIn(string id)
+    {
+        var prev = _cur;
+        try { return _turns.FirstOrDefault(t => { Use(t); return RunningId == id; }); }
+        finally { Use(prev); }
+    }
+
+    // read with id's own running reply current (Multi; the phone's per-conversation state), whichever turn was
+    private T AsTurnIn<T>(string id, Func<T> read)
+    {
+        var prev = _cur;
+        if (MultiReplyOn && TurnRunningIn(id) is { } own)
+            Use(own);
+        try { return read(); }
+        finally { Use(prev); }
+    }
+
     // a reply is running, or the lock is held
     private bool _chatBusy { get => _busyHeld || _turns.Any(t => t.Busy); set => _busyHeld = value; }
 

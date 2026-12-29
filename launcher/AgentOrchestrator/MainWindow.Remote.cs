@@ -40,8 +40,8 @@ public partial class MainWindow
         return (method, path) switch
         {
             ("POST", "/api/send") => RemoteSend(Field("id"), Field("text")),
-            ("POST", "/api/stop") => Field("id") != RunningId || RunningId is null ? (409, new { error = "Nothing is running there." })
-                : DesktopDialogOpen() ? DialogOpen : Ok(() => StopWork_Click(this, new RoutedEventArgs())),
+            ("POST", "/api/stop") => !RunningIds.Contains(Field("id")) ? (409, new { error = "Nothing is running there." })
+                : DesktopDialogOpen() ? DialogOpen : Ok(() => StopWork(this, new RoutedEventArgs(), MultiReplyOn ? TurnRunningIn(Field("id")) : _cur)), // the named chat's reply
             ("POST", "/api/answer") => PromptFor(Field("id")) is { } p && p.Nonce == Field("nonce") && p.Options.Any(o => o.Value == Field("choice"))
                 ? Ok(() => p.Resolve(Field("choice"))) : (409, new { error = "That request was already answered." }),
             _ => (404, new { error = "Not found" }),
@@ -60,11 +60,15 @@ public partial class MainWindow
 
     // A conversation as the phone app (MainWindow.WebApp.cs) shows it; null: no such one.
     // A streaming reply's text is what the desktop shows so far: the sections before its tool calls, then the current one.
-    private (ConversationStore.Conversation Saved, bool Busy, IReadOnlyList<LauncherLogic.ChatMessage> Messages, int Queued, object? Prompt, object? Reply)? ConversationNow(string id)
+    // Multi: read with its own running reply current, whichever turn was.
+    private (ConversationStore.Conversation Saved, bool Busy, IReadOnlyList<LauncherLogic.ChatMessage> Messages, int Queued, object? Prompt, object? Reply)? ConversationNow(string id) =>
+        AsTurnIn(id, () => ConversationNowAsIs(id));
+
+    private (ConversationStore.Conversation Saved, bool Busy, IReadOnlyList<LauncherLogic.ChatMessage> Messages, int Queued, object? Prompt, object? Reply)? ConversationNowAsIs(string id)
     {
         if (_store.Get(id) is not { } saved || ProjectHidden(saved)) // Projects off: a project conversation is not shown
             return null;
-        var busy = id == RunningId;
+        var busy = MultiReplyOn ? RunningIds.Contains(id) : id == RunningId;
         var live = busy && _chatBusy; // a reply streams in it: the turn's own view (the store holds a placeholder reply)
         var messages = live ? _turn.History.Concat(_pendingUser is { } user ? TurnMessages(user) : Enumerable.Empty<LauncherLogic.ChatMessage>()).ToList() : saved.Messages;
         var queued = id == _chatConv?.Id ? _chatQueue.Count : id == _codeConv?.Id ? _codeQueue.Count : 0;
