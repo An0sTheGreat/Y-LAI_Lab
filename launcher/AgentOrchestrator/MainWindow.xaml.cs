@@ -565,7 +565,7 @@ public partial class MainWindow : Window
                 RefreshPrimary();
                 break;
             case "approval": // the sandboxed run_command asks for network or more folders: the user decides
-                AnswerApproval(ev);
+                Forget(AnswerApprovalAsync(ev, _process));
                 break;
             case "browser": // the model's browser tool: the in-app browser opens on the page
                 Forget(AnswerBrowserAsync(ev, _process));
@@ -4943,8 +4943,8 @@ public partial class MainWindow : Window
                 _chatProcess = asRun ? null : child;
                 _process = asRun ? child : null;
                 _codeChoice = title => { asked.Add(title); return asked.Count == 1 ? "allow" : null; }; // allow, then close the dialog
-                AnswerApproval(JsonDocument.Parse("""{"e":"approval","id":"a1","kind":"network","detail":"npm install","reason":"deps"}""").RootElement);
-                AnswerApproval(JsonDocument.Parse("""{"e":"approval","id":"a2","kind":"write","detail":"C:\\other\n\necho","reason":""}""").RootElement);
+                await AnswerApprovalAsync(JsonDocument.Parse("""{"e":"approval","id":"a1","kind":"network","detail":"npm install","reason":"deps"}""").RootElement, child);
+                await AnswerApprovalAsync(JsonDocument.Parse("""{"e":"approval","id":"a2","kind":"write","detail":"C:\\other\n\necho","reason":""}""").RootElement, child);
                 var read = child.StandardOutput.ReadToEndAsync();
                 if (await Task.WhenAny(read, Task.Delay(10000)) != read) // no answer reached it: the engine would wait forever
                 {
@@ -4970,7 +4970,7 @@ public partial class MainWindow : Window
                 using var child = _chatProcess = Process.Start(lines)!;
                 _codeChoice = title => { asked.Add(title); return asked.Count == 1 ? "similar" : null; };
                 foreach (var (id, key) in new[] { ("s1", "npm"), ("s2", "npm"), ("s3", "git") })
-                    AnswerApproval(JsonDocument.Parse($$"""{"e":"approval","id":"{{id}}","kind":"command","detail":"{{key}} x","reason":"","key":"{{key}}"}""").RootElement);
+                    await AnswerApprovalAsync(JsonDocument.Parse($$"""{"e":"approval","id":"{{id}}","kind":"command","detail":"{{key}} x","reason":"","key":"{{key}}"}""").RootElement, child);
                 var read = child.StandardOutput.ReadToEndAsync();
                 if (await Task.WhenAny(read, Task.Delay(10000)) != read)
                 {

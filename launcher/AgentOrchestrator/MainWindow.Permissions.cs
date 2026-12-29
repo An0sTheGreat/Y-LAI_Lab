@@ -52,6 +52,7 @@ public partial class MainWindow
         _settings.Save();
         RefreshPermissions();
         // a running turn read its mode when it started: tell it the change (orchestrator.py stdin_lines)
-        ToTurn(_chatProcess ?? _process, System.Text.Json.JsonSerializer.Serialize(new { permissions = value }));
+        foreach (var asker in _turns.Count > 0 ? _turns.Select(t => t.Process) : [_process]) // each running reply (Multi: several), else a project run
+            ToTurn(asker, System.Text.Json.JsonSerializer.Serialize(new { permissions = value }));
     }
 }

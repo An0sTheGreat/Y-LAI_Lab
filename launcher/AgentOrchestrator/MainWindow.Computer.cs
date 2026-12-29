@@ -397,6 +397,7 @@ public partial class MainWindow
             ? list.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.Object).Select(s => (Str(s, "action"), Parse(s))).ToList() : null;
         string result;
         string? image = null;
+        await _toolLane.WaitAsync(); // one reply uses the computer at a time
         try
         {
             (result, image) = await ComputerAnswerAsync(asker, Str(ev, "action"), Str(ev, "app"), (int)Num(ev, "window"), input, steps);
@@ -405,6 +406,8 @@ public partial class MainWindow
         {
             result = "ERROR: " + e.Message;
         }
+        finally { _toolLane.Release(); }
+        Use(TurnOf(asker) ?? _cur); // another reply may be current now: the screenshot joins the asker's
         Log(ComputerLogic.LogLine(Str(ev, "action"), ev.GetRawText(), _cuShotW, _cuShotH, result));
         NoteShot(image);
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, image }));

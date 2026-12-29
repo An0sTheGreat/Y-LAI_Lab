@@ -9,6 +9,7 @@ namespace AgentOrchestrator;
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
 // M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
 // 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). S1: each view's Stop (StopRoutingCheck).
+// T6, T6b: tool answers go to the reply that asked; its picture waits for the others (ToolAnswerCheck).
 // C1, L1: each reply's card and live speed (OwnTurnCheck). R1: a project run's live speed (RunPollCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, M5, G3: side by side (SideBySideCheck).
 public partial class MainWindow
 {
@@ -42,7 +43,7 @@ public partial class MainWindow
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
             if (ReplyQueuesCheck() is { } why)
                 return Fail("M1", why);
-            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
+            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await ToolAnswerCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
             {
                 Console.Error.WriteLine($"multi-reply-smoke: {failed}");
                 return false;
@@ -453,6 +454,96 @@ public partial class MainWindow
     {
         try { using var p = System.Diagnostics.Process.GetProcessById(pid); return !p.HasExited; }
         catch (ArgumentException) { return false; }
+    }
+
+    // T6: two replies, A shown and B parked, each with an engine that writes what it hears to a file. A's browser call returns
+    // while B is current: its screenshot joins A's reply and the answer A's engine. A's approval is answered while B drains
+    // (the dialog's loop): A's engine hears it and A's status says it runs the command. T6b: A's picture while B runs waits,
+    // saying so on A, and is answered only once B ends (no image model chosen: an error answer, as soon as it goes).
+    private async Task<string?> ToolAnswerCheck()
+    {
+        var (prev, choice, image) = (_cur, _codeChoice, _settings.ChatImage);
+        var (a, b) = (new ChatTurn { Busy = true }, new ChatTurn { Busy = true });
+        var files = (A: Path.Combine(AppSettings.DataRoot, "t6-heard-a.txt"), B: Path.Combine(AppSettings.DataRoot, "t6-heard-b.txt"));
+        static System.Diagnostics.Process Hearing(string file) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LauncherLogic.FindPython(),
+            ["-c", "import sys\nf = open(sys.argv[1], 'a')\nfor l in sys.stdin: f.write(l); f.flush()", file])
+            { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true })!;
+        static string Heard(string file) // the engine still has it open for writing
+        {
+            try
+            {
+                using var read = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                return read.ReadToEnd();
+            }
+            catch (IOException) { return ""; }
+        }
+        static async Task<bool> Until(Func<bool> done)
+        {
+            for (var i = 0; i < 100 && !done(); i++)
+                await Task.Delay(50);
+            return done();
+        }
+        void Event(string json) { Use(a); HandleChatEvent(System.Text.Json.JsonDocument.Parse(json).RootElement.Clone()); }
+        try
+        {
+            Use(b);
+            _turn = _chat;
+            _reply = AddReply("planner");
+            _chatProcess = Hearing(files.B);
+            ParkChatTurn();
+            Use(a);
+            _turn = _chat;
+            _reply = AddReply("planner");
+            _chatProcess = Hearing(files.A);
+            _turns.AddRange([a, b]);
+
+            var shot = new TaskCompletionSource<(string Result, string? Image)>();
+            BrowserCallHook = () => shot.Task;
+            Event("""{"e": "browser", "role": "planner", "id": "b1", "action": "screenshot"}""");
+            Use(b); // B's lines drain while the browser works
+            shot.SetResult(("SCREENSHOT", "data:image/png;base64,AAAA"));
+            if (!await Until(() => Heard(files.A).Contains("\"b1\"")))
+                return $"T6: A's engine did not hear its browser answer (B's heard \"{Heard(files.B).Trim()}\"; shots {a.Shots.Count}/{b.Shots.Count}, A's engine {(a.Process!.HasExited ? "exited" : "running")})";
+            if (a.Shots.Count != 1 || b.Shots.Count != 0)
+                return $"T6: A's screenshot joined {(b.Shots.Count > 0 ? "B's reply" : "no reply")}";
+
+            _codeChoice = _ => { Use(b); return "allow"; }; // B drains while the approval dialog is open
+            Event("""{"e": "approval", "role": "planner", "id": "p1", "kind": "network", "detail": "curl example", "key": "curl"}""");
+            if (!await Until(() => Heard(files.A).Contains("\"p1\"") || Heard(files.B).Contains("\"p1\"")) || Heard(files.B).Contains("\"p1\""))
+                return $"T6: the approval was answered to {(Heard(files.B).Contains("\"p1\"") ? "B's engine" : "no engine")}";
+            if (!a.Reply!.Status.Text.EndsWith("is running a command…") || b.Reply!.Status.Text.EndsWith("is running a command…"))
+                return $"T6: after the approval A's status says \"{a.Reply.Status.Text}\", B's \"{b.Reply!.Status.Text}\"";
+
+            _settings.ChatImage = new ImageSettings { RecipeId = "" }; // no image model: answered at once when it goes
+            Event("""{"e": "image", "role": "planner", "id": "i1", "prompt": "a lighthouse"}""");
+            Use(b);
+            await Task.Delay(700);
+            if (Heard(files.A).Contains("\"i1\"") || a.Reply.Status.Text != "Waiting for other replies before the picture…")
+                return $"T6b: with B running A's picture {(Heard(files.A).Contains("\"i1\"") ? "was answered" : $"did not wait (status \"{a.Reply.Status.Text}\")")}";
+            b.Busy = false;
+            _turns.Remove(b); // B ends
+            if (!await Until(() => Heard(files.A).Contains("\"i1\"")))
+                return "T6b: A's picture did not go when B ended";
+            return null;
+        }
+        finally
+        {
+            (BrowserCallHook, _codeChoice, _settings.ChatImage) = (null, choice, image);
+            _turns.Remove(a);
+            _turns.Remove(b);
+            foreach (var t in new[] { a, b })
+                if (t.Process is { } p)
+                {
+                    try { p.Kill(); p.WaitForExit(2000); } catch (InvalidOperationException) { }
+                    p.Dispose();
+                }
+            Use(b);
+            if (_parked is not null)
+                UnparkChatTurn();
+            Use(prev);
+            File.Delete(files.A);
+            File.Delete(files.B);
+        }
     }
 
     // M1: two replies at once, B's chat parked and A's shown, their output interleaved: one pump tick puts each one's text, and

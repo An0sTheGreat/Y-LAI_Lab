@@ -575,14 +575,24 @@ public partial class MainWindow
         _pointerWatch.Start();
     }
 
+    internal Func<Task<(string Result, string? Image)>>? BrowserCallHook; // --multi-reply-smoke: stands in for the browser's call
+
     private async Task AnswerBrowserAsync(JsonElement ev, Process? asker)
     {
-        WatchBrowserPointer(asker);
         double? Opt(string name) => ev.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
         var input = new BrowserInput(Opt("x"), Opt("y"), Opt("to_x"), Opt("to_y"), Opt("dx"), Opt("dy"), Str(ev, "button") is { Length: > 0 } button ? button : "left",
             Math.Max((int)Num(ev, "clicks"), 1), Str(ev, "text"), Str(ev, "keys"), !(ev.TryGetProperty("shot", out var shot) && shot.ValueKind == JsonValueKind.False));
-        var (result, image) = await BrowserAnswerAsync(Str(ev, "action"), Str(ev, "url"),
-            ev.TryGetProperty("new_tab", out var flag) && flag.ValueKind == JsonValueKind.True, (int)Num(ev, "tab"), Str(ev, "find"), input, Str(ev, "code"));
+        string result;
+        string? image;
+        await _toolLane.WaitAsync(); // one reply drives the browser at a time
+        try
+        {
+            WatchBrowserPointer(asker);
+            (result, image) = await (BrowserCallHook?.Invoke() ?? BrowserAnswerAsync(Str(ev, "action"), Str(ev, "url"),
+                ev.TryGetProperty("new_tab", out var flag) && flag.ValueKind == JsonValueKind.True, (int)Num(ev, "tab"), Str(ev, "find"), input, Str(ev, "code")));
+        }
+        finally { _toolLane.Release(); }
+        Use(TurnOf(asker) ?? _cur); // another reply may be current now: the screenshot joins the asker's
         bool gone;
         try
         {

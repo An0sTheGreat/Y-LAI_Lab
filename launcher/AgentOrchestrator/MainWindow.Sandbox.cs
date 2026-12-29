@@ -19,13 +19,26 @@ public partial class MainWindow
     // (command, network) or the folders (write); a risky git repository is always asked about.
     private readonly Dictionary<string, HashSet<(string Kind, string Key)>> _similarAllowed = new();
 
-    private void AnswerApproval(JsonElement ev)
+    // asker: the process that asked (a chat/Code reply's or a project run's), answered on its stdin; then its status says after.
+    // One prompt at a time (the tool lane); the dialog's own loop may drain other replies, so the asker is made current again.
+    private async Task AnswerApprovalAsync(JsonElement ev, Process? asker, string? after = null)
+    {
+        await _toolLane.WaitAsync();
+        try
+        {
+            Use(TurnOf(asker) ?? _cur);
+            ToTurn(asker, ApprovalAnswer(ev));
+        }
+        finally { _toolLane.Release(); }
+        Use(TurnOf(asker) ?? _cur);
+        if (after is not null)
+            SetChatStatus(after);
+    }
+
+    private string ApprovalAnswer(JsonElement ev)
     {
         if (ToolAnswer(ev, (title, message, options) => Choose(remote: RunningId, title, message, options), Log) is { } toolAnswer)
-        {
-            ToTurn(_chatProcess ?? _process, toolAnswer);
-            return;
-        }
+            return toolAnswer;
         var (kind, detail, reason, key) = (Str(ev, "kind"), Str(ev, "detail"), Str(ev, "reason"), Str(ev, "key"));
         var conversation = RunningId ?? "";
         var similar = kind != "git" && key.Length > 0;
@@ -69,8 +82,7 @@ public partial class MainWindow
             allow = answer is "allow" or "similar";
             Log($"Sandbox: {(allow ? "allowed" : "denied")} {kind}{(answer == "similar" ? $" (and similar: {key})" : "")} for: {detail.Split('\n').LastOrDefault()}");
         }
-        // the process that asked: a chat/Code turn's, else a project run's (one of the two runs at a time)
-        ToTurn(_chatProcess ?? _process, JsonSerializer.Serialize(new { id = Str(ev, "id"), allow }));
+        return JsonSerializer.Serialize(new { id = Str(ev, "id"), allow });
     }
 
     // Kind "tool", the missing-tool prompt: a tool the purpose left out, for this message or the conversation; never Allow

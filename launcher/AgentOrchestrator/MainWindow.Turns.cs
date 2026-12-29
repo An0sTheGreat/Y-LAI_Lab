@@ -45,6 +45,7 @@ public partial class MainWindow
         public TaskCompletionSource? Suggesting;
         public QueuedMessage? Interruption;
         public bool CodeStartRequested;
+        public bool TurnPicture; // _chatTurnPicture
         // its chat's view while parked off screen (ParkChatTurn)
         public Conversation? ParkedView;
         public ConversationStore.Conversation? ParkedConv;
@@ -55,6 +56,23 @@ public partial class MainWindow
     private ChatTurn _cur = new(); // the turn being handled; an idle placeholder before the first
     private readonly List<ChatTurn> _turns = new(); // the running ones
     private bool _busyHeld; // _chatBusy as a lock: models in use without a reply (dictation, loads, settings, ...)
+    private readonly SemaphoreSlim _toolLane = new(1, 1); // the browser, the computer tool and approval prompts: one reply's call at a time
+
+    // Multi: a reply's picture or video waits until it is the only reply running (what: "picture" or "video"), its status saying so.
+    // False: the reply ended meanwhile. Single: never waits (one reply runs).
+    private async Task<bool> WaitAloneAsync(Process? asker, string what)
+    {
+        if (TurnOf(asker) is null || _turns.Count(t => t.Busy) < 2)
+            return true;
+        SetChatStatus($"Waiting for other replies before the {what}…");
+        while (TurnOf(asker) is not null && _turns.Count(t => t.Busy) > 1)
+            await Task.Delay(250);
+        if (TurnOf(asker) is not { } turn)
+            return false;
+        Use(turn);
+        SetChatStatus($"Making a {what}…");
+        return true;
+    }
 
     private ChatTurn? TurnOf(Process? asker) => asker is null ? null : _turns.FirstOrDefault(t => t.Process == asker);
     private ChatTurn? TurnOf(Conversation c) => _turns.FirstOrDefault(t => t.Conv == c);
@@ -139,6 +157,7 @@ public partial class MainWindow
     private TaskCompletionSource? _suggesting { get => _cur.Suggesting; set => _cur.Suggesting = value; }
     private QueuedMessage? _interruption { get => _cur.Interruption; set => _cur.Interruption = value; }
     private bool _codeStartRequested { get => _cur.CodeStartRequested; set => _cur.CodeStartRequested = value; }
+    private bool _chatTurnPicture { get => _cur.TurnPicture; set => _cur.TurnPicture = value; } // its picture ends the reply: the restore waits (RestoreLater)
     private Conversation? _parked { get => _cur.ParkedView; set => _cur.ParkedView = value; }
     private ConversationStore.Conversation? _parkedConv { get => _cur.ParkedConv; set => _cur.ParkedConv = value; }
     private ContextSnapshot? _parkedContext { get => _cur.ParkedContext; set => _cur.ParkedContext = value; }

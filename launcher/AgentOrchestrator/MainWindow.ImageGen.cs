@@ -1262,7 +1262,6 @@ public partial class MainWindow
     private (bool Vision, bool Projection, int Context)? _restoreStrata;
     private string? _restoreShared;
     private bool _chatPicture; // a chat's own picture is being made (PaintForChatAsync): Keep both does not keep its model
-    private bool _chatTurnPicture; // ...for the running chat/Code turn, which ends with its pictures: the restore waits (RestoreLater)
 
     // A turn's pictures come in a row (count, or several generate_image calls): the image model stays loaded between them and the
     // text model it displaced comes back after the reply's last one (AnswerImageAsync, before the turn goes on), else RestoreDelay
@@ -1902,12 +1901,18 @@ public partial class MainWindow
         var negative = ev.TryGetProperty("negative", out var neg) && neg.ValueKind == JsonValueKind.String ? neg.GetString() : null;
         var init = Str(ev, "init_image"); // generate_image's image: the picture to start from ("" = a new picture)
         var strength = ev.TryGetProperty("strength", out var st) && st.ValueKind == JsonValueKind.Number ? st.GetDouble() : 0.75;
+        if (!await WaitAloneAsync(asker, "picture"))
+        {
+            ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result = "ERROR: the reply ended", image }));
+            return;
+        }
         try { (result, image, _) = await PaintForChatAsync(Str(ev, "prompt"), negative, seed, asker, init.Length > 0 ? (init, strength) : null, Str(ev, "aspect")); }
         catch (Exception x) // whatever broke, the engine must hear back
         {
             Log($"Image Gen failed: {x.Message}");
             result = "ERROR: " + x.Message;
         }
+        Use(TurnOf(asker) ?? _cur); // another reply may be current now: the asker's own state below
         // A Strata (Basalt) worker's turn goes on after its pictures: after the reply's last one ("more": another follows) the model
         // the pictures pushed off the GPU (this PC's, or the primary's on a connected PC) is started again and the answer waits until
         // it is ready, or the turn's next call would find none (the primary's share: a 502). The turn's Stop ends the wait.
@@ -1916,8 +1921,10 @@ public partial class MainWindow
             try
             {
                 await RestoreNowAsync(); // this PC: the displaced model starts now, not after RestoreDelay
+                Use(TurnOf(asker) ?? _cur);
                 if (_settings.ShareHost.Length > 0) // a connected PC: the primary's state now, not at the next 10 s look
                     await (BasaltWorker(_turnRole) ? BasaltPollAsync() : StrataPollAsync());
+                Use(TurnOf(asker) ?? _cur);
                 await ReadyAgentAsync(_turnRole);
             }
             catch (Exception x) { Log($"Image Gen: the chat model did not come back: {x.Message}"); } // the turn's next call says so
@@ -2015,6 +2022,7 @@ public partial class MainWindow
                 _imgStatusTap = null;
             }
         });
+        Use(TurnOf(asker) ?? _cur);
         (_chatPicture, _chatTurnPicture) = (false, false);
         if (local && !ImageBusy && !later) // a chat's picture: not kept, even with Keep both on (a turn's: RestoreNowAsync stops it)
             StopImageServer(); // the GPU back for the chat model, which the engine loads again
@@ -2029,6 +2037,7 @@ public partial class MainWindow
             }
             catch (Exception x) when (x is InvalidOperationException or HttpRequestException or OperationCanceledException) { Log($"Image Gen: the primary PC did not unload: {x.Message}"); }
             finally { _imgUnloadCts = null; }
+        Use(TurnOf(asker) ?? _cur);
         PendingPictureDone(file);
         NoteTurnPicture(file);
         if (_reply is { } shownIn) // shown now, not when the tool call ends: a count of several shows each one as it is done

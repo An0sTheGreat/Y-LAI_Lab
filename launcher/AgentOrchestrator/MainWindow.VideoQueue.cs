@@ -375,6 +375,11 @@ public partial class MainWindow
             if (_reply == reply && reply is not null)
                 SetChatStatus(percent > 0 ? $"Making a video… {step} · {percent:0}%" : $"Making a video… {step}");
         }
+        if (!await WaitAloneAsync(asker, "video"))
+        {
+            ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result = "ERROR: the reply ended", video }));
+            return;
+        }
         try
         {
             var seed = ev.TryGetProperty("seed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var n) ? n : -1;
@@ -391,6 +396,7 @@ public partial class MainWindow
             Progress();
             try { video = await mine; }
             finally { VideoChanged -= Progress; }
+            Use(TurnOf(asker) ?? _cur);
             result = VideoGen.ChatResult(job, 0, 0, video); // ponytail: 0x0, the sidecar has no size; read the mp4's header if the model needs it
             if (reply is not null)
             {
