@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 4c954eb — 2026-12-29
+### Desktop App
+- Updates: Strata, Basalt and Pi release notes show formatted (headings, bullets, bold) instead of raw HTML and Markdown, without the logos and badges, so they are much shorter.
+- Updates: every engine's version and date lines are in the theme's text colour instead of black.
+
 ## 9343be1 — 2026-12-29
 ### Web App
 - The chat options sheet has a Video Gen section: the video model, Quality (megapixels), Duration (seconds) and Chats can make videos, the same settings as the desktop.
