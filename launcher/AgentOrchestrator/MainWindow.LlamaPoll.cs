@@ -21,7 +21,8 @@ public partial class MainWindow
             _llamaPorts[card.Role] = number;
     }
 
-    private async Task PollLlamaAsync(RoleCard card)
+    // turn (Multi): the reply whose status line the progress goes to, current again after the request (null: the current one)
+    private async Task PollLlamaAsync(RoleCard card, ChatTurn? turn = null)
     {
         if (LlamaPort(card.Role) is not { } port)
             return;
@@ -29,6 +30,12 @@ public partial class MainWindow
         if (!response.IsSuccessStatusCode)
             return;
         using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        if (turn is not null)
+        {
+            if (!_turns.Contains(turn)) // ended meanwhile
+                return;
+            Use(turn);
+        }
         if (doc.RootElement.ValueKind != JsonValueKind.Array || (_process ?? _chatProcess) is null)
             return;
         foreach (var slot in doc.RootElement.EnumerateArray())

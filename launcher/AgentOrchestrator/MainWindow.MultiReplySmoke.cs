@@ -9,7 +9,7 @@ namespace AgentOrchestrator;
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
 // M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
 // 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). S1: each view's Stop (StopRoutingCheck).
-// M2, M3, M4 (M4b, M4c), G3: side by side (SideBySideCheck).
+// C1, L1: each reply's card and live speed (OwnTurnCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, M5, G3: side by side (SideBySideCheck).
 public partial class MainWindow
 {
     internal async Task<bool> MultiReplySmoke()
@@ -42,7 +42,7 @@ public partial class MainWindow
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
             if (ReplyQueuesCheck() is { } why)
                 return Fail("M1", why);
-            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? await SideBySideCheck(engine)) is { } failed)
+            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await SideBySideCheck(engine)) is { } failed)
             {
                 Console.Error.WriteLine($"multi-reply-smoke: {failed}");
                 return false;
@@ -156,6 +156,47 @@ public partial class MainWindow
         }
     }
 
+    // C1: a chat reply on LEAD and a Code reply on VOICE at once in Multi: the Code one's first activity leaves the chat's card
+    // active. L1: with the Code one current, the Chat view polls the chat's live speed and shows its loading line, not the Code
+    // one's; the Code view polls the Code one's. The turns' processes never started. Returns "check: why not".
+    private string? OwnTurnCheck()
+    {
+        var (prev, oneAtATime) = (_cur, _settings.BasaltOneAtATime);
+        var (lead, voice) = (CardFor("planner")!, CardFor("voice")!);
+        var (a, k) = (new ChatTurn { Busy = true, Conv = _chat, Role = "planner", ActiveRole = "planner", Process = new System.Diagnostics.Process() },
+            new ChatTurn { Busy = true, Conv = _code, Role = "voice", Loading = "Voice", Process = new System.Diagnostics.Process() });
+        try
+        {
+            _settings.BasaltOneAtATime = false;
+            _turns.AddRange([a, k]);
+            (lead.IsActive, lead.Status) = (true, "Working");
+            Use(k);
+            Activate("voice", "Working");
+            if (!lead.IsActive || lead.Status != "Working")
+                return $"C1: the Code reply's first activity left the chat's card active {lead.IsActive}, \"{lead.Status}\"";
+            ShowView(chat: true);
+            RefreshChatInput();
+            if (PolledTurn() != a || _chat.Busy.Text.Contains("Loading the Voice model"))
+                return $"L1: the Chat view polls the {(PolledTurn() == k ? "Code" : "other")} reply, status \"{_chat.Busy.Text}\"";
+            ShowView(chat: false);
+            if (PolledTurn() != k)
+                return "L1: the Code view polls the chat's reply";
+            return null;
+        }
+        finally
+        {
+            ShowView(chat: true);
+            _turns.RemoveAll(t => t == a || t == k);
+            foreach (var card in new[] { lead, voice })
+                (card.IsActive, card.Status) = (false, "Idle");
+            Use(prev);
+            _settings.BasaltOneAtATime = oneAtATime;
+            a.Process!.Dispose();
+            k.Process!.Dispose();
+            RefreshChatInput();
+        }
+    }
+
     // M2: two chats' replies at once in Multi (a stand-in Basalt worker, 3 slots): B starts while A runs, B is released first,
     // and each saved chat holds only its own message and reply. M3: a third starts; a fourth waits for a free slot (its row and
     // hint say so) and starts when one ends. G3: in Single a second chat's send queues as today and goes when the first ends.
@@ -167,10 +208,13 @@ public partial class MainWindow
         File.WriteAllText(script, "import json, os, sys, time\n" +
             "def ev(**e): print('@@AO ' + json.dumps(e), flush=True)\n" +
             "req = open(sys.argv[sys.argv.index('--chat') + 1], encoding='utf-8').read()\n" +
-            "k = next(x for x in 'STUVWXYZ' if 'Hello ' + x in req)\n" +
+            $"k = next(x for x in '{Keys}' if 'Hello ' + x in req)\n" +
             "go = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'go-' + k)\n" +
             "while not os.path.exists(go): time.sleep(0.05)\n" +
-            "ev(e='delta', role='planner', kind='text', text='Reply ' + k + '1')\nev(e='chat_reply', role='planner', text='Reply ' + k + '1')\n");
+            "if k == 'R' and not json.loads(req).get('rerun'): ev(e='tool_rerun', tool='web'); sys.exit(0)\n" +
+            "ev(e='delta', role='planner', kind='text', text='Reply ' + k + '1')\nev(e='chat_reply', role='planner', text='Reply ' + k + '1')\n" +
+            "if k in 'KL':\n    ev(e='suggesting')\n    while not os.path.exists(go + '-next'): time.sleep(0.05)\n" +
+            "    ev(e='suggestion', text='Next ' + k)\n");
         var (oneAtATime, slots, hook, mode) = (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode);
         var ids = new Dictionary<char, string>();
         async Task<bool> Until(Func<bool> done)
@@ -229,6 +273,24 @@ public partial class MainWindow
                 if (Saved(k) is { } saved)
                     return $"{(k == 'Z' ? "M3" : "M2")}: chat {k} saved {saved}";
 
+            // M3b: every slot taken and a fourth waiting; a parked reply is stopped: the fourth starts, its message not back in its input
+            if (!await Start('N') || TurnOf(_chat) is not { } stopped || !await Start('O') || !await Start('P') || _turns.Count != 3)
+                return $"M3b: three replies did not start ({_turns.Count} running)";
+            NewChat_Click(this, new RoutedEventArgs());
+            ChatInput.Text = "Hello Q";
+            SendOrQueue(_chat);
+            var fourth = _chat;
+            Use(stopped);
+            StopTurn();
+            if (!await Until(() => TurnOf(fourth)?.Process is not null))
+                return $"M3b: the fourth did not start when a reply was stopped (its input \"{fourth.Input.Text}\", {_chatQueue.Count} queued)";
+            if (fourth.Input.Text.Contains("Hello Q"))
+                return "M3b: the fourth's message is back in its input";
+            foreach (var k in "OPQ")
+                Go(k);
+            if (!await Until(() => !_chatBusy))
+                return $"M3b: {_turns.Count} replies still running";
+
             // M4: A (S) ends while B (T) runs: the header, B's card and B's Stop stay; that Stop stops B
             if (!await Start('S'))
                 return "M4: A's reply did not start";
@@ -276,6 +338,39 @@ public partial class MainWindow
             if (StatusText.Text != "Ready")
                 return $"M4: after both ended the header says \"{StatusText.Text}\"";
 
+            // S2: A ends at "suggesting" while parked and B starts in the chat shown: A's suggestion is still being made, and the
+            // phone's chips go to each one's own chat
+            if (!await Start('K'))
+                return "S2: A's reply did not start";
+            var (viewA, pidA) = (_chat, TurnOf(_chat)!.Process!.Id);
+            NewChat_Click(this, new RoutedEventArgs()); // A parks
+            Go('K');
+            if (!await Until(() => TurnOf(viewA) is null))
+                return "S2: A did not end at \"suggesting\"";
+            if (!await Start('L'))
+                return "S2: B's reply did not start";
+            var viewB = _chat;
+            Go('L');
+            if (!await Until(() => !_chatBusy))
+                return "S2: B did not end";
+            await Task.Delay(300);
+            if (!Alive(pidA))
+                return "S2: B's start stopped A's suggestion";
+            if (SuggestWebIdOf(viewA) != ids['K'] || SuggestWebIdOf(viewB) != ids['L'])
+                return $"S2: A's suggestion goes to {(SuggestWebIdOf(viewA) == ids['L'] ? "B's" : "another")} chat";
+
+            // M5: a re-run (a tool granted) whose end let another chat's turn start: it still runs again and ends, nothing left busy
+            if (!await Start('R'))
+                return "M5: the reply did not start";
+            var rerunIn = _chat;
+            RerunGateHook = () => _turnId++; // another chat's turn started while the grant turn wound down
+            Go('R');
+            if (!await Until(() => !_chatBusy && _turns.Count == 0))
+                return $"M5: the re-run left {_turns.Count} replies running, busy {_chatBusy}";
+            RerunGateHook = null;
+            if (_store.Get(_chatConv?.Id ?? "")?.Messages is not [.., { Role: "assistant", Content: "Reply R1" }] || _chat != rerunIn)
+                return $"M5: the re-run's chat saved {System.Text.Json.JsonSerializer.Serialize(_store.Get(_chatConv?.Id ?? "")?.Messages)}";
+
             _settings.BasaltOneAtATime = true; // G3: Single
             if (!await Start('U'))
                 return "G3: the first reply did not start in Single";
@@ -297,13 +392,28 @@ public partial class MainWindow
         }
         finally
         {
-            foreach (var k in "STUVWXYZ")
+            RerunGateHook = null;
+            foreach (var k in Keys)
                 Go(k); // nothing left waiting
+            foreach (var k in "KL")
+                File.WriteAllText(Path.Combine(dir, $"go-{k}-next"), "");
             await Until(() => !_chatBusy);
+            await Task.Delay(500); // K's and L's suggestions end
             (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode) = (oneAtATime, slots, hook, mode);
-            foreach (var k in "STUVWXYZ")
+            foreach (var k in Keys)
                 File.Delete(Path.Combine(dir, "go-" + k));
+            foreach (var k in "KL")
+                File.Delete(Path.Combine(dir, $"go-{k}-next"));
         }
+    }
+
+    private const string Keys = "KLNOPQRSTUVWXYZ"; // the stand-in engine's messages: "Hello K" ... "Hello Z"
+
+    // Pid alive (the check's own engine processes only).
+    private static bool Alive(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return !p.HasExited; }
+        catch (ArgumentException) { return false; }
     }
 
     // M1: two replies at once, B's chat parked and A's shown, their output interleaved: one pump tick puts each one's text, and

@@ -602,13 +602,17 @@ public partial class MainWindow : Window
         role = card.Role; // a delegation to MAIN continues MAIN's turn
         if (_activeRole != role)
         {
-            foreach (var other in _cards.Where(c => c.IsActive))
+            // Multi: cards other running replies use stay as they are (FinishChatTurn)
+            var others = MultiReplyOn ? _turns.Where(t => t != _cur).ToList() : [];
+            bool Theirs(RoleCard k) => others.Any(t => t.Role == k.Role || t.ActiveRole == k.Role);
+            foreach (var other in _cards.Where(c => c.IsActive && !Theirs(c)))
             {
                 other.ClearLive();
                 other.IsActive = false;
                 other.Status = "Idle";
             }
-            card.BeginTurn();
+            if (!Theirs(card))
+                card.BeginTurn();
             _activeRole = role;
             if (!_chatBusy) // the header clocks follow workflow runs only
                 StartClock(_turnWatch);
@@ -5429,10 +5433,11 @@ public partial class MainWindow : Window
 
     private async void Poll_Tick(object? sender, EventArgs e)
     {
-        if (_polling || (_process ?? _chatProcess) is null || _activeRole is null || CardFor(_activeRole) is not { } card)
+        var t = PolledTurn();
+        if (_polling || (_process ?? t.Process) is null || t.ActiveRole is null || CardFor(t.ActiveRole) is not { } card)
             return;
         _polling = true;
-        try { await PollLlamaAsync(card); }
+        try { await PollLlamaAsync(card, MultiReplyOn ? t : null); }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             // /slots unavailable: the per-call numbers from the orchestrator still arrive.

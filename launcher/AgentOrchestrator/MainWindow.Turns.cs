@@ -59,6 +59,8 @@ public partial class MainWindow
     private ChatTurn? TurnOf(Process? asker) => asker is null ? null : _turns.FirstOrDefault(t => t.Process == asker);
     private ChatTurn? TurnOf(Conversation c) => _turns.FirstOrDefault(t => t.Conv == c);
     private void Use(ChatTurn t) => _cur = t;
+    // Live speed's turn: Multi, the shown view's own reply when it has one; otherwise the current one
+    private ChatTurn PolledTurn() => MultiReplyOn && TurnOf(NavChat.IsChecked == true ? _chat : _code) is { } shown ? shown : _cur;
 
     internal Func<string, bool>? AlongsideWorkerHook; // --multi-reply-smoke: stands in for BasaltWorker in the gate
 

@@ -282,6 +282,13 @@ public partial class MainWindow
             Dispatcher.InvokeAsync(SendQueued, DispatcherPriority.Background);
             return;
         }
+        if (MultiReplyOn && _turns.Count > 0) // Multi, others still running: only its own view's queue (when shown) goes back;
+        {                                     // another's, waiting for a slot, goes on
+            if (_turn == _chat || _turn == _code)
+                Unqueue(_turn);
+            Dispatcher.InvokeAsync(SendQueued, DispatcherPriority.Background);
+            return;
+        }
         Unqueue(_chat);
         Unqueue(_code);
     }

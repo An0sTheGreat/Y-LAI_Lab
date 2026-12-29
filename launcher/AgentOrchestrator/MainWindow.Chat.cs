@@ -31,6 +31,7 @@ public partial class MainWindow
         public required TextBlock Hint, Busy;
         public readonly List<LauncherLogic.ChatMessage> History = new();
         public int LastTurn; // _turnId of its latest turn: Multi tells its own suggestion's turn by it (SuggestionLine)
+        public string? SuggestWebId; // Multi: the phone stream its latest turn's suggestion goes to ("suggesting")
         public int Opened; // counted up by ClearConversation: another conversation shows here now (a late dictated phrase checks it)
         public bool Follow = true;
         public long Tokens; // all turns of this conversation (saved with it)
@@ -260,8 +261,8 @@ public partial class MainWindow
             }
             else if (_loadingRole is not null)
                 loading = $"Loading {_loadingTitle}…";
-            else if (_chatBusy && _turnLoading is not null)
-                loading = $"Loading the {_turnLoading} model…";
+            else if (_chatBusy && (MultiReplyOn && own is not null ? own : _cur).Loading is { } turnLoading) // Multi: c's own reply's
+                loading = $"Loading the {turnLoading} model…";
             if (loading is not null)
                 status = loading + (status.Length > 0 && !mine ? " · " + status : "");
             var spinning = loading is not null;
@@ -982,7 +983,7 @@ public partial class MainWindow
     {
         Unqueue(c); // queued for the conversation being closed: back to the input, not sent into the next one
         if (!c.IsCode)
-            DropSuggestion();
+            DropSuggestion(MultiReplyOn ? c : null); // Multi: a parked chat's, still being made, goes on
         c.Opened++;
         c.Panel.Children.Clear();
         c.History.Clear();
@@ -1131,7 +1132,7 @@ public partial class MainWindow
             else // "suggesting": the reply is done; the turn ends now and the process goes on to the suggestion alone
             {
                 (exitCode, handedOver) = (0, true);
-                _suggestProcess = process;
+                _suggestProcesses[process] = c;
                 Forget(EndSuggestion(process));
             }
         }
@@ -1177,11 +1178,15 @@ public partial class MainWindow
             if (_turnId == latest && rerunTool is null)
                 AfterTurn(completed); // the next queued message, or the queue back into the input
         }
-        if (rerunTool is null || _turnId != latest)
+        if (rerunTool is not null)
+            RerunGateHook?.Invoke();
+        if (rerunTool is null || _turnId != latest && !(MultiReplyOn && t.Busy)) // Multi: another chat's turn started meanwhile
             return completed;
         var ran = false;
         try
         {
+            if (MultiReplyOn)
+                Use(t); // the re-run goes on in t, not whichever started meanwhile
             ran = await RunTurn(c, text, role, _ => LauncherLogic.RerunRequest(request!, rerunTool), buildStartInfo, label, queued: true, rerun: true);
         }
         finally
@@ -1202,8 +1207,11 @@ public partial class MainWindow
     // ---- the suggested next message (Chat): the engine's side call after the reply (orchestrator.chat_suggestion)
 
     private string? _suggestion; // shown gray in the empty Chat box until a new turn or another conversation
-    private Process? _suggestProcess; // a finished turn's engine, still making the suggestion
+    private readonly Dictionary<Process, Conversation> _suggestProcesses = new(); // finished turns' engines, still making the suggestion (Single: one)
     private string? _suggestWebId; // the conversation the latest turn's suggestion belongs to (its phone chip)
+
+    private string? SuggestWebIdOf(Conversation c) => MultiReplyOn ? c.SuggestWebId : _suggestWebId; // Multi: each chat's own
+    internal Action? RerunGateHook; // --multi-reply-smoke: another chat's turn starting while a grant turn winds down (a dialog's loop)
 
     private string? ShownSuggestion(Conversation c) => !c.IsCode && !_chatBusy && _process is null ? _suggestion : null;
 
@@ -1219,7 +1227,7 @@ public partial class MainWindow
         {
             if (tag.Turn != (MultiReplyOn ? tag.Conv.LastTurn : _turnId) || !_settings.SuggestNext || text.Length == 0)
                 return;
-            PublishWebEvent(_suggestWebId, JsonSerializer.Serialize(new { e = "suggestion", text }));
+            PublishWebEvent(SuggestWebIdOf(tag.Conv), JsonSerializer.Serialize(new { e = "suggestion", text }));
             if (tag.Conv != _chat || tag.Conv.Opened != tag.Opened)
                 return;
             _suggestion = text;
@@ -1231,25 +1239,25 @@ public partial class MainWindow
     private async Task EndSuggestion(Process process)
     {
         await process.WaitForExitAsync();
-        if (_suggestProcess == process)
-            _suggestProcess = null;
+        _suggestProcesses.Remove(process);
         process.Dispose();
     }
 
     // A new turn, another conversation, the setting off or the app closing: the suggestion goes, and one still being made is
-    // stopped (never the llama-server it talks to).
-    private void DropSuggestion()
+    // stopped (never the llama-server it talks to). of (Multi): only that conversation's; null: every one.
+    private void DropSuggestion(Conversation? of = null)
     {
         if (_suggestion is not null)
         {
             _suggestion = null;
             RefreshChatInput();
         }
-        if (_suggestProcess is not { } p)
-            return;
-        _suggestProcess = null;
-        try { LauncherLogic.KillTreeExceptLlama(p); }
-        catch (InvalidOperationException) { } // already gone
+        foreach (var (p, _) in _suggestProcesses.Where(x => of is null || x.Value == of).ToList())
+        {
+            _suggestProcesses.Remove(p);
+            try { LauncherLogic.KillTreeExceptLlama(p); }
+            catch (InvalidOperationException) { } // already gone
+        }
     }
 
     private int _turnId; // RunTurn's count: tells a turn's own cleanup from one a follow-up turn (StartCodeProject) started
@@ -1309,7 +1317,7 @@ public partial class MainWindow
         _rerunTool = null;
         _turnTitle = null; // a title from an earlier, unsaved turn never lands on this one
         if (!MultiReplyOn || c == _chat) // Multi: a turn in another chat leaves the one shown its suggestion
-            DropSuggestion(); // sent (or another turn): the last reply's suggestion is over
+            DropSuggestion(MultiReplyOn ? c : null); // sent (or another turn): the last reply's suggestion is over
         if (!rerun)
         {
             _pendingUserTime = Now();
@@ -1754,7 +1762,7 @@ public partial class MainWindow
                 _ = SyncMemoryOnTickAsync(now: true);
                 break;
             case "suggesting": // the reply is complete: RunTurn ends the turn, the suggestion arrives on its own (SuggestionLine)
-                _suggestWebId = RunningId; // the phone's stream it goes to, whatever the desktop shows by then
+                _suggestWebId = _turn.SuggestWebId = RunningId; // the phone's stream it goes to, whatever the desktop shows by then
                 _suggesting?.TrySetResult();
                 break;
             // A Send now message reached the model: the reply so far closes, the message shows as the user's and the reply
