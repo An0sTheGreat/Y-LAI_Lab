@@ -397,7 +397,11 @@ public partial class MainWindow
             ? list.EnumerateArray().Where(s => s.ValueKind == JsonValueKind.Object).Select(s => (Str(s, "action"), Parse(s))).ToList() : null;
         string result;
         string? image = null;
-        await _toolLane.WaitAsync(); // one reply uses the computer at a time
+        if (!await TakeLaneAsync(asker)) // one reply uses the computer at a time
+        {
+            ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result = "ERROR: the reply ended", image }));
+            return;
+        }
         try
         {
             (result, image) = await ComputerAnswerAsync(asker, Str(ev, "action"), Str(ev, "app"), (int)Num(ev, "window"), input, steps);

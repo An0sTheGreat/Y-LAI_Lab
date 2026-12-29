@@ -460,9 +460,15 @@ public partial class MainWindow
     // while B is current: its screenshot joins A's reply and the answer A's engine. A's approval is answered while B drains
     // (the dialog's loop): A's engine hears it and A's status says it runs the command. T6b: A's picture while B runs waits,
     // saying so on A, and is answered only once B ends (no image model chosen: an error answer, as soon as it goes).
+    // T6d: B's browser call queued behind A's runs as B's reply, though A is current. T6e: B stopped while its approval and its
+    // browser call wait behind A's: no dialog, no status on A, and the browser call answers an error without running.
+    // T6c: A and B both ask for a picture: one goes, the other once that reply ends. T6f: while A's picture waits, a send in Code
+    // queues rather than starting beside it.
     private async Task<string?> ToolAnswerCheck()
     {
         var (prev, choice, image) = (_cur, _codeChoice, _settings.ChatImage);
+        var calls = new List<TaskCompletionSource<(string Result, string? Image)>>(); // T6d, T6e: the browser calls made, in order
+        var ran = new List<ChatTurn>(); // and the turn current as each ran
         var (a, b) = (new ChatTurn { Busy = true }, new ChatTurn { Busy = true });
         var files = (A: Path.Combine(AppSettings.DataRoot, "t6-heard-a.txt"), B: Path.Combine(AppSettings.DataRoot, "t6-heard-b.txt"));
         static System.Diagnostics.Process Hearing(string file) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(LauncherLogic.FindPython(),
@@ -483,7 +489,15 @@ public partial class MainWindow
                 await Task.Delay(50);
             return done();
         }
-        void Event(string json) { Use(a); HandleChatEvent(System.Text.Json.JsonDocument.Parse(json).RootElement.Clone()); }
+        void EventOf(ChatTurn t, string json) { Use(t); HandleChatEvent(System.Text.Json.JsonDocument.Parse(json).RootElement.Clone()); }
+        void Event(string json) => EventOf(a, json);
+        bool CodeSendQueues() // a send in Code with Multi on Basalt (3 slots)
+        {
+            var keep = (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode);
+            (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode) = (false, 3, _ => true, "solo");
+            try { return Queues(_code); }
+            finally { (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode) = keep; }
+        }
         try
         {
             Use(b);
@@ -514,12 +528,75 @@ public partial class MainWindow
             if (!a.Reply!.Status.Text.EndsWith("is running a command…") || b.Reply!.Status.Text.EndsWith("is running a command…"))
                 return $"T6: after the approval A's status says \"{a.Reply.Status.Text}\", B's \"{b.Reply!.Status.Text}\"";
 
+            BrowserCallHook = () =>
+            {
+                ran.Add(_cur);
+                calls.Add(new());
+                return calls[^1].Task;
+            };
+            EventOf(a, """{"e": "browser", "role": "planner", "id": "b2", "action": "screenshot"}"""); // A's call holds the browser
+            EventOf(b, """{"e": "browser", "role": "planner", "id": "b3", "action": "screenshot"}"""); // B's waits
+            Use(a);
+            calls[0].SetResult(("SCREENSHOT", null));
+            if (!await Until(() => calls.Count == 2))
+                return "T6d: B's browser call did not run after A's";
+            if (ran[1] != b)
+                return "T6d: B's queued browser call ran as A's reply";
+            calls[1].SetResult(("SCREENSHOT", null));
+            if (!await Until(() => Heard(files.B).Contains("\"b3\"")))
+                return "T6d: B's engine did not hear its browser answer";
+
+            var asked = false;
+            _codeChoice = _ => { asked = true; return "allow"; };
+            EventOf(a, """{"e": "browser", "role": "planner", "id": "b4", "action": "screenshot"}""");
+            EventOf(b, """{"e": "approval", "role": "planner", "id": "p2", "kind": "network", "detail": "wget example", "key": "wget"}""");
+            EventOf(b, """{"e": "browser", "role": "planner", "id": "b5", "action": "screenshot"}""");
+            Use(a);
+            SetChatStatus("Replying…");
+            b.Busy = false;
+            _turns.Remove(b); // B is stopped
+            calls[2].SetResult(("SCREENSHOT", null));
+            var b5 = await Until(() => Heard(files.B).Contains("\"b5\""));
+            if (asked)
+                return "T6e: a stopped reply's approval opened its dialog";
+            if (a.Reply.Status.Text != "Replying…")
+                return $"T6e: a stopped reply's approval set A's status: \"{a.Reply.Status.Text}\"";
+            if (calls.Count != 3 || !b5 || !Heard(files.B).Contains("the reply ended"))
+                return $"T6e: a stopped reply's queued browser call {(calls.Count != 3 ? "ran" : "was not answered \"the reply ended\"")}";
+            b.Busy = true;
+            _turns.Add(b); // B runs again
+            _codeChoice = _ => { b.Busy = false; _turns.Remove(b); return "allow"; }; // B is stopped while its dialog is open
+            EventOf(b, """{"e": "approval", "role": "planner", "id": "p3", "kind": "network", "detail": "scp example", "key": "scp"}""");
+            if (b.Reply!.Status.Text.EndsWith("is running a command…") || a.Reply.Status.Text != "Replying…")
+                return $"T6e: after a stopped reply's dialog B's status says \"{b.Reply.Status.Text}\", A's \"{a.Reply.Status.Text}\"";
+            b.Busy = true;
+            _turns.Add(b); // B runs again for the checks below
+
             _settings.ChatImage = new ImageSettings { RecipeId = "" }; // no image model: answered at once when it goes
+            Event("""{"e": "image", "role": "planner", "id": "i2", "prompt": "a lighthouse"}""");
+            EventOf(b, """{"e": "image", "role": "planner", "id": "i3", "prompt": "a harbour"}""");
+            if (!await Until(() => Heard(files.A).Contains("\"i2\"") || Heard(files.B).Contains("\"i3\"")))
+                return "T6c: A's and B's pictures wait for each other";
+            await Task.Delay(700);
+            if (Heard(files.A).Contains("\"i2\"") == Heard(files.B).Contains("\"i3\""))
+                return "T6c: A's and B's pictures went together";
+            var (first, second, secondFile, secondId) = Heard(files.A).Contains("\"i2\"") ? (a, b, files.B, "\"i3\"") : (b, a, files.A, "\"i2\"");
+            first.Busy = false;
+            _turns.Remove(first); // the reply whose picture went ends
+            if (!await Until(() => Heard(secondFile).Contains(secondId)))
+                return "T6c: the other picture did not go when the first reply ended";
+            first.Busy = true;
+            _turns.Add(first);
+
+            if (CodeSendQueues())
+                return "T6f: with nothing waiting a send in Code queues";
             Event("""{"e": "image", "role": "planner", "id": "i1", "prompt": "a lighthouse"}""");
             Use(b);
             await Task.Delay(700);
             if (Heard(files.A).Contains("\"i1\"") || a.Reply.Status.Text != "Waiting for other replies before the picture…")
                 return $"T6b: with B running A's picture {(Heard(files.A).Contains("\"i1\"") ? "was answered" : $"did not wait (status \"{a.Reply.Status.Text}\")")}";
+            if (!CodeSendQueues())
+                return "T6f: while A's picture waits a send in Code would start beside it";
             b.Busy = false;
             _turns.Remove(b); // B ends
             if (!await Until(() => Heard(files.A).Contains("\"i1\"")))
@@ -529,6 +606,8 @@ public partial class MainWindow
         finally
         {
             (BrowserCallHook, _codeChoice, _settings.ChatImage) = (null, choice, image);
+            foreach (var call in calls)
+                call.TrySetResult(("", null)); // a call a failed check left waiting frees the lane
             _turns.Remove(a);
             _turns.Remove(b);
             foreach (var t in new[] { a, b })

@@ -584,7 +584,11 @@ public partial class MainWindow
             Math.Max((int)Num(ev, "clicks"), 1), Str(ev, "text"), Str(ev, "keys"), !(ev.TryGetProperty("shot", out var shot) && shot.ValueKind == JsonValueKind.False));
         string result;
         string? image;
-        await _toolLane.WaitAsync(); // one reply drives the browser at a time
+        if (!await TakeLaneAsync(asker)) // one reply drives the browser at a time
+        {
+            ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result = "ERROR: the reply ended", image = (string?)null }));
+            return;
+        }
         try
         {
             WatchBrowserPointer(asker);

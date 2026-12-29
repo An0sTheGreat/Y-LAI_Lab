@@ -46,6 +46,7 @@ public partial class MainWindow
         public QueuedMessage? Interruption;
         public bool CodeStartRequested;
         public bool TurnPicture; // _chatTurnPicture
+        public long WaitingAlone; // its picture or video waits for the other replies (WaitAloneAsync): its place in line; 0: not waiting
         // its chat's view while parked off screen (ParkChatTurn)
         public Conversation? ParkedView;
         public ConversationStore.Conversation? ParkedConv;
@@ -58,19 +59,49 @@ public partial class MainWindow
     private bool _busyHeld; // _chatBusy as a lock: models in use without a reply (dictation, loads, settings, ...)
     private readonly SemaphoreSlim _toolLane = new(1, 1); // the browser, the computer tool and approval prompts: one reply's call at a time
 
+    private long _aloneLine; // the last place in line WaitAloneAsync gave
+
     // Multi: a reply's picture or video waits until it is the only reply running (what: "picture" or "video"), its status saying so.
-    // False: the reply ended meanwhile. Single: never waits (one reply runs).
+    // Replies that are themselves waiting don't count: when every running reply waits, they go one at a time, in the order they
+    // asked. False: the reply ended meanwhile. Single: never waits (one reply runs).
     private async Task<bool> WaitAloneAsync(Process? asker, string what)
     {
-        if (TurnOf(asker) is null || _turns.Count(t => t.Busy) < 2)
+        if (TurnOf(asker) is not { } mine || _turns.Count(t => t.Busy) < 2)
             return true;
-        SetChatStatus($"Waiting for other replies before the {what}…");
-        while (TurnOf(asker) is not null && _turns.Count(t => t.Busy) > 1)
-            await Task.Delay(250);
+        mine.WaitingAlone = ++_aloneLine;
+        try
+        {
+            SetChatStatus($"Waiting for other replies before the {what}…");
+            while (TurnOf(asker) is not null && _turns.Any(t => t != mine && t.Busy && (t.WaitingAlone == 0 || t.WaitingAlone < mine.WaitingAlone)))
+                await Task.Delay(250);
+        }
+        finally { mine.WaitingAlone = 0; }
         if (TurnOf(asker) is not { } turn)
             return false;
         Use(turn);
         SetChatStatus($"Making a {what}…");
+        return true;
+    }
+
+    // The tool lane for asker's call, with asker's reply made current (another may have been while it waited). A free lane
+    // (Single: always) is taken at once. False: the call waited behind another reply's, and meanwhile the reply (or run) that
+    // asked ended: the lane is not held, and nothing may act for it.
+    private async Task<bool> TakeLaneAsync(Process? asker)
+    {
+        if (!_toolLane.Wait(0))
+        {
+            var mine = TurnOf(asker);
+            await _toolLane.WaitAsync();
+            bool exited;
+            try { exited = asker is { HasExited: true }; }
+            catch (InvalidOperationException) { exited = true; }
+            if (exited || mine is not null && TurnOf(asker) is null)
+            {
+                _toolLane.Release();
+                return false;
+            }
+        }
+        Use(TurnOf(asker) ?? _cur);
         return true;
     }
 
@@ -83,11 +114,11 @@ public partial class MainWindow
     internal Func<string, bool>? AlongsideWorkerHook; // --multi-reply-smoke: stands in for BasaltWorker in the gate
 
     // Multi: a reply in c on role can start while others run, each on Basalt, up to its slot count, with nothing else holding the
-    // models (a project run, a load, a call, Remote, a picture or video, Tandem/Dual/Tri).
+    // models (a project run, a load, a call, Remote, a picture or video or one waiting to go, Tandem/Dual/Tri).
     private bool CanRunAlongside(Conversation c, string role)
     {
         var basalt = AlongsideWorkerHook ?? BasaltWorker;
-        return MultiReplyOn && BasaltSlots > 1 && basalt(role) && _turns.All(t => basalt(t.Role)) && TurnOf(c) is null
+        return MultiReplyOn && BasaltSlots > 1 && basalt(role) && _turns.All(t => basalt(t.Role) && t.WaitingAlone == 0) && TurnOf(c) is null
             && !(c.IsCode && _turns.Any(t => t.Conv.IsCode)) && _settings.WorkflowMode == "solo" && !InCall && !InRemote
             && _process is null && _loadingRole is null && !ImageBusy && !VideoBusy && _turns.Count < BasaltSlots;
     }

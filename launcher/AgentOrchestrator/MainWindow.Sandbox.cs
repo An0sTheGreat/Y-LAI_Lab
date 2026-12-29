@@ -21,15 +21,19 @@ public partial class MainWindow
 
     // asker: the process that asked (a chat/Code reply's or a project run's), answered on its stdin; then its status says after.
     // One prompt at a time (the tool lane); the dialog's own loop may drain other replies, so the asker is made current again.
+    // A reply that ended while its prompt waited for the lane, or while the prompt was open, gets no prompt or no status.
     private async Task AnswerApprovalAsync(JsonElement ev, Process? asker, string? after = null)
     {
-        await _toolLane.WaitAsync();
+        var mine = TurnOf(asker);
+        if (!await TakeLaneAsync(asker))
+            return;
         try
         {
-            Use(TurnOf(asker) ?? _cur);
             ToTurn(asker, ApprovalAnswer(ev));
         }
         finally { _toolLane.Release(); }
+        if (mine is not null && TurnOf(asker) is null)
+            return; // not on another reply
         Use(TurnOf(asker) ?? _cur);
         if (after is not null)
             SetChatStatus(after);
