@@ -29,9 +29,15 @@ public sealed class VideoGenSettings
     public double Megapixels { get; set; } = 1.0; // Quality: the video's size (node 413:409), 0.25-2.0
     public string RenderOn { get; set; } = "auto"; // a connected PC: "auto" (this PC when ready, else the primary PC), "this" or "primary"
     public string Model { get; set; } = ""; // "" = LTX 2.5, VideoGen.Uncensored = the community uncensored merge (this PC's renders use it)
+    // Mode: "fast" or "quality", the toggle that last set the two below (this PC's renders use them). FrameStrength: how firmly the first
+    // pass keeps the first frame (node 398:357), 0.5-1.0. Compression: the first frame's compression before it (node 398:350), 0-100 %.
+    public string Mode { get; set; } = "fast";
+    public double FrameStrength { get; set; } = VideoGen.FastStrength;
+    public int Compression { get; set; } = VideoGen.FastCompression;
 }
 
-internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "");
+internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
+    double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
 internal sealed record VideoModelFile(string Name, string Folder, long Size, string Repo = VideoGen.ModelRepo, string Revision = VideoGen.ModelRevision, string RepoDir = "");
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
@@ -63,6 +69,9 @@ internal static class VideoGen
     public const int MinSeconds = 1;
     public const int MaxSeconds = 20;
     public const double MinMegapixels = 0.25, MaxMegapixels = 2.0;
+    // The Mode toggle's defaults: Fast is the owner's exported workflow as it was; Quality holds the first frame fully and compresses it less.
+    public const double FastStrength = 0.7, QualityStrength = 1.0, MinStrength = 0.5, MaxStrength = 1.0;
+    public const int FastCompression = 18, QualityCompression = 8;
     // GPU memory a video needs = VramFixedGb + VramPerMpFrameGb * megapixels * frames. ComfyUI streams the weights, so the card always
     // looks full; what runs out is room for the frames. Measured on a 16 GB card (15.92 GiB) at 24 fps: megapixels x frames of 626
     // (2.0 MP, 13 s) rendered and 722 (2.0 MP 15 s, 1.5 MP 20 s) ran out, so the estimate reaches the total at about 660.
@@ -92,6 +101,8 @@ internal static class VideoGen
         w["75"]!["inputs"]!["filename_prefix"] = prefix;
         w["398:363"]!["inputs"]!["value"] = uploadedImage is null;
         w["413:409"]!["inputs"]!["megapixels"] = ClampMegapixels(job.Megapixels);
+        w["398:357"]!["inputs"]!["strength"] = ClampStrength(job.FrameStrength);
+        w["398:350"]!["inputs"]!["img_compression"] = Math.Clamp(job.Compression, 0, 100);
         var files = ModelsFor(job.Model);
         w["398:384"]!["inputs"]!["unet_name"] = files[0].Name;
         w["398:387"]!["inputs"]!["clip_name"] = files[1].Name;
@@ -101,6 +112,8 @@ internal static class VideoGen
             w["395"]!["inputs"]!["image"] = uploadedImage;
         return w;
     }
+
+    public static double ClampStrength(double s) => Math.Round(Math.Clamp(double.IsFinite(s) ? s : FastStrength, MinStrength, MaxStrength), 2);
 
     public static double ClampMegapixels(double mp) => Math.Round(Math.Clamp(double.IsFinite(mp) ? mp : 1.0, MinMegapixels, MaxMegapixels), 2);
 
@@ -276,6 +289,13 @@ internal static class VideoGen
         double Mp(double mp) => FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", mp), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>();
         Check(FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0), null, "p")["413:409"]!["inputs"]!["megapixels"]!.GetValue<double>() == 1.0 && Mp(1.5) == 1.5 && Mp(3) == 2.0 && Mp(0.1) == 0.25, "fill: megapixels, clamped");
         Check(System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>("""{"Seconds":5}""")!.Megapixels == 1.0, "settings: an old file's Quality is 1.0 MP");
+        Check((double)t["398:357"]!["inputs"]!["strength"]! == FastStrength && (int)t["398:350"]!["inputs"]!["img_compression"]! == FastCompression, "template: Fast is the export's own values");
+        var hq = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, "", 1.0, 8), "up.png", "p");
+        Check((double)hq["398:357"]!["inputs"]!["strength"]! == 1.0 && (int)hq["398:350"]!["inputs"]!["img_compression"]! == 8 && (double)hq["398:349"]!["inputs"]!["strength"]! == 1.0, "fill: frame strength, compression");
+        var odd = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, "", 0.1, 150), "up.png", "p");
+        Check((double)odd["398:357"]!["inputs"]!["strength"]! == MinStrength && (int)odd["398:350"]!["inputs"]!["img_compression"]! == 100, "fill: strength and compression clamped");
+        var old = System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>("""{"Seconds":5}""")!;
+        Check(old.Mode == "fast" && old.FrameStrength == FastStrength && old.Compression == FastCompression, "settings: an old file renders as before (Fast)");
         Check(ScaledSize(1920, 1080, 1.0) == (1344, 768) && ScaledSize(1080, 1920, 1.0) == (768, 1344), "scaled size: 1 MP of 16:9 is 1344x768");
         Check(EstimateVramGb(2.0, 10, 24) > EstimateVramGb(1.0, 10, 24) && EstimateVramGb(1.0, 20, 24) > EstimateVramGb(1.0, 10, 24), "vram estimate grows with quality and duration");
         // Measured on a 16 GB RTX 5080 (15.92 GiB), 24 fps: 2.0 MP 10/12/13 s rendered; 2.0 MP 15 s and 1.5 MP 20 s ran out of memory.

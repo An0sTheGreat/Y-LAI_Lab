@@ -295,7 +295,7 @@ public partial class MainWindow
                 using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct, next.Gone))
                     try
                     {
-                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job with { Model = _settings.VideoGen.Model }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
+                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job with { Model = _settings.VideoGen.Model, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
                             frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
                             removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
                     }

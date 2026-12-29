@@ -274,10 +274,57 @@ public partial class MainWindow
         _vidAspect.SelectionChanged += (_, _) => _vidQualityShow?.Invoke();
         var qualityLabel = new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 8, 0) };
         DockPanel.SetDock(qualityLabel, Dock.Left);
+        // MODE: Fast or Quality sets the first frame's strength and compression to its defaults; both sliders stay the owner's to adjust
+        var vs = _settings.VideoGen;
+        (vs.FrameStrength, vs.Compression) = (VideoGen.ClampStrength(vs.FrameStrength), Math.Clamp(vs.Compression, 0, 100));
+        (Slider Bar, TextBlock Value) Knob(string tag, string name, double lo, double hi, double step, double value, string tip)
+        {
+            var bar = new Slider { Tag = tag, Minimum = lo, Maximum = hi, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5,
+                IsMoveToPointEnabled = true, Value = value, VerticalAlignment = VerticalAlignment.Center, ToolTip = tip };
+            System.Windows.Automation.AutomationProperties.SetName(bar, name);
+            var text = new TextBlock { Tag = tag + "Value", FontSize = 11.5, Width = 40, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            text.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            DockPanel.SetDock(text, Dock.Right);
+            return (bar, text);
+        }
+        var (strength, strengthText) = Knob("VideosStrength", "First frame strength", VideoGen.MinStrength, VideoGen.MaxStrength, 0.05, vs.FrameStrength,
+            "How firmly the video keeps the first frame: 1.0 holds the character and style, lower lets the model redraw them");
+        var (compression, compressionText) = Knob("VideosCompression", "Compression", 0, 100, 1, vs.Compression,
+            "How much the first frame is compressed before rendering: less keeps faces and detail, more gives the model room to move");
+        void ShowKnobs() => (strengthText.Text, compressionText.Text) = ($"{vs.FrameStrength:0.00}", $"{vs.Compression} %");
+        strength.ValueChanged += (_, _) =>
+        {
+            if (VideoGen.ClampStrength(strength.Value) is var v && v != vs.FrameStrength) { vs.FrameStrength = v; ShowKnobs(); VideoSettingsEdited(); }
+        };
+        compression.ValueChanged += (_, _) =>
+        {
+            if ((int)Math.Round(compression.Value) is var v && v != vs.Compression) { vs.Compression = v; ShowKnobs(); VideoSettingsEdited(); }
+        };
+        RadioButton Mode(string text, string mode, double s, int c, string tip)
+        {
+            var b = new RadioButton { Content = text, Tag = "VideosMode" + text, GroupName = "VideosMode", Style = (Style)FindResource("HeaderSeg"), ToolTip = tip, IsChecked = vs.Mode == mode };
+            b.Click += (_, _) =>
+            {
+                vs.Mode = mode;
+                (strength.Value, compression.Value) = (s, c); // their ValueChanged saves them
+                VideoSettingsEdited();
+            };
+            return b;
+        }
+        var modes = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = {
+                Mode("FAST", "fast", VideoGen.FastStrength, VideoGen.FastCompression, $"First frame strength {VideoGen.FastStrength:0.0}, compression {VideoGen.FastCompression} %: the original workflow"),
+                Mode("QUALITY", "quality", VideoGen.QualityStrength, VideoGen.QualityCompression, $"First frame strength {VideoGen.QualityStrength:0.0}, compression {VideoGen.QualityCompression} %: keeps the character's face and style") } } };
+        modes.SetResourceReference(Border.BorderBrushProperty, "Border");
+        modes.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
+        ShowKnobs();
         var paramsSection = Section(new StackPanel
         {
             Children = { Inline("First frame", firstZone), Pair(8, Inline("Duration (s)", _vidSeconds), Inline("Frame rate", _vidFps), Inline("Aspect", _vidAspect)),
-                new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { qualityLabel, quality } } },
+                new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { qualityLabel, quality } },
+                Pair(8, Inline("Mode", modes)),
+                Pair(8, Inline("First frame strength", new DockPanel { Children = { strengthText, strength } }),
+                    Inline("Compression", new DockPanel { Children = { compressionText, compression } })) },
         });
 
         // ADVANCED SETTINGS (collapsible): Seed, Startup arguments, Add Sage Attention, Chats can make videos
