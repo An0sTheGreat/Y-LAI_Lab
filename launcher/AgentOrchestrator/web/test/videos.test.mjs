@@ -11,7 +11,8 @@ test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1),
   assert.equal(formToJob({ seed: 'x' }).seed, -1);
   assert.equal(formToJob({ seed: ' 42 ' }).seed, 42);
   assert.deepEqual(formToJob({ prompt: ' a fox ', negative: ' n ', seconds: '5', fps: '30', aspect: '9:16', seed: '7' }),
-    { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7, megapixels: 1 });
+    { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7, megapixels: 1,
+      model: '', encoder: '', split: false, onTwos: false, mode: 'fast', strength: 0.7, compression: 18 });
   assert.equal(formToJob({}).aspect, '16:9');
   assert.equal(formToJob({}).fps, 24);
 });
@@ -102,4 +103,40 @@ test('pickVideo keeps the selected path while it is in the gallery, else the new
   assert.equal(pickVideo(g, 'b', { path: 'c' }), 'c');
   assert.equal(pickVideo([], 'b'), '');
   assert.equal(pickVideo(undefined, ''), '');
+});
+
+test('formToJob: split keeps the seconds to 30, off to 20; strength to 0.5..1, compression to 0..100, mode fast or quality', () => {
+  assert.equal(formToJob({ seconds: '25', split: true }).seconds, 25);
+  assert.equal(formToJob({ seconds: '99', split: true }).seconds, 30);
+  assert.equal(formToJob({ seconds: '25', split: false }).seconds, 20);
+  assert.equal(formToJob({ strength: '2' }).strength, 1);
+  assert.equal(formToJob({ strength: '0.1' }).strength, 0.5);
+  assert.equal(formToJob({ compression: '150' }).compression, 100);
+  assert.equal(formToJob({ mode: 'quality' }).mode, 'quality');
+  assert.equal(formToJob({ mode: 'x' }).mode, 'fast');
+  assert.equal(formToJob({ model: 'uncensored' }).model, 'uncensored');
+  assert.equal(formToJob({ model: 'other' }).model, '');
+});
+
+test('qualityLine: split on and 10 s or more estimates one 6 s shot; under 10 s, or split off, the whole length', async () => {
+  const { qualityLine } = await import('../js/videos.js');
+  const vram = { fixedGb: 9, perMpFrameGb: 0.012, totalGb: 16 };
+  const shot = qualityLine('1', '25', '24', '16:9', vram, true), six = qualityLine('1', '6', '24', '16:9', vram, false);
+  assert.equal(shot.text, six.text + ' · per shot');
+  assert.equal(qualityLine('1', '9', '24', '16:9', vram, true).text, qualityLine('1', '9', '24', '16:9', vram, false).text);
+  assert.equal(qualityLine('2', '20', '24', '16:9', vram, false).band, 'red');
+  assert.equal(qualityLine('2', '20', '24', '16:9', vram, false).fill, 1);
+  assert.ok(Math.abs(six.fill - (9 + 0.012 * 145) / 16) < 1e-9);
+});
+
+test('encoderChoices marks the model\'s recommended encoder; sourceLine; negLabel counts the terms', async () => {
+  const { encoderChoices, sourceLine, negLabel } = await import('../js/videos.js');
+  const r = { encoders: [{ id: 'a', name: 'Gemma 4 12B (LTX 2.5)' }, { id: 'b', name: 'Gemma 4 12B uncensored (community merge)' }], recommended: { '': 'a', uncensored: 'b' },
+    models: [{ id: '', name: 'LTX 2.5' }, { id: 'uncensored', name: 'LTX 2.5 Uncensored (community merge, NSFW)' }], engine: {}, missing: [], ready: true };
+  assert.deepEqual(encoderChoices(r, 'uncensored').map(c => c.label), ['Gemma 4 12B (LTX 2.5)', 'Gemma 4 12B uncensored (community merge) (recommended)']);
+  assert.equal(sourceLine(r, 'uncensored', 'a').text, 'LTX 2.5 Uncensored · Gemma 4 12B — ready');
+  assert.equal(sourceLine({ ...r, engine: null }, '', 'a').text, 'Setup needed');
+  assert.equal(sourceLine({ onPrimary: true, ready: true }, '', '').text, 'Renders on the primary PC');
+  assert.equal(negLabel('blur, , warp,flicker'), 'Negative prompt · 3 terms');
+  assert.equal(negLabel(''), 'Negative prompt · empty');
 });
