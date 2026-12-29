@@ -538,9 +538,10 @@ class OrchestratorTests(unittest.TestCase):
             def __exit__(self, *args): return False
             def read(self): return b"{}"
 
-        for session, expected in (("conv-1", "conv-1"), ("", None)):
+        for session, base, expected in (("conv-1", "http://127.0.0.1:8090/v1", "conv-1"), ("", "http://127.0.0.1:8090/v1", None),
+                                        ("conv-1", "https://api.example.com/v1", None)):  # a hosted model: no conversation id
             with patch.object(orchestrator, "SESSION", session, create=True):
-                client = orchestrator.ApiClient({"base_url": "http://x/v1", "api_key": "k"})
+                client = orchestrator.ApiClient({"base_url": base, "api_key": "k"})
             with patch.object(orchestrator, "urlopen", return_value=Response()) as urlopen:
                 client._stream_chat({})
                 client._request_at(client.base_url, "GET", "/models")

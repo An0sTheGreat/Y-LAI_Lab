@@ -391,7 +391,7 @@ class ApiClient:
 
     def _headers(self) -> dict[str, str]:
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-        if self.session:
+        if self.session and serves_privately(self):  # a hosted model never gets the conversation id
             headers["x-session-id"] = self.session
         return headers
 
