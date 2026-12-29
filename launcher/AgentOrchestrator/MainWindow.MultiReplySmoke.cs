@@ -108,7 +108,7 @@ public partial class MainWindow
         File.WriteAllText(script, "import json, os, sys, time\n" +
             "def ev(**e): print('@@AO ' + json.dumps(e), flush=True)\n" +
             "req = open(sys.argv[sys.argv.index('--chat') + 1], encoding='utf-8').read()\n" +
-            "k = next(x for x in 'UVWXYZ' if 'Hello ' + x in req)\n" +
+            "k = next(x for x in 'STUVWXYZ' if 'Hello ' + x in req)\n" +
             "go = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'go-' + k)\n" +
             "while not os.path.exists(go): time.sleep(0.05)\n" +
             "ev(e='delta', role='planner', kind='text', text='Reply ' + k + '1')\nev(e='chat_reply', role='planner', text='Reply ' + k + '1')\n");
@@ -143,6 +143,10 @@ public partial class MainWindow
                 return "M2: A's reply did not start";
             if (!await Start('X') || _turns.Count != 2)
                 return $"M2: B's reply did not start beside A's ({_turns.Count} running)";
+            NewChat_Click(this, new RoutedEventArgs());
+            RefreshChatInput();
+            if (ChatHint.Text != "Enter to send, Shift+Enter for a new line")
+                return $"M2: a third chat's hint, while two reply, says \"{ChatHint.Text}\"";
             if (!await Start('Y') || _turns.Count != 3)
                 return $"M3: a third reply did not start ({_turns.Count} running)";
             NewChat_Click(this, new RoutedEventArgs());
@@ -166,6 +170,26 @@ public partial class MainWindow
                 if (Saved(k) is { } saved)
                     return $"{(k == 'Z' ? "M3" : "M2")}: chat {k} saved {saved}";
 
+            // M4: A (S) ends while B (T) runs: the header, B's card and B's Stop stay; that Stop stops B
+            if (!await Start('S') || !await Start('T') || _turns.Count != 2)
+                return $"M4: the two replies did not start ({_turns.Count} running)";
+            var card = CardFor(TurnOf(_chat)!.Role)!;
+            (card.IsActive, card.Status) = (true, "Replying"); // B streaming on it
+            Go('S');
+            if (!await Until(() => _turns.Count == 1))
+                return "M4: A did not end";
+            if (StatusText.Text != "Replying" || !card.IsActive || ChatStop.Visibility != Visibility.Visible)
+                return $"M4: with B still running the header says \"{StatusText.Text}\", B's card active {card.IsActive}, Stop {ChatStop.Visibility}";
+            StopWork_Click(ChatStop, new RoutedEventArgs());
+            if (!await Until(() => !_chatBusy))
+                return "M4: Stop did not stop B";
+            if (Saved('S') is { } savedA)
+                return $"M4: A saved {savedA}";
+            if (_store.Get(ids['T'])?.Messages is not [.., { Role: "assistant" } stoppedB] || !stoppedB.Content.Contains("Stopped"))
+                return $"M4: B saved {System.Text.Json.JsonSerializer.Serialize(_store.Get(ids['T'])?.Messages)}";
+            if (StatusText.Text != "Ready")
+                return $"M4: after both ended the header says \"{StatusText.Text}\"";
+
             _settings.BasaltOneAtATime = true; // G3: Single
             if (!await Start('U'))
                 return "G3: the first reply did not start in Single";
@@ -187,11 +211,11 @@ public partial class MainWindow
         }
         finally
         {
-            foreach (var k in "UVWXYZ")
+            foreach (var k in "STUVWXYZ")
                 Go(k); // nothing left waiting
             await Until(() => !_chatBusy);
             (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode) = (oneAtATime, slots, hook, mode);
-            foreach (var k in "UVWXYZ")
+            foreach (var k in "STUVWXYZ")
                 File.Delete(Path.Combine(dir, "go-" + k));
         }
     }

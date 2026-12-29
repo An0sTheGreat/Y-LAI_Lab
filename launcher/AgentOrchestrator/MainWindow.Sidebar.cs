@@ -383,7 +383,7 @@ public partial class MainWindow
         var glyph = new TextBlock { Text = entry.Kind == "chat" ? "\uE8BD" : "\uE943", FontSize = 11, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7 };
         glyph.SetResourceReference(StyleProperty, "RailGlyph");
         content.Children.Add(glyph);
-        var working = entry.Id == RunningId; // a reply or run is working in it: its title shimmers
+        var working = RunningIds.Contains(entry.Id); // a reply or run is working in it: its title shimmers
         if (!working && _newReplies.Contains(entry.Id)) // a reply finished there since it was last open: the dot
         {
             var dot = new System.Windows.Shapes.Ellipse { Width = 7, Height = 7, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,

@@ -30,6 +30,7 @@ public partial class MainWindow
         public required TextBox Input;
         public required TextBlock Hint, Busy;
         public readonly List<LauncherLogic.ChatMessage> History = new();
+        public int LastTurn; // _turnId of its latest turn: Multi tells its own suggestion's turn by it (SuggestionLine)
         public int Opened; // counted up by ClearConversation: another conversation shows here now (a late dictated phrase checks it)
         public bool Follow = true;
         public long Tokens; // all turns of this conversation (saved with it)
@@ -276,7 +277,7 @@ public partial class MainWindow
             c.Busy.Visibility = status.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             // Placeholder, as Claude's: in the empty box only, saying what Enter does now.
             c.Hint.Text = runActive ? "" : mine ? (_turnSteers ? "Enter interrupts · Ctrl+Enter steers" : "Enter interrupts · Ctrl+Enter queues")
-                : _chatBusy ? "Enter to queue for later, Shift+Enter for a new line" : ShownSuggestion(c) ?? "Enter to send, Shift+Enter for a new line";
+                : _chatBusy && Queues(c) ? "Enter to queue for later, Shift+Enter for a new line" : ShownSuggestion(c) ?? "Enter to send, Shift+Enter for a new line";
             c.Hint.Visibility = c.Input.Text.Length == 0 && c.Hint.Text.Length > 0 && _dictationBox != c.Input ? Visibility.Visible : Visibility.Collapsed;
         }
         ChatKeepToggle.IsEnabled = !_chatBusy;
@@ -799,7 +800,11 @@ public partial class MainWindow
         else if (_process is not null)
             Stop_Click(sender, e);
         else
+        {
+            if (MultiReplyOn && TurnOf(ConvOf(sender)) is { } shown)
+                Use(shown); // Multi: the reply in the conversation shown, whichever turn was current
             StopTurn();
+        }
     }
 
     // The running reply stops (InterruptWith too); RunTurn's end keeps what it said and did so far (FinishChatTurn).
@@ -905,6 +910,13 @@ public partial class MainWindow
         _newReplies.Remove(id); // its new reply is seen
         if (_chatConv?.Id != id)
             EndCall(); // another conversation: the call's chat is left as saved
+        if (MultiReplyOn && _chatConv?.Id != id && TurnOf(_chat) is { } shown)
+        {
+            Use(shown); // Multi: the reply on screen parks first, whatever others are parked
+            ParkChatTurn();
+        }
+        if (MultiReplyOn && _turns.FirstOrDefault(t => t.ParkedConv?.Id == id) is { } back)
+            Use(back); // its parked view comes back below
         if (_parked is not null && _parkedConv?.Id == id)
         {
             Unqueue(_chat); // queued for the chat being left: back to the input, not sent into this one
@@ -1058,7 +1070,7 @@ public partial class MainWindow
         if (!rerun)
             _settings.TandemNextDeep = false; // the turn starts: "Next message: <partner>" is used up (a refused send above keeps it)
         StartTurn(c, text, role, queued, rerun);
-        var turn = ++_turnId;
+        var turn = c.LastTurn = ++_turnId;
         var suggesting = _suggesting = new TaskCompletionSource();
         var handedOver = false;
         if (text is not null && !queued)
@@ -1199,7 +1211,7 @@ public partial class MainWindow
         var text = Str(ev, "text").Trim();
         Dispatcher.BeginInvoke(() =>
         {
-            if (tag.Turn != _turnId || !_settings.SuggestNext || text.Length == 0)
+            if (tag.Turn != (MultiReplyOn ? tag.Conv.LastTurn : _turnId) || !_settings.SuggestNext || text.Length == 0)
                 return;
             PublishWebEvent(_suggestWebId, JsonSerializer.Serialize(new { e = "suggestion", text }));
             if (tag.Conv != _chat || tag.Conv.Opened != tag.Opened)
@@ -1290,7 +1302,8 @@ public partial class MainWindow
         _codeStartRequested = false;
         _rerunTool = null;
         _turnTitle = null; // a title from an earlier, unsaved turn never lands on this one
-        DropSuggestion(); // sent (or another turn): the last reply's suggestion is over
+        if (!MultiReplyOn || c == _chat) // Multi: a turn in another chat leaves the one shown its suggestion
+            DropSuggestion(); // sent (or another turn): the last reply's suggestion is over
         if (!rerun)
         {
             _pendingUserTime = Now();
@@ -1310,7 +1323,8 @@ public partial class MainWindow
                 RefreshAttachments(c);
             }
         }
-        StopSpeaking(); // a new reply
+        if (!MultiReplyOn || _speakingButton is not { } reading || c.Panel.IsAncestorOf(reading)) // Multi: another chat's reading goes on
+            StopSpeaking(); // a new reply
         if (rerun && _reply is { Content.Parent: Panel { Parent: Panel holder } root })
             holder.Children.Remove(root); // the partial reply of the turn the grant ended (left there in case the re-run was refused)
         _reply = AddReply(role);
@@ -1508,7 +1522,8 @@ public partial class MainWindow
             reply.Footer.Visibility = answer is null ? Visibility.Collapsed : Visibility.Visible;
         }
         CallTurnFinished(c, callAnswer);
-        foreach (var card in _cards)
+        var others = _turns.Where(t => t != _cur).ToList(); // Multi: replies still running, their cards and model in use
+        foreach (var card in _cards.Where(k => !others.Any(t => t.Role == k.Role || t.ActiveRole == k.Role)))
         {
             card.ClearLive();
             card.IsActive = false;
@@ -1517,7 +1532,7 @@ public partial class MainWindow
         _activeRole = null;
         _chatClosed.Clear();
         _callLive.Clear();
-        if (!_settings.ChatKeepLoaded && !InCall) // a call keeps its model between turns (EndCall stops it)
+        if (!_settings.ChatKeepLoaded && !InCall && others.Count == 0) // a call keeps its model between turns (EndCall stops it)
             StopLocalServer();
         if (rerun) // still busy until the re-run starts or is refused (no "Ready", no new-reply dot); its steers not delivered
         {          // to the process that ended are queued rows again
@@ -1621,11 +1636,14 @@ public partial class MainWindow
             _steering.Clear(); // never delivered: queued rows again, sent as the next turn (or back in the input) as usual
         RefreshQueue(_chat); // Send now while a turn runs
         RefreshQueue(_code);
-        AddWorkerButton.IsEnabled = !busy; // model settings and presets stay open: a Save applies from the next load (ModelsWorking)
-        RefreshPresetButtons();
-        SetStatus(busy ? "Replying" : "Ready", busy ? "#8B7CFF" : "#667085");
-        SetActivity(busy);
-        TimeTask(busy);
+        if (_turns.Count == (busy ? 1 : 0)) // the first reply starts, the last one ends (Multi: others run on meanwhile)
+        {
+            AddWorkerButton.IsEnabled = !busy; // model settings and presets stay open: a Save applies from the next load (ModelsWorking)
+            RefreshPresetButtons();
+            SetStatus(busy ? "Replying" : "Ready", busy ? "#8B7CFF" : "#667085");
+            SetActivity(busy);
+            TimeTask(busy);
+        }
         RefreshChatInput();
         RefreshSidebarList(); // the running chat's marker
     }
