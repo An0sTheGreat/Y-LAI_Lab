@@ -34,6 +34,8 @@ public sealed class VideoGenSettings
     public string Mode { get; set; } = "fast";
     public double FrameStrength { get; set; } = VideoGen.FastStrength;
     public int Compression { get; set; } = VideoGen.FastCompression;
+    // Split long videos into shots (MainWindow.VideoShots.cs): off, every video renders as one shot of at most VideoGen.MaxSeconds.
+    public bool SplitShots { get; set; }
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
@@ -124,6 +126,8 @@ internal static class VideoGen
     }
 
     // A job as one shot: its shots dropped, its length at most MaxSeconds (the GPU's limit for one render).
+    public static int MaxSecondsFor(bool split) => split ? MaxSplitSeconds : MaxSeconds;
+
     public static VideoJob Unsplit(VideoJob job) => job.Shots is { Count: > 1 } ? job with { Shots = null, Seconds = Math.Min(job.Seconds, MaxSeconds) } : job with { Shots = null };
 
     public static double ClampStrength(double s) => Math.Round(Math.Clamp(double.IsFinite(s) ? s : FastStrength, MinStrength, MaxStrength), 2);

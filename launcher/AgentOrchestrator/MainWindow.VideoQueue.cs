@@ -392,11 +392,7 @@ public partial class MainWindow
             var seed = ev.TryGetProperty("seed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var n) ? n : -1;
             var seconds = ev.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var sn) ? sn : _settings.VideoGen.Seconds;
             var (image, aspect) = (Str(ev, "image"), Str(ev, "aspect"));
-            List<VideoShot>? shots = ev.TryGetProperty("shots", out var sh) && sh.ValueKind == JsonValueKind.Array // the engine's plan (orchestrator.split_video_prompt)
-                ? [.. sh.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("seconds", out var xs) && xs.ValueKind == JsonValueKind.Number)
-                    .Select(x => new VideoShot(Math.Clamp(x.GetProperty("seconds").GetInt32(), VideoGen.ShotMin, VideoGen.ShotMax), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)]
-                : null;
-            shots = shots is { Count: > 1 } ? shots : null;
+            var shots = ReadShots(ev);
             seconds = shots is null ? Math.Min(seconds, VideoGen.MaxSeconds) : Math.Min(shots.Sum(x => x.Seconds), VideoGen.MaxSplitSeconds);
             var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9", _settings.VideoGen.Megapixels,
                 Shots: shots);

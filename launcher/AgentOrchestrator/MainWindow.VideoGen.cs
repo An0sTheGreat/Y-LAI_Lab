@@ -25,6 +25,7 @@ public partial class MainWindow
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
     private ComboBox _vidAspect = null!, _vidModel = null!;
     private CheckBox _vidChats = null!;
+    private CheckBox _vidSplit = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
     private Slider _vidScrub = null!;
@@ -257,7 +258,7 @@ public partial class MainWindow
             Child = new DockPanel { Children = { clear, browse, _vidFirstText } } };
         firstZone.SetResourceReference(Border.BorderBrushProperty, "Border");
         firstZone.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
-        _vidSeconds = Field("VideosSeconds", $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSeconds}");
+        _vidSeconds = Field("VideosSeconds", $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots)}");
         _vidFps = Field("VideosFps", "Frames per second, 1 to 60");
         foreach (var box in new[] { _vidSeconds, _vidFps })
         {
@@ -266,7 +267,8 @@ public partial class MainWindow
         }
         _vidAspect = new ComboBox { Tag = "VideosAspect", ItemsSource = VideoGen.Aspects, ToolTip = "Text to video only: a first frame keeps its own shape" };
         int Box(TextBox box, int fallback, int lo, int hi) => Math.Clamp(int.TryParse(box.Text.Trim(), out var v) ? v : fallback, lo, hi);
-        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds),
+        int Estimated(int seconds) => _settings.VideoGen.SplitShots && seconds >= 10 ? VideoGen.ShotMax : seconds; // a split video renders a shot at a time
+        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Estimated(Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots))),
             Box(_vidFps, _settings.VideoGen.Fps, 1, 60), VideoSource(_vidFirst, _vidAspect.SelectedItem as string ?? VideoGen.Aspects[0])));
         _vidQualityShow = showQuality;
         foreach (var box in new[] { _vidSeconds, _vidFps })
@@ -318,11 +320,22 @@ public partial class MainWindow
         modes.SetResourceReference(Border.BorderBrushProperty, "Border");
         modes.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
         ShowKnobs();
+        _vidSplit = new CheckBox { Content = "Split long videos into shots", Tag = "VideosSplitShots", Margin = new Thickness(0, 8, 0, 0), IsChecked = vs.SplitShots,
+            ToolTip = "Videos of 10 s or more, or with more than 3 beats, render as 3 to 6 s shots chained from each other and joined into one video. Up to 30 s." };
+        _vidSplit.SetResourceReference(ForegroundProperty, "TextPrimary");
+        _vidSplit.Click += (_, _) =>
+        {
+            vs.SplitShots = _vidSplit.IsChecked == true;
+            _vidSeconds.ToolTip = $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSecondsFor(vs.SplitShots)}";
+            ReadVideoSettings(); // off: Duration back to at most 20
+            _vidQualityShow?.Invoke();
+        };
         var paramsSection = Section(new StackPanel
         {
             Children = { Inline("First frame", firstZone), Pair(8, Inline("Duration (s)", _vidSeconds), Inline("Frame rate", _vidFps), Inline("Aspect", _vidAspect)),
                 new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { qualityLabel, quality } },
                 Pair(8, Inline("Mode", modes)),
+                _vidSplit,
                 Pair(8, Inline("First frame strength", new DockPanel { Children = { strengthText, strength } }),
                     Inline("Compression", new DockPanel { Children = { compressionText, compression } })) },
         });
@@ -554,14 +567,15 @@ public partial class MainWindow
         _vidSeed.Text = s.Seed >= 0 ? s.Seed.ToString() : "";
         _vidArgs.Text = s.StartupArgs;
         _vidChats.IsChecked = s.ChatsCanMakeVideos;
+        _vidSplit.IsChecked = s.SplitShots;
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
-    // The page's values into the settings (saved): Duration clamped to 1-20 s and Frame rate to 1-60, the boxes showing what is used.
+    // The page's values into the settings (saved): Duration clamped to 1-20 s (30 with shots) and Frame rate to 1-60, the boxes showing what is used.
     private VideoGenSettings ReadVideoSettings()
     {
         var s = _settings.VideoGen;
-        s.Seconds = Math.Clamp(int.TryParse(_vidSeconds.Text.Trim(), out var sec) ? sec : s.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds);
+        s.Seconds = Math.Clamp(int.TryParse(_vidSeconds.Text.Trim(), out var sec) ? sec : s.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(s.SplitShots));
         s.Fps = Math.Clamp(int.TryParse(_vidFps.Text.Trim(), out var fps) ? fps : s.Fps, 1, 60);
         (_vidSeconds.Text, _vidFps.Text) = (s.Seconds.ToString(), s.Fps.ToString());
         (s.Prompt, s.Negative, s.FirstFrame) = (_vidPrompt.Text, _vidNegative.Text, _vidFirst);
@@ -636,7 +650,7 @@ public partial class MainWindow
         }
         try
         {
-            await EnqueueVideo(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect, s.Megapixels), false); // the queue shows it (ShowNewVideo)
+            await EnqueuePlannedVideoAsync(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect, s.Megapixels), false); // the queue shows it (ShowNewVideo)
         }
         catch (ComfyException) { } // the status line shows it (the queue's state)
     }

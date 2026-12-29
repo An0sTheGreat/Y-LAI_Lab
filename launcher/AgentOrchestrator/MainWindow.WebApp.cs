@@ -663,7 +663,7 @@ public partial class MainWindow
             chats = v.ChatsCanMakeVideos, model = v.Model == VideoGen.Uncensored ? VideoGen.Uncensored : "",
             models = VideoGen.ModelNames.Select((name, k) => new { id = k == 1 ? VideoGen.Uncensored : "", name }).ToList(),
             megapixels = mp, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels, size = $"{w}×{h}",
-            seconds = Math.Clamp(v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds), minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds,
+            seconds = Math.Clamp(v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)), minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(v.SplitShots),
         };
     }
 
@@ -817,7 +817,7 @@ public partial class MainWindow
             var v = _settings.VideoGen;
             v.Model = videoModel ?? v.Model;
             v.Megapixels = videoMp is { } mp ? VideoGen.ClampMegapixels(mp) : v.Megapixels;
-            v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSeconds) : v.Seconds;
+            v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)) : v.Seconds;
             v.ChatsCanMakeVideos = videoChats ?? v.ChatsCanMakeVideos;
             VideoSettingsEdited(); // the Video tab and the desktop chip show it
         }

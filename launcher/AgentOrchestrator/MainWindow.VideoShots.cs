@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace AgentOrchestrator;
@@ -11,6 +12,75 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     internal Func<string, int, IReadOnlyList<string>, CancellationToken, Task>? _videoJoinForSmoke; // --video-smoke: a join without PyAV
+    internal Func<string, int, int, Task<IReadOnlyList<VideoShot>>>? _videoSplitForSmoke; // --video-smoke: a plan without the engine
+
+    // The tab's and the web app's videos: with "Split long videos into shots" on, a video of SplitNeverUnder s or more rendered on this
+    // PC is planned first (the chat worker's model, engine --split-video), after any video holding the GPU hands it back; a plan of
+    // one shot or a failed one renders the prompt whole, at most MaxSeconds. Chats plan in the engine (orchestrator.video_gen_extras).
+    internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default)
+    {
+        if (!_settings.VideoGen.SplitShots || job.Seconds < VideoGen.SplitNeverUnder || VideoOnPrimary)
+            return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
+        if (_videoOnGpu)
+        {
+            SetVideoState(0, "Waiting to plan shots…");
+            while (_videoOnGpu) // the text model and ComfyUI never hold the GPU together
+                await Task.Delay(250, ct);
+        }
+        SetVideoState(0, "Planning shots…");
+        IReadOnlyList<VideoShot> shots = [];
+        var why = "the plan kept the prompt whole or was unusable";
+        try { shots = await PlanShotsAsync(job.Prompt, job.Seconds, job.Fps, ct); }
+        catch (Exception x) when (x is not OperationCanceledException) { why = x.Message; }
+        if (shots.Count > 1)
+            return await EnqueueVideo(job with { Shots = shots, Seconds = Math.Min(shots.Sum(s => s.Seconds), VideoGen.MaxSplitSeconds) }, forChat);
+        Log("Shots: planning failed, rendering one shot: " + why);
+        return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
+    }
+
+    // engine --split-video {worker, prompt, seconds, fps} in the folder chat turns use; its last line is {"shots": [...]}.
+    private async Task<IReadOnlyList<VideoShot>> PlanShotsAsync(string prompt, int seconds, int fps, CancellationToken ct)
+    {
+        if (_videoSplitForSmoke is { } fake)
+            return await fake(prompt, seconds, fps);
+        if (_workflowRoot is null || !RuntimeReady())
+            throw new ComfyException("the engine isn't ready");
+        var file = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-split-{Guid.NewGuid():N}.json");
+        var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
+        try
+        {
+            File.WriteAllText(file, new JsonObject { ["worker"] = _settings.ChatWorker, ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps }.ToJsonString());
+            var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file);
+            ApplyRuntime(info);
+            using var p = Process.Start(info) ?? throw new ComfyException("the engine didn't start");
+            var errors = p.StandardError.ReadToEndAsync(CancellationToken.None);
+            var lines = new List<string>();
+            while (await p.StandardOutput.ReadLineAsync(ct) is { } line)
+                lines.Add(line);
+            await p.WaitForExitAsync(ct);
+            foreach (var line in lines.Where(l => !l.StartsWith('{')))
+                Log(line); // the engine's "Shots: …" lines
+            var last = lines.LastOrDefault(l => l.StartsWith('{')) ?? throw new ComfyException((await errors).Trim() is { Length: > 0 } e ? e.Split('\n')[^1] : $"the engine exited {p.ExitCode}");
+            using var doc = JsonDocument.Parse(last);
+            return ReadShots(doc.RootElement) ?? [];
+        }
+        finally
+        {
+            try { File.Delete(file); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            if (prepared.IsTemp)
+                try { Directory.Delete(prepared.Path, true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // owner's "shots" (the engine's plan: orchestrator.split_video_prompt) as VideoShots, each ShotMin..ShotMax s; null unless 2 or more.
+    private static List<VideoShot>? ReadShots(JsonElement owner)
+    {
+        if (!owner.TryGetProperty("shots", out var sh) || sh.ValueKind != JsonValueKind.Array)
+            return null;
+        List<VideoShot> shots = [.. sh.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("seconds", out var xs) && xs.ValueKind == JsonValueKind.Number && xs.TryGetInt32(out _))
+            .Select(x => new VideoShot(Math.Clamp(x.GetProperty("seconds").GetInt32(), VideoGen.ShotMin, VideoGen.ShotMax), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)];
+        return shots.Count > 1 ? shots : null;
+    }
 
     private async Task<string> RenderShotsAsync(ComfyRunner runner, ComfyServer srv, JsonObject template, QueuedVideo next, CancellationToken ct)
     {

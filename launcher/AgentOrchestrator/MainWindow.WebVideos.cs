@@ -37,7 +37,7 @@ public partial class MainWindow
         return (200, new
         {
             settings = new { prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels },
-            aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
+            aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots), minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
             // the Quality line's estimate, computed on the page from these (VideoGen.EstimateVramGb's constants) and the card's total
             vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = VideoTotalGb() },
             onPrimary = VideoOnPrimary, // a connected PC: videos render on the primary PC (its card above)
@@ -81,7 +81,7 @@ public partial class MainWindow
             return (409, new { error = reason });
         if (_vidSetupCts is not null)
             return (409, new { error = "A setup step is running" });
-        var seconds = (int)Math.Clamp(Number("seconds") ?? _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds);
+        var seconds = (int)Math.Clamp(Number("seconds") ?? _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots));
         var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
         var seed = Number("seed") is >= 0 and var sd ? (long)sd : -1;
         var megapixels = VideoGen.ClampMegapixels(Number("megapixels") ?? _settings.VideoGen.Megapixels);
@@ -101,7 +101,7 @@ public partial class MainWindow
         _settings.Save();
         if (_vidPrompt is not null)
             ApplyVideoSettings(page);
-        var job = EnqueueVideo(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect, megapixels), false);
+        var job = EnqueuePlannedVideoAsync(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect, megapixels), false);
         _ = job.ContinueWith(t => Log($"Video generation from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted); // the status shows it; observed here
         return (200, new { queued = 1 });
     }

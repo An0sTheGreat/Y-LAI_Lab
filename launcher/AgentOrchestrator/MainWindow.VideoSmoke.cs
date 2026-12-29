@@ -305,7 +305,7 @@ public partial class MainWindow
             }
             for (var i = 0; i < 40 && VideoBusy; i++)
                 await Task.Delay(50);
-            if (!await VideoShotsSmoke(fake, Runner, () => restores.Count))
+            if (!await VideoShotsSmoke(fake, Runner, () => restores.Count) || !await VideoPlanSmoke(fake, Runner, () => restores.Count))
                 return false;
             if (!await VideoTabSmoke(folder, fake) || !await VideoPrimarySmoke(folder))
                 return false;
@@ -412,6 +412,78 @@ public partial class MainWindow
         finally { _videoJoinForSmoke = null; }
     }
 
+    // 7c. Planning (EnqueuePlannedVideoAsync): off, nothing is planned; on, the plan waits for a video holding the GPU, and a failed
+    //     plan renders one shot of at most 20 s.
+    private async Task<bool> VideoPlanSmoke(FakeComfy fake, Func<ComfyRunner> runner, Func<int> restores)
+    {
+        bool Fail(string why) { Console.Error.WriteLine("video-smoke: plan: " + why); return false; }
+        static VideoJob Job(string prompt, int seconds, long seed) => new(prompt, "", null, seconds, 24, seed, "16:9", 1.0);
+        async Task Idle()
+        {
+            for (var i = 0; i < 60 && VideoBusy; i++)
+                await Task.Delay(50);
+        }
+        int? Seconds(JsonObject p) => (int?)p["398:362"]?["inputs"]?["value"];
+        var calls = new List<int>(); // restores() when each plan started
+        Exception? planError = null;
+        _videoSplitForSmoke = (prompt, seconds, fps) =>
+        {
+            calls.Add(restores());
+            return planError is { } e ? Task.FromException<IReadOnlyList<VideoShot>>(e)
+                : Task.FromResult<IReadOnlyList<VideoShot>>([new(seconds / 2, prompt + " a"), new(seconds - seconds / 2, prompt + " b")]);
+        };
+        _videoRunnerForSmoke = runner;
+        _videoJoinForSmoke = (output, fps, shots, ct) => File.WriteAllBytesAsync(output, [.. shots.SelectMany(File.ReadAllBytes)], ct);
+        var wasSplit = _settings.VideoGen.SplitShots;
+        try
+        {
+            // split off unchanged: a 12 s job is one prompt of 12 s, never planned
+            _settings.VideoGen.SplitShots = false;
+            var before = fake.Prompts.Count;
+            await EnqueuePlannedVideoAsync(Job("off", 12, 11), false);
+            await Idle();
+            if (calls.Count != 0 || fake.Prompts.Count != before + 1 || Seconds(fake.Prompts[^1]) != 12 || fake.Prompts[^1].ContainsKey("yl:lastsave"))
+                return Fail($"split off unchanged: plans {calls.Count}, prompts {fake.Prompts.Count - before}, seconds {Seconds(fake.Prompts[^1])}");
+
+            // plan waits: a video holding the GPU; the planned job waits for its restore, then renders its two shots
+            _settings.VideoGen.SplitShots = true;
+            before = fake.Prompts.Count;
+            fake.PendAfter = before;
+            var holder = EnqueueVideo(Job("holder", 5, 12), false);
+            for (var i = 0; i < 100 && fake.Prompts.Count <= before; i++) // the holder is rendering
+                await Task.Delay(50);
+            var restored = restores();
+            var planned = EnqueuePlannedVideoAsync(Job("planned", 12, 13), false);
+            await Task.Delay(400);
+            var waitStatus = VideoState.Status;
+            if (calls.Count != 0 || waitStatus != "Waiting to plan shots…")
+                return Fail($"plan waits: plans {calls.Count} while the GPU is held, status \"{waitStatus}\"");
+            CancelVideos();
+            try { await holder; } catch (ComfyException) { }
+            fake.PendAfter = int.MaxValue;
+            await planned;
+            await Idle();
+            var shots = fake.Prompts.Skip(before + 1).ToList();
+            if (calls.Count != 1 || calls[0] <= restored || shots.Count != 2 || shots.Sum(p => Seconds(p) ?? 0) != 12)
+                return Fail($"plan waits: plans {calls.Count} (at restore {string.Join(",", calls)} vs {restored}), shot prompts {shots.Count}");
+
+            // split fails: one shot of the original prompt, capped at 20 s
+            planError = new ComfyException("no model");
+            before = fake.Prompts.Count;
+            await EnqueuePlannedVideoAsync(Job("fails", 25, 14), false);
+            await Idle();
+            if (fake.Prompts.Count != before + 1 || Seconds(fake.Prompts[^1]) != 20 || (string?)fake.Prompts[^1]["398:376"]?["inputs"]?["value"] != "fails")
+                return Fail($"split fails: prompts {fake.Prompts.Count - before}, seconds {Seconds(fake.Prompts[^1])}");
+            return true;
+        }
+        finally
+        {
+            (_videoSplitForSmoke, _videoJoinForSmoke) = (null, null);
+            _settings.VideoGen.SplitShots = wasSplit;
+            fake.PendAfter = int.MaxValue;
+        }
+    }
+
     // 8. The Video Generation tab (MainWindow.VideoGen.cs): the page, Generate's gate, Duration's clamp, the token box and the gallery.
     private async Task<bool> VideoTabSmoke(string engineFolder, FakeComfy fake)
     {
@@ -460,6 +532,18 @@ public partial class MainWindow
             var high = ReadVideoSettings().Seconds;
             if (low != 1 || high != 20 || seconds.Text != "20")
                 return Fail($"duration clamp: 0 -> {low}, 30 -> {high} (box {seconds.Text})");
+
+            // switch off clamps: shots on lets Duration reach 30; unticking brings 25 back to 20
+            var split = Find<CheckBox>("VideosSplitShots")!;
+            void Tick(bool on) { split.IsChecked = on; split.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
+            Tick(true);
+            seconds.Text = "40";
+            var splitHigh = ReadVideoSettings().Seconds;
+            seconds.Text = "25";
+            ReadVideoSettings();
+            Tick(false);
+            if (splitHigh != 30 || seconds.Text != "20" || _settings.VideoGen.Seconds != 20 || _settings.VideoGen.SplitShots)
+                return Fail($"switch off clamps: on 40 -> {splitHigh}, off: box {seconds.Text}, setting {_settings.VideoGen.Seconds}, split {_settings.VideoGen.SplitShots}");
 
             // Quality: the tab's slider and the chat chip's video column are one setting (AppSettings.VideoGen.Megapixels); on a fake
             // 16 GB card the VRAM line turns red at 2.0 MP and 20 s

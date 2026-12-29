@@ -158,7 +158,7 @@ internal static class LauncherLogic
     public sealed record ImageGenRequest(string Model, string Style, int Width, int Height, bool Negative, bool UnloadChat, string AutoResolution = "", int AutoShort = 0);
 
     // Video generation (ready and "Chats can make videos" on): the generate_video tool's default length and frame rate.
-    public sealed record VideoGenRequest(int Seconds, int Fps);
+    public sealed record VideoGenRequest(int Seconds, int Fps, bool Split = false); // Split: the engine plans shots (orchestrator.video_gen_extras)
 
     private static object? ImageGenJson(Extras? extras) => extras?.ImageGen is { } g
         ? new { model = g.Model, style = g.Style, width = g.Width, height = g.Height, negative = g.Negative, unload_chat = g.UnloadChat, auto_resolution = g.AutoResolution, auto_short = g.AutoShort } : null;
@@ -420,7 +420,7 @@ internal static class LauncherLogic
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
             image_gen = ImageGenJson(extras), // absent when off
-            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSeconds, model = "LTX 2.5" } : null, // absent when off
+            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSecondsFor(v.Split), model = "LTX 2.5", split = v.Split } : null, // absent when off
             title,
             suggest,
             effort,
@@ -430,6 +430,17 @@ internal static class LauncherLogic
             permissions = permissions is "ask" or "all" ? permissions : "safe",
             learning = LearningFolder, // the self-learning stores (memory, knowledge); the engine uses them with local models only
         }, RequestJson);
+
+    // engine --split-video <request>: prints {"shots": [...]} (MainWindow.VideoShots.cs plans the tab's and the web app's videos with it).
+    public static ProcessStartInfo BuildSplitStartInfo(string python, string workflowRoot, string folder, string requestFile)
+    {
+        var info = NewStartInfo(python, workflowRoot);
+        info.ArgumentList.Add("--project");
+        info.ArgumentList.Add(folder);
+        info.ArgumentList.Add("--split-video");
+        info.ArgumentList.Add(requestFile);
+        return info;
+    }
 
     public static ProcessStartInfo BuildChatStartInfo(string python, string workflowRoot, string folder, string requestFile)
     {
@@ -539,7 +550,7 @@ internal static class LauncherLogic
             emoji = extras?.Emoji ?? "standard",
             computer = extras?.Computer ?? [],
             image_gen = ImageGenJson(extras), // absent when off
-            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSeconds, model = "LTX 2.5" } : null, // absent when off
+            video_gen = extras?.VideoGen is { } v ? new { seconds = v.Seconds, fps = v.Fps, max_seconds = VideoGen.MaxSecondsFor(v.Split), model = "LTX 2.5", split = v.Split } : null, // absent when off
             title,
             effort,
         }, RequestJson);
@@ -2527,10 +2538,13 @@ internal static class LauncherLogic
             (string?)chatImage?["model"] != "SDXL 1.0" || (string?)chatImage?["style"] != "sdxl" || (int?)chatImage?["width"] != 1024 || (int?)chatImage?["height"] != 576 ||
             (bool?)chatImage?["negative"] != true || (bool?)chatImage?["unload_chat"] != true || codeImage?.ToJsonString() != chatImage?.ToJsonString())
             throw new InvalidOperationException("The image_gen request field failed.");
+        var splitVideo = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], VideoGen: new(10, 24, Split: true))))!["video_gen"];
+        if ((bool?)splitVideo?["split"] != true || (int?)splitVideo?["max_seconds"] != 30)
+            throw new InvalidOperationException("The video_gen request's split failed.");
         var chatVideo = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], VideoGen: new(10, 24))))!["video_gen"];
         var codeVideo = JsonNode.Parse(BuildCodeRequest("chat", "implementer", chat, @"Y:\app", [], new(false, false, [], VideoGen: new(10, 24))))!["video_gen"];
         if (single.AsObject().ContainsKey("video_gen") || code.AsObject().ContainsKey("video_gen") || (int?)chatVideo?["seconds"] != 10 || (int?)chatVideo?["fps"] != 24 ||
-            (int?)chatVideo?["max_seconds"] != 20 || (string?)chatVideo?["model"] != "LTX 2.5" || codeVideo?.ToJsonString() != chatVideo?.ToJsonString())
+            (int?)chatVideo?["max_seconds"] != 20 || (string?)chatVideo?["model"] != "LTX 2.5" || (bool?)chatVideo?["split"] != false || codeVideo?.ToJsonString() != chatVideo?.ToJsonString())
             throw new InvalidOperationException("The video_gen request field failed.");
         var researching = JsonNode.Parse(BuildChatRequest("implementer", chat, new(false, false, [], Research: true)))!;
         if ((bool)single["research"]! || (bool)withExtras["research"]! || !(bool)researching["research"]! || !(bool)researching["search"]!)
