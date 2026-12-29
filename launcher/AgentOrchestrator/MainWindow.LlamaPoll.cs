@@ -104,7 +104,7 @@ public partial class MainWindow
             File.WriteAllText(_llamaStateFile, $$"""{"pid": 1, "port": {{port}}}"""); // the older single-server record
             _chatProcess = System.Diagnostics.Process.GetCurrentProcess();
             (_llamaLast, _llamaPorts) = (new(), new());
-            (_reply, _chatBusy) = (new ChatReply { Status = new System.Windows.Controls.TextBlock() }, true);
+            (_reply, _chatBusy) = (new ChatReply { Status = new System.Windows.Controls.TextBlock(), Content = new System.Windows.Controls.StackPanel() }, true);
             await PollLlamaAsync(card);
             await Task.Delay(200);
             await PollLlamaAsync(card);

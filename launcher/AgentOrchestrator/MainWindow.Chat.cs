@@ -1165,11 +1165,11 @@ public partial class MainWindow
         }
         finally
         {
-            Use(t); // the re-run went on in t, or never took it up
             // refused at its checks (a model loading, worker edits not saved, no runtime, ...): no turn started, so the
             // message stays with what arrived and a note, as a turn that ended without a reply, and the queue goes on
             if (_turnId == turn)
             {
+                Use(t); // only then: a newer turn (one started while the re-run's end waited on a dialog) stays current
                 FinishChatTurn(0, false, $"{rerunTool} was turned on, but the message could not run again.");
                 RefreshCodeFolder();
                 AfterTurn(false);
