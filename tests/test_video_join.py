@@ -81,6 +81,26 @@ class VideoJoinTests(unittest.TestCase):
         self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 25, audio=False)), str(clip(self.dir / "b.mp4", 25, audio=False))])
         self.assertEqual(probe(out), (49, None))
 
+    def test_twos_holds_every_other_frame(self):
+        out = self.dir / "out.mp4"
+        self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 25))], twos=True)
+        frames, audio = probe(out)
+        self.assertEqual(frames, 25)
+        self.assertAlmostEqual(audio, 25 / 24, delta=0.05)
+        with av.open(str(out)) as f:
+            gray = [float(fr.to_ndarray(format="gray").mean()) for fr in f.decode(video=0)]
+        for k in range(1, 24, 2):  # drawing k is drawing k-1 held; the next drawing is new
+            self.assertAlmostEqual(gray[k], gray[k - 1], delta=2, msg=f"frame {k}")
+            self.assertGreater(gray[k + 1] - gray[k], 10, msg=f"frame {k + 1}")
+
+    def test_twos_after_a_join_counts_the_joined_frames(self):
+        out = self.dir / "out.mp4"
+        self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 25)), str(clip(self.dir / "b.mp4", 25))], twos=True)
+        with av.open(str(out)) as f:
+            gray = [float(fr.to_ndarray(format="gray").mean()) for fr in f.decode(video=0)]
+        self.assertEqual(len(gray), 49)
+        self.assertAlmostEqual(gray[25], gray[24], delta=2)  # the second shot's first new frame is held from the join's frame 24
+
 
 if __name__ == "__main__":
     unittest.main()

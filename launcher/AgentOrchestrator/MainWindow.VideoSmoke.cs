@@ -335,11 +335,11 @@ public partial class MainWindow
             for (var i = 0; i < 60 && VideoBusy; i++)
                 await Task.Delay(50);
         }
-        var joins = new List<(string Out, int Fps, IReadOnlyList<string> Shots)>();
+        var joins = new List<(string Out, int Fps, IReadOnlyList<string> Shots, bool Twos)>();
         Exception? joinError = null;
-        _videoJoinForSmoke = (output, fps, shots, ct) =>
+        _videoJoinForSmoke = (output, fps, shots, twos, ct) =>
         {
-            joins.Add((output, fps, shots));
+            joins.Add((output, fps, shots, twos));
             if (joinError is not null)
                 throw joinError;
             File.WriteAllBytes(output, [.. shots.SelectMany(File.ReadAllBytes)]);
@@ -370,7 +370,7 @@ public partial class MainWindow
             var name = Path.GetFileNameWithoutExtension(joined);
             var shotsDir = Path.Combine(Path.GetDirectoryName(joined)!, name + "-shots");
             var side = JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(joined, ".json")))!;
-            if (joins.Count != 1 || joins[0].Fps != 24 || joins[0].Shots.Count != 3 || !File.Exists(joined) || Path.GetDirectoryName(joined) != VideoGen.VideosFolder)
+            if (joins.Count != 1 || joins[0].Fps != 24 || joins[0].Shots.Count != 3 || joins[0].Twos || !File.Exists(joined) || Path.GetDirectoryName(joined) != VideoGen.VideosFolder)
                 return Fail($"one join of three shots into the videos folder: joins {joins.Count}, {joined}");
             if ((string?)side["shots"] != name + "-shots/shots.json" || (int?)side["seconds"] != 12 || (string?)side["prompt"] != "chain")
                 return Fail("the joined video's sidecar: " + side.ToJsonString());
@@ -407,9 +407,24 @@ public partial class MainWindow
             await Idle();
             if (thrown is null || !thrown.StartsWith("Couldn't join the shots") || !thrown.Contains("boom") || Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length != keptBefore + 1)
                 return Fail($"a failed join: thrown \"{thrown}\", shot folders {keptBefore} -> {Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length}");
+
+            // on 2s: a one-shot video is retimed in place (a join of itself), a split one in its join; a failed retime keeps the video
+            joinError = null;
+            _settings.VideoGen.OnTwos = true;
+            joins.Clear();
+            var single = await EnqueueVideo(new VideoJob("twos", "", null, 5, 24, 15, "16:9", 1.0), false);
+            await Idle();
+            var twosShots = await EnqueueVideo(Shots("twos shots", 16, 4, 4), false);
+            await Idle();
+            joinError = new InvalidOperationException("no PyAV");
+            var kept2 = await EnqueueVideo(new VideoJob("twos fails", "", null, 5, 24, 17, "16:9", 1.0), false);
+            await Idle();
+            if (joins.Count != 3 || !joins.All(j => j.Twos && j.Fps == 24) || joins[0].Shots.Count != 1 || joins[0].Shots[0] != single || joins[1].Shots.Count != 2 ||
+                !File.Exists(single) || File.Exists(joins[0].Out) || !File.Exists(twosShots) || !File.Exists(kept2) || File.Exists(joins[2].Out))
+                return Fail("on 2s: " + string.Join(" | ", joins.Select(j => $"{j.Shots.Count} shots twos {j.Twos} -> {Path.GetFileName(j.Out)} left {File.Exists(j.Out)}")) + $", kept {File.Exists(kept2)}");
             return true;
         }
-        finally { _videoJoinForSmoke = null; }
+        finally { _videoJoinForSmoke = null; _settings.VideoGen.OnTwos = false; }
     }
 
     // 7c. Planning (EnqueuePlannedVideoAsync): off, nothing is planned; on, the plan waits for a video holding the GPU, and a failed
@@ -426,14 +441,16 @@ public partial class MainWindow
         int? Seconds(JsonObject p) => (int?)p["398:362"]?["inputs"]?["value"];
         var calls = new List<int>(); // restores() when each plan started
         Exception? planError = null;
-        _videoSplitForSmoke = (prompt, seconds, fps) =>
+        TaskCompletionSource? hold = null; // a plan that runs until released
+        _videoSplitForSmoke = async (prompt, seconds, fps) =>
         {
             calls.Add(restores());
-            return planError is { } e ? Task.FromException<IReadOnlyList<VideoShot>>(e)
-                : Task.FromResult<IReadOnlyList<VideoShot>>([new(seconds / 2, prompt + " a"), new(seconds - seconds / 2, prompt + " b")]);
+            if (hold is { } h)
+                await h.Task;
+            return planError is { } e ? throw e : [new(seconds / 2, prompt + " a"), new(seconds - seconds / 2, prompt + " b")];
         };
         _videoRunnerForSmoke = runner;
-        _videoJoinForSmoke = (output, fps, shots, ct) => File.WriteAllBytesAsync(output, [.. shots.SelectMany(File.ReadAllBytes)], ct);
+        _videoJoinForSmoke = (output, fps, shots, twos, ct) => File.WriteAllBytesAsync(output, [.. shots.SelectMany(File.ReadAllBytes)], ct);
         var wasSplit = _settings.VideoGen.SplitShots;
         try
         {
@@ -458,14 +475,47 @@ public partial class MainWindow
             var waitStatus = VideoState.Status;
             if (calls.Count != 0 || waitStatus != "Waiting to plan shots…")
                 return Fail($"plan waits: plans {calls.Count} while the GPU is held, status \"{waitStatus}\"");
-            CancelVideos();
-            try { await holder; } catch (ComfyException) { }
-            fake.PendAfter = int.MaxValue;
+            fake.PendAfter = int.MaxValue; // the holder finishes
+            await holder;
             await planned;
             await Idle();
             var shots = fake.Prompts.Skip(before + 1).ToList();
             if (calls.Count != 1 || calls[0] <= restored || shots.Count != 2 || shots.Sum(p => Seconds(p) ?? 0) != 12)
                 return Fail($"plan waits: plans {calls.Count} (at restore {string.Join(",", calls)} vs {restored}), shot prompts {shots.Count}");
+
+            // plan cancel: Cancel while a job waits to plan ends it, never planned; the queue shows it meanwhile
+            before = fake.Prompts.Count;
+            fake.PendAfter = before;
+            var holder2 = EnqueueVideo(Job("holder 2", 5, 18), false);
+            for (var i = 0; i < 100 && fake.Prompts.Count <= before; i++)
+                await Task.Delay(50);
+            var waiting = EnqueuePlannedVideoAsync(Job("cancelled plan", 12, 19), false);
+            await Task.Delay(300);
+            CancelVideos();
+            string? thrown = null;
+            try { await waiting; } catch (ComfyException x) { thrown = x.Message; }
+            try { await holder2; } catch (ComfyException) { }
+            fake.PendAfter = int.MaxValue;
+            await Idle();
+            if (thrown != "The video was cancelled." || calls.Count != 1 || fake.Prompts.Count != before + 1)
+                return Fail($"plan cancel: thrown \"{thrown}\", plans {calls.Count}, prompts {fake.Prompts.Count - before}");
+
+            // a run waits for a plan: a job enqueued while a plan runs renders nothing until the plan is done
+            before = fake.Prompts.Count;
+            hold = new TaskCompletionSource();
+            var planning = EnqueuePlannedVideoAsync(Job("slow plan", 12, 20), false);
+            for (var i = 0; i < 100 && calls.Count < 2; i++)
+                await Task.Delay(50);
+            var direct = EnqueueVideo(Job("direct", 5, 21), false);
+            await Task.Delay(700);
+            var during = (fake.Prompts.Count - before, _videoOnGpu, VideoBusy);
+            hold.SetResult();
+            hold = null;
+            await planning;
+            await direct;
+            await Idle();
+            if (during != (0, false, true) || fake.Prompts.Count != before + 3)
+                return Fail($"a run waits for a plan: during the plan prompts {during.Item1}, on GPU {during.Item2}, busy {during.Item3}; after {fake.Prompts.Count - before}");
 
             // split fails: one shot of the original prompt, capped at 20 s
             planError = new ComfyException("no model");
@@ -544,6 +594,16 @@ public partial class MainWindow
             Tick(false);
             if (splitHigh != 30 || seconds.Text != "20" || _settings.VideoGen.Seconds != 20 || _settings.VideoGen.SplitShots)
                 return Fail($"switch off clamps: on 40 -> {splitHigh}, off: box {seconds.Text}, setting {_settings.VideoGen.Seconds}, split {_settings.VideoGen.SplitShots}");
+
+            // on 2s: the tab's checkbox is the setting, which the chat chip shows too
+            var twos = Find<CheckBox>("VideosOnTwos")!;
+            twos.IsChecked = true;
+            twos.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            var twosOn = _settings.VideoGen.OnTwos;
+            twos.IsChecked = false;
+            twos.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (!twosOn || _settings.VideoGen.OnTwos)
+                return Fail($"on 2s checkbox: on {twosOn}, off {_settings.VideoGen.OnTwos}");
 
             // Quality: the tab's slider and the chat chip's video column are one setting (AppSettings.VideoGen.Megapixels); on a fake
             // 16 GB card the VRAM line turns red at 2.0 MP and 20 s

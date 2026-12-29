@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -36,6 +36,8 @@ public sealed class VideoGenSettings
     public int Compression { get; set; } = VideoGen.FastCompression;
     // Split long videos into shots (MainWindow.VideoShots.cs): off, every video renders as one shot of at most VideoGen.MaxSeconds.
     public bool SplitShots { get; set; }
+    // Anime timing on 2s: every other frame of the final video held for two (12 drawings a second at 24 fps), the sound unchanged.
+    public bool OnTwos { get; set; }
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",

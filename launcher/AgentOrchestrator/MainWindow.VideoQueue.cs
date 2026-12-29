@@ -28,7 +28,7 @@ public partial class MainWindow
     private static readonly HttpClient VideoHttp = new() { Timeout = TimeSpan.FromSeconds(60) }; // each API call; a render polls, so it never waits this long
 
     internal event Action? VideoChanged;
-    internal bool VideoBusy => _videoCts is not null || _videoQueue.Count > 0; // until the run has handed the GPU back and restored
+    internal bool VideoBusy => _videoCts is not null || _videoQueue.Count > 0 || _plans > 0; // until the run has handed the GPU back and restored; jobs being planned (VideoShots)
     internal IReadOnlyList<QueuedVideo> VideoQueue => [.. _videoQueue];
     internal (double Percent, string Status) VideoState { get; private set; } = (0, ""); // Status: the run's step (ComfyUI's running node while it renders)
 
@@ -49,7 +49,12 @@ public partial class MainWindow
         return video.Done.Task;
     }
 
-    internal void CancelVideos() => _videoCts?.Cancel();
+    internal void CancelVideos()
+    {
+        _videoCts?.Cancel();
+        _planCts.Cancel(); // the jobs waiting to plan or planning (EnqueuePlannedVideoAsync)
+        _planCts = new();
+    }
 
     // A job with shots that renders on another PC, or came from one, renders as one shot of its original prompt (at most VideoGen.MaxSeconds).
     private VideoJob UnsplitForAnotherPc(VideoJob job)
@@ -275,9 +280,9 @@ public partial class MainWindow
         ComfyException? error = null;
         try
         {
-            while (ImageBusy) // a picture first; it waits in turn while this run holds the GPU, so the check and the take stay on this thread
+            while (ImageBusy || _planning) // a picture or a shots plan first; each waits in turn while this run holds the GPU, so the check and the take stay on this thread
             {
-                SetVideoState(0, "Waiting for the picture to finish…");
+                SetVideoState(0, _planning ? "Waiting for the shots plan…" : "Waiting for the picture to finish…");
                 await Task.Delay(250, ct);
             }
             if (DropGoneVideos())
@@ -307,9 +312,13 @@ public partial class MainWindow
                         if (job.Shots is { Count: > 1 })
                             mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
                         else
+                        {
                             mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
-                            frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
-                            removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
+                                frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
+                                removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
+                            if (next.OutFolder is null && _settings.VideoGen.OnTwos) // this PC's video: another PC's job keeps its own timing
+                                await RetimeOnTwosAsync(mp4, job.Fps, one.Token);
+                        }
                     }
                     catch (Exception) when (next.Gone.IsCancellationRequested && !ct.IsCancellationRequested) // the other PC hung up: only its job ends
                     {

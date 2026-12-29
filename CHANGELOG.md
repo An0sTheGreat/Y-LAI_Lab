@@ -10,6 +10,7 @@ sections without the headings show as they are.
 ### Desktop App
 - Video Generation has a new option, "Split long videos into shots" (off by default). With it on, a video of 10 s or more, or one with more than 3 beats, is split by the chat model into 3 to 6 s shots. Each shot starts from the last frame of the one before, and the shots are joined into one smooth video, sound included. Videos can be up to 30 s with the option on.
 - The shots of a joined video are kept in a folder beside it, with each shot's prompt.
+- New "Anime timing (on 2s)" option, on the Video Generation tab and in the chat's video settings (off by default). It holds every other frame for two, like hand-drawn anime: 12 drawings a second in a 24 fps video, with the sound unchanged. It applies to the finished video, after the shots are joined.
 
 ### Web App
 - With the shots option on, the phone app's videos can also be up to 30 s.

@@ -1,9 +1,11 @@
 """Joins a video's shots into one MP4 (the launcher's Video Generation shots, MainWindow.VideoShots.cs).
 
-Usage: <python with PyAV> video_join.py <out.mp4> <fps> <shot1.mp4> <shot2.mp4> [...]
+Usage: <python with PyAV> video_join.py [--twos] <out.mp4> <fps> <shot1.mp4> [<shot2.mp4> ...]
 
 Each shot after the first starts on the previous shot's last frame, so its first video frame and the matching 1/fps s of
-its sound are dropped. The sound crossfades for 40 ms at each join. Run with the video engine's Python: ComfyUI ships PyAV.
+its sound are dropped. The sound crossfades for 40 ms at each join. --twos: anime timing "on 2s", every other frame of the
+result held for two frames (12 drawings a second in a 24 fps file), the frame count and the sound unchanged; one shot is
+just retimed. Run with the video engine's Python: ComfyUI ships PyAV.
 """
 from __future__ import annotations
 
@@ -39,7 +41,7 @@ def _rate(shots: list[str]) -> int | None:
     return None
 
 
-def join(out: str, fps: int, shots: list[str]) -> None:
+def join(out: str, fps: int, shots: list[str], twos: bool = False) -> None:
     rate = _rate(shots)
     with av.open(out, "w") as target:
         video = target.add_stream("libx264", rate=fps, options={"crf": "18"})
@@ -47,6 +49,7 @@ def join(out: str, fps: int, shots: list[str]) -> None:
         audio = target.add_stream("aac", rate=rate, layout="stereo") if rate else None
         size: tuple[int, int] | None = None
         index = 0
+        held = None  # on 2s: the frame shown again at the next odd index
         sound = np.zeros((2, 0), np.float32)
         drop = round(rate / fps) if rate else 0
         fade = min(round(rate * CROSSFADE_S), drop) if rate else 0
@@ -61,6 +64,9 @@ def join(out: str, fps: int, shots: list[str]) -> None:
                         size = (frame.width, frame.height)
                         video.width, video.height = size
                     picture = frame.reformat(width=size[0], height=size[1], format="yuv420p")
+                    if twos and index % 2:
+                        picture = held
+                    held = picture  # the encoder copies a frame when it takes it: a held one can go in twice
                     picture.pts, picture.time_base = index, Fraction(1, fps)
                     index += 1
                     for packet in video.encode(picture):
@@ -89,7 +95,10 @@ def join(out: str, fps: int, shots: list[str]) -> None:
 
 if __name__ == "__main__":
     try:
-        join(sys.argv[1], int(sys.argv[2]), sys.argv[3:])
+        args = sys.argv[1:]
+        twos = args[:1] == ["--twos"]
+        args = args[1:] if twos else args
+        join(args[0], int(args[1]), args[2:], twos)
     except Exception as error:  # the launcher shows the line
         print(f"{type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)

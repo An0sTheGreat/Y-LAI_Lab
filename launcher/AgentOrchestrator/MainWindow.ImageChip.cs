@@ -289,6 +289,9 @@ public partial class MainWindow
             VideoSettingsEdited(); // the tab shows it, and its checklist
             RefreshExtras(); // ready or not with this model's files
         };
+        var twos = new CheckBox { Content = "Anime timing (on 2s)", Tag = "ChatVideoOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
+        twos.SetResourceReference(ForegroundProperty, "TextPrimary");
+        twos.Click += (_, _) => { vs.OnTwos = twos.IsChecked == true; VideoSettingsEdited(); };
         var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
         var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSeconds, TickFrequency = 1, IsSnapToTickEnabled = true,
             IsMoveToPointEnabled = true, Value = vs.Seconds, VerticalAlignment = VerticalAlignment.Center };
@@ -305,6 +308,7 @@ public partial class MainWindow
         void ShowVideo() // the tab (or this column) changed them
         {
             chats.IsChecked = vs.ChatsCanMakeVideos;
+            twos.IsChecked = vs.OnTwos;
             model.SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0;
             duration.Value = vs.Seconds;
             durationText.Text = $"{vs.Seconds} s";

@@ -25,7 +25,7 @@ public partial class MainWindow
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
     private ComboBox _vidAspect = null!, _vidModel = null!;
     private CheckBox _vidChats = null!;
-    private CheckBox _vidSplit = null!;
+    private CheckBox _vidSplit = null!, _vidTwos = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
     private Slider _vidScrub = null!;
@@ -330,12 +330,15 @@ public partial class MainWindow
             ReadVideoSettings(); // off: Duration back to at most 20
             _vidQualityShow?.Invoke();
         };
+        _vidTwos = new CheckBox { Content = "Anime timing (on 2s)", Tag = "VideosOnTwos", Margin = new Thickness(16, 8, 0, 0), IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
+        _vidTwos.SetResourceReference(ForegroundProperty, "TextPrimary");
+        _vidTwos.Click += (_, _) => { vs.OnTwos = _vidTwos.IsChecked == true; VideoSettingsEdited(); };
         var paramsSection = Section(new StackPanel
         {
             Children = { Inline("First frame", firstZone), Pair(8, Inline("Duration (s)", _vidSeconds), Inline("Frame rate", _vidFps), Inline("Aspect", _vidAspect)),
                 new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { qualityLabel, quality } },
                 Pair(8, Inline("Mode", modes)),
-                _vidSplit,
+                new StackPanel { Orientation = Orientation.Horizontal, Children = { _vidSplit, _vidTwos } },
                 Pair(8, Inline("First frame strength", new DockPanel { Children = { strengthText, strength } }),
                     Inline("Compression", new DockPanel { Children = { compressionText, compression } })) },
         });
@@ -568,6 +571,7 @@ public partial class MainWindow
         _vidArgs.Text = s.StartupArgs;
         _vidChats.IsChecked = s.ChatsCanMakeVideos;
         _vidSplit.IsChecked = s.SplitShots;
+        _vidTwos.IsChecked = s.OnTwos;
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
