@@ -14,7 +14,6 @@ public partial class MainWindow
     private Dictionary<string, int> _llamaPorts = new();
     // When the poll last wrote the reply's status (its reading / writing progress); the silence timer's "Waiting for the model…"
     // would otherwise alternate with it every poll.
-    private double _llamaProgressMs = double.MinValue;
 
     private void RecordLlamaPort(RoleCard? card, JsonElement ev)
     {

@@ -273,7 +273,6 @@ public partial class MainWindow
 
     // ---- the Tandem workflow (Tandem.cs): the turn's pair, the request map, and the engine's "tandem_swap" and "tandem_ready"
 
-    private (string Lead, string Partner)? _tandemPair; // the running turn's pair; null outside the Tandem workflow
     private List<string> AgentIds() => _cards.Select(c => c.Role).ToList();
     private bool AgentExists(string id) => _cards.Any(c => c.Role == id);
     private bool ServerAgent(string id) => BasaltWorker(id) || StrataWorker(id);

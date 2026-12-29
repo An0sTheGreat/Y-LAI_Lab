@@ -1,0 +1,106 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+namespace AgentOrchestrator;
+
+// One reply's state: a ChatTurn per RunTurn (a re-run keeps its turn's). The old field names are properties of the current
+// turn (_cur), so the code that handles a reply reads them as before; whatever handles one reply sets _cur to it first
+// (RunTurn after each await). One turn runs at a time today (RunTurn's _chatBusy gate), so _cur is always it.
+public partial class MainWindow
+{
+    private sealed class ChatTurn
+    {
+        public bool Busy; // its reply is running (SetChatBusy)
+        public readonly ConcurrentQueue<string> Lines = new(); // its engine's output, applied by the pump (DrainLines)
+        public Conversation Conv = null!; // _turn
+        public ChatReply? Reply;
+        public Process? Process;
+        public bool StopRequested, Completed;
+        public string? Error, Folder, RequestFile, TempFolder;
+        public string? PendingUser;
+        public DateTimeOffset PendingUserTime;
+        public List<string> UserImages = new(), Shots = new();
+        public string? PendingShot;
+        public readonly List<(string Said, string Text, DateTimeOffset Time, List<string> Images)> Steered = new();
+        public readonly Dictionary<string, (QueuedMessage Item, string Text, List<string> Images)> Steering = new();
+        public bool Steers;
+        public string Worker = "", Role = "";
+        public string? Loading, Title, RerunTool, ActiveRole;
+        public DateTime Began;
+        public long PendingSaved;
+        public (string Lead, string Partner)? TandemPair;
+        public readonly List<StreamBlock> Closed = new();
+        public readonly Dictionary<string, CallLive> CallLive = new();
+        public readonly StringBuilder ToolArgs = new();
+        public DispatcherTimer? CommandTimer;
+        public double QuietSince;
+        public string QuietTool = "";
+        public (TextBlock Line, string Saved, string Shown)? QuietShown;
+        public double LlamaProgressMs = double.MinValue;
+        public TaskCompletionSource? Suggesting;
+        public QueuedMessage? Interruption;
+        public bool CodeStartRequested;
+        // its chat's view while parked off screen (ParkChatTurn)
+        public Conversation? ParkedView;
+        public ConversationStore.Conversation? ParkedConv;
+        public ContextSnapshot? ParkedContext;
+        public Dictionary<string, ContextSnapshot> ParkedContexts = new();
+    }
+
+    private ChatTurn _cur = new(); // the turn being handled; an idle placeholder before the first
+    private readonly List<ChatTurn> _turns = new(); // the running ones
+    private bool _busyHeld; // _chatBusy as a lock: models in use without a reply (dictation, loads, settings, ...)
+
+    private ChatTurn? TurnOf(Process? asker) => asker is null ? null : _turns.FirstOrDefault(t => t.Process == asker);
+    private ChatTurn? TurnOf(Conversation c) => _turns.FirstOrDefault(t => t.Conv == c);
+    private void Use(ChatTurn t) => _cur = t;
+
+    // a reply is running, or the lock is held
+    private bool _chatBusy { get => _busyHeld || _turns.Any(t => t.Busy); set => _busyHeld = value; }
+
+    private ConcurrentQueue<string> _lines => _cur.Lines;
+    private Conversation _turn { get => _cur.Conv; set => _cur.Conv = value; }
+    private ChatReply? _reply { get => _cur.Reply; set => _cur.Reply = value; }
+    private Process? _chatProcess { get => _cur.Process; set => _cur.Process = value; }
+    private bool _chatStopRequested { get => _cur.StopRequested; set => _cur.StopRequested = value; }
+    private bool _turnCompleted { get => _cur.Completed; set => _cur.Completed = value; }
+    private string? _chatError { get => _cur.Error; set => _cur.Error = value; }
+    private string? _turnFolder { get => _cur.Folder; set => _cur.Folder = value; }
+    private string? _chatRequestFile { get => _cur.RequestFile; set => _cur.RequestFile = value; }
+    private string? _chatTempFolder { get => _cur.TempFolder; set => _cur.TempFolder = value; }
+    private string? _pendingUser { get => _cur.PendingUser; set => _cur.PendingUser = value; }
+    private DateTimeOffset _pendingUserTime { get => _cur.PendingUserTime; set => _cur.PendingUserTime = value; }
+    private List<string> _turnUserImages { get => _cur.UserImages; set => _cur.UserImages = value; }
+    private List<string> _turnShots { get => _cur.Shots; set => _cur.Shots = value; }
+    private string? _pendingShot { get => _cur.PendingShot; set => _cur.PendingShot = value; }
+    private List<(string Said, string Text, DateTimeOffset Time, List<string> Images)> _steered => _cur.Steered;
+    private Dictionary<string, (QueuedMessage Item, string Text, List<string> Images)> _steering => _cur.Steering;
+    private bool _turnSteers { get => _cur.Steers; set => _cur.Steers = value; }
+    private string _turnWorker { get => _cur.Worker; set => _cur.Worker = value; }
+    private string _turnRole { get => _cur.Role; set => _cur.Role = value; }
+    private string? _turnLoading { get => _cur.Loading; set => _cur.Loading = value; }
+    private string? _turnTitle { get => _cur.Title; set => _cur.Title = value; }
+    private string? _rerunTool { get => _cur.RerunTool; set => _cur.RerunTool = value; }
+    private string? _activeRole { get => _cur.ActiveRole; set => _cur.ActiveRole = value; }
+    private DateTime _turnBegan { get => _cur.Began; set => _cur.Began = value; }
+    private long _pendingSaved { get => _cur.PendingSaved; set => _cur.PendingSaved = value; }
+    private (string Lead, string Partner)? _tandemPair { get => _cur.TandemPair; set => _cur.TandemPair = value; }
+    private List<StreamBlock> _chatClosed => _cur.Closed;
+    private Dictionary<string, CallLive> _callLive => _cur.CallLive;
+    private StringBuilder _toolArgs => _cur.ToolArgs;
+    private DispatcherTimer? _commandTimer { get => _cur.CommandTimer; set => _cur.CommandTimer = value; }
+    private double _quietSince { get => _cur.QuietSince; set => _cur.QuietSince = value; }
+    private string _quietTool { get => _cur.QuietTool; set => _cur.QuietTool = value; }
+    private (TextBlock Line, string Saved, string Shown)? _quietShown { get => _cur.QuietShown; set => _cur.QuietShown = value; }
+    private double _llamaProgressMs { get => _cur.LlamaProgressMs; set => _cur.LlamaProgressMs = value; }
+    private TaskCompletionSource? _suggesting { get => _cur.Suggesting; set => _cur.Suggesting = value; }
+    private QueuedMessage? _interruption { get => _cur.Interruption; set => _cur.Interruption = value; }
+    private bool _codeStartRequested { get => _cur.CodeStartRequested; set => _cur.CodeStartRequested = value; }
+    private Conversation? _parked { get => _cur.ParkedView; set => _cur.ParkedView = value; }
+    private ConversationStore.Conversation? _parkedConv { get => _cur.ParkedConv; set => _cur.ParkedConv = value; }
+    private ContextSnapshot? _parkedContext { get => _cur.ParkedContext; set => _cur.ParkedContext = value; }
+    private Dictionary<string, ContextSnapshot> _parkedContexts { get => _cur.ParkedContexts; set => _cur.ParkedContexts = value; }
+}

@@ -12,9 +12,6 @@ namespace AgentOrchestrator;
 // A click shows the picture full size over the window (ImageViewer); a click or Esc closes it.
 public partial class MainWindow
 {
-    private List<string> _turnUserImages = new(); // the photos sent with this turn's message, saved with it
-    private List<string> _turnShots = new(); // this turn's browser screenshots, saved with its reply
-    private string? _pendingShot; // a screenshot waiting for its browser step, to show under it
     private bool _webHiddenForImage;
 
     private static BitmapImage? LoadPicture(string path, int decodeHeight = 0)

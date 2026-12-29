@@ -19,15 +19,12 @@ public partial class MainWindow
 
     private readonly List<QueuedMessage> _chatQueue = new(), _codeQueue = new();
 
-    private bool _turnSteers; // the running turn has a user message that is no command: it takes steered messages
-    private readonly Dictionary<string, (QueuedMessage Item, string Text, List<string> Images)> _steering = new(); // by key: written, not delivered yet
 
     private List<QueuedMessage> QueueOf(Conversation c) => c.IsCode ? _codeQueue : _chatQueue;
 
     // While this is true, Send queues instead of sending.
     private bool Queues => _chatBusy;
 
-    private QueuedMessage? _interruption; // InterruptWith's message, sent when the stopped turn has finished up (AfterTurn)
     private bool _resuming; // set while SendQueued sends a Resumes message: ForModel adds the interrupted note to its request
     private Action<Conversation, QueuedMessage>? _sendQueuedHook; // --ui-smoke: stands in for SendQueued's send
 

@@ -12,7 +12,6 @@ namespace AgentOrchestrator;
 public partial class MainWindow
 {
     private readonly List<LauncherLogic.CodeFolder> CodeExtraFolders = new(); // folders beyond the project the worker may use
-    private bool _codeStartRequested; // the worker called start_project: once the turn succeeds the user is asked to start the run
     private Action? _startProjectHook; // --run-smoke: stands in for StartCodeProject (no engine is started)
 
     // The conversation's worker: the lead (it does the work and may delegate to the other workers), or the worker a chat

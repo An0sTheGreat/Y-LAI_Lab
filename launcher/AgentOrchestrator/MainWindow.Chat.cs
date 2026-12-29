@@ -17,13 +17,7 @@ namespace AgentOrchestrator;
 // The Code view's conversation (MainWindow.Code.cs) runs on the same plumbing: one turn at a time, of either kind.
 public partial class MainWindow
 {
-    private Process? _chatProcess;
-    private bool _chatBusy, _chatStopRequested; // _chatBusy: a conversation turn (Chat or Code) is running
-    private bool _turnCompleted; // the last turn ended with a reply (not stopped or failed)
-    private string? _chatError;
-    private string? _turnFolder; // the folder the running (or last) turn worked in: its file chips' paths are relative to it
-    private string? _chatRequestFile, _chatTempFolder; // the current turn's temp files; _chatTempFolder only when PrepareChatFolder made it
-    private ChatReply? _reply;
+    // A reply's own state (_chatProcess, _reply, _turn, ...) lives in its ChatTurn (MainWindow.Turns.cs).
 
     // A conversation kind's own controls, history and scroll state.
     private sealed class Conversation
@@ -47,16 +41,11 @@ public partial class MainWindow
         public bool Owns(object o) => o == Input || o == Send || o == Scroll || o == Jump || o == Plus || o == Chip;
     }
 
-    private Conversation _chat = null!, _code = null!, _turn = null!; // _turn: the conversation of the running (or last) turn
+    private Conversation _chat = null!, _code = null!; // _turn (its ChatTurn's): the conversation of the running (or last) turn
 
     // A chat turn keeps running while the user opens another chat: its view (panel, history, context) is parked off screen and
-    // keeps streaming there; opening that chat again brings it back, and the turn's end saves it wherever it is.
-    private Conversation? _parked;
-    private ConversationStore.Conversation? _parkedConv;
-    private ContextSnapshot? _parkedContext;
-    private Dictionary<string, ContextSnapshot> _parkedContexts = new(); // the parked chat's per-worker contexts (_chatContexts)
-    private string _turnWorker = ""; // the Chat target when the turn started (opening another chat changes ChatWorker)
-    private string _turnRole = ""; // the role the running turn went to (Chat or Code)
+    // keeps streaming there (_parked, _parkedConv, _parkedContext, _parkedContexts: its ChatTurn's); opening that chat again
+    // brings it back, and the turn's end saves it wherever it is.
 
     // The saved conversation a reply or project run is using (null: none): it cannot be deleted meanwhile.
     private string? RunningId => _process is not null ? CodeConvOf(RunConv)?.Id : !_chatBusy ? null : _turn.IsCode ? CodeConvOf(_turn)?.Id : _parked is not null ? _parkedConv?.Id : _chatConv?.Id;
@@ -591,7 +580,6 @@ public partial class MainWindow
 
     private string? _loadingRole; // the role Load models is loading; null: none
     private string _loadingTitle = ""; // its name, for the message box's spinner
-    private string? _turnLoading; // the model a turn's engine is loading ("loading" until "model"); null: none
 
     // One engine process loads the role's model with the chat's config.json (as a message would) and leaves it loaded.
     private async Task LoadRoleAsync(string role, string title)
@@ -873,8 +861,7 @@ public partial class MainWindow
     }
 
     // After a completed Chat turn: the first reply creates the saved chat, later ones update it.
-    // A new conversation's first turn may bring a model-written title (chat_title); it is kept until the user renames.
-    private string? _turnTitle;
+    // A new conversation's first turn may bring a model-written title (chat_title, _turnTitle); it is kept until the user renames.
 
     private void SaveChatConversation()
     {
@@ -1031,7 +1018,10 @@ public partial class MainWindow
     private async Task<bool> RunTurn(Conversation c, string? text, string role, Func<string, string> buildRequest,
         Func<string, string, string, string, ProcessStartInfo> buildStartInfo, string label, bool queued = false, bool rerun = false)
     {
+        var reuse = rerun ? _cur : null; // a re-run goes on in its turn's ChatTurn
         await LocalApiLoadDone();
+        if (reuse is not null)
+            Use(reuse);
         var pair = rerun ? _tandemPair : TandemPairFor(c, role); // a re-run keeps its turn's pair and agent (its request is the same)
         if (!rerun && _settings.TandemNextDeep && pair is var (_, partner))
             role = partner; // "Next message: Partner": used up below once the turn starts
@@ -1056,6 +1046,8 @@ public partial class MainWindow
         foreach (var reason in skipped)
             Log($"Not written to config.json, so it will not take part: {reason}");
 
+        var t = reuse ?? new ChatTurn(); // only now: a refused send leaves the running turn current
+        Use(t);
         var requestFile = _chatRequestFile = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{Guid.NewGuid():N}.json");
         var exitCode = -1;
         string? failure = null;
@@ -1072,9 +1064,14 @@ public partial class MainWindow
         try
         {
             await WaitForVideoAsync(LocalWorker(role) || ServerAgent(role)); // a video holds this PC's GPU: its restore brings the model back
+            Use(t);
             await RestoreNowAsync(); // pictures' wait still running: the model they displaced starts now
+            Use(t);
             if (ServerAgent(role))
+            {
                 await ReadyAgentAsync(role); // throws why not
+                Use(t);
+            }
             // without a project the chat works in its own temp folder (named for the saved conversation when it has one), kept
             // after the turn so the files the model wrote stay there
             c.Scratch ??= Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-chat-{(c.IsCode ? _codeConv?.Id : _chatConv?.Id) ?? Guid.NewGuid().ToString("N")}");
@@ -1089,6 +1086,7 @@ public partial class MainWindow
             File.WriteAllText(requestFile, request = buildRequest(role));
             var startInfo = buildStartInfo(LauncherLogic.FindPython(), _workflowRoot, folder, requestFile);
             await FreeGpuForChatAsync(role);
+            Use(t);
             ApplyRuntime(startInfo);
             var process = _chatProcess = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             // Once the turn has ended at "suggesting" the process only brings the suggestion: its other lines never reach a later turn.
@@ -1096,7 +1094,7 @@ public partial class MainWindow
             void Read(string? line)
             {
                 if (line is not null && !SuggestionLine(line, tag) && !handedOver)
-                    _lines.Enqueue(line);
+                    t.Lines.Enqueue(line);
             }
             process.OutputDataReceived += (_, args) => Read(args.Data);
             process.ErrorDataReceived += (_, args) => Read(args.Data);
@@ -1107,7 +1105,9 @@ public partial class MainWindow
             _poll.Start(); // live speed from llama-server's /slots
             StartPump();
             var exited = process.WaitForExitAsync();
-            if (await Task.WhenAny(exited, suggesting.Task) == exited)
+            var first = await Task.WhenAny(exited, suggesting.Task);
+            Use(t);
+            if (first == exited)
                 exitCode = process.ExitCode;
             else // "suggesting": the reply is done; the turn ends now and the process goes on to the suggestion alone
             {
@@ -1116,7 +1116,7 @@ public partial class MainWindow
                 Forget(EndSuggestion(process));
             }
         }
-        catch (OperationCanceledException) when (_chatStopRequested) { } // Stop while it waited for Strata
+        catch (OperationCanceledException) when (t.StopRequested) { } // Stop while it waited for Strata
         catch (Exception exception)
         {
             failure = exception.Message;
@@ -1124,6 +1124,7 @@ public partial class MainWindow
         }
         finally
         {
+            Use(t); // after an await that threw
             _poll.Stop();
             StopPump();
             _suggesting = null;
@@ -1142,7 +1143,7 @@ public partial class MainWindow
             _rerunTool = null;
             if (FinishChatTurn(exitCode, _chatStopRequested, failure, rerun: granted is not null))
                 Toast(c.IsCode ? "Code stopped" : "Chat stopped", "#F7C873");
-            completed = _turnCompleted;
+            completed = t.Completed; // its own: a follow-up turn its end started (CodeTurnFinished) is current now
             rerunTool = granted; // only once the turn wound down: an exception before leaves the app idle, as any turn
         }
         finally
@@ -1164,6 +1165,7 @@ public partial class MainWindow
         }
         finally
         {
+            Use(t); // the re-run went on in t, or never took it up
             // refused at its checks (a model loading, worker edits not saved, no runtime, ...): no turn started, so the
             // message stays with what arrived and a note, as a turn that ended without a reply, and the queue goes on
             if (_turnId == turn)
@@ -1176,13 +1178,10 @@ public partial class MainWindow
         return ran;
     }
 
-    private string? _rerunTool; // the running turn's tool_rerun: the tool granted, for RunTurn's re-run
-
     // ---- the suggested next message (Chat): the engine's side call after the reply (orchestrator.chat_suggestion)
 
     private string? _suggestion; // shown gray in the empty Chat box until a new turn or another conversation
     private Process? _suggestProcess; // a finished turn's engine, still making the suggestion
-    private TaskCompletionSource? _suggesting; // the running turn's: "suggesting" ends it (RunTurn)
     private string? _suggestWebId; // the conversation the latest turn's suggestion belongs to (its phone chip)
 
     private string? ShownSuggestion(Conversation c) => !c.IsCode && !_chatBusy && _process is null ? _suggestion : null;
@@ -1270,9 +1269,6 @@ public partial class MainWindow
     }
 
     // The user's message (none for a Code action) and an empty reply appear, and the GPU-sharing lock goes on.
-    private string? _pendingUser;
-    private DateTimeOffset _pendingUserTime;
-    private readonly List<(string Said, string Text, DateTimeOffset Time, List<string> Images)> _steered = new(); // this turn's delivered steers, and the reply before each
 
     private void StartChatTurn(string text) => StartTurn(_chat, text, ChatTarget()?.Role ?? "");
 
@@ -1548,9 +1544,6 @@ public partial class MainWindow
         return stopped;
     }
 
-    private DateTime _turnBegan; // when the turn started (UTC)
-    private long _pendingSaved; // when SavePendingTurn last wrote the turn in progress (Environment.TickCount64)
-
     // Closing mid-reply: the message and the reply so far stay saved, with the interrupted note.
     private void SaveInterruptedTurn()
     {
@@ -1613,7 +1606,10 @@ public partial class MainWindow
     {
         if (!busy && _chatBusy)
             NoteReplyDone(RunningId); // the dot on its row, unless it is open
-        _chatBusy = busy;
+        _cur.Busy = busy; // _chatBusy follows (the lock, _busyHeld, is left alone)
+        _turns.Remove(_cur);
+        if (busy)
+            _turns.Add(_cur);
         if (!busy)
             EndRunningCommand(); // a turn that ended mid-command: no timer left ticking
         if (!busy)
@@ -1858,8 +1854,6 @@ public partial class MainWindow
 
     private static string CompactedLine(JsonElement ev) => $"Context compacted · {Tokens((long)Num(ev, "before"))} → {Tokens((long)Num(ev, "after"))} tokens";
 
-    private readonly List<StreamBlock> _chatClosed = new(); // blocks closed since their call's usage event
-
     // The usage event follows the call's done: the line goes to every block that call closed (sections now, the answer's in the footer).
     private void ChatUsage(string role, string line, double tps, long total)
     {
@@ -1881,7 +1875,6 @@ public partial class MainWindow
 
     // A command the model runs, in the reply's status: "Running npm test … 0:45  Stop". Stop ends that one command (its
     // process tree): the model gets the output so far and the turn goes on (the engine's {"stop_command": true}).
-    private System.Windows.Threading.DispatcherTimer? _commandTimer;
 
     private void ShowRunningCommand(string command)
     {
@@ -1930,7 +1923,6 @@ public partial class MainWindow
 
     // A Code turn's tool call as its arguments stream (a whole-file write can take minutes): its name, file and size so far
     // in the reply's status, so a long call is visibly alive. Reset when other output or the call's result arrives.
-    private readonly StringBuilder _toolArgs = new();
     private static readonly System.Text.RegularExpressions.Regex ToolPath = new("\"(?:path|file_path)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     // The first such argument that is not empty: the browser's script call sends "text": "" beside its code.

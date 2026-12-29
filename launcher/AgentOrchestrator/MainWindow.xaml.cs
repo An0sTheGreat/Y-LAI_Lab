@@ -32,7 +32,6 @@ public partial class MainWindow : Window
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly ObservableCollection<RoleCard> _cards = new();
-    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
     private readonly DispatcherTimer _pump = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer _quiet = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1) }; // the silence timer (ShowQuiet)
     private readonly Queue<StreamBlock> _pendingTools = new();
@@ -44,7 +43,7 @@ public partial class MainWindow : Window
     private readonly StringBuilder _log = new(), _transcript = new();
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(500) };
-    private string? _activeRole, _blockRole;
+    private string? _blockRole;
     // TASK TIME / TURN TIME in the Code header; _clock ticks only while one of them runs.
     private readonly Stopwatch _taskWatch = new(), _turnWatch = new();
     private readonly DispatcherTimer _clock = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(250) }; // Background starves while output streams
@@ -811,7 +810,6 @@ public partial class MainWindow : Window
     // While a call streams, a muted line under its open block: the call's delta chunks so far (about one token each) and
     // their rate since its first delta, refreshed at most 4×/s. Its usage event swaps it for the exact StatsLine.
     private sealed class CallLive { public double StartMs, ShownMs; public long Chunks; }
-    private readonly Dictionary<string, CallLive> _callLive = new();
 
     private static TextBlock NewLiveLine()
     {
@@ -835,10 +833,7 @@ public partial class MainWindow : Window
 
     // The silence timer: while a turn runs and no delta has come for 5 s, the live line (or, before one, the reply's status)
     // counts the wait instead of a frozen tok/s, naming the tool call once one has begun. A delta, a tool's result or the
-    // turn's end puts the line's own text back.
-    private double _quietSince;
-    private string _quietTool = "";
-    private (TextBlock Line, string Saved, string Shown)? _quietShown;
+    // turn's end puts the line's own text back. (_quietSince, _quietTool, _quietShown: the turn's, MainWindow.Turns.cs)
 
     // A delta, or (kind "") a tool's result or a turn's start, is progress. An empty delta of the call already named is not
     // (the non-Pi stream sends them between argument chunks); one naming a new call is (Pi's toolcall_start).
