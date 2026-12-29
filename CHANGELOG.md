@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 9c446c2 — 2026-12-29
+### Desktop App
+- Video Generation has a Mode toggle: Fast (the original settings) or Quality, which keeps the first frame's character and style for longer. Picking one sets the two new sliders, First frame strength and Compression, and you can adjust both yourself.
+
 ## 4c954eb — 2026-12-29
 ### Desktop App
 - Updates: Strata, Basalt and Pi release notes show formatted (headings, bullets, bold) instead of raw HTML and Markdown, without the logos and badges, so they are much shorter.
