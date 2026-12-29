@@ -1171,6 +1171,72 @@ html { background-color: #1E1E1E; }
 /* a chat video holds 16:9 until its metadata gives its own shape, so the reply does not jump as it loads (chat.js) */
 .msg video.vid { aspect-ratio: auto 16 / 9; }
 #vidqueue { margin-top: 8px; }
+/* the form, as the desktop tab's left column (docs/concepts/video-gen-left-column-concept.html): Source, Prompt, First frame, Shot, Look,
+   Options and Advanced split by a hairline under small-caps labels, Generate at the foot */
+#vidform { padding: 0; overflow: hidden; }
+.vidsec { padding: 14px; }
+.vidsec + .vidsec { border-top: 1px solid var(--border); }
+.vidsec > .secthead.inline { display: flex; align-items: baseline; gap: 8px; }
+.vidaside { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 11px; }
+#vidform input.slider { background: none; border: 0; padding: 0; margin: 6px 0 0; }
+/* the folds (Source, Negative prompt, Fine-tune, Advanced): a chevron that turns */
+:is(.vidsource, .vidneg, .vidfold) > summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; }
+:is(.vidsource, .vidneg, .vidfold) > summary::-webkit-details-marker { display: none; }
+:is(.vidneg, .vidfold) > summary::before, .vidsource > summary::after { content: "▸"; color: var(--muted); font-size: 9px; transition: transform .15s; flex: none; }
+:is(.vidsource, .vidneg, .vidfold)[open] > summary::before, .vidsource[open] > summary::after { transform: rotate(90deg); }
+/* Source: one line (the dot, the model and encoder) when ready; open, the pickers and any setup step */
+.vidsource > summary::after { margin-left: auto; }
+.vidsrcline { min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vidsrcfields { margin: 12px 0 0; }
+#vidsetup { margin-top: 4px; }
+/* Prompt: one box, the negative prompt folded under a dashed line */
+.vidpromptbox { background: var(--field); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.vidpromptbox:focus-within { border-color: var(--accent); }
+.vidpromptbox textarea { display: block; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 10px 12px; resize: vertical; }
+.vidpromptbox > textarea { min-height: 110px; }
+.vidpromptbox textarea::placeholder { color: #7c7c7c; }
+.vidneg { border-top: 1px dashed var(--border); }
+.vidneg > summary { padding: 8px 12px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.vidneg textarea { padding-top: 0; font-size: 13px; min-height: 56px; }
+/* First frame: a dashed box that takes a dropped picture or opens the picker; lit in the accent while a picture is over it */
+.viddrop { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px; border: 1.5px dashed color-mix(in srgb, var(--muted) 40%, var(--border)); border-radius: 12px;
+  cursor: pointer; outline: 0; transition: border-color .12s, background .12s; }
+.viddrop:hover, .viddrop:focus-visible { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+.viddrop.has { border-style: solid; cursor: default; }
+.viddrop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.viddrop-thumb { width: 96px; height: 60px; border-radius: 8px; object-fit: cover; background: var(--field); flex: none; }
+.viddrop-text { flex: 1; min-width: 0; }
+.viddrop-text b { display: block; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viddrop-text small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.viddrop-acts { display: flex; align-items: center; gap: 6px; flex: none; }
+.viddrop-over { position: absolute; inset: 0; border-radius: 11px; display: none; place-items: center; background: color-mix(in srgb, var(--card) 80%, transparent);
+  color: var(--accent); font-size: 13px; font-weight: 600; pointer-events: none; }
+.viddrop.over .viddrop-over { display: grid; }
+/* Shot: Seconds, FPS and Aspect in a row; Quality, its VRAM meter (green, amber or red against the card) and line under it */
+.fields.vidshot { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0; }
+.vidquality { margin: 12px 0 0; }
+.vidquality > span { display: flex; align-items: baseline; gap: 8px; }
+.vidquality small.muted { margin: 0; font-size: 11.5px; }
+.vidmeter { height: 5px; border-radius: 3px; background: var(--field); overflow: hidden; margin-top: 6px; }
+#vidqbar { display: block; width: 0; height: 100%; border-radius: 3px; background: var(--muted); transition: width .15s, background .15s; }
+#vidqbar.green { background: #6BCB77; }
+#vidqbar.amber { background: #F7C873; }
+#vidqbar.red { background: #F87171; }
+.vidsec .vramline { margin-top: 5px; font-size: 11.5px; }
+/* Look: Fast or Quality with its summary; Fine-tune's two knobs */
+.vidlook { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.vidlook .muted { margin: 0; font-size: 12px; }
+.vidsec .vidfold > summary { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+.vidknob { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: center; gap: 10px; margin: 10px 0 0; }
+.vidknob > span { font-size: 12px; }
+#vidform .vidknob input.slider { margin: 0; }
+/* Options: the two switches; Advanced folded */
+.vidsec .rowline { padding: 8px 0; }
+.vidsec.vidfold > summary .secthead.inline { margin: 0; }
+.vidsec.vidfold > .field { margin: 12px 0 0; }
+/* the foot: why Generate can't run, Generate, the queue */
+.vidfoot { padding: 12px 14px 14px; border-top: 1px solid var(--border); background: var(--card); }
+#vidreason { margin: 0 0 8px; }
 
 /* ============================== phone app: Images ============================== */
 .imgsize { display: flex; align-items: center; gap: 4px; }
@@ -1238,6 +1304,23 @@ body.pinned #imggallery .imgthumb.on { border-color: var(--accent); }
   body.pinned #imgform:has(#imgquant:not([hidden])) { grid-template-rows: auto auto minmax(160px, auto); }
   body.pinned #view-images .imgview, body.pinned .imggal { grid-column: 1; }
   body.pinned .imggal { grid-row: 2; }
+}
+/* Video Generation on a pinned screen (iPad, computer): the desktop's tab. The form on the left, its sections scrolling and Generate at the
+   foot; the selected video on the right, as large as the view in its own shape, the gallery's strip under it. Portrait stacks the video,
+   the gallery and the form, as Images does. */
+body.pinned #view-videos .vbody { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px; overflow: hidden; }
+body.pinned #vidform { grid-column: 1; grid-row: 1 / -1; margin: 0; min-height: 0; display: flex; flex-direction: column; }
+body.pinned #vidform .vidsecs { flex: 1; min-height: 0; overflow-y: auto; }
+body.pinned #view-videos .vidview { grid-column: 2; grid-row: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px;
+  background: var(--deep); border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; }
+body.pinned #vidstage { flex: none; margin: 0; }
+body.pinned #vidmain { flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; }
+body.pinned #vidmain video { flex: 1; min-height: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; background: none; }
+@media (orientation: portrait) {
+  body.pinned #view-videos .vbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto auto; overflow-y: auto; }
+  body.pinned #vidform { grid-row: 3; }
+  body.pinned #vidform .vidsecs { overflow: visible; }
+  body.pinned #view-videos .vidview { grid-column: 1; }
 }
 /* the picture viewer (viewer.js): three slides side by side, the middle one shown; the finger moves the track, pinch scales the picture */
 .viewer { position: fixed; inset: 0; z-index: 42; background: #000; display: flex; flex-direction: column; touch-action: none; padding-top: env(safe-area-inset-top); }

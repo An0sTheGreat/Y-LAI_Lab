@@ -36,7 +36,21 @@ public partial class MainWindow
         await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // VideoTotalGb reads it
         return (200, new
         {
-            settings = new { prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels },
+            settings = new
+            {
+                prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels,
+                model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
+                split = s.SplitShots, onTwos = s.OnTwos, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
+            },
+            // the Source pickers (the desktop's: ModelNames index 1 is Uncensored), each model's recommended encoder, Fast and Quality's knobs
+            models = VideoGen.ModelNames.Select((name, i) => new { id = i == 1 ? VideoGen.Uncensored : "", name }).ToList(),
+            encoders = VideoGen.TextEncoders.Select((e, k) => new { id = e.Name, name = VideoGen.TextEncoderNames[k] }).ToList(),
+            recommended = new Dictionary<string, string> { [""] = VideoGen.RecommendedEncoder("").Name, [VideoGen.Uncensored] = VideoGen.RecommendedEncoder(VideoGen.Uncensored).Name },
+            modes = new
+            {
+                fast = new { strength = VideoGen.FastStrength, compression = VideoGen.FastCompression },
+                quality = new { strength = VideoGen.QualityStrength, compression = VideoGen.QualityCompression },
+            },
             aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots), minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
             // the Quality line's estimate, computed on the page from these (VideoGen.EstimateVramGb's constants) and the card's total
             vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = VideoTotalGb() },
@@ -77,15 +91,28 @@ public partial class MainWindow
         var aspect = WebField(s, "aspect") is { Length: > 0 } a ? a : "16:9";
         if (!VideoGen.Aspects.Contains(aspect))
             return (400, new { error = "No such aspect ratio" });
+        var page = _settings.VideoGen; // the form's values are the page's last-used, as the images route's; a field left out keeps its own
+        var model = s.TryGetProperty("model", out _) ? WebField(s, "model") : page.Model;
+        if (model is not ("" or VideoGen.Uncensored))
+            return (400, new { error = "No such video model" });
+        var mode = WebField(s, "mode") is { Length: > 0 } md ? md : page.Mode;
+        if (mode is not ("fast" or "quality"))
+            return (400, new { error = "No such mode" });
         if (!VideoSourceReady(out var reason))
             return (409, new { error = reason });
         if (_vidSetupCts is not null)
             return (409, new { error = "A setup step is running" });
-        var seconds = (int)Math.Clamp(Number("seconds") ?? _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots));
+        var split = WebBool(s, "split") ?? page.SplitShots; // before Duration's clamp: 30 s with shots, else 20
+        var seconds = (int)Math.Clamp(Number("seconds") ?? page.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(split));
         var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
         var seed = Number("seed") is >= 0 and var sd ? (long)sd : -1;
         var megapixels = VideoGen.ClampMegapixels(Number("megapixels") ?? _settings.VideoGen.Megapixels);
         var negative = WebField(s, "negative");
+        var strength = VideoGen.ClampStrength(Number("strength") ?? page.FrameStrength);
+        var compression = (int)Math.Clamp(Math.Round(Number("compression") ?? page.Compression), 0, 100);
+        var encoder = model == page.Model ? page.TextEncoder : ""; // a new model starts on its recommended encoder
+        if (WebField(s, "encoder") is { Length: > 0 } enc && VideoGen.TextEncoders.Any(e => e.Name == enc))
+            encoder = enc == VideoGen.RecommendedEncoder(model).Name ? "" : enc; // the recommended one is stored as ""
         string? frame = null;
         if (WebField(body, "firstFrame") is { Length: > 0 } b64)
             try
@@ -96,11 +123,13 @@ public partial class MainWindow
                 File.WriteAllBytes(frame, bytes);
             }
             catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "The first frame isn't a picture" }); }
-        var page = _settings.VideoGen; // the form's values are the page's last-used, as the images route's
         (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed, page.Megapixels) = (prompt, negative, seconds, fps, aspect, seed, megapixels);
-        _settings.Save();
+        (page.Model, page.TextEncoder, page.SplitShots, page.OnTwos) = (model, encoder, split, WebBool(s, "onTwos") ?? page.OnTwos);
+        (page.Mode, page.FrameStrength, page.Compression) = (mode, strength, compression);
         if (_vidPrompt is not null)
             ApplyVideoSettings(page);
+        VideoSettingsEdited(); // saved; the tab and the chat chip's video column show it
+        RefreshExtras(); // ready or not with this model's files
         var job = EnqueuePlannedVideoAsync(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect, megapixels), false);
         _ = job.ContinueWith(t => Log($"Video generation from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted); // the status shows it; observed here
         return (200, new { queued = 1 });
@@ -165,7 +194,8 @@ public partial class MainWindow
 
     // --webapp-smoke: against FakeComfy and a fake engine folder (as --video-smoke), a temp videos folder holding a 1000-byte fake mp4:
     // the gallery lists it; download=1 is the whole file as an attachment named for it; Range 0-99 is 206 with Content-Range and 100 bytes, 900- is 100 bytes, 5000- is 416; a path outside the
-    // folder is 404; a blank prompt is 400 and no engine 409; generate (one with a first frame) queues, shows busy, and saves; unqueue of
+    // folder is 404; a blank prompt is 400, an unknown mode or model too, and no engine 409; the page lists the models, encoders, each model's
+    // recommended one and the modes; generate (one with a first frame) queues, shows busy, and saves (its look clamped); unqueue of
     // an unknown index is 404; the token is saved and never echoed; the seams and the previous key are restored.
     private async Task<bool> WebVideosSmoke(int port)
     {
@@ -220,6 +250,7 @@ public partial class MainWindow
             File.WriteAllText(Path.ChangeExtension(mp4, ".json"), """{"prompt":"a smoke web cat","seconds":5,"fps":24,"seed":7}""");
             File.SetLastWriteTimeUtc(mp4, DateTime.UtcNow.AddMinutes(-5));
             (_settings.VideoGen.EngineFolder, _settings.VideoGen.ModelsFolder, _settings.VideoGen.StartupArgsSet) = (engineFolder, models, true);
+            (_settings.VideoGen.Model, _settings.VideoGen.TextEncoder, _settings.VideoGen.SplitShots, _settings.VideoGen.OnTwos) = ("", "", false, false); // LTX 2.5, whose files are faked
             ComfyRunner.DelayOverride = TimeSpan.FromMilliseconds(100);
             _videoRestoreForSmoke = _ => Task.CompletedTask;
             _videoRunnerForSmoke = () => new ComfyRunner(comfyHttp)
@@ -235,7 +266,10 @@ public partial class MainWindow
             _videoEngineForSmoke = null; // the fake folder, with its models present
             if (await Call("/api/videos") is not (200, { } page) || page["ready"]?.GetValue<bool>() != true || page["engine"]?["source"]?.ToString() != "folder" ||
                 page["missing"]?.AsArray().Count != 0 || page["settings"]?["seconds"] is null || page["sage"]?["has"] is null ||
-                page["gallery"]?.AsArray().FirstOrDefault() is not { } first || first["path"]?.ToString() != mp4 || first["prompt"]?.ToString() != "a smoke web cat" || first["seconds"]?.GetValue<int>() != 5)
+                page["gallery"]?.AsArray().FirstOrDefault() is not { } first || first["path"]?.ToString() != mp4 || first["prompt"]?.ToString() != "a smoke web cat" || first["seconds"]?.GetValue<int>() != 5 ||
+                page["models"]?[1]?["id"]?.ToString() != VideoGen.Uncensored || page["encoders"]?.AsArray().Count != VideoGen.TextEncoders.Count ||
+                page["recommended"]?[VideoGen.Uncensored]?.ToString() != VideoGen.RecommendedEncoder(VideoGen.Uncensored).Name || page["settings"]?["encoder"]?.ToString() != VideoGen.Models[1].Name ||
+                page["modes"]?["quality"]?["compression"]?.GetValue<int>() != VideoGen.QualityCompression || page["settings"]?["split"]?.GetValue<bool>() != false)
                 return Fail("the page: " + (await Call("/api/videos")).Body?.ToJsonString());
 
             if (await Bytes(mp4, null) is not (200, null, "bytes", "video/mp4", 1000))
@@ -256,8 +290,12 @@ public partial class MainWindow
 
             if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11, aspect = "4:3" } }) is not (400, _))
                 return Fail("an unknown aspect was not 400");
-            if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11 }, firstFrame = Convert.ToBase64String(png) }) is not (200, { } queued) || queued["queued"]?.GetValue<int>() != 1)
+            if ((await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", mode = "slow" } })).Status != 400 || (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", model = "other" } })).Status != 400)
+                return Fail("an unknown mode or model was not 400");
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11, model = "", encoder = VideoGen.Models[1].Name, split = false, onTwos = false, mode = "quality", strength = 5, compression = 150.4 }, firstFrame = Convert.ToBase64String(png) }) is not (200, { } queued) || queued["queued"]?.GetValue<int>() != 1)
                 return Fail("generate with a first frame");
+            if (_settings.VideoGen is not { Mode: "quality", FrameStrength: 1.0, Compression: 100, TextEncoder: "", SplitShots: false })
+                return Fail("the page's look and encoder were not saved (strength clamped to 1, compression to 100, the recommended encoder as \"\")");
             if (await Call("/api/videos/status") is not (200, { } busy) || busy["busy"]?.GetValue<bool>() != true || busy["queue"]?[0]?["prompt"]?.ToString() != "a web cat" || busy["queue"]?[0]?["seed"]?.GetValue<long>() != 11)
                 return Fail("the status while queued: " + (await Call("/api/videos/status")).Body?.ToJsonString());
             if ((await Call("/api/videos/unqueue", new { index = 5 })).Status != 404 || (await Call("/api/videos/unqueue", new { index = 0 })).Status != 404)
