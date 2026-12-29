@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 9343be1 — 2026-12-29
 ### Web App
 - The chat options sheet has a Video Gen section: the video model, Quality (megapixels), Duration (seconds) and Chats can make videos, the same settings as the desktop.
 - Image Gen's model dropdown groups This PC and Primary PC models, like the desktop.
