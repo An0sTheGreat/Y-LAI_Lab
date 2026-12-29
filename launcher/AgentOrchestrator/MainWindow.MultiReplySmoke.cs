@@ -5,6 +5,7 @@ namespace AgentOrchestrator;
 
 // --multi-reply-smoke: replies through a stand-in engine (an orchestrator.py that prints events), checked per chat.
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
+// M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
 public partial class MainWindow
 {
     internal async Task<bool> MultiReplySmoke()
@@ -35,13 +36,58 @@ public partial class MainWindow
                 return Fail("M0", $"the saved history: {System.Text.Json.JsonSerializer.Serialize(_chatConv is null ? null : _store.Get(_chatConv.Id)?.Messages)}");
             if (_chatBusy || _turns.Count != 0)
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
-            return true;
+            return ReplyQueuesCheck() is not { } why || Fail("M1", why);
         }
         finally
         {
             (_workflowRoot, _projectPath) = (root, project);
             if (placeholder)
                 File.Delete(LauncherLogic.LlamaServerPath);
+        }
+    }
+
+    // M1: two replies at once, B's chat parked and A's shown, their output interleaved: one pump tick puts each one's text, and
+    // the code its tool call writes, into its own reply only. Returns why not.
+    private string? ReplyQueuesCheck()
+    {
+        var prev = _cur;
+        var (a, b) = (new ChatTurn { Busy = true }, new ChatTurn { Busy = true });
+        static string Delta(string kind, string text) => LauncherLogic.EventPrefix +
+            System.Text.Json.JsonSerializer.Serialize(new { e = "delta", role = "planner", kind, text, name = kind == "tool" ? "write" : "" });
+        try
+        {
+            Use(b);
+            _turn = _chat;
+            _reply = AddReply("planner");
+            ParkChatTurn();
+            Use(a);
+            _turn = _chat;
+            _reply = AddReply("planner");
+            _turns.AddRange([a, b]);
+            foreach (var (t, text) in new[] { (a, "Reply A1"), (b, "Reply B1"), (a, " Reply A2"), (b, " Reply B2") })
+                t.Lines.Enqueue(Delta("text", text));
+            EachTurn(DrainLines);
+            var said = (A: a.Reply!.AnswerText.ToString(), B: b.Reply!.AnswerText.ToString());
+            if (said != ("Reply A1 Reply A2", "Reply B1 Reply B2"))
+                return $"the replies say \"{said.A}\" and \"{said.B}\"";
+            a.Lines.Enqueue(Delta("tool", "{\"path\": \"a.py\", \"content\": \"A code"));
+            b.Lines.Enqueue(Delta("tool", "{\"path\": \"b.py\", \"content\": \"B code"));
+            EachTurn(DrainLines);
+            var code = (A: a.ToolBlock?.Text.ToString(), B: b.ToolBlock?.Text.ToString());
+            if (code != ("A code", "B code") || !a.Reply.Content.Children.Contains(a.ToolBlock!.Expander!) || !b.Reply.Content.Children.Contains(b.ToolBlock!.Expander!))
+                return $"the tool calls write \"{code.A}\" and \"{code.B}\"";
+            if (_cur != a)
+                return "the drain left another turn current";
+            return null;
+        }
+        finally
+        {
+            _turns.Remove(a);
+            _turns.Remove(b);
+            Use(b);
+            if (_parked is not null)
+                UnparkChatTurn();
+            Use(prev);
         }
     }
 }

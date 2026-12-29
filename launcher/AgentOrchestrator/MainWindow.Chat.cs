@@ -2007,8 +2007,8 @@ public partial class MainWindow
 
 
 
-    private StreamBlock? _toolBlock; // the code a streaming tool call is writing, shown as a section like thinking
-    private int _toolShown; // characters of it already in the block
+    // _toolBlock: the code a streaming tool call is writing, shown as a section like thinking; _toolShown: characters of it
+    // already in the block. Both the turn's (MainWindow.Turns.cs).
 
     // The file or text a tool call is writing, as it streams: a collapsible section (folded into the THINKING row with View
     // thinking off) whose code shows in a colour-coded block. Calls without such an argument show only the status line.

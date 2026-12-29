@@ -35,6 +35,8 @@ public partial class MainWindow
         public readonly List<StreamBlock> Closed = new();
         public readonly Dictionary<string, CallLive> CallLive = new();
         public readonly StringBuilder ToolArgs = new();
+        public StreamBlock? ToolBlock; // the code its streaming tool call is writing (ShowToolCall)
+        public int ToolShown;
         public DispatcherTimer? CommandTimer;
         public double QuietSince;
         public string QuietTool = "";
@@ -91,6 +93,8 @@ public partial class MainWindow
     private List<StreamBlock> _chatClosed => _cur.Closed;
     private Dictionary<string, CallLive> _callLive => _cur.CallLive;
     private StringBuilder _toolArgs => _cur.ToolArgs;
+    private StreamBlock? _toolBlock { get => _cur.ToolBlock; set => _cur.ToolBlock = value; }
+    private int _toolShown { get => _cur.ToolShown; set => _cur.ToolShown = value; }
     private DispatcherTimer? _commandTimer { get => _cur.CommandTimer; set => _cur.CommandTimer = value; }
     private double _quietSince { get => _cur.QuietSince; set => _cur.QuietSince = value; }
     private string _quietTool { get => _cur.QuietTool; set => _cur.QuietTool = value; }

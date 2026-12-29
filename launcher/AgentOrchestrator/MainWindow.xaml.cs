@@ -79,8 +79,8 @@ public partial class MainWindow : Window
         LoadWorkers();
         _cards.CollectionChanged += (_, _) => RefreshCardVisibility(); // a preset rebuilds the cards
         InitWorkerTabs();
-        _pump.Tick += (_, _) => DrainLines();
-        _quiet.Tick += (_, _) => ShowQuiet();
+        _pump.Tick += (_, _) => EachTurn(DrainLines);
+        _quiet.Tick += (_, _) => EachTurn(ShowQuiet);
         _clock.Tick += (_, _) => ShowClocks();
         SizeChanged += (_, _) => FitDetailsColumn();
         Loaded += (_, _) => FitDetailsColumn();
@@ -869,7 +869,29 @@ public partial class MainWindow : Window
         _quietShown = null;
     }
 
-    // The pump runs only while a turn does, and so does the silence timer.
+    // One tick of the pump or the silence timer: each running reply's own (its lines, its silence line) with it current, then the
+    // one before current again, unless the tick moved on to another (a turn that ended in it started the next). With no reply
+    // running (a project run, a remote turn), the current turn's, whose lines the run's output goes to, as before.
+    private void EachTurn(Action act)
+    {
+        var (prev, running) = (_cur, _turns.ToList());
+        if (running.Count == 0)
+            act();
+        foreach (var t in running)
+        {
+            if (!_turns.Contains(t)) // ended in an earlier one's tick
+                continue;
+            Use(t);
+            try { act(); }
+            finally
+            {
+                if (_cur == t)
+                    Use(prev);
+            }
+        }
+    }
+
+    // The pump runs only while a turn does, and so does the silence timer: one of each for every running reply (EachTurn).
     private void StartPump()
     {
         Heard("", "", "");
@@ -879,8 +901,11 @@ public partial class MainWindow : Window
 
     private void StopPump()
     {
-        _pump.Stop();
-        _quiet.Stop();
+        if (!_turns.Any(t => t != _cur && t.Busy)) // another reply still streams: its output keeps coming
+        {
+            _pump.Stop();
+            _quiet.Stop();
+        }
         EndQuiet();
     }
 
