@@ -9,6 +9,8 @@ sections without the headings show as they are.
 ## Next publish
 ### Desktop App
 - The official LTX 2.5 now renders in one full-size pass, like the Uncensored merge, instead of a half-size pass that was upscaled and refined. Hair and fine lines in motion should smear less. Neither model needs the latent upscaler file now.
+- The Video Generation tab's settings column is regrouped and calmer. The model, text encoder, engine and model files fold into one status line, which opens by itself when something is missing. The negative prompt folds into the prompt box. Duration and frame rate have − and + buttons, Aspect is three buttons, and the VRAM estimate is a coloured bar. Fast/Quality shows its two values on one line, with the sliders under Fine-tune. Split into shots and Anime timing are switches. Generate stays at the bottom while the column scrolls.
+- The first-frame box shows the picture's thumbnail, with Replace and ✕. You can drop a picture on it (or anywhere on the page) or click it to browse. It lights up while a picture is dragged over the page.
 
 ## c78d445 — 2026-12-29
 ### Desktop App

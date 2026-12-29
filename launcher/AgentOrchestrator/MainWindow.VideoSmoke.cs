@@ -549,6 +549,9 @@ public partial class MainWindow
             return Fail("the engine seam did not force no engine");
         if (generate.IsEnabled || Find<TextBlock>("VideosBand")?.Text.Contains("Install video engine") != true)
             return Fail($"no engine: Generate enabled {generate.IsEnabled}, band \"{Find<TextBlock>("VideosBand")?.Text}\"");
+        // the Source section opens by itself while setup is missing, listing each file with its mark
+        if (Find<StackPanel>("VideosSetup") is not { Visibility: Visibility.Visible } || Find<StackPanel>("VideosModels")?.Children.Count is not > 0)
+            return Fail($"no engine: the Source section is not open with the model files ({Find<StackPanel>("VideosSetup")?.Visibility})");
 
         // a ready engine: the fake one, its models present (sparse files of the exact sizes) in a temp models folder
         var models = Path.Combine(AppSettings.DataRoot, "fake-video-models");
@@ -571,6 +574,20 @@ public partial class MainWindow
             RefreshVideoSetup();
             if (!generate.IsEnabled)
                 return Fail($"a ready engine: Generate disabled ({generate.ToolTip})");
+            // the first-frame box: a picture shows its thumbnail, Replace and ✕, and turns Aspect off; ✕ brings the empty box back
+            var picture = Path.Combine(AppSettings.DataRoot, "smoke-first.png");
+            using (var png = File.Create(picture))
+            {
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(4, 2, 96, 96, System.Windows.Media.PixelFormats.Gray8, null, new byte[8], 4)));
+                encoder.Save(png);
+            }
+            SetFirstFrame(picture);
+            var withPicture = (_vidFirstThumb.Visibility, _vidFirstActs.Visibility, _vidAspect.IsEnabled, _vidFirstHint.Text);
+            SetFirstFrame("");
+            File.Delete(picture);
+            if (withPicture != (Visibility.Visible, Visibility.Visible, false, "4×2 · its own shape is kept") || _vidFirstActs.Visibility != Visibility.Collapsed || !_vidAspect.IsEnabled)
+                return Fail($"first frame box: with a picture {withPicture}, cleared actions {_vidFirstActs.Visibility}, aspect {_vidAspect.IsEnabled}");
             if (!await VideoShareSmoke(fake))
                 return false;
 
