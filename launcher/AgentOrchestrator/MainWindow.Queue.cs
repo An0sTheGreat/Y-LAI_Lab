@@ -191,8 +191,10 @@ public partial class MainWindow
     }
 
     // The phone's queue chip (MainWindow.WebApp.cs): a conversation's queued messages, each with whether Send now may steer it into
-    // the running reply (as the desktop's row shows Send now).
-    private List<object> WebQueue(string id)
+    // the running reply (as the desktop's row shows Send now). Multi: read with that conversation's own reply current.
+    private List<object> WebQueue(string id) => AsTurnIn(id, () => WebQueueAsIs(id));
+
+    private List<object> WebQueueAsIs(string id)
     {
         var view = id == _chatConv?.Id ? _chat : id == _codeConv?.Id ? _code : null;
         if (view is null)
@@ -205,8 +207,11 @@ public partial class MainWindow
         }).ToList();
     }
 
-    // POST /api/conversation/{id}/steer {index}: the phone's Send now on its queued message `index`.
-    private (int, object) WebSteer(string id, JsonElement body)
+    // POST /api/conversation/{id}/steer {index}: the phone's Send now on its queued message `index`, into that conversation's
+    // own running reply (Multi: whichever turn was current).
+    private (int, object) WebSteer(string id, JsonElement body) => AsTurnIn(id, () => WebSteerAsIs(id, body));
+
+    private (int, object) WebSteerAsIs(string id, JsonElement body)
     {
         var view = id == _chatConv?.Id ? _chat : id == _codeConv?.Id ? _code : null;
         var index = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var i) && i.TryGetInt32(out var n) ? n : -1;

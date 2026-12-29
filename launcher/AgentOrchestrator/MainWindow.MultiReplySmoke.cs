@@ -45,7 +45,7 @@ public partial class MainWindow
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
             if (ReplyQueuesCheck() is { } why)
                 return Fail("M1", why);
-            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await ToolAnswerCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
+            if ((TurnSwitchCheck() ?? WebTurnsCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await ToolAnswerCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
             {
                 Console.Error.WriteLine($"multi-reply-smoke: {failed}");
                 return false;
@@ -175,6 +175,46 @@ public partial class MainWindow
         }
     }
 
+    // W1: a Code reply running beside the chat's, the chat's current: the phone's Code screen shows it busy (its Stop works).
+    // W2: the Code one current: the chat's queued message offers Send now on the phone, and the phone's steer goes into the
+    // chat's reply. The turns' processes never started. Returns "check: why not".
+    private string? WebTurnsCheck()
+    {
+        var (prev, oneAtATime, code) = (_cur, _settings.BasaltOneAtATime, _codeConv);
+        var (a, k) = (new ChatTurn { Busy = true, Conv = _chat, Steers = true, Process = new System.Diagnostics.Process() },
+            new ChatTurn { Busy = true, Conv = _code, Process = new System.Diagnostics.Process() });
+        var item = new QueuedMessage("Steer me", []);
+        try
+        {
+            if (_chatConv?.Id is not { } chatId)
+                return "W1: no saved chat";
+            _settings.BasaltOneAtATime = false;
+            _codeConv = new ConversationStore.Conversation { Id = "multi-reply-code" };
+            _turns.AddRange([a, k]);
+            Use(a);
+            if (!System.Text.Json.JsonSerializer.Serialize(WebCodeSnapshot(_codeConv)).Contains("\"busy\":true"))
+                return "W1: the phone's Code screen shows the running Code reply idle";
+            _chatQueue.Add(item);
+            Use(k);
+            if (WebQueue(chatId) is not [var row] || !System.Text.Json.JsonSerializer.Serialize(row).Contains("\"canSteer\":true"))
+                return "W2: the chat's queued message offers no Send now on the phone";
+            var steer = WebSteer(chatId, WebBody(System.Text.Encoding.UTF8.GetBytes("""{"index":0}""")));
+            if (steer.Item1 != 200 || !a.Steering.Values.Any(s => s.Item == item))
+                return $"W2: the phone's steer answered {steer.Item1} {System.Text.Json.JsonSerializer.Serialize(steer.Item2)}";
+            return _cur == k ? null : "W2: the steer left the chat's reply current";
+        }
+        finally
+        {
+            _turns.RemoveAll(t => t == a || t == k);
+            _chatQueue.Remove(item);
+            Use(prev);
+            (_settings.BasaltOneAtATime, _codeConv) = (oneAtATime, code);
+            a.Process!.Dispose();
+            k.Process!.Dispose();
+            RefreshQueue(_chat);
+        }
+    }
+
     // C1: a chat reply on LEAD and a Code reply on VOICE at once in Multi: the Code one's first activity leaves the chat's card
     // active. L1: with the Code one current, the Chat view polls the chat's live speed and shows its loading line, not the Code
     // one's; the Code view polls the Code one's. The turns' processes never started. Returns "check: why not".
@@ -270,7 +310,9 @@ public partial class MainWindow
             "go = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'go-' + k)\n" +
             "while not os.path.exists(go): time.sleep(0.05)\n" +
             "if k == 'R' and not json.loads(req).get('rerun'): ev(e='tool_rerun', tool='web'); sys.exit(0)\n" +
-            "ev(e='delta', role='planner', kind='text', text='Reply ' + k + '1')\nev(e='chat_reply', role='planner', text='Reply ' + k + '1')\n" +
+            "ev(e='delta', role='planner', kind='text', text='Reply ' + k + '1')\n" +
+            "while k in 'DE': time.sleep(0.05)\n" + // M7: streaming when the app closes
+            "ev(e='chat_reply', role='planner', text='Reply ' + k + '1')\n" +
             "if k in 'KL':\n    ev(e='suggesting')\n    while not os.path.exists(go + '-next'): time.sleep(0.05)\n" +
             "    ev(e='suggestion', text='Next ' + k)\n");
         var (oneAtATime, slots, hook, mode) = (_settings.BasaltOneAtATime, BasaltSlotsHook, AlongsideWorkerHook, _settings.WorkflowMode);
@@ -463,13 +505,26 @@ public partial class MainWindow
             if (!await Until(() => !_turns.Contains(turnC)))
                 return "P1: C did not stop";
 
-            // M7: closing with D and E running: both are saved with the interrupted note and both engines have exited
+            // M7: closing with D (parked) and E (shown) running, each streaming its first text: both are saved with their text so
+            // far and the interrupted note, and both engines have exited
             if (!await Start('E') || _turns.Count != 2)
                 return $"M7: E did not start beside D ({_turns.Count} running)";
+            Go('D');
+            Go('E');
+            if (!await Until(() => _turns.All(t => t.Reply?.AnswerText.ToString().StartsWith("Reply ") == true)))
+                return "M7: D and E did not stream";
             var engines = _turns.Select(t => t.Process!).ToList();
-            SaveInterruptedTurn();
+            var gone = new ChatTurn { Busy = true, Conv = _chat, Process = new System.Diagnostics.Process() }; // M9: no process behind it
+            _turns.Insert(0, gone); // the first one closed: the others are still saved and stopped
+            try { SaveInterruptedTurn(); }
+            catch (Exception x)
+            {
+                engines.ForEach(p => p.Kill(entireProcessTree: true)); // the smoke ends now, not at its time limit
+                return $"M9: closing threw {x.GetType().Name} on a reply whose engine is gone";
+            }
+            finally { _turns.Remove(gone); }
             foreach (var k in "DE")
-                if (_store.Get(ids[k])?.Messages is not [.., { Role: "assistant" } note] || !note.Content.EndsWith(InterruptedReply))
+                if (_store.Get(ids[k])?.Messages is not [.., { Role: "assistant" } note] || !note.Content.StartsWith($"Reply {k}1") || !note.Content.EndsWith(InterruptedReply))
                     return $"M7: chat {k} saved {Json(_store.Get(ids[k])?.Messages!)}";
             if (engines.Count(p => !p.HasExited) is var alive && alive > 0)
                 return $"M7: {alive} engine processes still running after the close";

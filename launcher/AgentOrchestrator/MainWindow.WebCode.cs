@@ -120,7 +120,7 @@ public partial class MainWindow
         var folder = conv.Folder;
         var usable = folder.Length > 0 && LauncherLogic.FolderUsable(folder);
         var hasMd = usable && File.Exists(Path.Combine(folder, "PROJECT.md"));
-        var busy = RunningId == conv.Id;
+        var busy = MultiReplyOn ? RunningIds.Contains(conv.Id) : RunningId == conv.Id; // Multi: its reply need not be current
         var running = busy && _process is not null;
         object Clock(System.Diagnostics.Stopwatch w) => new { seconds = running ? (int)w.Elapsed.TotalSeconds : 0, running = running && w.IsRunning };
         // the live transcript while this conversation's run writes it, else its saved .run.txt

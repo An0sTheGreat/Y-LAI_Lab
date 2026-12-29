@@ -1584,14 +1584,20 @@ public partial class MainWindow
     private void SaveInterruptedTurn()
     {
         var prev = _cur;
-        foreach (var t in _turns.Append(_cur).Distinct().Where(t => t.Process is { HasExited: false }).ToList())
+        foreach (var t in _turns.Append(_cur).Distinct().ToList())
         {
-            Use(t);
-            DrainLines(); // the reply's last output first
-            if (_chatBusy && _pendingUser is { } user && _turn != _parked)
-                SavePendingTurn(_turn, user, _reply?.AnswerText.ToString() ?? "");
-            t.Process!.Kill(entireProcessTree: true);
-            t.Process.WaitForExit(2000);
+            try
+            {
+                if (t.Process is not { HasExited: false } process)
+                    continue;
+                Use(t);
+                DrainLines(); // the reply's last output first
+                if (_chatBusy && _pendingUser is { } user)
+                    SavePendingTurn(_turn, user, _reply?.AnswerText.ToString() ?? "");
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(2000);
+            }
+            catch (Exception x) when (x is InvalidOperationException or System.ComponentModel.Win32Exception) { } // its engine is gone: the others still save and stop
         }
         Use(prev);
     }
@@ -1621,11 +1627,12 @@ public partial class MainWindow
         }
         else
         {
-            if (_chatConv is null)
+            var parked = c == _parked; // a parked reply: its own chat, never the one shown (nor a new one)
+            if (!parked && _chatConv is null)
                 StoreDo(() => _chatConv = NewStoredChat());
-            if (_chatConv is { } chat)
+            if ((parked ? _parkedConv : _chatConv) is { } chat)
             {
-                (chat.Worker, chat.Messages, chat.Summary, chat.SummaryCovers) = (_settings.ChatWorker, pending, c.Summary, c.SummaryCovers);
+                (chat.Worker, chat.Messages, chat.Summary, chat.SummaryCovers) = (parked ? _turnWorker : _settings.ChatWorker, pending, c.Summary, c.SummaryCovers);
                 chat.MemoryUsed |= c.MemoryUsed;
                 StoreDo(() => _store.Save(chat));
             }
@@ -2162,7 +2169,7 @@ public partial class MainWindow
         var block = r.Block;
         block.Text.Append(text);
         block.Body.AppendText(text);
-        if (kind == "text" && _pendingUser is { } user && _turn != _parked && Environment.TickCount64 - _pendingSaved > 10_000)
+        if (kind == "text" && _pendingUser is { } user && Environment.TickCount64 - _pendingSaved > 10_000)
             SavePendingTurn(_turn, user, r.AnswerText.ToString() + (block.Expander is null ? "" : text)); // a crash keeps most of it
         if (block.View is { } view)
             RenderSoon(view);
