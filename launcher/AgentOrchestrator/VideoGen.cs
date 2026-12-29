@@ -123,6 +123,9 @@ internal static class VideoGen
         return w;
     }
 
+    // A job as one shot: its shots dropped, its length at most MaxSeconds (the GPU's limit for one render).
+    public static VideoJob Unsplit(VideoJob job) => job.Shots is { Count: > 1 } ? job with { Shots = null, Seconds = Math.Min(job.Seconds, MaxSeconds) } : job with { Shots = null };
+
     public static double ClampStrength(double s) => Math.Round(Math.Clamp(double.IsFinite(s) ? s : FastStrength, MinStrength, MaxStrength), 2);
 
     public static double ClampMegapixels(double mp) => Math.Round(Math.Clamp(double.IsFinite(mp) ? mp : 1.0, MinMegapixels, MaxMegapixels), 2);
@@ -271,6 +274,7 @@ internal static class VideoGen
     // The chat model's one line about the video it made (file: where it was saved).
     public static string ChatResult(VideoJob job, int w, int h, string file) =>
         $"Video generated and shown to the user. Size: {w}x{h}. Length: {job.Seconds} s at {job.Fps} fps." + (job.Seed >= 0 ? $" Seed: {job.Seed}." : "") +
+        (job.Shots is { Count: > 1 } shots ? $" Made from {shots.Count} shots." : "") +
         $" Saved: {file}. Prompt: {OneLine(job.Prompt)}" + (job.Negative.Trim().Length > 0 ? $" Negative: {OneLine(job.Negative)}" : "");
 
     // The video file of a ChatResult line (its "Saved:" field); null for any other text.
@@ -310,6 +314,10 @@ internal static class VideoGen
         Check(last["yl:lastsave"]!["class_type"]!.GetValue<string>() == "SaveImage" && last["yl:lastsave"]!["inputs"]!["images"]!.ToJsonString() == """["yl:last",0]""" &&
             (string)last["yl:lastsave"]!["inputs"]!["filename_prefix"]! == "p-last", "fill: the last frame saved");
         Check(!hq.ContainsKey("yl:last") && !hq.ContainsKey("yl:lastsave"), "fill: no last frame unless asked");
+        var split = new VideoJob("p", "", null, 25, 24, 1, "16:9", 1.0, Shots: [new(6, "a"), new(6, "b"), new(6, "c"), new(7, "d")]);
+        Check(Unsplit(split) is { Shots: null, Seconds: MaxSeconds, Prompt: "p" } && Unsplit(split with { Seconds = 12 }).Seconds == 12, "unsplit: one shot of the original prompt, at most MaxSeconds");
+        Check(ChatResult(split, 0, 0, "x.mp4").Contains(" Made from 4 shots.") && !ChatResult(split with { Shots = null }, 0, 0, "x.mp4").Contains("shots") &&
+            ResultVideo(ChatResult(split, 0, 0, @"C:\v\x.mp4")) == @"C:\v\x.mp4", "chat result: the shot count");
         var old = System.Text.Json.JsonSerializer.Deserialize<VideoGenSettings>("""{"Seconds":5}""")!;
         Check(old.Mode == "fast" && old.FrameStrength == FastStrength && old.Compression == FastCompression, "settings: an old file renders as before (Fast)");
         Check(ScaledSize(1920, 1080, 1.0) == (1344, 768) && ScaledSize(1080, 1920, 1.0) == (768, 1344), "scaled size: 1 MP of 16:9 is 1344x768");

@@ -51,6 +51,14 @@ public partial class MainWindow
 
     internal void CancelVideos() => _videoCts?.Cancel();
 
+    // A job with shots that renders on another PC, or came from one, renders as one shot of its original prompt (at most VideoGen.MaxSeconds).
+    private VideoJob UnsplitForAnotherPc(VideoJob job)
+    {
+        if (job.Shots is { Count: > 1 })
+            Log("Shots: not used for a render on another PC");
+        return VideoGen.Unsplit(job);
+    }
+
     // A waiting video leaves the queue; the running one (index 0) can't: Cancel stops it.
     internal bool UnqueueVideo(int index)
     {
@@ -193,7 +201,7 @@ public partial class MainWindow
             while (_videoQueue.Count > 0 && _videoQueue[0].OutFolder is null) // another PC's video renders here (RunVideoSegmentAsync), never onward
             {
                 var next = _videoQueue[0];
-                var job = next.Job;
+                var job = UnsplitForAnotherPc(next.Job);
                 var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
                 SetVideoState(0, "Primary PC: Queued…");
                 var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
@@ -295,7 +303,11 @@ public partial class MainWindow
                 using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct, next.Gone))
                     try
                     {
-                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job with { Model = _settings.VideoGen.Model, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
+                        var job = next.OutFolder is null ? next.Job : UnsplitForAnotherPc(next.Job); // another PC's job: never split here
+                        if (job.Shots is { Count: > 1 })
+                            mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
+                        else
+                            mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
                             frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
                             removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
                     }
@@ -380,7 +392,14 @@ public partial class MainWindow
             var seed = ev.TryGetProperty("seed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var n) ? n : -1;
             var seconds = ev.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var sn) ? sn : _settings.VideoGen.Seconds;
             var (image, aspect) = (Str(ev, "image"), Str(ev, "aspect"));
-            var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9", _settings.VideoGen.Megapixels);
+            List<VideoShot>? shots = ev.TryGetProperty("shots", out var sh) && sh.ValueKind == JsonValueKind.Array // the engine's plan (orchestrator.split_video_prompt)
+                ? [.. sh.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("seconds", out var xs) && xs.ValueKind == JsonValueKind.Number)
+                    .Select(x => new VideoShot(Math.Clamp(x.GetProperty("seconds").GetInt32(), VideoGen.ShotMin, VideoGen.ShotMax), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)]
+                : null;
+            shots = shots is { Count: > 1 } ? shots : null;
+            seconds = shots is null ? Math.Min(seconds, VideoGen.MaxSeconds) : Math.Min(shots.Sum(x => x.Seconds), VideoGen.MaxSplitSeconds);
+            var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9", _settings.VideoGen.Megapixels,
+                Shots: shots);
             if (reply is not null)
             {
                 DetachAnswer(reply); // text that streamed before the call stays above the card and the video

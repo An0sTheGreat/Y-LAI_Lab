@@ -583,6 +583,8 @@ internal sealed class FakeComfy : IDisposable
     public string? ExecutionError { get; set; }
     public JsonObject? LastPrompt { get; private set; }
     public List<JsonObject> Prompts { get; } = []; // every prompt posted, in order
+    public List<string> Uploads { get; } = []; // every /upload/image body, as text
+    public int PendAfter { get; set; } = int.MaxValue; // prompts after this many stay pending (a render that never ends)
     public JsonObject? Outputs { get; set; } // the history's outputs; null: one SaveVideo mp4
     public bool Pending { get; set; } // the history doesn't have the job yet: a render that never ends (until cancelled)
     public bool Steps { get; set; }
@@ -635,6 +637,9 @@ internal sealed class FakeComfy : IDisposable
         string body;
         using (var reader = new StreamReader(c.Request.InputStream))
             body = await reader.ReadToEndAsync().ConfigureAwait(false);
+        if (path == "/upload/image")
+            lock (Uploads)
+                Uploads.Add(body);
         if (path == "/prompt" && !FailPrompt)
         {
             LastPrompt = JsonNode.Parse(body)?["prompt"] as JsonObject;
@@ -643,7 +648,7 @@ internal sealed class FakeComfy : IDisposable
                     Prompts.Add(LastPrompt);
             Interlocked.Increment(ref _prompts);
         }
-        var history = Pending || (Steps && Volatile.Read(ref _stepsSent) < Volatile.Read(ref _prompts)) ? new JsonObject() : ExecutionError is { } error
+        var history = Pending || Volatile.Read(ref _prompts) > PendAfter || (Steps && Volatile.Read(ref _stepsSent) < Volatile.Read(ref _prompts)) ? new JsonObject() : ExecutionError is { } error
             ? new JsonObject { [PromptId] = new JsonObject { ["outputs"] = new JsonObject(), ["status"] = new JsonObject { ["status_str"] = "error", ["completed"] = false,
                 ["messages"] = new JsonArray(new JsonArray("execution_error", new JsonObject { ["node_type"] = "SamplerCustomAdvanced", ["exception_message"] = error })) } } }
             : new JsonObject { [PromptId] = new JsonObject { ["outputs"] = Outputs?.DeepClone() ?? new JsonObject { ["75"] = new JsonObject { ["images"] = new JsonArray(

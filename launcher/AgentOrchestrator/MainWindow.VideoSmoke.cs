@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json.Nodes;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
@@ -304,6 +305,8 @@ public partial class MainWindow
             }
             for (var i = 0; i < 40 && VideoBusy; i++)
                 await Task.Delay(50);
+            if (!await VideoShotsSmoke(fake, Runner, () => restores.Count))
+                return false;
             if (!await VideoTabSmoke(folder, fake) || !await VideoPrimarySmoke(folder))
                 return false;
             if (!await VolumeSmoke()) return false;
@@ -318,6 +321,95 @@ public partial class MainWindow
             VideoGen.VideosFolderOverride = null;
             try { Directory.Delete(smokeVideos, true); } catch (DirectoryNotFoundException) { }
         }
+    }
+
+    // 7b. Shots (MainWindow.VideoShots.cs): a job's shots render chained on one server, each from the last one's last frame, and
+    //     join into one video with a shots folder beside it; Cancel mid-way keeps the finished shots; a failed join keeps them all.
+    private async Task<bool> VideoShotsSmoke(FakeComfy fake, Func<ComfyRunner> runner, Func<int> restores)
+    {
+        bool Fail(string why) { Console.Error.WriteLine("video-smoke: shots: " + why); return false; }
+        static VideoJob Shots(string prompt, long seed, params int[] seconds) =>
+            new(prompt, "", null, seconds.Sum(), 24, seed, "16:9", 1.0, Shots: [.. seconds.Select((s, i) => new VideoShot(s, $"shot {i + 1} of {prompt}"))]);
+        async Task Idle()
+        {
+            for (var i = 0; i < 60 && VideoBusy; i++)
+                await Task.Delay(50);
+        }
+        var joins = new List<(string Out, int Fps, IReadOnlyList<string> Shots)>();
+        Exception? joinError = null;
+        _videoJoinForSmoke = (output, fps, shots, ct) =>
+        {
+            joins.Add((output, fps, shots));
+            if (joinError is not null)
+                throw joinError;
+            File.WriteAllBytes(output, [.. shots.SelectMany(File.ReadAllBytes)]);
+            return Task.CompletedTask;
+        };
+        _videoRunnerForSmoke = runner;
+        try
+        {
+            // shots chain: three prompts, one seed, the last frames carried, one joined video and its shots folder
+            var before = fake.Prompts.Count;
+            var uploadsBefore = fake.Uploads.Count;
+            var statuses = new List<string>();
+            void Seen() => statuses.Add(VideoState.Status);
+            VideoChanged += Seen;
+            string joined;
+            try { joined = await EnqueueVideo(Shots("chain", 7, 4, 4, 4), false); }
+            finally { VideoChanged -= Seen; }
+            await Idle();
+            var posted = fake.Prompts.Skip(before).ToList();
+            if (posted.Count != 3 || posted.Select(p => (long?)p["398:339"]?["inputs"]?["noise_seed"]).Distinct().Single() != 7)
+                return Fail($"three prompts, one seed: {posted.Count}, seeds {string.Join(",", posted.Select(p => p["398:339"]?["inputs"]?["noise_seed"]))}");
+            if (posted.Select(p => (string?)p["398:376"]?["inputs"]?["value"]).SequenceEqual(["shot 1 of chain", "shot 2 of chain", "shot 3 of chain"]) is false ||
+                !posted[0].ContainsKey("yl:lastsave") || !posted[1].ContainsKey("yl:lastsave") || posted[2].ContainsKey("yl:lastsave"))
+                return Fail("each shot's prompt, a last frame for all but the last: " + string.Join(" | ", posted.Select(p => $"{p["398:376"]?["inputs"]?["value"]} {p.ContainsKey("yl:lastsave")}")));
+            var ups = fake.Uploads.Skip(uploadsBefore).ToList();
+            if (ups.Count != 2 || !ups.All(u => u.Contains("not really a png")))
+                return Fail($"shots 2 and 3 start from the last frame before: {ups.Count} uploads");
+            var name = Path.GetFileNameWithoutExtension(joined);
+            var shotsDir = Path.Combine(Path.GetDirectoryName(joined)!, name + "-shots");
+            var side = JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(joined, ".json")))!;
+            if (joins.Count != 1 || joins[0].Fps != 24 || joins[0].Shots.Count != 3 || !File.Exists(joined) || Path.GetDirectoryName(joined) != VideoGen.VideosFolder)
+                return Fail($"one join of three shots into the videos folder: joins {joins.Count}, {joined}");
+            if ((string?)side["shots"] != name + "-shots/shots.json" || (int?)side["seconds"] != 12 || (string?)side["prompt"] != "chain")
+                return Fail("the joined video's sidecar: " + side.ToJsonString());
+            if (Directory.GetFiles(shotsDir, "*.mp4").Length != 3 || JsonNode.Parse(File.ReadAllText(Path.Combine(shotsDir, "shots.json")))!.AsArray().Count != 3)
+                return Fail("the shots folder: " + string.Join(", ", Directory.Exists(shotsDir) ? Directory.GetFiles(shotsDir).Select(Path.GetFileName) : ["missing"]));
+            if (!statuses.Any(s => s.StartsWith("Shot 2 of 3")))
+                return Fail("progress names the shot: " + string.Join(" | ", statuses.Distinct().Take(12)));
+            if (Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length != 0)
+                return Fail("the working shots folder is renamed, not left");
+
+            // shots cancel: Cancel while shot 2 renders: the job is cancelled, shot 1 stays, the GPU comes back
+            var restored = restores();
+            before = fake.Prompts.Count;
+            fake.PendAfter = before + 1; // shot 2's history never arrives
+            var cancelled = EnqueueVideo(Shots("cancel", 8, 4, 4), false);
+            for (var i = 0; i < 100 && fake.Prompts.Count < before + 2; i++)
+                await Task.Delay(50);
+            CancelVideos();
+            string? thrown = null;
+            try { await cancelled; }
+            catch (ComfyException x) { thrown = x.Message; }
+            fake.PendAfter = int.MaxValue;
+            await Idle();
+            var kept = Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").SelectMany(d => Directory.GetFiles(d, "*.mp4")).Count();
+            if (thrown != "The video was cancelled." || kept != 1 || restores() != restored + 1)
+                return Fail($"cancel mid-way: thrown \"{thrown}\", shots kept {kept}, restores {restores() - restored}");
+
+            // join fails: the job fails with the join's error, every shot kept
+            joinError = new InvalidOperationException("boom");
+            thrown = null;
+            var keptBefore = Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length;
+            try { await EnqueueVideo(Shots("nojoin", 9, 4, 4), false); }
+            catch (ComfyException x) { thrown = x.Message; }
+            await Idle();
+            if (thrown is null || !thrown.StartsWith("Couldn't join the shots") || !thrown.Contains("boom") || Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length != keptBefore + 1)
+                return Fail($"a failed join: thrown \"{thrown}\", shot folders {keptBefore} -> {Directory.GetDirectories(VideoGen.VideosFolder, "shots-*").Length}");
+            return true;
+        }
+        finally { _videoJoinForSmoke = null; }
     }
 
     // 8. The Video Generation tab (MainWindow.VideoGen.cs): the page, Generate's gate, Duration's clamp, the token box and the gallery.
