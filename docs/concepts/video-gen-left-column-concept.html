@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Generation — left column concept</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* The app's themes (as tts-tab-concept.html); "Current" matches the owner's screenshot */
+:root, [data-theme="Current"] { --main:#1b1b1b; --card:#252525; --field:#2e2e2e; --raised:#363636; --line:#383838; --text:#ececec; --muted:#9a9a9a; --accent:#5B9BF5; --onaccent:#fff; }
+[data-theme="Graphite"] { --main:#1e1e1e; --card:#262626; --field:#303030; --raised:#3a3a3a; --line:#3a3a3a; --text:#ececec; --muted:#9a9a9a; --accent:#C0C0C0; --onaccent:#141414; }
+[data-theme="ParchmentDark"] { --main:#241e1c; --card:#2a2421; --field:#2c2826; --raised:#36312e; --line:#423a35; --text:#efe6df; --muted:#a39488; --accent:#C15F3C; --onaccent:#fff; }
+[data-theme="Parchment"] { --main:#f4f3ee; --card:#ebe5dc; --field:#fbf5f3; --raised:#e3d7cc; --line:#d8ccc0; --text:#2b2522; --muted:#7a6f66; --accent:#C15F3C; --onaccent:#fff; }
+[data-theme="Oled"] { --main:#000; --card:#0f0c13; --field:#1c1922; --raised:#2e2937; --line:#2e2937; --text:#efeaf7; --muted:#9a90aa; --accent:#9B6BFF; --onaccent:#fff; }
+[data-theme="Gold"] { --main:#12100b; --card:#1c1913; --field:#232018; --raised:#302c1f; --line:#3a3526; --text:#f1ead8; --muted:#a59c86; --accent:#D4A017; --onaccent:#0A0A0C; }
+[data-theme="Glass"] { --main:#13192a; --card:#1a2436; --field:#222f44; --raised:#33425e; --line:#33425e; --text:#e8eefa; --muted:#93a2bf; --accent:#6EA8FF; --onaccent:#101522; }
+:root { --ok:#6BCB77; --warn:#F7C873; --bad:#F87171; }
+
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html, body { margin:0; }
+body { background:var(--main); color:var(--text); font:13.5px/1.45 Inter, "Segoe UI", sans-serif; padding:20px 16px 40px; }
+button, input, select, textarea { font:inherit; color:inherit; }
+
+/* concept controls (not part of the design) */
+.demo { max-width:600px; margin:0 auto 14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; color:var(--muted); font-size:12px; }
+.demo .seg button { font-size:11.5px; }
+.demo .themes { margin-left:auto; display:flex; gap:6px; }
+.swatch { width:16px; height:16px; border-radius:50%; border:2px solid transparent; cursor:pointer; padding:0; }
+.swatch.on { border-color:var(--text); }
+
+/* the column */
+.col { max-width:600px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; display:flex; flex-direction:column; }
+.sec { padding:16px 18px; }
+.sec + .sec { border-top:1px solid var(--line); }
+.label { font-size:10.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:0 0 8px; display:flex; align-items:center; gap:8px; }
+.label .aside { margin-left:auto; text-transform:none; letter-spacing:0; font-weight:500; font-size:11.5px; }
+.muted { color:var(--muted); }
+.mono { font-family:"JetBrains Mono", Consolas, monospace; font-size:11.5px; }
+
+/* buttons, segmented, chips */
+.btn { border:1px solid var(--line); background:transparent; border-radius:8px; padding:5px 11px; cursor:pointer; font-size:12.5px; }
+.btn:hover { background:var(--raised); }
+.btn.primary { background:var(--accent); color:var(--onaccent); border-color:transparent; font-weight:600; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; padding:2px; gap:2px; background:var(--field); }
+.seg button { border:0; background:transparent; border-radius:7px; padding:4px 12px; cursor:pointer; color:var(--muted); font-size:12px; font-weight:600; letter-spacing:.03em; }
+.seg button.on { background:var(--raised); color:var(--text); }
+.seg button:disabled { opacity:.4; cursor:default; }
+.link { background:none; border:0; padding:0; color:var(--muted); cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:6px; }
+.link:hover { color:var(--text); }
+.chev { transition:transform .15s; display:inline-block; }
+.open > .chev, [aria-expanded="true"] .chev { transform:rotate(90deg); }
+
+/* 1. source: one line when ready */
+.source { display:flex; align-items:center; gap:10px; cursor:pointer; }
+.dot { width:8px; height:8px; border-radius:50%; background:var(--ok); flex:none; }
+.dot.warn { background:var(--warn); } .dot.bad { background:var(--bad); }
+.source .what { font-weight:600; }
+.source .where { margin-left:auto; font-size:11.5px; color:var(--muted); border:1px solid var(--line); border-radius:20px; padding:2px 10px; white-space:nowrap; }
+.setup { margin-top:14px; display:grid; gap:12px; }
+.row2 { display:grid; grid-template-columns:110px 1fr; gap:10px; align-items:center; }
+.row2 > span { color:var(--muted); font-size:12.5px; }
+select, input[type=text], input[type=number], input[type=password] { background:var(--field); border:1px solid var(--line); border-radius:8px; padding:6px 10px; outline:0; min-width:0; }
+select:focus, input:focus, textarea:focus { border-color:var(--accent); }
+.engine { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.engine .muted { margin-right:auto; font-size:12px; }
+.files { background:var(--field); border:1px solid var(--line); border-radius:10px; padding:4px 0; }
+.file { display:flex; gap:10px; padding:5px 12px; font-size:12px; align-items:center; }
+.file .st { width:14px; text-align:center; } .file.miss .st { color:var(--bad); } .file.ok .st { color:var(--ok); }
+.file .sz { margin-left:auto; color:var(--muted); white-space:nowrap; }
+.files .foot { display:flex; align-items:center; gap:10px; padding:8px 12px 6px; border-top:1px solid var(--line); margin-top:4px; font-size:12px; }
+.files .foot .btn { margin-left:auto; }
+.callout { display:flex; gap:10px; align-items:flex-start; background:color-mix(in srgb, var(--warn) 10%, transparent); border:1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius:10px; padding:10px 12px; font-size:12.5px; }
+
+/* 2. prompt */
+.prompt { background:var(--field); border:1px solid var(--line); border-radius:12px; }
+.prompt:focus-within { border-color:var(--accent); }
+.prompt textarea { display:block; width:100%; border:0; outline:0; background:transparent; resize:vertical; padding:12px 14px; line-height:1.55; }
+.prompt .main { min-height:150px; font-size:14px; }
+.prompt .neg { min-height:58px; font-size:13px; border-top:1px dashed var(--line); }
+.prompt .bar { display:flex; align-items:center; gap:12px; padding:6px 14px 8px; font-size:11.5px; color:var(--muted); }
+.prompt .bar .spacer { flex:1; }
+.negtag { font-size:10.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); padding:8px 14px 0; border-top:1px dashed var(--line); }
+
+/* 3. first frame: drop or click */
+.drop { position:relative; display:flex; align-items:center; gap:14px; border:1.5px dashed var(--line); border-radius:12px; padding:12px; cursor:pointer; transition:border-color .12s, background .12s; outline:0; }
+.drop:hover, .drop:focus-visible { border-color:color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.drop.over { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, transparent); }
+.drop .icon { width:44px; height:44px; border-radius:10px; background:var(--field); display:grid; place-items:center; flex:none; }
+.drop .icon svg { width:20px; height:20px; stroke:var(--muted); fill:none; stroke-width:1.6; }
+.drop .t1 { font-weight:500; } .drop .t2 { font-size:11.5px; color:var(--muted); }
+.drop.has { border-style:solid; cursor:default; }
+.thumb { width:96px; height:60px; border-radius:8px; object-fit:cover; background:var(--field); flex:none; }
+.drop .acts { margin-left:auto; display:flex; gap:6px; }
+.drop .overlay { position:absolute; inset:0; border-radius:11px; display:none; place-items:center; background:color-mix(in srgb, var(--card) 70%, transparent); font-weight:600; color:var(--accent); }
+.drop.over .overlay { display:grid; }
+
+/* 4. shot */
+.shot { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; }
+.field { display:flex; flex-direction:column; gap:5px; }
+.field > span { font-size:12px; color:var(--muted); }
+.stepper { display:flex; align-items:center; background:var(--field); border:1px solid var(--line); border-radius:8px; height:32px; }
+.stepper button { width:28px; height:100%; border:0; background:transparent; cursor:pointer; color:var(--muted); font-size:15px; }
+.stepper button:hover { color:var(--text); }
+.stepper input { width:100%; border:0; background:transparent; text-align:center; padding:0; -moz-appearance:textfield; }
+.stepper input::-webkit-inner-spin-button { -webkit-appearance:none; }
+.stepper .unit { color:var(--muted); font-size:12px; padding-right:4px; }
+.field .seg { height:32px; align-items:stretch; } .field .seg button { padding:0 9px; }
+.quality { margin-top:14px; }
+.qhead { display:flex; align-items:baseline; gap:8px; margin-bottom:4px; }
+.qhead b { font-weight:500; } .qhead .muted { font-size:12px; }
+input[type=range] { width:100%; accent-color:var(--accent); margin:4px 0; }
+.meter { height:5px; border-radius:3px; background:var(--field); overflow:hidden; margin-top:6px; }
+.meter i { display:block; height:100%; background:var(--ok); border-radius:3px; transition:width .15s, background .15s; }
+.meterline { display:flex; justify-content:space-between; font-size:11.5px; color:var(--muted); margin-top:5px; }
+
+/* 5. look */
+.lookhead { display:flex; align-items:center; gap:12px; }
+.lookhead .summary { color:var(--muted); font-size:12px; }
+.tune { margin-top:12px; display:grid; gap:10px; }
+.knob { display:grid; grid-template-columns:140px 1fr 48px; gap:10px; align-items:center; font-size:12.5px; }
+.knob span:first-child { color:var(--muted); } .knob output { text-align:right; font-variant-numeric:tabular-nums; }
+
+/* 6. options: switches with one line each */
+.opt { display:flex; gap:12px; align-items:center; padding:7px 0; }
+.opt + .opt { border-top:1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.opt .txt { flex:1; } .opt .txt small { display:block; color:var(--muted); font-size:11.5px; }
+.sw { position:relative; width:36px; height:20px; flex:none; }
+.sw input { opacity:0; width:100%; height:100%; margin:0; cursor:pointer; position:absolute; z-index:1; }
+.sw i { position:absolute; inset:0; border-radius:20px; background:var(--raised); transition:background .15s; }
+.sw i::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .18s cubic-bezier(.3,1.4,.6,1); }
+.sw input:checked + i { background:var(--accent); }
+.sw input:checked + i::after { transform:translateX(16px); }
+
+/* 7. advanced */
+.adv { display:grid; gap:10px; margin-top:12px; }
+
+/* 8. footer */
+.foot { position:sticky; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:12px 18px; display:flex; align-items:center; gap:12px; }
+.foot .status { font-size:12px; color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.foot .gen { padding:9px 22px; font-size:14px; border-radius:10px; }
+
+.notes { max-width:600px; margin:18px auto 0; color:var(--muted); font-size:12.5px; }
+.notes li { margin:3px 0; }
+</style>
+</head>
+<body data-theme="Current">
+
+<div class="demo">
+  <span>Setup state</span>
+  <div class="seg" id="stateSeg">
+    <button data-s="ready" class="on">Ready here</button>
+    <button data-s="primary">On primary PC</button>
+    <button data-s="setup">Setup needed</button>
+  </div>
+  <div class="themes" id="themes"></div>
+</div>
+
+<main class="col">
+
+  <!-- 1. SOURCE: one line; the model, encoder, engine and files open beneath it -->
+  <section class="sec">
+    <div class="source" id="sourceRow" role="button" aria-expanded="false" tabindex="0">
+      <span class="dot" id="srcDot"></span>
+      <span><span class="what" id="srcModel">LTX 2.5</span> <span class="muted">· <span id="srcEnc">Gemma 4 12B</span></span></span>
+      <span class="where" id="srcWhere">This PC · ready</span>
+      <span class="chev muted">›</span>
+    </div>
+    <div class="callout" id="setupCallout" hidden style="margin-top:12px">
+      <span class="dot warn" style="margin-top:5px"></span>
+      <div style="flex:1">ComfyUI isn't installed, and 5 model files (36.9 GB) are missing.
+        <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap">
+          <button class="btn primary">Install video engine</button><button class="btn">Use another ComfyUI folder…</button>
+        </div>
+      </div>
+    </div>
+    <div class="setup" id="setup" hidden>
+      <label class="row2"><span>Video model</span>
+        <select id="model"><option value="">LTX 2.5</option><option value="u">LTX 2.5 Uncensored (community merge, NSFW)</option></select></label>
+      <label class="row2"><span>Text encoder</span><select id="encoder"></select></label>
+      <div class="row2"><span>Engine</span>
+        <div class="engine"><span class="muted" id="engineText">ComfyUI (desktop): Z:\Comfy-Desktop\…\ComfyUI</span>
+          <button class="btn">Use another folder…</button></div></div>
+      <div class="row2" style="align-items:start"><span style="padding-top:6px">Model files</span>
+        <div class="files" id="files"></div></div>
+      <div class="row2" id="tokenRow" hidden><span>Access token</span>
+        <div style="display:flex; gap:8px"><input type="password" placeholder="Hugging Face token" style="flex:1"><button class="btn">Save</button></div></div>
+    </div>
+  </section>
+
+  <!-- 2. PROMPT: one box; the negative prompt folds into its foot -->
+  <section class="sec">
+    <div class="label">Prompt</div>
+    <div class="prompt">
+      <textarea class="main" id="prompt">2D hand-drawn anime, cel shading, flat colors. The silver-haired girl on the rooftop slowly turns her head from the skyline toward the camera and gives a small, gentle smile. The wind lifts her long hair and red scarf, which ripple and flutter behind her. Far in the background, a train crosses the bridge from left to right. The camera slowly pushes in toward her face. Warm sunset light flickers across her hair. Sound of steady wind, a distant train rumbling over the tracks, and faint city noise.</textarea>
+      <div id="negWrap" hidden>
+        <div class="negtag">Negative</div>
+        <textarea class="neg" id="neg" style="border-top:0">3D render, CGI, photorealistic, blurry, distorted face, extra fingers, warping, flicker, morphing</textarea>
+      </div>
+      <div class="bar">
+        <button class="link" id="negToggle"><span class="chev">›</span> Negative prompt <span id="negCount"></span></button>
+        <span class="spacer"></span><span id="words"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. FIRST FRAME: drop a picture or click anywhere in the box -->
+  <section class="sec">
+    <div class="label">First frame <span class="aside muted">optional · text to video without one</span></div>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="First frame: drop a picture or click to browse">
+      <div class="icon" id="dropIcon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg></div>
+      <img class="thumb" id="thumb" alt="" hidden>
+      <div style="min-width:0">
+        <div class="t1" id="dropT1">Drop a picture, or click to browse</div>
+        <div class="t2" id="dropT2">PNG, JPG or WebP · anywhere on the page works too</div>
+      </div>
+      <div class="acts" id="dropActs" hidden>
+        <button class="btn" id="replace">Replace</button><button class="btn" id="remove" title="Remove">✕</button>
+      </div>
+      <div class="overlay">Drop to use as the first frame</div>
+      <input type="file" id="file" accept=".png,.jpg,.jpeg,.webp" hidden>
+    </div>
+  </section>
+
+  <!-- 4. SHOT: length, rate, shape and size on one line; the VRAM meter under Quality -->
+  <section class="sec">
+    <div class="label">Shot</div>
+    <div class="shot">
+      <div class="field"><span>Duration</span>
+        <div class="stepper"><button data-d="-1">−</button><input type="number" id="dur" value="6" min="1" max="20"><span class="unit">s</span><button data-d="1">+</button></div></div>
+      <div class="field"><span>Frame rate</span>
+        <div class="stepper"><button data-f="-1">−</button><input type="number" id="fps" value="24" min="1" max="60"><span class="unit">fps</span><button data-f="1">+</button></div></div>
+      <div class="field"><span>Aspect <span id="aspectNote" class="muted"></span></span>
+        <div class="seg" id="aspect"><button class="on">16:9</button><button>9:16</button><button>1:1</button></div></div>
+    </div>
+    <div class="quality">
+      <div class="qhead"><b>Quality</b><span class="muted" id="qtext">1.00 MP · about 1344×768</span></div>
+      <input type="range" id="mp" min="0.25" max="2" step="0.05" value="1">
+      <div class="meter"><i id="meter"></i></div>
+      <div class="meterline"><span id="vram">≈ 10.5 GB VRAM</span><span>16 GB card</span></div>
+    </div>
+  </section>
+
+  <!-- 5. LOOK: Mode sets the two knobs; Fine-tune shows them -->
+  <section class="sec">
+    <div class="label">Look</div>
+    <div class="lookhead">
+      <div class="seg" id="mode"><button data-m="fast">FAST</button><button data-m="quality" class="on">QUALITY</button></div>
+      <span class="summary" id="lookSummary"></span>
+      <button class="link" id="tuneToggle" style="margin-left:auto"><span class="chev">›</span> Fine-tune</button>
+    </div>
+    <div class="tune" id="tune" hidden>
+      <label class="knob"><span>First frame strength</span><input type="range" id="str" min="0.5" max="1" step="0.05" value="0.9"><output id="strOut"></output></label>
+      <label class="knob"><span>Compression</span><input type="range" id="cmp" min="0" max="100" step="1" value="8"><output id="cmpOut"></output></label>
+    </div>
+  </section>
+
+  <!-- 6. OPTIONS: switches, one line each -->
+  <section class="sec">
+    <div class="label">Options</div>
+    <label class="opt"><span class="txt">Split long videos into shots<small>10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.</small></span>
+      <span class="sw"><input type="checkbox" id="split"><i></i></span></label>
+    <label class="opt"><span class="txt">Anime timing (on 2s)<small>Every other frame held for two: 12 drawings a second. Sound unchanged.</small></span>
+      <span class="sw"><input type="checkbox" id="twos"><i></i></span></label>
+  </section>
+
+  <!-- 7. ADVANCED: folded -->
+  <section class="sec">
+    <button class="link" id="advToggle" style="font-size:10.5px; font-weight:600; letter-spacing:.08em"><span class="chev">›</span> ADVANCED</button>
+    <div class="adv" id="adv" hidden>
+      <label class="row2"><span>Seed</span><input type="text" placeholder="Empty: a random seed (recorded with the video)"></label>
+      <label class="row2"><span>Startup arguments</span><input type="text" class="mono" value="--use-sage-attention"></label>
+      <div class="row2"><span>Sage Attention</span><div><button class="btn">Add Sage Attention</button> <span class="muted" style="font-size:12px">installed</span></div></div>
+      <label class="opt" style="padding-top:2px"><span class="txt">Chats can make videos<small>Lets the chat model call generate_video</small></span>
+        <span class="sw"><input type="checkbox" checked><i></i></span></label>
+    </div>
+  </section>
+
+  <!-- 8. GENERATE: status left, the button right, always in view -->
+  <footer class="foot">
+    <span class="status" id="status">Ready · 6 s at 24 fps, 1.00 MP</span>
+    <button class="btn" id="cancel" hidden>Cancel</button>
+    <button class="btn primary gen" id="gen">Generate</button>
+  </footer>
+</main>
+
+<ul class="notes">
+  <li>Every setting the tab has today is here, regrouped: Source, Prompt, First frame, Shot, Look, Options, Advanced.</li>
+  <li>Source is one line when everything is ready. Click it for the model, text encoder, engine and file list. It opens by itself when something is missing. When videos render on the primary PC, this PC's missing files stay tucked away.</li>
+  <li>The negative prompt folds into the prompt box; the fold shows how many terms it holds.</li>
+  <li>First frame: drop a picture on the box (or anywhere on the page), or click the box to browse. With a picture: its thumbnail, Replace and ✕. Aspect is greyed: the picture keeps its own shape.</li>
+  <li>The VRAM estimate becomes a meter under Quality: green, amber near the card's limit, red over it.</li>
+  <li>Mode keeps Fast / Quality; its two sliders move under Fine-tune, with their values in one line beside the mode.</li>
+  <li>The CONNECTION pill and the model badge in the page header are unchanged.</li>
+</ul>
+
+<script>
+const $ = id => document.getElementById(id);
+// themes
+const themes = { Current:"#5B9BF5", Graphite:"#C0C0C0", ParchmentDark:"#C15F3C", Parchment:"#e3d7cc", Oled:"#9B6BFF", Gold:"#D4A017", Glass:"#6EA8FF" };
+for (const [name, c] of Object.entries(themes)) {
+  const b = document.createElement("button");
+  b.className = "swatch" + (name === "Current" ? " on" : ""); b.title = name; b.style.background = c;
+  b.onclick = () => { document.body.dataset.theme = name; document.querySelectorAll(".swatch").forEach(s => s.classList.toggle("on", s === b)); };
+  $("themes").append(b);
+}
+function seg(el, on) { el.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === on)); }
+
+// 1. source
+const files = [["ltx-2.5-22b-distilled-transformer-nvfp4.safetensors", 18.72], ["gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors", 15.37],
+  ["ltx-2.5-video-vae-bf16.safetensors", 1.47], ["ltx-2.5-audio-vae-bf16.safetensors", 0.36], ["ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors", 1.0]];
+const uncensored = [["ltx25_uncensored_v1.1-fp8_scaled.safetensors", 21.47], ["gemma4_12b_ltx25_uncensored-int8.safetensors", 13.16], files[2], files[3]];
+const encoders = ["Gemma 4 12B (LTX 2.5)", "Gemma 4 12B uncensored (community merge)"];
+let state = "ready", encoderPick = -1; // -1: the model's recommended one
+function showSource() {
+  const un = $("model").value === "u", rec = un ? 1 : 0, enc = encoderPick < 0 ? rec : encoderPick;
+  $("encoder").innerHTML = encoders.map((e, k) => `<option ${k === enc ? "selected" : ""}>${e}${k === rec ? " (recommended)" : ""}</option>`).join("");
+  $("srcModel").textContent = un ? "LTX 2.5 Uncensored" : "LTX 2.5";
+  $("srcEnc").textContent = encoders[enc].replace(" (LTX 2.5)", "").replace(" (community merge)", "");
+  const list = (un ? uncensored : files).map((f, k) => k === 1 ? [enc === 0 ? files[1][0] : uncensored[1][0], enc === 0 ? files[1][1] : uncensored[1][1]] : f);
+  const missing = state === "setup";
+  $("files").innerHTML = list.map(([n, s]) => `<div class="file ${missing ? "miss" : "ok"}"><span class="st">${missing ? "✕" : "✓"}</span><span class="mono">${n}</span><span class="sz">${s.toFixed(1)} GB</span></div>`).join("")
+    + (missing ? `<div class="foot"><span>${list.length} missing · ${list.reduce((a, f) => a + f[1], 0).toFixed(1)} GB</span><button class="btn primary">Download missing</button></div>` : "");
+  $("srcDot").className = "dot" + (state === "setup" ? " warn" : "");
+  $("srcWhere").textContent = { ready:"This PC · ready", primary:"Primary PC (192.168.1.20) · ready", setup:"Setup needed" }[state];
+  $("engineText").textContent = state === "setup" ? "ComfyUI: not found" : "ComfyUI (desktop): Z:\\Comfy-Desktop\\…\\ComfyUI";
+  $("setupCallout").hidden = state !== "setup";
+  $("status").textContent = state === "setup" ? "Install the video engine to generate" : `Ready${state === "primary" ? " on the primary PC" : ""} · ${$("dur").value} s at ${$("fps").value} fps, ${(+$("mp").value).toFixed(2)} MP`;
+  $("gen").disabled = state === "setup"; $("gen").style.opacity = state === "setup" ? .45 : 1;
+}
+function toggleSetup(open) { $("setup").hidden = !open; $("sourceRow").setAttribute("aria-expanded", open); }
+$("sourceRow").onclick = () => toggleSetup($("setup").hidden);
+$("sourceRow").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleSetup($("setup").hidden); } };
+$("model").onchange = () => { encoderPick = -1; showSource(); };
+$("encoder").onchange = () => { encoderPick = $("encoder").selectedIndex; showSource(); };
+$("stateSeg").onclick = e => { const b = e.target.closest("button"); if (!b) return; seg($("stateSeg"), b); state = b.dataset.s; toggleSetup(false); showSource(); };
+
+// 2. prompt
+function words() { $("words").textContent = $("prompt").value.trim().split(/\s+/).filter(Boolean).length + " words"; }
+function negCount() { const n = $("neg").value.split(",").map(s => s.trim()).filter(Boolean).length; $("negCount").textContent = n ? `· ${n} terms` : "· empty"; }
+$("prompt").oninput = words; $("neg").oninput = negCount;
+$("negToggle").onclick = () => { const open = $("negWrap").hidden; $("negWrap").hidden = !open; $("negToggle").classList.toggle("open", open); if (open) $("neg").focus(); };
+
+// 3. first frame: drop on the box or the page, or click the box
+const drop = $("drop");
+function setFrame(file) {
+  if (!file || !/\.(png|jpe?g|webp)$/i.test(file.name)) return;
+  const url = URL.createObjectURL(file), img = $("thumb");
+  img.onload = () => { $("dropT2").textContent = `${img.naturalWidth}×${img.naturalHeight} · its own shape is kept`; };
+  img.src = url; img.hidden = false; $("dropIcon").hidden = true; $("dropActs").hidden = false; drop.classList.add("has");
+  $("dropT1").textContent = file.name;
+  $("aspect").querySelectorAll("button").forEach(b => b.disabled = true); $("aspectNote").textContent = "· from the picture";
+}
+function clearFrame() {
+  $("thumb").hidden = true; $("dropIcon").hidden = false; $("dropActs").hidden = true; drop.classList.remove("has");
+  $("dropT1").textContent = "Drop a picture, or click to browse"; $("dropT2").textContent = "PNG, JPG or WebP · anywhere on the page works too";
+  $("aspect").querySelectorAll("button").forEach(b => b.disabled = false); $("aspectNote").textContent = ""; $("file").value = "";
+}
+drop.onclick = e => { if (!drop.classList.contains("has") || e.target.id === "replace") $("file").click(); };
+drop.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("remove").onclick = e => { e.stopPropagation(); clearFrame(); };
+$("file").onchange = () => setFrame($("file").files[0]);
+let depth = 0;
+addEventListener("dragenter", e => { e.preventDefault(); depth++; drop.classList.add("over"); });
+addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; drop.classList.remove("over"); } });
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); depth = 0; drop.classList.remove("over"); setFrame(e.dataTransfer.files[0]); });
+
+// 4. shot
+const split = $("split");
+function clampDur() { const max = split.checked ? 30 : 20, d = $("dur"); d.max = max; d.value = Math.min(max, Math.max(1, +d.value || 1)); }
+document.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { $("dur").value = +$("dur").value + +b.dataset.d; clampDur(); shot(); });
+document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { $("fps").value = Math.min(60, Math.max(1, +$("fps").value + +b.dataset.f)); shot(); });
+$("dur").onchange = () => { clampDur(); shot(); }; $("fps").onchange = shot;
+$("aspect").onclick = e => { const b = e.target.closest("button"); if (b && !b.disabled) { seg($("aspect"), b); shot(); } };
+$("mp").oninput = shot;
+function shot() {
+  const mp = +$("mp").value, a = $("aspect").querySelector(".on").textContent, [aw, ah] = a === "9:16" ? [1080, 1920] : a === "1:1" ? [1080, 1080] : [1920, 1080];
+  const k = Math.sqrt(mp * 1048576 / (aw * ah)), w = Math.round(aw * k / 64) * 64, h = Math.round(ah * k / 64) * 64;
+  $("qtext").textContent = `${mp.toFixed(2)} MP · about ${w}×${h}`;
+  const secs = split.checked && +$("dur").value >= 10 ? 6 : +$("dur").value;
+  const gb = 9.0 + 0.0105 * mp * (secs * +$("fps").value + 1), total = 16, f = gb / total;
+  $("meter").style.width = Math.min(100, f * 100) + "%";
+  $("meter").style.background = f > 1 ? "var(--bad)" : f > .85 ? "var(--warn)" : "var(--ok)";
+  $("vram").textContent = `≈ ${gb.toFixed(1)} GB VRAM` + (split.checked && secs === 6 && +$("dur").value >= 10 ? " · per shot" : "") + (f > 1 ? " · likely to run out: lower Quality or Duration" : "");
+  showSource();
+}
+
+// 5. look
+const presets = { fast:[0.7, 18], quality:[1.0, 8] };
+function look() {
+  $("strOut").textContent = (+$("str").value).toFixed(2); $("cmpOut").textContent = $("cmp").value + " %";
+  $("lookSummary").textContent = `Strength ${(+$("str").value).toFixed(2)} · Compression ${$("cmp").value} %`;
+}
+$("mode").onclick = e => { const b = e.target.closest("button"); if (!b) return; seg($("mode"), b); [$("str").value, $("cmp").value] = presets[b.dataset.m]; look(); };
+$("str").oninput = look; $("cmp").oninput = look;
+$("tuneToggle").onclick = () => { const open = $("tune").hidden; $("tune").hidden = !open; $("tuneToggle").classList.toggle("open", open); };
+
+// 6, 7
+split.onchange = () => { clampDur(); shot(); };
+$("advToggle").onclick = () => { const open = $("adv").hidden; $("adv").hidden = !open; $("advToggle").classList.toggle("open", open); };
+$("gen").onclick = () => { if ($("gen").disabled) return; $("status").textContent = "Planning shots…"; $("cancel").hidden = false;
+  setTimeout(() => { $("status").textContent = "Shot 1 of 2 · Sampling · 34%"; }, 900); };
+$("cancel").onclick = () => { $("cancel").hidden = true; $("status").textContent = "Cancelled"; };
+
+words(); negCount(); look(); shot();
+</script>
+</body>
+</html>
