@@ -5437,7 +5437,7 @@ public partial class MainWindow : Window
         if (_polling || (_process ?? t.Process) is null || t.ActiveRole is null || CardFor(t.ActiveRole) is not { } card)
             return;
         _polling = true;
-        try { await PollLlamaAsync(card, MultiReplyOn ? t : null); }
+        try { await PollLlamaAsync(card, MultiReplyOn && _turns.Contains(t) ? t : null); } // a project run has no turn
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
             // /slots unavailable: the per-call numbers from the orchestrator still arrive.

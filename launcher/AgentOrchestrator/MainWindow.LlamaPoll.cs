@@ -76,32 +76,9 @@ public partial class MainWindow
     private async Task<bool> LlamaPollSmoke()
     {
         static bool Fail(string what) { Console.Error.WriteLine($"ui-smoke: llama poll: {what}"); return false; }
-        var listener = new System.Net.HttpListener();
-        var port = 0;
-        for (var tries = 0; tries < 5 && !listener.IsListening; tries++)
-        {
-            port = Random.Shared.Next(20000, 60000);
-            listener = new System.Net.HttpListener(); // a failed Start disposes the listener: a new one per try
-            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-            try { listener.Start(); } catch (System.Net.HttpListenerException) { }
-        }
-        if (!listener.IsListening)
+        var hits = 0;
+        if (FakeSlots(() => Interlocked.Increment(ref hits), out var port) is not { } listener)
             return Fail("no port");
-        var (processed, hits) = (0, 0);
-        var serve = Task.Run(async () =>
-        {
-            while (listener.IsListening)
-            {
-                var context = await listener.GetContextAsync();
-                Interlocked.Increment(ref hits);
-                processed = Math.Min(processed + 500, 2000);
-                var decoded = processed < 2000 ? 0 : 300;
-                var body = System.Text.Encoding.UTF8.GetBytes(
-                    $$"""[{"id":0,"is_processing":true,"n_prompt_tokens":2000,"n_prompt_tokens_processed":{{processed}},"next_token":[{"n_decoded":{{decoded}}}]}]""");
-                await context.Response.OutputStream.WriteAsync(body);
-                context.Response.Close();
-            }
-        });
         var (state, chat, last, ports, reply, busy) = (_llamaStateFile, _chatProcess, _llamaLast, _llamaPorts, _reply, _chatBusy);
         var card = CardFor("planner")!;
         var status = card.Status;
@@ -153,6 +130,38 @@ public partial class MainWindow
             _toolArgs.Clear();
             (_llamaStateFile, _chatProcess, _llamaLast, _llamaPorts, card.Status, _reply, _chatBusy) = (state, chat, last, ports, status, reply, busy);
         }
+    }
+
+    // A fake llama-server's /slots for the smokes: each read is 500 tokens further into a 2,000 token prompt, then 300 written.
+    private static System.Net.HttpListener? FakeSlots(Action hit, out int port)
+    {
+        var listener = new System.Net.HttpListener();
+        port = 0;
+        for (var tries = 0; tries < 5 && !listener.IsListening; tries++)
+        {
+            port = Random.Shared.Next(20000, 60000);
+            listener = new System.Net.HttpListener(); // a failed Start disposes the listener: a new one per try
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try { listener.Start(); } catch (System.Net.HttpListenerException) { }
+        }
+        if (!listener.IsListening)
+            return null;
+        var processed = 0;
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                var context = await listener.GetContextAsync();
+                hit();
+                processed = Math.Min(processed + 500, 2000);
+                var decoded = processed < 2000 ? 0 : 300;
+                var body = System.Text.Encoding.UTF8.GetBytes(
+                    $$"""[{"id":0,"is_processing":true,"n_prompt_tokens":2000,"n_prompt_tokens_processed":{{processed}},"next_token":[{"n_decoded":{{decoded}}}]}]""");
+                await context.Response.OutputStream.WriteAsync(body);
+                context.Response.Close();
+            }
+        });
+        return listener;
     }
 
     // The port of the card's own llama-server while the engine still records it, else the first recorded server's.

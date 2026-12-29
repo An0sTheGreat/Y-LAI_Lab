@@ -9,7 +9,7 @@ namespace AgentOrchestrator;
 // M0: one chat, one reply in Single mode: the view and the saved history hold it, and nothing is left busy afterwards.
 // M1: two replies' interleaved output, drained by one pump tick: each reply holds only its own (ReplyQueuesCheck).
 // 4a, 4b: a tick that moves to another turn, and the pump's end (TurnSwitchCheck). S1: each view's Stop (StopRoutingCheck).
-// C1, L1: each reply's card and live speed (OwnTurnCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, M5, G3: side by side (SideBySideCheck).
+// C1, L1: each reply's card and live speed (OwnTurnCheck). R1: a project run's live speed (RunPollCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, M5, G3: side by side (SideBySideCheck).
 public partial class MainWindow
 {
     internal async Task<bool> MultiReplySmoke()
@@ -42,7 +42,7 @@ public partial class MainWindow
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
             if (ReplyQueuesCheck() is { } why)
                 return Fail("M1", why);
-            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await SideBySideCheck(engine)) is { } failed)
+            if ((TurnSwitchCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
             {
                 Console.Error.WriteLine($"multi-reply-smoke: {failed}");
                 return false;
@@ -194,6 +194,45 @@ public partial class MainWindow
             a.Process!.Dispose();
             k.Process!.Dispose();
             RefreshChatInput();
+        }
+    }
+
+    // R1: a project run in Multi (no reply running, the run's process set): the poll shows its card's reading progress and
+    // speed, as in Single. Returns "check: why not".
+    private async Task<string?> RunPollCheck()
+    {
+        if (FakeSlots(() => { }, out var port) is not { } listener)
+            return "R1: no port";
+        var (oneAtATime, run, role, state, last, ports) = (_settings.BasaltOneAtATime, _process, _cur.ActiveRole, _llamaStateFile, _llamaLast, _llamaPorts);
+        var card = CardFor("planner")!;
+        var status = card.Status;
+        try
+        {
+            if (_turns.Count != 0)
+                return $"R1: {_turns.Count} replies still running";
+            _settings.BasaltOneAtATime = false;
+            card.BeginTurn();
+            _llamaStateFile = Path.Combine(AppSettings.DataRoot, "llama-poll.json");
+            File.WriteAllText(_llamaStateFile, $$"""{"pid": 1, "port": {{port}}}""");
+            (_llamaLast, _llamaPorts) = (new(), new());
+            (_process, _cur.ActiveRole) = (System.Diagnostics.Process.GetCurrentProcess(), "planner"); // the stand-in run
+            for (var read = 0; read < 2; read++)
+            {
+                await Task.Delay(200);
+                Poll_Tick(null, EventArgs.Empty);
+                for (var waits = 0; _polling && waits < 250; waits++)
+                    await Task.Delay(20);
+            }
+            return card.Status == "Reading prompt 1,000 / 2,000" && card.TokensPerSec.StartsWith("Prompt:") ? null
+                : $"R1: a project run's card shows \"{card.Status}\" | \"{card.TokensPerSec}\"";
+        }
+        finally
+        {
+            listener.Stop();
+            _settings.BasaltOneAtATime = oneAtATime;
+            (_process, _cur.ActiveRole, _llamaStateFile, _llamaLast, _llamaPorts) = (run, role, state, last, ports);
+            card.Status = status;
+            card.BeginTurn(); // and its speed and live counts
         }
     }
 
