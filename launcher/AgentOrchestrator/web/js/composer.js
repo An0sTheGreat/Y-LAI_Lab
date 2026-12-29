@@ -163,7 +163,8 @@ if (typeof document !== 'undefined') {
     $('#skillchips').replaceChildren(...o.skills.map(s =>
       h('button', { class: s.on ? 'chip on' : 'chip', onclick: () => set({ skills: [{ name: s.name, on: !s.on }] }) }, icon('layers', 'ic sm'), ' ' + s.name)));
     const g = o.imageGen, b = sizeBoxes(g);
-    options($('#imgmodel'), g.models.map(m => [m.id, m.note ? `${m.name} · ${m.note}` : m.name]), g.model, 'Pick a model');
+    drawImageModels($('#imgmodel'), g);
+    drawVideo(o.videoGen);
     options($('#imgaspect'), aspectOptions(g.aspects, g.aspect), g.aspect, 'Square 1:1');
     for (const k of ['width', 'height']) {
       const el = $('#img' + k);
@@ -178,6 +179,30 @@ if (typeof document !== 'undefined') {
     document.querySelectorAll('#sheet-tools [data-manual]').forEach(el => { el.hidden = !!g.autoAspect; });
     options($('#imgres'), (g.resolutions || []).map(r => [String(r.shortSide), r.label]), String(g.autoShortSide ?? ''), '1080p');
     $('#imgsize').textContent = g.size ? 'Makes ' + g.size : 'No image model ready';
+  }
+
+  // IMAGE GEN's Model: grouped This PC / Primary PC, as the desktop chip's dropdown
+  function drawImageModels(sel, g) {
+    const opt = m => h('option', { value: m.id }, m.note ? `${m.name} · ${m.note}` : m.name);
+    const mine = g.models.filter(m => !m.primary), theirs = g.models.filter(m => m.primary);
+    const kids = theirs.length ? [h('optgroup', { label: 'This PC' }, ...mine.map(opt)), h('optgroup', { label: 'Primary PC' }, ...theirs.map(opt))] : mine.map(opt);
+    if (!g.models.some(m => m.id === g.model)) kids.unshift(h('option', { value: g.model }, g.model || 'Pick a model'));
+    sel.replaceChildren(...kids);
+    sel.value = g.model;
+  }
+
+  // VIDEO GEN: the desktop chip's Video column (the PC's Video Generation settings)
+  function drawVideo(v) {
+    $('#cvidrow').hidden = !v;
+    if (!v) return;
+    $('#cvidchats').classList.toggle('on', !!v.chats);
+    options($('#cvidmodel'), v.models.map(m => [m.id, m.name]), v.model, 'LTX 2.5');
+    for (const [el, min, max, val] of [[$('#cvidmp'), v.minMegapixels, v.maxMegapixels, v.megapixels], [$('#cvidsec'), v.minSeconds, v.maxSeconds, v.seconds]]) {
+      Object.assign(el, { min, max });
+      if (document.activeElement !== el) el.value = val;
+    }
+    $('#cvidqtext').textContent = `${Number(v.megapixels).toFixed(2)} MP · about ${v.size}`;
+    $('#cvidstext').textContent = `${v.seconds} s`;
   }
 
   // The options sheet's Purpose: what the Chat worker is for (its tools, prompt and sampling, as Settings > Agents sets it).
@@ -419,6 +444,12 @@ if (typeof document !== 'undefined') {
   $('#effortseg').addEventListener('change', e => set({ effort: e.currentTarget.dataset.value }));
   $('#imgmodel').addEventListener('change', e => set({ imageGen: { model: e.target.value } }));
   $('#imgaspect').addEventListener('change', e => set({ imageGen: { aspect: e.target.value } }));
+  $('#cvidchats').addEventListener('click', () => opts?.videoGen && set({ videoGen: { chats: !opts.videoGen.chats } }));
+  $('#cvidmodel').addEventListener('change', e => set({ videoGen: { model: e.target.value } }));
+  $('#cvidmp').addEventListener('input', e => { $('#cvidqtext').textContent = `${Number(e.target.value).toFixed(2)} MP`; });
+  $('#cvidmp').addEventListener('change', e => set({ videoGen: { megapixels: Number(e.target.value) } }));
+  $('#cvidsec').addEventListener('input', e => { $('#cvidstext').textContent = `${e.target.value} s`; });
+  $('#cvidsec').addEventListener('change', e => set({ videoGen: { seconds: parseInt(e.target.value, 10) } }));
   $('#imgwidth').addEventListener('change', e => set(sizeBody('width', e.target.value)));
   $('#imgheight').addEventListener('change', e => set(sizeBody('height', e.target.value)));
   $('#imgsteps').addEventListener('change', e => set({ imageGen: { steps: parseInt(e.target.value, 10) || 0 } }));

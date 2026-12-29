@@ -771,6 +771,13 @@
           <label data-manual>Height<input id="imgheight" inputmode="numeric" list="imgsizes" autocomplete="off"></label>
         </div>
         <div class="chips" data-manual><button class="chip" id="cimglock"><svg class="ic sm"><use href="#i-lock"/></svg> Lock to the ratio</button><small class="muted" id="imgsize"></small></div>
+        <div id="cvidrow" hidden><p class="secthead">VIDEO GEN</p>
+          <div class="rowline"><div><b>Chats can make videos</b><small>generate_video</small></div><button class="switch" id="cvidchats" aria-label="Chats can make videos"></button></div>
+          <div class="fields">
+            <label class="span">Model<select id="cvidmodel"></select></label>
+            <label class="span">Quality <small class="muted" id="cvidqtext"></small><input type="range" id="cvidmp" step="0.05" aria-label="Quality in megapixels"></label>
+            <label class="span">Duration <small class="muted" id="cvidstext"></small><input type="range" id="cvidsec" step="1" aria-label="Duration in seconds"></label>
+          </div></div>
         <p class="secthead">EFFORT</p>
         <div class="seg wide" id="effortseg"></div>
         <p class="secthead">SEND TO</p>

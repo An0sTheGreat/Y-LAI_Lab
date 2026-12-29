@@ -647,7 +647,24 @@ public partial class MainWindow
                 autoAspect = c.AutoAspect, autoShortSide = c.AutoShortSide, // Auto Aspect: the chat model picks the shape at this short side
                 resolutions = ImageGen.AutoResolutions.Select(r => new { label = r.Label, shortSide = r.Short }).ToList(),
             },
+            videoGen = WebVideoComposer(),
         });
+    }
+
+    // The options sheet's VIDEO GEN: the desktop chip's Video column (Chats can make videos, Model, Quality, Duration), the same settings
+    private object WebVideoComposer()
+    {
+        var v = _settings.VideoGen;
+        var mp = VideoGen.ClampMegapixels(v.Megapixels);
+        var (sw, sh) = VideoGen.AspectSize(v.Aspect);
+        var (w, h) = VideoGen.ScaledSize(sw, sh, mp);
+        return new
+        {
+            chats = v.ChatsCanMakeVideos, model = v.Model == VideoGen.Uncensored ? VideoGen.Uncensored : "",
+            models = VideoGen.ModelNames.Select((name, k) => new { id = k == 1 ? VideoGen.Uncensored : "", name }).ToList(),
+            megapixels = mp, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels, size = $"{w}×{h}",
+            seconds = Math.Clamp(v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds), minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds,
+        };
     }
 
     // The primary PC's image models for the composer while connected: the list fetched last for this host, else fetched (5 s); null when none.
@@ -718,6 +735,13 @@ public partial class MainWindow
         }
         if (aspect.Length > 0 && aspect != "Custom" && !IsChatImageRatio(aspect))
             return (400, new { error = "No such aspect ratio" });
+        var video = body.TryGetProperty("videoGen", out var vg) && vg.ValueKind == JsonValueKind.Object ? vg : default;
+        var videoModel = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("model", out var vm) && vm.ValueKind == JsonValueKind.String ? vm.GetString() : null;
+        if (videoModel is not null && videoModel != "" && videoModel != VideoGen.Uncensored)
+            return (400, new { error = "No such video model" });
+        double? videoMp = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("megapixels", out var vp) && vp.ValueKind == JsonValueKind.Number ? vp.GetDouble() : null;
+        int? videoSeconds = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("seconds", out var vs) && vs.ValueKind == JsonValueKind.Number && vs.TryGetInt32(out var sec) ? sec : null;
+        var videoChats = video.ValueKind == JsonValueKind.Object ? WebBool(video, "chats") : null;
         if (body.TryGetProperty("tandemNext", out var next) && (next.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
             || next.GetBoolean() && ChatTandemPair() is null))
             return (400, new { error = "Next message needs the Tandem workflow" });
@@ -787,6 +811,15 @@ public partial class MainWindow
             var heightTyped = bodyHeight is not null && (bodyWidth is null || bodyWidth == c.CustomWidth && bodyHeight != c.CustomHeight);
             WriteChatImageSize(aspect.Length > 0 ? aspect : c.Aspect == "Custom" || IsChatImageRatio(c.Aspect) ? c.Aspect : "1:1", unlocked ?? c.SizeUnlocked,
                 bodyWidth ?? c.CustomWidth, bodyHeight ?? c.CustomHeight, heightTyped);
+        }
+        if (videoModel is not null || videoMp is not null || videoSeconds is not null || videoChats is not null)
+        {
+            var v = _settings.VideoGen;
+            v.Model = videoModel ?? v.Model;
+            v.Megapixels = videoMp is { } mp ? VideoGen.ClampMegapixels(mp) : v.Megapixels;
+            v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSeconds) : v.Seconds;
+            v.ChatsCanMakeVideos = videoChats ?? v.ChatsCanMakeVideos;
+            VideoSettingsEdited(); // the Video tab and the desktop chip show it
         }
         _settings.Save();
         RefreshExtras();

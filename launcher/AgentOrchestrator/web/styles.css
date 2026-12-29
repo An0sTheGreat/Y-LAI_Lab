@@ -283,6 +283,10 @@ body.landscape .drawer { padding-top: 0; }
 .seg.full button { flex: 1; }
 .seg.wide { display: flex; width: 100%; }
 .seg.wide button { flex: 1; }
+/* the options sheet's EFFORT: every level stays in the card; a narrow screen takes two even rows */
+#effortseg button { padding: 6px 4px; min-width: 0; }
+@media (max-width: 559px) { #effortseg { display: grid; grid-template-columns: repeat(4, 1fr); } }
+#cvidrow input[type=range] { display: block; width: 100%; margin-top: 4px; accent-color: var(--accent, currentColor); }
 
 /* switch, iOS-style. main.js adds .moved on each flip (never on first paint) for the liquid move; --swd lets a switch a screen
    redrew carry on where the one it replaced was */
