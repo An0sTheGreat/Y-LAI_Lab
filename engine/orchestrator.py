@@ -356,8 +356,12 @@ def with_effort_level(body: dict[str, Any], level: str) -> dict[str, Any]:
     return {**body, "chat_template_kwargs": {**kwargs, "reasoning_effort": level}} if "reasoning_effort" in kwargs else body
 
 
+SESSION = ""  # the turn's conversation id (the request's "session"): sent as x-session-id, which Basalt ties a chat's requests by
+
+
 class ApiClient:
     def __init__(self, settings: dict[str, Any]):
+        self.session = SESSION
         self.base_url = settings["base_url"].rstrip("/")
         key_env = settings.get("api_key_env", "")
         self.api_key = os.environ.get(key_env, "") if key_env else settings.get("api_key", "")
@@ -385,13 +389,19 @@ class ApiClient:
         self.llama_port = 0  # set by role_settings when this role runs on our llama-server (a role with auto_load)
         self.llama_base = 0  # the configured llama_port; llama_ensure moves llama_port to the server that serves the role
 
+    def _headers(self) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        if self.session:
+            headers["x-session-id"] = self.session
+        return headers
+
     def _request_at(self, base_url: str, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         request = Request(
             f"{base_url}{route}",
             data=data,
             method=method,
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+            headers=self._headers(),
         )
         try:
             with urlopen(request, timeout=self.timeout) as response:
@@ -614,7 +624,7 @@ class ApiClient:
             f"{self.base_url}/chat/completions",
             data=json.dumps({**body, "stream": True, "stream_options": {"include_usage": True}}).encode("utf-8"),
             method="POST",
-            headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json", "Accept": "text/event-stream"},
+            headers={**self._headers(), "Accept": "text/event-stream"},
         )
         content: list[str] = []
         reasoning: list[str] = []
@@ -5056,10 +5066,11 @@ def run_chat(config: dict[str, Any], request_path: Path) -> int:
 def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     """One chat turn on one worker (default: the planner) that may delegate deeper work. No workflow files; other tools
     only as the request switches them on (search, utilities, skills). A legacy "mode" field is ignored."""
-    global TURN_PURPOSE
+    global TURN_PURPOSE, SESSION
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Chat request must be a JSON object")
+    SESSION = str(request.get("session") or "")
     load_tandem(request)
     messages = chat_messages(request)
     if not messages or messages[-1]["role"] != "user":
@@ -7855,6 +7866,8 @@ def run_code(config: dict[str, Any], request_path: Path) -> int:
     request = json.loads(load_text(request_path))
     if not isinstance(request, dict):
         raise WorkflowError("Code request must be a JSON object")
+    global SESSION
+    SESSION = str(request.get("session") or "")
     load_tandem(request)
     GRANTED_TOOLS.update(map(str, request.get("granted_tools") or []))
     action = request.get("action")

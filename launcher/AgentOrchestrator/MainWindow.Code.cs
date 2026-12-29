@@ -143,7 +143,7 @@ public partial class MainWindow
             {
                 var (said, images) = ForModel(_code, text);
                 return LauncherLogic.BuildChatRequest(role, _code.History.Append(new LauncherLogic.ChatMessage("user", said ?? "")), CurrentExtras(message: SaidSoFar(_code.History, text)) with { Images = images },
-                    title: _code.History.Count == 0, effort: EffortFor(CardFor(role)), summary: _code.Summary ?? "", summaryCovers: _code.SummaryCovers, memoryUsed: _code.MemoryUsed, grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom());
+                    title: _code.History.Count == 0, effort: EffortFor(CardFor(role)), summary: _code.Summary ?? "", summaryCovers: _code.SummaryCovers, memoryUsed: _code.MemoryUsed, grantedTools: _codeConv?.GrantedTools, tandem: TandemRequest(), roleRemote: RoleRemoteRequest(), purposeFrom: TandemPurposeFrom(), session: _codeConv?.Id ?? "");
             }, LauncherLogic.BuildChatStartInfo);
 
     // The request of a Code turn; text null: no user message.

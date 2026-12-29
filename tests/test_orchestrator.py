@@ -531,6 +531,21 @@ class OrchestratorTests(unittest.TestCase):
             self.assertEqual(client.complete("m", [], {})["content"], "partial answer")
         self.assertEqual(len(bodies), 1)
 
+    def test_session_header_sent(self):
+        class Response:
+            headers = type("H", (), {"get_content_type": staticmethod(lambda: "application/json")})()
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self): return b"{}"
+
+        for session, expected in (("conv-1", "conv-1"), ("", None)):
+            with patch.object(orchestrator, "SESSION", session, create=True):
+                client = orchestrator.ApiClient({"base_url": "http://x/v1", "api_key": "k"})
+            with patch.object(orchestrator, "urlopen", return_value=Response()) as urlopen:
+                client._stream_chat({})
+                client._request_at(client.base_url, "GET", "/models")
+            self.assertEqual([c.args[0].get_header("X-session-id") for c in urlopen.call_args_list], [expected, expected])
+
     def test_stream_chat_reports_finish_reason(self):
         class Response:
             headers = type("H", (), {"get_content_type": staticmethod(lambda: "text/event-stream")})()

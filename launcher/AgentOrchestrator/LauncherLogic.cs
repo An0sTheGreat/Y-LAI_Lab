@@ -399,9 +399,10 @@ internal static class LauncherLogic
     // (orchestrator.chat_pc_access: Full access runs commands as the user, either one opens the file tools on every drive).
     public static string BuildChatRequest(string worker, IEnumerable<ChatMessage> messages, Extras? extras = null, bool title = false,
         string effort = "", string summary = "", int summaryCovers = 0, string permissions = "safe", bool fullAccess = false, bool superAccess = false, bool voice = false, bool suggest = false,
-        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null) =>
+        bool memoryUsed = false, IEnumerable<string>? grantedTools = null, Dictionary<string, object>? tandem = null, Dictionary<string, object>? roleRemote = null, Dictionary<string, object>? purposeFrom = null, string session = "") =>
         JsonSerializer.Serialize(new
         {
+            session = session.Length > 0 ? session : null, // the conversation id: the engine names it on each model request (x-session-id)
             worker,
             tandem, // the Tandem workflow's pair (Tandem.Request): absent outside it
             role_remote = roleRemote, // agents set to Start with Basalt or Strata: that server's endpoint (MainWindow.RoleRemoteRequest)
@@ -2553,6 +2554,8 @@ internal static class LauncherLogic
             throw new InvalidOperationException("A request without a summary carried one.");
         if ((bool?)single["memory_used"] != false || (bool?)JsonNode.Parse(BuildChatRequest("implementer", chat, memoryUsed: true))!["memory_used"] != true)
             throw new InvalidOperationException("The memory_used flag failed."); // a memory-touched chat: the engine refuses hosted models
+        if (single["session"] is not null || (string?)JsonNode.Parse(BuildChatRequest("implementer", chat, session: "c1"))!["session"] != "c1")
+            throw new InvalidOperationException("The session id failed.");
         // the conversation's granted tools (missing-tool prompt) go with each turn; none: an empty list
         foreach (var (none, granted) in new[] { (single, JsonNode.Parse(BuildChatRequest("implementer", chat, grantedTools: ["generate_image"]))!),
                      (code, JsonNode.Parse(BuildCodeRequest("chat", "planner", chat, @"Y:\app", [], grantedTools: ["generate_image"]))!) })

@@ -158,7 +158,7 @@ public partial class MainWindow
     {
         var (c, role) = (_chat, ChatTarget()?.Role ?? "planner");
         var opened = c.Opened;
-        var request = LauncherLogic.BuildChatRequest(role, c.History.Append(new LauncherLogic.ChatMessage("user", "/compact")), summary: c.Summary ?? "", summaryCovers: c.SummaryCovers, memoryUsed: c.MemoryUsed);
+        var request = LauncherLogic.BuildChatRequest(role, c.History.Append(new LauncherLogic.ChatMessage("user", "/compact")), summary: c.Summary ?? "", summaryCovers: c.SummaryCovers, memoryUsed: c.MemoryUsed, session: _chatConv?.Id ?? "");
         _callCatchingUp = true;
         ShowCallState(_callNow);
         try
