@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Video generation can use LTX 2.5 Uncensored, a community merge: pick the model on the Video Generation tab or in the chat box's image/video menu. Download missing fetches its files.
+
 ## d12962e — 2026-12-28
 ### Desktop App
 - After an in-app update the app opens its window, so you can see it has updated and is ready, instead of restarting hidden in the tray.
