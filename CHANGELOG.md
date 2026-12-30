@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 23455fd — 2026-12-30
 ### Engine
 - The shot planner no longer refuses a plan whose dialogue trails off ("this far... but"): an ellipsis inside quotes isn't a cut-off prompt. It failed the duel prompt's plan four times.
 ### Desktop App
