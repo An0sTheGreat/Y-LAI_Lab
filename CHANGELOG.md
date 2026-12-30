@@ -6,6 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 285bea2 — 2026-12-30
+### Web App
+- Video Generation on phones and iPads has a Generation / Gallery switch in the header. Generation is the form with your video under it (beside it on a wide screen), and Generate stays at the bottom of the screen. Gallery shows your videos as thumbnails: tap one to open it above them, tap it again to close it.
+- On a computer, Video Generation keeps the desktop's two columns: the form on the left with Generate always in view, the video and the gallery on the right.
+- The prompt box starts taller. Shot now reads Duration and Frame rate, with Aspect on its own row, and the Shot planner only shows while Split is on.
+- Nothing scrolls sideways on a phone any more, in portrait or landscape.
+
 ## 628cabe — 2026-12-30
 ### Desktop App
 - MiniMax H3 split shots overlap: each shot after the first opens with the last 0.9 s of the shot before, its picture and its sound, and carries on from there. The joined video drops the repeat and blends the sound across it, so music and motion carry over the cut instead of restarting. This needs H3's reference build; each later shot renders 0.7 s longer, and ends up 0.2 s shorter.
