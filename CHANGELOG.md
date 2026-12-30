@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 7caa946 — 2026-12-30
+### Engine
+- In a one-clip MiniMax H3 video, the planner times each shot by what it holds (its spoken lines and actions) instead of splitting the length evenly. Seconds your prompt gives a clip are kept when its lines fit; otherwise that clip gets longer, so a line isn't cut off by the next shot.
+
 ## e89d556 — 2026-12-30
 ### Desktop App
 - New users get a "Set up video generation" card at the top of the Video tab: pick the model, then "Download all required files" opens a window listing only what this PC still needs (ComfyUI, the model's files, optional Sage Attention), each with its own button, plus the total size, free space, Download all and Cancel. Anything already installed isn't listed.
