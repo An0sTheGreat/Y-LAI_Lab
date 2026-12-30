@@ -3170,19 +3170,19 @@ class ChatTests(unittest.TestCase):
         shots = [{"seconds": 6, "prompt": "A"}, {"seconds": 6, "prompt": "B"}]
         with tempfile.TemporaryDirectory() as folder:
             request = Path(folder) / "split.json"
-            request.write_text(json.dumps({"worker": "planner", "prompt": "idea", "seconds": 12, "fps": 24}), encoding="utf-8")
+            request.write_text(json.dumps({"worker": "planner", "prompt": "idea", "seconds": 12, "fps": 24, "shotMin": 5}), encoding="utf-8")
             (Path(folder) / "config.json").write_text("{}", encoding="utf-8")
             seen = []
             class Out(io.StringIO):
                 def reconfigure(self, **_): pass
             out = Out()
             with patch.object(sys, "argv", ["orchestrator.py", "--project", folder, "--split-video", str(request)]), \
-                    patch.object(orchestrator, "split_video_prompt", lambda c, r, p, s, f: seen.append((r, p, s, f)) or shots), \
+                    patch.object(orchestrator, "split_video_prompt", lambda c, r, p, s, f, m: seen.append((r, p, s, f, m)) or shots), \
                     contextlib.redirect_stdout(out):
                 code = orchestrator.main()
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue().strip().splitlines()[-1]), {"shots": shots})
-        self.assertEqual(seen, [("planner", "idea", 12, 24)])
+        self.assertEqual(seen, [("planner", "idea", 12, 24, 5)])  # the launcher's shotMin: H3's longer shots
 
     def test_parse_shots_reads_a_fenced_array(self):
         text = 'Here:\n```json\n[{"seconds": 5, "prompt": "A"}, {"seconds": 5, "prompt": "B"}]\n```'
@@ -3227,6 +3227,25 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([s["prompt"] for s in shots], [head + "He raises his sword high above him.", head + "He hurls the sphere at the far mountains."])
         self.assertEqual(len(asked), 2)
         self.assertIn("repeats", asked[1][-1]["content"])  # the second ask names the problem
+
+    def test_split_video_prompt_longer_shots_for_h3(self):
+        # MiniMax H3 can't fit a whip-pan into 4 s: its shots are 5 to 6 s, the planner told so and the plan clamped to it
+        plan = json.dumps({"look": "A warrior.", "shots": [{"seconds": 4, "action": "He raises his sword."}, {"seconds": 4, "action": "He hurls the sphere."},
+                                                          {"seconds": 4, "action": "The mountain explodes."}]})
+        asked = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asked.append(messages); return {"content": plan}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            shots = orchestrator.split_video_prompt({}, "planner", "orig", 15, 24, shot_min=5)
+        self.assertEqual([s["seconds"] for s in shots], [5, 5, 5])
+        self.assertIn("5 to 6 whole seconds each", asked[0][0]["content"])
+        self.assertNotIn("4 to 6 preferred", asked[0][0]["content"])
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            orchestrator.split_video_prompt({}, "planner", "orig", 12, 24)
+        self.assertEqual(asked[-1][0]["content"], orchestrator.SPLIT_PROMPT)  # LTX: as before
+        self.assertEqual(orchestrator.shot_min_for({"model": "MiniMax H3"}), 5)
+        self.assertEqual(orchestrator.shot_min_for({"model": "LTX 2.5"}), orchestrator.SHOT_MIN)
 
     def test_parse_shots_reads_the_look_and_the_shots(self):
         text = '{"look": "Anime. A warrior.", "shots": [{"seconds": 5, "action": "He charges.", "sound": "Rain."}, {"seconds": 5, "action": "He throws.", "sound": ""}]}'

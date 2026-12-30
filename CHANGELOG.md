@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- MiniMax H3 split shots with the reference build: shots after the first no longer copy the last shot's end frame pixel for pixel. That frame goes to H3 as a second reference picture, the scene to continue, next to your first frame as the character, so a soft or broken end frame isn't carried into every shot after it. The first shot still starts exactly on your first frame.
+- MiniMax H3 shots are planned at 5 to 6 seconds (LTX stays 3 to 6), so a 15 s video is three shots and each has time for its camera move.
+
 ## 96a0af8 — 2026-12-29
 ### Desktop App
 - Shot planning: each shot now ends on what the next one needs (the character large enough to keep his face, and an effect or projectile still in view), with one camera move per shot and no cut inside it. That replaces "end on a clear view of the character", which made a zoomed-out shot jump to a close-up with a new face. Every shot's sound now says "No music." unless your prompt names music, so the soundtrack doesn't change at each cut.

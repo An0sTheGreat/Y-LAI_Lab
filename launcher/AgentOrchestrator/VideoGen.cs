@@ -128,6 +128,7 @@ internal static class VideoGen
     public const int FastCompression = 18, QualityCompression = 8;
     // Shots (SplitShots on): a video up to MaxSplitSeconds as shots of ShotMin..ShotMax s; one under SplitNeverUnder s is never split.
     public const int MaxSplitSeconds = 30, ShotMin = 3, ShotMax = 6, SplitNeverUnder = 6;
+    public const int H3ShotMin = 5; // MiniMax H3's planned shots (orchestrator.H3_SHOT_MIN): a camera move and a beat need 5 s
     // GPU memory a video needs = VramFixedGb + VramPerMpFrameGb * megapixels * frames. ComfyUI streams the weights, so the card always
     // looks full; what runs out is room for the frames. Measured on a 16 GB card (15.92 GiB) at 24 fps: megapixels x frames of 626
     // (2.0 MP, 13 s) rendered and 722 (2.0 MP 15 s, 1.5 MP 20 s) ran out, so the estimate reaches the total at about 660.
@@ -196,6 +197,9 @@ internal static class VideoGen
     // The reference build's prompt opening (as ComfyUI's H3 reference templates write it): who <Picture 1> shows.
     public const string RefPrompt = "subject_definitions:\n<Subject 1> is the main character in <Picture 1>; keep the face, hair, build and clothes exactly as in <Picture 1>.\n\n";
 
+    public const string ContinuePrompt = "<Picture 2> is the last frame of the previous shot: this shot continues from it, in the same place and light, "
+        + "with everything where <Picture 2> shows it.\n\n";
+
     // H3's frame count for a length: 24 fps, snapped up to the model's 17k + 5 grid (its template's expression).
     public static int H3Frames(int seconds)
     {
@@ -208,7 +212,10 @@ internal static class VideoGen
     // the video and audio VAEs decoded into one 24 fps video. Fast adds the turbo LoRA at 8 steps; Quality is the template's 20. No negative
     // prompt: its guider has none. Nodes the app reads (the sidecar, the last frame, progress) keep the LTX template's ids.
     // With uploadedReference (a split shot), the reference build instead: MiniMaxH3ReferenceToVideo with the first frame as <Picture 1>
-    // (the prompt opens by naming him), the shot's start frame anchored at frame 0 by MiniMaxH3AddGuide, Fast its 4-step turbo LoRA.
+    // (the prompt opens by naming him), Fast its 4-step turbo LoRA. The first shot (its start frame the reference itself) is anchored at
+    // frame 0 by MiniMaxH3AddGuide; a later one gets the last shot's end frame as <Picture 2>, the scene it continues, not pixels to copy,
+    // so a soft or broken end frame isn't carried into every shot after it.
+    // ponytail: "first shot" is the two uploads having one name; pass it explicitly if a caller ever names them differently.
     private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame, string? uploadedReference = null)
     {
         static JsonObject Node(string type, JsonObject inputs) => new() { ["inputs"] = inputs, ["class_type"] = type };
@@ -218,10 +225,11 @@ internal static class VideoGen
         var frames = H3Frames(seconds);
         var fast = job.Mode != "quality";
         var refs = uploadedReference is not null && uploadedImage is not null;
+        var pinned = refs && uploadedReference == uploadedImage;
         var (unet, lora, fastSteps) = refs ? (H3RefModels[0].Name, H3RefModels[1].Name, 4) : (files[0].Name, files[4].Name, 8);
         var w = new JsonObject
         {
-            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + job.Prompt : job.Prompt }),
+            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + (pinned ? "" : ContinuePrompt) + job.Prompt : job.Prompt }),
             ["398:362"] = Node("PrimitiveInt", new() { ["value"] = seconds }),
             ["398:361"] = Node("PrimitiveInt", new() { ["value"] = 24 }),
             ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = unet, ["weight_dtype"] = "default" }),
@@ -242,7 +250,7 @@ internal static class VideoGen
             model = "h3:lora";
         }
         w["h3:sigmas"] = Node("BasicScheduler", new() { ["model"] = Out(model), ["scheduler"] = "simple", ["steps"] = fast ? fastSteps : 20, ["denoise"] = 1.0 });
-        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(refs ? "h3:guide" : "h3:i2v") });
+        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(pinned ? "h3:guide" : "h3:i2v") });
         w["398:344"] = Node("SamplerCustomAdvanced", new() { ["noise"] = Out("398:339"), ["guider"] = Out("h3:guider"), ["sampler"] = Out("h3:sampler"), ["sigmas"] = Out("h3:sigmas"), ["latent_image"] = Out("h3:i2v", 1) });
         var video = new JsonObject { ["clip"] = Out("398:387"), ["vae"] = Out("h3:vae"), ["prompt"] = Out("398:376"), ["length"] = frames };
         if (uploadedImage is null)
@@ -260,9 +268,12 @@ internal static class VideoGen
             var start = video["first_frame"]!.DeepClone();
             video.Remove("first_frame");
             (video["audio_vae"], video["ref_image_size"], video["ref_images.ref_image_0"]) = (Out("h3:audiovae"), "match", Out("h3:ref"));
+            if (!pinned)
+                video["ref_images.ref_image_1"] = start;
             w["h3:i2v"] = Node("MiniMaxH3ReferenceToVideo", video);
-            w["h3:guide"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out("h3:i2v"), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"),
-                ["audio_vae"] = Out("h3:audiovae"), ["image"] = start, ["frame_idx"] = 0 });
+            if (pinned)
+                w["h3:guide"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out("h3:i2v"), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"),
+                    ["audio_vae"] = Out("h3:audiovae"), ["image"] = start, ["frame_idx"] = 0 });
         }
         else
             w["h3:i2v"] = Node("MiniMaxH3ImageToVideo", video);
@@ -509,7 +520,7 @@ internal static class VideoGen
         var h3q = FillWorkflow(t, new("a fox", "", "f.png", 10, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality"), "f.png", "p");
         Check(Linked(h3q) && !h3q.ContainsKey("h3:lora") && (int)h3q["h3:sigmas"]!["inputs"]!["steps"]! == 20 && h3q["h3:i2v"]!["inputs"]!["first_frame"]!.ToJsonString() == """["413:409",0]"""
             && (int)h3q["h3:i2v"]!["inputs"]!["length"]! == 243 && H3Frames(1) == 39 && H3Frames(15) == 362, "fill: MiniMax H3, image to video, Quality");
-        var h3r = FillWorkflow(t, new("a fox", "", "s.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "s.png", "p", lastFrame: true, uploadedReference: "r.png");
+        var h3r = FillWorkflow(t, new("a fox", "", "r.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "r.png", "p", lastFrame: true, uploadedReference: "r.png"); // the first shot: pinned
         var h3ri = h3r["h3:i2v"]!["inputs"]!;
         Check(Linked(h3r) && (string)h3r["h3:i2v"]!["class_type"]! == "MiniMaxH3ReferenceToVideo" && h3ri["first_frame"] is null
             && h3ri["ref_images.ref_image_0"]!.ToJsonString() == """["h3:ref",0]""" && (string)h3r["h3:ref"]!["inputs"]!["image"]! == "r.png"
@@ -518,6 +529,11 @@ internal static class VideoGen
             && (string)h3r["398:384"]!["inputs"]!["unet_name"]! == H3RefModels[0].Name && (string)h3r["h3:lora"]!["inputs"]!["lora_name"]! == H3RefModels[1].Name
             && (int)h3r["h3:sigmas"]!["inputs"]!["steps"]! == 4 && ((string)h3r["398:376"]!["inputs"]!["value"]!).StartsWith(RefPrompt) && ((string)h3r["398:376"]!["inputs"]!["value"]!).EndsWith("a fox")
             && !FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3), null, "p", uploadedReference: "r.png").ContainsKey("h3:ref"), "fill: MiniMax H3, a shot with the reference build");
+        var h3c = FillWorkflow(t, new("a fox", "", "last.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "last.png", "p", uploadedReference: "first.png");
+        var h3ci = h3c["h3:i2v"]!["inputs"]!;
+        Check(Linked(h3c) && !h3c.ContainsKey("h3:guide") && h3ci["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]""" && h3ci["first_frame"] is null
+            && h3c["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:i2v",0]""" && (string)h3c["398:376"]!["inputs"]!["value"]! == RefPrompt + ContinuePrompt + "a fox",
+            "fill: MiniMax H3, a later shot: the last frame as <Picture 2>, not pinned");
         Check(ModelsFor(MiniMaxH3, "", shots: true).Count == 7 && ModelsFor(MiniMaxH3, "", shots: true).Skip(5).SequenceEqual(H3RefModels) && ModelsFor("", "", shots: true) == Models
             && MissingModels([], MiniMaxH3, "", shots: true).Count == 7, "MiniMax H3: split shots list its reference build; LTX's lists are unchanged");
         Check(ModelsFor(MiniMaxH3, Models[1].Name)[1] == H3Models[1] && EncoderLabels(MiniMaxH3).SequenceEqual(["Qwen3-VL 32B (MiniMax H3) (recommended)"])

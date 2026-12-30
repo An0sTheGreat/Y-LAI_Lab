@@ -81,7 +81,8 @@ public partial class MainWindow
         var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
         try
         {
-            File.WriteAllText(file, new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps }.ToJsonString());
+            File.WriteAllText(file, new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps,
+                ["shotMin"] = _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin }.ToJsonString()); // H3: 5 s or more
             var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file);
             ApplyRuntime(info);
             using var p = Process.Start(info) ?? throw new ComfyException("the engine didn't start");

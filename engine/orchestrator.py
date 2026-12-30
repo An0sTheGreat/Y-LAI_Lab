@@ -4642,6 +4642,7 @@ def chat_title(config: dict[str, Any], role: str, messages: list[dict[str, str]]
 
 
 SHOT_MIN, SHOT_MAX, SHOTS_MAX = 3, 6, 5  # a video's shots: 3 to 6 s each, at most 5
+H3_SHOT_MIN = 5  # MiniMax H3's shots: a camera move and a beat need 5 s or more
 SPLIT_NEVER_UNDER = 6  # seconds: a shorter video is one shot whatever its beats
 VIDEO_MAX_SPLIT_SECONDS = 30  # generate_video's cap with shots on (one shot stays VIDEO_MAX_SECONDS)
 SPLIT_PROMPT = (
@@ -4668,8 +4669,13 @@ SPLIT_PROMPT = (
     'For one shot: {"look": "", "shots": [{"seconds": <the duration>, "action": "<the prompt unchanged>", "sound": ""}]}.')
 
 
-def parse_shots(text: str, prompt: str, seconds: int) -> list[dict[str, Any]]:
-    """The shots a split reply gives, their seconds clamped to SHOT_MIN..SHOT_MAX and corrected to add up to `seconds`.
+def shot_min_for(video_gen: dict[str, Any]) -> int:
+    """The shortest shot for the video model a request names (its "model", the launcher's short name)."""
+    return H3_SHOT_MIN if str(video_gen.get("model") or "").startswith("MiniMax H3") else SHOT_MIN
+
+
+def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN) -> list[dict[str, Any]]:
+    """The shots a split reply gives, their seconds clamped to shot_min..SHOT_MAX and corrected to add up to `seconds`.
     One shot with the original prompt when the reply holds one item, none usable, too many, or can't reach the total."""
     one = [{"seconds": seconds, "prompt": prompt}]
     start, end = text.find("{"), text.rfind("}")
@@ -4692,10 +4698,10 @@ def parse_shots(text: str, prompt: str, seconds: int) -> list[dict[str, Any]]:
     if len(shots) < 2 or len(shots) > SHOTS_MAX:
         return one
     for s in shots:
-        s["seconds"] = min(max(s["seconds"], SHOT_MIN), SHOT_MAX)
+        s["seconds"] = min(max(s["seconds"], shot_min), SHOT_MAX)
     diff = seconds - sum(s["seconds"] for s in shots)
     for s in reversed(shots):  # spread the difference from the last shot back, each staying in range
-        step = min(max(diff, SHOT_MIN - s["seconds"]), SHOT_MAX - s["seconds"])
+        step = min(max(diff, shot_min - s["seconds"]), SHOT_MAX - s["seconds"])
         s["seconds"] += step
         diff -= step
     return one if diff else shots
@@ -4729,28 +4735,29 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "") -> str:
     return ""
 
 
-def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int) -> list[dict[str, Any]]:
+def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN) -> list[dict[str, Any]]:
     """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
     seconds, and when the model fails (the reason is printed)."""
     global EVENTS
     one = [{"seconds": seconds, "prompt": prompt}]
     if seconds < SPLIT_NEVER_UNDER:
         return one
-    messages = [{"role": "system", "content": SPLIT_PROMPT}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
+    system = SPLIT_PROMPT if shot_min == SHOT_MIN else SPLIT_PROMPT.replace("3 to 6 whole seconds each (4 to 6 preferred)", f"{shot_min} to {SHOT_MAX} whole seconds each")
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
     events, EVENTS = EVENTS, False
     try:
         client, sampling = role_settings(config, role)
         model = client.ensure_model(role, False)
         sampling = {**sampling, "max_tokens": 4000, "temperature": 0.2, "enable_thinking": False}
         text = answer_text(client.complete(model, messages, sampling))
-        shots = parse_shots(text, prompt, seconds)
+        shots = parse_shots(text, prompt, seconds, shot_min)
         problem = shot_problem(shots, plan_look(text)) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
                                                                 if seconds >= 10 else "")
         if problem:  # once more, told what was wrong; a second bad plan renders one shot
             print(f"Shots: asking again: {problem}")
             again = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
             text = answer_text(client.complete(model, again, sampling))
-            shots = parse_shots(text, prompt, seconds)
+            shots = parse_shots(text, prompt, seconds, shot_min)
             if (problem := shot_problem(shots, plan_look(text))) or len(shots) < 2:
                 print(f"Shots: the second plan can't be used either ({problem or 'no shots'}), rendering one shot")
                 shots = one
@@ -5228,7 +5235,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f))
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {})))
     extras = ([*extras[0], *video_tools], {**extras[1], **video_handlers}, extras[2] + ("" if "generate_video" in purpose_drops(purpose, "chat") else video_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
@@ -7148,7 +7155,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
     tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f))  # the lead's only
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {})))  # the lead's only
     tools, note = tools + video_tools, note + ("" if purpose and "generate_video" in purpose_drops(purpose, "code") else video_note)
     handlers.update(video_handlers)
     if asked_to_start(request):
@@ -8097,7 +8104,7 @@ def _run() -> int:
         CHAT_MODE = True  # the model stays loaded: the launcher's video queue moves it off the GPU
         ask = json.loads(load_text(args.split_video))
         shots = split_video_prompt(json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"),
-                                   str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24))
+                                   str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24), int(ask.get("shotMin") or SHOT_MIN))
         print(json.dumps({"shots": shots}))
         return 0
     if args.api_target:
