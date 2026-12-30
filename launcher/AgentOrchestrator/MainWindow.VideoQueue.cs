@@ -415,7 +415,10 @@ public partial class MainWindow
             forChat |= failed.Any(v => v.Waited);
             SetVideoState(0, cancelled ? "Cancelled" : "Failed: " + error.Message);
             if (!cancelled)
+            {
+                VideoError = error.Message;
                 Log($"Video generation failed: {error.Message}");
+            }
             if (cancelled && srv is not null)
                 try { await runner.InterruptAsync(srv); } // Desktop's server goes on rendering otherwise
                 catch (Exception y) { Log($"Video: ComfyUI's interrupt failed: {y.Message}"); }

@@ -34,14 +34,21 @@ test('setupView: no engine installs, missing models download (or ask for the tok
 });
 
 test('stageView: busy shows the status and percent; a job seen running that has ended is done; setup shows its own words', () => {
-  assert.deepEqual(stageView({ busy: true, percent: 41.6, status: 'Sampling' }, false), { mode: 'busy', text: 'Sampling', pct: '42%' });
+  assert.deepEqual(stageView({ busy: true, percent: 41.6, status: 'Sampling' }, false), { mode: 'busy', text: 'Sampling', pct: '42%', bar: 41.6 });
   assert.equal(stageView({ busy: false }, true).mode, 'done');
   assert.equal(stageView({ busy: false }, false).mode, 'none');
-  assert.deepEqual(stageView({ busy: false, setup: { running: true, percent: 10, text: 'Downloading' } }, false), { mode: 'setup', text: 'Downloading', pct: '10%' });
+  assert.deepEqual(stageView({ busy: false, setup: { running: true, percent: 10, text: 'Downloading' } }, false), { mode: 'setup', text: 'Downloading', pct: '10%', bar: 10 });
+});
+
+test('stageView: a failed video shows its error as a red card until it is closed or a video starts; the bar runs 0 to 100', () => {
+  assert.deepEqual(stageView({ busy: false, error: 'The shot plan failed: shot 3 repeats' }, true), { mode: 'error', text: 'The shot plan failed: shot 3 repeats' });
+  assert.deepEqual(stageView({ busy: false, error: 'ComfyUI stopped answering' }, false), { mode: 'error', text: 'ComfyUI stopped answering' });
+  assert.equal(stageView({ busy: true, percent: 150, status: 'x', error: 'old' }, false).bar, 100);
+  assert.equal(stageView({ busy: true, status: 'Planning shots…' }, false).bar, 0);
 });
 
 test("the stage shows ComfyUI's step and percent; a finished job's video (new in the gallery) goes on the stage", () => {
-  assert.deepEqual(stageView({ busy: true, percent: 37.5, status: 'Load Diffusion Model · Step 3/8' }, false), { mode: 'busy', text: 'Load Diffusion Model · Step 3/8', pct: '38%' });
+  assert.deepEqual(stageView({ busy: true, percent: 37.5, status: 'Load Diffusion Model · Step 3/8' }, false), { mode: 'busy', text: 'Load Diffusion Model · Step 3/8', pct: '38%', bar: 37.5 });
   const old = { path: 'C:\\v\\old.mp4' }, made = { path: 'C:\\v\\new.mp4', url: '/api/videos/file?path=new' };
   assert.equal(newVideo([old], [made, old]), made);
   assert.equal(newVideo([old], [old]), null);
@@ -186,5 +193,5 @@ test('the first frame thumbnail is a blob: URL (the CSP allows blob: pictures, n
   const js = fs.readFileSync(new URL('../js/videos.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(js, /\$\('#viddropthumb'\)\.src = thumb = URL\.createObjectURL\(file\)/);
   assert.doesNotMatch(js, /\$\('#viddropthumb'\)\.src = frame/);
-  assert.equal(js.match(/if \(thumb\) URL\.revokeObjectURL\(thumb\)/g)?.length, 2);
+  assert.equal(js.match(/if \(thumb\) URL\.revokeObjectURL\(thumb\)/g)?.length, 3); // a file replaced, removed, or the saved first frame shown in its place
 });

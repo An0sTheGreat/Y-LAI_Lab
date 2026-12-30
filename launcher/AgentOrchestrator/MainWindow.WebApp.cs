@@ -456,6 +456,7 @@ public partial class MainWindow
             ("GET", "/api/videos/file") => WebVideosFile(query.GetValueOrDefault("path"), query.GetValueOrDefault("download") == "1"),
             ("POST", "/api/videos/generate") => await Dispatcher.InvokeAsync(() => WebVideosGenerate(WebBody(body))),
             ("POST", "/api/videos/cancel") => await Dispatcher.InvokeAsync(WebVideosCancel),
+            ("POST", "/api/videos/dismiss") => await Dispatcher.InvokeAsync(WebVideosDismiss),
             ("POST", "/api/videos/unqueue") => await Dispatcher.InvokeAsync(() => WebVideosUnqueue(WebBody(body))),
             ("POST", "/api/videos/setup") => await Dispatcher.InvokeAsync(() => WebVideosSetup(WebBody(body))),
             ("POST", "/api/videos/delete") => await Dispatcher.InvokeAsync(() => WebVideosDelete(WebBody(body))),

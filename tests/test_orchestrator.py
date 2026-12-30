@@ -3322,10 +3322,35 @@ class ChatTests(unittest.TestCase):
                    "in under a second, a blur with a blazing light trail, and slams into the mountain range. The camera remains locked behind his shoulder.", "sound": "An explosion."}]})
 
     def test_a_shot_that_restarts_the_last_shots_motion_in_new_words_is_asked_again(self):
-        with patch("sys.stdout", new_callable=io.StringIO) as out:
-            shots = self._plan(self.SPHERE_AGAIN, 15, 24, 5)
-        self.assertIn("asking again: shot 3 starts the motion shot 2 ended on again", out.getvalue())
-        self.assertEqual(len(shots), 1)  # the same plan twice: rendered whole
+        asks = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asks.append(messages); return {"content": ChatTests.SPHERE_AGAIN}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                self.assertRaises(orchestrator.ShotPlanError) as failed:
+            orchestrator.split_video_prompt({}, "planner", "orig", 15, 24, 5)  # never one 15 s shot: H3 crashed on it
+        self.assertIn("asking again (1 of 3): shot 3 starts the motion shot 2 ended on again", out.getvalue())
+        self.assertEqual(len(asks), 4)  # the plan and three tries more
+        self.assertIn("shot 3 starts the motion shot 2 ended on again", str(failed.exception))
+        # the planner is shown the two sentences, so it knows what to change
+        self.assertIn('"The sphere crosses the whole valley in under a second', asks[1][-1]["content"])
+        self.assertIn('"The sphere is now a blazing streak crossing the valley toward the mountains."', asks[1][-1]["content"])
+
+    def test_a_plan_fixed_on_the_last_try_is_used(self):
+        fixed = json.loads(self.SPHERE_AGAIN)
+        fixed["shots"][2]["action"] = "Behind his shoulder, the sphere is already nearly at the mountains. At once it slams into the range and explodes."
+        replies = iter([self.SPHERE_AGAIN] * 3 + [json.dumps(fixed)])
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): return {"content": next(replies)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(len(orchestrator.split_video_prompt({}, "planner", "orig", 15, 24, 5)), 3)
+
+    def test_a_repeated_action_is_quoted_to_the_planner(self):
+        head = "Anime style. A warrior in a red cloak in rainy ruins. "
+        again = [{"seconds": 5, "prompt": head + "He raises his sword; a sphere of lightning swells above it."},
+                 {"seconds": 5, "prompt": head + "He raises his sword; a sphere of lightning swells above it. Then he hurls it."}]
+        self.assertIn('("a sphere of lightning swells above it.")', orchestrator.shot_problem(again, head.strip()))
 
     def test_a_shot_that_picks_the_motion_up_where_it_is_passes(self):
         plan = json.loads(self.SPHERE_AGAIN)
@@ -3385,11 +3410,12 @@ class ChatTests(unittest.TestCase):
     def test_parse_shots_one_item_keeps_the_original_prompt(self):
         self.assertEqual(orchestrator.parse_shots('[{"seconds":8,"prompt":"rewritten"}]', "orig", 8), [{"seconds": 8, "prompt": "orig"}])
 
-    def test_split_video_prompt_skips_short_videos_and_survives_failure(self):
+    def test_split_video_prompt_skips_short_videos_and_fails_with_the_planner(self):
         with patch.object(orchestrator, "role_settings", side_effect=AssertionError("no model call under 6 s")):
             self.assertEqual(orchestrator.split_video_prompt({}, "planner", "p", 5, 24), [{"seconds": 5, "prompt": "p"}])
-        with patch.object(orchestrator, "role_settings", side_effect=orchestrator.WorkflowError("down")):
-            self.assertEqual(orchestrator.split_video_prompt({}, "planner", "p", 12, 24), [{"seconds": 12, "prompt": "p"}])
+        with patch.object(orchestrator, "role_settings", side_effect=orchestrator.WorkflowError("down")), \
+                self.assertRaisesRegex(orchestrator.ShotPlanError, "the shot planner failed: down"):
+            orchestrator.split_video_prompt({}, "planner", "p", 12, 24)  # never one 12 s shot of the prompt
 
     def test_split_video_prompt_asks_the_role_model(self):
         seen = []

@@ -1320,6 +1320,13 @@ body.vbig #view-videos .vidview { grid-column: 2; grid-row: 1; min-height: 0; di
   background: var(--deep); border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; }
 body.vbig #view-videos .vidview:has(> #vidstage[hidden]):has(> #vidmain[hidden])::after { content: "Generated videos appear here"; margin: auto; color: var(--muted); font-size: 13px; } /* empty, as the desktop's stage */
 body.vbig #vidstage { flex: none; margin: 0; }
+/* the stage card: the whole render's progress along its foot, in the accent; a failed video's card is red until its ✕ */
+#vidstage { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#vidstage > b { flex: 1 1 auto; min-width: 0; }
+#vidbar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); transition: width .6s ease; }
+#vidstage.err { background: color-mix(in srgb, #e5484d 14%, var(--card, var(--deep))); border-color: color-mix(in srgb, #e5484d 55%, transparent); }
+#vidstage.err > b { color: #ff8a8d; font-weight: 600; }
+#viddismiss { margin-left: auto; }
 body.vbig #vidmain { flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; }
 body.vbig #vidmain video { flex: 1; min-height: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; background: none; }
 @media (orientation: portrait) {

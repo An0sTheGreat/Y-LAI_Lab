@@ -536,13 +536,18 @@ public partial class MainWindow
             if (during != (0, false, true) || fake.Prompts.Count != before + 3)
                 return Fail($"a run waits for a plan: during the plan prompts {during.Item1}, on GPU {during.Item2}, busy {during.Item3}; after {fake.Prompts.Count - before}");
 
-            // split fails: one shot of the original prompt, capped at 20 s
+            // split fails: the video fails (never one long shot of the prompt: H3 crashed on it), and the web app's red card says why
             planError = new ComfyException("no model");
             before = fake.Prompts.Count;
-            await EnqueuePlannedVideoAsync(Job("fails", 25, 14), false);
+            string? why = null;
+            try { await EnqueuePlannedVideoAsync(Job("fails", 25, 14), false); }
+            catch (ComfyException x) { why = x.Message; }
             await Idle();
-            if (fake.Prompts.Count != before + 1 || Seconds(fake.Prompts[^1]) != 20 || (string?)fake.Prompts[^1]["398:376"]?["inputs"]?["value"] != "fails")
-                return Fail($"split fails: prompts {fake.Prompts.Count - before}, seconds {Seconds(fake.Prompts[^1])}");
+            if (fake.Prompts.Count != before || why != "The shot plan failed: no model" || VideoError != why || (WebVideosStatus().Item2.GetType().GetProperty("error")?.GetValue(WebVideosStatus().Item2) as string) != why)
+                return Fail($"split fails: prompts {fake.Prompts.Count - before}, error {why}, card {VideoError}");
+            WebVideosDismiss();
+            if (VideoError is not null)
+                return Fail("split fails: the red card's ✕ leaves the error");
             return true;
         }
         finally

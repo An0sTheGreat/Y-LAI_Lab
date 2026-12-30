@@ -17,16 +17,19 @@ public partial class MainWindow
     private CancellationTokenSource _planCts = new(); // CancelVideos cancels and replaces it
     private bool _planning; // a plan's text model may be on the GPU
     private int _plans; // jobs waiting to plan or planning
+    internal string? VideoError; // the last video's failure, for the web app's red card: until it is closed (POST /api/videos/dismiss) or a video starts
 
     // The tab's and the web app's videos: with "Split long videos into shots" on, a video of SplitNeverUnder s or more rendered on this
     // PC is planned first (the chat worker's model, engine --split-video), after any video holding the GPU hands it back; a plan of
-    // one shot or a failed one renders the prompt whole, at most MaxSeconds. Chats plan in the engine (orchestrator.video_gen_extras).
+    // one shot renders the prompt whole, at most MaxSeconds, and a failed plan fails the video (one long shot crashed H3). Chats plan in
+    // the engine (orchestrator.video_gen_extras).
     // One plan at a time, and never beside a GPU run: a run waits while _planning (RunVideoSegmentAsync, StartImageServerAsync).
     // Cancel (CancelVideos) ends the jobs waiting to plan or planning too; they count as busy meanwhile.
     // MiniMax H3 (rendered here) is planned whatever the split: the planner rewrites the prompt into H3's own format (orchestrator.h3_shots),
     // a one-shot video as VideoJob.Sent; a saved rewrite of the same prompt and length is reused while "Plan the shots again" is off.
     internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default)
     {
+        VideoError = null;
         var h3 = _settings.VideoGen.Model == VideoGen.MiniMaxH3 && !VideoOnPrimary;
         var split = _settings.VideoGen.SplitShots && job.Seconds >= VideoGen.SplitNeverUnder && !VideoOnPrimary;
         if (!split && !h3)
@@ -81,7 +84,15 @@ public partial class MainWindow
             return await EnqueueVideo(job with { Shots = shots, Seconds = Math.Min(shots.Sum(s => s.Seconds), VideoGen.MaxSplitSeconds) }, forChat);
         if (h3 && shots is [{ } one] && one.Prompt != job.Prompt)
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = one.Prompt }, forChat);
-        Log((split ? "Shots: planning failed, rendering one shot: " : "Shots: H3's prompt couldn't be written, sending it as typed: ") + why);
+        if (split)
+        {
+            var failed = "The shot plan failed: " + why;
+            Log("Shots: " + failed);
+            VideoError = failed;
+            SetVideoState(0, "Failed: " + failed);
+            throw new ComfyException(failed);
+        }
+        Log("Shots: H3's prompt couldn't be written, sending it as typed: " + why);
         return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
     }
 
@@ -130,6 +141,8 @@ public partial class MainWindow
                 Log(line); // the engine's "Shots: …" lines
             var last = lines.LastOrDefault(l => l.StartsWith('{')) ?? throw new ComfyException((await errors).Trim() is { Length: > 0 } e ? e.Split('\n')[^1] : $"the engine exited {p.ExitCode}");
             using var doc = JsonDocument.Parse(last);
+            if (doc.RootElement.TryGetProperty("error", out var failed) && failed.GetString() is { Length: > 0 } why)
+                throw new ComfyException(why); // the planner's plans couldn't be used (orchestrator.ShotPlanError)
             return ReadShots(doc.RootElement, h3.Length > 0 ? 1 : 2) ?? [];
         }
         finally

@@ -84,7 +84,7 @@ public partial class MainWindow
     // setup: an install, model download or Sage Attention in progress (the tab's runner), with its bar and words.
     private (int, object) WebVideosStatus() => (200, new
     {
-        busy = VideoBusy, percent = VideoState.Percent, status = VideoState.Status,
+        busy = VideoBusy, percent = VideoState.Percent, status = VideoState.Status, error = VideoBusy ? null : VideoError,
         queue = VideoQueue.Select((v, i) => new { index = i, prompt = v.Job.Prompt, seed = v.Job.Seed }).ToList(),
         setup = new { running = _vidSetupCts is not null, percent = _vidProgress?.Value ?? 0, text = _vidSetupCts is not null ? _vidStatus?.Text ?? "" : "" },
     });
@@ -151,6 +151,12 @@ public partial class MainWindow
         var job = EnqueuePlannedVideoAsync(new VideoJob(prompt, negative, frame, seconds, fps, seed, aspect, megapixels), false);
         _ = job.ContinueWith(t => Log($"Video generation from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted); // the status shows it; observed here
         return (200, new { queued = 1 });
+    }
+
+    private (int, object) WebVideosDismiss()
+    {
+        VideoError = null; // the red card's ✕
+        return (200, new { ok = true });
     }
 
     private (int, object) WebVideosCancel()

@@ -67,12 +67,14 @@ export function setupView({ engine, missing = [], tokenNeeded = false }) {
     : { show: 'models', text: `${missing.length} model files to download (${size}).` };
 }
 
-// The stage card from /api/videos/status: 'busy' (the status text and percentage), 'setup' (a step's own words), 'done' (a job seen
-// running here has ended) or 'none'.
+// The stage card from /api/videos/status: 'busy' (the status text and percentage), 'setup' (a step's own words), 'error' (the last
+// video's failure, a red card until its ✕ or the next video), 'done' (a job seen running here has ended) or 'none'. bar: the whole
+// render's 0..100 (every shot), for the line along the card's foot.
 export function stageView(st, sawBusy) {
-  const pct = p => typeof p === 'number' ? Math.round(Math.min(100, Math.max(0, p))) + '%' : '';
-  if (st?.busy) return { mode: 'busy', text: st.status || '', pct: pct(st.percent) };
-  if (st?.setup?.running) return { mode: 'setup', text: st.setup.text || '', pct: pct(st.setup.percent) };
+  const bar = p => typeof p === 'number' ? Math.min(100, Math.max(0, p)) : 0, pct = p => typeof p === 'number' ? Math.round(bar(p)) + '%' : '';
+  if (st?.busy) return { mode: 'busy', text: st.status || '', pct: pct(st.percent), bar: bar(st.percent) };
+  if (st?.setup?.running) return { mode: 'setup', text: st.setup.text || '', pct: pct(st.setup.percent), bar: bar(st.setup.percent) };
+  if (st?.error) return { mode: 'error', text: st.error };
   return { mode: sawBusy ? 'done' : 'none' };
 }
 // The video a finished job saved: the newest in the gallery after that was not in it before; null when none is new.
@@ -309,9 +311,13 @@ if (typeof document !== 'undefined') {
     const v = stageView(st, sawBusy);
     card.hidden = v.mode === 'none';
     if (v.mode === 'none') return;
+    card.classList.toggle('err', v.mode === 'error');
     $('#vidstatus').textContent = v.mode === 'done' ? 'Done' : v.text;
     $('#vidpct').textContent = v.pct || '';
     $('#vidpct').hidden = !v.pct;
+    $('#viddismiss').hidden = v.mode !== 'error';
+    $('#vidbar').hidden = v.bar === undefined;
+    $('#vidbar').style.width = (v.bar || 0) + '%';
   }
 
   function drawQueue(queue) {
@@ -400,6 +406,7 @@ if (typeof document !== 'undefined') {
       $('#vidswitch').addEventListener('change', () => { view.dataset.vview = $('#vidswitch').dataset.value; view.classList.remove('vopen'); });
       $('#vidqueued').addEventListener('click', () => { $('#vidqueue').hidden = !$('#vidqueue').hidden; });
       $('#vidcancel').addEventListener('click', () => api.post('/api/videos/cancel').then(() => poll(gen), fail));
+      $('#viddismiss').addEventListener('click', () => { sawBusy = false; card.hidden = true; api.post('/api/videos/dismiss').then(() => poll(gen), fail); });
     },
     show,
   });

@@ -4825,16 +4825,16 @@ def motion_restarted(actions: list[str]) -> str:
     and HANDED_ON of the shorter one's with a sentence of the shot before. The 13:44 render's sphere "crossing the valley toward
     the mountains" at shot 2's end and shot 3's "crosses the whole valley ... slams into the mountain range" share 5 of 7."""
     stem = lambda w: next((w[:-len(x)] for x in ("ing", "es", "ed", "s") if w.endswith(x) and len(w) - len(x) >= 4), w)
-    lines = lambda text: [set() if re.search(r"\bcamera\b|^the sound\b", x, re.I)
-                          else {stem(w) for w in re.findall(r"[a-z]+", x.lower()) if len(w) > 3} - {"subject"}
-                          for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x.strip()]
+    lines = lambda text: [(x, set() if re.search(r"\bcamera\b|^the sound\b", x, re.I)
+                           else {stem(w) for w in re.findall(r"[a-z]+", x.lower()) if len(w) > 3} - {"subject"})
+                          for x in (y.strip() for y in re.split(r"(?<=[.!?])\s+", text.strip())) if x]
     for k in range(1, len(actions)):
         before = lines(actions[k - 1])
-        for a in lines(actions[k])[1:]:
-            for b in before:
+        for x, a in lines(actions[k])[1:]:
+            for y, b in before:
                 if a and b and len(a & b) >= 4 and len(a & b) >= HANDED_ON * min(len(a), len(b)):
-                    return (f"shot {k + 1} starts the motion shot {k} ended on again; pick it up where it is at the cut (\"already nearly "
-                            "there\"), never from its start, and go on at once")
+                    return (f"shot {k + 1} starts the motion shot {k} ended on again: shot {k + 1}'s \"{x}\" is shot {k}'s \"{y}\" once more; "
+                            "pick it up where it is at the cut (\"already nearly there\"), never from its start, and go on at once")
     return ""
 
 
@@ -4859,7 +4859,8 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
     for k in range(len(shots)):
         for j in range(k):
             if sentences[k] & sentences[j]:
-                return f"shot {k + 1} repeats an action of shot {j + 1}; each shot shows only its own beats, starting where the previous one ended"
+                return (f"shot {k + 1} repeats an action of shot {j + 1} (\"{min(sentences[k] & sentences[j])}\"); each shot shows only its own beats, "
+                        "starting where the previous one ended")
     if actions and (again := motion_restarted(actions)):
         return again
     words = lambda text: {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 3}
@@ -4868,6 +4869,13 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
         if len(sentence) > 25 and (w := words(sentence)) and len(w & held) < BEAT_KEPT * len(w):
             return f"the plan leaves out this beat of the original: \"{sentence}\"; put it in the shot where it happens, in the original's words"
     return ""
+
+
+PLAN_TRIES = 3  # asks again after a plan that can't be used; then the video fails (one long shot crashed H3)
+
+
+class ShotPlanError(WorkflowError):
+    """The shot planner wrote no usable plan: the video fails with this, never rendered as one long shot."""
 
 
 def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN,
@@ -4892,18 +4900,23 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         shots = parse_shots(text, prompt, seconds, shot_min, single)
         if h3 and not single and len(shots) == 1 and len(parse_shots(text, prompt, seconds, shot_min, True)) == 1 and plan_json(text).get("shots"):
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
-        problem = shot_problem(shots, plan_look(text), prompt, plan_actions(text)) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
-                                                                if seconds >= 10 and not single else "")
-        if problem:  # once more, told what was wrong; a second bad plan renders one shot
-            print(f"Shots: asking again: {problem}")
-            again = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
-            text = answer_text(client.complete(model, again, sampling))
+        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text)) if len(shots) > 1
+                         else "the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration" if seconds >= 10 and not single else "")
+        tries = 0
+        while (problem := check()) and tries < PLAN_TRIES:  # asked again, told what was wrong (the sentences, so it knows what to change)
+            tries += 1
+            print(f"Shots: asking again ({tries} of {PLAN_TRIES}): {problem}")
+            messages = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
+            text = answer_text(client.complete(model, messages, sampling))
             shots = parse_shots(text, prompt, seconds, shot_min, single)
-            if (problem := shot_problem(shots, plan_look(text), prompt, plan_actions(text))) or len(shots) < 2 - single:
-                print(f"Shots: the second plan can't be used either ({problem or 'no shots'}), rendering one shot")
-                shots = one
+        if problem:
+            raise ShotPlanError(f"the shot planner's plan couldn't be used after {PLAN_TRIES + 1} tries: {problem}")
+    except ShotPlanError:
+        raise
     except (WorkflowError, OSError, ValueError) as error:
-        print(f"Shots: planning failed, rendering one shot: {error}")
+        if not single:
+            raise ShotPlanError(f"the shot planner failed: {error}") from error
+        print(f"Shots: H3's prompt couldn't be written, sending it as typed: {error}")
         return one
     finally:
         EVENTS = events
@@ -8246,9 +8259,13 @@ def _run() -> int:
     if args.split_video:
         CHAT_MODE = True  # the model stays loaded: the launcher's video queue moves it off the GPU
         ask = json.loads(load_text(args.split_video))
-        shots = split_video_prompt(json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"),
-                                   str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24), int(ask.get("shotMin") or SHOT_MIN),
-                                   str(ask.get("h3") or ""), ask.get("split", True) is not False)
+        try:
+            shots = split_video_prompt(json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"),
+                                       str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24), int(ask.get("shotMin") or SHOT_MIN),
+                                       str(ask.get("h3") or ""), ask.get("split", True) is not False)
+        except ShotPlanError as failed:
+            print(json.dumps({"error": str(failed)}))  # the launcher fails the video with it
+            return 0
         print(json.dumps({"shots": shots}))
         return 0
     if args.api_target:
