@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Shot planning: each shot now ends on what the next one needs (the character large enough to keep his face, and an effect or projectile still in view), with one camera move per shot and no cut inside it. That replaces "end on a clear view of the character", which made a zoomed-out shot jump to a close-up with a new face. Every shot's sound now says "No music." unless your prompt names music, so the soundtrack doesn't change at each cut.
+
 ## 3fef3d2 — 2026-12-29
 ### Desktop App
 - The Video Generation tab has a Shot planner picker under "Split long videos into shots": the model that splits a long video into shots, for the tab, the phone and chats. It's the Lead unless you pick another worker; before, it was whichever worker the chat used.

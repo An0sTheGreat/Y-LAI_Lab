@@ -4656,10 +4656,13 @@ SPLIT_PROMPT = (
     "Each shot's \"action\" describes only that shot's own beats. A shot after the first starts where the previous one ended: name the subject's "
     "pose, place and facing at that moment and what is already on screen (an effect that has grown, a projectile in flight), "
     "and never show an earlier beat again: nothing is raised, charged or launched twice.\n"
-    "Every shot but the last ends on a clear, steady view of the subject, face and body visible and not hidden by light, smoke or "
-    "an effect, because the next shot is drawn from that last frame and redraws the subject from it.\n"
+    "The next shot is drawn from this shot's last frame and knows only what that frame shows, so a shot's action ends on what "
+    "the next one needs: the subject large enough to keep his face, and anything the next shot continues (an effect, a "
+    "projectile) still on screen. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
+    "move can't reach (a close-up at the end of a zoom out). Split where the original moves on, not in the middle of a camera move.\n"
     "Each shot's \"sound\" is one sentence: the same ambient sound in every shot (rain, wind, a crowd) and that shot's own sound "
-    "events, so the cuts sound continuous.\n"
+    "events, so the cuts sound continuous. Music: if the original names none, the sentence ends \"No music.\"; if it names "
+    "some, the same music in the same words in every shot.\n"
     "Write everything out in full; never shorten anything with \"...\".\n"
     'Reply with JSON only, no other text: {"look": "...", "shots": [{"seconds": 5, "action": "...", "sound": "..."}, ...]}. '
     'For one shot: {"look": "", "shots": [{"seconds": <the duration>, "action": "<the prompt unchanged>", "sound": ""}]}.')
