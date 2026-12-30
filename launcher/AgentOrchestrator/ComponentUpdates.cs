@@ -84,6 +84,12 @@ internal static class ComponentUpdates
         "llama" => $"https://github.com/{LlamaRepo}/releases", "pi" => $"https://github.com/{PiRepo}/releases", _ => null,
     };
 
+    // A release's notes as the dialog renders them: inline HTML turned into Markdown (HubLogic.CleanReadme), then images (logos,
+    // linked badges) dropped, since nothing in the dialog should fetch from the web.
+    internal static string NotesMarkdown(string body) =>
+        Regex.Replace(Regex.Replace(HubLogic.CleanReadme(body), @"\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)|!\[[^\]]*\]\([^)]*\)", ""),
+            @"\n(?:[ \t]*\n){2,}", "\n\n").Trim();
+
     // Unauthenticated, with the app's generic name as the User-Agent (GitHub requires one): no keys, nothing about the user.
     private static readonly HttpClient Http = CreateHttp();
     private static HttpClient CreateHttp()
@@ -275,6 +281,10 @@ internal static class ComponentUpdates
             if (!ok)
                 throw new InvalidOperationException($"ComponentUpdates self-test failed: {label}");
         }
+        var notes = NotesMarkdown("# Strata 0.2.45\n\n<p align=\"center\">\n  <picture>\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"d.svg\">\n    <img src=\"l.svg\" alt=\"Strata\" width=\"340\">\n  </picture>\n</p>\n\n" +
+            "<h3 align=\"center\">Run AI locally.</h3>\n\n<p align=\"center\">\n  <a href=\"https://r\"><img src=\"https://b.svg\" alt=\"v0.2.45\"></a>\n</p>\n\n## Highlights\n\n- **Fast** start");
+        Check(!notes.Contains('<') && !notes.Contains("svg") && notes.Contains("# Strata 0.2.45") && notes.Contains("Run AI locally.") && notes.Contains("- **Fast** start"),
+            $"release notes render without HTML or images: {notes}");
         static string Release(string tag, string date, string body, bool draft = false, bool prerelease = false) =>
             JsonSerializer.Serialize(new { tag_name = tag, published_at = date + "T09:00:00Z", draft, prerelease, body });
         var strata = "[" + string.Join(",",

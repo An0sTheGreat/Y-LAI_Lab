@@ -2214,7 +2214,7 @@ public partial class MainWindow
 
     private async Task<bool> StartImageServerAsync(List<string> context, CancellationToken ct)
     {
-        while (_videoOnGpu) // one GPU job at a time: a video holds it (MainWindow.VideoQueue.cs)
+        while (_videoOnGpu || _planning) // one GPU job at a time: a video holds it (MainWindow.VideoQueue.cs), or a shots plan's text model (MainWindow.VideoShots.cs)
         {
             ImageStatus("Waiting for the video to finish…", indeterminate: true);
             await Task.Delay(250, ct);

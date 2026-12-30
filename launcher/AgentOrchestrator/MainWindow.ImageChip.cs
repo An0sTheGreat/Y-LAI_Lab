@@ -278,17 +278,20 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(chats, "Chats can make videos");
         DockPanel.SetDock(chats, Dock.Right);
         chats.Click += (_, _) => { vs.ChatsCanMakeVideos = chats.IsChecked == true; VideoSettingsEdited(); RefreshExtras(); };
-        var model = new ComboBox { Tag = "ChatVideoModel", ItemsSource = VideoGen.ModelNames, SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var model = new ComboBox { Tag = "ChatVideoModel", ItemsSource = VideoGen.ModelNames, SelectedIndex = VideoGen.ModelIndex(vs.Model), HorizontalAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(model, "Video model");
         model.SelectionChanged += (_, _) =>
         {
-            var m = model.SelectedIndex == 1 ? VideoGen.Uncensored : "";
+            var m = VideoGen.ModelId(model.SelectedIndex);
             if (m == vs.Model)
                 return;
-            vs.Model = m;
+            (vs.Model, vs.TextEncoder) = (m, ""); // a model starts on its recommended encoder
             VideoSettingsEdited(); // the tab shows it, and its checklist
             RefreshExtras(); // ready or not with this model's files
         };
+        var twos = new CheckBox { Content = "Anime timing (on 2s)", Tag = "ChatVideoOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
+        twos.SetResourceReference(ForegroundProperty, "TextPrimary");
+        twos.Click += (_, _) => { vs.OnTwos = twos.IsChecked == true; VideoSettingsEdited(); };
         var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
         var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSeconds, TickFrequency = 1, IsSnapToTickEnabled = true,
             IsMoveToPointEnabled = true, Value = vs.Seconds, VerticalAlignment = VerticalAlignment.Center };
@@ -305,7 +308,8 @@ public partial class MainWindow
         void ShowVideo() // the tab (or this column) changed them
         {
             chats.IsChecked = vs.ChatsCanMakeVideos;
-            model.SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0;
+            twos.IsChecked = vs.OnTwos;
+            model.SelectedIndex = VideoGen.ModelIndex(vs.Model);
             duration.Value = vs.Seconds;
             durationText.Text = $"{vs.Seconds} s";
             showQuality();

@@ -17,14 +17,33 @@ namespace AgentOrchestrator;
 // the gallery (<data>\videos\*.mp4, each with its settings as <name>.json) on the right.
 public partial class MainWindow
 {
-    private TextBlock _vidBand = null!, _vidEngineText = null!, _vidModelsText = null!, _vidFirstText = null!, _vidStatus = null!, _vidVramHint = null!;
+    private TextBlock _vidBand = null!, _vidEngineText = null!, _vidFirstText = null!, _vidStatus = null!, _vidVramHint = null!;
+    private TextBlock _vidSourceText = null!, _vidMissingText = null!, _vidRtxNote = null!, _vidFirstHint = null!, _vidAspectLabel = null!;
+    private System.Windows.Shapes.Ellipse _vidSourceDot = null!;
+    private System.Windows.Shapes.Rectangle _vidFirstStroke = null!;
+    private StackPanel _vidFiles = null!, _vidSetup = null!, _vidFirstActs = null!;
+    private Border _vidFilesFoot = null!, _vidFirstIcon = null!;
+    private Image _vidFirstThumb = null!;
+    private Grid _vidFirstZone = null!;
+    private Action<bool>? _vidShowSetup, _vidFirstHover; // open the Source section; light the first-frame box while a picture is dragged over
+    private bool _vidNeededSetup; // the last refresh found this PC's setup missing something: the Source section opened by itself
     private TextBlock _vidQueueText = null!, _vidGalleryHead = null!, _vidPlaceholder = null!;
     private Button _vidInstall = null!, _vidDownload = null!, _vidGenerate = null!, _vidCancel = null!, _vidSage = null!, _vidPlay = null!;
     private FrameworkElement _vidTokenRow = null!;
     private PasswordBox _vidToken = null!;
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
-    private ComboBox _vidAspect = null!, _vidModel = null!;
+    private ComboBox _vidAspect = null!, _vidModel = null!, _vidEncoder = null!;
+
+    // The Text encoder picker: its labels for the model (its own marked recommended), the setting's choice selected.
+    private void ShowVideoEncoder()
+    {
+        var v = _settings.VideoGen;
+        var chosen = VideoGen.ModelsFor(v.Model, v.TextEncoder)[1];
+        _vidEncoder.ItemsSource = VideoGen.EncoderLabels(v.Model);
+        _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.EncodersFor(v.Model).ToList().IndexOf(chosen));
+    }
     private CheckBox _vidChats = null!;
+    private CheckBox _vidSplit = null!, _vidTwos = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
     private Slider _vidScrub = null!;
@@ -45,7 +64,8 @@ public partial class MainWindow
 
     // The Quality slider (AppSettings.VideoGen.Megapixels), the size it makes and the VRAM estimate against the card (the tab's and the chat
     // chip's). now: the duration, frame rate and source size the lines use. Show redraws it from the settings.
-    private (FrameworkElement Block, Action Show) VideoQualityBlock(string tag, Func<(int Seconds, int Fps, (int W, int H) Source)> now)
+    // meter: the tab's look (the concept): "Quality" and the size on one line, the slider, the estimate as a bar against the card, its line.
+    private (FrameworkElement Block, Action Show) VideoQualityBlock(string tag, Func<(int Seconds, int Fps, (int W, int H) Source)> now, bool meter = false)
     {
         var slider = new Slider { Tag = tag, Minimum = VideoGen.MinMegapixels, Maximum = VideoGen.MaxMegapixels, TickFrequency = 0.05, IsSnapToTickEnabled = true,
             SmallChange = 0.05, LargeChange = 0.25, IsMoveToPointEnabled = true, Value = _settings.VideoGen.Megapixels, VerticalAlignment = VerticalAlignment.Center,
@@ -57,6 +77,13 @@ public partial class MainWindow
         var vram = new TextBlock { Tag = tag + "Vram", FontSize = 11.5, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         vram.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         DockPanel.SetDock(dot, Dock.Left);
+        var fill = new Border { CornerRadius = new CornerRadius(3) };
+        var track = new Border { CornerRadius = new CornerRadius(3) };
+        track.SetResourceReference(Border.BackgroundProperty, "Field");
+        var bar = new Grid { Height = 5, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed, Children = { track, fill } };
+        bar.ColumnDefinitions.Add(new ColumnDefinition());
+        bar.ColumnDefinitions.Add(new ColumnDefinition());
+        Grid.SetColumnSpan(track, 2);
         void Show()
         {
             var (seconds, fps, source) = now();
@@ -69,9 +96,12 @@ public partial class MainWindow
             var total = VideoTotalGb();
             var band = VideoGen.VramBand(estimate, total);
             vram.Text = total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : "") : $"≈ {estimate:0.0} GB VRAM";
-            dot.Visibility = band.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            dot.Visibility = band.Length > 0 && !meter ? Visibility.Visible : Visibility.Collapsed;
             dot.Fill = (Brush)new BrushConverter().ConvertFromString(band switch { "red" => "#F87171", "amber" => "#F7C873", _ => "#6BCB77" })!;
             dot.Tag = band; // --video-smoke reads it
+            bar.Visibility = meter && band.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var share = Math.Clamp(estimate / Math.Max(total, 0.1), 0.02, 1);
+            (bar.ColumnDefinitions[0].Width, bar.ColumnDefinitions[1].Width, fill.Background) = (new GridLength(share, GridUnitType.Star), new GridLength(1 - share + 1e-6, GridUnitType.Star), dot.Fill);
         }
         slider.ValueChanged += (_, _) =>
         {
@@ -86,7 +116,12 @@ public partial class MainWindow
         if (!_gpuMemory.IsCompleted)
             _gpuMemory.ContinueWith(_ => Show(), TaskScheduler.FromCurrentSynchronizationContext());
         Show();
-        return (new StackPanel { Children = { slider, size, new DockPanel { Margin = new Thickness(0, 2, 0, 0), Children = { dot, vram } } } }, Show);
+        var vramLine = new DockPanel { Margin = new Thickness(0, meter ? 5 : 2, 0, 0), Children = { dot, vram } };
+        if (!meter)
+            return (new StackPanel { Children = { slider, size, vramLine } }, Show);
+        var label = new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 8, 0) };
+        (size.Margin, size.VerticalAlignment, label.VerticalAlignment) = (new Thickness(0), VerticalAlignment.Bottom, VerticalAlignment.Bottom);
+        return (new StackPanel { Children = { new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 2), Children = { label, size } }, slider, bar, vramLine } }, Show);
     }
 
     // The source the size line scales: the first frame's own size (read from the file), else the aspect's.
@@ -163,126 +198,436 @@ public partial class MainWindow
             return b;
         }
         TextBox Field(string tag, string tip = "") => new() { Tag = tag, ToolTip = tip.Length > 0 ? tip : null, Height = 32, Padding = new Thickness(10, 0, 10, 0), VerticalContentAlignment = VerticalAlignment.Center };
-        var radius = (CornerRadius)FindResource("ControlRadius");
-        Border Section(UIElement child, bool band = false, bool last = false)
+        // The card, as the concept (docs/concepts/video-gen-left-column-concept.html): Source, Prompt, First frame, Shot, Look, Options and
+        // Advanced, each a section with its label; Generate at the foot, always in view
+        Border Section(UIElement child, bool last = false)
         {
-            var b = new Border { Child = child, Padding = new Thickness(18, band ? 6 : 10, 18, band ? 6 : 10), BorderThickness = new Thickness(0, 0, 0, last ? 0 : 1) };
+            var b = new Border { Child = child, Padding = new Thickness(18, 14, 18, 14), BorderThickness = new Thickness(0, 0, 0, last ? 0 : 1) };
             b.SetResourceReference(Border.BorderBrushProperty, "Border");
-            if (band)
-                b.Background = new SolidColorBrush(Color.FromArgb(0x26, 0, 0, 0));
             return b;
         }
+        TextBlock Chevron()
+        {
+            var t = Muted("›", 14);
+            (t.RenderTransformOrigin, t.RenderTransform, t.VerticalAlignment) = (new Point(0.5, 0.5), new RotateTransform(), VerticalAlignment.Center);
+            return t;
+        }
+        // a fold: a chevron and its words that show or hide a panel; the words can change (the negative prompt's count)
+        (Button Toggle, TextBlock Words, Action<bool> Show) Fold(string text, string tag, FrameworkElement panel, bool head = false)
+        {
+            var chev = Chevron();
+            var words = head ? Head(text, 0) : Muted(text, 12);
+            (words.VerticalAlignment, words.Margin, words.TextWrapping) = (VerticalAlignment.Center, new Thickness(6, 0, 0, 0), TextWrapping.NoWrap);
+            var b = new Button { Tag = tag, Style = (Style)FindResource("BareButton"), HorizontalAlignment = HorizontalAlignment.Left, Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { chev, words } } };
+            void Show(bool show)
+            {
+                panel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                ((RotateTransform)chev.RenderTransform).Angle = show ? 90 : 0;
+            }
+            b.Click += (_, _) => Show(panel.Visibility != Visibility.Visible);
+            return (b, words, Show);
+        }
+        // a setup row: its name in a 110 px column, the control beside it
+        Grid Row(string label, UIElement control, bool top = false)
+        {
+            var l = Muted(label, 12);
+            (l.VerticalAlignment, l.Margin) = (top ? VerticalAlignment.Top : VerticalAlignment.Center, new Thickness(0, top ? 6 : 0, 8, 0));
+            var g = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            Grid.SetColumn(control, 1);
+            g.Children.Add(l);
+            g.Children.Add(control);
+            return g;
+        }
 
-        // MODEL INFO band: what is missing (engine, models) or ready, with the card's RTX 50-series note
+        // 1. SOURCE: one line (the model, its text encoder, where it renders and whether it is ready) that opens to the model, the text
+        // encoder, the engine and the model files; it opens by itself when this PC's setup is missing something
+        _vidSourceDot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        _vidSourceText = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Tag = "VideosSourceText" };
         _vidBand = Muted("", 11.5);
-        _vidBand.Tag = "VideosBand";
-        var bandHead = Head("Model info", 0);
-        bandHead.Margin = new Thickness(0, 0, 12, 0);
-        DockPanel.SetDock(bandHead, Dock.Left);
-        var band = Section(new DockPanel { Children = { bandHead, _vidBand } }, band: true);
-        band.CornerRadius = new CornerRadius(radius.TopLeft, radius.TopRight, 0, 0);
-
-        // MODEL: LTX 2.5, the engine line (Install / Use another folder), the model checklist (Download missing), the token row once refused
+        (_vidBand.Tag, _vidBand.TextWrapping, _vidBand.TextTrimming) = ("VideosBand", TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
+        var where = new Border { Child = _vidBand, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(20), Padding = new Thickness(10, 2, 10, 3), Margin = new Thickness(10, 0, 8, 0), MaxWidth = 300, VerticalAlignment = VerticalAlignment.Center };
+        where.SetResourceReference(Border.BorderBrushProperty, "Border");
+        var sourceChev = Chevron();
+        DockPanel.SetDock(_vidSourceDot, Dock.Left);
+        DockPanel.SetDock(sourceChev, Dock.Right);
+        DockPanel.SetDock(where, Dock.Right);
+        var sourceRow = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, Focusable = true, Tag = "VideosSource", FocusVisualStyle = null,
+            ToolTip = "The video model, text encoder, engine and model files", Child = new DockPanel { Children = { _vidSourceDot, sourceChev, where, _vidSourceText } } };
         _vidEngineText = Muted("", 11.5);
-        _vidEngineText.VerticalAlignment = VerticalAlignment.Center;
+        (_vidEngineText.VerticalAlignment, _vidEngineText.TextWrapping, _vidEngineText.TextTrimming) = (VerticalAlignment.Center, TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
         _vidInstall = Small("Install video engine", "VideosInstall", InstallVideoEngineAsync);
-        var useFolder = Small("Use another ComfyUI folder…", "VideosUseFolder", () => { UseVideoFolder(); return Task.CompletedTask; });
+        var useFolder = Small("Use another folder…", "VideosUseFolder", () => { UseVideoFolder(); return Task.CompletedTask; });
+        useFolder.ToolTip = "Use another ComfyUI folder";
         var engineButtons = new StackPanel { Orientation = Orientation.Horizontal, Children = { _vidInstall, useFolder } };
         DockPanel.SetDock(engineButtons, Dock.Right);
-        _vidModelsText = Muted("", 11.5);
-        _vidModelsText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x66, 0x7A));
-        _vidModelsText.Tag = "VideosModels";
+        // the model files: each with ✓ or ✕ and its size; Download missing under them while any is missing
+        _vidFiles = new StackPanel { Tag = "VideosModels" };
+        _vidMissingText = Muted("", 12);
+        _vidMissingText.VerticalAlignment = VerticalAlignment.Center;
         _vidDownload = Small("Download missing", "VideosDownload", DownloadVideoModelsAsync);
-        _vidDownload.VerticalAlignment = VerticalAlignment.Top;
         DockPanel.SetDock(_vidDownload, Dock.Right);
+        _vidFilesFoot = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(12, 8, 8, 4), Margin = new Thickness(0, 4, 0, 0), Child = new DockPanel { Children = { _vidDownload, _vidMissingText } } };
+        _vidFilesFoot.SetResourceReference(Border.BorderBrushProperty, "Border");
+        var filesBox = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(0, 4, 0, 4), Child = new StackPanel { Children = { _vidFiles, _vidFilesFoot } } };
+        filesBox.SetResourceReference(Border.BackgroundProperty, "Field");
+        filesBox.SetResourceReference(Border.BorderBrushProperty, "Border");
         _vidToken = new PasswordBox { Tag = "VideosToken", Width = 200, Height = 28, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "A Hugging Face access token (read): saved encrypted on this PC, never shown again" };
         var licence = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Margin = new Thickness(0, 0, 8, 0) };
         var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("accept the licence")) { NavigateUri = new Uri("https://huggingface.co/" + VideoGen.ModelRepo) };
         link.RequestNavigate += (_, e) => Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
         licence.Inlines.AddRange(new System.Windows.Documents.Inline[] { new System.Windows.Documents.Run("Hugging Face refused the download: "), link, new System.Windows.Documents.Run(", then paste a token") });
         var saveToken = Small("Save", "VideosSaveToken", SaveVideoTokenAsync);
-        _vidTokenRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed, Children = { licence, _vidToken, saveToken } };
+        _vidTokenRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed, Children = { licence, _vidToken, saveToken } };
         // LTX 2.5 or the uncensored merge: this PC's renders use it; its files are the checklist
-        _vidModel = new ComboBox { Tag = "VideosModel", Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 300,
-            ItemsSource = VideoGen.ModelNames, ToolTip = "Image or text to video, with sound",
-            SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0 };
+        _vidModel = new ComboBox { Tag = "VideosModel", ItemsSource = VideoGen.ModelNames, ToolTip = "Image or text to video, with sound",
+            SelectedIndex = VideoGen.ModelIndex(_settings.VideoGen.Model) };
         _vidModel.SelectionChanged += (_, _) =>
         {
-            var model = _vidModel.SelectedIndex == 1 ? VideoGen.Uncensored : "";
+            var model = VideoGen.ModelId(_vidModel.SelectedIndex);
             if (model == _settings.VideoGen.Model)
                 return;
-            _settings.VideoGen.Model = model;
+            (_settings.VideoGen.Model, _settings.VideoGen.TextEncoder) = (model, ""); // a model starts on its recommended encoder
+            ShowVideoEncoder();
             VideoSettingsEdited(); // the chat chip's video column shows it
             RefreshVideoSetup();
             RefreshExtras();
         };
-        var modelSection = Section(Inline("Model", new StackPanel
+        // the text encoder: the model's recommended one ("" in the settings) or the other model's
+        _vidEncoder = new ComboBox { Tag = "VideosEncoder", ToolTip = "The text model that reads the prompt. Each video model has a recommended one; picking a model goes back to it." };
+        System.Windows.Automation.AutomationProperties.SetName(_vidEncoder, "Text encoder");
+        ShowVideoEncoder();
+        _vidEncoder.SelectionChanged += (_, _) =>
         {
-            Children =
-            {
-                _vidModel,
-                new DockPanel { Children = { engineButtons, _vidEngineText } },
-                new DockPanel { Margin = new Thickness(0, 6, 0, 0), Children = { _vidDownload, _vidModelsText } },
-                _vidTokenRow,
-            },
-        }));
-
-        // PROMPTS: positive and negative side by side, as Images
-        TextBox PromptBox(string tag) => new() { Tag = tag, Padding = new Thickness(10, 4, 10, 4), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top };
-        DockPanel PromptCell(string label, TextBox box)
+            if (_vidEncoder.SelectedIndex < 0)
+                return;
+            var encoders = VideoGen.EncodersFor(_settings.VideoGen.Model);
+            if (_vidEncoder.SelectedIndex >= encoders.Count)
+                return;
+            var chosen = encoders[_vidEncoder.SelectedIndex];
+            var encoder = chosen == VideoGen.RecommendedEncoder(_settings.VideoGen.Model) ? "" : chosen.Name;
+            if (encoder == _settings.VideoGen.TextEncoder)
+                return;
+            _settings.VideoGen.TextEncoder = encoder;
+            VideoSettingsEdited();
+            RefreshVideoSetup(); // the checklist follows the encoder
+            RefreshExtras();
+        };
+        _vidRtxNote = Muted("The LTX 2.5 model file is made for RTX 50-series cards.", 11.5);
+        _vidRtxNote.Margin = new Thickness(0, 10, 0, 0);
+        _vidSetup = new StackPanel { Visibility = Visibility.Collapsed, Tag = "VideosSetup", Margin = new Thickness(0, 4, 0, 0), Children =
         {
-            var head = Head(label, 4);
-            DockPanel.SetDock(head, Dock.Top);
-            return new DockPanel { Children = { head, AttachPromptFade(box) } };
+            Row("Video model", _vidModel), Row("Text encoder", _vidEncoder), Row("Engine", new DockPanel { Children = { engineButtons, _vidEngineText } }),
+            Row("Model files", filesBox, top: true), _vidTokenRow, _vidRtxNote,
+        } };
+        void ShowSetup(bool show)
+        {
+            _vidSetup.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            ((RotateTransform)sourceChev.RenderTransform).Angle = show ? 90 : 0;
         }
+        _vidShowSetup = ShowSetup;
+        sourceRow.MouseLeftButtonUp += (_, _) => ShowSetup(_vidSetup.Visibility != Visibility.Visible);
+        sourceRow.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Space))
+                return;
+            e.Handled = true;
+            ShowSetup(_vidSetup.Visibility != Visibility.Visible);
+        };
+        var sourceSection = Section(new StackPanel { Children = { sourceRow, _vidSetup } });
+
+        // 2. PROMPT: one box; the negative prompt folds into its foot, which shows how many terms it holds and the prompt's word count
+        TextBox PromptBox(string tag) => new() { Tag = tag, Padding = new Thickness(12, 10, 12, 10), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalContentAlignment = VerticalAlignment.Top, BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 13.5 };
         _vidPrompt = PromptBox("VideosPrompt");
         _vidNegative = PromptBox("VideosNegative");
-        var promptsSection = Section(Pair(0, PromptCell("Positive prompt", _vidPrompt), PromptCell("Negative prompt", _vidNegative)));
+        (_vidNegative.MinHeight, _vidNegative.MaxHeight, _vidNegative.FontSize) = (58, 140, 13);
+        var negHead = Head("Negative", 0);
+        negHead.Margin = new Thickness(12, 8, 0, 0);
+        var negBorder = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed, Child = new StackPanel { Children = { negHead, _vidNegative } } };
+        negBorder.SetResourceReference(Border.BorderBrushProperty, "Border");
+        var (negToggle, negWords, _) = Fold("Negative prompt", "VideosNegativeToggle", negBorder);
+        var words = Muted("", 11.5);
+        words.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(words, Dock.Right);
+        void Count()
+        {
+            var terms = _vidNegative.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;
+            negWords.Text = "Negative prompt · " + (terms > 0 ? $"{terms} term{(terms == 1 ? "" : "s")}" : "empty");
+            var n = _vidPrompt.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+            words.Text = n > 0 ? $"{n} word{(n == 1 ? "" : "s")}" : "";
+        }
+        _vidPrompt.TextChanged += (_, _) => Count();
+        _vidNegative.TextChanged += (_, _) => Count();
+        Count();
+        var promptBar = new DockPanel { Margin = new Thickness(12, 4, 12, 8), Children = { words, negToggle } };
+        DockPanel.SetDock(promptBar, Dock.Bottom);
+        DockPanel.SetDock(negBorder, Dock.Bottom);
+        var promptBox = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), MinHeight = 190, Child = new DockPanel { Children = { promptBar, negBorder, AttachPromptFade(_vidPrompt) } } };
+        promptBox.SetResourceReference(Border.BackgroundProperty, "Field");
+        promptBox.SetResourceReference(Border.BorderBrushProperty, "Border");
+        promptBox.IsKeyboardFocusWithinChanged += (_, _) => promptBox.SetResourceReference(Border.BorderBrushProperty, promptBox.IsKeyboardFocusWithin ? "Accent" : "Border");
+        var promptHead = Head("Prompt", 8);
+        DockPanel.SetDock(promptHead, Dock.Top);
+        var promptsSection = Section(new DockPanel { Children = { promptHead, promptBox } });
 
-        // PARAMETERS: the first frame (drop, Browse, Clear), Duration, Frame rate, Aspect (text to video only: a first frame sets its own)
-        _vidFirstText = Muted("None: text to video", 11.5);
-        (_vidFirstText.VerticalAlignment, _vidFirstText.TextWrapping, _vidFirstText.TextTrimming) = (VerticalAlignment.Center, TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
-        var browse = Small("Browse…", "VideosFirstBrowse", () =>
+        // 3. FIRST FRAME: drop a picture on the box (or anywhere on the page), or click the box to browse; with a picture: its thumbnail,
+        // Replace and ✕. Aspect is off while there is one: the picture keeps its own shape.
+        void Browse()
         {
             var dialog = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
             if (dialog.ShowDialog(this) == true)
                 SetFirstFrame(dialog.FileName);
-            return Task.CompletedTask;
-        });
+        }
+        _vidFirstText = new TextBlock { FontSize = 13, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis };
+        _vidFirstHint = Muted("", 11.5);
+        (_vidFirstHint.TextWrapping, _vidFirstHint.TextTrimming) = (TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
+        var glyph = new TextBlock { Text = "\uE91B", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        glyph.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        _vidFirstIcon = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 14, 0), Child = glyph };
+        _vidFirstIcon.SetResourceReference(Border.BackgroundProperty, "Field");
+        _vidFirstThumb = new Image { Width = 96, Height = 60, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 14, 0), Visibility = Visibility.Collapsed,
+            Clip = new RectangleGeometry(new Rect(0, 0, 96, 60), 8, 8) };
+        var replace = Small("Replace", "VideosFirstBrowse", () => { Browse(); return Task.CompletedTask; });
         var clear = Small("✕", "VideosFirstClear", () => { SetFirstFrame(""); return Task.CompletedTask; });
-        clear.ToolTip = "Clear the first frame";
-        foreach (var b in new[] { clear, browse })
-            DockPanel.SetDock(b, Dock.Right);
-        var firstZone = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(10, 6, 6, 6), Tag = "VideosFirstZone", ToolTip = "Drop a picture here (or anywhere on the page) to start the video from it",
-            Child = new DockPanel { Children = { clear, browse, _vidFirstText } } };
-        firstZone.SetResourceReference(Border.BorderBrushProperty, "Border");
-        firstZone.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
-        _vidSeconds = Field("VideosSeconds", $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSeconds}");
+        clear.ToolTip = "Remove the first frame";
+        _vidFirstActs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed, Children = { replace, clear } };
+        foreach (var e in new FrameworkElement[] { _vidFirstIcon, _vidFirstThumb })
+            DockPanel.SetDock(e, Dock.Left);
+        DockPanel.SetDock(_vidFirstActs, Dock.Right);
+        var firstWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { _vidFirstText, _vidFirstHint } };
+        _vidFirstStroke = new System.Windows.Shapes.Rectangle { RadiusX = 12, RadiusY = 12, StrokeThickness = 1.5, StrokeDashArray = { 4, 3 }, Fill = Brushes.Transparent };
+        _vidFirstStroke.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Border");
+        var dropWords = new TextBlock { Text = "Drop to use as the first frame", FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        dropWords.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        var dropCover = new Border { CornerRadius = new CornerRadius(12), Visibility = Visibility.Collapsed, IsHitTestVisible = false, Child = dropWords };
+        dropCover.SetResourceReference(Border.BackgroundProperty, "Card");
+        _vidFirstZone = new Grid { Tag = "VideosFirstZone", Cursor = Cursors.Hand, Focusable = true, FocusVisualStyle = null, ToolTip = "Drop a picture here (or anywhere on the page), or click to browse",
+            Children = { _vidFirstStroke, new Border { Padding = new Thickness(12), Child = new DockPanel { Children = { _vidFirstIcon, _vidFirstThumb, _vidFirstActs, firstWords } } }, dropCover } };
+        _vidFirstZone.MouseLeftButtonUp += (_, e) =>
+        {
+            if (_vidFirst.Length > 0 || e.Handled)
+                return; // with a picture: Replace browses
+            e.Handled = true;
+            Browse();
+        };
+        _vidFirstZone.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Space))
+                return;
+            e.Handled = true;
+            Browse();
+        };
+        // a picture dragged over the page: the box lights up (the drop handler below calls it)
+        void FirstFrameHover(bool on)
+        {
+            _vidFirstStroke.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, on ? "Accent" : "Border");
+            _vidFirstStroke.StrokeDashArray = on || _vidFirst.Length > 0 ? null : new DoubleCollection { 4, 3 };
+            dropCover.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
+        _vidFirstHover = FirstFrameHover;
+        var firstAside = Muted("optional · text to video without one", 11.5);
+        firstAside.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(firstAside, Dock.Right);
+        var firstSection = Section(new StackPanel { Children = { new DockPanel { Margin = new Thickness(0, 0, 0, 8), Children = { firstAside, Head("First frame", 0) } }, _vidFirstZone } });
+
+        // 4. SHOT: Duration, Frame rate and Aspect in a row, Quality under them with the VRAM estimate as a meter
+        _vidSeconds = Field("VideosSeconds", $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots)}");
         _vidFps = Field("VideosFps", "Frames per second, 1 to 60");
         foreach (var box in new[] { _vidSeconds, _vidFps })
         {
             box.LostKeyboardFocus += (_, _) => ReadVideoSettings();
             box.KeyDown += (_, e) => { if (e.Key == Key.Enter) ReadVideoSettings(); };
         }
-        _vidAspect = new ComboBox { Tag = "VideosAspect", ItemsSource = VideoGen.Aspects, ToolTip = "Text to video only: a first frame keeps its own shape" };
+        FrameworkElement Stepper(TextBox box, string unit, Func<int> max)
+        {
+            (box.BorderThickness, box.Background, box.HorizontalContentAlignment, box.Padding, box.Height) = (new Thickness(0), Brushes.Transparent, HorizontalAlignment.Center, new Thickness(0), 30);
+            Button Step(string text, int by)
+            {
+                var b = new Button { Content = text, Style = (Style)FindResource("BareButton"), Width = 28, FontSize = 15, Focusable = false, VerticalContentAlignment = VerticalAlignment.Center,
+                    Padding = new Thickness(9, 4, 0, 4), ToolTip = by < 0 ? "Less" : "More" };
+                b.SetResourceReference(ForegroundProperty, "Muted");
+                b.Click += (_, _) =>
+                {
+                    var v = int.TryParse(box.Text.Trim(), out var n) ? n : 0;
+                    box.Text = Math.Clamp(v + by, 1, max()).ToString();
+                    ReadVideoSettings();
+                };
+                return b;
+            }
+            var minus = Step("−", -1);
+            var plus = Step("+", 1);
+            var u = Muted(unit, 12);
+            (u.VerticalAlignment, u.Margin) = (VerticalAlignment.Center, new Thickness(0, 0, 2, 0));
+            DockPanel.SetDock(minus, Dock.Left);
+            DockPanel.SetDock(plus, Dock.Right);
+            DockPanel.SetDock(u, Dock.Right);
+            var border = new Border { BorderThickness = new Thickness(1), Height = 32, Child = new DockPanel { Children = { minus, plus, u, box } } };
+            border.SetResourceReference(Border.BackgroundProperty, "Field");
+            border.SetResourceReference(Border.BorderBrushProperty, "Border");
+            border.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
+            return border;
+        }
+        // Aspect: its segments are the face of a ComboBox that holds the choice (the page reads it as before)
+        _vidAspect = new ComboBox { Tag = "VideosAspect", ItemsSource = VideoGen.Aspects };
+        var aspectSegs = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "Text to video only: a first frame keeps its own shape" };
+        foreach (var a in VideoGen.Aspects)
+        {
+            var seg = new RadioButton { Content = a, GroupName = "VideosAspectSeg", Style = (Style)FindResource("HeaderSeg"), Tag = "VideosAspect" + a, Padding = new Thickness(9, 4, 9, 4) };
+            seg.Click += (_, _) => _vidAspect.SelectedItem = a;
+            aspectSegs.Children.Add(seg);
+        }
+        _vidAspect.SelectionChanged += (_, _) =>
+        {
+            foreach (RadioButton seg in aspectSegs.Children)
+                seg.IsChecked = (string)seg.Content == _vidAspect.SelectedItem as string;
+        };
+        _vidAspect.IsEnabledChanged += (_, _) => (aspectSegs.IsEnabled, aspectSegs.Opacity) = (_vidAspect.IsEnabled, _vidAspect.IsEnabled ? 1 : 0.4);
+        var aspectBox = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), Height = 32, HorizontalAlignment = HorizontalAlignment.Left, Child = aspectSegs };
+        aspectBox.SetResourceReference(Border.BorderBrushProperty, "Border");
+        aspectBox.SetResourceReference(Border.BackgroundProperty, "Field");
+        aspectBox.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
         int Box(TextBox box, int fallback, int lo, int hi) => Math.Clamp(int.TryParse(box.Text.Trim(), out var v) ? v : fallback, lo, hi);
-        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds),
-            Box(_vidFps, _settings.VideoGen.Fps, 1, 60), VideoSource(_vidFirst, _vidAspect.SelectedItem as string ?? VideoGen.Aspects[0])));
+        int Estimated(int seconds) => _settings.VideoGen.SplitShots && seconds >= 10 ? VideoGen.ShotMax : seconds; // a split video renders a shot at a time
+        var (quality, showQuality) = VideoQualityBlock("VideosQuality", () => (Estimated(Box(_vidSeconds, _settings.VideoGen.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots))),
+            Box(_vidFps, _settings.VideoGen.Fps, 1, 60), VideoSource(_vidFirst, _vidAspect.SelectedItem as string ?? VideoGen.Aspects[0])), meter: true);
         _vidQualityShow = showQuality;
         foreach (var box in new[] { _vidSeconds, _vidFps })
             box.TextChanged += (_, _) => _vidQualityShow?.Invoke();
         _vidAspect.SelectionChanged += (_, _) => _vidQualityShow?.Invoke();
-        var qualityLabel = new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 8, 0) };
-        DockPanel.SetDock(qualityLabel, Dock.Left);
-        var paramsSection = Section(new StackPanel
-        {
-            Children = { Inline("First frame", firstZone), Pair(8, Inline("Duration (s)", _vidSeconds), Inline("Frame rate", _vidFps), Inline("Aspect", _vidAspect)),
-                new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { qualityLabel, quality } } },
-        });
+        quality.Margin = new Thickness(0, 14, 0, 0);
+        FrameworkElement Cell(UIElement label, UIElement control, double left, double right) =>
+            new StackPanel { Margin = new Thickness(left, 0, right, 0), Children = { label, control } };
+        TextBlock CellLabel(string text) { var t = Muted(text, 12); t.Margin = new Thickness(0, 0, 0, 5); return t; }
+        _vidAspectLabel = CellLabel("Aspect");
+        (_vidAspectLabel.TextWrapping, _vidAspectLabel.TextTrimming) = (TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
+        var shotRow = new UniformGrid { Rows = 1, Children = {
+            Cell(CellLabel("Duration"), Stepper(_vidSeconds, "s", () => VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots)), 0, 5),
+            Cell(CellLabel("Frame rate"), Stepper(_vidFps, "fps", () => 60), 5, 5),
+            Cell(_vidAspectLabel, aspectBox, 5, 0) } };
+        var shotSection = Section(new StackPanel { Children = { Head("Shot", 8), shotRow, quality } });
 
-        // ADVANCED SETTINGS (collapsible): Seed, Startup arguments, Add Sage Attention, Chats can make videos
+        // 5. LOOK: Fast or Quality sets the first frame's strength and compression to its defaults; Fine-tune shows both sliders, which stay
+        // the owner's to adjust
+        var vs = _settings.VideoGen;
+        (vs.FrameStrength, vs.Compression) = (VideoGen.ClampStrength(vs.FrameStrength), Math.Clamp(vs.Compression, 0, 100));
+        (Slider Bar, TextBlock Value) Knob(string tag, string name, double lo, double hi, double step, double value, string tip)
+        {
+            var bar = new Slider { Tag = tag, Minimum = lo, Maximum = hi, TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step, LargeChange = step * 5,
+                IsMoveToPointEnabled = true, Value = value, VerticalAlignment = VerticalAlignment.Center, ToolTip = tip };
+            System.Windows.Automation.AutomationProperties.SetName(bar, name);
+            var text = new TextBlock { Tag = tag + "Value", FontSize = 12, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            return (bar, text);
+        }
+        var (strength, strengthText) = Knob("VideosStrength", "First frame strength", VideoGen.MinStrength, VideoGen.MaxStrength, 0.05, vs.FrameStrength,
+            "How firmly the video keeps the first frame: 1.0 holds the character and style, lower lets the model redraw them");
+        var (compression, compressionText) = Knob("VideosCompression", "Compression", 0, 100, 1, vs.Compression,
+            "How much the first frame is compressed before rendering: less keeps faces and detail, more gives the model room to move");
+        Button? tuneToggle = null;
+        StackPanel tune = null!;
+        var lookSummary = Muted("", 12);
+        (lookSummary.VerticalAlignment, lookSummary.Margin, lookSummary.TextWrapping, lookSummary.TextTrimming) = (VerticalAlignment.Center, new Thickness(12, 0, 8, 0), TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
+        lookSummary.Tag = "VideosLookSummary";
+        void ShowKnobs()
+        {
+            (strengthText.Text, compressionText.Text) = ($"{vs.FrameStrength:0.00}", $"{vs.Compression} %");
+            var h3 = vs.Model == VideoGen.MiniMaxH3; // its steps follow the mode; the first frame's strength and compression are LTX's
+            lookSummary.Text = h3 ? (vs.Mode == "quality" ? "20 steps" : "Turbo LoRA · 8 steps") : $"Strength {vs.FrameStrength:0.00} · Compression {vs.Compression} %";
+            if (tuneToggle is not null)
+                tuneToggle.Visibility = h3 ? Visibility.Collapsed : Visibility.Visible;
+            if (h3 && tune is not null)
+                tune.Visibility = Visibility.Collapsed;
+        }
+        strength.ValueChanged += (_, _) =>
+        {
+            if (VideoGen.ClampStrength(strength.Value) is var v && v != vs.FrameStrength) { vs.FrameStrength = v; ShowKnobs(); VideoSettingsEdited(); }
+        };
+        compression.ValueChanged += (_, _) =>
+        {
+            if ((int)Math.Round(compression.Value) is var v && v != vs.Compression) { vs.Compression = v; ShowKnobs(); VideoSettingsEdited(); }
+        };
+        RadioButton Mode(string text, string mode, double s, int c, string tip)
+        {
+            var b = new RadioButton { Content = text, Tag = "VideosMode" + text, GroupName = "VideosMode", Style = (Style)FindResource("HeaderSeg"), ToolTip = tip, IsChecked = vs.Mode == mode };
+            b.Click += (_, _) =>
+            {
+                vs.Mode = mode;
+                (strength.Value, compression.Value) = (s, c); // their ValueChanged saves them
+                ShowKnobs(); // H3's steps
+                VideoSettingsEdited();
+            };
+            return b;
+        }
+        var modes = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = {
+                Mode("FAST", "fast", VideoGen.FastStrength, VideoGen.FastCompression, $"First frame strength {VideoGen.FastStrength:0.0}, compression {VideoGen.FastCompression} %: the original workflow"),
+                Mode("QUALITY", "quality", VideoGen.QualityStrength, VideoGen.QualityCompression, $"First frame strength {VideoGen.QualityStrength:0.0}, compression {VideoGen.QualityCompression} %: keeps the character's face and style") } } };
+        modes.SetResourceReference(Border.BorderBrushProperty, "Border");
+        modes.SetResourceReference(Border.BackgroundProperty, "Field");
+        modes.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
+        ShowKnobs();
+        Grid KnobRow(string name, Slider bar, TextBlock value)
+        {
+            var label = Muted(name, 12.5);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            var g = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+            Grid.SetColumn(bar, 1);
+            Grid.SetColumn(value, 2);
+            g.Children.Add(label);
+            g.Children.Add(bar);
+            g.Children.Add(value);
+            return g;
+        }
+        tune = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0), Children = { KnobRow("First frame strength", strength, strengthText), KnobRow("Compression", compression, compressionText) } };
+        (tuneToggle, _, _) = Fold("Fine-tune", "VideosFineTune", tune);
+        ShowKnobs();
+        DockPanel.SetDock(modes, Dock.Left);
+        DockPanel.SetDock(tuneToggle, Dock.Right);
+        var lookSection = Section(new StackPanel { Children = { Head("Look", 8), new DockPanel { Children = { modes, tuneToggle, lookSummary } }, tune } });
+
+        // 6. OPTIONS: switches, each with one line on what it does; the row's words toggle it too
+        FrameworkElement Option(CheckBox box, string title, string note, double top)
+        {
+            (box.Style, box.VerticalAlignment, box.Margin) = ((Style)FindResource("ToggleSwitch"), VerticalAlignment.Center, new Thickness(12, 0, 0, 0));
+            System.Windows.Automation.AutomationProperties.SetName(box, title);
+            var t = new TextBlock { Text = title, FontSize = 13 };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+            DockPanel.SetDock(box, Dock.Right);
+            var row = new DockPanel { Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(0, top, 0, 0), Children = { box, new StackPanel { Children = { t, Muted(note, 11.5) } } } };
+            row.MouseLeftButtonUp += (_, e) =>
+            {
+                if (e.Handled)
+                    return; // the switch itself: it toggled
+                box.IsChecked = box.IsChecked != true;
+                box.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            };
+            return row;
+        }
+        _vidSplit = new CheckBox { Tag = "VideosSplitShots", IsChecked = vs.SplitShots,
+            ToolTip = "Videos of 10 s or more, or with more than 3 beats, render as 3 to 6 s shots chained from each other and joined into one video. Up to 30 s." };
+        _vidSplit.Click += (_, _) =>
+        {
+            vs.SplitShots = _vidSplit.IsChecked == true;
+            _vidSeconds.ToolTip = $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSecondsFor(vs.SplitShots)}";
+            ReadVideoSettings(); // off: Duration back to at most 20
+            _vidQualityShow?.Invoke();
+        };
+        _vidTwos = new CheckBox { Tag = "VideosOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
+        _vidTwos.Click += (_, _) => { vs.OnTwos = _vidTwos.IsChecked == true; VideoSettingsEdited(); };
+        var twosRow = Option(_vidTwos, "Anime timing (on 2s)", "Every other frame held for two: 12 drawings a second. Sound unchanged.", 0);
+        var twosLine = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 8, 0, 0), Margin = new Thickness(0, 8, 0, 0), Child = twosRow };
+        twosLine.SetResourceReference(Border.BorderBrushProperty, "Border");
+        var optionsSection = Section(new StackPanel { Children = { Head("Options", 8),
+            Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0), twosLine } });
+
+        // 7. ADVANCED (folded): Seed, Startup arguments with Add Sage Attention, Chats can make videos
         _vidSeed = Field("VideosSeed", "Empty: a random seed (recorded with the video)");
         _vidArgs = Field("VideosArgs", "Extra ComfyUI startup flags, e.g. --use-sage-attention");
+        _vidArgs.FontFamily = AppFonts.Mono;
         _vidArgs.LostKeyboardFocus += (_, _) =>
         {
             (_settings.VideoGen.StartupArgs, _settings.VideoGen.StartupArgsSet) = (_vidArgs.Text.Trim(), true);
@@ -290,47 +635,49 @@ public partial class MainWindow
         };
         _vidSage = Small("Add Sage Attention", "VideosSage", AddVideoSageAsync);
         _vidSage.ToolTip = "Installs Sage Attention into the video engine's Python (faster renders) and adds its flag";
-        _vidChats = new CheckBox { Content = "Chats can make videos", Tag = "VideosChats", VerticalAlignment = VerticalAlignment.Center, ToolTip = "Lets the chat model call generate_video" };
-        _vidChats.SetResourceReference(ForegroundProperty, "TextPrimary");
+        DockPanel.SetDock(_vidSage, Dock.Right);
+        _vidChats = new CheckBox { Tag = "VideosChats" };
         _vidChats.Click += (_, _) =>
         {
             _settings.VideoGen.ChatsCanMakeVideos = _vidChats.IsChecked == true;
             VideoSettingsEdited();
         };
-        DockPanel.SetDock(_vidSage, Dock.Right);
-        var advanced = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0),
-            Children = { Pair(0, Inline("Seed", _vidSeed), _vidChats), new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { _vidSage, Inline("Startup arguments", _vidArgs) } } } };
-        var toggle = new Button { Content = "▸  ADVANCED SETTINGS", Tag = "VideosAdvanced", Style = (Style)FindResource("BareButton"), HorizontalAlignment = HorizontalAlignment.Left, FontSize = 11 };
-        toggle.SetResourceReference(ForegroundProperty, "Muted");
-        toggle.Click += (_, _) =>
-        {
-            var show = advanced.Visibility != Visibility.Visible;
-            advanced.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            toggle.Content = (show ? "▾" : "▸") + "  ADVANCED SETTINGS";
-        };
-        var advancedSection = Section(new StackPanel { Children = { toggle, advanced } }, band: true);
+        var advanced = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0), Children = {
+            Row("Seed", _vidSeed), Row("Startup arguments", new DockPanel { Children = { _vidSage, _vidArgs } }),
+            Option(_vidChats, "Chats can make videos", "Lets the chat model call generate_video", 12) } };
+        var (advancedToggle, _, _) = Fold("Advanced", "VideosAdvanced", advanced, head: true);
+        var advancedSection = Section(new StackPanel { Children = { advancedToggle, advanced } }, last: true);
 
-        // GENERATE: Generate, the queue count, Cancel (the page's videos and setup)
-        _vidGenerate = new Button { Content = "Generate", Tag = "VideosGenerate", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(16, 7, 16, 7) };
+        // 8. GENERATE, always in view under the scrolling sections: the queue count, Cancel (the page's videos and setup), Generate
+        _vidGenerate = new Button { Content = "Generate", Tag = "VideosGenerate", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(22, 8, 22, 8), FontSize = 14 };
         _vidGenerate.Click += async (_, _) => await GenerateVideoAsync();
-        _vidQueueText = Muted("", 11.5);
-        (_vidQueueText.VerticalAlignment, _vidQueueText.Margin, _vidQueueText.Tag) = (VerticalAlignment.Center, new Thickness(10, 0, 0, 0), "VideosQueue");
-        _vidCancel = new Button { Content = "Cancel", Tag = "VideosCancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 3, 12, 3), Visibility = Visibility.Collapsed, Margin = new Thickness(10, 0, 0, 0) };
+        _vidQueueText = Muted("", 12);
+        (_vidQueueText.VerticalAlignment, _vidQueueText.Tag) = (VerticalAlignment.Center, "VideosQueue");
+        _vidCancel = new Button { Content = "Cancel", Tag = "VideosCancel", Style = (Style)FindResource("GhostButton"), Padding = new Thickness(12, 5, 12, 5), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 10, 0) };
         _vidCancel.Click += (_, _) => { _vidSetupCts?.Cancel(); CancelVideos(); };
-        foreach (var e in new FrameworkElement[] { _vidCancel, _vidQueueText })
+        foreach (var e in new FrameworkElement[] { _vidGenerate, _vidCancel })
             DockPanel.SetDock(e, Dock.Right);
-        var generateSection = Section(new DockPanel { Children = { _vidCancel, _vidQueueText, _vidGenerate } }, last: true);
+        var footer = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(18, 12, 18, 12), Child = new DockPanel { Children = { _vidGenerate, _vidCancel, _vidQueueText } } };
+        footer.SetResourceReference(Border.BorderBrushProperty, "Border");
 
-        // the card: the prompts take the height the other sections leave
-        var cardGrid = new Grid();
-        var sections = new FrameworkElement[] { band, modelSection, promptsSection, paramsSection, advancedSection, generateSection };
+        // the card: the sections scroll above the footer; the prompt takes the height they leave
+        var content = new Grid();
+        var sections = new FrameworkElement[] { sourceSection, promptsSection, firstSection, shotSection, lookSection, optionsSection, advancedSection };
         for (var i = 0; i < sections.Length; i++)
         {
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = sections[i] == promptsSection ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+            content.RowDefinitions.Add(new RowDefinition { Height = sections[i] == promptsSection ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
             Grid.SetRow(sections[i], i);
-            cardGrid.Children.Add(sections[i]);
+            content.Children.Add(sections[i]);
         }
-        foreach (var field in new Control[] { _vidPrompt, _vidNegative, _vidSeconds, _vidFps, _vidAspect, _vidModel, _vidSeed, _vidArgs, _vidToken })
+        var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        scroll.ScrollChanged += (_, e) => { if (e.ViewportHeightChange != 0) content.MinHeight = e.ViewportHeight; }; // the sections fill the card until they need to scroll
+        var cardGrid = new Grid();
+        cardGrid.RowDefinitions.Add(new RowDefinition());
+        cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(footer, 1);
+        cardGrid.Children.Add(scroll);
+        cardGrid.Children.Add(footer);
+        foreach (var field in new Control[] { _vidModel, _vidEncoder, _vidSeed, _vidArgs, _vidToken })
         {
             field.SetResourceReference(Control.BackgroundProperty, "Field");
             field.SetResourceReference(Control.BorderBrushProperty, "Border");
@@ -456,16 +803,23 @@ public partial class MainWindow
         // a picture dropped anywhere on the page becomes the first frame (preview events: the prompt boxes don't take it)
         VideosView.Background ??= Brushes.Transparent;
         VideosView.AllowDrop = true;
+        var hoverOff = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) }; // drag-over repeats while the picture is over the page
+        hoverOff.Tick += (_, _) => { hoverOff.Stop(); FirstFrameHover(false); };
         void Over(object _, DragEventArgs e)
         {
             if (DroppedImage(e) is null)
                 return;
             (e.Effects, e.Handled) = (DragDropEffects.Copy, true);
+            FirstFrameHover(true);
+            hoverOff.Stop();
+            hoverOff.Start();
         }
         VideosView.PreviewDragEnter += Over;
         VideosView.PreviewDragOver += Over;
         VideosView.PreviewDrop += (_, e) =>
         {
+            hoverOff.Stop();
+            FirstFrameHover(false);
             if (DroppedImage(e) is not { } path)
                 return;
             e.Handled = true;
@@ -476,10 +830,17 @@ public partial class MainWindow
         VideoSettingsChanged += () => // the chat chip's video column changed them
         {
             _vidChats.IsChecked = _settings.VideoGen.ChatsCanMakeVideos;
-            _vidModel.SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0;
+            _vidModel.SelectedIndex = VideoGen.ModelIndex(_settings.VideoGen.Model);
+            ShowVideoEncoder();
             RefreshVideoSetup(); // the checklist: that model's files
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
+            // the web app's page: split, on 2s, the mode and its sliders
+            (_vidSplit.IsChecked, _vidTwos.IsChecked) = (vs.SplitShots, vs.OnTwos);
+            (strength.Value, compression.Value) = (vs.FrameStrength, vs.Compression);
+            foreach (RadioButton m in ((StackPanel)modes.Child).Children)
+                m.IsChecked = (string)m.Tag == "VideosMode" + vs.Mode.ToUpperInvariant();
+            ShowKnobs();
             _vidQualityShow?.Invoke();
         };
         VideoChanged += ShowVideoState;
@@ -489,9 +850,30 @@ public partial class MainWindow
     private void SetFirstFrame(string path)
     {
         _vidFirst = path;
-        _vidFirstText.Text = path.Length > 0 ? Path.GetFileName(path) : "None: text to video";
-        _vidFirstText.ToolTip = path.Length > 0 ? path : null;
-        _vidAspect.IsEnabled = path.Length == 0;
+        var has = path.Length > 0;
+        _vidFirstText.Text = has ? Path.GetFileName(path) : "Drop a picture, or click to browse";
+        _vidFirstText.ToolTip = has ? path : null;
+        ImageSource? thumb = null;
+        if (has)
+            try
+            {
+                var bitmap = new System.Windows.Media.Imaging.BitmapImage();
+                bitmap.BeginInit();
+                (bitmap.CacheOption, bitmap.DecodePixelWidth, bitmap.UriSource) = (System.Windows.Media.Imaging.BitmapCacheOption.OnLoad, 192, new Uri(path));
+                bitmap.EndInit();
+                bitmap.Freeze();
+                thumb = bitmap;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException or NotSupportedException or FormatException or ArgumentException) { } // gone or not a picture: the icon
+        _vidFirstThumb.Source = thumb;
+        (_vidFirstThumb.Visibility, _vidFirstIcon.Visibility) = thumb is null ? (Visibility.Collapsed, Visibility.Visible) : (Visibility.Visible, Visibility.Collapsed);
+        _vidFirstActs.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        _vidFirstZone.Cursor = has ? null : Cursors.Hand;
+        var (w, h) = has ? VideoSource(path, VideoGen.Aspects[0]) : (0, 0);
+        _vidFirstHint.Text = has ? $"{w}×{h} · its own shape is kept" : "PNG, JPG or WebP · anywhere on the page works too";
+        _vidFirstHover?.Invoke(false); // solid once there is a picture
+        _vidAspect.IsEnabled = !has;
+        _vidAspectLabel.Text = has ? "Aspect · from the picture" : "Aspect";
         _settings.VideoGen.FirstFrame = path;
         _settings.Save();
         _vidQualityShow?.Invoke();
@@ -507,14 +889,16 @@ public partial class MainWindow
         _vidSeed.Text = s.Seed >= 0 ? s.Seed.ToString() : "";
         _vidArgs.Text = s.StartupArgs;
         _vidChats.IsChecked = s.ChatsCanMakeVideos;
+        _vidSplit.IsChecked = s.SplitShots;
+        _vidTwos.IsChecked = s.OnTwos;
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
-    // The page's values into the settings (saved): Duration clamped to 1-20 s and Frame rate to 1-60, the boxes showing what is used.
+    // The page's values into the settings (saved): Duration clamped to 1-20 s (30 with shots) and Frame rate to 1-60, the boxes showing what is used.
     private VideoGenSettings ReadVideoSettings()
     {
         var s = _settings.VideoGen;
-        s.Seconds = Math.Clamp(int.TryParse(_vidSeconds.Text.Trim(), out var sec) ? sec : s.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds);
+        s.Seconds = Math.Clamp(int.TryParse(_vidSeconds.Text.Trim(), out var sec) ? sec : s.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(s.SplitShots));
         s.Fps = Math.Clamp(int.TryParse(_vidFps.Text.Trim(), out var fps) ? fps : s.Fps, 1, 60);
         (_vidSeconds.Text, _vidFps.Text) = (s.Seconds.ToString(), s.Fps.ToString());
         (s.Prompt, s.Negative, s.FirstFrame) = (_vidPrompt.Text, _vidNegative.Text, _vidFirst);
@@ -533,16 +917,40 @@ public partial class MainWindow
         var engine = CurrentVideoEngine();
         var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there: this PC's setup stays, but doesn't block
         var model = _settings.VideoGen.Model;
-        var missing = engine is null ? VideoGen.ModelsFor(model) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model);
+        var encoder = _settings.VideoGen.TextEncoder;
+        var missing = engine is null ? VideoGen.ModelsFor(model, encoder) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model, encoder);
         _vidEngineText.Text = engine is null ? "ComfyUI: not found" : $"ComfyUI ({engine.Source}): {Path.GetDirectoryName(engine.MainPy)}";
         _vidEngineText.ToolTip = engine?.MainPy;
         _vidInstall.Visibility = engine is null ? Visibility.Visible : Visibility.Collapsed;
-        _vidModelsText.Text = string.Join("\n", missing.Select(m => "✗ " + m.Name)); // only what is missing, in red; all there: hidden
-        _vidModelsText.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _vidFiles.Children.Clear(); // every file of the model and encoder: ✓ there, ✕ missing, with its size
+        foreach (var file in VideoGen.ModelsFor(model, encoder))
+        {
+            var gone = missing.Any(m => m.Name == file.Name);
+            var mark = new TextBlock { Text = gone ? "✕" : "✓", Width = 16, FontSize = 12, Foreground = new SolidColorBrush(gone ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x6B, 0xCB, 0x77)) };
+            var size = new TextBlock { Text = $"{file.Size / (double)(1L << 30):0.0} GB", FontSize = 11.5, Margin = new Thickness(8, 0, 0, 0) };
+            size.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var name = new TextBlock { Text = file.Name, FontFamily = AppFonts.Mono, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = file.Name };
+            DockPanel.SetDock(mark, Dock.Left);
+            DockPanel.SetDock(size, Dock.Right);
+            _vidFiles.Children.Add(new DockPanel { Margin = new Thickness(12, 4, 12, 4), Children = { mark, size, name } });
+        }
+        _vidMissingText.Text = $"{missing.Count} missing · {missing.Sum(m => m.Size) / (double)(1L << 30):0.0} GB";
+        _vidFilesFoot.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidDownload.Visibility = engine is not null && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidSage.IsEnabled = engine is not null && _vidSetupCts is null;
-        _vidBand.Text = VideoOnPrimary ? $"Renders on the primary PC ({_settings.ShareHost})" + (ready ? "" : " · " + reason) : (engine is null ? "Install video engine (ComfyUI) to make videos"
-            : ready ? $"Ready · ComfyUI from {engine.Source}" : reason) + (model == VideoGen.Uncensored ? "" : " · the model file is made for RTX 50-series cards");
+        _vidBand.Text = VideoOnPrimary ? $"Primary PC ({_settings.ShareHost}) · " + (ready ? "ready" : reason) : engine is null ? "Install video engine (ComfyUI) to make videos"
+            : ready ? "This PC · ready" : reason;
+        _vidBand.ToolTip = _vidBand.Text;
+        var encoderName = VideoGen.EncoderNamesFor(model)[Math.Max(0, VideoGen.EncodersFor(model).ToList().IndexOf(VideoGen.ModelsFor(model, encoder)[1]))];
+        _vidSourceText.Text = VideoGen.ShortName(model) + "  ·  " + encoderName.Replace(" (LTX 2.5)", "").Replace(" (community merge)", "").Replace(" (MiniMax H3)", "");
+        _vidSourceDot.Fill = new SolidColorBrush(ready ? Color.FromRgb(0x6B, 0xCB, 0x77) : Color.FromRgb(0xF7, 0xC8, 0x73));
+        _vidRtxNote.Text = model == VideoGen.MiniMaxH3 ? VideoGen.ModelNote(model) + " H3 renders at 24 fps with no negative prompt; Fast adds its 8-step turbo LoRA, Quality runs 20 steps."
+            : "The LTX 2.5 model file is made for RTX 50-series cards.";
+        _vidRtxNote.Visibility = model == VideoGen.Uncensored ? Visibility.Collapsed : Visibility.Visible;
+        var needs = !ready && !VideoOnPrimary; // this PC's setup is missing something: the section opens once; on the primary PC it stays tucked away
+        if (needs && !_vidNeededSetup)
+            _vidShowSetup?.Invoke(true);
+        _vidNeededSetup = needs;
         _vidGenerate.IsEnabled = ready && _vidSetupCts is null;
         var both = VideoBothReady; // Render on: offered only when either PC could render
         (_vidPrimaryPc.Visibility, _vidPrimaryPc.IsChecked, _vidThisPc.IsChecked) = (both ? Visibility.Visible : Visibility.Collapsed, both && VideoOnPrimary, !(both && VideoOnPrimary));
@@ -589,7 +997,7 @@ public partial class MainWindow
         }
         try
         {
-            await EnqueueVideo(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect, s.Megapixels), false); // the queue shows it (ShowNewVideo)
+            await EnqueuePlannedVideoAsync(new VideoJob(s.Prompt, s.Negative, s.FirstFrame.Length > 0 ? s.FirstFrame : null, s.Seconds, s.Fps, s.Seed, s.Aspect, s.Megapixels), false); // the queue shows it (ShowNewVideo)
         }
         catch (ComfyException) { } // the status line shows it (the queue's state)
     }
@@ -660,7 +1068,7 @@ public partial class MainWindow
         {
             (_vidProgress.IsIndeterminate, _vidProgress.Value) = (false, 100.0 * p.DoneBytes / Math.Max(1, p.TotalBytes));
             _vidStatus.Text = $"Downloading {p.File}: {VideoGb(p.DoneBytes)} of {VideoGb(p.TotalBytes)}";
-        }), ct, _settings.VideoGen.Model);
+        }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder);
         _vidTokenRow.Visibility = Visibility.Collapsed;
     });
 

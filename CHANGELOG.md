@@ -8,8 +8,39 @@ sections without the headings show as they are.
 
 ## Next publish
 ### Desktop App
-- Multi-reply (test build): Settings > Basalt has "Replies at once". In Multi, up to 5 chats reply side by side on Basalt instead of one at a time; Single (the default) works as before. Tools answer the reply that asked, pictures and videos wait until their reply is the only one running, and Stop, closing the app, the sidebar and the phone know every running reply.
+- Multi-reply: Settings > Basalt has "Replies at once". In Multi, up to 5 chats reply side by side on Basalt instead of one at a time; Single (the default) works as before. Tools answer the reply that asked, pictures and videos wait until their reply is the only one running, and Stop, closing the app, the sidebar and the phone know every running reply.
 - Closing the app keeps the text of a reply still running in a chat you switched away from, and saves it while it streams.
+- New video model: MiniMax H3, in the Video Generation tab's model picker and the chat's video settings. It makes text-to-video and first-frame videos with sound at 24 fps, with its own Qwen3-VL text encoder. Fast uses its 8-step turbo LoRA and Quality runs 20 steps. It has no negative prompt. Its licence doesn't allow use in the US, EU, UK or South Korea; the tab says so.
+
+## 23242fc — 2026-12-29
+### Desktop App
+- The official LTX 2.5 now renders in one full-size pass, like the Uncensored merge, instead of a half-size pass that was upscaled and refined. Hair and fine lines in motion should smear less. Neither model needs the latent upscaler file now.
+- The Video Generation tab's settings column is regrouped and calmer. The model, text encoder, engine and model files fold into one status line, which opens by itself when something is missing. The negative prompt folds into the prompt box. Duration and frame rate have − and + buttons, Aspect is three buttons, and the VRAM estimate is a coloured bar. Fast/Quality shows its two values on one line, with the sliders under Fine-tune. Split into shots and Anime timing are switches. Generate stays at the bottom while the column scrolls.
+- The first-frame box shows the picture's thumbnail, with Replace and ✕. You can drop a picture on it (or anywhere on the page) or click it to browse. It lights up while a picture is dragged over the page.
+
+### Web App
+- The Video screen has the desktop tab's new grouping, and its settings: video model, text encoder, Split into shots, Anime timing, and Fast/Quality with its two sliders. The first-frame box takes a dropped picture or a tap to browse.
+- On an iPad or a computer, the Video screen matches the desktop: the settings on the left, the video on the right with the gallery under it.
+
+## c78d445 — 2026-12-29
+### Desktop App
+- Video Generation has a new option, "Split long videos into shots" (off by default). With it on, a video of 10 s or more, or one with more than 3 beats, is split by the chat model into 3 to 6 s shots. Each shot starts from the last frame of the one before, and the shots are joined into one smooth video, sound included. Videos can be up to 30 s with the option on.
+- The shots of a joined video are kept in a folder beside it, with each shot's prompt.
+- The LTX 2.5 Uncensored merge now renders with its own settings, as its makers' example workflow does: one full-size pass, the euler sampler on the simple schedule, 8 steps. The official LTX 2.5 keeps its own two-pass schedule. The merge no longer needs the latent upscaler file.
+- New Text encoder picker below the video model on the Video Generation tab. It starts on the model's recommended encoder, marked "(recommended)", and goes back to it when you change the model.
+- New "Anime timing (on 2s)" option, on the Video Generation tab and in the chat's video settings (off by default). It holds every other frame for two, like hand-drawn anime: 12 drawings a second in a 24 fps video, with the sound unchanged. It applies to the finished video, after the shots are joined.
+
+### Web App
+- With the shots option on, the phone app's videos can also be up to 30 s.
+
+## 9c446c2 — 2026-12-29
+### Desktop App
+- Video Generation has a Mode toggle: Fast (the original settings) or Quality, which keeps the first frame's character and style for longer. Picking one sets the two new sliders, First frame strength and Compression, and you can adjust both yourself.
+
+## 4c954eb — 2026-12-29
+### Desktop App
+- Updates: Strata, Basalt and Pi release notes show formatted (headings, bullets, bold) instead of raw HTML and Markdown, without the logos and badges, so they are much shorter.
+- Updates: every engine's version and date lines are in the theme's text colour instead of black.
 
 ## 9343be1 — 2026-12-29
 ### Web App

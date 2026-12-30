@@ -85,9 +85,9 @@ internal static class VideoSetup
         models.Select(m => new HubDownloadFile(m.RepoDir + m.Folder + "/" + m.Name, m.Size)).ToList();
 
     // Each ComfyUI folder is one downloader call (folder: puts a call's files flat in one folder), the progress spanning all of them.
-    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "")
+    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "", string encoder = "")
     {
-        var missing = VideoGen.MissingModels([modelsFolder], model);
+        var missing = VideoGen.MissingModels([modelsFolder], model, encoder);
         var total = missing.Sum(m => m.Size);
         long before = 0;
         foreach (var group in missing.GroupBy(m => (m.Folder, m.Repo, m.Revision)))
@@ -220,7 +220,7 @@ internal static class VideoSetup
 
             var names = DownloadList(VideoGen.Models.Where(m => m.Name.Contains("audio-vae"))).Select(f => f.Name);
             Check(names.SequenceEqual(["vae/ltx-2.5-audio-vae-bf16.safetensors"]), "download names carry the folder");
-            Check(DownloadList(VideoGen.Models).Count == 5 && DownloadList(VideoGen.Models).All(f => f.Name.Contains('/')), "download list");
+            Check(DownloadList(VideoGen.Models).Count == 4 && DownloadList(VideoGen.Models).All(f => f.Name.Contains('/')), "download list");
             Check(DownloadList(VideoGen.UncensoredModels.Take(1)).Single().Name == "split/diffusion_models/ltx25_uncensored_v1.1-fp8_scaled.safetensors", "download list: the uncensored repo's folder");
         }
         finally { Directory.Delete(dir, true); }

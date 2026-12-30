@@ -10,22 +10,41 @@ export { videoSrc };
 /* ---------- pure ---------- */
 const clamp = (v, lo, hi, fallback) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback; };
 const mpOf = v => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(Math.min(2, Math.max(0.25, n)) * 100) / 100 : 1; };
-// The job to send from the form's strings: seconds kept to 1..20, Quality to 0.25..2 MP, a blank or bad seed is random (-1).
-export const formToJob = f => ({
-  prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, 20, 10), fps: clamp(f.fps, 1, 60, 24),
-  aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels) });
+const strengthOf = v => { const n = parseFloat(v); return Number.isFinite(n) ? Math.round(Math.min(1, Math.max(0.5, n)) * 100) / 100 : 0.7; }; // VideoGen.ClampStrength
+// As VideoGen.MaxSecondsFor: one shot is at most 20 s; split into shots, a video runs to 30 s.
+export const maxSecondsFor = split => split ? 30 : 20;
+// The job to send from the form's strings: seconds kept to 1..maxSecondsFor(split), Quality to 0.25..2 MP, a blank or bad seed is
+// random (-1); the model, encoder, split, on twos, mode, strength (0.5..1) and compression (0..100 %) as the desktop keeps them.
+export const formToJob = f => {
+  const split = !!f.split;
+  return {
+    prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, maxSecondsFor(split), 10), fps: clamp(f.fps, 1, 60, 24),
+    aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels),
+    model: f.model === 'uncensored' ? 'uncensored' : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos,
+    mode: f.mode === 'quality' ? 'quality' : 'fast', strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
+};
 
 // The Quality line, as the desktop's (VideoGen.ScaledSize, EstimateVramGb, VramBand): the size the aspect makes at mp (each side to 64),
 // the peak VRAM from the PC's constants (GET /api/videos' vram) and its band against the card's total (green, amber, red; '' unknown).
+// Split on and 10 s or more: the estimate is one 6 s shot's (VideoGen.ShotMax), as the desktop's. fill: the meter's share of the card.
 const ASPECT = { '9:16': [1080, 1920], '1:1': [1080, 1080] };
-export function qualityLine(mp, seconds, fps, aspect, vram) {
+export function qualityLine(mp, seconds, fps, aspect, vram, split = false) {
   const [w, h] = ASPECT[aspect] || [1920, 1080], m = mpOf(mp), k = Math.sqrt(m * 1024 * 1024 / (w * h));
   const size = `${m.toFixed(2)} MP · about ${Math.max(1, Math.round(w * k / 64)) * 64}×${Math.max(1, Math.round(h * k / 64)) * 64}`;
-  const est = (vram?.fixedGb ?? 0) + (vram?.perMpFrameGb ?? 0) * m * (clamp(seconds, 1, 20, 10) * clamp(fps, 1, 60, 24) + 1), total = vram?.totalGb || 0;
+  const secs = clamp(seconds, 1, maxSecondsFor(split), 10), perShot = split && secs >= 10;
+  const est = (vram?.fixedGb ?? 0) + (vram?.perMpFrameGb ?? 0) * m * ((perShot ? 6 : Math.min(secs, 20)) * clamp(fps, 1, 60, 24) + 1), total = vram?.totalGb || 0;
   const band = total <= 0 ? '' : est > total ? 'red' : est > total * 0.85 ? 'amber' : 'green';
-  const text = total > 0 ? `≈ ${est.toFixed(1)} GB of ${total.toFixed(0)} GB VRAM` + (band === 'red' ? ' · likely to run out of GPU memory: lower Quality or Duration' : '') : `≈ ${est.toFixed(1)} GB VRAM`;
-  return { size, text, band };
+  const text = (total > 0 ? `≈ ${est.toFixed(1)} GB of ${total.toFixed(0)} GB VRAM` : `≈ ${est.toFixed(1)} GB VRAM`) + (perShot ? ' · per shot' : '')
+    + (band === 'red' ? ' · likely to run out of GPU memory: lower Quality or Duration' : '');
+  return { size, text, band, fill: total > 0 ? Math.min(1, est / total) : 0 };
 }
+
+// The Text encoder picker for a model (GET /api/videos' encoders and recommended): its recommended one marked, as VideoGen.EncoderLabels.
+// Only the encoders the model can use (an encoder lists its models; one without a list fits any).
+export const encoderChoices = (r, model) => (r?.encoders || []).filter(e => !e.models || e.models.includes(model))
+  .map(e => ({ value: e.id, label: e.name + (e.id === r.recommended?.[model] ? ' (recommended)' : '') }));
+// The negative prompt's fold: how many comma-separated terms it holds.
+export const negLabel = s => { const n = (s || '').split(',').filter(t => t.trim()).length; return 'Negative prompt · ' + (n ? `${n} term${n > 1 ? 's' : ''}` : 'empty'); };
 
 const gb = bytes => (bytes / 2 ** 30).toFixed(1) + ' GB';
 // Which setup step the card shows: install (no engine), models (files missing), token (a download was refused), or ready.
@@ -51,6 +70,14 @@ export const newVideo = (before, after) => (after || []).find(v => !(before || [
 export const pickVideo = (gallery, selPath, made) => made?.path || ((gallery || []).some(v => v.path === selPath) ? selPath : gallery?.[0]?.path || '');
 // The line under the setup when videos render on the primary PC (a connected PC); '' otherwise.
 export const renderNote = r => r?.onPrimary ? 'Renders on the primary PC' : '';
+// Source's one line: the primary PC's note, "Setup needed", or the model and encoder (their names without the brackets) and whether ready.
+const short = n => (n || '').replace(/\s*\(.*\)\s*$/, '');
+export function sourceLine(r, model, encoder) {
+  if (r?.onPrimary) return { text: renderNote(r), band: r.ready ? 'green' : 'amber' };
+  if (setupView(r || {}).show !== 'ready') return { text: 'Setup needed', band: 'amber' };
+  const m = r.models?.find(x => x.id === model)?.name || 'LTX 2.5', e = r.encoders?.find(x => x.id === encoder)?.name;
+  return { text: [short(m), short(e)].filter(Boolean).join(' · ') + (r.ready ? ' — ready' : ''), band: r.ready ? 'green' : 'amber' };
+}
 // The next status poll: every second while something runs, every 5 s while idle.
 export const pollDelay = busy => busy ? 1000 : 5000;
 
@@ -59,14 +86,60 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
-  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null;
+  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
+  const isOn = sel => $(sel).classList.contains('on');
 
-  function drawQuality() {
-    const q = qualityLine(field('megapixels').value, field('seconds').value, field('fps').value, field('aspect').value, vram);
+  // The Quality line and its meter, the Look summary and the negative prompt's fold, from the form as it stands.
+  function drawForm() {
+    const q = qualityLine(field('megapixels').value, field('seconds').value, field('fps').value, field('aspect').value, vram, isOn('#vidsplit'));
     $('#vidqsize').textContent = q.size;
     $('#vidqvram').textContent = q.text;
     $('#vidqdot').className = 'vramdot ' + q.band;
     $('#vidqdot').hidden = !q.band;
+    $('#vidqbar').className = q.band;
+    $('#vidqbar').style.width = (q.fill * 100).toFixed(1) + '%';
+    $('#vidlooksum').textContent = `Strength ${(+field('strength').value).toFixed(2)} · Compression ${field('compression').value} %`;
+    $('#vidnegsum').textContent = negLabel(field('negative').value);
+  }
+
+  function drawSource() {
+    const l = sourceLine(page, field('model').value, field('encoder').value);
+    $('#vidsrcline').textContent = l.text;
+    $('#vidsrcdot').className = 'vramdot ' + l.band;
+  }
+
+  function drawEncoders(model, value) {
+    const choices = encoderChoices(page, model);
+    field('encoder').replaceChildren(...choices.map(c => h('option', { value: c.value }, c.label)));
+    field('encoder').value = value || page.recommended?.[model] || choices[0]?.value || '';
+  }
+
+  // The first frame: its thumbnail, name, Replace and ✕; Aspect is off while one is set (the picture keeps its own shape).
+  function setFrame(file) {
+    if (!file || !/^image\//.test(file.type)) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      frame = rd.result;
+      $('#viddropthumb').src = frame;
+      $('#viddropthumb').hidden = false;
+      $('#viddropname').textContent = file.name;
+      $('#viddrophint').textContent = 'Its own shape is kept';
+      $('#viddropacts').hidden = false;
+      $('#viddrop').classList.add('has');
+      field('aspect').disabled = true;
+    };
+    rd.readAsDataURL(file);
+  }
+  function clearFrame() {
+    frame = null;
+    field('frame').value = '';
+    $('#viddropthumb').hidden = true;
+    $('#viddropthumb').removeAttribute('src');
+    $('#viddropname').textContent = 'Drop a picture, or click to browse';
+    $('#viddrophint').textContent = 'PNG, JPG or WebP';
+    $('#viddropacts').hidden = true;
+    $('#viddrop').classList.remove('has');
+    field('aspect').disabled = false;
   }
 
   function drawSetup(r) {
@@ -82,6 +155,8 @@ if (typeof document !== 'undefined') {
     $('#vidreason').textContent = r.reason || '';
     $('#vidonprimary').textContent = renderNote(r);
     $('#vidonprimary').hidden = !renderNote(r);
+    drawSource();
+    if (v.show !== 'ready' && !r.onPrimary) $('#vidsource').open = true; // setup needed: its steps in view
   }
 
   // Thumbnails load their first frame only when near the screen (a plain src where there is no IntersectionObserver).
@@ -148,18 +223,29 @@ if (typeof document !== 'undefined') {
     const made = all ? null : newVideo(gallery, r.gallery);
     gallery = r.gallery || [];
     selPath = pickVideo(gallery, selPath, made); // a job just ended: its video on the stage
+    page = r;
+    if (all) {
+      const s = r.settings || {};
+      field('aspect').replaceChildren(...(r.aspects || ['16:9', '9:16', '1:1']).map(a => h('option', { value: a }, a)));
+      field('model').replaceChildren(...(r.models || [{ id: '', name: 'LTX 2.5' }]).map(m => h('option', { value: m.id }, m.name)));
+      field('model').value = s.model || '';
+      drawEncoders(field('model').value, s.encoder);
+      field('prompt').value = s.prompt || ''; field('negative').value = s.negative || '';
+      $('#vidsplit').classList.toggle('on', !!s.split);
+      $('#vidtwos').classList.toggle('on', !!s.onTwos);
+      field('seconds').value = s.seconds ?? 10; field('fps').value = s.fps ?? 24;
+      field('aspect').value = s.aspect || '16:9'; field('seed').value = s.seed >= 0 ? s.seed : '';
+      field('seconds').min = r.minSeconds || 1; field('seconds').max = r.maxSeconds || maxSecondsFor(!!s.split);
+      field('megapixels').value = s.megapixels ?? 1;
+      const mode = s.mode === 'quality' ? 'quality' : 'fast';
+      $('#vidmode').dataset.value = mode;
+      $('#vidmode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.segOn === mode));
+      field('strength').value = s.strength ?? 0.7; field('compression').value = s.compression ?? 18;
+      vram = r.vram || null;
+      drawForm();
+    }
     drawSetup(r);
     drawGallery();
-    if (!all) return;
-    const s = r.settings || {};
-    field('aspect').replaceChildren(...(r.aspects || ['16:9', '9:16', '1:1']).map(a => h('option', { value: a }, a)));
-    field('prompt').value = s.prompt || ''; field('negative').value = s.negative || '';
-    field('seconds').value = s.seconds ?? 10; field('fps').value = s.fps ?? 24;
-    field('aspect').value = s.aspect || '16:9'; field('seed').value = s.seed >= 0 ? s.seed : '';
-    field('seconds').min = r.minSeconds || 1; field('seconds').max = r.maxSeconds || 20;
-    field('megapixels').value = s.megapixels ?? 1;
-    vram = r.vram || null;
-    drawQuality();
   }
 
   function drawStage(st) {
@@ -214,21 +300,37 @@ if (typeof document !== 'undefined') {
     mount() {
       form.addEventListener('submit', async e => {
         e.preventDefault();
-        const job = formToJob(Object.fromEntries(new FormData(form)));
+        const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
+          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos') });
         let r;
         try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');
         poll(gen);
       });
-      form.addEventListener('input', drawQuality); // Quality, seconds, fps
-      form.addEventListener('change', drawQuality); // the aspect
-      field('frame').addEventListener('change', e => {
-        const f = e.target.files[0];
-        if (!f) { frame = null; return; }
-        const rd = new FileReader();
-        rd.onload = () => { frame = rd.result; };
-        rd.readAsDataURL(f);
+      form.addEventListener('input', drawForm); // Quality, seconds, fps, the sliders, the negative prompt
+      form.addEventListener('change', drawForm); // the aspect, the mode
+      field('model').addEventListener('change', () => { drawEncoders(field('model').value); drawSource(); }); // a model starts on its recommended encoder
+      field('encoder').addEventListener('change', drawSource);
+      $('#vidmode').addEventListener('change', () => { // Fast or Quality sets both knobs to its defaults
+        const m = page.modes?.[$('#vidmode').dataset.value];
+        if (m) { field('strength').value = m.strength; field('compression').value = m.compression; }
       });
+      $('#vidsplit').addEventListener('click', () => { // off: Duration back to at most 20 s
+        const max = maxSecondsFor(isOn('#vidsplit'));
+        field('seconds').max = max;
+        if (+field('seconds').value > max) field('seconds').value = max;
+        drawForm();
+      });
+      // the first frame: a picture dropped on the box, or the box clicked (or Enter) for the file picker
+      const drop = $('#viddrop');
+      drop.addEventListener('click', e => { if (!drop.classList.contains('has') || e.target.closest('#viddropreplace')) field('frame').click(); });
+      drop.addEventListener('keydown', e => { if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); field('frame').click(); } });
+      $('#viddropclear').addEventListener('click', e => { e.stopPropagation(); clearFrame(); });
+      drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+      drop.addEventListener('dragleave', e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
+      drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); setFrame(e.dataTransfer.files[0]); });
+      field('frame').addEventListener('change', e => setFrame(e.target.files[0]));
+      $('#vidtokenbox').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#vidtokensave').click(); } }); // not the form's Generate
       $('#vidinstall').addEventListener('click', () => step('install'));
       $('#vidmodels').addEventListener('click', () => step('models'));
       $('#vidsage').addEventListener('click', () => step('sage'));

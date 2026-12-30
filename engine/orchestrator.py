@@ -37,7 +37,7 @@ import uuid
 from html.parser import HTMLParser
 
 import sandbox
-from typing import Any
+from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -4641,6 +4641,70 @@ def chat_title(config: dict[str, Any], role: str, messages: list[dict[str, str]]
     return line[:60].rstrip(" .:;,")
 
 
+SHOT_MIN, SHOT_MAX, SHOTS_MAX = 3, 6, 5  # a video's shots: 3 to 6 s each, at most 5
+SPLIT_NEVER_UNDER = 6  # seconds: a shorter video is one shot whatever its beats
+VIDEO_MAX_SPLIT_SECONDS = 30  # generate_video's cap with shots on (one shot stays VIDEO_MAX_SECONDS)
+SPLIT_PROMPT = (
+    "You split one video prompt into shots for an image-to-video model that keeps a character best in short clips. "
+    "A beat is one change the viewer can see: an action, a reaction, a camera arrival.\n"
+    "If the duration is under 10 seconds and the prompt has 3 beats or fewer, return one shot: the whole duration, the prompt unchanged.\n"
+    "Otherwise make 2 to 5 shots of 3 to 6 whole seconds each (4 to 6 preferred) whose seconds add up exactly to the duration. "
+    "Keep the beats in their order; never add or drop one.\n"
+    "Each shot's prompt opens with the original prompt's style description and its description of the subject and the "
+    "scene, copied word for word. Then it describes only that shot's beats, starting where the previous shot ended: a shot "
+    "after the first describes the subject as it stands at that moment (its pose and place), not as the first frame showed it. "
+    "End each shot's prompt with one sentence on its sound.\n"
+    'Reply with a JSON array only, like [{"seconds": 5, "prompt": "..."}]: no other text.')
+
+
+def parse_shots(text: str, prompt: str, seconds: int) -> list[dict[str, Any]]:
+    """The shots a split reply gives, their seconds clamped to SHOT_MIN..SHOT_MAX and corrected to add up to `seconds`.
+    One shot with the original prompt when the reply holds one item, none usable, too many, or can't reach the total."""
+    one = [{"seconds": seconds, "prompt": prompt}]
+    start, end = text.find("["), text.rfind("]")
+    try:
+        items = json.loads(text[start:end + 1]) if 0 <= start < end else []
+    except ValueError:
+        items = []
+    shots = [{"seconds": i["seconds"], "prompt": i["prompt"].strip()} for i in items if isinstance(i, dict)
+             and type(i.get("seconds")) is int and isinstance(i.get("prompt"), str) and i["prompt"].strip()] if isinstance(items, list) else []
+    if len(shots) < 2 or len(shots) > SHOTS_MAX:
+        return one
+    for s in shots:
+        s["seconds"] = min(max(s["seconds"], SHOT_MIN), SHOT_MAX)
+    diff = seconds - sum(s["seconds"] for s in shots)
+    for s in reversed(shots):  # spread the difference from the last shot back, each staying in range
+        step = min(max(diff, SHOT_MIN - s["seconds"]), SHOT_MAX - s["seconds"])
+        s["seconds"] += step
+        diff -= step
+    return one if diff else shots
+
+
+def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int) -> list[dict[str, Any]]:
+    """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
+    seconds, and when the model fails (the reason is printed)."""
+    global EVENTS
+    one = [{"seconds": seconds, "prompt": prompt}]
+    if seconds < SPLIT_NEVER_UNDER:
+        return one
+    messages = [{"role": "system", "content": SPLIT_PROMPT}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
+    events, EVENTS = EVENTS, False
+    try:
+        client, sampling = role_settings(config, role)
+        model = client.ensure_model(role, False)
+        sampling = {**sampling, "max_tokens": 4000, "temperature": 0.2, "enable_thinking": False}
+        text = answer_text(client.complete(model, messages, sampling))
+    except (WorkflowError, OSError, ValueError) as error:
+        print(f"Shots: planning failed, rendering one shot: {error}")
+        return one
+    finally:
+        EVENTS = events
+    shots = parse_shots(text, prompt, seconds)
+    if len(shots) == 1:
+        print("Shots: one shot (the plan kept the prompt whole or was unusable)")
+    return shots
+
+
 SUGGEST_PROMPT = ("Write the message the user is most likely to send next: a few words to one sentence, in the user's own voice "
                   "(for example: Add unit tests for the cache class). Reply with that message only: no quotes, no explanation.")
 SUGGEST_MAX = 150  # characters; a longer line is no suggestion
@@ -5105,7 +5169,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
-    video_tools, video_handlers, video_note = video_gen_extras(request)
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, role, p, s, f))
     extras = ([*extras[0], *video_tools], {**extras[1], **video_handlers}, extras[2] + ("" if "generate_video" in purpose_drops(purpose, "chat") else video_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
@@ -6317,15 +6381,18 @@ NO_VIDEO_NOTE = ("\n\nVIDEOS\nYou can't make videos here: video generation isn't
                  "a line and point them to the Video Generation tab. Don't install tools or build a video from pictures yourself unless they ask for that.")
 
 
-def video_gen_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+def video_gen_extras(request: dict[str, Any], splitter: Callable[[str, int, int], list[dict[str, Any]]] | None = None
+                     ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """The "Chats can make videos" switch (the request's "video_gen"): the generate_video tool, its handler and the
     system prompt note, the answering model's only; nothing when it is off. The launcher renders the video (a "video"
-    request) and shows it; the chat models leave the GPU first."""
+    request) and shows it; the chat models leave the GPU first. With the request's "split" on, splitter (prompt,
+    seconds, fps) plans shots with the still-loaded model first, and a long video may run to VIDEO_MAX_SPLIT_SECONDS."""
     gen = request.get("video_gen")
     if not isinstance(gen, dict):  # off: the note only when the latest message asks for a video, so the model says so instead of improvising
         users = [m for m in request.get("messages") or [] if isinstance(m, dict) and m.get("role") == "user"]
         return [], {}, NO_VIDEO_NOTE if users and VIDEO_ASKED.search(message_text(users[-1].get("content"))) else ""
-    top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SECONDS)
+    split = bool(gen.get("split")) and splitter is not None
+    top = min(int(gen.get("max_seconds") or VIDEO_MAX_SECONDS), VIDEO_MAX_SPLIT_SECONDS if split else VIDEO_MAX_SECONDS)
     default = int(gen.get("seconds") or 10)
     model = gen.get("model") or "LTX 2.5"
     tool = function_tool("generate_video", f"Make a short video for the user with {model}; the user sees it beside the chat. It takes minutes. "
@@ -6346,9 +6413,13 @@ def video_gen_extras(request: dict[str, Any]) -> tuple[list[dict[str, Any]], dic
                 raise WorkflowError(f"image must be the full path of an existing picture, such as an attachment's path: {image}")
             image = str(path)
         seconds = min(max(int(default if duration is None else duration), 1), top)
+        shots = splitter(str(prompt), seconds, int(gen.get("fps") or 24)) if split else []
+        extra: dict[str, Any] = {"shots": shots} if len(shots) > 1 else {}
+        if not extra:
+            seconds = min(seconds, VIDEO_MAX_SECONDS)  # one shot: the GPU's limit
         unload_models()  # the video model renders on this PC's GPU: the chat model leaves it until code_loop loads it again
         answer = launcher_call("video", prompt=str(prompt), negative=str(negative or ""), image=str(image or ""), seconds=seconds,
-                               seed=None if seed is None else int(seed), aspect=str(aspect or ""))
+                               seed=None if seed is None else int(seed), aspect=str(aspect or ""), **extra)
         if answer is None:
             return "ERROR: video generation is only there when the app runs this turn"
         return str(answer.get("result") or "")
@@ -7011,7 +7082,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
     tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
-    video_tools, video_handlers, video_note = video_gen_extras(request)  # the lead's only
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, role, p, s, f))  # the lead's only
     tools, note = tools + video_tools, note + ("" if purpose and "generate_video" in purpose_drops(purpose, "code") else video_note)
     handlers.update(video_handlers)
     if asked_to_start(request):
@@ -7945,6 +8016,8 @@ def _run() -> int:
                         "with the project's config.json and leave it loaded, then exit")
     parser.add_argument("--api-target", help="Make this role's worker ready for the local API and print its target as JSON "
                         "(base_url, model, key_env, defaults) as the last line")
+    parser.add_argument("--split-video", type=Path, help="Plan a video's shots: a JSON request (worker, prompt, seconds, fps); "
+                        "prints {\"shots\": [...]} as the last line and leaves the model loaded")
     parser.add_argument("--only-loaded", action="store_true", help="With --api-target: fail with 'busy:' instead of loading a local model")
     args = parser.parse_args()
     if args.unload_local:
@@ -7954,6 +8027,13 @@ def _run() -> int:
     if args.load_role:
         CHAT_MODE = True  # main() leaves the model loaded
         return load_role(json.loads(load_text(args.project.resolve() / "config.json")), args.load_role)
+    if args.split_video:
+        CHAT_MODE = True  # the model stays loaded: the launcher's video queue moves it off the GPU
+        ask = json.loads(load_text(args.split_video))
+        shots = split_video_prompt(json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"),
+                                   str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24))
+        print(json.dumps({"shots": shots}))
+        return 0
     if args.api_target:
         CHAT_MODE = True  # the model stays loaded
         print(json.dumps(api_target(json.loads(load_text(args.project.resolve() / "config.json")), args.api_target, args.only_loaded)))

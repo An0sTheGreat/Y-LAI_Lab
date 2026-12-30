@@ -3124,6 +3124,103 @@ class ChatTests(unittest.TestCase):
         with patch.object(orchestrator, "unload_models", lambda: None), patch.object(orchestrator, "launcher_call", lambda event, **d: None):
             self.assertEqual(make("a fox"), "ERROR: video generation is only there when the app runs this turn")
 
+    def test_generate_video_splits_before_unloading(self):
+        order, sent = [], []
+        def split(p, s, f):
+            order.append("split")
+            return [{"seconds": 6, "prompt": "A"}, {"seconds": s - 6, "prompt": "B"}]
+        def call(event, **d):
+            order.append("video")
+            sent.append(d)
+            return {"result": "ok"}
+        gen = {**self.VIDEO_GEN, "split": True, "max_seconds": 30}
+        make = orchestrator.video_gen_extras({"video_gen": gen}, split)[1]["generate_video"]
+        with patch.object(orchestrator, "unload_models", lambda: order.append("unload")), patch.object(orchestrator, "launcher_call", call):
+            make("a fox", duration=12)
+            make("a fox", duration=99)
+        self.assertEqual(order[:3], ["split", "unload", "video"])
+        self.assertEqual((sent[0]["seconds"], len(sent[0]["shots"])), (12, 2))
+        self.assertEqual(sent[1]["seconds"], 30)
+
+    def test_generate_video_without_split_is_unchanged(self):
+        sent = []
+        make = orchestrator.video_gen_extras({"video_gen": {**self.VIDEO_GEN, "max_seconds": 30}},
+                                             lambda *a: self.fail("no split when the request has none"))[1]["generate_video"]
+        with patch.object(orchestrator, "unload_models", lambda: None), patch.object(orchestrator, "launcher_call", lambda e, **d: sent.append(d) or {"result": "ok"}):
+            make("a fox", duration=99)
+        self.assertEqual(sent[0]["seconds"], 20)
+        self.assertNotIn("shots", sent[0])
+
+    def test_generate_video_one_shot_plan_sends_no_shots(self):
+        sent = []
+        make = orchestrator.video_gen_extras({"video_gen": {**self.VIDEO_GEN, "split": True, "max_seconds": 30}},
+                                             lambda p, s, f: [{"seconds": s, "prompt": p}])[1]["generate_video"]
+        with patch.object(orchestrator, "unload_models", lambda: None), patch.object(orchestrator, "launcher_call", lambda e, **d: sent.append(d) or {"result": "ok"}):
+            make("a fox", duration=25)
+        self.assertNotIn("shots", sent[0])
+        self.assertEqual(sent[0]["seconds"], 20)  # one shot stays within VIDEO_MAX_SECONDS
+
+    def test_split_video_cli_prints_shots(self):
+        shots = [{"seconds": 6, "prompt": "A"}, {"seconds": 6, "prompt": "B"}]
+        with tempfile.TemporaryDirectory() as folder:
+            request = Path(folder) / "split.json"
+            request.write_text(json.dumps({"worker": "planner", "prompt": "idea", "seconds": 12, "fps": 24}), encoding="utf-8")
+            (Path(folder) / "config.json").write_text("{}", encoding="utf-8")
+            seen = []
+            class Out(io.StringIO):
+                def reconfigure(self, **_): pass
+            out = Out()
+            with patch.object(sys, "argv", ["orchestrator.py", "--project", folder, "--split-video", str(request)]), \
+                    patch.object(orchestrator, "split_video_prompt", lambda c, r, p, s, f: seen.append((r, p, s, f)) or shots), \
+                    contextlib.redirect_stdout(out):
+                code = orchestrator.main()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue().strip().splitlines()[-1]), {"shots": shots})
+        self.assertEqual(seen, [("planner", "idea", 12, 24)])
+
+    def test_parse_shots_reads_a_fenced_array(self):
+        text = 'Here:\n```json\n[{"seconds": 5, "prompt": "A"}, {"seconds": 5, "prompt": "B"}]\n```'
+        self.assertEqual(orchestrator.parse_shots(text, "orig", 10), [{"seconds": 5, "prompt": "A"}, {"seconds": 5, "prompt": "B"}])
+
+    def test_parse_shots_corrects_the_total(self):
+        shots = orchestrator.parse_shots('[{"seconds":6,"prompt":"A"},{"seconds":6,"prompt":"B"},{"seconds":6,"prompt":"C"}]', "orig", 15)
+        self.assertEqual(sum(s["seconds"] for s in shots), 15)
+        self.assertTrue(all(3 <= s["seconds"] <= 6 for s in shots))
+        self.assertEqual([s["prompt"] for s in shots], ["A", "B", "C"])
+
+    def test_parse_shots_falls_back_to_one_shot(self):
+        six = "[" + ",".join(['{"seconds":4,"prompt":"x"}'] * 6) + "]"
+        for bad in ("no json", "[]", '[{"seconds":5}]', '[{"seconds":"5","prompt":"x"},{"prompt":"y"}]', six):
+            self.assertEqual(orchestrator.parse_shots(bad, "orig", 10), [{"seconds": 10, "prompt": "orig"}], bad)
+        # two shots of at most 6 s can't make 30 s
+        self.assertEqual(orchestrator.parse_shots('[{"seconds":6,"prompt":"A"},{"seconds":6,"prompt":"B"}]', "orig", 30),
+                         [{"seconds": 30, "prompt": "orig"}])
+
+    def test_parse_shots_one_item_keeps_the_original_prompt(self):
+        self.assertEqual(orchestrator.parse_shots('[{"seconds":8,"prompt":"rewritten"}]', "orig", 8), [{"seconds": 8, "prompt": "orig"}])
+
+    def test_split_video_prompt_skips_short_videos_and_survives_failure(self):
+        with patch.object(orchestrator, "role_settings", side_effect=AssertionError("no model call under 6 s")):
+            self.assertEqual(orchestrator.split_video_prompt({}, "planner", "p", 5, 24), [{"seconds": 5, "prompt": "p"}])
+        with patch.object(orchestrator, "role_settings", side_effect=orchestrator.WorkflowError("down")):
+            self.assertEqual(orchestrator.split_video_prompt({}, "planner", "p", 12, 24), [{"seconds": 12, "prompt": "p"}])
+
+    def test_split_video_prompt_asks_the_role_model(self):
+        seen = []
+        class Client:
+            def ensure_model(self, role, _): return "m"
+            def complete(self, model, prompt, sampling, tools=None):
+                seen.append((prompt, sampling))
+                return {"content": '[{"seconds":6,"prompt":"A"},{"seconds":6,"prompt":"B"}]'}
+        with patch.object(orchestrator, "role_settings", return_value=(Client(), {"temperature": 0.7})):
+            shots = orchestrator.split_video_prompt({}, "planner", "the idea", 12, 24)
+        self.assertEqual([s["prompt"] for s in shots], ["A", "B"])
+        prompt, sampling = seen[0]
+        self.assertEqual(prompt[0]["content"], orchestrator.SPLIT_PROMPT)
+        self.assertIn("DURATION: 12 s at 24 fps", prompt[1]["content"])
+        self.assertIn("the idea", prompt[1]["content"])
+        self.assertFalse(sampling["enable_thinking"])
+
     def test_purposes_video_follows_image(self):
         for p in orchestrator.purposes():
             for k in ("drop_chat", "drop_code"):

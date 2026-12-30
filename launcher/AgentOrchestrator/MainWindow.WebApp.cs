@@ -660,10 +660,10 @@ public partial class MainWindow
         var (w, h) = VideoGen.ScaledSize(sw, sh, mp);
         return new
         {
-            chats = v.ChatsCanMakeVideos, model = v.Model == VideoGen.Uncensored ? VideoGen.Uncensored : "",
-            models = VideoGen.ModelNames.Select((name, k) => new { id = k == 1 ? VideoGen.Uncensored : "", name }).ToList(),
+            chats = v.ChatsCanMakeVideos, model = VideoGen.ModelId(VideoGen.ModelIndex(v.Model)),
+            models = VideoGen.ModelNames.Select((name, k) => new { id = VideoGen.ModelId(k), name }).ToList(),
             megapixels = mp, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels, size = $"{w}×{h}",
-            seconds = Math.Clamp(v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds), minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSeconds,
+            seconds = Math.Clamp(v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)), minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(v.SplitShots),
         };
     }
 
@@ -737,7 +737,7 @@ public partial class MainWindow
             return (400, new { error = "No such aspect ratio" });
         var video = body.TryGetProperty("videoGen", out var vg) && vg.ValueKind == JsonValueKind.Object ? vg : default;
         var videoModel = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("model", out var vm) && vm.ValueKind == JsonValueKind.String ? vm.GetString() : null;
-        if (videoModel is not null && videoModel != "" && videoModel != VideoGen.Uncensored)
+        if (videoModel is not null && !VideoGen.ModelIds.Contains(videoModel))
             return (400, new { error = "No such video model" });
         double? videoMp = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("megapixels", out var vp) && vp.ValueKind == JsonValueKind.Number ? vp.GetDouble() : null;
         int? videoSeconds = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("seconds", out var vs) && vs.ValueKind == JsonValueKind.Number && vs.TryGetInt32(out var sec) ? sec : null;
@@ -815,9 +815,10 @@ public partial class MainWindow
         if (videoModel is not null || videoMp is not null || videoSeconds is not null || videoChats is not null)
         {
             var v = _settings.VideoGen;
-            v.Model = videoModel ?? v.Model;
+            if (videoModel is not null && videoModel != v.Model)
+                (v.Model, v.TextEncoder) = (videoModel, ""); // a model starts on its recommended encoder
             v.Megapixels = videoMp is { } mp ? VideoGen.ClampMegapixels(mp) : v.Megapixels;
-            v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSeconds) : v.Seconds;
+            v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)) : v.Seconds;
             v.ChatsCanMakeVideos = videoChats ?? v.ChatsCanMakeVideos;
             VideoSettingsEdited(); // the Video tab and the desktop chip show it
         }

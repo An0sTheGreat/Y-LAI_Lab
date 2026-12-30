@@ -276,19 +276,42 @@ public partial class MainWindow
                 }
                 body.Children.Add(none);
             }
+            else if (update.Id != "app") // an engine's GitHub release notes: Markdown with inline HTML, rendered (badges and logos dropped)
+                body.Children.Add(NotesView(ComponentUpdates.NotesMarkdown(note.Body)));
             else
-                foreach (var (label, text) in update.Id == "app" ? Updater.Parts(note.Body) : [("", note.Body)])
+                foreach (var (label, text) in Updater.Parts(note.Body))
                 {
                     if (label.Length > 0)
                         body.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, body.Children.Count == 0 ? 0 : 8, 0, 2) });
                     body.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
                 }
-            var expander = new Expander { Header = title, Content = body, IsExpanded = note == update.Notes[0], Margin = new Thickness(0, 6, 0, 0) };
+            var header = new TextBlock { Text = title };
+            header.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary"); // the header's ToggleButton otherwise takes the system's black
+            var expander = new Expander { Header = header, Content = body, IsExpanded = note == update.Notes[0], Margin = new Thickness(0, 6, 0, 0) };
             expander.SetResourceReference(StyleProperty, "BlockExpander");
             expander.Foreground = (Brush)FindResource("TextPrimary"); // the notes in the theme's text colour (an Expander's own default is the system's black)
             section.Children.Add(expander);
         }
         return section;
+    }
+
+    // Release notes as the chat renders Markdown; the wheel scrolls the dialog, not the notes.
+    private RichTextBox NotesView(string markdown)
+    {
+        var view = new RichTextBox
+        {
+            IsReadOnly = true, IsDocumentEnabled = true, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0),
+            FontFamily = FontFamily, Document = Markdown.ToDocument(markdown, 13),
+        };
+        Markdown.NoTopMargin(view.Document.Blocks.FirstBlock);
+        view.SetResourceReference(System.Windows.Controls.Primitives.TextBoxBase.SelectionBrushProperty, "AccentLight");
+        view.PreviewMouseWheel += (_, e) =>
+        {
+            e.Handled = true;
+            (System.Windows.Media.VisualTreeHelper.GetParent(view) as UIElement)?.RaiseEvent(
+                new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent });
+        };
+        return view;
     }
 
     // GET /api/updates: the last check's list for the phone, read-only (its Update buttons stay on the PC).

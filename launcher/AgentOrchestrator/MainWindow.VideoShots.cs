@@ -1,0 +1,210 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentOrchestrator;
+
+// Video shots (Video Generation's "Split long videos into shots"): a job's shots render one after another on the run's ComfyUI,
+// each starting from the last frame of the one before, with one seed; engine\video_join.py (run with the video engine's own
+// Python, which has PyAV) joins them into one video. The joined video is saved as a one-shot video is; its shots and their
+// prompts go in a "<video>-shots" folder beside it. A Cancel or a failed join leaves the shots in their working folder.
+public partial class MainWindow
+{
+    internal Func<string, int, IReadOnlyList<string>, bool, CancellationToken, Task>? _videoJoinForSmoke; // --video-smoke: a join without PyAV
+    internal Func<string, int, int, Task<IReadOnlyList<VideoShot>>>? _videoSplitForSmoke; // --video-smoke: a plan without the engine
+    private readonly SemaphoreSlim _planGate = new(1, 1);
+    private CancellationTokenSource _planCts = new(); // CancelVideos cancels and replaces it
+    private bool _planning; // a plan's text model may be on the GPU
+    private int _plans; // jobs waiting to plan or planning
+
+    // The tab's and the web app's videos: with "Split long videos into shots" on, a video of SplitNeverUnder s or more rendered on this
+    // PC is planned first (the chat worker's model, engine --split-video), after any video holding the GPU hands it back; a plan of
+    // one shot or a failed one renders the prompt whole, at most MaxSeconds. Chats plan in the engine (orchestrator.video_gen_extras).
+    // One plan at a time, and never beside a GPU run: a run waits while _planning (RunVideoSegmentAsync, StartImageServerAsync).
+    // Cancel (CancelVideos) ends the jobs waiting to plan or planning too; they count as busy meanwhile.
+    internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default)
+    {
+        if (!_settings.VideoGen.SplitShots || job.Seconds < VideoGen.SplitNeverUnder || VideoOnPrimary)
+            return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct, _planCts.Token);
+        IReadOnlyList<VideoShot> shots = [];
+        var why = "the plan kept the prompt whole or was unusable";
+        _plans++;
+        var gated = false;
+        try
+        {
+            if (_videoOnGpu || ImageBusy || _planning)
+                SetVideoState(0, "Waiting to plan shots…");
+            await _planGate.WaitAsync(cancel.Token);
+            gated = true;
+            while (_videoOnGpu || ImageBusy) // the text model and ComfyUI never hold the GPU together
+                await Task.Delay(250, cancel.Token);
+            _planning = true; // on this thread, with no await since the check: no run takes the GPU in between
+            SetVideoState(0, "Planning shots…");
+            try { shots = await PlanShotsAsync(job.Prompt, job.Seconds, job.Fps, cancel.Token); }
+            catch (Exception x) when (x is not OperationCanceledException) { why = x.Message; }
+        }
+        catch (OperationCanceledException)
+        {
+            SetVideoState(0, "Cancelled");
+            throw new ComfyException("The video was cancelled.");
+        }
+        finally
+        {
+            _planning = false;
+            if (gated)
+                _planGate.Release();
+            _plans--;
+            VideoChanged?.Invoke();
+        }
+        if (shots.Count > 1)
+            return await EnqueueVideo(job with { Shots = shots, Seconds = Math.Min(shots.Sum(s => s.Seconds), VideoGen.MaxSplitSeconds) }, forChat);
+        Log("Shots: planning failed, rendering one shot: " + why);
+        return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
+    }
+
+    // engine --split-video {worker, prompt, seconds, fps} in the folder chat turns use; its last line is {"shots": [...]}.
+    private async Task<IReadOnlyList<VideoShot>> PlanShotsAsync(string prompt, int seconds, int fps, CancellationToken ct)
+    {
+        if (_videoSplitForSmoke is { } fake)
+            return await fake(prompt, seconds, fps);
+        if (_workflowRoot is null || !RuntimeReady())
+            throw new ComfyException("the engine isn't ready");
+        var file = Path.Combine(Path.GetTempPath(), $"AgentOrchestrator-split-{Guid.NewGuid():N}.json");
+        var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
+        try
+        {
+            File.WriteAllText(file, new JsonObject { ["worker"] = _settings.ChatWorker, ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps }.ToJsonString());
+            var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file);
+            ApplyRuntime(info);
+            using var p = Process.Start(info) ?? throw new ComfyException("the engine didn't start");
+            var errors = p.StandardError.ReadToEndAsync(CancellationToken.None);
+            var lines = new List<string>();
+            try
+            {
+                while (await p.StandardOutput.ReadLineAsync(ct) is { } line)
+                    lines.Add(line);
+                await p.WaitForExitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { } // already exited
+                throw;
+            }
+            foreach (var line in lines.Where(l => !l.StartsWith('{')))
+                Log(line); // the engine's "Shots: …" lines
+            var last = lines.LastOrDefault(l => l.StartsWith('{')) ?? throw new ComfyException((await errors).Trim() is { Length: > 0 } e ? e.Split('\n')[^1] : $"the engine exited {p.ExitCode}");
+            using var doc = JsonDocument.Parse(last);
+            return ReadShots(doc.RootElement) ?? [];
+        }
+        finally
+        {
+            try { File.Delete(file); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            if (prepared.IsTemp)
+                try { Directory.Delete(prepared.Path, true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // owner's "shots" (the engine's plan: orchestrator.split_video_prompt) as VideoShots, each ShotMin..ShotMax s; null unless 2 or more.
+    private static List<VideoShot>? ReadShots(JsonElement owner)
+    {
+        if (!owner.TryGetProperty("shots", out var sh) || sh.ValueKind != JsonValueKind.Array)
+            return null;
+        List<VideoShot> shots = [.. sh.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("seconds", out var xs) && xs.ValueKind == JsonValueKind.Number && xs.TryGetInt32(out _))
+            .Select(x => new VideoShot(Math.Clamp(x.GetProperty("seconds").GetInt32(), VideoGen.ShotMin, VideoGen.ShotMax), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)];
+        return shots.Count > 1 ? shots : null;
+    }
+
+    private async Task<string> RenderShotsAsync(ComfyRunner runner, ComfyServer srv, JsonObject template, QueuedVideo next, CancellationToken ct)
+    {
+        var job = next.Job;
+        var shots = job.Shots!;
+        var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48); // one look for every shot
+        var s = _settings.VideoGen;
+        var work = Path.Combine(VideoGen.VideosFolder, "shots-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(work);
+        var files = new List<string>();
+        var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
+        for (var k = 0; k < shots.Count; k++)
+        {
+            var (shot, n, last) = (shots[k], k, k == shots.Count - 1);
+            var one = job with { Prompt = shot.Prompt, Seconds = shot.Seconds, Seed = seed, FirstFrame = frame, Shots = null,
+                Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode, FrameStrength = s.FrameStrength, Compression = s.Compression };
+            var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
+            SetVideoState((double)n / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · Queued…");
+            var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last),
+                frame, work, new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · {p.Step}")), ct,
+                log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still);
+            var named = Path.Combine(work, $"shot{k + 1}.mp4"); // every shot has the same seed: SaveAsync's names would collide
+            File.Move(made, named);
+            File.Move(Path.ChangeExtension(made, ".json"), Path.ChangeExtension(named, ".json"));
+            files.Add(named);
+            frame = still;
+        }
+
+        SetVideoState(99, "Joining the shots…");
+        var joined = Path.Combine(work, "joined.mp4");
+        try { await JoinShotsAsync(joined, job.Fps, files, s.OnTwos, ct); }
+        catch (Exception x) when (x is not OperationCanceledException and not ComfyException) { throw new ComfyException("Couldn't join the shots: " + x.Message); }
+        var whole = job with { Seed = seed, Shots = null };
+        var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, whole, null, "video/yl-video"), job.FirstFrame, VideoGen.VideosFolder,
+            async (target, c) => { await using var from = File.OpenRead(joined); await from.CopyToAsync(target, c); }, CancellationToken.None, // joined: a Cancel now keeps it whole
+            new JsonObject { ["seconds"] = job.Seconds });
+        var name = Path.GetFileNameWithoutExtension(mp4);
+        var sidecar = Path.ChangeExtension(mp4, ".json");
+        var side = JsonNode.Parse(File.ReadAllText(sidecar))!.AsObject();
+        side["shots"] = name + "-shots/shots.json";
+        File.WriteAllText(sidecar, side.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        File.Delete(joined);
+        File.WriteAllText(Path.Combine(work, "shots.json"), new JsonArray([.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt })])
+            .ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        Directory.Move(work, Path.Combine(VideoGen.VideosFolder, name + "-shots"));
+        return mp4;
+    }
+
+    // Anime timing on 2s (VideoGenSettings.OnTwos) for a one-shot video, in place; a failure keeps the video as rendered.
+    private async Task RetimeOnTwosAsync(string mp4, int fps, CancellationToken ct)
+    {
+        var temp = Path.ChangeExtension(mp4, ".twos.mp4");
+        SetVideoState(99, "Anime timing (on 2s)…");
+        try
+        {
+            await JoinShotsAsync(temp, fps, [mp4], true, ct);
+            File.Move(temp, mp4, overwrite: true);
+        }
+        catch (Exception x) when (x is not OperationCanceledException) { Log("Video: anime timing (on 2s) failed, keeping the video as rendered: " + x.Message); }
+        finally
+        {
+            try { File.Delete(temp); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // engine\video_join.py [--twos] <out> <fps> <shots…> with the video engine's Python, hidden; a Cancel kills it.
+    private async Task JoinShotsAsync(string output, int fps, IReadOnlyList<string> shots, bool twos, CancellationToken ct)
+    {
+        if (_videoJoinForSmoke is { } fake)
+        {
+            await fake(output, fps, shots, twos, ct);
+            return;
+        }
+        var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
+        var script = LauncherLogic.EngineFile(LauncherLogic.FindWorkflowRoot() ?? throw new ComfyException("The app's engine folder wasn't found."), "video_join.py");
+        var psi = new ProcessStartInfo(engine.Python) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
+        foreach (var a in new[] { script }.Concat(twos ? ["--twos"] : []).Concat([output, fps.ToString()]).Concat(shots))
+            psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi) ?? throw new ComfyException("Couldn't start the video engine's Python.");
+        var error = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        _ = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        try { await p.WaitForExitAsync(ct); }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { } // already exited
+            throw;
+        }
+        if (p.ExitCode != 0)
+            throw new ComfyException("Couldn't join the shots: " + (await error).Trim());
+    }
+}

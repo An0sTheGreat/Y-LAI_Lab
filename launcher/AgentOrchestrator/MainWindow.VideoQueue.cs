@@ -28,7 +28,7 @@ public partial class MainWindow
     private static readonly HttpClient VideoHttp = new() { Timeout = TimeSpan.FromSeconds(60) }; // each API call; a render polls, so it never waits this long
 
     internal event Action? VideoChanged;
-    internal bool VideoBusy => _videoCts is not null || _videoQueue.Count > 0; // until the run has handed the GPU back and restored
+    internal bool VideoBusy => _videoCts is not null || _videoQueue.Count > 0 || _plans > 0; // until the run has handed the GPU back and restored; jobs being planned (VideoShots)
     internal IReadOnlyList<QueuedVideo> VideoQueue => [.. _videoQueue];
     internal (double Percent, string Status) VideoState { get; private set; } = (0, ""); // Status: the run's step (ComfyUI's running node while it renders)
 
@@ -49,7 +49,20 @@ public partial class MainWindow
         return video.Done.Task;
     }
 
-    internal void CancelVideos() => _videoCts?.Cancel();
+    internal void CancelVideos()
+    {
+        _videoCts?.Cancel();
+        _planCts.Cancel(); // the jobs waiting to plan or planning (EnqueuePlannedVideoAsync)
+        _planCts = new();
+    }
+
+    // A job with shots that renders on another PC, or came from one, renders as one shot of its original prompt (at most VideoGen.MaxSeconds).
+    private VideoJob UnsplitForAnotherPc(VideoJob job)
+    {
+        if (job.Shots is { Count: > 1 })
+            Log("Shots: not used for a render on another PC");
+        return VideoGen.Unsplit(job);
+    }
 
     // A waiting video leaves the queue; the running one (index 0) can't: Cancel stops it.
     internal bool UnqueueVideo(int index)
@@ -78,7 +91,7 @@ public partial class MainWindow
             reason = "ComfyUI isn't installed";
             return false;
         }
-        var missing = VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), _settings.VideoGen.Model);
+        var missing = VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), _settings.VideoGen.Model, _settings.VideoGen.TextEncoder);
         reason = missing.Count == 0 ? "" : $"{missing.Count} model file{(missing.Count == 1 ? " is" : "s are")} missing: " + string.Join(", ", missing.Select(m => m.Name));
         return missing.Count == 0;
     }
@@ -193,7 +206,7 @@ public partial class MainWindow
             while (_videoQueue.Count > 0 && _videoQueue[0].OutFolder is null) // another PC's video renders here (RunVideoSegmentAsync), never onward
             {
                 var next = _videoQueue[0];
-                var job = next.Job;
+                var job = UnsplitForAnotherPc(next.Job);
                 var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
                 SetVideoState(0, "Primary PC: Queued…");
                 var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
@@ -267,9 +280,9 @@ public partial class MainWindow
         ComfyException? error = null;
         try
         {
-            while (ImageBusy) // a picture first; it waits in turn while this run holds the GPU, so the check and the take stay on this thread
+            while (ImageBusy || _planning) // a picture or a shots plan first; each waits in turn while this run holds the GPU, so the check and the take stay on this thread
             {
-                SetVideoState(0, "Waiting for the picture to finish…");
+                SetVideoState(0, _planning ? "Waiting for the shots plan…" : "Waiting for the picture to finish…");
                 await Task.Delay(250, ct);
             }
             if (DropGoneVideos())
@@ -295,9 +308,17 @@ public partial class MainWindow
                 using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct, next.Gone))
                     try
                     {
-                        mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, next.Job with { Model = _settings.VideoGen.Model }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
-                            frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
-                            removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
+                        var job = next.OutFolder is null ? next.Job : UnsplitForAnotherPc(next.Job); // another PC's job: never split here
+                        if (job.Shots is { Count: > 1 })
+                            mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
+                        else
+                        {
+                            mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, Encoder = _settings.VideoGen.TextEncoder, Mode = _settings.VideoGen.Mode, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
+                                frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
+                                removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
+                            if (next.OutFolder is null && _settings.VideoGen.OnTwos) // this PC's video: another PC's job keeps its own timing
+                                await RetimeOnTwosAsync(mp4, job.Fps, one.Token);
+                        }
                     }
                     catch (Exception) when (next.Gone.IsCancellationRequested && !ct.IsCancellationRequested) // the other PC hung up: only its job ends
                     {
@@ -385,7 +406,10 @@ public partial class MainWindow
             var seed = ev.TryGetProperty("seed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt64(out var n) ? n : -1;
             var seconds = ev.TryGetProperty("seconds", out var sec) && sec.ValueKind == JsonValueKind.Number && sec.TryGetInt32(out var sn) ? sn : _settings.VideoGen.Seconds;
             var (image, aspect) = (Str(ev, "image"), Str(ev, "aspect"));
-            var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9", _settings.VideoGen.Megapixels);
+            var shots = ReadShots(ev);
+            seconds = shots is null ? Math.Min(seconds, VideoGen.MaxSeconds) : Math.Min(shots.Sum(x => x.Seconds), VideoGen.MaxSplitSeconds);
+            var job = new VideoJob(Str(ev, "prompt"), Str(ev, "negative"), image.Length > 0 ? image : null, seconds, _settings.VideoGen.Fps, seed, aspect.Length > 0 ? aspect : "16:9", _settings.VideoGen.Megapixels,
+                Shots: shots);
             if (reply is not null)
             {
                 DetachAnswer(reply); // text that streamed before the call stays above the card and the video
