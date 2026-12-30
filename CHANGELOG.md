@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 3fef3d2 — 2026-12-29
 ### Desktop App
 - The Video Generation tab has a Shot planner picker under "Split long videos into shots": the model that splits a long video into shots, for the tab, the phone and chats. It's the Lead unless you pick another worker; before, it was whichever worker the chat used.
 - The chat's Img/Video Gen menu has the video options too: Split long videos into shots, Anime timing, Fast or Quality, and Frame rate. Its VRAM line counts one shot at a time when a video is split, as the tab does. The settings are the same ones the tab and the phone use.
