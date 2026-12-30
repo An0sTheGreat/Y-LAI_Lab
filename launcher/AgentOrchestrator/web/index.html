@@ -322,6 +322,12 @@
               <!-- the settings, as the desktop tab's left column: Source, Prompt, First frame, Shot, Look, Options, Advanced; Generate at the foot -->
               <form id="vidform" class="card" autocomplete="off">
                 <div class="vidsecs">
+                  <div class="vidsec vidsetupcard" id="vidsetupcard" hidden>
+                    <p><b>Set up video generation</b></p>
+                    <p class="muted">Pick a model; the list shows what this PC still needs (ComfyUI, the model's files, Sage Attention) to review and download.</p>
+                    <label class="field"><span>Video model</span><select id="vidsetupmodel" aria-label="Video model to set up"></select></label>
+                    <button class="btn primary" type="button" id="vidsetupopen">Download all required files</button>
+                  </div>
                   <details class="vidsec vidsource" id="vidsource">
                     <summary><span class="vramdot" id="vidsrcdot"></span><span class="vidsrcline" id="vidsrcline"></span></summary>
                     <div class="fields vidsrcfields">
@@ -942,6 +948,16 @@
         <p class="secthead inline">NEW WORKER — WHAT WILL YOU USE IT FOR?</p>
         <div class="list" id="purposelist"></div>
         <button class="drawer-item" data-close>Cancel</button>
+      </div>
+
+      <div class="sheet" id="sheet-vidsetup" role="dialog" aria-label="Set up video generation">
+        <div class="grab"></div>
+        <p class="secthead inline">SET UP VIDEO GENERATION</p>
+        <p class="hintline" id="vidsetupfor"></p>
+        <div id="vidsetuplist"></div>
+        <p class="hintline" id="vidsetuptotal"></p>
+        <button class="drawer-item" id="vidsetupall">Download all</button>
+        <button class="drawer-item" id="vidsetupcancel">Cancel</button>
       </div>
 
       <div class="sheet" id="sheet-confirm" role="dialog" aria-label="Confirm">

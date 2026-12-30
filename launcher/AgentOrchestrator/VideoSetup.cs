@@ -85,9 +85,11 @@ internal static class VideoSetup
         models.Select(m => new HubDownloadFile(m.RepoDir + m.Folder + "/" + m.Name, m.Size)).ToList();
 
     // Each ComfyUI folder is one downloader call (folder: puts a call's files flat in one folder), the progress spanning all of them.
-    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "", string encoder = "", bool shots = false)
+    // only: that one file (the setup window's row), else every missing one.
+    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "", string encoder = "", bool shots = false,
+        string? only = null)
     {
-        var missing = VideoGen.MissingModels([modelsFolder], model, encoder, shots);
+        var missing = VideoGen.MissingModels([modelsFolder], model, encoder, shots).Where(m => only is null || m.Name == only).ToList();
         var total = missing.Sum(m => m.Size);
         long before = 0;
         foreach (var group in missing.GroupBy(m => (m.Folder, m.Repo, m.Revision)))
@@ -107,6 +109,16 @@ internal static class VideoSetup
     {
         public void Report(HubProgress value) => report(value);
     }
+
+    // A step of the setup window: Kind "engine" (ComfyUI), "file" (a model file, Id its name) or "sage" (optional).
+    internal sealed record SetupItem(string Kind, string Id, string Name, long Size, bool Optional = false);
+
+    // What the setup window lists: only what is still needed. ComfyUI while none is installed, the missing model files, Sage Attention
+    // while ComfyUI lacks it (unknown before ComfyUI is there: listed). Sage's size is its wheels' (about 0.3 GB).
+    internal static IReadOnlyList<SetupItem> Needed(bool engine, bool sage, IEnumerable<VideoModelFile> missing) =>
+        [.. engine ? [] : new[] { new SetupItem("engine", "engine", "ComfyUI (portable, NVIDIA)", PackageSize) },
+         .. missing.Select(m => new SetupItem("file", m.Name, m.Name, m.Size)),
+         .. sage ? [] : new[] { new SetupItem("sage", "sage", "Sage Attention (faster renders)", 300_000_000, Optional: true) }];
 
     public static bool HasSageAttention(VideoEngine e) =>
         RunAsync(e.Python, ["-c", "import sageattention"], null, CancellationToken.None).GetAwaiter().GetResult().Code == 0;
@@ -186,6 +198,10 @@ internal static class VideoSetup
             var sha = Convert.ToHexString(SHA256.HashData([1, 2, 3, 4]));
             Check(VerifyPackage(file, 4, sha) && VerifyPackage(file, 4, sha.ToLowerInvariant()), "VerifyPackage matches");
             Check(!VerifyPackage(file, 5, sha) && !VerifyPackage(file, 4, new string('0', 64)) && !VerifyPackage(Path.Combine(dir, "none"), 4, sha), "VerifyPackage size or hash differs");
+            var some = VideoGen.Models.Take(2).ToList();
+            Check(Needed(false, false, some).Select(i => i.Kind).SequenceEqual(["engine", "file", "file", "sage"]) && Needed(false, false, some)[^1].Optional
+                && Needed(true, true, some).Select(i => i.Id).SequenceEqual(some.Select(m => m.Name)) && Needed(true, true, []).Count == 0,
+                "setup window: ComfyUI, the files, then optional Sage; what is installed isn't listed");
             File.WriteAllBytes(file, [1, 2, 3, 5]);
             Check(!VerifyPackage(file, 4, sha), "VerifyPackage one byte changed");
 

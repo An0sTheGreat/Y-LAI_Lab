@@ -31,6 +31,7 @@ public partial class MainWindow
         var missing = engine is null ? VideoGen.ModelsFor(s.Model, s.TextEncoder) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder), s.Model, s.TextEncoder);
         // ponytail: asks Python each time (about a second), the page asks once on opening; cache it if the page ever polls this route
         var sage = engine is not null && await Task.Run(() => { try { return VideoSetup.HasSageAttention(engine); } catch (Exception) { return false; } });
+        _vidSageHas = engine is null ? null : sage; // the setup list's Sage row
         var gallery = Directory.Exists(VideoGen.VideosFolder)
             ? new DirectoryInfo(VideoGen.VideosFolder).GetFiles("*.mp4").OrderByDescending(f => f.LastWriteTimeUtc).Take(200).Select(f => f.FullName).ToList() : [];
         await (_gpuMemory ??= Task.Run(LauncherLogic.GpuMemoryBytes)); // VideoTotalGb reads it
@@ -69,6 +70,7 @@ public partial class MainWindow
             missing = missing.Select(m => new { name = m.Name, size = m.Size }).ToList(),
             tokenNeeded = _vidRetry, // a model download was refused (RunVideoSetupAsync)
             sage = new { has = sage, canAdd = engine is not null && !sage && _vidSetupCts is null },
+            setupItems = WebSetupItems(), // the setup sheet's list: only what this PC still needs (VideoSetup.Needed)
             gallery = gallery.Select(path =>
             {
                 var info = ReadVideoSidecar(path);
@@ -171,12 +173,40 @@ public partial class MainWindow
     private (int, object) WebVideosUnqueue(JsonElement body) =>
         body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var i) && i.TryGetInt32(out var index) && UnqueueVideo(index) ? (200, new { ok = true }) : WebNotFound;
 
+    private List<object> WebSetupItems() => [.. VideoSetupNeeded().Select(i => (object)new { kind = i.Kind, id = i.Id, name = i.Name, size = i.Size, optional = i.Optional })];
+
     // install, models, sage, token: the tab's own steps (they report through its page, so it is built first); "another folder" is the PC's.
+    // The setup sheet's: model (picks the model to set up; replies with its list), file (one model file by name), all (Download all, with
+    // sage: Sage Attention too), cancel (stops the running step).
     private (int, object) WebVideosSetup(JsonElement body)
     {
         var action = WebField(body, "action");
-        if (action is not ("install" or "models" or "sage" or "token"))
+        if (action is not ("install" or "models" or "sage" or "token" or "model" or "file" or "all" or "cancel"))
             return (400, new { error = "No such setup step" });
+        if (action == "cancel")
+        {
+            _vidSetupCts?.Cancel();
+            return (200, new { ok = true });
+        }
+        if (action == "model")
+        {
+            var model = WebField(body, "model");
+            if (!VideoGen.ModelIds.Contains(model))
+                return (400, new { error = "No such model" });
+            if (model != _settings.VideoGen.Model)
+            {
+                (_settings.VideoGen.Model, _settings.VideoGen.TextEncoder) = (model, ""); // a model starts on its recommended encoder
+                if (_vidPrompt is not null)
+                    ApplyVideoSettings(_settings.VideoGen);
+                VideoSettingsEdited();
+                RefreshExtras();
+                RefreshVideoSetup();
+            }
+            return (200, new { items = WebSetupItems() });
+        }
+        var file = WebField(body, "name");
+        if (action == "file" && !VideoSetupNeeded().Any(i => i.Kind == "file" && i.Id == file))
+            return (400, new { error = "That file isn't needed" });
         if (action == "token")
         {
             try { VideoSetup.SaveToken(WebField(body, "token")); } // never echoed, logged or kept
@@ -190,7 +220,11 @@ public partial class MainWindow
             return (409, new { error = "Something is already running" });
         if (VideosView.Children.Count == 0)
             BuildVideosPage();
-        var step = action switch { "install" => InstallVideoEngineAsync(), "models" => DownloadVideoModelsAsync(), _ => AddVideoSageAsync() };
+        var step = action switch
+        {
+            "install" => InstallVideoEngineAsync(), "models" => DownloadVideoModelsAsync(), "file" => DownloadVideoModelsAsync(file),
+            "all" => VideoSetupAllAsync(WebBool(body, "sage") == true), _ => AddVideoSageAsync(),
+        };
         _ = step.ContinueWith(t => Log($"Video setup from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
         return (200, new { ok = true });
     }
@@ -354,6 +388,13 @@ public partial class MainWindow
 
             if ((await Call("/api/videos/setup", new { action = "other" })).Status != 400)
                 return Fail("an unknown setup step was not 400");
+            if ((await Call("/api/videos/setup", new { action = "model", model = "other" })).Status != 400 || (await Call("/api/videos/setup", new { action = "file", name = "none.safetensors" })).Status != 400)
+                return Fail("setup sheet: an unknown model or an unneeded file was not 400");
+            var modelWas = _settings.VideoGen.Model;
+            if (await Call("/api/videos/setup", new { action = "model", model = VideoGen.MiniMaxH3 }) is not (200, { } picked) || _settings.VideoGen.Model != VideoGen.MiniMaxH3
+                || picked["items"]?.AsArray().Count(i => i?["kind"]?.ToString() == "file") != VideoSetupNeeded().Count(i => i.Kind == "file"))
+                return Fail("setup sheet: picking MiniMax H3 didn't save it or list its files");
+            await Call("/api/videos/setup", new { action = "model", model = modelWas });
             if ((await Call("/api/videos/setup", new { action = "token", token = "  " })).Status != 400)
                 return Fail("a blank token was not 400");
             var tokenReply = await http.PostAsync($"http://127.0.0.1:{port}/api/videos/setup", new StringContent("""{"action":"token","token":"hf_web_test"}""", System.Text.Encoding.UTF8, "application/json"));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo, renderNote, pickVideo } from '../js/videos.js';
+import { formToJob, setupView, stageView, videoSrc, pollDelay, newVideo, renderNote, pickVideo, setupSheetView } from '../js/videos.js';
 import { videoLines } from '../js/chat.js';
 
 test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1), the prompt is trimmed', () => {
@@ -195,4 +195,15 @@ test('the first frame thumbnail is a blob: URL (the CSP allows blob: pictures, n
   assert.match(js, /\$\('#viddropthumb'\)\.src = thumb = URL\.createObjectURL\(file\)/);
   assert.doesNotMatch(js, /\$\('#viddropthumb'\)\.src = frame/);
   assert.equal(js.match(/if \(thumb\) URL\.revokeObjectURL\(thumb\)/g)?.length, 3); // a file replaced, removed, or the saved first frame shown in its place
+});
+
+test('setupSheetView: only what is needed, files wait for ComfyUI, Sage counts only when ticked', () => {
+  const items = [{ kind: 'engine', id: 'engine', name: 'ComfyUI', size: 2 ** 31 }, { kind: 'file', id: 'a.safetensors', name: 'a.safetensors', size: 2 ** 30 },
+    { kind: 'sage', id: 'sage', name: 'Sage', size: 2 ** 28, optional: true }];
+  const v = setupSheetView(items);
+  assert.deepEqual(v.rows.map(r => [r.label, r.waits]), [['Install', false], ['Download', true], ['Install', true]]);
+  assert.equal(v.total, '2 to download · 3.0 GB');
+  assert.equal(setupSheetView(items, true).total, '3 to download · 3.3 GB');
+  assert.equal(setupSheetView(items.slice(1)).rows[0].waits, false); // ComfyUI installed: a file downloads at once
+  assert.equal(setupSheetView([]).canAll, false);
 });

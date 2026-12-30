@@ -45,6 +45,8 @@ public partial class MainWindow
         _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.EncodersFor(v.Model).ToList().IndexOf(chosen));
     }
     private CheckBox _vidChats = null!;
+    private Border _vidSetupCard = null!;
+    private ComboBox _vidSetupModel = null!;
     private CheckBox _vidSplit = null!, _vidTwos = null!, _vidReplan = null!, _vidPlan = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
@@ -278,7 +280,7 @@ public partial class MainWindow
         _vidFiles = new StackPanel { Tag = "VideosModels" };
         _vidMissingText = Muted("", 12);
         _vidMissingText.VerticalAlignment = VerticalAlignment.Center;
-        _vidDownload = Small("Download missing", "VideosDownload", DownloadVideoModelsAsync);
+        _vidDownload = Small("Download missing", "VideosDownload", () => DownloadVideoModelsAsync());
         DockPanel.SetDock(_vidDownload, Dock.Right);
         _vidFilesFoot = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(12, 8, 8, 4), Margin = new Thickness(0, 4, 0, 0), Child = new DockPanel { Children = { _vidDownload, _vidMissingText } } };
         _vidFilesFoot.SetResourceReference(Border.BorderBrushProperty, "Border");
@@ -347,7 +349,23 @@ public partial class MainWindow
             e.Handled = true;
             ShowSetup(_vidSetup.Visibility != Visibility.Visible);
         };
-        var sourceSection = Section(new StackPanel { Children = { sourceRow, _vidSetup } });
+        // the new user's card: pick the model, then one window downloads what it needs (MainWindow.VideoSetupWindow.cs)
+        _vidSetupModel = new ComboBox { Tag = "VideosSetupModel", ItemsSource = VideoGen.ModelNames, SelectedIndex = VideoGen.ModelIndex(_settings.VideoGen.Model), MinWidth = 200 };
+        System.Windows.Automation.AutomationProperties.SetName(_vidSetupModel, "Video model to set up");
+        _vidSetupModel.SelectionChanged += (_, _) => _vidModel.SelectedIndex = _vidSetupModel.SelectedIndex; // the Source picker's own setting
+        _vidModel.SelectionChanged += (_, _) => _vidSetupModel.SelectedIndex = _vidModel.SelectedIndex;
+        var setupAll = new Button { Content = "Download all required files", Tag = "VideosSetupAll", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(14, 5, 14, 5),
+            Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        setupAll.Click += (_, _) => ShowVideoSetupWindow();
+        DockPanel.SetDock(setupAll, Dock.Right);
+        var setupHead = new TextBlock { Text = "Set up video generation", FontWeight = FontWeights.SemiBold, FontSize = 13 };
+        _vidSetupCard = new Border { Tag = "VideosSetupCard", BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 14, 12),
+            Margin = new Thickness(0, 0, 0, 12), Visibility = Visibility.Collapsed, Child = new StackPanel { Children = {
+                setupHead, Muted("Pick a model; the window lists what this PC still needs (ComfyUI, the model's files, Sage Attention) to review and download.", 11.5),
+                new DockPanel { Margin = new Thickness(0, 8, 0, 0), Children = { setupAll, _vidSetupModel } } } } };
+        _vidSetupCard.SetResourceReference(Border.BackgroundProperty, "Field");
+        _vidSetupCard.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        var sourceSection = Section(new StackPanel { Children = { _vidSetupCard, sourceRow, _vidSetup } });
 
         // 2. PROMPT: one box; the negative prompt folds into its foot, which shows how many terms it holds and the prompt's word count
         TextBox PromptBox(string tag) => new() { Tag = tag, Padding = new Thickness(12, 10, 12, 10), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -990,6 +1008,8 @@ public partial class MainWindow
         _vidMissingText.Text = $"{missing.Count} missing · {missing.Sum(m => m.Size) / (double)(1L << 30):0.0} GB";
         _vidFilesFoot.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidDownload.Visibility = engine is not null && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _vidSetupCard.Visibility = !VideoOnPrimary && (engine is null || missing.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        _vidSetupRedraw?.Invoke();
         _vidSage.IsEnabled = engine is not null && _vidSetupCts is null;
         _vidBand.Text = VideoOnPrimary ? $"Primary PC ({_settings.ShareHost}) · " + (ready ? "ready" : reason) : engine is null ? "Install video engine (ComfyUI) to make videos"
             : ready ? "This PC · ready" : reason;
@@ -1067,10 +1087,12 @@ public partial class MainWindow
     }
 
     // A setup step (install, model download, Sage Attention): one at a time, its progress in the bar and status, Cancel stops it.
-    private async Task RunVideoSetupAsync(string what, Func<CancellationToken, Task> work)
+    // true: the step finished (false: busy, cancelled or failed; its words are on the status line).
+    private async Task<bool> RunVideoSetupAsync(string what, Func<CancellationToken, Task> work)
     {
         if (_vidSetupCts is not null || VideoBusy)
-            return;
+            return false;
+        var ok = false;
         using var cts = _vidSetupCts = new CancellationTokenSource();
         RefreshVideoSetup();
         ShowVideoState();
@@ -1079,6 +1101,7 @@ public partial class MainWindow
         {
             await work(cts.Token);
             _vidStatus.Text = what + ": done";
+            ok = true;
         }
         catch (Exception x) when (x is OperationCanceledException)
         {
@@ -1099,11 +1122,12 @@ public partial class MainWindow
             ShowVideoState();
             _vidStatus.Text = result;
         }
+        return ok;
     }
 
     private static string VideoGb(long bytes) => $"{bytes / 1e9:0.0} GB";
 
-    private Task InstallVideoEngineAsync() => RunVideoSetupAsync("Installing the video engine", async ct =>
+    private Task<bool> InstallVideoEngineAsync() => RunVideoSetupAsync("Installing the video engine", async ct =>
     {
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan }; // follows GitHub's redirect to its CDN
         await VideoSetup.InstallAsync(http, new Progress<(long Done, long Total)>(p =>
@@ -1113,7 +1137,8 @@ public partial class MainWindow
         }), ct);
     });
 
-    private Task DownloadVideoModelsAsync() => RunVideoSetupAsync("Downloading the models", async ct =>
+    // only: one file (the setup window's row), else every missing one.
+    private Task<bool> DownloadVideoModelsAsync(string? only = null) => RunVideoSetupAsync(only is null ? "Downloading the models" : "Downloading " + only, async ct =>
     {
         var engine = CurrentVideoEngine() ?? throw new VideoSetupException("Install the video engine first.");
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan }; // HubDownloader follows the hub's redirects itself
@@ -1121,11 +1146,11 @@ public partial class MainWindow
         {
             (_vidProgress.IsIndeterminate, _vidProgress.Value) = (false, 100.0 * p.DoneBytes / Math.Max(1, p.TotalBytes));
             _vidStatus.Text = $"Downloading {p.File}: {VideoGb(p.DoneBytes)} of {VideoGb(p.TotalBytes)}";
-        }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder, _settings.VideoGen.SplitShots);
+        }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder, _settings.VideoGen.SplitShots, only);
         _vidTokenRow.Visibility = Visibility.Collapsed;
     });
 
-    private Task AddVideoSageAsync() => RunVideoSetupAsync("Adding Sage Attention", async ct =>
+    private Task<bool> AddVideoSageAsync() => RunVideoSetupAsync("Adding Sage Attention", async ct =>
     {
         var engine = CurrentVideoEngine() ?? throw new VideoSetupException("Install the video engine first.");
         await VideoSetup.AddSageAttentionAsync(engine, new Progress<string>(line => _vidStatus.Text = line), ct);

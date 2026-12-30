@@ -67,6 +67,17 @@ export function setupView({ engine, missing = [], tokenNeeded = false }) {
     : { show: 'models', text: `${missing.length} model files to download (${size}).` };
 }
 
+// The setup sheet from the page's setupItems (only what this PC still needs) and the Sage tick: each row's button ('Install' for ComfyUI
+// and Sage, else 'Download'; a model file waits while ComfyUI is listed), the total of what Download all fetches, and whether it can.
+export function setupSheetView(items = [], sage = false) {
+  const engine = items.some(i => i.kind === 'engine'), needed = items.filter(i => !i.optional || sage);
+  return {
+    rows: items.map(i => ({ ...i, label: i.kind === 'file' ? 'Download' : 'Install', waits: i.kind !== 'engine' && engine, size: gb(i.size || 0) })),
+    total: needed.length ? `${needed.length} to download · ${gb(needed.reduce((n, i) => n + (i.size || 0), 0))}` : 'Everything this model needs is installed.',
+    canAll: needed.length > 0,
+  };
+}
+
 // The stage card from /api/videos/status: 'busy' (the status text and percentage), 'setup' (a step's own words), 'error' (the last
 // video's failure, a red card until its ✕ or the next video), 'done' (a job seen running here has ended) or 'none'. bar: the whole
 // render's 0..100 (every shot), for the line along the card's foot.
@@ -96,7 +107,7 @@ export const pollDelay = busy => busy ? 1000 : 5000;
 
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, confirmSheet, pinned } = await import('./main.js');
+  const { registerScreen, fail, toast, confirmSheet, pinned, openSheet, closeOverlays } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
   let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, kept = false, thumb = '', wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
@@ -194,6 +205,9 @@ if (typeof document !== 'undefined') {
   function drawSetup(r) {
     const v = setupView(r);
     $('#vidsetup').hidden = v.show === 'ready';
+    $('#vidsetupcard').hidden = v.show === 'ready' || !!r.onPrimary || !(r.setupItems || []).some(i => !i.optional);
+    $('#vidsetupmodel').replaceChildren(...(r.models || []).map(m => h('option', { value: m.id }, m.name)));
+    $('#vidsetupmodel').value = r.settings?.model || '';
     $('#vidsetuptext').textContent = v.text;
     $('#vidinstall').hidden = v.show !== 'install';
     $('#vidmodels').hidden = v.show !== 'models';
@@ -401,6 +415,28 @@ if (typeof document !== 'undefined') {
       drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); setFrame(e.dataTransfer.files[0]); });
       field('frame').addEventListener('change', e => setFrame(e.target.files[0]));
       $('#vidtokenbox').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#vidtokensave').click(); } }); // not the form's Generate
+      // the setup sheet: its rows' own steps, Download all (Sage when ticked) and Cancel; a step's progress is the stage card's
+      let sageTick = false;
+      const drawSheet = items => {
+        const v = setupSheetView(items, sageTick);
+        $('#vidsetupfor').textContent = (page.models?.find(m => m.id === (page.settings?.model || ''))?.name || 'LTX 2.5') + ": what this PC still needs. Anything installed isn't listed.";
+        $('#vidsetuplist').replaceChildren(...v.rows.map(r => h('div', { class: 'rowline' },
+          h('div', {}, h('b', {}, r.name), h('small', {}, r.size + (r.optional ? ' · optional' : '') + (r.waits ? ' · after ComfyUI' : ''))),
+          r.optional ? h('button', { type: 'button', class: 'switch' + (sageTick ? ' on' : ''), 'aria-label': 'Add Sage Attention with Download all',
+            onclick: () => { sageTick = !sageTick; drawSheet(items); } }) : null,
+          h('button', { type: 'button', class: 'chip', disabled: r.waits, onclick: () => { closeOverlays(); step(r.kind === 'engine' ? 'install' : r.kind === 'sage' ? 'sage' : 'file', { name: r.id }); } }, r.label))));
+        $('#vidsetuptotal').textContent = v.total;
+        $('#vidsetupall').disabled = !v.canAll;
+      };
+      $('#vidsetupopen').addEventListener('click', () => { drawSheet(page.setupItems || []); openSheet('sheet-vidsetup'); });
+      $('#vidsetupmodel').addEventListener('change', async () => {
+        let r;
+        try { r = await api.post('/api/videos/setup', { action: 'model', model: $('#vidsetupmodel').value }); } catch (err) { fail(err); return; }
+        page.setupItems = r.items;
+        load(gen); // the Source pickers follow
+      });
+      $('#vidsetupall').addEventListener('click', () => { closeOverlays(); step('all', { sage: sageTick }); });
+      $('#vidsetupcancel').addEventListener('click', () => { closeOverlays(); step('cancel'); });
       $('#vidinstall').addEventListener('click', () => step('install'));
       $('#vidmodels').addEventListener('click', () => step('models'));
       $('#vidsage').addEventListener('click', () => step('sage'));
