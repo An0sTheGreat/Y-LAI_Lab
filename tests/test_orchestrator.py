@@ -3236,9 +3236,25 @@ class ChatTests(unittest.TestCase):
         still = "Anime style. A warrior in a red cloak in rainy ruins, dramatic lighting."
         self.assertEqual(orchestrator.shot_problem([{"seconds": 5, "prompt": still + " He stands."}, {"seconds": 5, "prompt": still + " He hurls it."}], still), "")
 
-    def test_split_prompt_puts_the_subject_behind_a_camera_that_turns_away(self):
-        # the whip-pan after the orb kept the warrior in frame: a shot that turns away says he is now out of view
-        self.assertIn("behind the camera", orchestrator.SPLIT_PROMPT)
+    def test_split_prompt_describes_only_what_is_in_frame(self):
+        # "the warrior is now behind the camera" read as a camera behind him: the orb was thrown twice
+        self.assertNotIn("behind the camera", orchestrator.SPLIT_PROMPT)
+        self.assertIn("in_view", orchestrator.SPLIT_PROMPT)
+
+    def test_parse_shots_puts_each_cast_look_only_in_the_shots_that_show_it(self):
+        # a shot names only who is in its frame; one who comes back gets the very same words
+        reply = json.dumps({"look": "Anime style, rainy ruins.", "cast": [{"name": "the warrior", "look": "a warrior in a red cloak"},
+                            {"name": "the sphere", "look": "a golden-blue sphere of lightning"}],
+                            "shots": [{"seconds": 4, "in_view": ["the warrior"], "action": "The warrior raises his sword."},
+                                      {"seconds": 3, "in_view": ["the sphere"], "action": "The sphere streaks to the mountains."},
+                                      {"seconds": 3, "in_view": ["the warrior", "nobody"], "action": "The warrior lowers his sword."}]})
+        shots = orchestrator.parse_shots(reply, "p", 10)
+        self.assertEqual([s["prompt"] for s in shots], [
+            "Anime style, rainy ruins. The warrior: a warrior in a red cloak. The warrior raises his sword.",
+            "Anime style, rainy ruins. The sphere: a golden-blue sphere of lightning. The sphere streaks to the mountains.",
+            "Anime style, rainy ruins. The warrior: a warrior in a red cloak. The warrior lowers his sword."])
+        self.assertIn("crouching", orchestrator.shot_problem(shots, orchestrator.plan_look(reply.replace("red cloak", "red cloak, crouching"))))
+        self.assertEqual(orchestrator.shot_problem(shots, orchestrator.plan_look(reply)), "")  # the same look twice is no repeated action
 
     def test_split_video_prompt_asks_again_after_a_bad_plan(self):
         head = "Anime style. A warrior. "

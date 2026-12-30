@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Video shots: each shot describes only what is in its frame. Characters and key objects get one description each, repeated word for word in every shot that shows them, and are left out of shots that don't. This stops the "behind the camera" wording that made a shot replay the throw.
+
 ## 801bb28 — 2026-12-30
 ### Desktop App
 - MiniMax H3 split videos: Balanced and Quality now run the reference build's own turbo LoRA on the shots after the first, instead of a LoRA made for the other build.

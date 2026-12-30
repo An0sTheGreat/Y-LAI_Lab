@@ -4651,21 +4651,24 @@ SPLIT_PROMPT = (
     "If the duration is under 10 seconds and the prompt has 3 beats or fewer, return one shot: the whole duration, the prompt unchanged.\n"
     "Otherwise make 2 to 5 shots of 3 to 6 whole seconds each (4 to 6 preferred) whose seconds add up exactly to the duration. "
     "Keep the beats in their order; never add or drop one.\n"
-    "\"look\" is the one description every shot opens with: the original's style, what the subject looks like (face, hair, "
-    "clothes, build) and the setting, in the original's words. Only how things look, never what they do: no action, pose, "
-    "effect or camera move goes in it.\n"
+    "\"look\" is the one description every shot opens with: the original's style and the setting, in the original's words. "
+    "\"cast\" lists each character and each thing that matters to the action (a weapon, a projectile): its \"name\" as the actions "
+    "call it (\"the warrior\") and its \"look\" (face, hair, clothes, build; colour, size), in the original's words. Looks are only how "
+    "things look, never what they do: no action, pose, effect or camera move goes in one. Each shot's \"in_view\" names the cast "
+    "seen in its frame at any moment; their looks are put in for them, the same words in every shot they appear in.\n"
     "Each shot's \"action\" describes only that shot's own beats. A shot after the first starts where the previous one ended: name the subject's "
     "pose, place and facing at that moment and what is already on screen (an effect that has grown, a projectile in flight), "
     "and never show an earlier beat again: nothing is raised, charged or launched twice.\n"
     "The next shot is drawn from this shot's last frame and knows only what that frame shows, so a shot's action ends on what "
     "the next one needs: the subject large enough to keep his face, and anything the next shot continues (an effect, a "
-    "projectile) still on screen. When the camera turns away from the subject (a whip-pan after a projectile, a turn to the horizon), "
-    "the action says what fills the frame after the move and that the subject is now behind the camera, out of view. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
+    "projectile) still on screen. A shot describes only what is in its frame: never name a character or thing that is out of "
+    "frame, not even to say it is gone, and when the camera turns away from one (a whip-pan after a projectile), describe from then on "
+    "only what the camera shows. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
     "move can't reach (a close-up at the end of a zoom out). Split where the original moves on, not in the middle of a camera move.\n"
     "Each shot's \"sound\" is one sentence: the same ambient sound in every shot (rain, wind, a crowd) and that shot's own sound "
     "events, so the cuts sound continuous. Music: never ask for it or rule it out; if the original names some, the same music in the same words in every shot.\n"
     "Write everything out in full; never shorten anything with \"...\".\n"
-    'Reply with JSON only, no other text: {"look": "...", "shots": [{"seconds": 5, "action": "...", "sound": "..."}, ...]}. '
+    'Reply with JSON only, no other text: {"look": "...", "cast": [{"name": "...", "look": "..."}, ...], "shots": [{"seconds": 5, "in_view": ["..."], "action": "...", "sound": "..."}, ...]}. '
     'For one shot: {"look": "", "shots": [{"seconds": <the duration>, "action": "<the prompt unchanged>", "sound": ""}]}.')
 
 
@@ -4679,13 +4682,15 @@ def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN) 
     One shot with the original prompt when the reply holds one item, none usable, too many, or can't reach the total."""
     one = [{"seconds": seconds, "prompt": prompt}]
     start, end = text.find("{"), text.rfind("}")
-    try:  # {"look", "shots": [{seconds, action, sound}]}: each prompt is the look, the action and the sound
+    try:  # {"look", "cast", "shots": [{seconds, in_view, action, sound}]}: each prompt is the look, its cast's looks, the action and the sound
         plan = json.loads(text[start:end + 1]) if 0 <= start < end else None
     except ValueError:
         plan = None
     if isinstance(plan, dict) and isinstance(plan.get("shots"), list):
         look = str(plan.get("look") or "").strip()
-        items = [{"seconds": i.get("seconds"), "prompt": " ".join(p for p in (look, str(i.get("action") or "").strip(), str(i.get("sound") or "").strip()) if p)}
+        cast = plan_cast(plan)
+        seen = lambda i: [cast[n] for n in dict.fromkeys(str(n).strip().lower() for n in i.get("in_view") or [] if isinstance(i.get("in_view"), list)) if n in cast]
+        items = [{"seconds": i.get("seconds"), "prompt": " ".join(p for p in (look, *seen(i), str(i.get("action") or "").strip(), str(i.get("sound") or "").strip()) if p)}
                  for i in plan["shots"] if isinstance(i, dict) and str(i.get("action") or "").strip()]
     else:  # an older reply: a JSON array of {seconds, prompt}
         start, end = text.find("["), text.rfind("]")
@@ -4707,14 +4712,21 @@ def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN) 
     return one if diff else shots
 
 
+def plan_cast(plan: dict[str, Any]) -> dict[str, str]:
+    """A split plan's cast, by lower-case name: "The warrior: <its look>." as a shot that shows it carries it."""
+    cast = plan.get("cast") if isinstance(plan.get("cast"), list) else []
+    return {name.lower(): f"{name[0].upper()}{name[1:]}: {look.rstrip('.')}." for c in cast if isinstance(c, dict)
+            and (name := str(c.get("name") or "").strip()) and (look := str(c.get("look") or "").strip())}
+
+
 def plan_look(text: str) -> str:
-    """A split reply's "look" (the description every shot opens with), "" without one."""
+    """A split reply's looks (the "look" every shot opens with, then the cast's), "" without one."""
     start, end = text.find("{"), text.rfind("}")
     try:
         plan = json.loads(text[start:end + 1]) if 0 <= start < end else None
     except ValueError:
         return ""
-    return str(plan.get("look") or "").strip() if isinstance(plan, dict) else ""
+    return " ".join(p for p in (str(plan.get("look") or "").strip(), *plan_cast(plan).values()) if p) if isinstance(plan, dict) else ""
 
 
 # ponytail: a fixed list of pose words; a pose said another way gets past it
@@ -4738,7 +4750,9 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "") 
         return f"the look describes a pose (\"{pose.group(0)}\"); the look is only how things look, and the pose goes in the first shot's action"
     shared = look if look and all(s["prompt"].startswith(look) for s in shots) else os.path.commonprefix([s["prompt"] for s in shots])
     own = [s["prompt"][len(shared):] for s in shots]
-    sentences = [{x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text) if len(x.strip()) > 25} for text in own]
+    split = lambda text: {x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text) if len(x.strip()) > 25}
+    # a cast's look comes back word for word in each shot that shows it, so the look's sentences are taken out of whole prompts
+    sentences = [split(text) - split(look) for text in ([s["prompt"] for s in shots] if look else own)]
     for k in range(len(shots)):
         for j in range(k):
             if sentences[k] & sentences[j]:
