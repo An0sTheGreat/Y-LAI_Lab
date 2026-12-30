@@ -4819,14 +4819,21 @@ def plan_actions(text: str) -> list[str]:
     return [str(i.get("action") or "") for i in plan_json(text).get("shots") or [] if isinstance(i, dict)]
 
 
-def motion_restarted(actions: list[str]) -> str:
+def motion_restarted(actions: list[str], look: str = "") -> str:
     """A later shot whose action starts the motion the shot before ended on again, in new words ("" when none): one of its
     sentences, after the first (the clause it opens on) and leaving out the camera's and the sound's, sharing 4 or more word stems
     and HANDED_ON of the shorter one's with a sentence of the shot before. The 13:44 render's sphere "crossing the valley toward
     the mountains" at shot 2's end and shot 3's "crosses the whole valley ... slams into the mountain range" share 5 of 7."""
     stem = lambda w: next((w[:-len(x)] for x in ("ing", "es", "ed", "s") if w.endswith(x) and len(w) - len(x) >= 4), w)
+    # the looks' phrases ("long silver-white hair", the setting's, each of the cast's) an action names its characters by, word for word,
+    # are no motion: taken out first (a look's single word, "sphere", stays: it may be what moves)
+    phrases = sorted({p.strip().lower() for p in re.split(r"[,;.]", look) if len(p.split()) >= 2}, key=len, reverse=True)
+    def plain(text: str) -> str:
+        for p in phrases:
+            text = re.sub(re.escape(p), " ", text, flags=re.I)
+        return text
     lines = lambda text: [(x, set() if re.search(r"\bcamera\b|^the sound\b", x, re.I)
-                           else {stem(w) for w in re.findall(r"[a-z]+", x.lower()) if len(w) > 3} - {"subject"})
+                           else {stem(w) for w in re.findall(r"[a-z]+", plain(x).lower()) if len(w) > 3} - {"subject"})
                           for x in (y.strip() for y in re.split(r"(?<=[.!?])\s+", text.strip())) if x]
     for k in range(1, len(actions)):
         before = lines(actions[k - 1])
@@ -4846,15 +4853,22 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
     later shot that starts the last one's motion again (motion_restarted)."""
     if len(shots) < 2:
         return ""
-    unquoted = lambda text: re.sub(r'"[^"\n]*"|“[^”]*”|「[^」]*」', '""', text)  # a line of dialogue may trail off ("this far... but"): no cut
+    # a line of dialogue may trail off ("this far... but"), quoted or not: the words the original prompt itself trails off after are no cut
+    unquoted = lambda text: re.sub(r'"[^"\n]*"|“[^”]*”|「[^」]*」', '""', text)
+    trailing = r"(\w+)(?:\.\.\.|…)"
+    spoken = {w.lower() for w in re.findall(trailing, prompt)}
     for k, s in enumerate(shots, 1):
-        if re.search(r"(\.\.\.|…)\W*$", unquoted(s["prompt"])) or re.search(r"\w(\.\.\.|…)", unquoted(s["prompt"])):
-            return f"shot {k}'s prompt is cut off with \"...\"; write every prompt out in full"
+        text = unquoted(s["prompt"])
+        cuts = [m for m in re.finditer(trailing, text) if m.group(1).lower() not in spoken]
+        if cuts or (re.search(r"(\.\.\.|…)\W*$", text) and not spoken):
+            return f"shot {k}'s prompt is cut off with \"{cuts[0].group(0)[-12:] if cuts else '...'}\"; write every prompt out in full"
     if look and (pose := LOOK_POSE.search(look)):
         return f"the look describes a pose (\"{pose.group(0)}\"); the look is only how things look, and the pose goes in the first shot's action"
     shared = look if look and all(s["prompt"].startswith(look) for s in shots) else os.path.commonprefix([s["prompt"] for s in shots])
     own = [s["prompt"][len(shared):] for s in shots]
-    split = lambda text: {x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text) if len(x.strip()) > 25}
+    # the music runs under every shot, so its line may come back in each: no action repeated
+    split = lambda text: {x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text)
+                          if len(x.strip()) > 25 and not re.search(r"\b(music|score|soundtrack|orchestral|melody|theme)\b", x, re.I)}
     # a cast's look comes back word for word in each shot that shows it, so the look's sentences are taken out of whole prompts
     sentences = [split(text) - split(look) for text in ([s["prompt"] for s in shots] if look else own)]
     for k in range(len(shots)):
@@ -4862,7 +4876,7 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
             if sentences[k] & sentences[j]:
                 return (f"shot {k + 1} repeats an action of shot {j + 1} (\"{min(sentences[k] & sentences[j])}\"); each shot shows only its own beats, "
                         "starting where the previous one ended")
-    if actions and (again := motion_restarted(actions)):
+    if actions and (again := motion_restarted(actions, look)):
         return again
     words = lambda text: {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 3}
     held = set().union(*(words(s["prompt"]) for s in shots))

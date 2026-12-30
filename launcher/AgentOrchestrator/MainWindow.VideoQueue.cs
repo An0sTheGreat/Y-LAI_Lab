@@ -276,8 +276,8 @@ public partial class MainWindow
             {
                 VideoError = error.Message; // the web app's red card
                 Log($"Video generation on the primary PC failed: {error.Message}");
-                (_primaryVideo, _primaryVideoAt) = ((host, null, error.Message), DateTime.UtcNow); // chats lose generate_video until it answers again
-                RefreshVideoSetup();
+                await RefreshPrimaryVideoAsync(); // asked again: a primary that is down is marked so (chats lose generate_video until it answers),
+                                                  // one that failed only this video (a shot plan, ComfyUI) stays where videos render
             }
             foreach (var video in failed)
                 video.Done.TrySetException(error);

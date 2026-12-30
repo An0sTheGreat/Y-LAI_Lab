@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Engine
+- Three false refusals of the shot plan are gone: dialogue the prompt itself trails off in ("this far... but", quoted or not), the music line every shot carries, and the characters' looks named in each action. A cut-off refusal now quotes what it caught.
+### Desktop App
+- A synced PC stays on the primary PC after a video fails there (a shot plan, ComfyUI); only a primary that doesn't answer moves videos to this PC. A video started while the primary's last answer was a failure asks it again first.
+
 ## 23455fd — 2026-12-30
 ### Engine
 - The shot planner no longer refuses a plan whose dialogue trails off ("this far... but"): an ellipsis inside quotes isn't a cut-off prompt. It failed the duel prompt's plan four times.

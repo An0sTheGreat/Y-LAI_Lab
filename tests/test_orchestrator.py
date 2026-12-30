@@ -3221,7 +3221,25 @@ class ChatTests(unittest.TestCase):
                   {"seconds": 5, "prompt": head + "The warrior lunges and the shield flares; both are blasted apart."}]
         self.assertEqual(orchestrator.shot_problem(spoken), "")
         cut = [spoken[0], {"seconds": 5, "prompt": head + "The warrior lunges and the shield fla..."}]
-        self.assertIn("shot 2's prompt is cut off", orchestrator.shot_problem(cut))
+        self.assertIn("shot 2's prompt is cut off", orchestrator.shot_problem(cut))  # at the very end
+
+    def test_an_ellipsis_the_original_has_is_no_cut_off_however_it_is_quoted(self):
+        # the planner may drop the quotes, or turn "..." into "…": the original's own trailing-off words still pass
+        original = 'He says: "ここまで来られたのは運が良かったな…だが。" Subtitle: "You\'re lucky to have made it this far... but everything ends here."'
+        head = "Anime style. Two men in rainy ruins. "
+        spoken = [{"seconds": 5, "prompt": head + "He says in Japanese ここまで来られたのは運が良かったな...だが, subtitled You're lucky to have made it this far… but everything ends here."},
+                  {"seconds": 5, "prompt": head + "The warrior lunges and the shield flares."}]
+        self.assertEqual(orchestrator.shot_problem(spoken, "", original), "")
+        cut = [{"seconds": 5, "prompt": head + "The warrior lunges and the shield fla... then"}, spoken[1]]
+        self.assertIn('cut off with "fla..."', orchestrator.shot_problem(cut, "", original))  # what it caught, quoted
+
+    def test_the_music_line_every_shot_carries_is_no_repeat(self):
+        # the duel's plan: each shot's sound ended on the same score, and the repeat check refused it four times
+        head = "Anime style. Two men in rainy ruins. "
+        score = " A rising orchestral battle score that swells into a quiet, mournful ending."
+        shots = [{"seconds": 5, "prompt": head + "He raises his sword at the sorcerer." + score},
+                 {"seconds": 5, "prompt": head + "The warrior lunges and the shield flares." + score}]
+        self.assertEqual(orchestrator.shot_problem(shots, head.strip()), "")
 
     def test_shot_problem_finds_a_dropped_beat(self):
         # the owner's warrior video: the planner left out the throw, so shot 2 made up a second orb to throw
@@ -3360,6 +3378,17 @@ class ChatTests(unittest.TestCase):
         again = [{"seconds": 5, "prompt": head + "He raises his sword; a sphere of lightning swells above it."},
                  {"seconds": 5, "prompt": head + "He raises his sword; a sphere of lightning swells above it. Then he hurls it."}]
         self.assertIn('("a sphere of lightning swells above it.")', orchestrator.shot_problem(again, head.strip()))
+
+    def test_the_casts_looks_named_in_each_action_are_no_restarted_motion(self):
+        # the duel's plan named both men by their looks in every action: those words alone made shot 3 "restart" shot 2
+        warlord = "the white-haired sorcerer-warlord, long silver-white hair, glowing violet eyes, spiked black-and-gold armor, purple robe, long black cape"
+        warrior = "the black-haired warrior, long dark hair in a loose tail, torn crimson cloak, dark studded leather armor, one-handed longsword in his right hand"
+        actions = [f"The warrior raises his sword at {warlord}.",
+                   f"Side view. {warrior[0].upper() + warrior[1:]}, stands on the left; {warlord}, stands on the right with his right palm still raised and purple magic pulsing from it.",
+                   f"Close on the boot as it digs in. He is so fast {warlord}, has no time to react: the sword drives straight through his chest."]
+        self.assertEqual(orchestrator.motion_restarted(actions, f"Anime ruins. {warlord}. {warrior}."), "")
+        self.assertIn("shot 3 starts the motion shot 2 ended on again", orchestrator.motion_restarted(orchestrator.plan_actions(self.SPHERE_AGAIN),
+                                                                                                        orchestrator.plan_look(self.SPHERE_AGAIN)))
 
     def test_a_shot_that_picks_the_motion_up_where_it_is_passes(self):
         plan = json.loads(self.SPHERE_AGAIN)

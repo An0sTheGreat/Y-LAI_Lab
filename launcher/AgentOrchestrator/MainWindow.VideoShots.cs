@@ -31,6 +31,9 @@ public partial class MainWindow
     internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default, string? outFolder = null, bool? askedSplit = null, bool? askedReplan = null)
     {
         VideoError = null;
+        if (outFolder is null && _settings.ShareHost.Length > 0 && PrimaryVideoInfo is not { Ready: true })
+            await RefreshPrimaryVideoAsync(); // a connected PC whose last word from the primary was a failure (it was restarting): asked again
+                                              // before this PC renders it itself, with no ComfyUI to do it
         var replan = askedReplan ?? _settings.VideoGen.ReplanShots;
         Task<string> EnqueueVideo(VideoJob j, bool chat) => this.EnqueueVideo(j, chat, outFolder, outFolder is null ? default : ct);
         var h3 = _settings.VideoGen.Model == VideoGen.MiniMaxH3 && !VideoOnPrimary;

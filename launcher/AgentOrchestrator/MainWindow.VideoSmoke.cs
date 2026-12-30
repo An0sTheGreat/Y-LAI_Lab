@@ -961,7 +961,7 @@ public partial class MainWindow
         bool Fail(string why) { Console.Error.WriteLine("video-smoke: primary: " + why); return false; }
         var (host, key, settings, tick) = (_settings.ShareHost, Environment.GetEnvironmentVariable(ModelShare.KeyEnv), System.Text.Json.JsonSerializer.Serialize(_settings.VideoGen), ImageShare.ProgressTick);
         var (engineSeam, runnerSeam, restoreSeam) = (_videoEngineForSmoke, _videoRunnerForSmoke, _videoRestoreForSmoke);
-        var (starts, restores, primaryReady, primaryDown) = (0, 0, true, false);
+        var (starts, restores, primaryReady, primaryDown, jobFails) = (0, 0, true, false, false);
         var models = Path.Combine(AppSettings.DataRoot, "fake-video-models");
         var asked = new List<ImageShare.VideoAsk>();
         var statuses = new List<string>();
@@ -971,6 +971,8 @@ public partial class MainWindow
         {
             if (primaryDown)
                 return ImageShare.Error(500, "down for the smoke");
+            if (jobFails && r.Path != ImageShare.VideoInfoPath)
+                return ImageShare.Error(500, "The shot plan failed: a smoke plan");
             if (r.Path == ImageShare.VideoInfoPath)
                 return new ImageShare.Response(200, ImageShare.VideoJson(new ImageShare.VideoInfo(primaryReady, primaryReady ? "" : "ComfyUI isn't installed", 24, VideoGen.VramFixedGb, VideoGen.VramPerMpFrameGb, VideoGen.MaxSeconds)));
             var ask = System.Text.Json.JsonSerializer.Deserialize<ImageShare.VideoAsk>(r.Body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
@@ -1047,7 +1049,18 @@ public partial class MainWindow
             if (huge != ImageShare.FrameTooLarge)
                 return Fail($"a 413: \"{huge}\"");
 
-            // a failed render marks the primary failed: chats lose generate_video until an answer older than PrimaryVideoMaxAge is asked again
+            // a video the primary fails while it is up (its shot plan): videos still render there, never on this PC
+            await RefreshPrimaryVideoAsync();
+            jobFails = true;
+            var planFailed = "";
+            try { await EnqueueVideo(new VideoJob("plan fails", "", null, 5, 24, 1, "16:9", 1.0), true); }
+            catch (ComfyException x) { planFailed = x.Message; }
+            jobFails = false;
+            if (!planFailed.Contains("a smoke plan") || !VideoOnPrimary || !VideoSourceReady(out _))
+                return Fail($"a video the primary failed: \"{planFailed}\", on the primary {VideoOnPrimary}");
+
+            // a failed render asks the primary again; down, it is marked failed: chats lose generate_video until an answer older than
+            // PrimaryVideoMaxAge is asked again
             await RefreshPrimaryVideoAsync();
             primaryDown = true;
             var down = "";
