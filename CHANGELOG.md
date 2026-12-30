@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 945fb2c — 2026-12-30
 ### Engine
 - Three false refusals of the shot plan are gone: dialogue the prompt itself trails off in ("this far... but", quoted or not), the music line every shot carries, and the characters' looks named in each action. A cut-off refusal now quotes what it caught.
 ### Desktop App
