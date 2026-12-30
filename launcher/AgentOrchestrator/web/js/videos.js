@@ -21,7 +21,7 @@ export const formToJob = f => {
     prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, maxSecondsFor(split), 10), fps: clamp(f.fps, 1, 60, 24),
     aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels),
     model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, planner: f.planner || '',
-    mode: f.mode === 'quality' ? 'quality' : 'fast', strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
+    mode: modeOf(f.mode), strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
 };
 
 // The Quality line, as the desktop's (VideoGen.ScaledSize, EstimateVramGb, VramBand): the size the aspect makes at mp (each side to 64),
@@ -45,8 +45,11 @@ export const encoderChoices = (r, model) => (r?.encoders || []).filter(e => !e.m
   .map(e => ({ value: e.id, label: e.name + (e.id === r.recommended?.[model] ? ' (recommended)' : '') }));
 // The negative prompt's fold: how many comma-separated terms it holds.
 // The Look summary, as the desktop's: MiniMax H3's steps (its first frame has no strength or compression), else the two knobs.
+// A mode the server knows, else Fast (VideoGen.ModeOf).
+export const modeOf = m => ['fast', 'balanced', 'quality'].includes(m) ? m : 'fast';
+// H3's steps per mode (VideoGen.H3StepsText): Fast and Balanced the 8-step turbo LoRA at 8 and 12 steps, Quality 20 steps without it.
 export const lookLine = (model, mode, strength, compression) => model === 'minimax-h3'
-  ? (mode === 'quality' ? '20 steps' : 'Turbo LoRA · 8 steps') : `Strength ${(+strength).toFixed(2)} · Compression ${compression} %`;
+  ? ({ quality: '20 steps', balanced: 'Turbo LoRA · 12 steps' }[mode] || 'Turbo LoRA · 8 steps') : `Strength ${(+strength).toFixed(2)} · Compression ${compression} %`;
 // The note under the model picker (H3: its licence's territories, and what it ignores); '' none.
 export const modelNote = (r, model) => {
   const note = r?.models?.find(x => x.id === model)?.note || '';
@@ -254,7 +257,7 @@ if (typeof document !== 'undefined') {
       field('aspect').value = s.aspect || '16:9'; field('seed').value = s.seed >= 0 ? s.seed : '';
       field('seconds').min = r.minSeconds || 1; field('seconds').max = r.maxSeconds || maxSecondsFor(!!s.split);
       field('megapixels').value = s.megapixels ?? 1;
-      const mode = s.mode === 'quality' ? 'quality' : 'fast';
+      const mode = modeOf(s.mode);
       $('#vidmode').dataset.value = mode;
       $('#vidmode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.segOn === mode));
       field('strength').value = s.strength ?? 0.7; field('compression').value = s.compression ?? 18;
@@ -328,7 +331,7 @@ if (typeof document !== 'undefined') {
       form.addEventListener('change', drawForm); // the aspect, the mode
       field('model').addEventListener('change', () => { drawEncoders(field('model').value); drawSource(); drawForm(); }); // a model starts on its recommended encoder
       field('encoder').addEventListener('change', drawSource);
-      $('#vidmode').addEventListener('change', () => { // Fast or Quality sets both knobs to its defaults
+      $('#vidmode').addEventListener('change', () => { // Fast, Balanced or Quality sets both knobs to its defaults
         const m = page.modes?.[$('#vidmode').dataset.value];
         if (m) { field('strength').value = m.strength; field('compression').value = m.compression; }
         drawForm(); // H3's steps follow the mode

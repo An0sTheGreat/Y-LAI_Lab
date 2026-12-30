@@ -54,6 +54,7 @@ public partial class MainWindow
             modes = new
             {
                 fast = new { strength = VideoGen.FastStrength, compression = VideoGen.FastCompression },
+                balanced = new { strength = VideoGen.BalancedStrength, compression = VideoGen.BalancedCompression },
                 quality = new { strength = VideoGen.QualityStrength, compression = VideoGen.QualityCompression },
             },
             aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots), minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
@@ -102,7 +103,7 @@ public partial class MainWindow
         if (!VideoGen.ModelIds.Contains(model))
             return (400, new { error = "No such video model" });
         var mode = WebField(s, "mode") is { Length: > 0 } md ? md : page.Mode;
-        if (mode is not ("fast" or "quality"))
+        if (!VideoGen.Modes.Contains(mode))
             return (400, new { error = "No such mode" });
         var planner = WebField(s, "planner") is { Length: > 0 } pl ? pl : ShotPlannerRole();
         if (planner != ShotPlannerRole() && ShotPlanners().All(k => k.Role != planner))

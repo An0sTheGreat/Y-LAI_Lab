@@ -9,6 +9,8 @@ test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1),
   assert.equal(formToJob({ seconds: '' }).seconds, 10);
   assert.equal(formToJob({ model: 'minimax-h3' }).model, 'minimax-h3'); // H3 renders as H3, not LTX
   assert.equal(formToJob({ model: 'nope' }).model, '');
+  assert.equal(formToJob({ mode: 'balanced' }).mode, 'balanced');
+  assert.equal(formToJob({ mode: 'nope' }).mode, 'fast');
   assert.equal(formToJob({ planner: 'reviewer' }).planner, 'reviewer');
   assert.equal(formToJob({}).planner, '');
   assert.equal(formToJob({ seed: '' }).seed, -1);
@@ -149,6 +151,7 @@ test('encoderChoices marks the model\'s recommended encoder; sourceLine; negLabe
   const { lookLine, modelNote } = await import('../js/videos.js');
   assert.equal(lookLine('minimax-h3', 'fast', 0.7, 18), 'Turbo LoRA · 8 steps');
   assert.equal(lookLine('minimax-h3', 'quality', 1, 8), '20 steps');
+  assert.equal(lookLine('minimax-h3', 'balanced', 0.85, 13), 'Turbo LoRA · 12 steps');
   assert.equal(lookLine('', 'fast', 0.7, 18), 'Strength 0.70 · Compression 18 %');
   const page = { models: [{ id: '', name: 'LTX 2.5', note: '' }, { id: 'minimax-h3', name: 'MiniMax H3', note: 'Not for use in the US, EU, UK or South Korea.' }] };
   assert.match(modelNote(page, 'minimax-h3'), /^Not for use in the US, EU, UK or South Korea\. H3 renders at 24 fps/);

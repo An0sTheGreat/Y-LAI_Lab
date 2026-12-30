@@ -543,7 +543,7 @@ public partial class MainWindow
         {
             (strengthText.Text, compressionText.Text) = ($"{vs.FrameStrength:0.00}", $"{vs.Compression} %");
             var h3 = vs.Model == VideoGen.MiniMaxH3; // its steps follow the mode; the first frame's strength and compression are LTX's
-            lookSummary.Text = h3 ? (vs.Mode == "quality" ? "20 steps" : "Turbo LoRA · 8 steps") : $"Strength {vs.FrameStrength:0.00} · Compression {vs.Compression} %";
+            lookSummary.Text = h3 ? VideoGen.H3StepsText(vs.Mode) : $"Strength {vs.FrameStrength:0.00} · Compression {vs.Compression} %";
             if (tuneToggle is not null)
                 tuneToggle.Visibility = h3 ? Visibility.Collapsed : Visibility.Visible;
             if (h3 && tune is not null)
@@ -572,6 +572,7 @@ public partial class MainWindow
         var modes = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = {
                 Mode("FAST", "fast", VideoGen.FastStrength, VideoGen.FastCompression, $"First frame strength {VideoGen.FastStrength:0.0}, compression {VideoGen.FastCompression} %: the original workflow"),
+                Mode("BALANCED", "balanced", VideoGen.BalancedStrength, VideoGen.BalancedCompression, $"First frame strength {VideoGen.BalancedStrength:0.00}, compression {VideoGen.BalancedCompression} %. MiniMax H3: the 8-step turbo LoRA at 12 steps (8 on split shots' reference build)"),
                 Mode("QUALITY", "quality", VideoGen.QualityStrength, VideoGen.QualityCompression, $"First frame strength {VideoGen.QualityStrength:0.0}, compression {VideoGen.QualityCompression} %: keeps the character's face and style") } } };
         modes.SetResourceReference(Border.BorderBrushProperty, "Border");
         modes.SetResourceReference(Border.BackgroundProperty, "Field");
