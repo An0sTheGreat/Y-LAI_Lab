@@ -3170,19 +3170,19 @@ class ChatTests(unittest.TestCase):
         shots = [{"seconds": 6, "prompt": "A"}, {"seconds": 6, "prompt": "B"}]
         with tempfile.TemporaryDirectory() as folder:
             request = Path(folder) / "split.json"
-            request.write_text(json.dumps({"worker": "planner", "prompt": "idea", "seconds": 12, "fps": 24, "shotMin": 5}), encoding="utf-8")
+            request.write_text(json.dumps({"worker": "planner", "prompt": "idea", "seconds": 12, "fps": 24, "shotMin": 5, "h3": "reference", "split": False}), encoding="utf-8")
             (Path(folder) / "config.json").write_text("{}", encoding="utf-8")
             seen = []
             class Out(io.StringIO):
                 def reconfigure(self, **_): pass
             out = Out()
             with patch.object(sys, "argv", ["orchestrator.py", "--project", folder, "--split-video", str(request)]), \
-                    patch.object(orchestrator, "split_video_prompt", lambda c, r, p, s, f, m: seen.append((r, p, s, f, m)) or shots), \
+                    patch.object(orchestrator, "split_video_prompt", lambda c, r, p, s, f, m, h3, split: seen.append((r, p, s, f, m, h3, split)) or shots), \
                     contextlib.redirect_stdout(out):
                 code = orchestrator.main()
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue().strip().splitlines()[-1]), {"shots": shots})
-        self.assertEqual(seen, [("planner", "idea", 12, 24, 5)])  # the launcher's shotMin: H3's longer shots
+        self.assertEqual(seen, [("planner", "idea", 12, 24, 5, "reference", False)])  # the launcher's shotMin, H3 mode and split
 
     def test_parse_shots_reads_a_fenced_array(self):
         text = 'Here:\n```json\n[{"seconds": 5, "prompt": "A"}, {"seconds": 5, "prompt": "B"}]\n```'
@@ -3269,6 +3269,51 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([s["prompt"] for s in shots], [head + "He raises his sword high above him.", head + "He hurls the sphere at the far mountains."])
         self.assertEqual(len(asked), 2)
         self.assertIn("repeats", asked[1][-1]["content"])  # the second ask names the problem
+
+    H3_PLAN = json.dumps({"look": "2D-animated, cinematic, dark-fantasy anime in rainy stone ruins.", "music": "",
+        "cast": [{"name": "the warrior", "look": "a rugged warrior in a tattered red cloak"}, {"name": "the sphere", "look": "a golden-blue sphere of lightning"}],
+        "shots": [{"seconds": 5, "in_view": ["the warrior", "the sphere"], "summary": "The warrior charges a sphere above his sword.",
+                   "action": "The warrior raises his sword as the sphere swells.", "sound": "Rain falls; the sphere crackles."},
+                  {"seconds": 5, "in_view": ["the sphere"], "summary": "The sphere streaks to the mountains.",
+                   "action": "The camera pans right with large amplitude at fast speed as the sphere streaks to the mountains.", "sound": "Rain falls; a distant boom."}]})
+
+    def _plan(self, reply, *args, **kw):
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): return {"content": reply}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            return orchestrator.split_video_prompt({}, "planner", "orig", *args, **kw)
+
+    def test_h3_split_shots_use_the_reference_format(self):
+        # H3's reference build was trained on six labelled sections (MiniMax's prompt guide); the warrior is <Subject 1> from <Picture 1>
+        first, later = self._plan(self.H3_PLAN, 10, 24, 5, h3="reference")
+        self.assertTrue(first["prompt"].startswith("subject_definitions:\n<Subject 1> is the warrior in <Picture 1>: a rugged warrior in a tattered red cloak."))
+        for section in ("summary:\n[keyframe completion + reference generation] <Subject 1> charges", "retention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved",
+                        "detailed_description:\nThe target video is in 2D-animated, cinematic", "[Shot 1] ", "<Subject 1> raises his sword", "overall_soundscape:\nRain falls; the sphere crackles."):
+            self.assertIn(section, first["prompt"])
+        self.assertIn("<Picture 1> is the first frame of [Shot 1].", first["prompt"])
+        self.assertNotIn("is the first frame", later["prompt"])  # a later shot carries on from the last one
+        self.assertIn("continues seamlessly from where the previous shot ended", later["prompt"])
+        self.assertIn("weak_reference", later["prompt"])  # the warrior is out of its frame
+        self.assertNotIn("a rugged warrior", later["prompt"].split("detailed_description:")[1])  # only what is in frame
+        self.assertNotIn("non_diegetic_music", first["prompt"])  # no music named: the model's own choice
+
+    def test_h3_one_shot_uses_the_first_frame_format(self):
+        # a single shot is planned too: the first-frame build's instruction line and three fields
+        one = json.dumps({"look": "Live-action, cinematic.", "music": "A slow cello.", "cast": [], "shots": [{"seconds": 10, "in_view": [], "summary": "A woman reads.",
+                          "action": "The camera pushes in with small amplitude at slow speed as she reads.", "sound": "Rain on the window."}]})
+        shots = self._plan(one, 10, 24, 5, h3="first frame", split=False)
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0]["seconds"], 10)
+        self.assertEqual(shots[0]["prompt"], "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n"
+                         "integrated_multimodal_description: [Shot 1] Live-action, cinematic. The shot begins from <Picture 1>, preserving its subjects, composition and lighting. "
+                         "The camera pushes in with small amplitude at slow speed as she reads.\n\noverall_soundscape: Rain on the window.\n\nnon_diegetic_music: A slow cello.")
+        text = self._plan(one, 4, 24, 5, h3="text", split=False)[0]["prompt"]  # under the split floor, still planned
+        self.assertTrue(text.startswith("integrated_multimodal_description: [Shot 1] Live-action, cinematic. The camera"))
+
+    def test_split_prompt_names_the_h3_fields(self):
+        for field in ("\"summary\"", "\"music\"", "with small amplitude at slow speed", "<d>[English]"):
+            self.assertIn(field, orchestrator.SPLIT_PROMPT)
 
     def test_split_prompt_leaves_music_to_the_model(self):
         # the owner likes the model's music: the planner neither rules it out nor asks for it, only keeps named music the same

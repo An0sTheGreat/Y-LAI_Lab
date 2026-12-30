@@ -4648,14 +4648,15 @@ VIDEO_MAX_SPLIT_SECONDS = 30  # generate_video's cap with shots on (one shot sta
 SPLIT_PROMPT = (
     "You split one video prompt into shots for an image-to-video model that keeps a character best in short clips. "
     "A beat is one change the viewer can see: an action, a reaction, a camera arrival.\n"
-    "If the duration is under 10 seconds and the prompt has 3 beats or fewer, return one shot: the whole duration, the prompt unchanged.\n"
+    "If the duration is under 10 seconds and the prompt has 3 beats or fewer, return one shot of the whole duration.\n"
     "Otherwise make 2 to 5 shots of 3 to 6 whole seconds each (4 to 6 preferred) whose seconds add up exactly to the duration. "
     "Keep the beats in their order; never add or drop one.\n"
     "\"look\" is the one description every shot opens with: the original's style and the setting, in the original's words. "
     "\"cast\" lists each character and each thing that matters to the action (a weapon, a projectile): its \"name\" as the actions "
     "call it (\"the warrior\") and its \"look\" (face, hair, clothes, build; colour, size), in the original's words. Looks are only how "
     "things look, never what they do: no action, pose, effect or camera move goes in one. Each shot's \"in_view\" names the cast "
-    "seen in its frame at any moment; their looks are put in for them, the same words in every shot they appear in.\n"
+    "seen in its frame at any moment; their looks are put in for them, the same words in every shot they appear in. The first cast "
+    "entry is the main character, the one the first frame shows.\n"
     "Each shot's \"action\" describes only that shot's own beats. A shot after the first starts where the previous one ended: name the subject's "
     "pose, place and facing at that moment and what is already on screen (an effect that has grown, a projectile in flight), "
     "and never show an earlier beat again: nothing is raised, charged or launched twice.\n"
@@ -4665,11 +4666,20 @@ SPLIT_PROMPT = (
     "frame, not even to say it is gone, and when the camera turns away from one (a whip-pan after a projectile), describe from then on "
     "only what the camera shows. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
     "move can't reach (a close-up at the end of a zoom out). Split where the original moves on, not in the middle of a camera move.\n"
-    "Each shot's \"sound\" is one sentence: the same ambient sound in every shot (rain, wind, a crowd) and that shot's own sound "
-    "events, so the cuts sound continuous. Music: never ask for it or rule it out; if the original names some, the same music in the same words in every shot.\n"
+    "Each shot's \"summary\" is one sentence of what happens in it. Each shot's \"action\" is 200 to 350 words in playback order: the "
+    "composition, where each thing in frame is, the light, the actions and how they change, and each sound as it happens. Write a camera "
+    "move as a plain sentence of its type, amplitude and speed (\"the camera pushes in with small amplitude at slow speed\", \"the camera "
+    "pans right with large amplitude at fast speed\"; the types: zoom in or out, push in, pull out, pan, truck, tilt, pedestal, arc shot, "
+    "tracking shot, static shot, shake). Spoken words come only from the original, word for word: who speaks, with an id that stays the "
+    "same in every shot and how they sound, then the words, as: the old man with a gravelly voice (S1) says: <d>[English] the words</d>.\n"
+    "Each shot's \"sound\" is 1 to 3 sentences of what is heard but not spoken: the same ambient sound in every shot (rain, wind, a "
+    "crowd) and that shot's own sound events (impacts, footsteps, breathing), so the cuts sound continuous; no music in it. \"music\" is "
+    "the score only the audience hears. Music: never ask for it or rule it out, so it is \"\" unless the original names music, and then "
+    "the same instruments, tempo and build in the same words for every shot.\n"
     "Write everything out in full; never shorten anything with \"...\".\n"
-    'Reply with JSON only, no other text: {"look": "...", "cast": [{"name": "...", "look": "..."}, ...], "shots": [{"seconds": 5, "in_view": ["..."], "action": "...", "sound": "..."}, ...]}. '
-    'For one shot: {"look": "", "shots": [{"seconds": <the duration>, "action": "<the prompt unchanged>", "sound": ""}]}.')
+    'Reply with JSON only, no other text: {"look": "...", "music": "", "cast": [{"name": "...", "look": "..."}, ...], '
+    '"shots": [{"seconds": 5, "in_view": ["..."], "summary": "...", "action": "...", "sound": "..."}, ...]}.')
+ONE_SHOT_NOTE = "\nThis video is one shot: return exactly one shot, the whole duration."
 
 
 def shot_min_for(video_gen: dict[str, Any]) -> int:
@@ -4677,7 +4687,7 @@ def shot_min_for(video_gen: dict[str, Any]) -> int:
     return H3_SHOT_MIN if str(video_gen.get("model") or "").startswith("MiniMax H3") else SHOT_MIN
 
 
-def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN) -> list[dict[str, Any]]:
+def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN, single: bool = False) -> list[dict[str, Any]]:
     """The shots a split reply gives, their seconds clamped to shot_min..SHOT_MAX and corrected to add up to `seconds`.
     One shot with the original prompt when the reply holds one item, none usable, too many, or can't reach the total."""
     one = [{"seconds": seconds, "prompt": prompt}]
@@ -4690,7 +4700,8 @@ def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN) 
         look = str(plan.get("look") or "").strip()
         cast = plan_cast(plan)
         seen = lambda i: [cast[n] for n in dict.fromkeys(str(n).strip().lower() for n in i.get("in_view") or [] if isinstance(i.get("in_view"), list)) if n in cast]
-        items = [{"seconds": i.get("seconds"), "prompt": " ".join(p for p in (look, *seen(i), str(i.get("action") or "").strip(), str(i.get("sound") or "").strip()) if p)}
+        music = str(plan.get("music") or "").strip()
+        items = [{"seconds": i.get("seconds"), "prompt": " ".join(p for p in (look, *seen(i), str(i.get("action") or "").strip(), str(i.get("sound") or "").strip(), music) if p)}
                  for i in plan["shots"] if isinstance(i, dict) and str(i.get("action") or "").strip()]
     else:  # an older reply: a JSON array of {seconds, prompt}
         start, end = text.find("["), text.rfind("]")
@@ -4700,6 +4711,8 @@ def parse_shots(text: str, prompt: str, seconds: int, shot_min: int = SHOT_MIN) 
             items = []
     shots = [{"seconds": i["seconds"], "prompt": i["prompt"].strip()} for i in items if isinstance(i, dict)
              and type(i.get("seconds")) is int and isinstance(i.get("prompt"), str) and i["prompt"].strip()] if isinstance(items, list) else []
+    if single:  # one shot planned: the whole duration
+        return [{**shots[0], "seconds": seconds}] if len(shots) == 1 else one
     if len(shots) < 2 or len(shots) > SHOTS_MAX:
         return one
     for s in shots:
@@ -4727,6 +4740,60 @@ def plan_look(text: str) -> str:
     except ValueError:
         return ""
     return " ".join(p for p in (str(plan.get("look") or "").strip(), *plan_cast(plan).values()) if p) if isinstance(plan, dict) else ""
+
+
+def plan_json(text: str) -> dict[str, Any]:
+    """A split reply's JSON object, {} without one."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        plan = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except ValueError:
+        return {}
+    return plan if isinstance(plan, dict) else {}
+
+
+H3_FIRST_FRAME = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n"
+H3_FROM_PICTURE = "The shot begins from <Picture 1>, preserving its subjects, composition and lighting."
+H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
+               "and the pose, place and framing carry on.")
+
+
+def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+    """shots (parse_shots of text) as MiniMax H3's own prompts, from the plan's fields (MiniMax's H3 prompt-writing guides): mode
+    "reference" (a split video on the reference build: <Picture 1> the first frame and <Subject 1>'s look, the first shot starting on
+    it, a later one carrying on), else the first-frame build's three fields, "first frame" or a later shot starting on <Picture 1>
+    (the last shot's end frame), "text" a first shot from text alone. The non_diegetic_music field only when the plan names music."""
+    plan = plan_json(text)
+    items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
+    if len(items) != len(shots):
+        return shots
+    look, music = str(plan.get("look") or "").strip(), str(plan.get("music") or "").strip()
+    cast = plan_cast(plan)
+    first = next(iter(c for c in (plan.get("cast") or []) if isinstance(c, dict) and str(c.get("name") or "").strip()), None)
+    main = str(first["name"]).strip() if first else ""
+    seen = lambda i: [n for n in dict.fromkeys(str(n).strip().lower() for n in (i.get("in_view") if isinstance(i.get("in_view"), list) else [])) if n in cast]
+    out = []
+    for k, (shot, i) in enumerate(zip(shots, items)):
+        action, sound, summary = (str(i.get(key) or "").strip() for key in ("action", "sound", "summary"))
+        tail = f"\n\noverall_soundscape: {sound}" * bool(sound) + f"\n\nnon_diegetic_music: {music}" * bool(music)
+        if mode == "reference" and main:
+            label = lambda s: re.sub(re.escape(main), "<Subject 1>", s, flags=re.I)
+            here = main.lower() in seen(i)
+            others = [cast[n] for n in seen(i) if n != main.lower()]
+            body = " ".join(p for p in ([] if k == 0 else [H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
+            prompt = (f"subject_definitions:\n<Subject 1> is {main} in <Picture 1>: {str(first.get('look') or '').strip().rstrip('.')}."
+                      + "\n<Picture 1> is the first frame of [Shot 1]." * (k == 0)
+                      + f"\n\nsummary:\n[{'keyframe completion + ' if k == 0 else ''}reference generation] {label(summary)}"
+                      + "\n\nretention_analysis:\n" + ("<Subject 1> (appears in [Shot 1]): fully_preserved - the face, hair, build and clothes of <Subject 1> are retained."
+                                                       if here else "<Subject 1> (out of frame): weak_reference - only the style and setting of <Picture 1> carry over.")
+                      + "\n<Picture 1> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 1>." * (k == 0)
+                      + f"\n\ndetailed_description:\nThe target video is in {look.rstrip('.')}.\n[Shot 1] {body}" + tail.replace(": ", ":\n", 2))
+        else:
+            start = mode == "first frame" or k > 0
+            body = " ".join(p for p in [look] + [H3_FROM_PICTURE] * start + [cast[n] for n in seen(i)] + [action] if p)
+            prompt = H3_FIRST_FRAME * start + f"integrated_multimodal_description: [Shot 1] {body}" + tail
+        out.append({**shot, "prompt": prompt})
+    return out
 
 
 # ponytail: a fixed list of pose words; a pose said another way gets past it
@@ -4765,30 +4832,36 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "") 
     return ""
 
 
-def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN) -> list[dict[str, Any]]:
+def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN,
+                       h3: str = "", split: bool = True) -> list[dict[str, Any]]:
     """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
-    seconds, and when the model fails (the reason is printed)."""
+    seconds, and when the model fails (the reason is printed). h3 (h3_shots' mode): the shots in MiniMax H3's own format, and with
+    split off (or a plan of one shot) the prompt rewritten into it as one shot."""
     global EVENTS
     one = [{"seconds": seconds, "prompt": prompt}]
-    if seconds < SPLIT_NEVER_UNDER:
+    single = bool(h3) and (not split or seconds < SPLIT_NEVER_UNDER)
+    if seconds < SPLIT_NEVER_UNDER and not single:
         return one
     system = SPLIT_PROMPT if shot_min == SHOT_MIN else SPLIT_PROMPT.replace("3 to 6 whole seconds each (4 to 6 preferred)", f"{shot_min} to {SHOT_MAX} whole seconds each")
+    system += ONE_SHOT_NOTE * single
     messages = [{"role": "system", "content": system}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
     events, EVENTS = EVENTS, False
     try:
         client, sampling = role_settings(config, role)
         model = client.ensure_model(role, False)
-        sampling = {**sampling, "max_tokens": 4000, "temperature": 0.2, "enable_thinking": False}
+        sampling = {**sampling, "max_tokens": 12000, "temperature": 0.2, "enable_thinking": False}  # H3's shots run 200 to 350 words each
         text = answer_text(client.complete(model, messages, sampling))
-        shots = parse_shots(text, prompt, seconds, shot_min)
+        shots = parse_shots(text, prompt, seconds, shot_min, single)
+        if h3 and not single and len(shots) == 1 and len(parse_shots(text, prompt, seconds, shot_min, True)) == 1 and plan_json(text).get("shots"):
+            single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
         problem = shot_problem(shots, plan_look(text), prompt) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
-                                                                if seconds >= 10 else "")
+                                                                if seconds >= 10 and not single else "")
         if problem:  # once more, told what was wrong; a second bad plan renders one shot
             print(f"Shots: asking again: {problem}")
             again = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
             text = answer_text(client.complete(model, again, sampling))
-            shots = parse_shots(text, prompt, seconds, shot_min)
-            if (problem := shot_problem(shots, plan_look(text), prompt)) or len(shots) < 2:
+            shots = parse_shots(text, prompt, seconds, shot_min, single)
+            if (problem := shot_problem(shots, plan_look(text), prompt)) or len(shots) < 2 - single:
                 print(f"Shots: the second plan can't be used either ({problem or 'no shots'}), rendering one shot")
                 shots = one
     except (WorkflowError, OSError, ValueError) as error:
@@ -4796,6 +4869,8 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         return one
     finally:
         EVENTS = events
+    if h3 and shots is not one:
+        return h3_shots(text, shots, "first frame" if single and h3 == "reference" else h3)
     if len(shots) == 1:
         print("Shots: one shot (the plan kept the prompt whole or was unusable)")
     return shots
@@ -8134,7 +8209,8 @@ def _run() -> int:
         CHAT_MODE = True  # the model stays loaded: the launcher's video queue moves it off the GPU
         ask = json.loads(load_text(args.split_video))
         shots = split_video_prompt(json.loads(load_text(args.project.resolve() / "config.json") or "{}"), str(ask.get("worker") or "planner"),
-                                   str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24), int(ask.get("shotMin") or SHOT_MIN))
+                                   str(ask.get("prompt") or ""), int(ask.get("seconds") or 0), int(ask.get("fps") or 24), int(ask.get("shotMin") or SHOT_MIN),
+                                   str(ask.get("h3") or ""), ask.get("split", True) is not False)
         print(json.dumps({"shots": shots}))
         return 0
     if args.api_target:

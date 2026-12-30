@@ -50,7 +50,8 @@ public sealed class VideoGenSettings
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
     double FrameStrength = VideoGen.FastStrength, int Compression = VideoGen.FastCompression, IReadOnlyList<VideoShot>? Shots = null,
-    string Encoder = "", string Mode = ""); // Encoder: a text encoder's file name, "" = the model's recommended one; Mode: MiniMax H3's LoRA and steps (H3Steps)
+    string Encoder = "", string Mode = "", string Sent = ""); // Encoder: a text encoder's file name, "" = the model's recommended one; Mode: MiniMax H3's LoRA and steps
+// (H3Steps); Sent: a one-shot H3 video's prompt as the planner rewrote it into H3's own format (sent in Prompt's place; the sidecar keeps both)
 // One shot of a split video (MainWindow.VideoShots.cs): its length and its own prompt.
 internal sealed record VideoShot(int Seconds, string Prompt);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
@@ -267,7 +268,8 @@ internal static class VideoGen
         var (lora, steps) = H3Steps(job.Mode, refs);
         var w = new JsonObject
         {
-            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + (pinned ? "" : PoseLine + (overlap ? "" : ContinuePrompt)) + job.Prompt : job.Prompt }),
+            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = job.Sent is { Length: > 0 } sent ? sent
+                : refs && !job.Prompt.StartsWith("subject_definitions:") ? RefPrompt + (pinned ? "" : PoseLine + (overlap ? "" : ContinuePrompt)) + job.Prompt : job.Prompt }), // a planned shot is in H3's format already
             ["398:362"] = Node("PrimitiveInt", new() { ["value"] = seconds }),
             ["398:361"] = Node("PrimitiveInt", new() { ["value"] = 24 }),
             ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = unet, ["weight_dtype"] = "default" }),
@@ -514,6 +516,22 @@ internal static class VideoGen
         return null;
     }
 
+    // A one-shot H3 video's rewritten prompt (VideoJob.Sent) from the newest sidecar of a video with this prompt and length, null without one.
+    internal static string? SavedSent(string folder, string prompt, int seconds)
+    {
+        if (!Directory.Exists(folder))
+            return null;
+        foreach (var side in new DirectoryInfo(folder).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc))
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(side.FullName)) is JsonObject o && (string?)o["prompt"] == prompt && (int?)o["seconds"] == seconds && o["shots"] is null
+                    && (string?)o["sent"] is { Length: > 0 } sent)
+                    return sent;
+            }
+            catch (Exception x) when (x is IOException or JsonException or InvalidOperationException or FormatException) { } // not a video's sidecar
+        return null;
+    }
+
     internal static void SelfTest()
     {
         static void Check(bool ok, string what)
@@ -531,6 +549,9 @@ internal static class VideoGen
             Check(SavedPlan(plans, "a fox", 10, ShotMin) is [{ Prompt: "one" }, { Prompt: "two" }], "saved plan: the same prompt reuses its shots");
             Check(SavedPlan(plans, "a cat", 10, ShotMin) is null && SavedPlan(plans, "a fox", 12, ShotMin) is null && SavedPlan(plans, "a fox", 10, 6) is null,
                 "saved plan: another prompt, duration or a longer shot minimum plans anew");
+            File.WriteAllText(Path.Combine(plans, "c.json"), """{"prompt":"a hen","seconds":8,"sent":"integrated_multimodal_description: [Shot 1] a hen"}""");
+            Check(SavedSent(plans, "a hen", 8) == "integrated_multimodal_description: [Shot 1] a hen" && SavedSent(plans, "a hen", 9) is null && SavedSent(plans, "a fox", 10) is null,
+                "saved H3 prompt: a one-shot video of this prompt and length reuses its rewrite");
         }
         finally { Directory.Delete(plans, true); }
         Check(GenTime.Text(42.4) == "42s" && GenTime.Text(185) == "3m 05s" && GenTime.Text(3720) == "1h 02m", "took: 42s, 3m 05s, 1h 02m");
@@ -635,6 +656,10 @@ internal static class VideoGen
         Check(Linked(h3c) && !h3c.ContainsKey("h3:guide") && h3ci["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]""" && h3ci["first_frame"] is null
             && h3c["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:i2v",0]""" && (string)h3c["398:376"]!["inputs"]!["value"]! == RefPrompt + PoseLine + ContinuePrompt + "a fox",
             "fill: MiniMax H3, a later shot: the last frame as <Picture 2>, not pinned");
+        var h3f = FillWorkflow(t, new("subject_definitions:\n<Subject 1> is a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "f.png", "p", uploadedReference: "r.png");
+        var h3s = FillWorkflow(t, new("a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3, Sent: "For the target video, a fox"), "f.png", "p");
+        Check((string)h3f["398:376"]!["inputs"]!["value"]! == "subject_definitions:\n<Subject 1> is a fox" && (string)h3s["398:376"]!["inputs"]!["value"]! == "For the target video, a fox",
+            "fill: MiniMax H3, a planned shot in H3's format goes as it is; a one-shot video sends its rewrite");
         var h3b = FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "balanced"), null, "p");
         var h3rb = FillWorkflow(t, new("a fox", "", "r.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "balanced"), "r.png", "p", uploadedReference: "r.png");
         var h3q12 = FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality"), null, "p");

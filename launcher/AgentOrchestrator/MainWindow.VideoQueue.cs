@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace AgentOrchestrator;
 
@@ -320,6 +321,8 @@ public partial class MainWindow
                             mp4 = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, job with { Model = _settings.VideoGen.Model, Encoder = _settings.VideoGen.TextEncoder, Mode = _settings.VideoGen.Mode, FrameStrength = _settings.VideoGen.FrameStrength, Compression = _settings.VideoGen.Compression }, frame is null ? null : Path.GetFileName(frame), "video/yl-video"),
                                 frame, next.OutFolder ?? VideoGen.VideosFolder, new Progress<(double Fraction, string Step)>(p => SetVideoState(p.Fraction * 100, p.Step)), one.Token,
                                 removeCopies: next.OutFolder is not null, log: line => Dispatcher.BeginInvoke(() => Log(line)));
+                            if (job.Sent.Length > 0) // the sidecar keeps the prompt as typed (the gallery, a reused plan) and H3's rewrite beside it
+                                StampSent(mp4, job);
                             if (next.OutFolder is null && _settings.VideoGen.OnTwos) // this PC's video: another PC's job keeps its own timing
                                 await RetimeOnTwosAsync(mp4, job.Fps, one.Token);
                         }
@@ -456,4 +459,16 @@ public partial class MainWindow
 
     // A render phase's time for the log's "Video time:" lines (GenTime.Text: 42s, 3m 05s)
     private static string VideoTook(long since) => GenTime.Text(Stopwatch.GetElapsedTime(since).TotalSeconds);
+
+    private static void StampSent(string mp4, VideoJob job)
+    {
+        var side = Path.ChangeExtension(mp4, ".json");
+        try
+        {
+            var o = JsonNode.Parse(File.ReadAllText(side))!.AsObject();
+            (o["prompt"], o["sent"]) = (job.Prompt, job.Sent);
+            File.WriteAllText(side, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { } // the video stands without it
+    }
 }

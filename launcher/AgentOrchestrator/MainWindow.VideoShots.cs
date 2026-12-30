@@ -23,11 +23,20 @@ public partial class MainWindow
     // one shot or a failed one renders the prompt whole, at most MaxSeconds. Chats plan in the engine (orchestrator.video_gen_extras).
     // One plan at a time, and never beside a GPU run: a run waits while _planning (RunVideoSegmentAsync, StartImageServerAsync).
     // Cancel (CancelVideos) ends the jobs waiting to plan or planning too; they count as busy meanwhile.
+    // MiniMax H3 (rendered here) is planned whatever the split: the planner rewrites the prompt into H3's own format (orchestrator.h3_shots),
+    // a one-shot video as VideoJob.Sent; a saved rewrite of the same prompt and length is reused while "Plan the shots again" is off.
     internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default)
     {
-        if (!_settings.VideoGen.SplitShots || job.Seconds < VideoGen.SplitNeverUnder || VideoOnPrimary)
+        var h3 = _settings.VideoGen.Model == VideoGen.MiniMaxH3 && !VideoOnPrimary;
+        var split = _settings.VideoGen.SplitShots && job.Seconds >= VideoGen.SplitNeverUnder && !VideoOnPrimary;
+        if (!split && !h3)
             return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
-        if (!_settings.VideoGen.ReplanShots && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
+        if (!split && !_settings.VideoGen.ReplanShots && VideoGen.SavedSent(VideoGen.VideosFolder, job.Prompt, Math.Min(job.Seconds, VideoGen.MaxSeconds)) is { } sent)
+        {
+            Log("Shots: H3's prompt reused from an earlier video with this prompt (Plan the shots again is off)");
+            return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
+        }
+        if (split && !_settings.VideoGen.ReplanShots && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
                 _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin) is { } saved)
         {
             Log($"Shots: {saved.Count} shots reused from an earlier video with this prompt (Plan the shots again is off)");
@@ -47,8 +56,10 @@ public partial class MainWindow
             while (_videoOnGpu || ImageBusy) // the text model and ComfyUI never hold the GPU together
                 await Task.Delay(250, cancel.Token);
             _planning = true; // on this thread, with no await since the check: no run takes the GPU in between
-            SetVideoState(0, "Planning shots…");
-            try { shots = await PlanShotsAsync(job.Prompt, job.Seconds, job.Fps, cancel.Token); }
+            SetVideoState(0, split ? "Planning shots…" : "Writing H3's prompt…");
+            var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
+            var mode = !h3 ? "" : split && H3ReferenceReady(frame) ? "reference" : frame is not null ? "first frame" : "text";
+            try { shots = await PlanShotsAsync(job.Prompt, split ? job.Seconds : Math.Min(job.Seconds, VideoGen.MaxSeconds), job.Fps, cancel.Token, mode, split); }
             catch (Exception x) when (x is not OperationCanceledException) { why = x.Message; }
         }
         catch (OperationCanceledException)
@@ -66,7 +77,9 @@ public partial class MainWindow
         }
         if (shots.Count > 1)
             return await EnqueueVideo(job with { Shots = shots, Seconds = Math.Min(shots.Sum(s => s.Seconds), VideoGen.MaxSplitSeconds) }, forChat);
-        Log("Shots: planning failed, rendering one shot: " + why);
+        if (h3 && shots is [{ } one] && one.Prompt != job.Prompt)
+            return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = one.Prompt }, forChat);
+        Log((split ? "Shots: planning failed, rendering one shot: " : "Shots: H3's prompt couldn't be written, sending it as typed: ") + why);
         return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
     }
 
@@ -76,8 +89,13 @@ public partial class MainWindow
     // The workers a Shot planner picker lists: the chat's worker picker's (the Lead first).
     private List<RoleCard> ShotPlanners() => [.. _cards.Where(k => !k.Hidden && (k.IsCustom ? k.SetupProblem is null : true)).OrderBy(k => k.Role != "planner")];
 
-    // engine --split-video {worker, prompt, seconds, fps} in the folder chat turns use; its last line is {"shots": [...]}.
-    private async Task<IReadOnlyList<VideoShot>> PlanShotsAsync(string prompt, int seconds, int fps, CancellationToken ct)
+    // H3's reference build on disk and a first frame for it: every shot of a split video shows the first frame as the character reference.
+    private bool H3ReferenceReady(string? frame) => _settings.VideoGen.Model == VideoGen.MiniMaxH3 && frame is not null && CurrentVideoEngine() is { } engine
+        && !VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), VideoGen.MiniMaxH3, _settings.VideoGen.TextEncoder, shots: true).Intersect(VideoGen.H3RefModels).Any();
+
+    // engine --split-video {worker, prompt, seconds, fps, h3, split} in the folder chat turns use; its last line is {"shots": [...]}. h3:
+    // the engine's h3_shots mode ("" for LTX); with split off one shot, its prompt rewritten into H3's format.
+    private async Task<IReadOnlyList<VideoShot>> PlanShotsAsync(string prompt, int seconds, int fps, CancellationToken ct, string h3 = "", bool split = true)
     {
         if (_videoSplitForSmoke is { } fake)
             return await fake(prompt, seconds, fps);
@@ -88,7 +106,7 @@ public partial class MainWindow
         try
         {
             File.WriteAllText(file, new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps,
-                ["shotMin"] = _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin }.ToJsonString()); // H3: 5 s or more
+                ["shotMin"] = _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin, ["h3"] = h3, ["split"] = split }.ToJsonString()); // H3: 5 s or more
             var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file);
             ApplyRuntime(info);
             using var p = Process.Start(info) ?? throw new ComfyException("the engine didn't start");
@@ -110,7 +128,7 @@ public partial class MainWindow
                 Log(line); // the engine's "Shots: …" lines
             var last = lines.LastOrDefault(l => l.StartsWith('{')) ?? throw new ComfyException((await errors).Trim() is { Length: > 0 } e ? e.Split('\n')[^1] : $"the engine exited {p.ExitCode}");
             using var doc = JsonDocument.Parse(last);
-            return ReadShots(doc.RootElement) ?? [];
+            return ReadShots(doc.RootElement, h3.Length > 0 ? 1 : 2) ?? [];
         }
         finally
         {
@@ -120,14 +138,17 @@ public partial class MainWindow
         }
     }
 
-    // owner's "shots" (the engine's plan: orchestrator.split_video_prompt) as VideoShots, each ShotMin..ShotMax s; null unless 2 or more.
-    private static List<VideoShot>? ReadShots(JsonElement owner)
+    // owner's "shots" (the engine's plan: orchestrator.split_video_prompt) as VideoShots, each ShotMin..ShotMax s (one alone its own length);
+    // null with fewer than least.
+    private static List<VideoShot>? ReadShots(JsonElement owner, int least = 2)
     {
         if (!owner.TryGetProperty("shots", out var sh) || sh.ValueKind != JsonValueKind.Array)
             return null;
         List<VideoShot> shots = [.. sh.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("seconds", out var xs) && xs.ValueKind == JsonValueKind.Number && xs.TryGetInt32(out _))
-            .Select(x => new VideoShot(Math.Clamp(x.GetProperty("seconds").GetInt32(), VideoGen.ShotMin, VideoGen.ShotMax), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)];
-        return shots.Count > 1 ? shots : null;
+            .Select(x => new VideoShot(x.GetProperty("seconds").GetInt32(), Str(x, "prompt"))).Where(x => x.Prompt.Length > 0)];
+        if (shots.Count > 1)
+            shots = [.. shots.Select(x => x with { Seconds = Math.Clamp(x.Seconds, VideoGen.ShotMin, VideoGen.ShotMax) })];
+        return shots.Count >= least ? shots : null;
     }
 
     private async Task<string> RenderShotsAsync(ComfyRunner runner, ComfyServer srv, JsonObject template, QueuedVideo next, CancellationToken ct)
@@ -140,9 +161,7 @@ public partial class MainWindow
         Directory.CreateDirectory(work);
         var files = new List<string>();
         var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
-        // H3 with a first frame and its reference build on disk: every shot shows the first frame as the character reference
-        var reference = s.Model == VideoGen.MiniMaxH3 && frame is not null && CurrentVideoEngine() is { } engine
-            && !VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder), VideoGen.MiniMaxH3, s.TextEncoder, shots: true).Intersect(VideoGen.H3RefModels).Any() ? frame : null;
+        var reference = H3ReferenceReady(frame) ? frame : null;
         for (var k = 0; k < shots.Count; k++)
         {
             var (shot, n, last) = (shots[k], k, k == shots.Count - 1);
