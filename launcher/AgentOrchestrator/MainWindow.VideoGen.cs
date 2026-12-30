@@ -6,7 +6,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -1155,6 +1157,60 @@ public partial class MainWindow
         RefreshVideoSetup();
     }
 
+    // A tile's picture: the shell's thumbnail of the video (Explorer's, from its thumbnail cache), two at a time off the UI thread; the
+    // glyph and the prompt (its tooltip still) give way to it. None (no thumbnailer for the file): the tile stays as it was.
+    private static readonly SemaphoreSlim VideoThumbGate = new(2);
+    private static async Task ShowVideoThumbAsync(string path, Border tile, UIElement glyph, UIElement label)
+    {
+        await VideoThumbGate.WaitAsync();
+        BitmapSource? picture;
+        try
+        {
+            var done = new TaskCompletionSource<BitmapSource?>();
+            var thread = new Thread(() => done.SetResult(ShellThumb(path, 208))) { IsBackground = true }; // the shell's thumbnailers want STA
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            picture = await done.Task;
+        }
+        finally { VideoThumbGate.Release(); }
+        if (picture is null)
+            return;
+        tile.Background = new ImageBrush(picture) { Stretch = Stretch.UniformToFill };
+        glyph.Visibility = label.Visibility = Visibility.Collapsed;
+    }
+
+    private static BitmapSource? ShellThumb(string path, int size)
+    {
+        var bitmap = IntPtr.Zero;
+        try
+        {
+            var iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"); // IShellItemImageFactory
+            ShellItemImages(path, IntPtr.Zero, ref iid, out var images);
+            images.GetImage(new ThumbSize { Cx = size, Cy = size }, 0x1 | 0x8, out bitmap); // SIIGBF_BIGGERSIZEOK | SIIGBF_THUMBNAILONLY: never the file's icon
+            var source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(bitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            source.Freeze();
+            return source;
+        }
+        catch (Exception x) when (x is COMException or ArgumentException or FileNotFoundException or UnauthorizedAccessException) { return null; }
+        finally
+        {
+            if (bitmap != IntPtr.Zero)
+                DeleteThumbBitmap(bitmap);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThumbSize { public int Cx, Cy; }
+
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory { void GetImage(ThumbSize size, int flags, out IntPtr bitmap); }
+
+    [DllImport("shell32.dll", EntryPoint = "SHCreateItemFromParsingName", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void ShellItemImages(string path, IntPtr bindContext, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory images);
+
+    [DllImport("gdi32.dll", EntryPoint = "DeleteObject")]
+    private static extern bool DeleteThumbBitmap(IntPtr bitmap);
+
     // The stage plays this video (null: none).
     private void ShowVideo(string? path)
     {
@@ -1174,7 +1230,7 @@ public partial class MainWindow
         thumb.SetResourceReference(Border.BorderBrushProperty, on ? "Accent" : "Border");
     }
 
-    // ponytail: the newest 200 videos, each a tile with the video glyph and its prompt (no frame grab); a thumbnail frame if tiles prove hard to tell apart.
+    // The newest 200 videos, each a tile with the video glyph and its prompt until the shell's thumbnail of it (Explorer's) loads.
     private void RefreshVideoGallery()
     {
         if (_vidGallery is null)
@@ -1202,6 +1258,7 @@ public partial class MainWindow
             if (took is { } t)
                 ((Grid)thumb.Child).Children.Add(TookBadge(t));
             thumb.SetResourceReference(Border.BackgroundProperty, "Panel");
+            _ = ShowVideoThumbAsync(path, thumb, glyph, label);
             MarkThumb(thumb, _vidShown);
             DragOut(thumb, () => path);
             thumb.MouseLeftButtonDown += (_, e) => { ShowVideo(path); e.Handled = true; };

@@ -250,11 +250,13 @@ public partial class MainWindow
                 var job = UnsplitForAnotherPc(next.Job);
                 var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
                 SetVideoState(0, "Primary PC: Queued…");
+                var sentAt = Stopwatch.GetTimestamp(); // its time here: sent to the primary PC until saved on this one (GenTime)
                 var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
                     frame is null ? null : Convert.ToBase64String(await Task.Run(() => FirstFrameJpeg(frame), ct)), frame is null ? null : "first-frame.jpg"), ct, shown);
                 var bytes = Convert.FromBase64String(made.Video);
                 var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, job with { Seed = made.Seed }, null, "video/yl-video"), frame, VideoGen.VideosFolder,
                     (target, c) => target.WriteAsync(bytes, c).AsTask(), CancellationToken.None); // the video is here: a Cancel now keeps it whole
+                GenTime.Stamp(mp4, Stopwatch.GetElapsedTime(sentAt));
                 _videoQueue.RemoveAt(0);
                 next.Done.TrySetResult(mp4);
                 if (!next.ForChat)

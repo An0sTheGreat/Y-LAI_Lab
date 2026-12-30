@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- The Video tab's gallery shows each video's picture (the same thumbnail Windows Explorer shows) in place of the video icon.
+- A video rendered on the primary PC from a synced PC shows its render time on its gallery tile there too.
+
 ## 93fa7f2 — 2026-12-30
 ### Engine
 - The shot planner gets three more tries at a plan that can't be used, each time shown the sentences that were wrong. If the plan still can't be used, the video fails, and it is never rendered as one long shot (H3 crashed on a 15 s one).
