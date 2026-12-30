@@ -381,7 +381,9 @@
                   </div>
                   <div class="vidsec">
                     <p class="secthead inline">Options</p>
-                    <div class="rowline"><div><b>Split long videos into shots</b><small>10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.</small></div>
+                    <div class="rowline"><div><b>Use the shot planner</b><small>Off: the prompt goes to the model as typed, as one clip, with no shots.</small></div>
+                      <button type="button" class="switch" id="vidplan" data-switch aria-label="Use the shot planner"></button></div>
+                    <div class="rowline" id="vidsplitrow"><div><b>Split long videos into shots</b><small>10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.</small></div>
                       <button type="button" class="switch" id="vidsplit" data-switch aria-label="Split long videos into shots"></button></div>
                     <label class="field" id="vidplannerrow"><span>Shot planner</span><select name="planner" aria-label="Shot planner"></select></label>
                     <div class="rowline" id="vidreplanrow"><div><b>Plan the shots again</b><small>Off: the same prompt and duration reuse the last video's shots; only the seed changes.</small></div>

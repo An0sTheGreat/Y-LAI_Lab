@@ -4683,7 +4683,25 @@ SPLIT_PROMPT = (
     "Write everything out in full; never shorten anything with \"...\".\n"
     'Reply with JSON only, no other text: {"look": "...", "music": "", "cast": [{"name": "...", "look": "..."}, ...], '
     '"shots": [{"seconds": 5, "in_view": ["..."], "summary": "...", "action": "...", "sound": "..."}, ...]}.')
-ONE_SHOT_NOTE = "\nThis video is one shot: return exactly one shot, the whole duration."
+# split off on MiniMax H3: its shots as one prompt (h3_clip), so H3 makes the cuts itself (MiniMax's guide 4.2)
+H3_CLIP_NOTE = ("\nThis video is one clip, rendered in one pass, and the video model makes the cuts inside it itself, so these rules replace the ones "
+                "above on how to split: make one shot for each camera setup the original asks for (a \"Clip\", a \"cut to\"), in its order, never "
+                "dropping or merging one, and one shot when it asks for none; the shots' seconds are whole and add up exactly to the duration, any "
+                "length each. A later shot is a cut, not a continuation: its \"action\" begins with \"The camera cuts to\" and its new framing, and "
+                "says again where each one in frame is; it does not open on the previous shot's last frame. Each shot's \"action\" is 60 to 200 words.")
+# split off on LTX 2.5: the prompt rewritten in the style Lightricks' LTX-2.5 prompt guide gives (ltx.io/blog/ltx-2-5-prompt-guide)
+LTX_PROMPT = ("You rewrite one video prompt for LTX 2.5, an image-to-video model that makes the sound too, into the form it follows best. "
+              "Write one flowing paragraph in the present tense: the shot's scale and angle, the scene and its light, the action, the characters, "
+              "the camera, the sound. Keep every beat, spoken line and camera instruction of the original, in its order; never add or drop one. "
+              "Describe each camera move relative to the subject and how the subject is framed once it ends (\"the camera pushes in until his face "
+              "fills the frame\"). When the original asks for more than one shot (a \"Clip 2\", a \"cut to\"), write each new shot as a cut in the "
+              "prose, \"A hard cut transitions to\" or \"The view cuts to\" its framing, and at each cut say again the shot's scale and angle, who is "
+              "in frame and where, and the light; call each character by the same words every time, and say the ambient sound or music carries on "
+              "across the cut. Never write a shot list, numbered beats, headings or timestamps. Spoken words come only from the original, word for "
+              "word, in quotation marks, with who says them, the language and how they sound (a calm, cold voice; a shout; a whisper). Show "
+              "feelings by what the face and body do, never by naming them. Describe the ambient sound, the sound effects and any music the "
+              "original names. On-screen text (a subtitle, a sign) is the original's words in quotation marks. Pace the beats to fill the duration. "
+              "Write your own words out in full, never shortened with \"...\". Reply with the paragraph only.")
 
 
 def shot_min_for(video_gen: dict[str, Any]) -> int:
@@ -4804,6 +4822,36 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
     return out
 
 
+def h3_clip(text: str, seconds: int, mode: str) -> str:
+    """A plan's shots as one MiniMax H3 prompt, for a video rendered in one pass: [Shot 1], then each cut as "[Shot k] At mm:ss.mmm,"
+    (MiniMax's guide 4.2), each character's look where it first appears, the shots' sounds once each. mode as h3_shots' ("first frame":
+    the clip starts on <Picture 1>). "" when the plan has no shots."""
+    plan = plan_json(text)
+    items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
+    if not items:
+        return ""
+    look, music, cast = str(plan.get("look") or "").strip(), str(plan.get("music") or "").strip(), plan_cast(plan)
+    lengths = [i.get("seconds") for i in items]
+    if not all(type(s) is int and s > 0 for s in lengths) or sum(lengths) != seconds:  # ponytail: an unusable timing is spread evenly
+        lengths = [seconds / len(items)] * len(items)
+    shown, parts, sounds, at = set(), [], [], 0.0
+    for k, (i, length) in enumerate(zip(items, lengths)):
+        names = [n for n in dict.fromkeys(str(n).strip().lower() for n in (i.get("in_view") if isinstance(i.get("in_view"), list) else []))
+                 if n in cast and n not in shown]
+        shown.update(names)
+        action, looks = str(i["action"]).strip(), [cast[n] for n in names]
+        if k == 0:
+            parts.append("[Shot 1] " + " ".join(p for p in [look] + [H3_FROM_PICTURE] * (mode == "first frame") + looks + [action] if p))
+        else:
+            stamp = f"{int(at // 60):02d}:{at % 60:06.3f}"
+            parts.append(f"[Shot {k + 1}] At {stamp}, " + " ".join([action[:1].lower() + action[1:]] + looks))
+        sounds += re.split(r"(?<=[.!?])\s+", str(i.get("sound") or "").strip())
+        at += length
+    sound = " ".join(s for s in dict.fromkeys(sounds) if s)
+    return (H3_FIRST_FRAME * (mode == "first frame") + "integrated_multimodal_description: " + " ".join(parts)
+            + f"\n\noverall_soundscape: {sound}" * bool(sound) + f"\n\nnon_diegetic_music: {music}" * bool(music))
+
+
 # ponytail: a fixed list of pose words; a pose said another way gets past it
 LOOK_POSE = re.compile(r"\b(crouch(es|ed|ing)?|kneel(s|ed|ing)?|knelt|stand(s|ing)?|stood|sit(s|ting)?|sat|lying|lean(s|ed|ing)?|"
                        r"run(s|ning)?|walk(s|ed|ing)?|jump(s|ed|ing)?|leap(s|t|ed|ing)?|hold(s|ing)?|held|grip(s|ped|ping)?|"
@@ -4904,7 +4952,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
     if seconds < SPLIT_NEVER_UNDER and not single:
         return one
     system = SPLIT_PROMPT if shot_min == SHOT_MIN else SPLIT_PROMPT.replace("3 to 6 whole seconds each (4 to 6 preferred)", f"{shot_min} to {SHOT_MAX} whole seconds each")
-    system += ONE_SHOT_NOTE * single
+    system = LTX_PROMPT if h3 == "ltx" else system + H3_CLIP_NOTE * single
     messages = [{"role": "system", "content": system}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
     events, EVENTS = EVENTS, False
     try:
@@ -4912,6 +4960,11 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         model = client.ensure_model(role, False)
         sampling = {**sampling, "max_tokens": 12000, "temperature": 0.2, "enable_thinking": False}  # H3's shots run 200 to 350 words each
         text = answer_text(client.complete(model, messages, sampling))
+        if h3 == "ltx":
+            return [{"seconds": seconds, "prompt": text.strip()}] if text.strip() else one
+        if single:  # H3 in one clip: its shots as one prompt
+            clip = h3_clip(text, seconds, "first frame" if h3 == "reference" else h3)
+            return [{"seconds": seconds, "prompt": clip}] if clip else one
         shots = parse_shots(text, prompt, seconds, shot_min, single)
         if h3 and not single and len(shots) == 1 and len(parse_shots(text, prompt, seconds, shot_min, True)) == 1 and plan_json(text).get("shots"):
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same

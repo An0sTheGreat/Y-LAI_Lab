@@ -253,7 +253,7 @@ public partial class MainWindow
                 var sentAt = Stopwatch.GetTimestamp(); // its time here: sent to the primary PC until saved on this one (GenTime)
                 var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
                     frame is null ? null : Convert.ToBase64String(await Task.Run(() => FirstFrameJpeg(frame), ct)), frame is null ? null : "first-frame.jpg",
-                    _settings.VideoGen.SplitShots, _settings.VideoGen.ReplanShots), ct, shown); // the primary plans the shots
+                    _settings.VideoGen.SplitShots, _settings.VideoGen.ReplanShots, _settings.VideoGen.UsePlanner), ct, shown); // the primary plans the shots
                 var bytes = Convert.FromBase64String(made.Video);
                 var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, job with { Seed = made.Seed }, null, "video/yl-video"), frame, VideoGen.VideosFolder,
                     (target, c) => target.WriteAsync(bytes, c).AsTask(), CancellationToken.None); // the video is here: a Cancel now keeps it whole

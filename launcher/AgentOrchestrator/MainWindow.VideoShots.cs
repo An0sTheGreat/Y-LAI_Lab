@@ -25,10 +25,10 @@ public partial class MainWindow
     // the engine (orchestrator.video_gen_extras).
     // One plan at a time, and never beside a GPU run: a run waits while _planning (RunVideoSegmentAsync, StartImageServerAsync).
     // Cancel (CancelVideos) ends the jobs waiting to plan or planning too; they count as busy meanwhile.
-    // MiniMax H3 (rendered here) is planned whatever the split: the planner rewrites the prompt into H3's own format (orchestrator.h3_shots),
-    // a one-shot video as VideoJob.Sent; a saved rewrite of the same prompt and length is reused while "Plan the shots again" is off.
+    // Unsplit, the planner still rewrites the prompt as one clip, as VideoJob.Sent: for MiniMax H3 its own format with each cut a numbered
+    // shot (orchestrator.h3_clip), for LTX one paragraph (orchestrator.LTX_PROMPT); "Use the shot planner" off sends it as typed. a saved rewrite of the same prompt and length is reused while "Plan the shots again" is off.
     // Another PC's video (outFolder: its temp folder, ct: it hanging up) is planned here too, with its own split and replan.
-    internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default, string? outFolder = null, bool? askedSplit = null, bool? askedReplan = null)
+    internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default, string? outFolder = null, bool? askedSplit = null, bool? askedReplan = null, bool? askedPlan = null)
     {
         VideoError = null;
         if (outFolder is null && _settings.ShareHost.Length > 0 && PrimaryVideoInfo is not { Ready: true })
@@ -36,13 +36,16 @@ public partial class MainWindow
                                               // before this PC renders it itself, with no ComfyUI to do it
         var replan = askedReplan ?? _settings.VideoGen.ReplanShots;
         Task<string> EnqueueVideo(VideoJob j, bool chat) => this.EnqueueVideo(j, chat, outFolder, outFolder is null ? default : ct);
-        var h3 = _settings.VideoGen.Model == VideoGen.MiniMaxH3 && !VideoOnPrimary;
-        var split = (askedSplit ?? _settings.VideoGen.SplitShots) && job.Seconds >= VideoGen.SplitNeverUnder && !VideoOnPrimary;
-        if (!split && !h3)
+        var planned = (askedPlan ?? _settings.VideoGen.UsePlanner) && !VideoOnPrimary; // a synced PC's video is planned on the primary
+        var h3 = _settings.VideoGen.Model == VideoGen.MiniMaxH3 && planned;
+        var split = (askedSplit ?? _settings.VideoGen.SplitShots) && job.Seconds >= VideoGen.SplitNeverUnder && planned;
+        var ltx = planned && !h3 && !split; // LTX in one clip: rewritten in its own style
+        if (!planned)
             return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
-        if (!split && !replan && VideoGen.SavedSent(VideoGen.VideosFolder, job.Prompt, Math.Min(job.Seconds, VideoGen.MaxSeconds)) is { } sent)
+        if (!split && !replan && VideoGen.SavedSent(VideoGen.VideosFolder, job.Prompt, Math.Min(job.Seconds, VideoGen.MaxSeconds)) is { } sent
+            && sent.Contains("integrated_multimodal_description:") == h3) // ponytail: H3's rewrite has its field, LTX's paragraph none
         {
-            Log("Shots: H3's prompt reused from an earlier video with this prompt (Plan the shots again is off)");
+            Log("Shots: the rewritten prompt reused from an earlier video with this prompt (Plan the shots again is off)");
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
         }
         if (split && !replan && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
@@ -67,9 +70,9 @@ public partial class MainWindow
             if (LocalWorker(ShotPlannerRole()) || ServerAgent(ShotPlannerRole())) // a planner on this GPU: a kept ComfyUI closes first (a cloud one leaves it open)
                 await EndWarmVideoAsync();
             _planning = true; // on this thread, with no await since the check: no run takes the GPU in between
-            SetVideoState(0, split ? "Planning shots…" : "Writing H3's prompt…");
+            SetVideoState(0, split ? "Planning shots…" : h3 ? "Writing H3's prompt…" : "Writing LTX's prompt…");
             var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
-            var mode = !h3 ? "" : split && H3ReferenceReady(frame) ? "reference" : frame is not null ? "first frame" : "text";
+            var mode = ltx ? "ltx" : !h3 ? "" : split && H3ReferenceReady(frame) ? "reference" : frame is not null ? "first frame" : "text";
             try { shots = await PlanShotsAsync(job.Prompt, split ? job.Seconds : Math.Min(job.Seconds, VideoGen.MaxSeconds), job.Fps, cancel.Token, mode, split); }
             catch (Exception x) when (x is not OperationCanceledException) { why = x.Message; }
         }
@@ -88,7 +91,7 @@ public partial class MainWindow
         }
         if (shots.Count > 1)
             return await EnqueueVideo(job with { Shots = shots, Seconds = Math.Min(shots.Sum(s => s.Seconds), VideoGen.MaxSplitSeconds) }, forChat);
-        if (h3 && shots is [{ } one] && one.Prompt != job.Prompt)
+        if ((h3 || ltx) && shots is [{ } one] && one.Prompt != job.Prompt)
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = one.Prompt }, forChat);
         if (split)
         {
@@ -99,7 +102,7 @@ public partial class MainWindow
             SetVideoState(0, "Failed: " + failed);
             throw new ComfyException(failed);
         }
-        Log("Shots: H3's prompt couldn't be written, sending it as typed: " + why);
+        Log("Shots: the prompt couldn't be rewritten, sending it as typed: " + why);
         return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
     }
 

@@ -42,6 +42,8 @@ public sealed class VideoGenSettings
     // Plan the shots again: off, a split video with the prompt and duration of an earlier one reuses its shots (VideoGen.SavedPlan),
     // so a regenerate changes only the seed.
     public bool ReplanShots { get; set; }
+    // Use the shot planner: off, the prompt goes to the video model as typed (no shots, no rewrite into the model's format), and no split.
+    public bool UsePlanner { get; set; } = true;
     // The text encoder's file name (VideoGen.TextEncoders), "" = the model's recommended one; picking a model sets it back to "".
     public string TextEncoder { get; set; } = "";
     // The worker that plans shots (a role, as the chat's worker picker lists them), "" = the Lead ("planner").
@@ -185,7 +187,7 @@ internal static class VideoGen
         var w = (JsonObject)template.DeepClone();
         var (width, height) = AspectSize(job.Aspect);
         var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48);
-        w["398:376"]!["inputs"]!["value"] = job.Prompt;
+        w["398:376"]!["inputs"]!["value"] = job.Sent is { Length: > 0 } sent ? sent : job.Prompt; // the planner's LTX rewrite, else as typed
         w["398:373"]!["inputs"]!["text"] = job.Negative;
         w["398:362"]!["inputs"]!["value"] = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds);
         w["398:361"]!["inputs"]!["value"] = job.Fps;

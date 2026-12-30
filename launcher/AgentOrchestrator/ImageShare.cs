@@ -331,9 +331,9 @@ internal static class ImageShare
         ParsePictures(await StreamAsync(http, baseUrl + GeneratePath, JsonSerializer.Serialize(settings), key, ct, progress, ErrorText));
 
     // A video for the other PC (VideoGeneratePath). FirstFrame: the picture's bytes as base64 (null: text to video); FirstFrameName its file name.
-    // Split, Replan: the asking PC's "Split long videos into shots" and "Plan the shots again" (null, from an older PC: the primary's own).
+    // Split, Replan, Plan: the asking PC's "Split long videos into shots", "Plan the shots again" and "Use the shot planner" (null, from an older PC: the primary's own).
     public sealed record VideoAsk(string Prompt, string Negative, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string? FirstFrame = null, string? FirstFrameName = null,
-        bool? Split = null, bool? Replan = null);
+        bool? Split = null, bool? Replan = null, bool? Plan = null);
     // Reason: why it can't (VideoReady's); TotalGb: its GPU's memory (0: unknown).
     public sealed record VideoInfo(bool Ready, string Reason, double TotalGb, double FixedGb, double PerMpFrameGb, int MaxSeconds);
     // Video: the mp4 as base64.

@@ -40,7 +40,7 @@ public partial class MainWindow
             {
                 prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels,
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
-                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
+                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, plan = s.UsePlanner, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
                 planner = ShotPlannerRole(),
                 // the saved first frame (the tab's, or the last one the phone sent): the page shows it and keeps using it until replaced or cleared
                 firstFrame = File.Exists(s.FirstFrame) ? new { name = Path.GetFileName(s.FirstFrame), url = "/api/videos/frame?v=" + File.GetLastWriteTimeUtc(s.FirstFrame).Ticks } : null,
@@ -115,7 +115,8 @@ public partial class MainWindow
             return (409, new { error = reason });
         if (_vidSetupCts is not null)
             return (409, new { error = "A setup step is running" });
-        var split = WebBool(s, "split") ?? page.SplitShots; // before Duration's clamp: 30 s with shots, else 20
+        page.UsePlanner = WebBool(s, "plan") ?? page.UsePlanner;
+        var split = (WebBool(s, "split") ?? page.SplitShots) && page.UsePlanner; // no planner, no shots // before Duration's clamp: 30 s with shots, else 20
         var seconds = (int)Math.Clamp(Number("seconds") ?? page.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(split));
         var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
         var seed = Number("seed") is >= 0 and var sd ? (long)sd : -1;
@@ -322,15 +323,16 @@ public partial class MainWindow
                 return Fail("an unknown aspect was not 400");
             if ((await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", mode = "slow" } })).Status != 400 || (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", model = "other" } })).Status != 400)
                 return Fail("an unknown mode or model was not 400");
-            if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11, model = "", encoder = VideoGen.Models[1].Name, split = false, onTwos = false, mode = "quality", strength = 5, compression = 150.4 }, firstFrame = Convert.ToBase64String(png) }) is not (200, { } queued) || queued["queued"]?.GetValue<int>() != 1)
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11, model = "", encoder = VideoGen.Models[1].Name, split = true, plan = false, onTwos = false, mode = "quality", strength = 5, compression = 150.4 }, firstFrame = Convert.ToBase64String(png) }) is not (200, { } queued) || queued["queued"]?.GetValue<int>() != 1)
                 return Fail("generate with a first frame");
             if (!File.Exists(_settings.VideoGen.FirstFrame) || await Call("/api/videos") is not (200, { } kept) || kept["settings"]?["firstFrame"]?["url"] is null)
                 return Fail("the sent first frame was not kept for the page: " + _settings.VideoGen.FirstFrame);
             using (var thumb = await http.GetAsync($"http://127.0.0.1:{port}/api/videos/frame"))
                 if ((int)thumb.StatusCode != 200 || (await thumb.Content.ReadAsByteArrayAsync()).Length != new FileInfo(_settings.VideoGen.FirstFrame).Length)
                     return Fail("the kept first frame's bytes: " + thumb.StatusCode);
-            if (_settings.VideoGen is not { Mode: "quality", FrameStrength: 1.0, Compression: 100, TextEncoder: "", SplitShots: false })
-                return Fail("the page's look and encoder were not saved (strength clamped to 1, compression to 100, the recommended encoder as \"\")");
+            if (_settings.VideoGen is not { Mode: "quality", FrameStrength: 1.0, Compression: 100, TextEncoder: "", SplitShots: false, UsePlanner: false })
+                return Fail("the page's look and encoder were not saved (strength clamped to 1, compression to 100, the recommended encoder as \"\"; the planner off, so no split)");
+            _settings.VideoGen.UsePlanner = true;
             if (await Call("/api/videos/status") is not (200, { } busy) || busy["busy"]?.GetValue<bool>() != true || busy["queue"]?[0]?["prompt"]?.ToString() != "a web cat" || busy["queue"]?[0]?["seed"]?.GetValue<long>() != 11)
                 return Fail("the status while queued: " + (await Call("/api/videos/status")).Body?.ToJsonString());
             if ((await Call("/api/videos/unqueue", new { index = 5 })).Status != 404 || (await Call("/api/videos/unqueue", new { index = 0 })).Status != 404)

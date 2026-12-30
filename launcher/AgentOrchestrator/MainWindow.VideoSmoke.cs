@@ -460,26 +460,37 @@ public partial class MainWindow
         int? Seconds(JsonObject p) => (int?)p["398:362"]?["inputs"]?["value"];
         var calls = new List<int>(); // restores() when each plan started
         Exception? planError = null;
+        var rewrite = false; // the planner's one-clip rewrite (LTX's paragraph)
         TaskCompletionSource? hold = null; // a plan that runs until released
         _videoSplitForSmoke = async (prompt, seconds, fps) =>
         {
             calls.Add(restores());
             if (hold is { } h)
                 await h.Task;
-            return planError is { } e ? throw e : [new(seconds / 2, prompt + " a"), new(seconds - seconds / 2, prompt + " b")];
+            return planError is { } e ? throw e : rewrite ? [new(seconds, prompt + " rewritten")] : [new(seconds / 2, prompt + " a"), new(seconds - seconds / 2, prompt + " b")];
         };
         _videoRunnerForSmoke = runner;
         _videoJoinForSmoke = (output, fps, shots, twos, ct) => File.WriteAllBytesAsync(output, [.. shots.SelectMany(File.ReadAllBytes)], ct);
         var wasSplit = _settings.VideoGen.SplitShots;
         try
         {
-            // split off unchanged: a 12 s job is one prompt of 12 s, never planned
-            _settings.VideoGen.SplitShots = false;
+            // the planner off: a 12 s job is one prompt of 12 s as typed, never planned
+            (_settings.VideoGen.SplitShots, _settings.VideoGen.UsePlanner) = (true, false);
             var before = fake.Prompts.Count;
             await EnqueuePlannedVideoAsync(Job("off", 12, 11), false);
             await Idle();
-            if (calls.Count != 0 || fake.Prompts.Count != before + 1 || Seconds(fake.Prompts[^1]) != 12 || fake.Prompts[^1].ContainsKey("yl:lastsave"))
-                return Fail($"split off unchanged: plans {calls.Count}, prompts {fake.Prompts.Count - before}, seconds {Seconds(fake.Prompts[^1])}");
+            if (calls.Count != 0 || fake.Prompts.Count != before + 1 || Seconds(fake.Prompts[^1]) != 12 || fake.Prompts[^1].ContainsKey("yl:lastsave")
+                || (string?)fake.Prompts[^1]["398:376"]?["inputs"]?["value"] != "off")
+                return Fail($"planner off unchanged: plans {calls.Count}, prompts {fake.Prompts.Count - before}, seconds {Seconds(fake.Prompts[^1])}");
+            // split off on LTX: one clip, its prompt the planner's rewrite
+            (_settings.VideoGen.SplitShots, _settings.VideoGen.UsePlanner, rewrite) = (false, true, true);
+            before = fake.Prompts.Count;
+            await EnqueuePlannedVideoAsync(Job("ltx", 12, 11) with { Seed = 13 }, false);
+            await Idle();
+            rewrite = false;
+            calls.Clear();
+            if (fake.Prompts.Count != before + 1 || Seconds(fake.Prompts[^1]) != 12 || (string?)fake.Prompts[^1]["398:376"]?["inputs"]?["value"] != "ltx rewritten")
+                return Fail($"LTX one clip: prompts {fake.Prompts.Count - before}, prompt {fake.Prompts[^1]["398:376"]?["inputs"]?["value"]}");
 
             // plan waits: a video holding the GPU; the planned job waits for its restore, then renders its two shots
             _settings.VideoGen.SplitShots = true;
@@ -553,7 +564,7 @@ public partial class MainWindow
         finally
         {
             (_videoSplitForSmoke, _videoJoinForSmoke) = (null, null);
-            _settings.VideoGen.SplitShots = wasSplit;
+            (_settings.VideoGen.SplitShots, _settings.VideoGen.UsePlanner) = (wasSplit, true);
             fake.PendAfter = int.MaxValue;
         }
     }
@@ -841,7 +852,7 @@ public partial class MainWindow
             int Prompts() { lock (fake.Calls) return fake.Calls.Count(c => c == "/prompt"); }
             async Task<bool> Until(Func<bool> done) { for (var i = 0; i < 100 && !done(); i++) await Task.Delay(50); return done(); }
             Task<ImageShare.VideoResult> Ask(string prompt, List<ImageShare.ProgressLine> seen, CancellationToken hangUp) => Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k",
-                new(prompt, "", 5, 24, 1, "16:9", 1.0), hangUp, new Progress<ImageShare.ProgressLine>(l => { lock (seen) seen.Add(l); })));
+                new(prompt, "", 5, 24, 1, "16:9", 1.0, Plan: false), hangUp, new Progress<ImageShare.ProgressLine>(l => { lock (seen) seen.Add(l); })));
             bool Saw(List<ImageShare.ProgressLine> seen, string status) { lock (seen) return seen.Any(l => l.Status == status); }
             const string Waiting = "Waiting for the video ahead…";
 

@@ -602,7 +602,8 @@ public partial class MainWindow
                 catch (Exception x) when (x is NotSupportedException or FileFormatException or ArgumentException or IOException) { } // ComfyUI says what it makes of it
             }
             var seed = asked.Seed >= 0 ? asked.Seed : Random.Shared.NextInt64(1L << 48); // chosen here, so the reply can carry it
-            var split = asked.Split ?? _settings.VideoGen.SplitShots;
+            var plan = asked.Plan ?? _settings.VideoGen.UsePlanner;
+            var split = (asked.Split ?? _settings.VideoGen.SplitShots) && plan;
             var job = new VideoJob(asked.Prompt!.Trim(), asked.Negative ?? "", frame, Math.Clamp(asked.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(split)),
                 Math.Clamp(asked.Fps, 1, 60), seed, aspect, mp);
             Task<string>? mine = null;
@@ -612,7 +613,7 @@ public partial class MainWindow
             VideoChanged += Tap;
             try
             {
-                mine = EnqueuePlannedVideoAsync(job, forChat: false, ct, folder, split, asked.Replan); // planned here as this PC's own are
+                mine = EnqueuePlannedVideoAsync(job, forChat: false, ct, folder, split, asked.Replan, plan); // planned here as this PC's own are
                 Tap();
                 using var drop = ct.Register(() => Dispatcher.BeginInvoke(() => // a waiting job leaves the queue; the running one ends in the run (QueuedVideo.Gone)
                 {

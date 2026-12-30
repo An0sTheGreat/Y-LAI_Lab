@@ -45,7 +45,7 @@ public partial class MainWindow
         _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.EncodersFor(v.Model).ToList().IndexOf(chosen));
     }
     private CheckBox _vidChats = null!;
-    private CheckBox _vidSplit = null!, _vidTwos = null!, _vidReplan = null!;
+    private CheckBox _vidSplit = null!, _vidTwos = null!, _vidReplan = null!, _vidPlan = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
     private Slider _vidScrub = null!;
@@ -631,6 +631,20 @@ public partial class MainWindow
             _vidQualityShow?.Invoke();
             RefreshVideoSetup(); // H3: the checklist adds or drops its reference build
         };
+        _vidPlan = new CheckBox { Tag = "VideosUsePlanner", IsChecked = vs.UsePlanner,
+            ToolTip = "On: the shot planner splits long videos into shots, or rewrites the prompt into the video model's own format. Off: the prompt goes to the model as typed, as one clip." };
+        _vidPlan.Click += (_, _) =>
+        {
+            vs.UsePlanner = _vidPlan.IsChecked == true;
+            _vidSplit.IsEnabled = vs.UsePlanner;
+            if (!vs.UsePlanner && _vidSplit.IsChecked == true)
+            {
+                _vidSplit.IsChecked = false; // no planner, no shots
+                _vidSplit.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            }
+            VideoSettingsEdited();
+        };
+        _vidSplit.IsEnabled = vs.UsePlanner;
         _vidTwos = new CheckBox { Tag = "VideosOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
         _vidTwos.Click += (_, _) => { vs.OnTwos = _vidTwos.IsChecked == true; VideoSettingsEdited(); };
         _vidReplan = new CheckBox { Tag = "VideosReplanShots", IsChecked = vs.ReplanShots,
@@ -654,7 +668,8 @@ public partial class MainWindow
             RefreshExtras(); // chats plan with it from the next message
         };
         var optionsSection = Section(new StackPanel { Children = { Head("Options", 8),
-            Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0),
+            Option(_vidPlan, "Use the shot planner", "Off: the prompt goes to the model as typed, as one clip, with no shots.", 0),
+            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0) },
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) },
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidReplan, "Plan the shots again", "Off: the same prompt and duration reuse the last video's shots; only the seed changes.", 0) }, twosLine } });
 
@@ -870,7 +885,7 @@ public partial class MainWindow
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
             // the web app's page: split, on 2s, the mode and its sliders
-            (_vidSplit.IsChecked, _vidTwos.IsChecked, _vidReplan.IsChecked) = (vs.SplitShots, vs.OnTwos, vs.ReplanShots);
+            (_vidSplit.IsChecked, _vidTwos.IsChecked, _vidReplan.IsChecked, _vidPlan.IsChecked, _vidSplit.IsEnabled) = (vs.SplitShots, vs.OnTwos, vs.ReplanShots, vs.UsePlanner, vs.UsePlanner);
             (strength.Value, compression.Value) = (vs.FrameStrength, vs.Compression);
             foreach (RadioButton m in ((StackPanel)modes.Child).Children)
                 m.IsChecked = (string)m.Tag == "VideosMode" + vs.Mode.ToUpperInvariant();
@@ -927,6 +942,7 @@ public partial class MainWindow
         _vidSplit.IsChecked = s.SplitShots;
         _vidTwos.IsChecked = s.OnTwos;
         _vidReplan.IsChecked = s.ReplanShots;
+        (_vidPlan.IsChecked, _vidSplit.IsEnabled) = (s.UsePlanner, s.UsePlanner);
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 

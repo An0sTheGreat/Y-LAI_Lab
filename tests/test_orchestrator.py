@@ -3338,6 +3338,42 @@ class ChatTests(unittest.TestCase):
         text = self._plan(one, 4, 24, 5, h3="text", split=False)[0]["prompt"]  # under the split floor, still planned
         self.assertTrue(text.startswith("integrated_multimodal_description: [Shot 1] Live-action, cinematic. The camera"))
 
+    def test_h3_single_clip_numbers_its_cuts_in_one_prompt(self):
+        # split off: one pass, which follows cuts best; H3 cuts inside it at [Shot 2] "At 00:05.000, the camera cuts to" (MiniMax's guide 4.2)
+        clip = json.dumps({"look": "2D-animated, rainy ruins at dusk.", "music": "", "cast": [
+            {"name": "the warrior", "look": "long dark hair, torn crimson cloak"}, {"name": "the sorcerer", "look": "silver-white hair, purple robe"}], "shots": [
+            {"seconds": 5, "in_view": ["the warrior", "the sorcerer"], "summary": "", "action": "Over-the-shoulder shot behind the warrior; the sorcerer raises his hand.", "sound": "Rain."},
+            {"seconds": 5, "in_view": ["the warrior", "the sorcerer"], "summary": "", "action": "The camera cuts to a side view of both men as the warrior lunges.", "sound": "Rain. A crash."},
+            {"seconds": 10, "in_view": ["the sorcerer"], "summary": "", "action": "The camera cuts to a close-up of the sorcerer's face.", "sound": "Rain."}]})
+        asked = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asked.append(messages); return {"content": clip}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            shots = orchestrator.split_video_prompt({}, "planner", "orig", 20, 24, 5, h3="first frame", split=False)
+        self.assertIn("one clip, rendered in one pass", asked[0][0]["content"])
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0]["seconds"], 20)
+        prompt = shots[0]["prompt"]
+        self.assertTrue(prompt.startswith(orchestrator.H3_FIRST_FRAME + "integrated_multimodal_description: [Shot 1] 2D-animated, rainy ruins at dusk. The shot begins from <Picture 1>"))
+        self.assertIn(" [Shot 2] At 00:05.000, the camera cuts to a side view of both men", prompt)
+        self.assertIn(" [Shot 3] At 00:10.000, the camera cuts to a close-up", prompt)
+        self.assertEqual(prompt.count("silver-white hair, purple robe"), 1)  # each look once, where its character first appears
+        self.assertIn("overall_soundscape: Rain. A crash.", prompt)
+
+    def test_ltx_single_clip_is_rewritten_as_one_paragraph(self):
+        # LTX 2.5's guide: one present-tense paragraph, each cut named in prose ("A hard cut transitions to"), never a shot list
+        asked = []
+        paragraph = "Over-the-shoulder shot behind a warrior in rainy ruins. A hard cut transitions to a side view as he lunges. Rain hisses throughout."
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asked.append(messages); return {"content": paragraph}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            shots = orchestrator.split_video_prompt({}, "planner", "Clip 1: a warrior. Clip 2: he lunges.", 10, 24, h3="ltx", split=False)
+        self.assertEqual(shots, [{"seconds": 10, "prompt": paragraph}])
+        self.assertIn("A hard cut transitions to", asked[0][0]["content"])
+        self.assertIn("DURATION: 10 s", asked[0][1]["content"])
+
     # the 13:44 render's plan: shot 2 ended with the sphere crossing the valley, shot 3 crossed it again, so a big sphere came back and drifted
     SPHERE_AGAIN = json.dumps({"look": "Anime dark-fantasy, rainy stone ruins, jagged mountains in the distance.", "music": "",
         "cast": [{"name": "the warrior", "look": "rugged warrior, tattered red cloak, hair"},

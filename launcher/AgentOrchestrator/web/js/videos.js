@@ -16,11 +16,11 @@ export const maxSecondsFor = split => split ? 30 : 20;
 // The job to send from the form's strings: seconds kept to 1..maxSecondsFor(split), Quality to 0.25..2 MP, a blank or bad seed is
 // random (-1); the model, encoder, split, on twos, mode, strength (0.5..1) and compression (0..100 %) as the desktop keeps them.
 export const formToJob = f => {
-  const split = !!f.split;
+  const plan = f.plan !== false, split = !!f.split && plan; // no planner, no shots
   return {
     prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, maxSecondsFor(split), 10), fps: clamp(f.fps, 1, 60, 24),
     aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels),
-    model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, replan: !!f.replan, planner: f.planner || '',
+    model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, replan: !!f.replan, plan, planner: f.planner || '',
     mode: modeOf(f.mode), strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
 };
 
@@ -128,8 +128,9 @@ if (typeof document !== 'undefined') {
     $('#vidmodelnote').textContent = note;
     $('#vidmodelnote').hidden = !note;
     $('#vidnegsum').textContent = negLabel(field('negative').value);
-    $('#vidplannerrow').hidden = !isOn('#vidsplit'); // the Shot planner only while Split is on
-    $('#vidreplanrow').hidden = !isOn('#vidsplit'); // Plan the shots again too
+    $('#vidsplitrow').hidden = !isOn('#vidplan'); // Split only with the planner on
+    $('#vidplannerrow').hidden = !isOn('#vidsplit') || !isOn('#vidplan'); // the Shot planner only while Split is on
+    $('#vidreplanrow').hidden = !isOn('#vidsplit') || !isOn('#vidplan'); // Plan the shots again too
   }
 
   function drawSource() {
@@ -290,6 +291,7 @@ if (typeof document !== 'undefined') {
       $('#vidsplit').classList.toggle('on', !!s.split);
       $('#vidtwos').classList.toggle('on', !!s.onTwos);
       $('#vidreplan').classList.toggle('on', !!s.replan);
+      $('#vidplan').classList.toggle('on', s.plan !== false);
       field('planner').replaceChildren(...(r.planners || []).map(p => h('option', { value: p.id }, p.name))); // the Shot planner: the Lead unless picked
       field('planner').value = s.planner || 'planner';
       field('seconds').value = s.seconds ?? 10; field('fps').value = s.fps ?? 24;
@@ -364,7 +366,7 @@ if (typeof document !== 'undefined') {
       form.addEventListener('submit', async e => {
         e.preventDefault();
         const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
-          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan') });
+          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan'), plan: isOn('#vidplan') });
         let r;
         try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : kept ? { keepFrame: true } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');
@@ -378,6 +380,10 @@ if (typeof document !== 'undefined') {
         const m = page.modes?.[$('#vidmode').dataset.value];
         if (m) { field('strength').value = m.strength; field('compression').value = m.compression; }
         drawForm(); // H3's steps follow the mode
+      });
+      $('#vidplan').addEventListener('click', () => { // off: no shots, so Split off too
+        if (!isOn('#vidplan') && isOn('#vidsplit')) $('#vidsplit').click();
+        drawForm();
       });
       $('#vidsplit').addEventListener('click', () => { // off: Duration back to at most 20 s
         const max = maxSecondsFor(isOn('#vidsplit'));
