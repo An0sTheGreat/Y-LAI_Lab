@@ -97,7 +97,7 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet, pinned } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
-  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, thumb = '', wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
+  let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, kept = false, thumb = '', wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
   const isOn = sel => $(sel).classList.contains('on');
   // body.vbig: a large screen with a mouse (Remote mode on a PC, a desktop browser) shows the desktop's two columns; phones and iPads,
   // in either orientation, the header's Generation / Gallery switch (styles.css).
@@ -147,20 +147,35 @@ if (typeof document !== 'undefined') {
     if (!file || !/^image\//.test(file.type)) return;
     const rd = new FileReader();
     rd.onload = () => {
+      kept = false;
       frame = rd.result; // the data: URL is what is sent; the thumbnail shows a blob: URL, as the page's CSP allows (img-src blob:, not data:)
       if (thumb) URL.revokeObjectURL(thumb);
       $('#viddropthumb').src = thumb = URL.createObjectURL(file);
       $('#viddropthumb').hidden = false;
-      $('#viddropname').textContent = file.name;
-      $('#viddrophint').textContent = 'Its own shape is kept';
-      $('#viddropacts').hidden = false;
-      $('#viddrop').classList.add('has');
-      field('aspect').disabled = true;
+      shownFrame(file.name);
     };
     rd.readAsDataURL(file);
   }
+  function shownFrame(name) {
+    $('#viddropthumb').hidden = false;
+    $('#viddropname').textContent = name;
+    $('#viddrophint').textContent = 'Its own shape is kept';
+    $('#viddropacts').hidden = false;
+    $('#viddrop').classList.add('has');
+    field('aspect').disabled = true;
+  }
+  // The PC's saved first frame (the last one used): shown and sent as keepFrame until replaced or cleared, so a reload keeps it.
+  function keepSavedFrame(saved) {
+    if (frame || !saved) return;
+    kept = true;
+    if (thumb) URL.revokeObjectURL(thumb);
+    thumb = '';
+    $('#viddropthumb').src = saved.url;
+    shownFrame(saved.name);
+  }
   function clearFrame() {
     frame = null;
+    kept = false;
     if (thumb) URL.revokeObjectURL(thumb);
     thumb = '';
     field('frame').value = '';
@@ -269,6 +284,7 @@ if (typeof document !== 'undefined') {
       field('model').value = s.model || '';
       drawEncoders(field('model').value, s.encoder);
       field('prompt').value = s.prompt || ''; field('negative').value = s.negative || '';
+      keepSavedFrame(s.firstFrame); // the last first frame, so an app update's reload doesn't drop it
       $('#vidsplit').classList.toggle('on', !!s.split);
       $('#vidtwos').classList.toggle('on', !!s.onTwos);
       $('#vidreplan').classList.toggle('on', !!s.replan);
@@ -344,7 +360,7 @@ if (typeof document !== 'undefined') {
         const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
           mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan') });
         let r;
-        try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : {}) }); } catch (err) { fail(err); return; }
+        try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : kept ? { keepFrame: true } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');
         poll(gen);
       });

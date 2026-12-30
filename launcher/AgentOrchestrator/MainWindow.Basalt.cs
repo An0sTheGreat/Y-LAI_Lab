@@ -482,6 +482,7 @@ public partial class MainWindow
     {
         if (_basaltState != "off" || _settings.ShareHost.Length > 0) // a connected PC starts the primary's (/share/basalt), never one here
             return null;
+        await EndWarmVideoAsync(); // a ComfyUI kept open after a video
         if (preset is not null)
             (pack, vision, context) = (preset.Pack, preset.Vision, preset.Context);
         var (kv, spec, oneAtATime, ram, resident, budget, vramReserve, uncensored) = preset is not null ? (preset.Kv, preset.Spec, preset.OneAtATime, preset.RamReserve, preset.KvResident, preset.ResidentGib, preset.VramReserve, preset.Uncensored) : (_settings.BasaltKv, _settings.BasaltSpec, _settings.BasaltOneAtATime, _settings.BasaltRamReserve, _settings.BasaltKvResident, _settings.BasaltResidentGib, _settings.BasaltVramReserve, _settings.BasaltUncensored);
@@ -639,7 +640,7 @@ public partial class MainWindow
     }
 
     // Any model about to load on this GPU (a local chat model, a shared one, an image model, a project run): Strata and Basalt leave.
-    private Task GpuMakeWayAsync(string why) => Task.WhenAll(StrataMakeWayAsync(why), BasaltMakeWayAsync(why));
+    private Task GpuMakeWayAsync(string why) => Task.WhenAll(EndWarmVideoAsync(restore: false), StrataMakeWayAsync(why), BasaltMakeWayAsync(why)); // a kept ComfyUI too (MainWindow.VideoQueue.cs)
 
     // The primary PC: a custom worker goes to the local Basalt. One already pointing at it (whatever its name) is the one; else one
     // titled "Basalt"; else a new one.

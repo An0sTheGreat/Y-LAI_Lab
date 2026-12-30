@@ -24,6 +24,11 @@ public partial class MainWindow
     private CancellationTokenSource? _videoCts; // the run's; null: no run
     private bool _videoOnGpu; // a run holds the GPU: pictures wait (StartImageServerAsync), the pictures' restore too (RestoreNowAsync)
     private volatile ComfyServer? _videoServer; // the run's ComfyUI, from its start (set off the UI thread then); window closing stops ours (StopVideoServer)
+    // Our ComfyUI kept open WarmFor after a run of the page's videos, so the next one skips the start and the model loads; it ends then, on
+    // Unload all models, or when anything else wants this PC's GPU (GpuMakeWayAsync, a local planner). The run's restore waits for its end.
+    private ComfyServer? _warmVideo;
+    private System.Windows.Threading.DispatcherTimer? _warmTimer;
+    internal static TimeSpan WarmFor = TimeSpan.FromMinutes(5); // --video-smoke: zero (each run releases) but for its own check
     internal Func<ComfyRunner>? _videoRunnerForSmoke; // --video-smoke: a runner pointed at FakeComfy
     internal Func<bool, Task>? _videoRestoreForSmoke; // --video-smoke: a spy in place of RestoreAfterImageAsync(chat)
     private static readonly HttpClient VideoHttp = new() { Timeout = TimeSpan.FromSeconds(60) }; // each API call; a render polls, so it never waits this long
@@ -158,11 +163,44 @@ public partial class MainWindow
     private double VideoTotalGb() => VideoOnPrimary ? PrimaryVideoInfo?.TotalGb ?? 0
         : _gpuMemory is { IsCompletedSuccessfully: true, Result: long bytes and > 0 } ? bytes / (double)(1L << 30) : 0;
 
+    private void KeepVideoWarm(ComfyServer srv)
+    {
+        _warmVideo = srv;
+        if (_warmTimer is null)
+        {
+            _warmTimer = new System.Windows.Threading.DispatcherTimer();
+            _warmTimer.Tick += async (_, _) => await EndWarmVideoAsync();
+        }
+        _warmTimer.Stop();
+        _warmTimer.Interval = WarmFor;
+        _warmTimer.Start();
+        Log($"Video: ComfyUI stays open {WarmFor.TotalMinutes:0} minutes for the next video");
+    }
+
+    // The kept ComfyUI stops and what the run pushed off the GPU comes back, as at a run's end; restore false: the GPU's next user
+    // (a picture, a chat model) takes it over, and the pushed-off models stay noted for its own restore. Nothing when none is kept.
+    internal async Task EndWarmVideoAsync(bool restore = true)
+    {
+        if (_warmVideo is not { } srv)
+            return;
+        _warmVideo = null;
+        _warmTimer?.Stop();
+        var runner = _videoRunnerForSmoke?.Invoke() ?? new ComfyRunner(VideoHttp);
+        try { await runner.ReleaseAsync(srv); }
+        catch (Exception x) { Log($"Video: ComfyUI did not hand the GPU back: {x.Message}"); }
+        Log("Video: ComfyUI closed");
+        if (restore)
+            try { await (_videoRestoreForSmoke?.Invoke(false) ?? RestoreAfterImageAsync(chat: false)); }
+            catch (Exception x) { Log($"Video: the model it pushed off did not come back: {x.Message}"); }
+        VideoChanged?.Invoke();
+    }
+
     // Window closing: the run ends and our own ComfyUI stops now (Desktop's StopAsync does nothing), so it can't outlive the app.
     private void StopVideoServer()
     {
         _videoCts?.Cancel();
-        if (_videoServer is not { } srv)
+        _warmTimer?.Stop();
+        if ((_videoServer ?? _warmVideo) is not { } srv)
             return;
         try { srv.StopAsync().Wait(TimeSpan.FromSeconds(5)); } // its task continues off the UI thread (ConfigureAwait(false))
         catch (Exception x) { Log($"Video: ComfyUI did not stop: {x.Message}"); }
@@ -172,6 +210,8 @@ public partial class MainWindow
     // video's restore. A turn's own generate_video can't wait on this: it runs after the turn started.
     internal async Task WaitForVideoAsync(bool onThisGpu)
     {
+        if (onThisGpu)
+            await EndWarmVideoAsync();
         if (!onThisGpu || !_videoOnGpu)
             return;
         var (text, dot, shown) = (StatusText.Text, StatusDot.Fill, StatusPill.Visibility);
@@ -290,6 +330,9 @@ public partial class MainWindow
                 return; // nobody left to render for: the GPU stays as it is
             _videoOnGpu = freed = true;
             var jobStart = Stopwatch.GetTimestamp(); // the first job's time includes the GPU freed and ComfyUI started (GenTime)
+            var warm = _warmVideo; // taken before the freeing below, which would end it
+            (_warmVideo, srv) = (null, null);
+            _warmTimer?.Stop();
             SetVideoState(0, "Freeing the GPU…");
             await FreeGpuForImageAsync(new ImageSettings(), ct);
             await PushOffGpuAsync("a video");
@@ -298,10 +341,20 @@ public partial class MainWindow
             var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
             if (DropGoneVideos())
                 return; // no ComfyUI started for nobody; the restore still runs
-            SetVideoState(0, "Starting ComfyUI server…");
-            var serverStart = Stopwatch.GetTimestamp();
-            srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
-            Log($"Video time: ComfyUI {(srv.Ours ? "started" : "answered (Comfy Desktop's)")} in {VideoTook(serverStart)}");
+            if (warm is not null && await runner.AnswersAsync(warm.BaseUrl, ct))
+            {
+                srv = _videoServer = warm;
+                Log("Video time: ComfyUI was still open");
+            }
+            else
+            {
+                if (warm is not null)
+                    await warm.StopAsync(); // it stopped answering: gone, or stuck
+                SetVideoState(0, "Starting ComfyUI server…");
+                var serverStart = Stopwatch.GetTimestamp();
+                srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
+                Log($"Video time: ComfyUI {(srv.Ours ? "started" : "answered (Comfy Desktop's)")} in {VideoTook(serverStart)}");
+            }
             var template = VideoGen.LoadTemplate();
             while (_videoQueue.Count > 0)
             {
@@ -369,11 +422,14 @@ public partial class MainWindow
         }
         finally
         {
-            if (srv is not null)
+            var keep = srv is { Ours: true } && error is null && !forChat && WarmFor > TimeSpan.Zero; // a chat's model comes back now
+            if (keep)
+                KeepVideoWarm(srv!);
+            else if (srv is not null)
                 try { await runner.ReleaseAsync(srv); }
                 catch (Exception x) { Log($"Video: ComfyUI did not hand the GPU back: {x.Message}"); } // the restore still runs
             _videoServer = null;
-            if (freed)
+            if (freed && !keep)
                 try { await (_videoRestoreForSmoke?.Invoke(forChat) ?? RestoreAfterImageAsync(chat: forChat)); }
                 catch (Exception x) { Log($"Video: the model it pushed off did not come back: {x.Message}"); }
             _videoOnGpu = false;

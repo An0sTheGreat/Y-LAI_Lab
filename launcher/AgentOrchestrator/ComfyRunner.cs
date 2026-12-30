@@ -39,7 +39,7 @@ internal sealed class ComfyRunner(HttpClient http)
     }
 
     // GET /system_stats answers within 2 s.
-    private async Task<bool> AnswersAsync(string url, CancellationToken ct)
+    internal async Task<bool> AnswersAsync(string url, CancellationToken ct)
     {
         using var within = CancellationTokenSource.CreateLinkedTokenSource(ct);
         within.CancelAfter(TimeSpan.FromSeconds(2));

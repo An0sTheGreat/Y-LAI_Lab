@@ -55,6 +55,8 @@ public partial class MainWindow
             gated = true;
             while (_videoOnGpu || ImageBusy) // the text model and ComfyUI never hold the GPU together
                 await Task.Delay(250, cancel.Token);
+            if (LocalWorker(ShotPlannerRole()) || ServerAgent(ShotPlannerRole())) // a planner on this GPU: a kept ComfyUI closes first (a cloud one leaves it open)
+                await EndWarmVideoAsync();
             _planning = true; // on this thread, with no await since the check: no run takes the GPU in between
             SetVideoState(0, split ? "Planning shots…" : "Writing H3's prompt…");
             var frame = job.FirstFrame is { Length: > 0 } f ? f : null;

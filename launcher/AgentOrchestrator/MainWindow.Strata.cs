@@ -989,6 +989,7 @@ public partial class MainWindow
     {
         if (_strataState != "off")
             return null;
+        await EndWarmVideoAsync(); // a ComfyUI kept open after a video
         if (Strata.Updating) // the updates window's Strata update (Strata.RunAsync refuses the launch too)
             return Strata.UpdatingMessage;
         var gen = ++_strataGen;

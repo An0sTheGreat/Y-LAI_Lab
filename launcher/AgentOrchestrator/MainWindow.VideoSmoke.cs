@@ -65,6 +65,7 @@ public partial class MainWindow
         }
 
         ComfyRunner.DelayOverride = TimeSpan.FromMilliseconds(200);
+        WarmFor = TimeSpan.Zero; // each run releases, but in 1b
         _videoRunnerForSmoke = Runner;
         _videoRestoreForSmoke = chat =>
         {
@@ -89,6 +90,24 @@ public partial class MainWindow
                 return Fail($"two jobs: starts {starts}, stops {stops}, restores {restores.Count}, busy {VideoBusy}");
             if (restores[0].Chat || restores[0].At - stoppedAt < TimeSpan.FromMilliseconds(180))
                 return Fail($"the restore: chat {restores[0].Chat}, {(restores[0].At - stoppedAt).TotalMilliseconds:0} ms after the stop (the delay is 200)");
+
+            // 1b. ComfyUI kept open: the next run reuses it (no start), Unload all's EndWarmVideoAsync stops it and then restores.
+            WarmFor = TimeSpan.FromMinutes(5);
+            var (startsAt1, stopsAt1, restoresAt1) = (starts, stops, restores.Count);
+            await EnqueueVideo(Job("warm one", 31), false);
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+            var keptOpen = (stops == stopsAt1, restores.Count == restoresAt1, AnythingLoaded);
+            await EnqueueVideo(Job("warm two", 32), false);
+            for (var i = 0; i < 40 && VideoBusy; i++)
+                await Task.Delay(50);
+            var reused = starts == startsAt1 + 1 && stops == stopsAt1;
+            WarmFor = TimeSpan.Zero;
+            await EndWarmVideoAsync();
+            if (keptOpen != (true, true, true) || !reused || stops != stopsAt1 + 1 || restores.Count != restoresAt1 + 1 || restores[^1].Chat)
+                return Fail($"kept open: after one {keptOpen}, reused {reused} (starts {starts - startsAt1}), at the end stops {stops - stopsAt1}, restores {restores.Count - restoresAt1}");
+            (starts, stops) = (startsAt1, stopsAt1); // the checks below count from case 1
+            restores.RemoveAt(restores.Count - 1);
 
             // 2. A picture running: the video waits for it.
             var busy = _imgCts = new CancellationTokenSource();

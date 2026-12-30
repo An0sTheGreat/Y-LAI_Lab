@@ -42,6 +42,8 @@ public partial class MainWindow
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
                 split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
                 planner = ShotPlannerRole(),
+                // the saved first frame (the tab's, or the last one the phone sent): the page shows it and keeps using it until replaced or cleared
+                firstFrame = File.Exists(s.FirstFrame) ? new { name = Path.GetFileName(s.FirstFrame), url = "/api/videos/frame?v=" + File.GetLastWriteTimeUtc(s.FirstFrame).Ticks } : null,
             },
             // the Shot planner picker: the chat's worker picker's list, the Lead marked default
             planners = ShotPlanners().Select(k => new { id = k.Role, name = ChatName(k, k.Role) + (k.Role == "planner" ? " (default)" : "") }).ToList(),
@@ -134,6 +136,9 @@ public partial class MainWindow
                 File.WriteAllBytes(frame, bytes);
             }
             catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "The first frame isn't a picture" }); }
+        else if (WebBool(body, "keepFrame") == true && File.Exists(page.FirstFrame)) // the page showed the saved one and left it
+            frame = page.FirstFrame;
+        page.FirstFrame = frame ?? ""; // kept for the next visit, an app update's reload too (and the tab shows it)
         (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed, page.Megapixels) = (prompt, negative, seconds, fps, aspect, seed, megapixels);
         (page.Model, page.TextEncoder, page.SplitShots, page.OnTwos) = (model, encoder, split, WebBool(s, "onTwos") ?? page.OnTwos);
         page.ReplanShots = WebBool(s, "replan") ?? page.ReplanShots;
@@ -185,6 +190,11 @@ public partial class MainWindow
 
     // Bytes with Range: WebServer answers it (FileBody.Ranged); 404 for anything not directly in the videos folder.
     // download: saved to the phone (an attachment named for the file), else played (ranged).
+    // The saved first frame's bytes (GET /api/videos/frame), for the page's thumbnail.
+    private (int, object) WebVideosFrame() => _settings.VideoGen.FirstFrame is { Length: > 0 } f && File.Exists(f)
+        ? (200, new WebServer.FileBody(f, Path.GetExtension(f).ToLowerInvariant() switch { ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", _ => "image/png" }, null))
+        : WebNotFound;
+
     private static (int, object) WebVideosFile(string? path, bool download = false) =>
         WebVideoPath(path) is not { } full ? WebNotFound
         : (200, download ? new WebServer.FileBody(full, "video/mp4", Path.GetFileName(full)) : new WebServer.FileBody(full, "video/mp4", null) { Ranged = true });
@@ -308,6 +318,11 @@ public partial class MainWindow
                 return Fail("an unknown mode or model was not 400");
             if (await Call("/api/videos/generate", new { settings = new { prompt = "a web cat", seconds = 99, fps = 0, seed = 11, model = "", encoder = VideoGen.Models[1].Name, split = false, onTwos = false, mode = "quality", strength = 5, compression = 150.4 }, firstFrame = Convert.ToBase64String(png) }) is not (200, { } queued) || queued["queued"]?.GetValue<int>() != 1)
                 return Fail("generate with a first frame");
+            if (!File.Exists(_settings.VideoGen.FirstFrame) || await Call("/api/videos") is not (200, { } kept) || kept["settings"]?["firstFrame"]?["url"] is null)
+                return Fail("the sent first frame was not kept for the page: " + _settings.VideoGen.FirstFrame);
+            using (var thumb = await http.GetAsync($"http://127.0.0.1:{port}/api/videos/frame"))
+                if ((int)thumb.StatusCode != 200 || (await thumb.Content.ReadAsByteArrayAsync()).Length != new FileInfo(_settings.VideoGen.FirstFrame).Length)
+                    return Fail("the kept first frame's bytes: " + thumb.StatusCode);
             if (_settings.VideoGen is not { Mode: "quality", FrameStrength: 1.0, Compression: 100, TextEncoder: "", SplitShots: false })
                 return Fail("the page's look and encoder were not saved (strength clamped to 1, compression to 100, the recommended encoder as \"\")");
             if (await Call("/api/videos/status") is not (200, { } busy) || busy["busy"]?.GetValue<bool>() != true || busy["queue"]?[0]?["prompt"]?.ToString() != "a web cat" || busy["queue"]?[0]?["seed"]?.GetValue<long>() != 11)

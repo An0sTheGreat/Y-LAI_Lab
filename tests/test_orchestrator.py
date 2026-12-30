@@ -3311,6 +3311,11 @@ class ChatTests(unittest.TestCase):
         text = self._plan(one, 4, 24, 5, h3="text", split=False)[0]["prompt"]  # under the split floor, still planned
         self.assertTrue(text.startswith("integrated_multimodal_description: [Shot 1] Live-action, cinematic. The camera"))
 
+    def test_split_prompt_keeps_poses_out_of_looks_even_in_the_originals_words(self):
+        # the planner copied "grips his sword" into a look on every first try, as the looks are written in the original's words
+        self.assertIn("even where the original's words say one", orchestrator.SPLIT_PROMPT)
+        self.assertIn("no gripping, crouching or holding", orchestrator.SPLIT_PROMPT)
+
     def test_split_prompt_names_the_h3_fields(self):
         for field in ("\"summary\"", "\"music\"", "with small amplitude at slow speed", "<d>[English]"):
             self.assertIn(field, orchestrator.SPLIT_PROMPT)

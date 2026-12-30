@@ -684,6 +684,7 @@ public partial class MainWindow
     internal async Task<(string Text, bool Warn)> UnloadAllAsync()
     {
         UnloadLocalModels();
+        await EndWarmVideoAsync(); // a ComfyUI kept open after a video
         await StrataSweepAsync("Unload all"); // the primary PC: every Strata, also one started another way (a connected PC's goes through /share/unload)
         await BasaltSweepAsync("Unload all"); // and every Basalt
         var remote = "";
@@ -726,7 +727,7 @@ public partial class MainWindow
 
     // Unload all models has something to do: a chat model, the image model (sd-server, kept after a picture), Strata, a speech
     // Basalt, a speech model, or a connected PC (the primary PC's state is not known here).
-    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _strataState != "off" || _basaltState != "off" || _settings.ShareHost.Length > 0
+    internal bool AnythingLoaded => ModelsLoaded || _sdServer is not null || _warmVideo is not null || _strataState != "off" || _basaltState != "off" || _settings.ShareHost.Length > 0
         || Chatterbox.Loaded || Tts.Loaded || Speech.Loaded;
     private Func<bool>? _modelsLoadedStub; // --ui-smoke (CallSmoke): whether a chat model is loaded
 
