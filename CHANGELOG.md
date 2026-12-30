@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## e89d556 — 2026-12-30
+### Desktop App
+- New users get a "Set up video generation" card at the top of the Video tab: pick the model, then "Download all required files" opens a window listing only what this PC still needs (ComfyUI, the model's files, optional Sage Attention), each with its own button, plus the total size, free space, Download all and Cancel. Anything already installed isn't listed.
+### Web App
+- The same setup card and list on the phone's Videos page.
+
 ## 9ffe972 — 2026-12-30
 ### Engine
 - With Split off, MiniMax H3 keeps your clips: the planner writes each camera setup as one of H3's own numbered shots ("[Shot 2] At 00:05, the camera cuts to…") in one prompt, so H3 makes the cuts itself. Before, it kept only the first clip.
