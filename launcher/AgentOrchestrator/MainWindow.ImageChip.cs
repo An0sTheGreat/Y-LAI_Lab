@@ -278,11 +278,11 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(chats, "Chats can make videos");
         DockPanel.SetDock(chats, Dock.Right);
         chats.Click += (_, _) => { vs.ChatsCanMakeVideos = chats.IsChecked == true; VideoSettingsEdited(); RefreshExtras(); };
-        var model = new ComboBox { Tag = "ChatVideoModel", ItemsSource = VideoGen.ModelNames, SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var model = new ComboBox { Tag = "ChatVideoModel", ItemsSource = VideoGen.ModelNames, SelectedIndex = VideoGen.ModelIndex(vs.Model), HorizontalAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(model, "Video model");
         model.SelectionChanged += (_, _) =>
         {
-            var m = model.SelectedIndex == 1 ? VideoGen.Uncensored : "";
+            var m = VideoGen.ModelId(model.SelectedIndex);
             if (m == vs.Model)
                 return;
             (vs.Model, vs.TextEncoder) = (m, ""); // a model starts on its recommended encoder
@@ -309,7 +309,7 @@ public partial class MainWindow
         {
             chats.IsChecked = vs.ChatsCanMakeVideos;
             twos.IsChecked = vs.OnTwos;
-            model.SelectedIndex = vs.Model == VideoGen.Uncensored ? 1 : 0;
+            model.SelectedIndex = VideoGen.ModelIndex(vs.Model);
             duration.Value = vs.Seconds;
             durationText.Text = $"{vs.Seconds} s";
             showQuality();

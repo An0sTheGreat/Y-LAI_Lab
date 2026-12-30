@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- New video model: MiniMax H3, in the Video Generation tab's model picker and the chat's video settings. It makes text-to-video and first-frame videos with sound at 24 fps, with its own Qwen3-VL text encoder. Fast uses its 8-step turbo LoRA and Quality runs 20 steps. It has no negative prompt. Its licence doesn't allow use in the US, EU, UK or South Korea; the tab says so.
+
 ## 23242fc — 2026-12-29
 ### Desktop App
 - The official LTX 2.5 now renders in one full-size pass, like the Uncensored merge, instead of a half-size pass that was upscaled and refined. Hair and fine lines in motion should smear less. Neither model needs the latent upscaler file now.

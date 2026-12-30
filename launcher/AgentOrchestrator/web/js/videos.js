@@ -40,7 +40,9 @@ export function qualityLine(mp, seconds, fps, aspect, vram, split = false) {
 }
 
 // The Text encoder picker for a model (GET /api/videos' encoders and recommended): its recommended one marked, as VideoGen.EncoderLabels.
-export const encoderChoices = (r, model) => (r?.encoders || []).map(e => ({ value: e.id, label: e.name + (e.id === r.recommended?.[model] ? ' (recommended)' : '') }));
+// Only the encoders the model can use (an encoder lists its models; one without a list fits any).
+export const encoderChoices = (r, model) => (r?.encoders || []).filter(e => !e.models || e.models.includes(model))
+  .map(e => ({ value: e.id, label: e.name + (e.id === r.recommended?.[model] ? ' (recommended)' : '') }));
 // The negative prompt's fold: how many comma-separated terms it holds.
 export const negLabel = s => { const n = (s || '').split(',').filter(t => t.trim()).length; return 'Negative prompt · ' + (n ? `${n} term${n > 1 ? 's' : ''}` : 'empty'); };
 

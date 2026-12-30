@@ -40,7 +40,7 @@ public partial class MainWindow
         var v = _settings.VideoGen;
         var chosen = VideoGen.ModelsFor(v.Model, v.TextEncoder)[1];
         _vidEncoder.ItemsSource = VideoGen.EncoderLabels(v.Model);
-        _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.TextEncoders.ToList().IndexOf(chosen));
+        _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.EncodersFor(v.Model).ToList().IndexOf(chosen));
     }
     private CheckBox _vidChats = null!;
     private CheckBox _vidSplit = null!, _vidTwos = null!;
@@ -282,10 +282,10 @@ public partial class MainWindow
         _vidTokenRow = new DockPanel { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed, Children = { licence, _vidToken, saveToken } };
         // LTX 2.5 or the uncensored merge: this PC's renders use it; its files are the checklist
         _vidModel = new ComboBox { Tag = "VideosModel", ItemsSource = VideoGen.ModelNames, ToolTip = "Image or text to video, with sound",
-            SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0 };
+            SelectedIndex = VideoGen.ModelIndex(_settings.VideoGen.Model) };
         _vidModel.SelectionChanged += (_, _) =>
         {
-            var model = _vidModel.SelectedIndex == 1 ? VideoGen.Uncensored : "";
+            var model = VideoGen.ModelId(_vidModel.SelectedIndex);
             if (model == _settings.VideoGen.Model)
                 return;
             (_settings.VideoGen.Model, _settings.VideoGen.TextEncoder) = (model, ""); // a model starts on its recommended encoder
@@ -302,7 +302,10 @@ public partial class MainWindow
         {
             if (_vidEncoder.SelectedIndex < 0)
                 return;
-            var chosen = VideoGen.TextEncoders[_vidEncoder.SelectedIndex];
+            var encoders = VideoGen.EncodersFor(_settings.VideoGen.Model);
+            if (_vidEncoder.SelectedIndex >= encoders.Count)
+                return;
+            var chosen = encoders[_vidEncoder.SelectedIndex];
             var encoder = chosen == VideoGen.RecommendedEncoder(_settings.VideoGen.Model) ? "" : chosen.Name;
             if (encoder == _settings.VideoGen.TextEncoder)
                 return;
@@ -521,13 +524,20 @@ public partial class MainWindow
             "How firmly the video keeps the first frame: 1.0 holds the character and style, lower lets the model redraw them");
         var (compression, compressionText) = Knob("VideosCompression", "Compression", 0, 100, 1, vs.Compression,
             "How much the first frame is compressed before rendering: less keeps faces and detail, more gives the model room to move");
+        Button? tuneToggle = null;
+        StackPanel tune = null!;
         var lookSummary = Muted("", 12);
         (lookSummary.VerticalAlignment, lookSummary.Margin, lookSummary.TextWrapping, lookSummary.TextTrimming) = (VerticalAlignment.Center, new Thickness(12, 0, 8, 0), TextWrapping.NoWrap, TextTrimming.CharacterEllipsis);
         lookSummary.Tag = "VideosLookSummary";
         void ShowKnobs()
         {
             (strengthText.Text, compressionText.Text) = ($"{vs.FrameStrength:0.00}", $"{vs.Compression} %");
-            lookSummary.Text = $"Strength {vs.FrameStrength:0.00} · Compression {vs.Compression} %";
+            var h3 = vs.Model == VideoGen.MiniMaxH3; // its steps follow the mode; the first frame's strength and compression are LTX's
+            lookSummary.Text = h3 ? (vs.Mode == "quality" ? "20 steps" : "Turbo LoRA · 8 steps") : $"Strength {vs.FrameStrength:0.00} · Compression {vs.Compression} %";
+            if (tuneToggle is not null)
+                tuneToggle.Visibility = h3 ? Visibility.Collapsed : Visibility.Visible;
+            if (h3 && tune is not null)
+                tune.Visibility = Visibility.Collapsed;
         }
         strength.ValueChanged += (_, _) =>
         {
@@ -544,6 +554,7 @@ public partial class MainWindow
             {
                 vs.Mode = mode;
                 (strength.Value, compression.Value) = (s, c); // their ValueChanged saves them
+                ShowKnobs(); // H3's steps
                 VideoSettingsEdited();
             };
             return b;
@@ -571,8 +582,9 @@ public partial class MainWindow
             g.Children.Add(value);
             return g;
         }
-        var tune = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0), Children = { KnobRow("First frame strength", strength, strengthText), KnobRow("Compression", compression, compressionText) } };
-        var (tuneToggle, _, _) = Fold("Fine-tune", "VideosFineTune", tune);
+        tune = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0), Children = { KnobRow("First frame strength", strength, strengthText), KnobRow("Compression", compression, compressionText) } };
+        (tuneToggle, _, _) = Fold("Fine-tune", "VideosFineTune", tune);
+        ShowKnobs();
         DockPanel.SetDock(modes, Dock.Left);
         DockPanel.SetDock(tuneToggle, Dock.Right);
         var lookSection = Section(new StackPanel { Children = { Head("Look", 8), new DockPanel { Children = { modes, tuneToggle, lookSummary } }, tune } });
@@ -818,7 +830,7 @@ public partial class MainWindow
         VideoSettingsChanged += () => // the chat chip's video column changed them
         {
             _vidChats.IsChecked = _settings.VideoGen.ChatsCanMakeVideos;
-            _vidModel.SelectedIndex = _settings.VideoGen.Model == VideoGen.Uncensored ? 1 : 0;
+            _vidModel.SelectedIndex = VideoGen.ModelIndex(_settings.VideoGen.Model);
             ShowVideoEncoder();
             RefreshVideoSetup(); // the checklist: that model's files
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
@@ -929,9 +941,11 @@ public partial class MainWindow
         _vidBand.Text = VideoOnPrimary ? $"Primary PC ({_settings.ShareHost}) · " + (ready ? "ready" : reason) : engine is null ? "Install video engine (ComfyUI) to make videos"
             : ready ? "This PC · ready" : reason;
         _vidBand.ToolTip = _vidBand.Text;
-        var encoderName = VideoGen.TextEncoderNames[Math.Max(0, VideoGen.TextEncoders.ToList().IndexOf(VideoGen.ModelsFor(model, encoder)[1]))];
-        _vidSourceText.Text = (model == VideoGen.Uncensored ? "LTX 2.5 Uncensored" : "LTX 2.5") + "  ·  " + encoderName.Replace(" (LTX 2.5)", "").Replace(" (community merge)", "");
+        var encoderName = VideoGen.EncoderNamesFor(model)[Math.Max(0, VideoGen.EncodersFor(model).ToList().IndexOf(VideoGen.ModelsFor(model, encoder)[1]))];
+        _vidSourceText.Text = VideoGen.ShortName(model) + "  ·  " + encoderName.Replace(" (LTX 2.5)", "").Replace(" (community merge)", "").Replace(" (MiniMax H3)", "");
         _vidSourceDot.Fill = new SolidColorBrush(ready ? Color.FromRgb(0x6B, 0xCB, 0x77) : Color.FromRgb(0xF7, 0xC8, 0x73));
+        _vidRtxNote.Text = model == VideoGen.MiniMaxH3 ? VideoGen.ModelNote(model) + " H3 renders at 24 fps with no negative prompt; Fast adds its 8-step turbo LoRA, Quality runs 20 steps."
+            : "The LTX 2.5 model file is made for RTX 50-series cards.";
         _vidRtxNote.Visibility = model == VideoGen.Uncensored ? Visibility.Collapsed : Visibility.Visible;
         var needs = !ready && !VideoOnPrimary; // this PC's setup is missing something: the section opens once; on the primary PC it stays tucked away
         if (needs && !_vidNeededSetup)

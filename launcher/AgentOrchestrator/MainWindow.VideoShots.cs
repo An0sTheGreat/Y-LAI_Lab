@@ -131,7 +131,7 @@ public partial class MainWindow
         {
             var (shot, n, last) = (shots[k], k, k == shots.Count - 1);
             var one = job with { Prompt = shot.Prompt, Seconds = shot.Seconds, Seed = seed, FirstFrame = frame, Shots = null,
-                Model = s.Model, Encoder = s.TextEncoder, FrameStrength = s.FrameStrength, Compression = s.Compression };
+                Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode, FrameStrength = s.FrameStrength, Compression = s.Compression };
             var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
             SetVideoState((double)n / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · Queued…");
             var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last),

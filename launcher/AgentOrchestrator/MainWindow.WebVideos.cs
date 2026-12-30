@@ -42,10 +42,12 @@ public partial class MainWindow
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
                 split = s.SplitShots, onTwos = s.OnTwos, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
             },
-            // the Source pickers (the desktop's: ModelNames index 1 is Uncensored), each model's recommended encoder, Fast and Quality's knobs
-            models = VideoGen.ModelNames.Select((name, i) => new { id = i == 1 ? VideoGen.Uncensored : "", name }).ToList(),
-            encoders = VideoGen.TextEncoders.Select((e, k) => new { id = e.Name, name = VideoGen.TextEncoderNames[k] }).ToList(),
-            recommended = new Dictionary<string, string> { [""] = VideoGen.RecommendedEncoder("").Name, [VideoGen.Uncensored] = VideoGen.RecommendedEncoder(VideoGen.Uncensored).Name },
+            // the Source pickers (the desktop's, ModelIds' order), each encoder with the models that can use it, each model's recommended
+            // encoder and note, Fast and Quality's knobs
+            models = VideoGen.ModelNames.Select((name, i) => new { id = VideoGen.ModelId(i), name, note = VideoGen.ModelNote(VideoGen.ModelId(i)) }).ToList(),
+            encoders = VideoGen.ModelIds.SelectMany(m => VideoGen.EncodersFor(m).Select((e, k) => (e, name: VideoGen.EncoderNamesFor(m)[k]))).DistinctBy(x => x.e.Name)
+                .Select(x => new { id = x.e.Name, x.name, models = VideoGen.ModelIds.Where(m => VideoGen.EncodersFor(m).Contains(x.e)).ToList() }).ToList(),
+            recommended = VideoGen.ModelIds.ToDictionary(m => m, m => VideoGen.RecommendedEncoder(m).Name),
             modes = new
             {
                 fast = new { strength = VideoGen.FastStrength, compression = VideoGen.FastCompression },
@@ -93,7 +95,7 @@ public partial class MainWindow
             return (400, new { error = "No such aspect ratio" });
         var page = _settings.VideoGen; // the form's values are the page's last-used, as the images route's; a field left out keeps its own
         var model = s.TryGetProperty("model", out _) ? WebField(s, "model") : page.Model;
-        if (model is not ("" or VideoGen.Uncensored))
+        if (!VideoGen.ModelIds.Contains(model))
             return (400, new { error = "No such video model" });
         var mode = WebField(s, "mode") is { Length: > 0 } md ? md : page.Mode;
         if (mode is not ("fast" or "quality"))
@@ -111,7 +113,7 @@ public partial class MainWindow
         var strength = VideoGen.ClampStrength(Number("strength") ?? page.FrameStrength);
         var compression = (int)Math.Clamp(Math.Round(Number("compression") ?? page.Compression), 0, 100);
         var encoder = model == page.Model ? page.TextEncoder : ""; // a new model starts on its recommended encoder
-        if (WebField(s, "encoder") is { Length: > 0 } enc && VideoGen.TextEncoders.Any(e => e.Name == enc))
+        if (WebField(s, "encoder") is { Length: > 0 } enc && VideoGen.EncodersFor(model).Any(e => e.Name == enc))
             encoder = enc == VideoGen.RecommendedEncoder(model).Name ? "" : enc; // the recommended one is stored as ""
         string? frame = null;
         if (WebField(body, "firstFrame") is { Length: > 0 } b64)
@@ -267,7 +269,8 @@ public partial class MainWindow
             if (await Call("/api/videos") is not (200, { } page) || page["ready"]?.GetValue<bool>() != true || page["engine"]?["source"]?.ToString() != "folder" ||
                 page["missing"]?.AsArray().Count != 0 || page["settings"]?["seconds"] is null || page["sage"]?["has"] is null ||
                 page["gallery"]?.AsArray().FirstOrDefault() is not { } first || first["path"]?.ToString() != mp4 || first["prompt"]?.ToString() != "a smoke web cat" || first["seconds"]?.GetValue<int>() != 5 ||
-                page["models"]?[1]?["id"]?.ToString() != VideoGen.Uncensored || page["encoders"]?.AsArray().Count != VideoGen.TextEncoders.Count ||
+                page["models"]?[1]?["id"]?.ToString() != VideoGen.Uncensored || page["encoders"]?.AsArray().Count != VideoGen.ModelIds.SelectMany(VideoGen.EncodersFor).Distinct().Count() ||
+                page["models"]?[2]?["id"]?.ToString() != VideoGen.MiniMaxH3 || page["models"]?[2]?["note"]?.ToString().Contains("US, EU, UK") != true ||
                 page["recommended"]?[VideoGen.Uncensored]?.ToString() != VideoGen.RecommendedEncoder(VideoGen.Uncensored).Name || page["settings"]?["encoder"]?.ToString() != VideoGen.Models[1].Name ||
                 page["modes"]?["quality"]?["compression"]?.GetValue<int>() != VideoGen.QualityCompression || page["settings"]?["split"]?.GetValue<bool>() != false)
                 return Fail("the page: " + (await Call("/api/videos")).Body?.ToJsonString());
