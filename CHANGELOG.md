@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 93fa7f2 — 2026-12-30
 ### Engine
 - The shot planner gets three more tries at a plan that can't be used, each time shown the sentences that were wrong. If the plan still can't be used, the video fails, and it is never rendered as one long shot (H3 crashed on a 15 s one).
 ### Web App
