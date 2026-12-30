@@ -12,7 +12,8 @@ namespace AgentOrchestrator;
 // reply's, Q1: Enter after the current turn ended (StopRoutingCheck). M6: a phone send beside a desktop reply, M8: no delete of
 // either, P1: the phone's Stop for the chat it names, M7: closing with two running (SideBySideCheck).
 // T6, T6b: tool answers go to the reply that asked; its picture waits for the others (ToolAnswerCheck).
-// C1, L1: each reply's card and live speed (OwnTurnCheck). R1: a project run's live speed (RunPollCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, M5, G3: side by side (SideBySideCheck).
+// C1, L1: each reply's card and live speed (OwnTurnCheck). R1: a project run's live speed (RunPollCheck). M2, M3 (M3b), M4 (M4b, M4c), S2, MS1, M5, G3: side by side (SideBySideCheck).
+// MS2: a project run asked for while another reply runs says why it can't start (RefusedRunCheck).
 public partial class MainWindow
 {
     internal async Task<bool> MultiReplySmoke()
@@ -45,7 +46,7 @@ public partial class MainWindow
                 return Fail("M0", $"busy {_chatBusy}, {_turns.Count} turns running afterwards");
             if (ReplyQueuesCheck() is { } why)
                 return Fail("M1", why);
-            if ((TurnSwitchCheck() ?? WebTurnsCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await ToolAnswerCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
+            if ((TurnSwitchCheck() ?? RefusedRunCheck() ?? WebTurnsCheck() ?? StopRoutingCheck() ?? OwnTurnCheck() ?? await ToolAnswerCheck() ?? await SideBySideCheck(engine) ?? await RunPollCheck()) is { } failed)
             {
                 Console.Error.WriteLine($"multi-reply-smoke: {failed}");
                 return false;
@@ -57,6 +58,32 @@ public partial class MainWindow
             (_workflowRoot, _projectPath) = (root, project);
             if (placeholder)
                 File.Delete(LauncherLogic.LlamaServerPath);
+        }
+    }
+
+    // MS2: Multi, a Code reply's project run asked for (Start) while a chat's reply still runs: no run starts, and a toast says why.
+    private string? RefusedRunCheck()
+    {
+        const string wait = "Wait for the other replies to finish, then start the run.";
+        var (prev, oneAtATime, projects, mode, code) = (_cur, _settings.BasaltOneAtATime, _settings.Projects, _settings.WorkflowMode, _codeConv);
+        var a = new ChatTurn { Busy = true, Conv = _chat };
+        try
+        {
+            (_settings.BasaltOneAtATime, _settings.Projects, _settings.WorkflowMode) = (false, true, "solo");
+            _codeConv = new ConversationStore.Conversation { Id = "multi-reply-run", Project = true };
+            _turns.Add(a);
+            StartCodeProject();
+            if (_process is not null)
+                return "MS2: the project run started while a chat's reply runs";
+            return ToastsOf(wait).Count > 0 ? null : "MS2: Start did nothing and said nothing while a chat's reply runs";
+        }
+        finally
+        {
+            _turns.Remove(a);
+            Use(prev);
+            (_settings.BasaltOneAtATime, _settings.Projects, _settings.WorkflowMode, _codeConv) = (oneAtATime, projects, mode, code);
+            foreach (var t in ToastsOf(wait))
+                ToastStack.Children.Remove(t);
         }
     }
 
@@ -458,6 +485,18 @@ public partial class MainWindow
             if (SuggestWebIdOf(viewA) != ids['K'] || SuggestWebIdOf(viewB) != ids['L'])
                 return $"S2: A's suggestion goes to {(SuggestWebIdOf(viewA) == ids['L'] ? "B's" : "another")} chat";
 
+            // MS1: 2 slots, F replying and A's suggestion still being made: a send in a third chat G never makes a third request
+            BasaltSlotsHook = 2;
+            if (!await Start('F') || _turns.Count != 1 || !_suggestProcesses.ContainsValue(viewA))
+                return $"MS1: F did not start beside A's suggestion ({_turns.Count} running, {_suggestProcesses.Count} suggestions)";
+            if (!await Start('G') || _turns.Count + _suggestProcesses.Count > 2)
+                return $"MS1: {_turns.Count} replies and {_suggestProcesses.Count} suggestions on 2 slots";
+            Go('F');
+            Go('G');
+            if (!await Until(() => !_chatBusy))
+                return $"MS1: {_turns.Count} replies still running";
+            BasaltSlotsHook = 3;
+
             // M5: a re-run (a tool granted) whose end let another chat's turn start: it still runs again and ends, nothing left busy
             if (!await Start('R'))
                 return "M5: the reply did not start";
@@ -567,7 +606,7 @@ public partial class MainWindow
         }
     }
 
-    private const string Keys = "ABCDEKLNOPQRSTUVWXYZ"; // the stand-in engine's messages: "Hello A" ... "Hello Z"
+    private const string Keys = "ABCDEFGKLNOPQRSTUVWXYZ"; // the stand-in engine's messages: "Hello A" ... "Hello Z"
 
     // Pid alive (the check's own engine processes only).
     private static bool Alive(int pid)

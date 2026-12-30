@@ -989,6 +989,11 @@ public partial class MainWindow
             hook();
             return;
         }
+        if (MultiReplyOn && _turns.Any(t => t.Busy)) // Multi: a Code reply asked for the run while other replies still run
+        {
+            Toast("Wait for the other replies to finish, then start the run.", "#F7C873");
+            return;
+        }
         var folder = SelectedProjectPath();
         if (_chatBusy || _process is not null || _workflowRoot is null)
             return;

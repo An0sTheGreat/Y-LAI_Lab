@@ -1321,6 +1321,13 @@ public partial class MainWindow
         _turnTitle = null; // a title from an earlier, unsaved turn never lands on this one
         if (!MultiReplyOn || c == _chat) // Multi: a turn in another chat leaves the one shown its suggestion
             DropSuggestion(MultiReplyOn ? c : null); // sent (or another turn): the last reply's suggestion is over
+        // Multi: a finished reply's suggestion still holds a Basalt slot; this reply needing it takes it (the oldest goes first)
+        foreach (var p in MultiReplyOn ? _suggestProcesses.Keys.Take(_turns.Count(t => t != _cur) + 1 + _suggestProcesses.Count - BasaltSlots).ToList() : [])
+        {
+            _suggestProcesses.Remove(p);
+            try { LauncherLogic.KillTreeExceptLlama(p); }
+            catch (InvalidOperationException) { } // already gone
+        }
         if (!rerun)
         {
             _pendingUserTime = Now();
