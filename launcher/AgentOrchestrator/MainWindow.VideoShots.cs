@@ -133,6 +133,9 @@ public partial class MainWindow
         Directory.CreateDirectory(work);
         var files = new List<string>();
         var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
+        // H3 with a first frame and its reference build on disk: every shot shows the first frame as the character reference
+        var reference = s.Model == VideoGen.MiniMaxH3 && frame is not null && CurrentVideoEngine() is { } engine
+            && !VideoGen.MissingModels(VideoGen.ModelRoots(engine, s.ModelsFolder), VideoGen.MiniMaxH3, s.TextEncoder, shots: true).Intersect(VideoGen.H3RefModels).Any() ? frame : null;
         for (var k = 0; k < shots.Count; k++)
         {
             var (shot, n, last) = (shots[k], k, k == shots.Count - 1);
@@ -140,9 +143,10 @@ public partial class MainWindow
                 Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode, FrameStrength = s.FrameStrength, Compression = s.Compression };
             var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
             SetVideoState((double)n / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · Queued…");
-            var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last),
+            var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last,
+                    uploadedReference: reference is null ? null : Path.GetFileName(reference)),
                 frame, work, new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · {p.Step}")), ct,
-                log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still);
+                log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still, reference: reference);
             var named = Path.Combine(work, $"shot{k + 1}.mp4"); // every shot has the same seed: SaveAsync's names would collide
             File.Move(made, named);
             File.Move(Path.ChangeExtension(made, ".json"), Path.ChangeExtension(named, ".json"));

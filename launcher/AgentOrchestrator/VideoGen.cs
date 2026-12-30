@@ -87,6 +87,13 @@ internal static class VideoGen
         new("minimax_h3_audio_vae_fp32.safetensors", "vae", 605254808, H3Repo, "main"),
         new("minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "loras", 1956193000, H3Repo, "main"),
     ];
+    // H3's split shots with a first frame: the reference build (one model in the fl2va build's place, not beside it) and its 4-step turbo
+    // LoRA. Every shot shows it the first frame as <Picture 1>, so the character keeps his face; without them shots chain on the fl2va build.
+    public static readonly IReadOnlyList<VideoModelFile> H3RefModels =
+    [
+        new("minimax_h3_ref2va_pruned_int8_convrot.safetensors", "diffusion_models", 20970379616, H3Repo, "main"),
+        new("minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", "loras", 1956193000, H3Repo, "main"),
+    ];
     public static readonly string[] ModelNames = ["LTX 2.5", "LTX 2.5 Uncensored (community merge, NSFW)", "MiniMax H3"]; // the pickers' items, ModelIds' order
     public static readonly string[] ModelIds = ["", Uncensored, MiniMaxH3];
     public static int ModelIndex(string model) => Math.Max(0, Array.IndexOf(ModelIds, model));
@@ -106,10 +113,12 @@ internal static class VideoGen
     private static IReadOnlyList<VideoModelFile> FilesOf(string model) => model switch { Uncensored => UncensoredModels, MiniMaxH3 => H3Models, _ => Models };
 
     // A model's files, with the chosen text encoder ("" or one the model can't use: the model's own) in its encoder's place.
-    public static IReadOnlyList<VideoModelFile> ModelsFor(string model, string encoder = "")
+    // shots: H3's reference files too (split shots on), listed and downloaded but never needed to render.
+    public static IReadOnlyList<VideoModelFile> ModelsFor(string model, string encoder = "", bool shots = false)
     {
         var files = FilesOf(model);
-        return EncodersFor(model).FirstOrDefault(e => e.Name == encoder) is { } chosen && chosen != files[1] ? [files[0], chosen, .. files.Skip(2)] : files;
+        files = EncodersFor(model).FirstOrDefault(e => e.Name == encoder) is { } chosen && chosen != files[1] ? [files[0], chosen, .. files.Skip(2)] : files;
+        return shots && model == MiniMaxH3 ? [.. files, .. H3RefModels] : files;
     }
     public const int MinSeconds = 1;
     public const int MaxSeconds = 20;
@@ -140,10 +149,11 @@ internal static class VideoGen
     // lastFrame: also save the video's last frame as a picture (a shot the next one starts from).
     private static readonly string[] Stage2Nodes = ["398:338", "398:340", "398:341", "398:348", "398:349", "398:368", "398:371", "398:391", "398:396"];
 
-    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix, bool lastFrame = false)
+    // uploadedReference: H3's split shots, the first frame uploaded for the reference build (H3Workflow); null: none.
+    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix, bool lastFrame = false, string? uploadedReference = null)
     {
         if (job.Model == MiniMaxH3)
-            return H3Workflow(job, uploadedImage, prefix, lastFrame);
+            return H3Workflow(job, uploadedImage, prefix, lastFrame, uploadedReference);
         var w = (JsonObject)template.DeepClone();
         var (width, height) = AspectSize(job.Aspect);
         var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48);
@@ -183,6 +193,9 @@ internal static class VideoGen
         return w;
     }
 
+    // The reference build's prompt opening (as ComfyUI's H3 reference templates write it): who <Picture 1> shows.
+    public const string RefPrompt = "subject_definitions:\n<Subject 1> is the main character in <Picture 1>; keep the face, hair, build and clothes exactly as in <Picture 1>.\n\n";
+
     // H3's frame count for a length: 24 fps, snapped up to the model's 17k + 5 grid (its template's expression).
     public static int H3Frames(int seconds)
     {
@@ -194,7 +207,9 @@ internal static class VideoGen
     // (a first frame scaled to Quality's megapixels, or none: text to video at the aspect's size), res_multistep on the simple scheduler,
     // the video and audio VAEs decoded into one 24 fps video. Fast adds the turbo LoRA at 8 steps; Quality is the template's 20. No negative
     // prompt: its guider has none. Nodes the app reads (the sidecar, the last frame, progress) keep the LTX template's ids.
-    private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame)
+    // With uploadedReference (a split shot), the reference build instead: MiniMaxH3ReferenceToVideo with the first frame as <Picture 1>
+    // (the prompt opens by naming him), the shot's start frame anchored at frame 0 by MiniMaxH3AddGuide, Fast its 4-step turbo LoRA.
+    private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame, string? uploadedReference = null)
     {
         static JsonObject Node(string type, JsonObject inputs) => new() { ["inputs"] = inputs, ["class_type"] = type };
         static JsonArray Out(string node, int slot = 0) => new(node, slot);
@@ -202,12 +217,14 @@ internal static class VideoGen
         var seconds = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds);
         var frames = H3Frames(seconds);
         var fast = job.Mode != "quality";
+        var refs = uploadedReference is not null && uploadedImage is not null;
+        var (unet, lora, fastSteps) = refs ? (H3RefModels[0].Name, H3RefModels[1].Name, 4) : (files[0].Name, files[4].Name, 8);
         var w = new JsonObject
         {
-            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = job.Prompt }),
+            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + job.Prompt : job.Prompt }),
             ["398:362"] = Node("PrimitiveInt", new() { ["value"] = seconds }),
             ["398:361"] = Node("PrimitiveInt", new() { ["value"] = 24 }),
-            ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = files[0].Name, ["weight_dtype"] = "default" }),
+            ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = unet, ["weight_dtype"] = "default" }),
             ["398:387"] = Node("CLIPLoader", new() { ["clip_name"] = files[1].Name, ["type"] = "minimax", ["device"] = "default" }),
             ["h3:vae"] = Node("VAELoader", new() { ["vae_name"] = files[2].Name }),
             ["h3:audiovae"] = Node("VAELoader", new() { ["vae_name"] = files[3].Name }),
@@ -221,11 +238,11 @@ internal static class VideoGen
         var model = "398:384";
         if (fast)
         {
-            w["h3:lora"] = Node("LoraLoaderModelOnly", new() { ["model"] = Out("398:384"), ["lora_name"] = files[4].Name, ["strength_model"] = 1.0 });
+            w["h3:lora"] = Node("LoraLoaderModelOnly", new() { ["model"] = Out("398:384"), ["lora_name"] = lora, ["strength_model"] = 1.0 });
             model = "h3:lora";
         }
-        w["h3:sigmas"] = Node("BasicScheduler", new() { ["model"] = Out(model), ["scheduler"] = "simple", ["steps"] = fast ? 8 : 20, ["denoise"] = 1.0 });
-        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out("h3:i2v") });
+        w["h3:sigmas"] = Node("BasicScheduler", new() { ["model"] = Out(model), ["scheduler"] = "simple", ["steps"] = fast ? fastSteps : 20, ["denoise"] = 1.0 });
+        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(refs ? "h3:guide" : "h3:i2v") });
         w["398:344"] = Node("SamplerCustomAdvanced", new() { ["noise"] = Out("398:339"), ["guider"] = Out("h3:guider"), ["sampler"] = Out("h3:sampler"), ["sigmas"] = Out("h3:sigmas"), ["latent_image"] = Out("h3:i2v", 1) });
         var video = new JsonObject { ["clip"] = Out("398:387"), ["vae"] = Out("h3:vae"), ["prompt"] = Out("398:376"), ["length"] = frames };
         if (uploadedImage is null)
@@ -237,7 +254,18 @@ internal static class VideoGen
             w["h3:size"] = Node("GetImageSize", new() { ["image"] = Out("413:409") });
             (video["width"], video["height"], video["first_frame"]) = (Out("h3:size"), Out("h3:size", 1), Out("413:409"));
         }
-        w["h3:i2v"] = Node("MiniMaxH3ImageToVideo", video);
+        if (refs) // the reference build: the first frame as <Picture 1>, the start frame anchored at frame 0
+        {
+            w["h3:ref"] = Node("LoadImage", new() { ["image"] = uploadedReference });
+            var start = video["first_frame"]!.DeepClone();
+            video.Remove("first_frame");
+            (video["audio_vae"], video["ref_image_size"], video["ref_images.ref_image_0"]) = (Out("h3:audiovae"), "match", Out("h3:ref"));
+            w["h3:i2v"] = Node("MiniMaxH3ReferenceToVideo", video);
+            w["h3:guide"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out("h3:i2v"), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"),
+                ["audio_vae"] = Out("h3:audiovae"), ["image"] = start, ["frame_idx"] = 0 });
+        }
+        else
+            w["h3:i2v"] = Node("MiniMaxH3ImageToVideo", video);
         if (lastFrame)
         {
             w["yl:last"] = Node("ImageFromBatch", new() { ["image"] = Out("398:374"), ["batch_index"] = frames - 1, ["length"] = 1 });
@@ -273,10 +301,10 @@ internal static class VideoGen
     public static (int W, int H) AspectSize(string aspect) => aspect switch { "9:16" => (1080, 1920), "1:1" => (1080, 1080), _ => (1920, 1080) };
 
     // The model files no root has at their exact size.
-    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots, string model = "", string encoder = "")
+    public static IReadOnlyList<VideoModelFile> MissingModels(IEnumerable<string> modelRoots, string model = "", string encoder = "", bool shots = false)
     {
         var roots = modelRoots.ToList();
-        return ModelsFor(model, encoder).Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
+        return ModelsFor(model, encoder, shots).Where(m => !roots.Any(r => Real(new FileInfo(Path.Combine(r, m.Folder, m.Name))) is { Exists: true } f && f.Length == m.Size)).ToList();
     }
 
     // A link (a model moved to another drive) reports its own size, 0: look at what it points to.
@@ -481,6 +509,17 @@ internal static class VideoGen
         var h3q = FillWorkflow(t, new("a fox", "", "f.png", 10, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality"), "f.png", "p");
         Check(Linked(h3q) && !h3q.ContainsKey("h3:lora") && (int)h3q["h3:sigmas"]!["inputs"]!["steps"]! == 20 && h3q["h3:i2v"]!["inputs"]!["first_frame"]!.ToJsonString() == """["413:409",0]"""
             && (int)h3q["h3:i2v"]!["inputs"]!["length"]! == 243 && H3Frames(1) == 39 && H3Frames(15) == 362, "fill: MiniMax H3, image to video, Quality");
+        var h3r = FillWorkflow(t, new("a fox", "", "s.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "s.png", "p", lastFrame: true, uploadedReference: "r.png");
+        var h3ri = h3r["h3:i2v"]!["inputs"]!;
+        Check(Linked(h3r) && (string)h3r["h3:i2v"]!["class_type"]! == "MiniMaxH3ReferenceToVideo" && h3ri["first_frame"] is null
+            && h3ri["ref_images.ref_image_0"]!.ToJsonString() == """["h3:ref",0]""" && (string)h3r["h3:ref"]!["inputs"]!["image"]! == "r.png"
+            && h3r["h3:guide"]!["inputs"]!["image"]!.ToJsonString() == """["413:409",0]""" && (int)h3r["h3:guide"]!["inputs"]!["frame_idx"]! == 0
+            && h3r["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && h3r["398:344"]!["inputs"]!["latent_image"]!.ToJsonString() == """["h3:i2v",1]"""
+            && (string)h3r["398:384"]!["inputs"]!["unet_name"]! == H3RefModels[0].Name && (string)h3r["h3:lora"]!["inputs"]!["lora_name"]! == H3RefModels[1].Name
+            && (int)h3r["h3:sigmas"]!["inputs"]!["steps"]! == 4 && ((string)h3r["398:376"]!["inputs"]!["value"]!).StartsWith(RefPrompt) && ((string)h3r["398:376"]!["inputs"]!["value"]!).EndsWith("a fox")
+            && !FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3), null, "p", uploadedReference: "r.png").ContainsKey("h3:ref"), "fill: MiniMax H3, a shot with the reference build");
+        Check(ModelsFor(MiniMaxH3, "", shots: true).Count == 7 && ModelsFor(MiniMaxH3, "", shots: true).Skip(5).SequenceEqual(H3RefModels) && ModelsFor("", "", shots: true) == Models
+            && MissingModels([], MiniMaxH3, "", shots: true).Count == 7, "MiniMax H3: split shots list its reference build; LTX's lists are unchanged");
         Check(ModelsFor(MiniMaxH3, Models[1].Name)[1] == H3Models[1] && EncoderLabels(MiniMaxH3).SequenceEqual(["Qwen3-VL 32B (MiniMax H3) (recommended)"])
             && ModelsFor(MiniMaxH3).Count == 5 && ModelIndex(MiniMaxH3) == 2 && ModelId(2) == MiniMaxH3 && ModelIndex("nope") == 0, "MiniMax H3: its files, its own encoder only, its picker index");
         // the text encoder: "" is the model's recommended one; another is used and checked for in its place

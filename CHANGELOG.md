@@ -9,6 +9,7 @@ sections without the headings show as they are.
 ## Next publish
 ### Desktop App
 - Shot planning: each shot now ends on what the next one needs (the character large enough to keep his face, and an effect or projectile still in view), with one camera move per shot and no cut inside it. That replaces "end on a clear view of the character", which made a zoomed-out shot jump to a close-up with a new face. Every shot's sound now says "No music." unless your prompt names music, so the soundtrack doesn't change at each cut.
+- MiniMax H3 split shots can keep the character: with "Split long videos into shots" on, the model checklist adds H3's reference build (about 21 GB, plus its 4-step Fast LoRA, 2 GB), and Download gets them. Once they're there, every shot of an H3 video with a first frame shows your first frame as the character reference, and starts from the last shot's end frame. That model takes the place of H3's usual one for split shots, so it doesn't add to the memory used. Without them, shots chain as before.
 
 ## 3fef3d2 — 2026-12-29
 ### Desktop App

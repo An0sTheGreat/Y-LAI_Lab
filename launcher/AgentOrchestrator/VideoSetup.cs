@@ -85,9 +85,9 @@ internal static class VideoSetup
         models.Select(m => new HubDownloadFile(m.RepoDir + m.Folder + "/" + m.Name, m.Size)).ToList();
 
     // Each ComfyUI folder is one downloader call (folder: puts a call's files flat in one folder), the progress spanning all of them.
-    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "", string encoder = "")
+    public static async Task DownloadModelsAsync(HttpClient http, string modelsFolder, IProgress<HubProgress> progress, CancellationToken ct, string model = "", string encoder = "", bool shots = false)
     {
-        var missing = VideoGen.MissingModels([modelsFolder], model, encoder);
+        var missing = VideoGen.MissingModels([modelsFolder], model, encoder, shots);
         var total = missing.Sum(m => m.Size);
         long before = 0;
         foreach (var group in missing.GroupBy(m => (m.Folder, m.Repo, m.Revision)))

@@ -625,6 +625,7 @@ public partial class MainWindow
             _vidSeconds.ToolTip = $"Seconds, {VideoGen.MinSeconds} to {VideoGen.MaxSecondsFor(vs.SplitShots)}";
             ReadVideoSettings(); // off: Duration back to at most 20
             _vidQualityShow?.Invoke();
+            RefreshVideoSetup(); // H3: the checklist adds or drops its reference build
         };
         _vidTwos = new CheckBox { Tag = "VideosOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
         _vidTwos.Click += (_, _) => { vs.OnTwos = _vidTwos.IsChecked == true; VideoSettingsEdited(); };
@@ -944,12 +945,13 @@ public partial class MainWindow
         var ready = VideoSourceReady(out var reason); // the primary PC's when videos render there: this PC's setup stays, but doesn't block
         var model = _settings.VideoGen.Model;
         var encoder = _settings.VideoGen.TextEncoder;
-        var missing = engine is null ? VideoGen.ModelsFor(model, encoder) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model, encoder);
+        var shots = _settings.VideoGen.SplitShots; // H3: its reference build too, listed and downloaded, never needed to be ready
+        var missing = engine is null ? VideoGen.ModelsFor(model, encoder, shots) : VideoGen.MissingModels(VideoGen.ModelRoots(engine, _settings.VideoGen.ModelsFolder), model, encoder, shots);
         _vidEngineText.Text = engine is null ? "ComfyUI: not found" : $"ComfyUI ({engine.Source}): {Path.GetDirectoryName(engine.MainPy)}";
         _vidEngineText.ToolTip = engine?.MainPy;
         _vidInstall.Visibility = engine is null ? Visibility.Visible : Visibility.Collapsed;
         _vidFiles.Children.Clear(); // every file of the model and encoder: ✓ there, ✕ missing, with its size
-        foreach (var file in VideoGen.ModelsFor(model, encoder))
+        foreach (var file in VideoGen.ModelsFor(model, encoder, shots))
         {
             var gone = missing.Any(m => m.Name == file.Name);
             var mark = new TextBlock { Text = gone ? "✕" : "✓", Width = 16, FontSize = 12, Foreground = new SolidColorBrush(gone ? Color.FromRgb(0xF8, 0x71, 0x71) : Color.FromRgb(0x6B, 0xCB, 0x77)) };
@@ -1094,7 +1096,7 @@ public partial class MainWindow
         {
             (_vidProgress.IsIndeterminate, _vidProgress.Value) = (false, 100.0 * p.DoneBytes / Math.Max(1, p.TotalBytes));
             _vidStatus.Text = $"Downloading {p.File}: {VideoGb(p.DoneBytes)} of {VideoGb(p.TotalBytes)}";
-        }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder);
+        }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder, _settings.VideoGen.SplitShots);
         _vidTokenRow.Visibility = Visibility.Collapsed;
     });
 
