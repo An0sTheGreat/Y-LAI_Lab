@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 2f0e04e — 2026-12-30
 ### Desktop App
 - MiniMax H3 prompts are written in H3's own format from MiniMax's prompt guides. Split videos get the reference build's six sections, with the character as <Subject 1> from the first frame. Single videos get the first-frame build's instruction line and three fields. The planner now runs for single H3 videos too, writes 200–350 words per shot, gives camera moves as type, amplitude and speed, and adds a music field only when the prompt names music. The gallery keeps the prompt as typed, and a regenerate reuses the rewrite while "Plan the shots again" is off.
 
