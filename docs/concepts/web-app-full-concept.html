@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web app: every screen on phone, iPad and large screens (concept)</title>
+<!-- Geist for review only: the build bundles the font files instead of loading them from the web -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* the approved phone app look (web-code-chat-concept.html): its tokens, Geist, themed scroll bars, iOS motion */
+:root {
+  --bg: #1E1E1E; --nav: #262626; --card: #303030; --border: #3B3B3B; --deep: #181818; --field: #262626; --raised: #3a3a3a;
+  --text: #F9F9F9; --muted: #9A9A9A; --accent: #4D8DFF; --amber: #E8A33D; --green: #3DDC84; --red: #F87171;
+  --font: Geist, Inter, "Segoe UI", system-ui, sans-serif; --mono: "Geist Mono", "JetBrains Mono", Consolas, monospace;
+  --ios: cubic-bezier(.32, .72, 0, 1); --spring: cubic-bezier(.34, 1.36, .64, 1);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; } }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #4a4a4a; border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; }
+body { margin: 0; min-height: 100vh; background: #0d0d0d; color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg.i.sm { width: 15px; height: 15px; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12px; }
+
+/* ---------- the review bar (not part of the design) ---------- */
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 22px; border-bottom: 1px solid #222; position: sticky; top: 0; background: #0d0d0d; z-index: 50; }
+.bar h1 { font-size: 15px; font-weight: 600; margin: 0 8px 0 0; }
+.bar label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+.bar select { background: #1b1b1b; border: 1px solid #2c2c2c; border-radius: 8px; padding: 4px 8px; }
+.bar .hint { color: #777; font-size: 12px; flex-basis: 100%; }
+.seg { display: inline-flex; background: #1b1b1b; border: 1px solid #2c2c2c; border-radius: 9px; padding: 2px; gap: 2px; }
+.seg button { padding: 4px 12px; border-radius: 7px; color: var(--muted); font-size: 13px; transition: background .2s, color .2s; }
+.seg button.on { background: #333; color: var(--text); }
+.stage { display: flex; justify-content: center; padding: 26px 20px 60px; }
+.holder { position: relative; }
+.device { border: 10px solid #2b2b2b; border-radius: 42px; background: var(--bg); overflow: hidden; position: absolute; top: 0; left: 0; box-shadow: 0 30px 80px rgba(0,0,0,.6); transform-origin: top left; }
+.device.ipad { border-radius: 28px; border-width: 14px; }
+.device.large { border: 1px solid #2b2b2b; border-radius: 12px; }
+.device.large::before { content: 'Remote mode on a PC · or the web app in a desktop browser'; position: absolute; top: -22px; left: 4px; font-size: 11px; color: #666; }
+
+/* ---------- the app frame ---------- */
+.app { position: absolute; inset: 0; display: flex; overflow: hidden; }
+.status { position: absolute; top: 0; left: 0; right: 0; height: 26px; display: flex; justify-content: space-between; padding: 6px 22px 0; font-size: 11.5px; font-weight: 600; z-index: 4; pointer-events: none; }
+.large .status, .phone-land .status { display: none; }
+.phone-land .main, .phone-land .side { padding-top: 0; }
+.phone-land .tabbar { padding-bottom: 6px; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-top: 26px; position: relative; overflow-x: clip; }
+.large .main { padding-top: 0; }
+.side { width: 216px; flex: none; background: var(--nav); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding-top: 26px; transition: margin-left .4s var(--ios); }
+.large .side { padding-top: 0; }
+.side.collapsed { margin-left: -216px; }
+.drawer { position: absolute; top: 0; bottom: 0; left: 0; width: 82%; max-width: 300px; z-index: 6; transform: translateX(-102%); transition: transform .4s var(--ios); }
+.drawer.open { transform: none; }
+.scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); z-index: 5; opacity: 0; pointer-events: none; transition: opacity .35s var(--ios); }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.side-top { display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px; height: var(--head); border-bottom: 1px solid var(--border); flex: none; }
+.pcsw { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; text-align: left; }
+.pcsw b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iconbtn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; color: var(--muted); transition: transform .18s var(--ios), background .2s, color .2s; flex: none; }
+.iconbtn:hover, .iconbtn.on { background: #2f2f2f; color: var(--text); }
+.iconbtn:active { transform: scale(.94); }
+.navrow { display: flex; align-items: center; gap: 11px; padding: 8px 12px; font-size: 13.5px; width: 100%; text-align: left; border-radius: 8px; }
+.navrow:hover { background: #2f2f2f; }
+.navrow.on { background: #333; }
+.navrow .i { color: var(--muted); }
+.navhead { font-size: 10.5px; letter-spacing: .08em; color: var(--muted); padding: 14px 12px 4px; text-transform: uppercase; display: flex; align-items: center; gap: 6px; }
+.side .grow { flex: 1; overflow: auto; padding: 6px; }
+.side .foot { border-top: 1px solid var(--border); padding: 8px 10px; display: flex; align-items: center; gap: 10px; }
+.avatar { width: 28px; height: 28px; border-radius: 50%; background: #3a3a3a; display: grid; place-items: center; font-weight: 600; font-size: 12px; flex: none; }
+.chatrow { padding: 6px 12px; font-size: 13px; color: #ddd; border-radius: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chatrow:hover { background: #2f2f2f; }
+
+/* header: on an iPad in landscape and on large screens its line meets the sidebar's (one straight +) */
+.app { --head: 54px; }
+.app.wide { --head: 61px; }
+.vhead { display: flex; align-items: center; gap: 6px; padding: 0 12px 0 6px; height: var(--head); border-bottom: 1px solid var(--border); flex: none; }
+.vhead .t { flex: 1; min-width: 0; }
+.vhead .t b { display: block; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vhead .t small { color: var(--muted); font-size: 11.5px; display: block; }
+.modesw { display: inline-flex; background: var(--deep); border: 1px solid var(--border); border-radius: 9px; padding: 2px; margin-right: 4px; }
+.modesw button { padding: 3px 10px; border-radius: 7px; font-size: 12px; color: var(--muted); }
+.modesw button.on { background: var(--accent); color: #fff; }
+
+/* the tab bar */
+.tabbar { display: flex; border-top: 1px solid var(--border); background: var(--nav); flex: none; padding: 4px 6px 16px; }
+.large .tabbar, .app.wide .tabbar { padding-bottom: 6px; }
+.tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0; font-size: 10.5px; color: var(--muted); border-radius: 9px; transition: color .2s, transform .18s var(--ios); }
+.tab.on { color: var(--accent); }
+.tab:active { transform: scale(.94); }
+.wide .tab { flex-direction: row; justify-content: center; gap: 6px; font-size: 12px; }
+
+/* page body */
+.page { flex: 1; min-height: 0; overflow: auto; }
+.page.enter { animation: enter .38s var(--ios); }
+@keyframes enter { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+.pad { padding: 16px; }
+.narrow { max-width: 720px; margin: 0 auto; }
+.secthead { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; display: flex; align-items: center; gap: 8px; }
+.secthead:first-child { margin-top: 0; }
+.secthead .aside { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11.5px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+.group { background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; min-height: 46px; }
+.group .row + .row { border-top: 1px solid var(--border); }
+.row .txt { flex: 1; min-width: 0; }
+.row .txt small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.row .val { color: var(--muted); font-size: 13px; }
+.row.link { cursor: pointer; }
+.row.link:hover { background: #353535; }
+.rowicon { width: 30px; height: 30px; border-radius: 8px; background: #3a3a3a; display: grid; place-items: center; flex: none; }
+.note { color: var(--muted); font-size: 12px; margin: 10px 2px; }
+
+/* controls */
+.btn { border: 1px solid var(--border); background: transparent; border-radius: 9px; padding: 6px 12px; font-size: 13px; transition: background .2s, transform .18s var(--ios); white-space: nowrap; }
+.btn:hover { background: #383838; }
+.btn:active { transform: scale(.97); }
+.btn.primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+.btn.sm { padding: 4px 10px; font-size: 12px; }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field > span { font-size: 12px; color: var(--muted); }
+select, input[type=text], input[type=number], input[type=password], input[type=search], textarea {
+  background: var(--deep); border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px; outline: 0; min-width: 0; width: 100%; }
+select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+textarea { resize: vertical; line-height: 1.55; }
+input[type=range] { width: 100%; accent-color: var(--accent); margin: 4px 0; }
+.sw { position: relative; width: 46px; height: 28px; flex: none; }
+.sw input { opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; position: absolute; z-index: 1; }
+.sw i { position: absolute; inset: 0; border-radius: 20px; background: #4a4a4a; transition: background .25s; }
+.sw i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: transform .35s var(--spring), width .2s; }
+.sw input:active + i::after { width: 30px; }
+.sw input:checked + i { background: var(--green); }
+.sw input:checked + i::after { transform: translateX(18px); }
+.sw input:checked:active + i::after { transform: translateX(12px); }
+.pseg { display: inline-flex; background: var(--deep); border: 1px solid var(--border); border-radius: 10px; padding: 2px; gap: 2px; flex-wrap: wrap; }
+.pseg button { padding: 5px 12px; border-radius: 8px; font-size: 12.5px; color: var(--muted); font-weight: 500; transition: background .2s, color .2s; }
+.pseg button.on { background: #3d3d3d; color: var(--text); }
+.pseg.caps button { font-size: 11.5px; letter-spacing: .04em; font-weight: 600; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 20px; font-size: 12px; color: var(--muted); background: var(--card); white-space: nowrap; }
+.chip.on { color: var(--text); border-color: #555; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; display: inline-block; }
+.dot.warn { background: var(--amber); } .dot.bad { background: var(--red); }
+.fold { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.fold .chev { transition: transform .25s var(--ios); display: inline-flex; }
+.fold.open .chev { transform: rotate(90deg); }
+.tag { font-size: 10.5px; padding: 1px 7px; border-radius: 10px; background: #3a3a3a; color: #ccc; }
+
+/* chat / code */
+.msgs { flex: 1; overflow: auto; padding: 16px 18px 8px; }
+.col { max-width: 720px; margin: 0 auto; }
+.user { margin-left: auto; max-width: 78%; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 9px 13px; margin-bottom: 16px; width: fit-content; }
+.reply p { margin: 0 0 11px; color: #e9e9e9; }
+.who-label { font-size: 10.5px; letter-spacing: .1em; color: var(--muted); margin: 4px 0 6px; }
+.tool { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+.tool .dot { width: 6px; height: 6px; }
+.box { margin: 0 14px 10px; max-width: 720px; align-self: center; width: calc(100% - 28px); background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 10px 12px 8px; }
+.box textarea { border: 0; background: transparent; padding: 2px; resize: none; height: 24px; }
+.box .ctl { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.box .ctl .grow { flex: 1; }
+.send { width: 34px; height: 34px; border-radius: 50%; background: var(--text); color: #111; display: grid; place-items: center; }
+.strip { display: flex; gap: 14px; padding: 5px 16px; font-size: 10.5px; color: var(--muted); border-bottom: 1px solid var(--border); flex: none; letter-spacing: .03em; }
+.strip b { color: var(--text); font-family: var(--mono); font-weight: 500; }
+.chatbody { display: flex; flex-direction: column; height: 100%; }
+.ws { width: 340px; border-left: 1px solid var(--border); background: var(--nav); display: flex; flex-direction: column; flex: none; }
+.term { flex: 1; margin: 10px; background: #111; border-radius: 10px; padding: 10px 12px; font: 12px/1.5 var(--mono); color: #bbb; overflow: auto; }
+
+/* ---------- Video Generation ---------- */
+/* one column on a phone and an iPad in portrait; two columns from 1000 px (iPad landscape, large screens), as the desktop tab */
+.vid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
+.vform, .vright, .card, .field { min-width: 0; }
+.vid.two { grid-template-columns: minmax(360px, 420px) minmax(0, 1fr); height: 100%; padding: 16px; }
+.vform { display: flex; flex-direction: column; overflow: hidden; }
+.vid.two .vform { height: 100%; }
+.vform .scroll { flex: 1; overflow: auto; }
+.vsec { padding: 14px 16px; }
+.vsec + .vsec { border-top: 1px solid var(--border); }
+.source { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.source .what { font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+.source .enc { font-size: 12.5px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source .where { margin-left: auto; font-size: 11.5px; color: var(--muted); border: 1px solid var(--border); border-radius: 20px; padding: 2px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 12px; }
+.files { background: var(--deep); border: 1px solid var(--border); border-radius: 10px; padding: 4px 0; }
+.file { display: flex; gap: 8px; padding: 4px 10px; font: 11.5px var(--mono); align-items: center; }
+.file .st { width: 14px; text-align: center; font-family: var(--font); } .file.ok .st { color: var(--green); } .file.miss .st { color: var(--red); }
+.file .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .sz { color: var(--muted); font-family: var(--font); white-space: nowrap; }
+.files .ffoot { display: flex; align-items: center; gap: 10px; padding: 8px 10px 4px; border-top: 1px solid var(--border); margin-top: 4px; font-size: 12px; }
+.files .ffoot .btn { margin-left: auto; }
+.callout { overflow-wrap: anywhere; display: flex; gap: 10px; align-items: flex-start; background: color-mix(in srgb, var(--amber) 10%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-top: 12px; }
+.modelnote { overflow-wrap: anywhere; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.prompt { background: var(--deep); border: 1px solid var(--border); border-radius: 12px; }
+.prompt:focus-within { border-color: var(--accent); }
+.prompt textarea { display: block; border: 0; background: transparent; border-radius: 12px; padding: 11px 13px; min-height: 150px; font-size: 14px; }
+.prompt .neg { min-height: 56px; font-size: 13px; border-top: 1px dashed var(--border); border-radius: 0 0 12px 12px; }
+.prompt .pbar { display: flex; align-items: center; gap: 12px; padding: 4px 13px 8px; font-size: 11.5px; color: var(--muted); }
+.prompt .pbar .grow { flex: 1; }
+.negtag { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 8px 13px 0; border-top: 1px dashed var(--border); }
+.drop { display: flex; align-items: center; gap: 12px; border: 1.5px dashed var(--border); border-radius: 12px; padding: 12px; cursor: pointer; transition: border-color .15s, background .15s; }
+.drop:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+.drop .icon { width: 42px; height: 42px; border-radius: 10px; background: var(--deep); display: grid; place-items: center; flex: none; color: var(--muted); }
+.drop.has { border-style: solid; cursor: default; }
+.thumb { width: 88px; height: 50px; border-radius: 8px; flex: none; background: linear-gradient(135deg, #5a3b2c, #1f2a3a 60%, #6b5130); }
+.drop .acts { margin-left: auto; display: flex; gap: 6px; }
+.shot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.shot .aspect { grid-column: 1 / -1; }
+.stepper { display: flex; align-items: center; background: var(--deep); border: 1px solid var(--border); border-radius: 10px; height: 36px; }
+.stepper button { width: 34px; height: 100%; color: var(--muted); font-size: 16px; }
+.stepper button:hover { color: var(--text); }
+.stepper input { border: 0; background: transparent; text-align: center; padding: 0; -moz-appearance: textfield; height: 100%; }
+.stepper input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.stepper .unit { color: var(--muted); font-size: 12px; padding-right: 6px; }
+.stepper.locked { opacity: .55; }
+.qhead { display: flex; align-items: baseline; gap: 8px; margin-top: 14px; }
+.qhead b { font-weight: 600; font-size: 13px; } .qhead .muted { font-size: 12px; }
+.meter { height: 5px; border-radius: 3px; background: var(--deep); overflow: hidden; margin-top: 6px; }
+.meter i { display: block; height: 100%; border-radius: 3px; transition: width .2s var(--ios), background .2s; }
+.meterline { font-size: 11.5px; color: var(--muted); margin-top: 5px; display: flex; gap: 6px; align-items: center; }
+.lookrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lookrow .summary { color: var(--muted); font-size: 12px; }
+.knob { display: grid; grid-template-columns: 130px 1fr 44px; gap: 10px; align-items: center; font-size: 12.5px; margin-top: 8px; }
+.knob span { color: var(--muted); } .knob output { text-align: right; font-variant-numeric: tabular-nums; }
+.opt { display: flex; gap: 12px; align-items: center; padding: 9px 0; }
+.opt + .opt, .opt + .sub, .sub + .opt { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.opt .txt { flex: 1; min-width: 0; } .opt .txt small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.sub { padding: 0 0 10px; display: grid; grid-template-columns: 110px 1fr; gap: 10px; align-items: center; font-size: 12.5px; }
+.sub > span { color: var(--muted); }
+.vfoot { border-top: 1px solid var(--border); padding: 12px 16px; display: flex; align-items: center; gap: 12px; background: var(--card); flex: none; }
+.vid:not(.two) .vform { overflow: visible; }
+.vid:not(.two) .vfoot { position: sticky; bottom: 0; border-radius: 0 0 14px 14px; z-index: 2; }
+.vfoot .vstatus { font-size: 12px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vfoot .gen { padding: 9px 22px; font-size: 14px; border-radius: 11px; display: inline-flex; gap: 8px; align-items: center; }
+.vfoot .gen:disabled { opacity: .5; cursor: default; }
+.vright { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+.vid.two .vright { height: 100%; overflow: auto; }
+.viewer { padding: 14px; }
+.screen { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #000; display: grid; place-items: center; }
+.screen .art { position: absolute; inset: 0; background: radial-gradient(ellipse at 55% 30%, #f1c27d55, transparent 45%), linear-gradient(160deg, #39465a, #141a24 55%, #4a2a22); }
+.screen .art::after { content: ''; position: absolute; left: 38%; top: 22%; width: 26%; height: 70%; border-radius: 40% 40% 10% 10%; background: linear-gradient(#7a2a22, #2a1412); opacity: .85; }
+.screen .ctl { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; display: flex; align-items: center; gap: 12px; background: linear-gradient(transparent, rgba(0,0,0,.65)); font-size: 12px; }
+.screen .track { flex: 1; height: 4px; border-radius: 2px; background: #ffffff40; position: relative; }
+.screen .track i { position: absolute; left: 0; top: 0; bottom: 0; width: 34%; background: #fff; border-radius: 2px; }
+.screen .busy { position: relative; z-index: 1; text-align: center; }
+.ring { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 10px; background: conic-gradient(var(--accent) 0 var(--p), #3a3a3a var(--p) 100%); display: grid; place-items: center; position: relative; }
+.ring::after { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #111; }
+.ring span { position: relative; z-index: 1; font-weight: 600; font-size: 13px; }
+.caption { margin: 12px 2px 0; font-size: 13px; color: #ddd; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.vmeta { display: flex; align-items: center; gap: 10px; margin: 8px 2px 0; font-size: 12px; color: var(--muted); }
+.vmeta .grow { flex: 1; }
+.shotsline { display: flex; gap: 6px; margin: 10px 2px 0; flex-wrap: wrap; }
+.gallery { padding: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.gitem { position: relative; aspect-ratio: 16 / 9; border-radius: 9px; overflow: hidden; border: 2px solid transparent; cursor: pointer; }
+.gitem.on { border-color: var(--accent); }
+.gitem .g { position: absolute; inset: 0; }
+.gitem .len { position: absolute; right: 6px; bottom: 5px; font-size: 10.5px; background: rgba(0,0,0,.6); padding: 0 6px; border-radius: 6px; }
+.gitem .split { position: absolute; left: 6px; bottom: 5px; font-size: 10.5px; background: rgba(0,0,0,.6); padding: 0 6px; border-radius: 6px; }
+
+/* images */
+.imgs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
+.imgs.two { grid-template-columns: minmax(340px, 400px) 1fr; }
+.ph { aspect-ratio: 1; border-radius: 9px; }
+/* files */
+.fl { display: grid; grid-template-columns: 200px 1fr; height: 100%; }
+.fl .places { border-right: 1px solid var(--border); padding: 10px 6px; }
+.frow { display: grid; grid-template-columns: 24px minmax(0, 1fr) 70px 70px; gap: 10px; padding: 7px 14px; font-size: 13px; align-items: center; border-bottom: 1px solid #2a2a2a; }
+.frow small { color: var(--muted); }
+/* system */
+.meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.mcard { background: var(--deep); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.mcard b { font-size: 20px; font-weight: 600; display: block; }
+.mcard .meter i { background: var(--accent); }
+/* usage */
+.heat { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; }
+.heat i { aspect-ratio: 1; border-radius: 3px; background: #2c2c2c; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+
+.notes { max-width: 980px; margin: 0 auto 50px; padding: 0 22px; color: #888; font-size: 12.5px; }
+.notes h2 { font-size: 13px; color: #ccc; margin: 18px 0 6px; }
+.notes li { margin: 3px 0; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>Web app · every screen</h1>
+  <div class="seg" id="devSeg">
+    <button data-dev="phonep">Phone portrait</button>
+    <button data-dev="phonel">Phone landscape</button>
+    <button data-dev="ipadp">iPad portrait</button>
+    <button data-dev="ipadl">iPad landscape</button>
+    <button data-dev="large" class="on">Large / Remote</button>
+  </div>
+  <label>Screen <select id="screenSel"></select></label>
+  <label id="vstateLbl">Video <span class="seg" id="vstateSeg">
+    <button data-v="ready" class="on">Ready</button><button data-v="rendering">Rendering</button><button data-v="setup">Setup needed</button><button data-v="empty">No videos yet</button>
+  </span></label>
+  <span class="hint">Click around: the sidebar, tabs, switches, segments, folds and the Video form's fields respond. Nothing is sent anywhere. Sample names only.</span>
+</div>
+
+<div class="stage"><div class="holder" id="holder"><div class="device large" id="device"></div></div></div>
+
+<div class="notes">
+  <h2>Video Generation on large screens (for approval)</h2>
+  <ul>
+    <li>On a large screen (Remote mode on a PC, a desktop browser) the tab is two columns like the desktop's: the form on the left in one card that scrolls on its own, with Generate always in view at its foot; the viewer on the right with the gallery under it.</li>
+    <li>On phones and iPads, in portrait and landscape, a Generation / Gallery switch sits at the right of the header, which stays in place. Gallery shows the thumbnails; tapping one opens it above them, tapping it again closes it. Generation is the form with the viewer under it (beside it on an iPad in landscape).</li>
+    <li>The form's order is the desktop's: the source line (model · encoder · where it renders) that opens to the model, text encoder, model note and files; the prompt with the negative prompt folded into its foot; the first frame (drop or click); Shot; Quality with the VRAM meter; Look (Fast, Balanced, Quality, Ultra and the steps); Options (Split, its Shot planner beneath it, Anime timing); Advanced (Seed).</li>
+    <li>Fixes for what broke: the prompt box is full width and 150 px tall from the start (it was a small square); fields have room (two per row at most, Aspect on its own row); every label sits with its field.</li>
+    <li>Nothing on a phone scrolls sideways, in portrait or landscape: long file names and model names shorten with … or wrap.</li>
+  </ul>
+  <h2>Every other screen</h2>
+  <ul>
+    <li>Look only, per the concepts rule: each screen keeps every feature and setting the app has today, shown here with sample values so spacing and wrapping can be checked at every size.</li>
+    <li>The sidebar is pinned on an iPad in landscape and on large screens, and slides over on smaller ones; its header line meets each page's header line.</li>
+  </ul>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const ICONS = {
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', side: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>', down: '<path d="M6 9l6 6 6-6"/>', right: '<path d="M9 6l6 6-6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>', code: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 9"/>',
+  video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>', spark: '<path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>', sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>', globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  brain: '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a3 3 0 0 0-3-1zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/>',
+  book: '<path d="M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', up: '<path d="M12 19V5M6 11l6-6 6 6"/>', layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+  power: '<path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/>', dl: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h0"/>', star: '<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>', chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>', palette: '<path d="M12 3a9 9 0 1 0 0 18c1 0 1.5-.7 1.5-1.5 0-1-1-1.3-1-2.3 0-.8.7-1.2 1.5-1.2H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7" r="1"/>',
+};
+const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
+const sw = (on, label = '') => `<label class="sw" aria-label="${label}"><input type="checkbox" ${on ? 'checked' : ''}><i></i></label>`;
+const pseg = (opts, on, cls = '', data = '') => `<div class="pseg ${cls}" ${data}>${opts.map(o => `<button data-val="${o.toLowerCase()}" class="${o.toLowerCase() === on ? 'on' : ''}">${o}</button>`).join('')}</div>`;
+const row = (title, sub, right = '', extra = '') => `<div class="row ${extra}"><div class="txt">${title}${sub ? `<small>${sub}</small>` : ''}</div>${right}</div>`;
+const link = (icon, title, sub, go) => `<div class="row link" data-go="${go}"><span class="rowicon">${ic(icon, 'sm')}</span><div class="txt">${title}${sub ? `<small>${sub}</small>` : ''}</div>${ic('right', 'sm muted')}</div>`;
+
+const DEVICES = { phonep: [390, 844], phonel: [844, 390], ipadp: [820, 1180], ipadl: [1180, 820], large: [1440, 900] };
+const SCREENS = [
+  ['chat', 'Chat'], ['code', 'Code'], ['images', 'Images'], ['videos', 'Video Generation'], ['skills', 'Skills'], ['files', 'Files'], ['browser', 'Browser'],
+  ['memory', 'Memory'], ['knowledge', 'Knowledge'], ['models', 'Models & Agents'], ['agent', 'Worker options'], ['remoteapi', 'Remote API'], ['system', 'System Monitoring'],
+  ['settings', 'Settings'], ['general', 'General'], ['appearance', 'Appearance'], ['plugins', 'Plugins'], ['voice', 'Voice'], ['usage', 'Usage & tokens'], ['about', 'About'],
+];
+const TITLES = Object.fromEntries(SCREENS);
+const S = { vview: 'gen', vsel: 0, vopen: false, dev: 'large', screen: 'videos', drawer: false, nav: true, vstate: 'ready', mode: 'remote',
+  v: { model: 'h3', seconds: 15, fps: 24, aspect: '16:9', mp: 1.0, look: 'quality', split: true, twos: false, src: false, neg: false, tune: false, adv: false, frame: true, planner: 'lead' } };
+
+/* --- the sidebar, as the app's drawer: PC switcher, New, Search, the folding sections, chats --- */
+function sideNav() {
+  const item = (icon, t, go) => `<button class="navrow ${S.screen === go ? 'on' : ''}" ${go ? `data-go="${go}"` : ''}>${ic(icon, 'sm')}${t}</button>`;
+  return `<div class="side-top"><button class="pcsw"><b>★ Studio PC</b>${ic('down', 'sm muted')}</button>${S.dev === 'ipadl' || S.dev === 'large' ? `<button class="iconbtn" data-act="nav" aria-label="Collapse the sidebar">${ic('side', 'sm')}</button>` : ''}</div>
+  <div class="grow">
+    ${item('plus', 'New', 'chat')}${item('search', 'Search', '')}
+    <div class="navhead">Model control ${ic('down', 'sm')}</div>
+    ${item('sliders', 'Model Settings', 'models')}${item('key', 'Remote API', 'remoteapi')}${item('power', 'Unload all models', '')}${item('layers', 'Start Strata', '')}${item('layers', 'Start Basalt', '')}
+    <div class="navhead">Creator suite ${ic('down', 'sm')}</div>
+    ${item('image', 'Images', 'images')}${item('video', 'Video Generation', 'videos')}${item('folder', 'Files', 'files')}
+    <div class="navhead">Intelligence lab ${ic('down', 'sm')}</div>
+    ${item('spark', 'Skills', 'skills')}${item('brain', 'Memory', 'memory')}${item('book', 'Knowledge', 'knowledge')}${item('cpu', 'System Monitoring', 'system')}
+    <div class="navhead">Chat ${ic('down', 'sm')}<span style="margin-left:auto">${ic('plus', 'sm')}</span></div>
+    <div class="chatrow">Plan the garden layout</div><div class="chatrow">Summarise the release notes</div><div class="chatrow">Recipe ideas for the week</div>
+    <div class="navhead">Code ${ic('down', 'sm')}<span style="margin-left:auto">${ic('plus', 'sm')}</span></div>
+    <div class="chatrow">Fix the login page</div><div class="chatrow">Add CSV export</div>
+  </div>
+  <div class="foot"><span class="avatar">A</span><span style="flex:1;font-size:13px;font-weight:600">Alex</span><button class="iconbtn" data-go="settings">${ic('gear', 'sm')}</button></div>`;
+}
+
+function head(title, sub, back = false, right = '') {
+  const pinned = (S.dev === 'ipadl' || S.dev === 'large') && S.nav;
+  const left = back ? `<button class="iconbtn" data-go="settings">${ic('back')}</button>` : pinned ? '' : `<button class="iconbtn" data-act="${S.dev === 'ipadl' || S.dev === 'large' ? 'nav' : 'drawer'}">${ic(S.dev === 'ipadl' || S.dev === 'large' ? 'side' : 'menu')}</button>`;
+  const mode = S.dev === 'large' ? `<span class="modesw">${['Local', 'Synced', 'Remote'].map(m => `<button data-mode="${m.toLowerCase()}" class="${S.mode === m.toLowerCase() ? 'on' : ''}">${m}</button>`).join('')}</span>` : '';
+  return `<div class="vhead">${left}<div class="t" style="${pinned && !back ? 'padding-left:10px' : ''}"><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}</div>${mode}${right}</div>`;
+}
+
+/* ---------- Video Generation ---------- */
+const MODELS = { ltx: 'LTX 2.5', unc: 'LTX 2.5 Uncensored (community merge, NSFW)', h3: 'MiniMax H3' };
+const ENCODERS = { ltx: ['Gemma 3 12B (LTX 2.5) (recommended)', 'Gemma 3 12B abliterated (community merge)'], unc: ['Gemma 3 12B abliterated (community merge) (recommended)', 'Gemma 3 12B (LTX 2.5)'], h3: ['Qwen3-VL 32B (MiniMax H3) (recommended)'] };
+const H3STEPS = { fast: 'Turbo LoRA · 4 steps', balanced: 'Turbo LoRA · 8 steps', quality: 'Turbo LoRA · 12 steps', ultra: '20 steps' };
+const KNOBS = { fast: [0.7, 18], balanced: [0.85, 13], quality: [1.0, 8], ultra: [1.0, 8] };
+const h3Frames = s => { const f = Math.max(5, Math.round(s * 24)); return f + (5 - f % 17 + 17) % 17; };
+function vram() {
+  const v = S.v, sec = v.split && v.seconds >= 10 ? 6 : v.seconds;
+  const gb = v.model === 'h3' ? 9 + 0.023 * v.mp * h3Frames(sec) : 6.5 + 0.0105 * v.mp * sec * v.fps;
+  const total = 16, band = gb <= total * 0.8 ? 'ok' : gb <= total ? 'warn' : 'bad';
+  return { gb, total, band, perShot: v.split && v.seconds >= 10 };
+}
+const size = mp => { const [a, b] = S.v.aspect.split(':').map(Number); const h = Math.round(Math.sqrt(mp * 1e6 * b / a) / 32) * 32; return `${Math.round(h * a / b / 32) * 32}×${h}`; };
+
+function videoForm() {
+  const v = S.v, ready = S.vstate !== 'setup', h3 = v.model === 'h3', r = vram();
+  const color = { ok: 'var(--green)', warn: 'var(--amber)', bad: 'var(--red)' }[r.band];
+  const max = v.split ? 30 : 20;
+  const files = h3 ? [['minimax_h3_fl2va_pruned_int8_convrot.safetensors', '19.5 GB', 1], ['qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', '14.6 GB', 1], ['minimax_h3_video_vae_int8_convrot.safetensors', '2.6 GB', 1],
+    ['minimax_h3_audio_vae_fp32.safetensors', '0.6 GB', 1], ['minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', '1.8 GB', 1], ['minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors', '1.8 GB', ready ? 1 : 0],
+    ...(v.split ? [['minimax_h3_ref2va_pruned_int8_convrot.safetensors', '19.5 GB', 1], ['minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors', '1.8 GB', 1]] : [])]
+    : [['ltx-2.5-distilled.safetensors', '21.8 GB', 1], ['gemma_3_12b_it_fp8.safetensors', '12.9 GB', 1], ['ltx-2.5-video-vae.safetensors', '1.6 GB', 1], ['ltx-2.5-audio-vae.safetensors', '0.4 GB', ready ? 1 : 0]];
+  const missing = files.filter(f => !f[2]);
+  const note = h3 ? 'MiniMax H3 Community License: not for use in the US, EU, UK or South Korea; commercial products must show "MiniMax H3". H3 renders at 24 fps with no negative prompt; Fast, Balanced and Quality run turbo LoRAs at 4, 8 and 12 steps, Ultra 20 steps without one.'
+    : v.model === 'unc' ? 'A community merge with an NSFW LoRA and an 8-step distill baked in.' : '';
+  return `<div class="card vform">
+  <div class="scroll">
+    <div class="vsec">
+      <div class="source" data-act="src"><span class="dot ${ready ? '' : 'warn'}"></span><span class="what">${MODELS[v.model].replace(' (community merge, NSFW)', '')}</span><span class="muted enc">· ${ENCODERS[v.model][0].replace(/ \(.*/, '')}</span>
+        <span class="where">${S.mode === 'remote' ? 'Studio PC · ' : 'This PC · '}${ready ? 'ready' : 'setup needed'}</span><span class="muted" style="display:inline-flex;transition:transform .25s;${v.src || !ready ? 'transform:rotate(90deg)' : ''}">${ic('right', 'sm')}</span></div>
+      ${!ready ? `<div class="callout"><span class="dot warn" style="margin-top:6px"></span><div style="flex:1">${missing.length} model file${missing.length === 1 ? '' : 's'} to download (${missing.length * 1.8} GB). Generate turns on when ${missing.length === 1 ? 'it is' : 'they are'} there.<div style="margin-top:8px"><button class="btn primary sm">Download the models</button></div></div></div>` : ''}
+      <div class="setup" ${v.src || !ready ? '' : 'hidden'}>
+        <label class="field"><span>Video model</span><select data-v="model">${Object.entries(MODELS).map(([k, n]) => `<option value="${k}" ${k === v.model ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="field"><span>Text encoder</span><select>${ENCODERS[v.model].map(e => `<option>${e}</option>`).join('')}</select></label>
+        ${note ? `<div class="modelnote">${note}</div>` : ''}
+        <div class="field"><span>Model files <span class="muted">· ComfyUI on ${S.mode === 'remote' ? 'Studio PC' : 'this PC'}</span></span><div class="files">${files.map(f => `<div class="file ${f[2] ? 'ok' : 'miss'}"><span class="st">${f[2] ? '✓' : '✕'}</span><span class="nm" title="${f[0]}">${f[0]}</span><span class="sz">${f[1]}</span></div>`).join('')}
+          <div class="ffoot"><span class="muted">${missing.length ? `${missing.length} missing` : 'All here'}</span>${missing.length ? '<button class="btn sm">Download missing</button>' : ''}</div></div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm">Add Sage Attention</button><button class="btn sm">Hugging Face token…</button></div>
+      </div>
+    </div>
+    <div class="vsec">
+      <div class="secthead">Prompt <span class="aside">${v.model === 'h3' ? '' : ''}</span></div>
+      <div class="prompt">
+        <textarea aria-label="What to film">Anime dark-fantasy cinematic action sequence. The rugged warrior in the tattered red cloak, crouching in the rainy stone ruins, grips his sword and raises it straight above his head. Directly above the blade, a small spark of crackling golden-blue energy ignites and rapidly expands into a colossal, blinding sphere of lightning and plasma. The camera rapidly zooms out to emphasize its scale against the ruins.</textarea>
+        ${v.neg && !h3 ? `<div class="negtag">Negative</div><textarea class="neg" aria-label="What to leave out">3D render, CGI, photorealistic, blurry, distorted face, extra fingers, warping, flicker, morphing</textarea>` : ''}
+        <div class="pbar">${h3 ? '<span>No negative prompt with MiniMax H3</span>' : `<button class="fold ${v.neg ? 'open' : ''}" data-act="neg" style="font-size:11.5px;padding:0"><span class="chev">${ic('right', 'sm')}</span>Negative prompt · 9 terms</button>`}<span class="grow"></span><span>64 words</span></div>
+      </div>
+    </div>
+    <div class="vsec">
+      <div class="secthead">First frame <span class="aside">optional · text to video without one</span></div>
+      ${v.frame ? `<div class="drop has"><span class="thumb"></span><div style="min-width:0"><div style="font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">warrior.webp</div><div class="muted" style="font-size:11.5px">1920×1080 · shape kept</div></div><div class="acts"><button class="btn sm">Replace</button><button class="iconbtn" data-act="noframe" aria-label="Remove the first frame">${ic('x', 'sm')}</button></div></div>`
+        : `<div class="drop" data-act="frame"><span class="icon">${ic('image')}</span><div><div style="font-weight:500;font-size:13px">Drop a picture, or tap to browse</div><div class="muted" style="font-size:11.5px">PNG, JPG or WebP</div></div></div>`}
+    </div>
+    <div class="vsec">
+      <div class="secthead">Shot</div>
+      <div class="shot">
+        <div class="field"><span>Duration</span><div class="stepper"><button data-act="sec-">−</button><input type="number" value="${v.seconds}" data-v="seconds"><span class="unit">s</span><button data-act="sec+">+</button></div></div>
+        <div class="field"><span>Frame rate${h3 ? ' · 24 with H3' : ''}</span><div class="stepper ${h3 ? 'locked' : ''}"><button ${h3 ? 'disabled' : ''}>−</button><input type="number" value="${h3 ? 24 : v.fps}" ${h3 ? 'disabled' : ''}><span class="unit">fps</span><button ${h3 ? 'disabled' : ''}>+</button></div></div>
+        <div class="field aspect"><span>Aspect${v.frame ? ' · from the picture' : ''}</span>${pseg(['16:9', '9:16', '1:1'], v.aspect, '', `data-pick="aspect" ${v.frame ? 'style="opacity:.5;pointer-events:none"' : ''}`)}</div>
+      </div>
+      <div class="muted" style="font-size:11.5px;margin-top:6px">${v.seconds} s${v.split && v.seconds >= 6 ? ' · planned as shots of 5–6 s' : ''} · up to ${max} s${v.split ? ' with shots' : ''}</div>
+      <div class="qhead"><b>Quality</b><span class="muted">${v.mp.toFixed(2)} MP · about ${size(v.mp)}</span></div>
+      <input type="range" min="0.25" max="2" step="0.05" value="${v.mp}" data-v="mp" aria-label="Quality in megapixels">
+      <div class="meter"><i style="width:${Math.min(100, r.gb / r.total * 100)}%;background:${color}"></i></div>
+      <div class="meterline"><span class="dot ${r.band === 'ok' ? '' : r.band}" style="width:7px;height:7px"></span>≈ ${r.gb.toFixed(1)} GB of ${r.total} GB VRAM${r.perShot ? ' · per shot' : ''}${r.band === 'bad' ? ' · likely to run out of GPU memory: lower Quality or Duration' : r.band === 'warn' ? ' · close to the limit' : ''}</div>
+    </div>
+    <div class="vsec">
+      <div class="secthead">Look</div>
+      <div class="lookrow">${pseg(['Fast', 'Balanced', 'Quality', 'Ultra'], v.look, 'caps', 'data-pick="look"')}<span class="summary">${h3 ? H3STEPS[v.look] : `Strength ${KNOBS[v.look][0].toFixed(2)} · Compression ${KNOBS[v.look][1]} %`}</span></div>
+      ${h3 ? '' : `<button class="fold ${v.tune ? 'open' : ''}" data-act="tune" style="margin-top:8px"><span class="chev">${ic('right', 'sm')}</span>Fine-tune</button>
+      <div ${v.tune ? '' : 'hidden'}><div class="knob"><span>First frame strength</span><input type="range" min="0.5" max="1" step="0.05" value="${KNOBS[v.look][0]}"><output>${KNOBS[v.look][0].toFixed(2)}</output></div>
+        <div class="knob"><span>Compression</span><input type="range" min="0" max="100" value="${KNOBS[v.look][1]}"><output>${KNOBS[v.look][1]} %</output></div></div>`}
+    </div>
+    <div class="vsec">
+      <div class="secthead">Options</div>
+      <div class="opt"><div class="txt">Split long videos into shots<small>10 s or more, or more than 3 beats: shots chained and joined. Up to 30 s.</small></div><label class="sw"><input type="checkbox" data-v="split" ${v.split ? 'checked' : ''}><i></i></label></div>
+      ${v.split ? `<div class="sub"><span>Shot planner</span><select data-v="planner"><option value="lead" ${v.planner === 'lead' ? 'selected' : ''}>Lead (default)</option><option>Reviewer</option><option>Implementer</option><option>DeepSeek V4 Flash</option></select></div>` : ''}
+      <div class="opt"><div class="txt">Anime timing (on 2s)<small>Every other frame held for two: 12 drawings a second. Sound unchanged.</small></div><label class="sw"><input type="checkbox" data-v="twos" ${v.twos ? 'checked' : ''}><i></i></label></div>
+      <button class="fold ${v.adv ? 'open' : ''}" data-act="adv" style="margin-top:6px"><span class="chev">${ic('right', 'sm')}</span>Advanced</button>
+      <div ${v.adv ? '' : 'hidden'} style="margin-top:8px"><label class="field"><span>Seed</span><input type="text" placeholder="Empty: random"></label></div>
+    </div>
+  </div>
+  <div class="vfoot"><span class="vstatus">${S.vstate === 'rendering' ? 'Shot 2 of 3 · Sampling · step 7/12' : !ready ? `1 model file is missing: ${missing[0]?.[0] || ''}` : v.split ? `${v.seconds} s as shots · ${MODELS[v.model].split(' (')[0]}` : `${v.seconds} s · ${MODELS[v.model].split(' (')[0]}`}</span>
+    ${S.vstate === 'rendering' ? '<button class="btn">Cancel</button>' : `<button class="btn primary gen" ${ready ? '' : 'disabled'}>${ic('video', 'sm')}Generate</button>`}</div>
+</div>`;
+}
+const GRADS = ['linear-gradient(160deg,#39465a,#141a24 55%,#4a2a22)', 'linear-gradient(160deg,#5a4630,#1a1410 60%,#2a3a4a)', 'linear-gradient(160deg,#2d3b52,#0f141c 55%,#7a4a22)',
+    'linear-gradient(160deg,#e3a26b,#3a4a6a 60%,#1a1f2e)', 'linear-gradient(160deg,#41524a,#14201a 60%,#2a1a14)', 'linear-gradient(160deg,#6a3a3a,#1a1414 60%,#3a3a5a)', 'linear-gradient(160deg,#3a3f5a,#111 60%,#5a3a22)'];
+const LENS = [15, 15, 15, 6, 10, 6, 5];
+function galleryCard() {
+  const empty = S.vstate === 'empty';
+  return `<div class="card gallery"><div class="secthead">Gallery <span class="aside">${empty ? 0 : GRADS.length}</span></div>
+    ${empty ? '<div class="muted" style="font-size:13px;padding:10px 0">No videos yet.</div>' : `<div class="grid">${GRADS.map((g, k) => `<div class="gitem ${k === S.vsel ? 'on' : ''}" data-gsel="${k}"><div class="g" style="background:${g}"></div>${k < 3 ? '<span class="split">3 shots</span>' : ''}<span class="len">${LENS[k]} s</span></div>`).join('')}</div>`}</div>`;
+}
+function videoRight(withGallery = true) {
+  const empty = S.vstate === 'empty';
+  const G = GRADS;
+  const screen = S.vstate === 'rendering' ? `<div class="screen"><div class="art" style="filter:blur(8px) brightness(.5)"></div><div class="busy"><div class="ring" style="--p:58%"><span>58%</span></div><div style="font-size:13px">Shot 2 of 3 · Sampling</div><div class="muted" style="font-size:12px">A video needs the whole GPU: chat models are unloaded while it renders and come back after.</div></div></div>`
+    : empty ? `<div class="screen"><div class="muted" style="text-align:center;font-size:13px">${ic('video')}<br>Your video shows here</div></div>`
+    : `<div class="screen"><div class="art" style="background:${GRADS[S.vsel]}"></div><div class="ctl">${ic('play', 'sm')}<span>0:05 / 0:15</span><span class="track"><i></i></span>${ic('dl', 'sm')}</div></div>`;
+  return `<div class="vright">
+    <div class="card viewer">${screen}
+      ${empty || S.vstate === 'rendering' ? '' : `<div class="caption">Anime dark-fantasy cinematic action sequence. The rugged warrior in the tattered red cloak, crouching in the rainy stone ruins, grips his sword and raises it straight above his head…</div>
+      <div class="vmeta"><span>15 s · 24 fps · MiniMax H3 · Quality · seed 216216641316358</span><span class="grow"></span><button class="iconbtn" aria-label="Download">${ic('dl', 'sm')}</button><button class="iconbtn" aria-label="Delete">${ic('x', 'sm')}</button></div>
+      <div class="shotsline"><span class="chip">Shot 1 · 5 s</span><span class="chip">Shot 2 · 5 s</span><span class="chip">Shot 3 · 5 s</span><span class="chip">Planned by Lead</span></div>`}
+    </div>
+    ${withGallery ? galleryCard() : ''}</div>`;
+}
+function videos(w) {
+  // a large screen shows everything at once; phones and iPads swap between the form and the gallery from the header
+  const big = S.dev === 'large', two = w >= 900;
+  const tog = big ? '' : `<span class="modesw">${[['gen', 'Generation'], ['gallery', 'Gallery']].map(([k, t]) => `<button data-vview="${k}" class="${S.vview === k ? 'on' : ''}">${t}</button>`).join('')}</span>`;
+  const body = big ? `<div class="vid two">${videoForm()}${videoRight()}</div>`
+    : S.vview === 'gallery' ? `<div class="vid">${S.vopen && S.vstate !== 'empty' ? videoRight(false) : ''}${galleryCard()}</div>`
+    : `<div class="vid ${two ? 'two' : ''}">${videoForm()}${videoRight(false)}</div>`;
+  return head('Video Generation', S.mode === 'remote' ? 'Studio PC' : 'This PC', false, tog) + `<div class="page">${body}</div>`;
+}
+
+/* ---------- the other screens (sample content, every setting) ---------- */
+function chat(w) {
+  const ws = w >= 1000;
+  return head('Plan the garden layout', 'Lead · Muse Glimmer 30B', false, `<button class="iconbtn">${ic('globe', 'sm')}</button><button class="iconbtn">${ic('brain', 'sm')}</button><span class="chip" style="padding:2px 8px">12%</span><button class="iconbtn">${ic('menu', 'sm')}</button>`) +
+  `<div style="flex:1;min-height:0;display:flex"><div class="chatbody" style="flex:1;min-width:0"><div class="msgs"><div class="col">
+    <div class="user">Help me plan a small vegetable garden for a sunny 4 × 3 m plot.</div>
+    <div class="who-label">LEAD</div><div class="tool"><span class="dot"></span>Searched the web · 6 results</div>
+    <div class="reply"><p>Here is a layout that keeps the tall plants on the north side so they don't shade the rest, with a path down the middle so every bed can be reached without stepping on the soil.</p><p>Start with three 1.2 m beds: tomatoes and beans at the back, then peppers and courgettes, then lettuce, radishes and herbs at the front.</p></div>
+    <div class="muted" style="font-size:11px;margin-bottom:16px">31 tok/s · 412 tokens · 2 sources</div></div></div>
+    <div class="box"><textarea placeholder="Ask anything"></textarea><div class="ctl">
+      <button class="iconbtn">${ic('plus', 'sm')}</button><span class="chip on">Lead ${ic('down', 'sm')}</span><span class="chip">Vision</span><span class="chip">Research</span><span class="chip">Effort: Default</span><span class="chip">${ic('image', 'sm')} Img · Video</span>
+      <span class="grow"></span><button class="iconbtn">${ic('cam', 'sm')}</button><button class="iconbtn">${ic('mic', 'sm')}</button><button class="send">${ic('up', 'sm')}</button></div></div></div>
+    ${ws ? `<aside class="ws"><div class="vhead" style="padding-left:12px">${pseg(['Files', 'Browser', 'Terminal'], 'files')}</div><div style="padding:8px">${['notes.md', 'garden-plan.png', 'seeds.csv'].map(f => `<div class="frow" style="grid-template-columns:20px 1fr"><span class="muted">${ic('file', 'sm')}</span>${f}</div>`).join('')}</div></aside>` : ''}</div>`;
+}
+function code(w) {
+  const ws = w >= 1000;
+  return head('Fix the login page', 'D:\\Projects\\shop · Lead + Reviewer', false, `<button class="btn sm primary">Start project</button><button class="iconbtn">${ic('menu', 'sm')}</button>`) +
+  `<div class="strip">TASK <b>Fix the login page</b> TASK TIME <b>00:14:32</b> TURN <b>00:01:05</b></div>
+  <div style="flex:1;min-height:0;display:flex"><div class="chatbody" style="flex:1;min-width:0"><div class="msgs"><div class="col">
+    <div class="user">The login form submits twice when you press Enter.</div>
+    <div class="who-label">LEAD</div><div class="tool"><span class="dot"></span>Read src/login.js</div><div class="tool"><span class="dot"></span>Edited src/login.js · +3 −1</div><div class="tool"><span class="dot"></span>Ran npm test · 42 passed</div>
+    <div class="reply"><p>The submit handler was attached twice. It now runs once and the test for it passes.</p></div></div></div>
+    <div class="box" style="border-radius:12px 12px 0 0;margin-bottom:0;padding:6px 12px"><div class="muted" style="font-size:12px">To-do · 2 of 3 done</div></div>
+    <div class="box" style="border-top-left-radius:0;border-top-right-radius:0"><textarea placeholder="Ask anything"></textarea><div class="ctl"><button class="iconbtn">${ic('plus', 'sm')}</button><span class="chip on">Lead</span><span class="chip">Effort: High</span><span class="grow"></span><button class="iconbtn">${ic('mic', 'sm')}</button><button class="send">${ic('up', 'sm')}</button></div></div></div>
+    ${ws ? `<aside class="ws"><div class="vhead" style="padding-left:12px">${pseg(['Files', 'Browser', 'Terminal'], 'terminal')}</div><div class="term">PS D:\\Projects\\shop&gt; npm test<br>&gt; 42 passing (1.8 s)<br>PS D:\\Projects\\shop&gt; _</div></aside>` : ''}</div>`;
+}
+function images(w) {
+  const two = w >= 1000;
+  return head('Images', 'Studio PC') + `<div class="page"><div class="imgs ${two ? 'two' : ''}"><div class="card pad">
+    <div class="secthead">Prompt</div><textarea style="min-height:110px">A cozy reading nook by a rainy window, warm lamp light, watercolor style</textarea>
+    <label class="field" style="margin-top:10px"><span>Negative prompt</span><input type="text" placeholder="What to leave out"></label>
+    <div class="shot" style="margin-top:12px"><label class="field"><span>Model</span><select><option>Qwen-Image</option><option>FLUX.1 dev</option><option>Z-Image Turbo</option></select></label><label class="field"><span>Quant</span><select><option>Q8_0</option><option>Q4_K_M</option></select></label></div>
+    <div class="secthead">Aspect ratio</div>${pseg(['1:1', '4:3', '3:2', '16:9', 'Custom'], '4:3')}
+    <div class="shot" style="margin-top:10px"><label class="field"><span>Width</span><input type="number" value="1152"></label><label class="field"><span>Height</span><input type="number" value="864"></label>
+      <label class="field"><span>Images</span><input type="number" value="2"></label><label class="field"><span>Steps</span><input type="number" value="8"></label><label class="field"><span>Guidance</span><input type="number" value="1"></label><label class="field"><span>Seed</span><input type="text" placeholder="Empty: random"></label></div>
+    <div class="opt" style="margin-top:6px"><div class="txt">Turbo LoRA<small>A few steps at guidance 1. Off: the model's own steps, guidance and negative prompt (slower).</small></div>${sw(true)}</div>
+    <div class="knob"><span>Strength</span><input type="range" value="80"><output>0.80</output></div>
+    <div class="opt"><div class="txt">Low VRAM<small>One model on the GPU at a time. Slower to load; needed when the models together are bigger than the GPU.</small></div>${sw(false)}</div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" style="flex:1">Generate</button><button class="btn">Cancel</button></div></div>
+    <div class="card pad"><div class="secthead">Gallery <span class="aside">${pseg(['Fit', 'Full size'], 'fit')}</span></div><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr))">${['#6a5a3a', '#3a4a6a', '#5a3a4a', '#3a5a4a', '#4a3a6a', '#6a4a3a'].map(c => `<div class="ph" style="background:linear-gradient(135deg,${c},#1a1a1a)"></div>`).join('')}</div></div></div></div>`;
+}
+function skills() {
+  const sk = [['brainstorm', 'Turns an idea into a design before building', 1, 0], ['release-notes', 'Writes release notes from the commits', 0, 0], ['image', 'Generates images on the PC', 1, 1], ['summarise', 'Short summaries of long pages', 0, 1]];
+  return head('Skills', 'A skill that is on goes with every message', false, `<button class="iconbtn" aria-label="New skill">${ic('plus')}</button>`) + `<div class="page pad"><div class="narrow">
+    <div class="note" style="margin-top:0">A skill that is on goes with every message; /name in a message sends one that is off.</div>
+    <div class="secthead">Your skills</div><div class="group">${sk.filter(s => !s[3]).map(s => row(`<b style="font-weight:500">/${s[0]}</b> ${ic('star', 'sm muted')}`, s[1], sw(s[2]), 'link')).join('')}</div>
+    <div class="secthead">Built in</div><div class="group">${sk.filter(s => s[3]).map(s => row(`<b style="font-weight:500">/${s[0]}</b> <span class="tag">Built in</span>`, s[1], sw(s[2]))).join('')}</div></div></div>`;
+}
+function files(w) {
+  const two = w >= 760;
+  const rows = [['folder', 'Documents', '—', 'Today'], ['folder', 'Projects', '—', 'Yesterday'], ['image', 'garden-plan.png', '1.2 MB', 'Today'], ['file', 'notes.md', '4 KB', 'Mon'], ['file', 'seeds.csv', '2 KB', 'Mon'], ['video', 'warrior.mp4', '14.8 MB', 'Today']];
+  return head('Files', 'D:\\Shared', false, `<button class="btn sm">Upload</button><button class="btn sm">New folder</button>`) +
+  `<div style="display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);align-items:center"><button class="iconbtn">${ic('back', 'sm')}</button><button class="iconbtn" style="transform:scaleX(-1)">${ic('back', 'sm')}</button><button class="iconbtn">${ic('up', 'sm')}</button><input type="search" placeholder="Search this folder" style="flex:1;padding:6px 10px">${pseg(['Details', 'List', 'Thumbnails'], 'details')}</div>
+  <div class="page"><div class="${two ? 'fl' : ''}">${two ? `<div class="places"><div class="navhead">Places</div>${['Desktop', 'Documents', 'Downloads', 'Pictures', 'D:\\Shared'].map(p => `<div class="navrow">${ic('folder', 'sm')}${p}</div>`).join('')}</div>` : ''}
+  <div><div class="frow" style="color:var(--muted);font-size:11.5px"><span></span>NAME<span>SIZE</span><span>MODIFIED</span></div>${rows.map(r => `<div class="frow"><span class="muted">${ic(r[0], 'sm')}</span>${r[1]}<small>${r[2]}</small><small>${r[3]}</small></div>`).join('')}</div></div></div>`;
+}
+function browser() {
+  return head('Browser', "The PC's browser", false, `<button class="iconbtn">${ic('menu', 'sm')}</button>`) + `<div style="display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);align-items:center"><button class="iconbtn">${ic('back', 'sm')}</button><button class="iconbtn" style="transform:scaleX(-1)">${ic('back', 'sm')}</button><input type="text" value="https://example.com/garden-guide" style="flex:1;padding:6px 10px"><button class="chip on">Following the model</button></div>
+  <div class="page" style="display:grid;place-items:center;background:#f4f4f4;color:#333"><div style="max-width:520px;padding:30px"><h2 style="margin:0 0 8px">A beginner's garden guide</h2><p>Sample page the model is reading. Taps, typing and keys go to the PC's browser as your own input.</p></div></div>
+  <div style="display:flex;gap:10px;padding:8px 14px;border-top:1px solid var(--border);align-items:center;font-size:12.5px"><span class="txt" style="flex:1">Let the model use mouse and keyboard<small class="muted" style="display:block">Its own pointer and keys; yours stay free.</small></span>${sw(true)}<button class="btn sm">⌨ Keyboard</button></div>`;
+}
+function memory() {
+  return head('Memory', 'This PC') + `<div class="page pad"><div class="narrow">
+    <div class="note" style="margin-top:0">What local models remember about you on this PC. Used in chat with models on this PC only; never sent to hosted models.</div>
+    <div class="group">${row('Use memory in chats', '', sw(true))}</div>
+    <div style="display:flex;gap:8px;margin-top:14px"><select style="width:110px"><option>fact</option><option>preference</option><option>instruction</option></select><input type="text" placeholder="Something to remember"><button class="btn primary">Add</button></div>
+    <div class="secthead">3 items</div><div class="group">${[['preference', 'Prefers metric units'], ['fact', 'Grows vegetables on a 4 × 3 m plot'], ['instruction', 'Keep answers short unless asked']].map(([k, t]) => row(t, k, `<button class="iconbtn">${ic('x', 'sm')}</button>`)).join('')}</div></div></div>`;
+}
+function knowledge() {
+  return head('Knowledge', 'Feeds you follow') + `<div class="page pad"><div class="narrow">
+    <div class="note" style="margin-top:0">What the feeds you follow said, fetched every 24 hours or when you press Fetch now. Local models can quote it in chat, with its source and date.</div>
+    <div class="secthead">Feeds <span class="aside"><button class="btn sm">Fetch now</button></span></div>
+    <div class="group">${row('Gardening weekly', 'https://example.com/feed · 2 h ago', `<button class="iconbtn">${ic('x', 'sm')}</button>`)}${row('Tech news', 'https://example.org/rss · 2 h ago', `<button class="iconbtn">${ic('x', 'sm')}</button>`)}</div>
+    <div style="display:flex;gap:8px;margin-top:10px"><input type="text" placeholder="A feed (RSS or Atom) or web page address"><button class="btn">Add URL</button></div>
+    <div class="secthead">Claims, newest first</div><input type="search" placeholder="Words to look for; empty shows the newest">
+    <div class="group" style="margin-top:10px">${row('Tomatoes need 6–8 hours of sun a day', 'Gardening weekly · 29 Dec')}${row('A new open model tops the coding benchmark', 'Tech news · 28 Dec')}</div></div></div>`;
+}
+function models() {
+  const w = [['Lead', 'Muse Glimmer 30B · Q4_K_M', 'Local', 1], ['Reviewer', 'Qwen 4 14B · Q6_K', 'Primary PC', 1], ['Implementer', 'DeepSeek V4 Flash', 'Remote API', 1], ['Research', 'Gemma 4 12B · Q8_0', 'Local', 0]];
+  return head('Models & Agents', 'Workers and their models', true) + `<div class="page pad"><div class="narrow">
+    <div class="secthead">Workers <span class="aside">The switch shows a worker in Chat.</span></div><div class="group">${w.map(x => `<div class="row link" data-go="agent"><span class="rowicon">${ic('layers', 'sm')}</span><div class="txt">${x[0]} <span class="tag">${x[2]}</span><small>${x[1]}</small></div>${sw(x[3])}</div>`).join('')}</div>
+    <button class="btn" style="margin-top:10px">${ic('plus', 'sm')} Add worker</button>
+    <div class="secthead">Loading</div><div class="group">${row('Keep models loaded', '', sw(true))}${row('Several models at once', '', `<select style="width:auto"><option>If they fit the GPU</option><option>Never</option><option>Load anyway</option></select>`)}${row('Share models with my other PCs', 'For the app on your other PCs', sw(true))}${row('Unload all models', '', '<button class="btn sm">Unload</button>')}</div></div></div>`;
+}
+function agent() {
+  return `<div class="vhead"><button class="iconbtn" data-go="models">${ic('back')}</button><div class="t"><b>Lead</b><small>Worker options</small></div><button class="btn sm">Presets</button><button class="btn sm primary">Save</button></div><div class="page pad"><div class="narrow">
+    <div class="secthead">Model source</div>${pseg(['Local', 'Primary PC', 'Remote API'], 'local')}
+    <div class="secthead">Model</div><div class="group">${row('Muse Glimmer 30B', 'Quantization Q4_K_M · vision capable', '<button class="btn sm">Choose a model</button>')}</div>
+    <div class="card pad" style="margin-top:10px"><div style="display:flex;justify-content:space-between;font-size:12px"><span>GPU estimate</span><span class="muted">13.1 of 16 GB</span></div><div class="meter"><i style="width:82%;background:var(--amber)"></i></div><div class="muted" style="font-size:11.5px;margin-top:6px">Weights 9.8 · KV cache 2.4 · Compute 0.9 GB</div></div>
+    <div class="secthead">Settings</div><div class="group">${row('Context length', 'Tokens', '<input type="number" value="32768" style="width:110px">')}${row('Purpose', '', `<select style="width:auto"><option>Chat</option><option>Coding</option></select>`)}${row('Vision', 'On: pictures are read when sent', sw(true))}${row('Uncensored', '', sw(false))}</div>
+    <div class="secthead">System prompt (chat)</div><textarea style="min-height:90px">You are a helpful assistant.</textarea>
+    <button class="fold" style="margin-top:12px"><span class="chev">${ic('right', 'sm')}</span>Advanced settings · Sampling, Output, Memory, Speed, Server</button></div></div>`;
+}
+function remoteapi() {
+  return head('Remote API', 'Run a worker on a service', true) + `<div class="page pad"><div class="narrow">
+    <div class="secthead">Service</div><div class="group">${row('Service', '', `<select style="width:auto"><option>OpenRouter</option><option>DeepSeek</option><option>Custom</option></select>`)}${row('Base URL', '', '<input type="text" value="https://openrouter.ai/api/v1" style="width:260px">')}${row('Model id', '', '<input type="text" value="deepseek/deepseek-v4-flash" style="width:260px">')}</div>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn">Load models</button><input type="search" placeholder="Name or id"></div>
+    <div class="secthead">Providers <span class="aside">input / output per 1M</span></div><div class="group">${row('DeepSeek', '$0.14 / $0.28', '<input type="checkbox">')}${row('Fireworks', '$0.20 / $0.40', '<input type="checkbox">')}</div>
+    <div class="secthead">Price controls <span class="aside">OpenRouter only</span></div><div class="group">${row('Cheapest first', 'sort: price', sw(true))}${row('Max in $/M', '', '<input type="text" placeholder="none" style="width:90px">')}${row('Max out $/M', '', '<input type="text" placeholder="none" style="width:90px">')}${row('Use :floor', 'Saves the model id with the suffix', sw(false))}</div>
+    <div class="note">Cheapest first and :floor apply only when no provider is ticked; the max prices always apply.</div><button class="btn primary">Apply</button>
+    <div class="note">API keys are added, renamed and removed on the PC.</div></div></div>`;
+}
+function system() {
+  const pc = (n, v) => `<div class="secthead">${n}</div><div class="meters">${[['CPU', v[0]], ['RAM', v[1]], ['GPU', v[2]], ['VRAM', v[3]], ['Temp', v[4]]].map(([k, p]) => `<div class="mcard"><span class="muted" style="font-size:11.5px">${k}</span><b>${k === 'Temp' ? p + ' °C' : p + ' %'}</b><div class="meter"><i style="width:${p}%"></i></div></div>`).join('')}</div>`;
+  return head('System Monitoring', 'Live load on this PC and your other PCs on Tailscale', true) + `<div class="page pad"><div class="narrow" style="max-width:900px">${pc('★ Studio PC · Model: Muse Glimmer 30B', [34, 61, 88, 82, 67])}${pc('Laptop · No model loaded', [8, 40, 0, 4, 45])}</div></div>`;
+}
+function settings() {
+  return head('Settings', '') + `<div class="page pad"><div class="narrow"><div class="group">
+    ${link('gear', 'General', 'Startup · notifications · links · computer use', 'general')}${link('palette', 'Appearance', 'Theme · accent · conversation', 'appearance')}${link('layers', 'Models & Agents', 'Loading · sharing with your other PCs · workers', 'models')}
+    ${link('code', 'Agents', 'Workflow · code engine · command sandbox', 'models')}${link('spark', 'Plugins', 'Ponytail', 'plugins')}${link('mic', 'Voice', 'Replies read aloud · voice · speed', 'voice')}${link('chart', 'Usage & tokens', 'Lifetime · last 7 days · by PC', 'usage')}${link('info', 'About', 'Version · this PC', 'about')}</div>
+    <div class="note">Downloads, folders, sandbox setup and sharing codes stay on the desktop app.</div></div></div>`;
+}
+function general() {
+  return head('General', '', true) + `<div class="page pad"><div class="narrow">
+    <div class="secthead">Startup</div><div class="group">${row('Start with Windows', 'Opens in the system tray when you sign in to Windows.', sw(true))}</div>
+    <div class="secthead">Notifications</div><div class="group">${row('Notify when a reply is done', '', sw(true))}</div>
+    <div class="secthead">Projects</div><div class="group">${row('Projects', 'Group chats into projects in the sidebar', sw(true))}</div>
+    <div class="secthead">Links</div><div class="group">${row('Open links in', '', pseg(['Ask me', 'In-app browser', 'Default browser'], 'ask me'))}${row('Tabs the model may open', '', '<input type="number" value="3" style="width:70px">')}</div>
+    <div class="secthead">Computer use</div><div class="group">${row('Computer use', 'Lets the model use approved applications', sw(false))}${row('Approved applications', 'None approved. Add or remove them on the PC.')}</div>
+    <div class="secthead">Usage stats</div><div class="group">${link('chart', 'Usage & tokens', '', 'usage')}</div>
+    <div class="secthead">Phone app</div><div class="group">${row('Phone app over Tailscale', 'It can only be turned off at the PC.', '<span class="val">On</span>')}</div></div></div>`;
+}
+function appearance() {
+  const themes = [['Current', '#4D8DFF'], ['Graphite', '#C0C0C0'], ['Parchment dark', '#C15F3C'], ['Parchment', '#C15F3C'], ['OLED', '#9B6BFF'], ['Gold', '#D4A017'], ['Glass', '#6EA8FF']];
+  return head('Appearance', '', true) + `<div class="page pad"><div class="narrow">
+    <div class="secthead">Theme</div><div class="group">${themes.map(([n, c], k) => row(`<span style="display:inline-flex;align-items:center;gap:10px"><span class="dot" style="background:${c};width:14px;height:14px"></span>${n}</span>`, '', `<input type="radio" name="th" ${k ? '' : 'checked'}>`)).join('')}</div>
+    <div class="secthead">Conversation</div><div class="group">${row('Centre the chat', 'A readable width in the middle of the column', sw(true))}${row('Reading size', '', pseg(['Compact', 'Comfortable', 'Large'], 'comfortable'))}${row('Emoji in replies', '', pseg(['None', 'Less', 'Standard', 'More'], 'less'))}${row('Show the context percentage', '', sw(true))}${row('Suggest a next message', '', sw(false))}</div></div></div>`;
+}
+function plugins() {
+  return head('Plugins', '', true) + `<div class="page pad"><div class="narrow"><div class="secthead">Ponytail</div><div class="group">${row('Ponytail', 'The simplest code that works', pseg(['Off', 'Lite', 'Full', 'Ultra'], 'full'))}</div></div></div>`;
+}
+function voice() {
+  return head('Voice', '', true) + `<div class="page pad"><div class="narrow"><div class="group">${row('Read replies aloud', 'This device only', sw(false))}${row('Voice', '', `<select style="width:auto"><option>Chatterbox</option><option>Your voices</option></select>`)}${row('Speed', '', '<input type="range" min="0.5" max="2" step="0.1" value="1" style="width:160px">')}</div></div></div>`;
+}
+function usage() {
+  return head('Usage & tokens', '', true) + `<div class="page pad"><div class="narrow">
+    <div class="secthead">Lifetime</div><div class="stats">${[['Lifetime tokens', '48.2 M'], ['Peak tokens', '1.9 M'], ['Longest task', '3 h 12 m'], ['Longest streak', '41 days'], ['Current streak', '12 days'], ['Active days', '188']].map(([k, v]) => `<div class="mcard"><span class="muted" style="font-size:11.5px">${k}</span><b>${v}</b></div>`).join('')}</div>
+    <div class="secthead">Last 12 weeks</div><div class="card pad"><div class="heat">${Array.from({ length: 84 }, (_, k) => `<i style="background:${['#2c2c2c', '#1f3a6a', '#2c5aa8', '#4D8DFF'][(k * 7 + k % 5) % 4]}"></i>`).join('')}</div></div>
+    <div class="secthead">By PC</div><div class="group">${row('★ Studio PC', '41.0 M tokens')}${row('Laptop', '7.2 M tokens')}</div><button class="btn" style="margin-top:12px">Reset usage stats</button></div></div>`;
+}
+function about() {
+  return head('About', '', true) + `<div class="page pad"><div class="narrow"><div class="group">${row('Version', 'app-628cabe')}${row('This PC', '★ Studio PC · primary')}</div>
+    <div class="secthead">Release notes</div><div class="card pad" style="font-size:13px"><b>628cabe — 30 Dec</b><ul style="margin:6px 0 0;padding-left:18px;color:#ddd"><li>MiniMax H3 split shots overlap so music carries over the cut.</li><li>Four video modes: Fast, Balanced, Quality and Ultra.</li></ul><button class="btn sm" style="margin-top:8px">Open the page</button></div></div></div>`;
+}
+const RENDER = { chat, code, images, videos, skills, files, browser, memory, knowledge, models, agent, remoteapi, system, settings, general, appearance, plugins, voice, usage, about };
+
+/* ---------- the frame ---------- */
+function render(enter = false) {
+  const [w, h] = DEVICES[S.dev], wide = S.dev === 'ipadl' || S.dev === 'large';
+  const dev = $('#device');
+  dev.className = 'device ' + (S.dev === 'large' ? 'large' : S.dev.startsWith('ipad') ? 'ipad' : '');
+  const border = S.dev === 'large' ? 1 : S.dev.startsWith('ipad') ? 14 : 10;
+  dev.style.width = w + 2 * border + 'px'; dev.style.height = h + 2 * border + 'px';
+  const pageW = w - (wide && S.nav ? 216 : 0);
+  const tabs = [['chat', 'chat', 'Chat'], ['code', 'code', 'Code'], ['images', 'image', 'Images'], ['videos', 'video', 'Video'], ['skills', 'spark', 'Skills'], ['settings', 'gear', 'Settings']];
+  const tabOn = { general: 'settings', appearance: 'settings', plugins: 'settings', voice: 'settings', usage: 'settings', about: 'settings', models: 'settings', agent: 'settings' }[S.screen] || S.screen;
+  dev.innerHTML = `<div class="app ${wide ? 'wide' : ''} ${S.dev === 'phonel' ? 'phone-land' : ''}">
+    ${S.dev !== 'large' && S.dev !== 'phonel' ? '<div class="status"><span>9:41</span><span>●●● 100%</span></div>' : ''}
+    ${wide ? `<nav class="side ${S.nav ? '' : 'collapsed'}">${sideNav()}</nav>` : `<div class="scrim ${S.drawer ? 'on' : ''}" data-act="close"></div><nav class="side drawer ${S.drawer ? 'open' : ''}">${sideNav()}</nav>`}
+    <div class="main">${RENDER[S.screen](pageW)}
+      <nav class="tabbar">${tabs.map(([go, i, t]) => `<button class="tab ${tabOn === go ? 'on' : ''}" data-go="${go}">${ic(i, 'sm')}<span>${t}</span></button>`).join('')}</nav></div></div>`;
+  if (enter) dev.querySelector('.page')?.classList.add('enter');
+  fit();
+  $('#screenSel').value = S.screen;
+  $('#vstateLbl').style.opacity = S.screen === 'videos' ? 1 : .4;
+}
+function fit() {
+  const dev = $('#device'), W = dev.offsetWidth, H = dev.offsetHeight;
+  const scale = Math.min(1, (window.innerWidth - 40) / W);
+  dev.style.transform = `scale(${scale})`;
+  $('#holder').style.width = W * scale + 'px'; $('#holder').style.height = H * scale + 'px';
+}
+window.addEventListener('resize', fit);
+
+$('#screenSel').innerHTML = SCREENS.map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
+$('#screenSel').addEventListener('change', e => { S.screen = e.target.value; S.drawer = false; render(true); });
+$('#devSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.dev = b.dataset.dev; S.drawer = false; S.nav = true; $('#devSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+$('#vstateSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.vstate = b.dataset.v; S.screen = 'videos'; $('#vstateSeg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+
+const dev = $('#device');
+dev.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if (go && go.dataset.go) { S.screen = go.dataset.go; S.drawer = false; render(true); return; }
+  const vv = e.target.closest('[data-vview]');
+  if (vv) { S.vview = vv.dataset.vview; S.vopen = false; render(true); return; }
+  const gs = e.target.closest('[data-gsel]');
+  if (gs) { const k = +gs.dataset.gsel; S.vopen = !(S.vopen && S.vsel === k); S.vsel = k; if (S.vopen) { render(); return; } const pg = dev.querySelector('.page'), keep = pg.scrollTop; render(); dev.querySelector('.page').scrollTop = keep; return; }
+  const m = e.target.closest('[data-mode]');
+  if (m) { S.mode = m.dataset.mode; render(); return; }
+  const a = e.target.closest('[data-act]')?.dataset.act, v = S.v;
+  if (a) {
+    if (a === 'drawer') S.drawer = true; else if (a === 'close') S.drawer = false; else if (a === 'nav') S.nav = !S.nav;
+    else if (a === 'src') v.src = !v.src; else if (a === 'neg') v.neg = !v.neg; else if (a === 'tune') v.tune = !v.tune; else if (a === 'adv') v.adv = !v.adv;
+    else if (a === 'frame') v.frame = true; else if (a === 'noframe') v.frame = false;
+    else if (a === 'sec-') v.seconds = Math.max(1, v.seconds - 1); else if (a === 'sec+') v.seconds = Math.min(v.split ? 30 : 20, v.seconds + 1);
+    const keep = dev.querySelector('.vform .scroll')?.scrollTop; render(); if (keep != null && dev.querySelector('.vform .scroll')) dev.querySelector('.vform .scroll').scrollTop = keep;
+    return;
+  }
+  const seg = e.target.closest('.pseg button');
+  if (seg) {
+    const pick = seg.parentElement.dataset.pick;
+    if (pick) { v[pick] = seg.dataset.val; const keep = dev.querySelector('.vform .scroll')?.scrollTop; render(); dev.querySelector('.vform .scroll').scrollTop = keep; return; }
+    seg.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === seg));
+  }
+});
+dev.addEventListener('input', e => {
+  const k = e.target.dataset.v; if (!k) return;
+  const v = S.v;
+  if (k === 'mp') v.mp = +e.target.value; else if (k === 'seconds') v.seconds = Math.max(1, Math.min(v.split ? 30 : 20, +e.target.value || 1));
+  else if (k === 'split') { v.split = e.target.checked; v.seconds = Math.min(v.seconds, v.split ? 30 : 20); } else if (k === 'twos') v.twos = e.target.checked;
+  else if (k === 'model') v.model = e.target.value; else if (k === 'planner') v.planner = e.target.value;
+  const scroll = dev.querySelector('.vform .scroll'), keep = scroll?.scrollTop;
+  if (k === 'mp') { // redraw only the meter lines: the slider keeps its drag
+    const r = vram(), color = { ok: 'var(--green)', warn: 'var(--amber)', bad: 'var(--red)' }[r.band];
+    e.target.previousElementSibling.querySelector('.muted').textContent = `${v.mp.toFixed(2)} MP · about ${size(v.mp)}`;
+    const m = e.target.nextElementSibling.querySelector('i'); m.style.width = Math.min(100, r.gb / r.total * 100) + '%'; m.style.background = color;
+    e.target.nextElementSibling.nextElementSibling.innerHTML = `<span class="dot ${r.band === 'ok' ? '' : r.band}" style="width:7px;height:7px"></span>≈ ${r.gb.toFixed(1)} GB of ${r.total} GB VRAM${r.perShot ? ' · per shot' : ''}${r.band === 'bad' ? ' · likely to run out of GPU memory: lower Quality or Duration' : r.band === 'warn' ? ' · close to the limit' : ''}`;
+    return;
+  }
+  if (k === 'seconds') return;
+  render(); const s2 = dev.querySelector('.vform .scroll'); if (s2 && keep != null) s2.scrollTop = keep;
+});
+dev.addEventListener('change', e => { if (e.target.dataset.v === 'seconds') render(); });
+render();
+</script>
+</body>
+</html>
