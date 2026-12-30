@@ -142,5 +142,12 @@ test('encoderChoices marks the model\'s recommended encoder; sourceLine; negLabe
   const h3 = { encoders: [{ id: 'a', name: 'Gemma', models: ['', 'uncensored'] }, { id: 'q', name: 'Qwen3-VL 32B (MiniMax H3)', models: ['minimax-h3'] }], recommended: { '': 'a', 'minimax-h3': 'q' } };
   assert.deepEqual(encoderChoices(h3, 'minimax-h3').map(c => c.label), ['Qwen3-VL 32B (MiniMax H3) (recommended)']);
   assert.deepEqual(encoderChoices(h3, '').map(c => c.value), ['a']);
+  const { lookLine, modelNote } = await import('../js/videos.js');
+  assert.equal(lookLine('minimax-h3', 'fast', 0.7, 18), 'Turbo LoRA · 8 steps');
+  assert.equal(lookLine('minimax-h3', 'quality', 1, 8), '20 steps');
+  assert.equal(lookLine('', 'fast', 0.7, 18), 'Strength 0.70 · Compression 18 %');
+  const page = { models: [{ id: '', name: 'LTX 2.5', note: '' }, { id: 'minimax-h3', name: 'MiniMax H3', note: 'Not for use in the US, EU, UK or South Korea.' }] };
+  assert.match(modelNote(page, 'minimax-h3'), /^Not for use in the US, EU, UK or South Korea\. H3 renders at 24 fps/);
+  assert.equal(modelNote(page, ''), '');
   assert.equal(negLabel(''), 'Negative prompt · empty');
 });

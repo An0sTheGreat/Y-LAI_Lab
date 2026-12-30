@@ -44,6 +44,14 @@ export function qualityLine(mp, seconds, fps, aspect, vram, split = false) {
 export const encoderChoices = (r, model) => (r?.encoders || []).filter(e => !e.models || e.models.includes(model))
   .map(e => ({ value: e.id, label: e.name + (e.id === r.recommended?.[model] ? ' (recommended)' : '') }));
 // The negative prompt's fold: how many comma-separated terms it holds.
+// The Look summary, as the desktop's: MiniMax H3's steps (its first frame has no strength or compression), else the two knobs.
+export const lookLine = (model, mode, strength, compression) => model === 'minimax-h3'
+  ? (mode === 'quality' ? '20 steps' : 'Turbo LoRA · 8 steps') : `Strength ${(+strength).toFixed(2)} · Compression ${compression} %`;
+// The note under the model picker (H3: its licence's territories, and what it ignores); '' none.
+export const modelNote = (r, model) => {
+  const note = r?.models?.find(x => x.id === model)?.note || '';
+  return model === 'minimax-h3' ? `${note} H3 renders at 24 fps with no negative prompt; Fast adds its 8-step turbo LoRA, Quality runs 20 steps.`.trim() : note;
+};
 export const negLabel = s => { const n = (s || '').split(',').filter(t => t.trim()).length; return 'Negative prompt · ' + (n ? `${n} term${n > 1 ? 's' : ''}` : 'empty'); };
 
 const gb = bytes => (bytes / 2 ** 30).toFixed(1) + ' GB';
@@ -99,7 +107,13 @@ if (typeof document !== 'undefined') {
     $('#vidqdot').hidden = !q.band;
     $('#vidqbar').className = q.band;
     $('#vidqbar').style.width = (q.fill * 100).toFixed(1) + '%';
-    $('#vidlooksum').textContent = `Strength ${(+field('strength').value).toFixed(2)} · Compression ${field('compression').value} %`;
+    const model = field('model').value, h3 = model === 'minimax-h3'; // H3 ignores the negative prompt and the first frame's knobs
+    $('#vidlooksum').textContent = lookLine(model, $('#vidmode').dataset.value, field('strength').value, field('compression').value);
+    $('.vidneg').hidden = h3;
+    $('.vidfold').hidden = h3;
+    const note = modelNote(page, model);
+    $('#vidmodelnote').textContent = note;
+    $('#vidmodelnote').hidden = !note;
     $('#vidnegsum').textContent = negLabel(field('negative').value);
   }
 
@@ -315,6 +329,7 @@ if (typeof document !== 'undefined') {
       $('#vidmode').addEventListener('change', () => { // Fast or Quality sets both knobs to its defaults
         const m = page.modes?.[$('#vidmode').dataset.value];
         if (m) { field('strength').value = m.strength; field('compression').value = m.compression; }
+        drawForm(); // H3's steps follow the mode
       });
       $('#vidsplit').addEventListener('click', () => { // off: Duration back to at most 20 s
         const max = maxSecondsFor(isOn('#vidsplit'));
