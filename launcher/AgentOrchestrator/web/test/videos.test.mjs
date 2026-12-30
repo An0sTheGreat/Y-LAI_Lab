@@ -179,3 +179,11 @@ test('Video Generation: the Generation / Gallery switch, Shot in two rows, the p
   assert.match(css, /\.view \{[^}]*overflow-x: clip;/);
   assert.match(css, /\.fields \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/);
 });
+
+test('the first frame thumbnail is a blob: URL (the CSP allows blob: pictures, not data:), freed when replaced or removed', async () => {
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../js/videos.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(js, /\$\('#viddropthumb'\)\.src = thumb = URL\.createObjectURL\(file\)/);
+  assert.doesNotMatch(js, /\$\('#viddropthumb'\)\.src = frame/);
+  assert.equal(js.match(/if \(thumb\) URL\.revokeObjectURL\(thumb\)/g)?.length, 2);
+});
