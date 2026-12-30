@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## cc18eae — 2026-12-30
 ### Engine
 - The shot planner hands motion across cuts: a later shot opens on the last frame in one short clause and starts moving at once, and a motion still going at a cut (a projectile in flight) carries on from where it is, never from its start. A plan whose later shot starts the last one's motion again, in new words, is asked for again.
 - MiniMax H3 prompts name the main character <Subject 1> however the action calls him ("the rugged warrior in the tattered red cloak"), open the description with "Style and setting:", and the planner adds no character voice (a grunt, a shout) the prompt doesn't ask for.
