@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Engine
+- The shot planner hands motion across cuts: a later shot opens on the last frame in one short clause and starts moving at once, and a motion still going at a cut (a projectile in flight) carries on from where it is, never from its start. A plan whose later shot starts the last one's motion again, in new words, is asked for again.
+- MiniMax H3 prompts name the main character <Subject 1> however the action calls him ("the rugged warrior in the tattered red cloak"), open the description with "Style and setting:", and the planner adds no character voice (a grunt, a shout) the prompt doesn't ask for.
+
 ## ccd245d — 2026-12-30
 ### Desktop App
 - ComfyUI stays open for 5 minutes after a video from the Video Generation tab or the phone, so the next video skips the start and the model loads (about 1.5 minutes). Unload all models closes it, and so does anything else that needs the GPU: a picture, a local chat model, Strata or Basalt, or a planner on this PC. A chat's video still hands the GPU back at once.

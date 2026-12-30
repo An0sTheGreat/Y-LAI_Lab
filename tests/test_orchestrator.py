@@ -3289,7 +3289,7 @@ class ChatTests(unittest.TestCase):
         first, later = self._plan(self.H3_PLAN, 10, 24, 5, h3="reference")
         self.assertTrue(first["prompt"].startswith("subject_definitions:\n<Subject 1> is the warrior in <Picture 1>: a rugged warrior in a tattered red cloak."))
         for section in ("summary:\n[keyframe completion + reference generation] <Subject 1> charges", "retention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved",
-                        "detailed_description:\nThe target video is in 2D-animated, cinematic", "[Shot 1] ", "<Subject 1> raises his sword", "overall_soundscape:\nRain falls; the sphere crackles."):
+                        "detailed_description:\nStyle and setting: 2D-animated, cinematic", "[Shot 1] ", "<Subject 1> raises his sword", "overall_soundscape:\nRain falls; the sphere crackles."):
             self.assertIn(section, first["prompt"])
         self.assertIn("<Picture 1> is the first frame of [Shot 1].", first["prompt"])
         self.assertNotIn("is the first frame", later["prompt"])  # a later shot carries on from the last one
@@ -3310,6 +3310,40 @@ class ChatTests(unittest.TestCase):
                          "The camera pushes in with small amplitude at slow speed as she reads.\n\noverall_soundscape: Rain on the window.\n\nnon_diegetic_music: A slow cello.")
         text = self._plan(one, 4, 24, 5, h3="text", split=False)[0]["prompt"]  # under the split floor, still planned
         self.assertTrue(text.startswith("integrated_multimodal_description: [Shot 1] Live-action, cinematic. The camera"))
+
+    # the 13:44 render's plan: shot 2 ended with the sphere crossing the valley, shot 3 crossed it again, so a big sphere came back and drifted
+    SPHERE_AGAIN = json.dumps({"look": "Anime dark-fantasy, rainy stone ruins, jagged mountains in the distance.", "music": "",
+        "cast": [{"name": "the warrior", "look": "rugged warrior, tattered red cloak, hair"},
+                 {"name": "the sphere", "look": "colossal, blinding sphere of lightning and plasma, golden-blue energy"}],
+        "shots": [{"seconds": 5, "in_view": ["the warrior", "the sphere"], "summary": "He charges the sphere.", "action": "The warrior raises his sword and the sphere swells above it.", "sound": "Rain."},
+                  {"seconds": 5, "in_view": ["the warrior", "the sphere"], "summary": "He launches it.", "action": "The sphere hangs above the warrior. He swings his sword down. "
+                   "The sphere fires forward in an instant. The camera whip-pans 180 degrees to lock behind his shoulder. The sphere is now a blazing streak crossing the valley toward the mountains.", "sound": "A whoosh."},
+                  {"seconds": 5, "in_view": ["the warrior", "the sphere"], "summary": "It hits.", "action": "The camera holds behind the warrior's shoulder. The sphere crosses the whole valley "
+                   "in under a second, a blur with a blazing light trail, and slams into the mountain range. The camera remains locked behind his shoulder.", "sound": "An explosion."}]})
+
+    def test_a_shot_that_restarts_the_last_shots_motion_in_new_words_is_asked_again(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as out:
+            shots = self._plan(self.SPHERE_AGAIN, 15, 24, 5)
+        self.assertIn("asking again: shot 3 starts the motion shot 2 ended on again", out.getvalue())
+        self.assertEqual(len(shots), 1)  # the same plan twice: rendered whole
+
+    def test_a_shot_that_picks_the_motion_up_where_it_is_passes(self):
+        plan = json.loads(self.SPHERE_AGAIN)
+        plan["shots"][2]["action"] = ("Behind the warrior's shoulder, the sphere is already nearly at the mountains. At once it slams into the range and a blinding "
+                                      "explosion erupts. The camera remains locked behind his shoulder. The shockwave races back across the ruins toward the warrior.")
+        self.assertEqual(orchestrator.motion_restarted(orchestrator.plan_actions(json.dumps(plan))), "")
+
+    def test_split_prompt_starts_later_shots_moving_and_hands_motion_on(self):
+        for rule in ("its first beat starts at once", "carries on from where it is in the next shot, never from its start",
+                     "a character's voice (a grunt, a shout, breathing) only when the original asks for it"):
+            self.assertIn(rule, orchestrator.SPLIT_PROMPT)
+
+    def test_h3_labels_the_main_character_however_the_action_names_him(self):
+        plan = json.loads(self.H3_PLAN)
+        plan["cast"][0]["look"] = "rugged warrior, tattered red cloak, hair"
+        plan["shots"][0]["action"] = "In the ruins, the rugged warrior in the tattered red cloak crouches, then the warrior raises his sword."
+        first = self._plan(json.dumps(plan), 10, 24, 5, h3="reference")[0]["prompt"].split("detailed_description:")[1]
+        self.assertIn("In the ruins, <Subject 1> crouches, then <Subject 1> raises his sword.", first)
 
     def test_split_prompt_keeps_poses_out_of_looks_even_in_the_originals_words(self):
         # the planner copied "grips his sword" into a look on every first try, as the looks are written in the original's words

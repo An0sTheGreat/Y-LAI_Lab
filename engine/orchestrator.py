@@ -4658,9 +4658,12 @@ SPLIT_PROMPT = (
     "(\"grips his sword\" makes the sword's look \"a sword\" and the warrior's has no gripping, crouching or holding; those go in the actions). Each shot's \"in_view\" names the cast "
     "seen in its frame at any moment; their looks are put in for them, the same words in every shot they appear in. The first cast "
     "entry is the main character, the one the first frame shows.\n"
-    "Each shot's \"action\" describes only that shot's own beats. A shot after the first starts where the previous one ended: name the subject's "
-    "pose, place and facing at that moment and what is already on screen (an effect that has grown, a projectile in flight), "
-    "and never show an earlier beat again: nothing is raised, charged or launched twice.\n"
+    "Each shot's \"action\" describes only that shot's own beats. A shot after the first opens on the previous one's last frame in one "
+    "short clause (the subject's pose, place and facing, what is already on screen: an effect that has grown, a projectile in flight) and "
+    "its first beat starts at once, in its first second: no shot opens on a held or static moment. A motion still going at a cut (a "
+    "projectile in flight, a swing) carries on from where it is in the next shot, never from its start (\"the sphere, already nearly at the "
+    "mountains, slams into them\"), and a motion the original times (\"in under a second\") takes that time. Never show an earlier beat "
+    "again: nothing is raised, charged, launched or crossed twice.\n"
     "The next shot is drawn from this shot's last frame and knows only what that frame shows, so a shot's action ends on what "
     "the next one needs: the subject large enough to keep his face, and anything the next shot continues (an effect, a "
     "projectile) still on screen. A shot describes only what is in its frame: never name a character or thing that is out of "
@@ -4674,7 +4677,7 @@ SPLIT_PROMPT = (
     "tracking shot, static shot, shake). Spoken words come only from the original, word for word: who speaks, with an id that stays the "
     "same in every shot and how they sound, then the words, as: the old man with a gravelly voice (S1) says: <d>[English] the words</d>.\n"
     "Each shot's \"sound\" is 1 to 3 sentences of what is heard but not spoken: the same ambient sound in every shot (rain, wind, a "
-    "crowd) and that shot's own sound events (impacts, footsteps, breathing), so the cuts sound continuous; no music in it. \"music\" is "
+    "crowd) and that shot's own sound events (impacts, footsteps), so the cuts sound continuous; no music in it, and a character's voice (a grunt, a shout, breathing) only when the original asks for it. \"music\" is "
     "the score only the audience hears. Music: never ask for it or rule it out, so it is \"\" unless the original names music, and then "
     "the same instruments, tempo and build in the same words for every shot.\n"
     "Write everything out in full; never shorten anything with \"...\".\n"
@@ -4772,13 +4775,17 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
     cast = plan_cast(plan)
     first = next(iter(c for c in (plan.get("cast") or []) if isinstance(c, dict) and str(c.get("name") or "").strip()), None)
     main = str(first["name"]).strip() if first else ""
+    # the main character as the original calls him at length, "the rugged warrior in the tattered red cloak": his name's last word with
+    # words of his look before it and after "in/with/wearing the"
+    head, w = (main.split() or [""])[-1], "|".join(map(re.escape, re.findall(r"[a-z-]+", str((first or {}).get("look") or "").lower()))) or "(?!)"
+    longer = rf"\bthe (?:(?:{w}) ){{0,3}}{re.escape(head)}(?: (?:in|with|wearing) (?:the|a|an|his|her|their) (?:(?:{w}) ){{0,4}}(?:{w}))?\b"
     seen = lambda i: [n for n in dict.fromkeys(str(n).strip().lower() for n in (i.get("in_view") if isinstance(i.get("in_view"), list) else [])) if n in cast]
     out = []
     for k, (shot, i) in enumerate(zip(shots, items)):
         action, sound, summary = (str(i.get(key) or "").strip() for key in ("action", "sound", "summary"))
         tail = f"\n\noverall_soundscape: {sound}" * bool(sound) + f"\n\nnon_diegetic_music: {music}" * bool(music)
         if mode == "reference" and main:
-            label = lambda s: re.sub(re.escape(main), "<Subject 1>", s, flags=re.I)
+            label = lambda s: re.sub(re.escape(main), "<Subject 1>", re.sub(longer, "<Subject 1>", s, flags=re.I), flags=re.I)
             here = main.lower() in seen(i)
             others = [cast[n] for n in seen(i) if n != main.lower()]
             body = " ".join(p for p in ([] if k == 0 else [H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
@@ -4788,7 +4795,7 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
                       + "\n\nretention_analysis:\n" + ("<Subject 1> (appears in [Shot 1]): fully_preserved - the face, hair, build and clothes of <Subject 1> are retained."
                                                        if here else "<Subject 1> (out of frame): weak_reference - only the style and setting of <Picture 1> carry over.")
                       + "\n<Picture 1> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 1>." * (k == 0)
-                      + f"\n\ndetailed_description:\nThe target video is in {look.rstrip('.')}.\n[Shot 1] {body}" + tail.replace(": ", ":\n", 2))
+                      + f"\n\ndetailed_description:\nStyle and setting: {look.rstrip('.')}.\n[Shot 1] {body}" + tail.replace(": ", ":\n", 2))
         else:
             start = mode == "first frame" or k > 0
             body = " ".join(p for p in [look] + [H3_FROM_PICTURE] * start + [cast[n] for n in seen(i)] + [action] if p)
@@ -4804,11 +4811,39 @@ LOOK_POSE = re.compile(r"\b(crouch(es|ed|ing)?|kneel(s|ed|ing)?|knelt|stand(s|in
 BEAT_KEPT = 0.6  # of a sentence's words (4 letters or more) the shots must hold; a left-out beat scored 0.33, kept ones 1.0
 
 
-def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "") -> str:
+HANDED_ON = 0.6  # of the shorter sentence's word stems a later shot's sentence shares with the last shot's: the same motion again
+
+
+def plan_actions(text: str) -> list[str]:
+    """A split reply's shot actions, in order (no looks, sounds or the text every shot opens with)."""
+    return [str(i.get("action") or "") for i in plan_json(text).get("shots") or [] if isinstance(i, dict)]
+
+
+def motion_restarted(actions: list[str]) -> str:
+    """A later shot whose action starts the motion the shot before ended on again, in new words ("" when none): one of its
+    sentences, after the first (the clause it opens on) and leaving out the camera's and the sound's, sharing 4 or more word stems
+    and HANDED_ON of the shorter one's with a sentence of the shot before. The 13:44 render's sphere "crossing the valley toward
+    the mountains" at shot 2's end and shot 3's "crosses the whole valley ... slams into the mountain range" share 5 of 7."""
+    stem = lambda w: next((w[:-len(x)] for x in ("ing", "es", "ed", "s") if w.endswith(x) and len(w) - len(x) >= 4), w)
+    lines = lambda text: [set() if re.search(r"\bcamera\b|^the sound\b", x, re.I)
+                          else {stem(w) for w in re.findall(r"[a-z]+", x.lower()) if len(w) > 3} - {"subject"}
+                          for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x.strip()]
+    for k in range(1, len(actions)):
+        before = lines(actions[k - 1])
+        for a in lines(actions[k])[1:]:
+            for b in before:
+                if a and b and len(a & b) >= 4 and len(a & b) >= HANDED_ON * min(len(a), len(b)):
+                    return (f"shot {k + 1} starts the motion shot {k} ended on again; pick it up where it is at the cut (\"already nearly "
+                            "there\"), never from its start, and go on at once")
+    return ""
+
+
+def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", actions: list[str] | None = None) -> str:
     """Why a plan can't be rendered as it is ("" when it can): a shot cut off with "...", a pose in the look (it opens
     every shot, so the pose would come back after the subject moved), a shot that repeats another's action (a sentence
     of one shot's own part, after the look, or else the text every shot starts with, found in another's), or a sentence
-    of the original prompt that no shot holds (fewer than BEAT_KEPT of its words anywhere in the shots)."""
+    of the original prompt that no shot holds (fewer than BEAT_KEPT of its words anywhere in the shots); with the plan's actions, a
+    later shot that starts the last one's motion again (motion_restarted)."""
     if len(shots) < 2:
         return ""
     for k, s in enumerate(shots, 1):
@@ -4825,6 +4860,8 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "") 
         for j in range(k):
             if sentences[k] & sentences[j]:
                 return f"shot {k + 1} repeats an action of shot {j + 1}; each shot shows only its own beats, starting where the previous one ended"
+    if actions and (again := motion_restarted(actions)):
+        return again
     words = lambda text: {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 3}
     held = set().union(*(words(s["prompt"]) for s in shots))
     for sentence in re.split(r"(?<=[.!?])\s+", prompt.strip()):
@@ -4855,14 +4892,14 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         shots = parse_shots(text, prompt, seconds, shot_min, single)
         if h3 and not single and len(shots) == 1 and len(parse_shots(text, prompt, seconds, shot_min, True)) == 1 and plan_json(text).get("shots"):
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
-        problem = shot_problem(shots, plan_look(text), prompt) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
+        problem = shot_problem(shots, plan_look(text), prompt, plan_actions(text)) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
                                                                 if seconds >= 10 and not single else "")
         if problem:  # once more, told what was wrong; a second bad plan renders one shot
             print(f"Shots: asking again: {problem}")
             again = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
             text = answer_text(client.complete(model, again, sampling))
             shots = parse_shots(text, prompt, seconds, shot_min, single)
-            if (problem := shot_problem(shots, plan_look(text), prompt)) or len(shots) < 2 - single:
+            if (problem := shot_problem(shots, plan_look(text), prompt, plan_actions(text))) or len(shots) < 2 - single:
                 print(f"Shots: the second plan can't be used either ({problem or 'no shots'}), rendering one shot")
                 shots = one
     except (WorkflowError, OSError, ValueError) as error:
