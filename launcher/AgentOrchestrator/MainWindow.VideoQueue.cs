@@ -293,11 +293,14 @@ public partial class MainWindow
             await FreeGpuForImageAsync(new ImageSettings(), ct);
             await PushOffGpuAsync("a video");
             StopImageServer();
+            Log($"Video time: GPU freed in {VideoTook(jobStart)}");
             var engine = CurrentVideoEngine() ?? throw new ComfyException("ComfyUI isn't installed: set it up on the Video Generation tab.");
             if (DropGoneVideos())
                 return; // no ComfyUI started for nobody; the restore still runs
             SetVideoState(0, "Starting ComfyUI server…");
+            var serverStart = Stopwatch.GetTimestamp();
             srv = _videoServer = await runner.StartAsync(engine, _settings.VideoGen, VideoGen.DesktopPort(AppDataFolder), ct, started: s => _videoServer = s);
+            Log($"Video time: ComfyUI {(srv.Ours ? "started" : "answered (Comfy Desktop's)")} in {VideoTook(serverStart)}");
             var template = VideoGen.LoadTemplate();
             while (_videoQueue.Count > 0)
             {
@@ -330,6 +333,7 @@ public partial class MainWindow
                         continue;
                     }
                 _videoQueue.RemoveAt(0);
+                Log($"Video time: {Path.GetFileName(mp4)} made in {VideoTook(jobStart)} in all");
                 if (next.OutFolder is null)
                     GenTime.Stamp(mp4, Stopwatch.GetElapsedTime(jobStart));
                 jobStart = Stopwatch.GetTimestamp();
@@ -449,4 +453,7 @@ public partial class MainWindow
         }
         ToTurn(asker, JsonSerializer.Serialize(new { id = Str(ev, "id"), result, video }));
     }
+
+    // A render phase's time for the log's "Video time:" lines (GenTime.Text: 42s, 3m 05s)
+    private static string VideoTook(long since) => GenTime.Text(Stopwatch.GetElapsedTime(since).TotalSeconds);
 }

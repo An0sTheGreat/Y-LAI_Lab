@@ -151,11 +151,13 @@ public partial class MainWindow
             var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
             SetVideoState((double)n / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · Queued…");
             var prev = reference is not null && k > 0 ? files[k - 1] : null; // H3 with its reference build: each later shot overlaps the last
+            var shotStart = Stopwatch.GetTimestamp();
             var made = await runner.RenderAsync(srv, VideoGen.FillWorkflow(template, one, frame is null ? null : Path.GetFileName(frame), "video/yl-shot", lastFrame: !last,
                     uploadedReference: reference is null ? null : Path.GetFileName(reference), uploadedOverlap: prev is null ? null : Path.GetFileName(prev),
                     overlapFrom: k > 0 ? VideoGen.H3ShotFrames(shots[k - 1].Seconds, k > 1) : 0),
                 frame, work, new Progress<(double Fraction, string Step)>(p => SetVideoState((n + p.Fraction) / shots.Count * 100, $"Shot {n + 1} of {shots.Count} · {p.Step}")), ct,
                 log: line => Dispatcher.BeginInvoke(() => Log(line)), lastFrameTo: still, reference: reference, overlapVideo: prev);
+            Log($"Video time: shot {k + 1} of {shots.Count} rendered in {VideoTook(shotStart)} (the steps and loads in {ComfyRunner.LogPath})");
             var named = Path.Combine(work, $"shot{k + 1}.mp4"); // every shot has the same seed: SaveAsync's names would collide
             File.Move(made, named);
             File.Move(Path.ChangeExtension(made, ".json"), Path.ChangeExtension(named, ".json"));
@@ -164,9 +166,11 @@ public partial class MainWindow
         }
 
         SetVideoState(99, "Joining the shots…");
+        var joinStart = Stopwatch.GetTimestamp();
         var joined = Path.Combine(work, "joined.mp4");
         try { await JoinShotsAsync(joined, job.Fps, files, s.OnTwos, ct, reference is null ? 1 : VideoGen.H3OverlapFrames); }
         catch (Exception x) when (x is not OperationCanceledException and not ComfyException) { throw new ComfyException("Couldn't join the shots: " + x.Message); }
+        Log($"Video time: shots joined in {VideoTook(joinStart)}");
         var whole = job with { Seed = seed, Shots = null };
         var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, whole, null, "video/yl-video"), job.FirstFrame, VideoGen.VideosFolder,
             async (target, c) => { await using var from = File.OpenRead(joined); await from.CopyToAsync(target, c); }, CancellationToken.None, // joined: a Cancel now keeps it whole

@@ -28,6 +28,7 @@ internal sealed class ComfyRunner(HttpClient http)
 
     // Our own server's folders and model-paths YAML.
     public static string RunFolder => RunFolderOverride ?? Path.Combine(VideoGen.EngineRoot, "run");
+    public static string LogPath => Path.Combine(RunFolder, "comfyui.log"); // the last server this app started, its output with times
     internal static string? RunFolderOverride; // tests: a temp folder
 
     public async Task<ComfyServer?> DesktopServingAsync(int port, CancellationToken ct)
@@ -81,12 +82,16 @@ internal sealed class ComfyRunner(HttpClient http)
         foreach (var a in VideoGen.ServerArgs(e, s.StartupArgs, port, input, output, yaml))
             psi.ArgumentList.Add(a);
         var lines = new Queue<string>();
+        StreamWriter? log = null; // the server's whole output, for reading its step speeds and model loads afterwards
+        try { log = new StreamWriter(LogPath, false) { AutoFlush = true }; }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         void Line(string? text)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return;
             lock (lines)
             {
+                log?.WriteLine($"{DateTime.Now:HH:mm:ss}  {text}");
                 lines.Enqueue(text);
                 if (lines.Count > 20)
                     lines.Dequeue();
@@ -115,6 +120,9 @@ internal sealed class ComfyRunner(HttpClient http)
             catch (InvalidOperationException) { } // already exited
             await p.WaitForExitAsync().ConfigureAwait(false);
             p.Dispose();
+            lock (lines)
+                log?.Dispose();
+            log = null;
         });
         var srv = new ComfyServer($"http://127.0.0.1:{port}", true, () => stop.Value, input, output);
         started?.Invoke(srv);
