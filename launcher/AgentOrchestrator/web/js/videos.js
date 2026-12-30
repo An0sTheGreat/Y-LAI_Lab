@@ -91,7 +91,8 @@ if (typeof document !== 'undefined') {
 
   // The Quality line and its meter, the Look summary and the negative prompt's fold, from the form as it stands.
   function drawForm() {
-    const q = qualityLine(field('megapixels').value, field('seconds').value, field('fps').value, field('aspect').value, vram, isOn('#vidsplit'));
+    const v = { ...vram, ...(vram?.byModel?.[field('model').value] || {}) }; // a model's own constants (H3: always 24 fps)
+    const q = qualityLine(field('megapixels').value, field('seconds').value, v.fps ?? field('fps').value, field('aspect').value, v, isOn('#vidsplit'));
     $('#vidqsize').textContent = q.size;
     $('#vidqvram').textContent = q.text;
     $('#vidqdot').className = 'vramdot ' + q.band;
@@ -309,7 +310,7 @@ if (typeof document !== 'undefined') {
       });
       form.addEventListener('input', drawForm); // Quality, seconds, fps, the sliders, the negative prompt
       form.addEventListener('change', drawForm); // the aspect, the mode
-      field('model').addEventListener('change', () => { drawEncoders(field('model').value); drawSource(); }); // a model starts on its recommended encoder
+      field('model').addEventListener('change', () => { drawEncoders(field('model').value); drawSource(); drawForm(); }); // a model starts on its recommended encoder
       field('encoder').addEventListener('change', drawSource);
       $('#vidmode').addEventListener('change', () => { // Fast or Quality sets both knobs to its defaults
         const m = page.modes?.[$('#vidmode').dataset.value];

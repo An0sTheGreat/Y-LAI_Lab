@@ -121,6 +121,9 @@ internal static class VideoGen
     // looks full; what runs out is room for the frames. Measured on a 16 GB card (15.92 GiB) at 24 fps: megapixels x frames of 626
     // (2.0 MP, 13 s) rendered and 722 (2.0 MP 15 s, 1.5 MP 20 s) ran out, so the estimate reaches the total at about 660.
     public const double VramFixedGb = 9.0, VramPerMpFrameGb = 0.0105;
+    // MiniMax H3 (Fast, 24 fps, same card): 1.0 MP x 243 frames (10 s) rendered, 1.0 MP x 362 (15 s) ran out; the estimate reaches the
+    // total at about 300. ponytail: two points and LTX's fixed part assumed; more renders near the edge would firm it up.
+    public const double H3VramFixedGb = 9.0, H3VramPerMpFrameGb = 0.023;
     public static readonly TimeSpan ShutdownDelay = TimeSpan.FromSeconds(3);
     public static readonly string[] Aspects = ["16:9", "9:16", "1:1"];
     internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
@@ -257,8 +260,9 @@ internal static class VideoGen
         return (Math.Max(1, (int)Math.Round(w * scale / 64)) * 64, Math.Max(1, (int)Math.Round(h * scale / 64)) * 64);
     }
 
-    public static double EstimateVramGb(double megapixels, int seconds, int fps) =>
-        VramFixedGb + VramPerMpFrameGb * ClampMegapixels(megapixels) * (Math.Clamp(seconds, MinSeconds, MaxSeconds) * Math.Clamp(fps, 1, 60) + 1);
+    public static double EstimateVramGb(double megapixels, int seconds, int fps, string model = "") => model == MiniMaxH3
+        ? H3VramFixedGb + H3VramPerMpFrameGb * ClampMegapixels(megapixels) * H3Frames(seconds)
+        : VramFixedGb + VramPerMpFrameGb * ClampMegapixels(megapixels) * (Math.Clamp(seconds, MinSeconds, MaxSeconds) * Math.Clamp(fps, 1, 60) + 1);
 
     // The estimate against the card's total: green up to 85%, amber to 100%, red over; "" with no total known.
     public static string VramBand(double estimateGb, double totalGb) =>
@@ -444,6 +448,8 @@ internal static class VideoGen
         Check(EstimateVramGb(2.0, 10, 24) > EstimateVramGb(1.0, 10, 24) && EstimateVramGb(1.0, 20, 24) > EstimateVramGb(1.0, 10, 24), "vram estimate grows with quality and duration");
         // Measured on a 16 GB RTX 5080 (15.92 GiB), 24 fps: 2.0 MP 10/12/13 s rendered; 2.0 MP 15 s and 1.5 MP 20 s ran out of memory.
         string Band(double mp, int s) => VramBand(EstimateVramGb(mp, s, 24), 15.92);
+        string H3Band(double mp, int s) => VramBand(EstimateVramGb(mp, s, 60, MiniMaxH3), 15.92); // its fps is always 24
+        Check(H3Band(1.0, 5) == "green" && H3Band(1.0, 10) == "amber" && H3Band(1.0, 15) == "red", "H3's vram estimate: 5 s fits, 10 s near the edge, 15 s runs out (measured at 1.0 MP)");
         Check(Band(1.0, 10) == "green" && Band(2.0, 10) != "red" && Band(2.0, 13) != "red" && Band(2.0, 15) == "red" && Band(1.5, 20) == "red", "vram estimate: the measured edge");
         Check(VramBand(10, 16) == "green" && VramBand(14.5, 16) == "amber" && VramBand(17, 16) == "red" && VramBand(10, 0) == "", "vram bands");
         Check(AspectSize("16:9") == (1920, 1080) && AspectSize("1:1") == (1080, 1080) && AspectSize("bad") == (1920, 1080), "aspects");

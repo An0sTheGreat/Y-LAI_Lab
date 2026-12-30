@@ -92,7 +92,7 @@ public partial class MainWindow
                 slider.Value = mp;
             var (w, h) = VideoGen.ScaledSize(source.W, source.H, mp);
             size.Text = $"{mp:0.00} MP · about {w}×{h}";
-            var estimate = VideoGen.EstimateVramGb(mp, seconds, fps);
+            var estimate = VideoGen.EstimateVramGb(mp, seconds, fps, _settings.VideoGen.Model);
             var total = VideoTotalGb();
             var band = VideoGen.VramBand(estimate, total);
             vram.Text = total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : "") : $"≈ {estimate:0.0} GB VRAM";

@@ -10,7 +10,7 @@ sections without the headings show as they are.
 ### Desktop App
 - Multi-reply: Settings > Basalt has "Replies at once". In Multi, up to 5 chats reply side by side on Basalt instead of one at a time; Single (the default) works as before. Tools answer the reply that asked, pictures and videos wait until their reply is the only one running, and Stop, closing the app, the sidebar and the phone know every running reply.
 - Closing the app keeps the text of a reply still running in a chat you switched away from, and saves it while it streams.
-- New video model: MiniMax H3, in the Video Generation tab's model picker and the chat's video settings. It makes text-to-video and first-frame videos with sound at 24 fps, with its own Qwen3-VL text encoder. Fast uses its 8-step turbo LoRA and Quality runs 20 steps. It has no negative prompt. Its licence doesn't allow use in the US, EU, UK or South Korea; the tab says so.
+- New video model: MiniMax H3, in the Video Generation tab's model picker and the chat's video settings. It makes text-to-video and first-frame videos with sound at 24 fps, with its own Qwen3-VL text encoder. Fast uses its 8-step turbo LoRA and Quality runs 20 steps. It has no negative prompt. Its licence doesn't allow use in the US, EU, UK or South Korea; the tab says so. Its VRAM meter has its own estimate: on a 16 GB card about 10 s at 1.0 MP is the limit.
 
 ## 23242fc — 2026-12-29
 ### Desktop App

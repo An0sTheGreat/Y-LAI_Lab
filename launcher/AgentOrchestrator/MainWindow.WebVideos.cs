@@ -55,7 +55,8 @@ public partial class MainWindow
             },
             aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots), minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
             // the Quality line's estimate, computed on the page from these (VideoGen.EstimateVramGb's constants) and the card's total
-            vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = VideoTotalGb() },
+            vram = new { fixedGb = VideoGen.VramFixedGb, perMpFrameGb = VideoGen.VramPerMpFrameGb, totalGb = VideoTotalGb(),
+                byModel = new Dictionary<string, object> { [VideoGen.MiniMaxH3] = new { fixedGb = VideoGen.H3VramFixedGb, perMpFrameGb = VideoGen.H3VramPerMpFrameGb, fps = 24 } } },
             onPrimary = VideoOnPrimary, // a connected PC: videos render on the primary PC (its card above)
             ready, reason, engine = engine is null ? null : new { source = engine.Source },
             missing = missing.Select(m => new { name = m.Name, size = m.Size }).ToList(),
