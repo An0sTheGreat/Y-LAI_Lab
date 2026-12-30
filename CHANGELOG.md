@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## e022163 — 2026-12-30
 ### Desktop App
 - MiniMax H3 split shots with the reference build: shots after the first no longer copy the last shot's end frame pixel for pixel. That frame goes to H3 as a second reference picture, the scene to continue, next to your first frame as the character, so a soft or broken end frame isn't carried into every shot after it. The first shot still starts exactly on your first frame.
 - MiniMax H3 shots are planned at 5 to 6 seconds (LTX stays 3 to 6), so a 15 s video is three shots and each has time for its camera move.
