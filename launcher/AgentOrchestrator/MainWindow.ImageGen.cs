@@ -1520,6 +1520,14 @@ public partial class MainWindow
     }
 
     // ponytail: the newest 200 pictures only; page the gallery if people keep thousands.
+    // A gallery thumbnail's time to make (GenTime), on a dark tag at its lower left.
+    private static Border TookBadge(double seconds) => new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(0xA6, 0, 0, 0)), CornerRadius = new CornerRadius(6), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(5),
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+        Child = new TextBlock { Text = GenTime.Text(seconds), FontSize = 10, Foreground = Brushes.White },
+    };
+
     private void RefreshGallery()
     {
         if (_imgGallery is null) // the Images page is not built yet (the phone deleted a picture): opening it lists the folder
@@ -1539,6 +1547,7 @@ public partial class MainWindow
             {
                 Width = 104, Height = 104, Margin = new Thickness(0, 0, 8, 0), CornerRadius = new CornerRadius(10), Tag = path, Cursor = Cursors.Hand,
                 Background = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill }, ToolTip = Path.GetFileName(path),
+                Child = GenTime.Read(path) is { } took ? TookBadge(took) : null,
             };
             MarkThumb(thumb);
             DragOut(thumb, () => path);
@@ -1861,6 +1870,7 @@ public partial class MainWindow
     // picture's own size): this PC's pictures scaled to it when the model painted another (ImageMetadata.ScaleTo).
     private async Task<List<(string Written, string Final, long Seed)>> PaintAsync(ImageSettings run, Action onLowVram, CancellationToken ct, (int Width, int Height)? exact = null)
     {
+        var started = Stopwatch.GetTimestamp(); // to the pictures saved, the server's start included (GenTime)
         List<(string Written, string Final, long Seed)> files;
         if (run.RemoteModel.Length > 0 || run.SharedModel.Length > 0) // OpenRouter and the primary PC need neither the runtime nor the model files here
         {
@@ -1885,7 +1895,7 @@ public partial class MainWindow
                 foreach (var (written, _, _) in files.Where(f => File.Exists(f.Written)))
                     ImageMetadata.ScaleTo(written, width, height);
         }
-        SaveImageFiles(run, files);
+        SaveImageFiles(run, files, Stopwatch.GetElapsedTime(started));
         return files;
     }
 
@@ -2065,7 +2075,7 @@ public partial class MainWindow
 
     // The pictures written by a generation, renamed to their final names, each with its settings beside it as <name>.json;
     // the gallery shows them and the first goes on the stage.
-    private void SaveImageFiles(ImageSettings run, List<(string Written, string Final, long Seed)> files)
+    private void SaveImageFiles(ImageSettings run, List<(string Written, string Final, long Seed)> files, TimeSpan took)
     {
         string? first = null;
         foreach (var (written, final, seed) in files.Where(f => File.Exists(f.Written)))
@@ -2074,6 +2084,7 @@ public partial class MainWindow
                 File.Move(written, final, overwrite: true);
             run.Seed = run.RemoteModel.Length > 0 ? -1 : seed; // OpenRouter was not sent one: -1, random
             File.WriteAllText(Path.ChangeExtension(final, ".json"), JsonSerializer.Serialize(run, new JsonSerializerOptions { WriteIndented = true }));
+            GenTime.Stamp(final, took);
             first ??= final;
         }
         RefreshGallery();

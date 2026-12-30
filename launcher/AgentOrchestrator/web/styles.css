@@ -1168,6 +1168,9 @@ html { background-color: #1E1E1E; }
 .vidthumb { position: relative; flex: none; width: 100px; height: 100px; padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: var(--card); cursor: pointer; }
 .vidthumb.on { border-color: var(--accent); }
 .vidthumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+/* a gallery thumbnail's time to make, at its lower left (images and videos) */
+.imgcell { position: relative; min-width: 0; }
+.gentime { position: absolute; left: 4px; bottom: 4px; font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 8px; background: rgba(0, 0, 0, .65); color: #fff; pointer-events: none; font-variant-numeric: tabular-nums; }
 .vidthumb .vidplay { position: absolute; right: 4px; bottom: 4px; font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 8px; background: rgba(0, 0, 0, .65); color: #fff; }
 /* a chat video holds 16:9 until its metadata gives its own shape, so the reply does not jump as it loads (chat.js) */
 .msg video.vid { aspect-ratio: auto 16 / 9; }
@@ -1299,6 +1302,7 @@ body.pinned .imggal .secthead { margin: 0 0 10px; }
 body.pinned #imggallery { display: flex; gap: 8px; overflow-x: auto; }
 body.pinned #imggallery .imgthumb { width: 100px; height: 100px; flex: none; border: 2px solid transparent; border-radius: 8px; cursor: pointer; }
 body.pinned #imggallery .imgthumb.on { border-color: var(--accent); }
+body.pinned #imggallery .imgcell { flex: none; }
 @media (orientation: portrait) {
   body.pinned #view-images .vbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto auto; overflow-y: auto; }
   body.pinned #imgform { grid-row: 3; grid-template-rows: auto minmax(160px, auto); overflow: visible; }

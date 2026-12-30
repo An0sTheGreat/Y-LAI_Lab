@@ -3,7 +3,7 @@
 // tests them); the DOM part loads only in a page.
 import { api, apiUrl } from './api.js';
 import { h } from './h.js';
-import { longPress, aspectOptions, flipRatio } from './util.js';
+import { longPress, aspectOptions, flipRatio, tookText } from './util.js';
 
 /* ---------- pure ---------- */
 export const SOURCES = [['local', 'This PC'], ['shared', 'Primary PC'], ['remote', 'OpenRouter']];
@@ -139,7 +139,8 @@ if (typeof document !== 'undefined') {
         fetchpriority: i < 12 ? 'high' : 'low', src: apiUrl(p.thumb || p.url), alt: '',
         onclick: () => pinned.matches ? pick(i) : showPicture(i) });
       longPress(el, () => askDelete(p.path));
-      return el;
+      const took = tookText(p.took); // its time to make, at the lower left
+      return took ? h('div', { class: 'imgcell' }, el, h('span', { class: 'gentime' }, took)) : el;
     }));
     $('#imgempty').hidden = pictures.length > 0;
     $('#imgcount').textContent = pictures.length || '';

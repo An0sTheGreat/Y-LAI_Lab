@@ -43,7 +43,7 @@ public partial class MainWindow
         _vidEncoder.SelectedIndex = Math.Max(0, VideoGen.EncodersFor(v.Model).ToList().IndexOf(chosen));
     }
     private CheckBox _vidChats = null!;
-    private CheckBox _vidSplit = null!, _vidTwos = null!;
+    private CheckBox _vidSplit = null!, _vidTwos = null!, _vidReplan = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
     private Slider _vidScrub = null!;
@@ -631,6 +631,9 @@ public partial class MainWindow
         };
         _vidTwos = new CheckBox { Tag = "VideosOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
         _vidTwos.Click += (_, _) => { vs.OnTwos = _vidTwos.IsChecked == true; VideoSettingsEdited(); };
+        _vidReplan = new CheckBox { Tag = "VideosReplanShots", IsChecked = vs.ReplanShots,
+            ToolTip = "Off: a split video with the same prompt and duration as an earlier one reuses its shots, so a regenerate changes only the seed. On: the shots are planned again." };
+        _vidReplan.Click += (_, _) => { vs.ReplanShots = _vidReplan.IsChecked == true; VideoSettingsEdited(); };
         var twosRow = Option(_vidTwos, "Anime timing (on 2s)", "Every other frame held for two: 12 drawings a second. Sound unchanged.", 0);
         var twosLine = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 8, 0, 0), Margin = new Thickness(0, 8, 0, 0), Child = twosRow };
         twosLine.SetResourceReference(Border.BorderBrushProperty, "Border");
@@ -650,7 +653,8 @@ public partial class MainWindow
         };
         var optionsSection = Section(new StackPanel { Children = { Head("Options", 8),
             Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0),
-            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) }, twosLine } });
+            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) },
+            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidReplan, "Plan the shots again", "Off: the same prompt and duration reuse the last video's shots; only the seed changes.", 0) }, twosLine } });
 
         // 7. ADVANCED (folded): Seed, Startup arguments with Add Sage Attention, Chats can make videos
         _vidSeed = Field("VideosSeed", "Empty: a random seed (recorded with the video)");
@@ -864,7 +868,7 @@ public partial class MainWindow
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
             // the web app's page: split, on 2s, the mode and its sliders
-            (_vidSplit.IsChecked, _vidTwos.IsChecked) = (vs.SplitShots, vs.OnTwos);
+            (_vidSplit.IsChecked, _vidTwos.IsChecked, _vidReplan.IsChecked) = (vs.SplitShots, vs.OnTwos, vs.ReplanShots);
             (strength.Value, compression.Value) = (vs.FrameStrength, vs.Compression);
             foreach (RadioButton m in ((StackPanel)modes.Child).Children)
                 m.IsChecked = (string)m.Tag == "VideosMode" + vs.Mode.ToUpperInvariant();
@@ -920,6 +924,7 @@ public partial class MainWindow
         _vidChats.IsChecked = s.ChatsCanMakeVideos;
         _vidSplit.IsChecked = s.SplitShots;
         _vidTwos.IsChecked = s.OnTwos;
+        _vidReplan.IsChecked = s.ReplanShots;
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
@@ -1187,10 +1192,15 @@ public partial class MainWindow
             var label = new TextBlock { Text = (info?["seconds"] is { } sec ? $"{sec} s · " : "") + (prompt.Length > 0 ? prompt : Path.GetFileNameWithoutExtension(path)),
                 FontSize = 10.5, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 42, Margin = new Thickness(6, 0, 6, 6), VerticalAlignment = VerticalAlignment.Bottom };
             label.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var took = info?["took"] is JsonValue tv && tv.TryGetValue<double>(out var tk) ? tk : (double?)null;
+            if (took is not null)
+                label.Margin = new Thickness(6, 0, 6, 28); // the time's tag sits under it
             var glyph = new TextBlock { Text = "\uE714", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 26, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
             glyph.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             var thumb = new Border { Width = 104, Height = 104, Margin = new Thickness(0, 0, 8, 0), CornerRadius = new CornerRadius(10), Tag = path, Cursor = Cursors.Hand,
                 ToolTip = prompt.Length > 0 ? prompt : Path.GetFileName(path), Child = new Grid { Children = { glyph, label } } };
+            if (took is { } t)
+                ((Grid)thumb.Child).Children.Add(TookBadge(t));
             thumb.SetResourceReference(Border.BackgroundProperty, "Panel");
             MarkThumb(thumb, _vidShown);
             DragOut(thumb, () => path);

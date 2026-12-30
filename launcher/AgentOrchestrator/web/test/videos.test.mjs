@@ -19,7 +19,8 @@ test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1),
   assert.equal(formToJob({ seed: ' 42 ' }).seed, 42);
   assert.deepEqual(formToJob({ prompt: ' a fox ', negative: ' n ', seconds: '5', fps: '30', aspect: '9:16', seed: '7' }),
     { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7, megapixels: 1,
-      model: '', encoder: '', split: false, onTwos: false, planner: '', mode: 'fast', strength: 0.7, compression: 18 });
+      model: '', encoder: '', split: false, onTwos: false, replan: false, planner: '', mode: 'fast', strength: 0.7, compression: 18 });
+  assert.equal(formToJob({ replan: true }).replan, true); // Plan the shots again: off unless switched on
   assert.equal(formToJob({}).aspect, '16:9');
   assert.equal(formToJob({}).fps, 24);
 });

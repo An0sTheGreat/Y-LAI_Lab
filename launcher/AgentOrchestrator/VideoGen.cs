@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -38,6 +39,9 @@ public sealed class VideoGenSettings
     public bool SplitShots { get; set; }
     // Anime timing on 2s: every other frame of the final video held for two (12 drawings a second at 24 fps), the sound unchanged.
     public bool OnTwos { get; set; }
+    // Plan the shots again: off, a split video with the prompt and duration of an earlier one reuses its shots (VideoGen.SavedPlan),
+    // so a regenerate changes only the seed.
+    public bool ReplanShots { get; set; }
     // The text encoder's file name (VideoGen.TextEncoders), "" = the model's recommended one; picking a model sets it back to "".
     public string TextEncoder { get; set; } = "";
     // The worker that plans shots (a role, as the chat's worker picker lists them), "" = the Lead ("planner").
@@ -486,6 +490,26 @@ internal static class VideoGen
     public static string? ResultVideo(string text) =>
         Regex.Match(text, @"\AVideo generated and shown to the user\. .*? Saved: ([^\r\n]+?)\. Prompt: ") is { Success: true } m ? m.Groups[1].Value : null;
 
+    // The shots of the newest split video in `folder` made from this prompt (its sidecar's "prompt", its "shots" file), when they
+    // add up to `seconds` and none is shorter than shotMin (an LTX plan's 3 s shots don't fit H3); null without one.
+    internal static List<VideoShot>? SavedPlan(string folder, string prompt, int seconds, int shotMin)
+    {
+        if (!Directory.Exists(folder))
+            return null;
+        foreach (var side in new DirectoryInfo(folder).GetFiles("*.json").OrderByDescending(f => f.LastWriteTimeUtc))
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(side.FullName)) is not JsonObject o || (string?)o["prompt"] != prompt || (string?)o["shots"] is not { } rel)
+                    continue;
+                var shots = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, rel)))!.AsArray()
+                    .Select(s => new VideoShot((int)s!["seconds"]!, (string)s["prompt"]!)).ToList();
+                if (shots.Count > 1 && shots.Sum(s => s.Seconds) == seconds && shots.All(s => s.Seconds >= shotMin))
+                    return shots;
+            }
+            catch (Exception x) when (x is IOException or JsonException or InvalidOperationException or FormatException or NullReferenceException) { } // not a video's sidecar
+        return null;
+    }
+
     internal static void SelfTest()
     {
         static void Check(bool ok, string what)
@@ -493,6 +517,30 @@ internal static class VideoGen
             if (!ok)
                 throw new InvalidOperationException($"Video generation self-test: {what}");
         }
+        var plans = Path.Combine(Path.GetTempPath(), "yl-saved-plan-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(plans, "a-shots"));
+            File.WriteAllText(Path.Combine(plans, "a-shots", "shots.json"), """[{"seconds":5,"prompt":"one"},{"seconds":5,"prompt":"two"}]""");
+            File.WriteAllText(Path.Combine(plans, "a.json"), """{"prompt":"a fox","seconds":10,"shots":"a-shots/shots.json"}""");
+            File.WriteAllText(Path.Combine(plans, "b.json"), """{"prompt":"a fox","seconds":10}"""); // a one-shot video of it, newer
+            Check(SavedPlan(plans, "a fox", 10, ShotMin) is [{ Prompt: "one" }, { Prompt: "two" }], "saved plan: the same prompt reuses its shots");
+            Check(SavedPlan(plans, "a cat", 10, ShotMin) is null && SavedPlan(plans, "a fox", 12, ShotMin) is null && SavedPlan(plans, "a fox", 10, 6) is null,
+                "saved plan: another prompt, duration or a longer shot minimum plans anew");
+        }
+        finally { Directory.Delete(plans, true); }
+        Check(GenTime.Text(42.4) == "42s" && GenTime.Text(185) == "3m 05s" && GenTime.Text(3720) == "1h 02m", "took: 42s, 3m 05s, 1h 02m");
+        var tookDir = Path.Combine(Path.GetTempPath(), "yl-took-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tookDir);
+            var clip = Path.Combine(tookDir, "v.mp4");
+            File.WriteAllText(Path.ChangeExtension(clip, ".json"), """{"prompt":"a fox"}""");
+            GenTime.Stamp(clip, TimeSpan.FromSeconds(83.26));
+            Check(GenTime.Read(clip) == 83.3 && (string?)JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(clip, ".json")))!["prompt"] == "a fox", "took: stamped beside the sidecar's own keys");
+            Check(GenTime.Read(Path.Combine(tookDir, "none.mp4")) is null, "took: none without a sidecar");
+        }
+        finally { Directory.Delete(tookDir, true); }
         var t = LoadTemplate();
         Check(!t.ToJsonString().Contains("gemma4_e2b") && t["398:364"]!["inputs"]!["text"]!.ToJsonString() == """["398:376",0]""", "template: enhance branch gone");
         Check((string)t["398:376"]!["inputs"]!["value"]! == "" && (string)t["395"]!["inputs"]!["image"]! == "first-frame.png", "template: cleaned");
@@ -668,5 +716,35 @@ internal static class VideoGen
         Check(ModelPathsYaml(@"D:\models").Contains(@"base_path: D:\models") && ModelPathsYaml(@"D:\models").Contains("diffusion_models: diffusion_models"), "model paths yaml");
         var line = ChatResult(new("a fox", "", null, 10, 24, 5, "16:9", 1.0), 1344, 768, @"C:\v\a.mp4");
         Check(line.StartsWith("Video generated and shown to the user.") && ResultVideo(line) == @"C:\v\a.mp4" && ResultVideo("hello") is null, "chat result line");
+    }
+}
+
+// How long a picture or a video took to make, from its server starting (or, on a server already up, its job starting) to its
+// file saved: "took" in its <name>.json, in seconds, shown at the lower left of its gallery thumbnail.
+internal static class GenTime
+{
+    internal static void Stamp(string media, TimeSpan took)
+    {
+        var side = Path.ChangeExtension(media, ".json");
+        try
+        {
+            var o = File.Exists(side) ? JsonNode.Parse(File.ReadAllText(side)) as JsonObject ?? [] : [];
+            o["took"] = Math.Round(took.TotalSeconds, 1);
+            File.WriteAllText(side, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException) { } // the time is extra: the file stands without it
+    }
+
+    internal static double? Read(string media)
+    {
+        try { return JsonNode.Parse(File.ReadAllText(Path.ChangeExtension(media, ".json")))?["took"]?.GetValue<double>(); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException) { return null; }
+    }
+
+    // 42s, 3m 05s, 1h 02m
+    internal static string Text(double seconds)
+    {
+        var s = (int)Math.Round(seconds);
+        return s < 60 ? $"{s}s" : s < 3600 ? $"{s / 60}m {s % 60:00}s" : $"{s / 3600}h {s % 3600 / 60:00}m";
     }
 }

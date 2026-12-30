@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions, todoRows } from '../js/util.js';
+import { ago, makeRouter, longPress, keyboardBox, flipRatio, isPortrait, aspectOptions, todoRows , tookText } from '../js/util.js';
 
 test('keyboardBox: the visual viewport while the keyboard is up, null while it is down or missing', () => {
   assert.deepEqual(keyboardBox({ height: 420, offsetTop: 250 }, 844), { height: 420, top: 250 });
@@ -175,4 +175,12 @@ test('a chat opened from the panel, then the system back: that chat stays (main.
   assert.deepEqual([r.stack[0].params.id, h.left], ['x', false]);
   assert.equal(r.pop(null), true); // the anchor: main.js opens the panel instead of drawing
   assert.equal(r.pop({ stack: [scr('chat', { id: null })] }), false);
+});
+
+test('tookText: a thumbnail\'s time to make, as the PC writes it', () => {
+  assert.equal(tookText(42.4), '42s');
+  assert.equal(tookText(185), '3m 05s');
+  assert.equal(tookText(3720), '1h 02m');
+  assert.equal(tookText(undefined), '');
+  assert.equal(tookText(null), '');
 });

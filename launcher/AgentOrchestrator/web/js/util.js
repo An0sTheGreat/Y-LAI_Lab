@@ -123,3 +123,9 @@ export function todoRows(items) {
 
 // A saved video's URL on the PC (the Video Generation page and a chat's video line).
 export const videoSrc = path => '/api/videos/file?path=' + encodeURIComponent(path);
+// A gallery thumbnail's time to make (the PC's GenTime.Text): 42s, 3m 05s, 1h 02m; '' without one.
+export const tookText = s => {
+  if (typeof s !== 'number' || !Number.isFinite(s)) return '';
+  const n = Math.round(s), pad = v => String(v).padStart(2, '0');
+  return n < 60 ? `${n}s` : n < 3600 ? `${Math.floor(n / 60)}m ${pad(n % 60)}s` : `${Math.floor(n / 3600)}h ${pad(Math.floor(n % 3600 / 60))}m`;
+};

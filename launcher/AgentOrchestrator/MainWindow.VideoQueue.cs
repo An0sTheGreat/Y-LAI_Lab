@@ -288,6 +288,7 @@ public partial class MainWindow
             if (DropGoneVideos())
                 return; // nobody left to render for: the GPU stays as it is
             _videoOnGpu = freed = true;
+            var jobStart = Stopwatch.GetTimestamp(); // the first job's time includes the GPU freed and ComfyUI started (GenTime)
             SetVideoState(0, "Freeing the GPU…");
             await FreeGpuForImageAsync(new ImageSettings(), ct);
             await PushOffGpuAsync("a video");
@@ -329,6 +330,9 @@ public partial class MainWindow
                         continue;
                     }
                 _videoQueue.RemoveAt(0);
+                if (next.OutFolder is null)
+                    GenTime.Stamp(mp4, Stopwatch.GetElapsedTime(jobStart));
+                jobStart = Stopwatch.GetTimestamp();
                 if (next.Waited)
                     saved.Add((next, mp4));
                 else

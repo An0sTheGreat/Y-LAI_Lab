@@ -3,7 +3,7 @@
 // part loads only in a page.
 import { api, apiUrl } from './api.js';
 import { h, icon } from './h.js';
-import { videoSrc } from './util.js';
+import { videoSrc, tookText } from './util.js';
 
 export { videoSrc };
 
@@ -20,7 +20,7 @@ export const formToJob = f => {
   return {
     prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, maxSecondsFor(split), 10), fps: clamp(f.fps, 1, 60, 24),
     aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels),
-    model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, planner: f.planner || '',
+    model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, replan: !!f.replan, planner: f.planner || '',
     mode: modeOf(f.mode), strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
 };
 
@@ -127,6 +127,7 @@ if (typeof document !== 'undefined') {
     $('#vidmodelnote').hidden = !note;
     $('#vidnegsum').textContent = negLabel(field('negative').value);
     $('#vidplannerrow').hidden = !isOn('#vidsplit'); // the Shot planner only while Split is on
+    $('#vidreplanrow').hidden = !isOn('#vidsplit'); // Plan the shots again too
   }
 
   function drawSource() {
@@ -239,7 +240,7 @@ if (typeof document !== 'undefined') {
       return h('div', { class: 'vidthumb' + (p.path === selPath ? ' on' : ''), role: 'button', tabindex: '0',
         'aria-label': 'Select video: ' + (p.prompt || 'Video').slice(0, 60), onclick: () => pickPath(p.path),
         onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickPath(p.path); } } },
-        clip, h('span', { class: 'vidplay' }, '▶'));
+        clip, h('span', { class: 'vidplay' }, '▶'), ...(tookText(p.took) ? [h('span', { class: 'gentime' }, tookText(p.took))] : []));
     }));
     drawMain();
   }
@@ -270,6 +271,7 @@ if (typeof document !== 'undefined') {
       field('prompt').value = s.prompt || ''; field('negative').value = s.negative || '';
       $('#vidsplit').classList.toggle('on', !!s.split);
       $('#vidtwos').classList.toggle('on', !!s.onTwos);
+      $('#vidreplan').classList.toggle('on', !!s.replan);
       field('planner').replaceChildren(...(r.planners || []).map(p => h('option', { value: p.id }, p.name))); // the Shot planner: the Lead unless picked
       field('planner').value = s.planner || 'planner';
       field('seconds').value = s.seconds ?? 10; field('fps').value = s.fps ?? 24;
@@ -340,7 +342,7 @@ if (typeof document !== 'undefined') {
       form.addEventListener('submit', async e => {
         e.preventDefault();
         const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
-          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos') });
+          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan') });
         let r;
         try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');

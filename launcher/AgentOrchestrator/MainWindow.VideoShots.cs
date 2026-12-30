@@ -27,6 +27,12 @@ public partial class MainWindow
     {
         if (!_settings.VideoGen.SplitShots || job.Seconds < VideoGen.SplitNeverUnder || VideoOnPrimary)
             return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
+        if (!_settings.VideoGen.ReplanShots && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
+                _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin) is { } saved)
+        {
+            Log($"Shots: {saved.Count} shots reused from an earlier video with this prompt (Plan the shots again is off)");
+            return await EnqueueVideo(job with { Shots = saved }, forChat);
+        }
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct, _planCts.Token);
         IReadOnlyList<VideoShot> shots = [];
         var why = "the plan kept the prompt whole or was unusable";

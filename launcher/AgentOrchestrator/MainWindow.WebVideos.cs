@@ -40,7 +40,7 @@ public partial class MainWindow
             {
                 prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels,
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
-                split = s.SplitShots, onTwos = s.OnTwos, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
+                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
                 planner = ShotPlannerRole(),
             },
             // the Shot planner picker: the chat's worker picker's list, the Lead marked default
@@ -73,7 +73,7 @@ public partial class MainWindow
                 return new
                 {
                     path, url = WebVideoUrl(path), prompt = info?["prompt"]?.ToString() ?? "", seed = info?["seed"]?.GetValue<long>(), seconds = info?["seconds"]?.GetValue<int>(),
-                    fps = info?["fps"]?.GetValue<int>(), width = (int?)info?["width"]?.GetValue<int>(), height = (int?)info?["height"]?.GetValue<int>(),
+                    took = info?["took"]?.GetValue<double>(), fps = info?["fps"]?.GetValue<int>(), width = (int?)info?["width"]?.GetValue<int>(), height = (int?)info?["height"]?.GetValue<int>(),
                 };
             }).ToList(),
         });
@@ -136,6 +136,7 @@ public partial class MainWindow
             catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "The first frame isn't a picture" }); }
         (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed, page.Megapixels) = (prompt, negative, seconds, fps, aspect, seed, megapixels);
         (page.Model, page.TextEncoder, page.SplitShots, page.OnTwos) = (model, encoder, split, WebBool(s, "onTwos") ?? page.OnTwos);
+        page.ReplanShots = WebBool(s, "replan") ?? page.ReplanShots;
         (page.Mode, page.FrameStrength, page.Compression) = (mode, strength, compression);
         page.ShotPlanner = planner == "planner" ? "" : planner; // the Lead is stored as ''
         if (_vidPrompt is not null)

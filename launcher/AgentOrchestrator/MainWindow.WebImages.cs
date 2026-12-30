@@ -64,7 +64,7 @@ public partial class MainWindow
             aspects = ImageGen.Presets.Select(p => new { name = p.Name, ratio = p.Ratio.Length > 0 ? p.Ratio : "Custom" }).ToList(),
             maxBatch = ImageGen.MaxBatch,
             // url: the file, thumb: a small JPEG for the grid (WebSmaller); v (the write time) lets the phone keep both (WebServer)
-            pictures = GalleryPictures().Select(p => new { path = p, url = GalleryUrl(p), thumb = GalleryUrl(p) + "&w=480", time = File.GetLastWriteTimeUtc(p) }).ToList(),
+            pictures = GalleryPictures().Select(p => new { path = p, url = GalleryUrl(p), thumb = GalleryUrl(p) + "&w=480", time = File.GetLastWriteTimeUtc(p), took = GenTime.Read(p) }).ToList(),
         });
     }
 
