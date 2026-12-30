@@ -125,13 +125,68 @@ public partial class MainWindow
         try { shared = await WebPrimaryPresets(role); }
         catch (Exception e) when (WebNetFailure(e)) { shared = []; } // ponytail: the primary PC unreachable lists no presets; the preset routes say why
         var packs = await WebStartPacksAsync(role);
-        return await WebWithWorker(role, (s, bases, _) => (200, WebWorkerBody(s, bases, entries, shared, packs)));
+        var (load, loadError) = await WebPrimaryLoad(role);
+        return await WebWithWorker(role, (s, bases, _) => (200, WebWorkerBody(s, bases, entries, shared, packs, load, loadError)));
+    }
+
+    // A worker on the primary PC's shared model: its load options (auto_load keys but the quant, the primary's file) live
+    // there (GET /share/load), as the desktop's Model Settings reads them. (null, ""): not such a worker; (null, error): unread.
+    private static readonly HashSet<string> WebPrimaryLoadKeys = ModelOptions.All.Where(o => o.Target == "auto_load" && o.Key != "gguf_variant").Select(o => o.Key).ToHashSet();
+    private async Task<(Dictionary<string, string>? Load, string Error)> WebPrimaryLoad(string role)
+    {
+        if (await Dispatcher.InvokeAsync(() => WebPrimaryTarget(role)) is not { } t)
+            return (null, "");
+        try { return (await _webShareLoad(t.Host, t.Model, null), ""); }
+        catch (Exception e) when (WebNetFailure(e)) { return (null, "The load options run on the primary PC and could not be read: " + e.Message); }
+    }
+
+    // The primary PC's host and the shared model a worker runs there; null for any other worker. UI thread.
+    private (string Host, string Model)? WebPrimaryTarget(string role)
+    {
+        try { return CardFor(role) is { } card && WebState(card).Remote is { } r && WebSource(r) == "primary" ? (_settings.ShareHost, r.Model.Trim()) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException) { return null; }
+    }
+
+    // GET /share/load (changes null) or POST it, then the answer read again; the smoke swaps in a stand-in.
+    private Func<string, string, IReadOnlyDictionary<string, string>?, Task<Dictionary<string, string>>> _webShareLoad = async (host, model, changes) =>
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var (url, key) = (ModelShare.ImagesUrl(host), WebKey(ModelShare.KeyEnv) ?? "");
+        if (changes is not null)
+            await ImageShare.SaveLoadAsync(http, url, key, model, changes, CancellationToken.None);
+        return changes is not null ? [] : await ImageShare.FetchLoadAsync(http, url, key, model, CancellationToken.None);
+    };
+
+    // Save for a primary-PC worker: the phone's changed load options go to the primary first (POST /share/load, checked as the
+    // desktop checks them), then the rest as for any worker (WebSaveWorker keeps this PC's load values for a remote worker).
+    private async Task<(int, object)> WebSaveWorkerPost(string role, JsonElement body)
+    {
+        var sent = false;
+        if (WebFields(body) is { } phone && phone.Where(p => WebPrimaryLoadKeys.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value.Trim().Length == 0 ? "" : p.Value) is { Count: > 0 } changes
+            && await Dispatcher.InvokeAsync(() => WebPrimaryTarget(role)) is { } t)
+        {
+            var errors = ModelOptions.Apply(new JsonObject { ["auto_load"] = new JsonObject { ["model_path"] = t.Model } }, changes, includeLoad: true);
+            if (errors.Count > 0)
+                return (400, new { errors });
+            try { await _webShareLoad(t.Host, t.Model, changes); }
+            catch (Exception e) when (WebNetFailure(e)) { return (502, new { error = "Not saved on the primary PC: " + e.Message }); }
+            Log($"Phone: load options saved on the primary PC for {t.Model}");
+            sent = true;
+        }
+        var result = await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf));
+        return await WebSaved(role, sent && result.Item1 == 200 ? (200, "Saved on the primary PC: the model reloads there on its next use") : result);
     }
 
     // UI thread (inside WebWithWorker's act); packs: Start with's, read off it (WebStartPacksAsync).
-    private object WebWorkerBody(WebWorkerState s, Dictionary<string, string> bases, List<PickerEntry> entries, List<ModelPreset>? shared, List<object> packs)
+    // primaryLoad: a primary-PC worker's load options as the primary has them (WebPrimaryLoad); loadError: they could not be read,
+    // so its load rows are left out, as the desktop hides them.
+    private object WebWorkerBody(WebWorkerState s, Dictionary<string, string> bases, List<PickerEntry> entries, List<ModelPreset>? shared, List<object> packs,
+        Dictionary<string, string>? primaryLoad = null, string loadError = "")
     {
         var (card, r, shown) = (s.Card, s.Remote, ModelOptions.Prefill(s.Current, bases));
+        if (primaryLoad is not null)
+            foreach (var key in WebPrimaryLoadKeys)
+                shown[key] = primaryLoad.GetValueOrDefault(key, "");
         var (path, variant, file) = (s.Load?["model_path"]?.ToString(), s.Load?["gguf_variant"]?.ToString(), s.Load?["gguf_file"]?.ToString());
         var label = r is null && path is not null
             ? entries.FirstOrDefault(e => e.Choice.LoadPath == path && e.Choice.Variant == variant && (file is null || e.Choice.File == file))?.Choice.Label ?? "" : "";
@@ -146,7 +201,8 @@ public partial class MainWindow
                 service = RemoteCatalog.ServiceFor(r.BaseUrl)?.Id ?? "custom", baseUrl = r.BaseUrl, model = r.Model, keyEnv = r.KeyEnv, hasKey = WebHasKey(r.KeyEnv),
                 provider = r.Provider, sortPrice = r.SortPrice, maxInput = r.MaxInput, maxOutput = r.MaxOutput,
             },
-            options = ModelOptions.All.Select(o => (Option: o, Group: SettingsGroupOf(o.Key))).Select(x => new
+            loadError,
+            options = ModelOptions.All.Where(o => loadError.Length == 0 || !WebPrimaryLoadKeys.Contains(o.Key)).Select(o => (Option: o, Group: SettingsGroupOf(o.Key))).Select(x => new
             {
                 key = x.Option.Key, label = x.Option.Label, group = x.Group, kind = x.Option.Kind.ToString(), value = shown[x.Option.Key],
                 @default = bases.GetValueOrDefault(x.Option.Key, ""), min = x.Option.Min == double.MinValue ? (double?)null : x.Option.Min,
@@ -321,7 +377,7 @@ public partial class MainWindow
             "startwith" => await WebSaveStartWith(role, body),
             "remove" or "rename" or "shown" => await Dispatcher.InvokeAsync(() => CardFor(role) is not { } card ? WebNotFound
                 : action == "remove" ? WebRemoveWorker(card) : action == "rename" ? WebRenameWorker(card, body) : WebShowWorker(card, body)),
-            "save" => await WebSaved(role, await WebWithWorker(role, (s, bases, gguf) => WebSaveWorker(s, bases, body, gguf))),
+            "save" => await WebSaveWorkerPost(role, body),
             "vram" => await WebWithWorker(role, (s, bases, gguf) => WebVram(s, bases, gguf, body)),
             "model" => await WebPickModel(role, WebField(body, "label")),
             "local" => await WebSaved(role, await WebWithWorker(role, (s, _, _) => WebToLocal(s))),
@@ -694,11 +750,7 @@ public partial class MainWindow
     // The primary PC's presets when the worker runs there (null: it doesn't); throws when they can't be read.
     private async Task<List<ModelPreset>?> WebPrimaryPresets(string role)
     {
-        var host = await Dispatcher.InvokeAsync(() =>
-        {
-            try { return CardFor(role) is { } card && WebSource(WebState(card).Remote) == "primary" ? _settings.ShareHost : null; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NullReferenceException or InvalidOperationException) { return null; }
-        });
+        var host = (await Dispatcher.InvokeAsync(() => WebPrimaryTarget(role)))?.Host;
         if (host is null)
             return null;
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
@@ -886,6 +938,43 @@ public partial class MainWindow
             if (pd.Status != 200 || _settings.ModelPresets.Any(p => p.Name == "Smoke preset") || pd.Body?["presets"]?["groups"]?.AsArray().Count != 0 ||
                 (await Send(w + "/preset/delete", """{"name":"Smoke preset"}""")).Status != 404)
                 return Fail($"preset delete: {pd.Status} {pd.Body}");
+
+            // a worker on the primary PC's shared model: its load options are the primary's (GET /share/load), Save posts the changed
+            // ones there (not into the worker's own options), a bad one is refused before, and an unreachable primary leaves them out
+            static string? Value(JsonNode? worker, string key) => worker?["options"]?.AsArray().FirstOrDefault(o => o!["key"]!.ToString() == key)?["value"]?.ToString();
+            var (shareLoad, kept, posted) = (_webShareLoad, new Dictionary<string, string> { ["reasoning_budget"] = "0" }, new List<IReadOnlyDictionary<string, string>>());
+            try
+            {
+                _settings.ShareHost = "primary.test";
+                CardFor(custom)!.Config.Remote = new(ModelShare.ChatUrl("primary.test"), "Muse", ModelShare.KeyEnv, "");
+                _webShareLoad = (host, model, changes) =>
+                {
+                    if (host != "primary.test" || model != "Muse")
+                        throw new HttpRequestException($"asked {host} for {model}");
+                    if (changes is null)
+                        return Task.FromResult(new Dictionary<string, string>(kept));
+                    posted.Add(changes);
+                    foreach (var (k, v) in changes)
+                        if (v.Length == 0) kept.Remove(k); else kept[k] = v;
+                    return Task.FromResult(new Dictionary<string, string>());
+                };
+                var pw = await Send(w);
+                if (pw.Body?["source"]?.ToString() != "primary" || Value(pw.Body, "reasoning_budget") != "0" || pw.Body["loadError"]?.ToString() != "")
+                    return Fail($"a primary-PC worker's load options: {pw.Status} {pw.Body}");
+                var sl = await Send(w + "/save", """{"fields":{"reasoning_budget":"32768","temperature":"0.61"}}""");
+                if (sl.Status != 200 || posted is not [{ Count: 1 } sent] || sent["reasoning_budget"] != "32768" || Value(sl.Body?["worker"], "reasoning_budget") != "32768" ||
+                    !$"{sl.Body?["note"]}".Contains("primary PC") || CardFor(custom)!.Config.ModelOptions.GetValueOrDefault("reasoning_budget") is { Length: > 0 } ||
+                    CardFor(custom)!.Config.ModelOptions.GetValueOrDefault("temperature") != "0.61")
+                    return Fail($"a primary-PC worker's save: {sl.Status} {sl.Body} posted {posted.Count}");
+                if ((await Send(w + "/save", """{"fields":{"reasoning_budget":"lots"}}""")).Status != 400 || posted.Count != 1)
+                    return Fail("a bad load option was sent to the primary PC");
+                _webShareLoad = (_, _, _) => throw new HttpRequestException("down");
+                var down = await Send(w);
+                if ($"{down.Body?["loadError"]}".Length == 0 || down.Body?["options"]?.AsArray().Any(o => o!["key"]!.ToString() == "reasoning_budget") != false ||
+                    (await Send(w + "/save", """{"fields":{"reasoning_budget":"1"}}""")).Status != 502)
+                    return Fail($"an unreachable primary PC: {down.Body?["loadError"]}");
+            }
+            finally { (_webShareLoad, _settings.ShareHost) = (shareLoad, ""); }
 
             var lo = await Send(w + "/local", "{}");
             if (lo.Status != 200 || lo.Body?["worker"]?["source"]?.ToString() != "local")

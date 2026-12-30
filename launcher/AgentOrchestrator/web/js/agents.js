@@ -182,6 +182,7 @@ if (typeof document !== 'undefined') {
     values = initialValues(w.options);
     setCustom();
     draw();
+    if (w.loadError) toast(w.loadError); // a primary-PC worker whose load options could not be read: their rows are left out
   }
 
   function draw() {
