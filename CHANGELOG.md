@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 06da759 — 2026-12-30
 ### Desktop App
 - Video: regenerating with the same prompt and duration reuses the last video's shot plan, so only the seed changes. Turn on "Plan the shots again" under Options for a fresh plan.
 - Image and video gallery thumbnails show how long each took to make, from the server starting to the file saved, at their lower left.
