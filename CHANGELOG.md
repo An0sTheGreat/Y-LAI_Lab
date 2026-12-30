@@ -6,6 +6,15 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 9ffe972 — 2026-12-30
+### Engine
+- With Split off, MiniMax H3 keeps your clips: the planner writes each camera setup as one of H3's own numbered shots ("[Shot 2] At 00:05, the camera cuts to…") in one prompt, so H3 makes the cuts itself. Before, it kept only the first clip.
+- With Split off, LTX 2.5's prompt is rewritten in the form its guide gives: one present-tense paragraph, each cut named ("A hard cut transitions to…"), dialogue in quotes.
+### Desktop App
+- New "Use the shot planner" switch in the Video tab's Options: off, the prompt goes to the model exactly as typed, as one clip (Split turns off with it). A synced PC's choice goes to the primary too.
+### Web App
+- The same "Use the shot planner" switch on the phone's Videos page.
+
 ## 945fb2c — 2026-12-30
 ### Engine
 - Three false refusals of the shot plan are gone: dialogue the prompt itself trails off in ("this far... but", quoted or not), the music line every shot carries, and the characters' looks named in each action. A cut-off refusal now quotes what it caught.
