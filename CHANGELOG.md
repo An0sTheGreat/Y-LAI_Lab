@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## ccd245d — 2026-12-30
 ### Desktop App
 - ComfyUI stays open for 5 minutes after a video from the Video Generation tab or the phone, so the next video skips the start and the model loads (about 1.5 minutes). Unload all models closes it, and so does anything else that needs the GPU: a picture, a local chat model, Strata or Basalt, or a planner on this PC. A chat's video still hands the GPU back at once.
 - The phone's Video Generation page keeps the first frame: the last one used shows again after a reload or an app update and is used until you replace or clear it. The desktop tab and the phone share it, as they share the prompt.
