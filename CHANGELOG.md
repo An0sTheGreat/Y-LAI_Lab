@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- MiniMax H3 split videos: Balanced and Quality now run the reference build's own turbo LoRA on the shots after the first, instead of a LoRA made for the other build.
+- Shots after the first take only the character's look from the first frame, so they no longer cut back to its pose.
+
 ## 06da759 — 2026-12-30
 ### Desktop App
 - Video: regenerating with the same prompt and duration reuses the last video's shot plan, so only the seed changes. Turn on "Plan the shots again" under Options for a fresh plan.

@@ -140,12 +140,13 @@ internal static class VideoGen
     };
     // MiniMax H3's LoRA and steps for a mode, on both builds (refs: a split shot on the reference build): Fast a 4-step turbo LoRA at 4
     // (the reference build's own, else the fl2v 768p one), Balanced and Quality the 8-step turbo LoRA at 8 and 12, Ultra no LoRA at 20.
-    // ponytail: the 8-step LoRA is the fl2v build's; on the reference build it's untested, its 4-step LoRA at 8 steps is the fallback.
+    // The 8-step LoRA is the fl2v build's: on the reference build (a split video's later shots) it blurred them, so Balanced and
+    // Quality there run that build's own 4-step LoRA at 8 and 12 steps.
     public static (string? Lora, int Steps) H3Steps(string mode, bool refs) => ModeOf(mode) switch
     {
         "ultra" => (null, 20),
-        "quality" => (H3Models[4].Name, 12),
-        "balanced" => (H3Models[4].Name, 8),
+        "quality" => (refs ? H3RefModels[1].Name : H3Models[4].Name, 12),
+        "balanced" => (refs ? H3RefModels[1].Name : H3Models[4].Name, 8),
         _ => (refs ? H3RefModels[1].Name : H3Models[5].Name, 4),
     };
     public static string H3StepsText(string mode) => H3Steps(mode, false) is var (lora, steps) && lora is null ? $"{steps} steps" : $"Turbo LoRA · {steps} steps";
@@ -222,6 +223,9 @@ internal static class VideoGen
     // The reference build's prompt opening (as ComfyUI's H3 reference templates write it): who <Picture 1> shows.
     public const string RefPrompt = "subject_definitions:\n<Subject 1> is the main character in <Picture 1>; keep the face, hair, build and clothes exactly as in <Picture 1> whenever <Subject 1> is in view.\n\n";
 
+    // A later shot's: <Picture 1> (the first frame) gives only the look; without it the shot cut back to the first frame's pose.
+    public const string PoseLine = "Only how <Subject 1> looks comes from <Picture 1>: the pose, place and framing carry on from where the previous shot ended.\n\n";
+
     public const string ContinuePrompt = "<Picture 2> is the last frame of the previous shot: this shot continues from it, in the same place and light, "
         + "with everything where <Picture 2> shows it.\n\n";
 
@@ -263,7 +267,7 @@ internal static class VideoGen
         var (lora, steps) = H3Steps(job.Mode, refs);
         var w = new JsonObject
         {
-            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + (pinned || overlap ? "" : ContinuePrompt) + job.Prompt : job.Prompt }),
+            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + (pinned ? "" : PoseLine + (overlap ? "" : ContinuePrompt)) + job.Prompt : job.Prompt }),
             ["398:362"] = Node("PrimitiveInt", new() { ["value"] = seconds }),
             ["398:361"] = Node("PrimitiveInt", new() { ["value"] = 24 }),
             ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = unet, ["weight_dtype"] = "default" }),
@@ -615,7 +619,7 @@ internal static class VideoGen
             && h3r["h3:guide"]!["inputs"]!["image"]!.ToJsonString() == """["413:409",0]""" && (int)h3r["h3:guide"]!["inputs"]!["frame_idx"]! == 0
             && h3r["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && h3r["398:344"]!["inputs"]!["latent_image"]!.ToJsonString() == """["h3:i2v",1]"""
             && (string)h3r["398:384"]!["inputs"]!["unet_name"]! == H3RefModels[0].Name && (string)h3r["h3:lora"]!["inputs"]!["lora_name"]! == H3RefModels[1].Name
-            && (int)h3r["h3:sigmas"]!["inputs"]!["steps"]! == 4 && ((string)h3r["398:376"]!["inputs"]!["value"]!).StartsWith(RefPrompt) && ((string)h3r["398:376"]!["inputs"]!["value"]!).EndsWith("a fox")
+            && (int)h3r["h3:sigmas"]!["inputs"]!["steps"]! == 4 && ((string)h3r["398:376"]!["inputs"]!["value"]!).StartsWith(RefPrompt) && !((string)h3r["398:376"]!["inputs"]!["value"]!).Contains(PoseLine) && ((string)h3r["398:376"]!["inputs"]!["value"]!).EndsWith("a fox")
             && !FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3), null, "p", uploadedReference: "r.png").ContainsKey("h3:ref"), "fill: MiniMax H3, a shot with the reference build");
         var h3o = FillWorkflow(t, new("a fox", "", "last.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "last.png", "p", lastFrame: true, uploadedReference: "first.png",
             uploadedOverlap: "shot1.mp4", overlapFrom: 124);
@@ -624,23 +628,23 @@ internal static class VideoGen
             && (int)h3o["h3:tail"]!["inputs"]!["length"]! == 22 && h3og["image"]!.ToJsonString() == """["h3:tailsized",0]""" && h3og["audio"]!.ToJsonString() == """["h3:tailaudio",0]"""
             && h3o["h3:tailaudio"]!["inputs"]!["audio"]!.ToJsonString() == """["h3:prevparts",1]""" && (int)h3o["h3:i2v"]!["inputs"]!["length"]! == 141
             && (int)h3o["yl:last"]!["inputs"]!["batch_index"]! == 140 && h3o["h3:i2v"]!["inputs"]!["ref_images.ref_image_1"] is null
-            && h3o["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && (string)h3o["398:376"]!["inputs"]!["value"]! == RefPrompt + "a fox",
+            && h3o["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && (string)h3o["398:376"]!["inputs"]!["value"]! == RefPrompt + PoseLine + "a fox",
             "fill: MiniMax H3, an overlapping shot: the last shot's last 22 frames and their sound at frame 0, 17 frames longer");
         var h3c = FillWorkflow(t, new("a fox", "", "last.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "last.png", "p", uploadedReference: "first.png");
         var h3ci = h3c["h3:i2v"]!["inputs"]!;
         Check(Linked(h3c) && !h3c.ContainsKey("h3:guide") && h3ci["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]""" && h3ci["first_frame"] is null
-            && h3c["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:i2v",0]""" && (string)h3c["398:376"]!["inputs"]!["value"]! == RefPrompt + ContinuePrompt + "a fox",
+            && h3c["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:i2v",0]""" && (string)h3c["398:376"]!["inputs"]!["value"]! == RefPrompt + PoseLine + ContinuePrompt + "a fox",
             "fill: MiniMax H3, a later shot: the last frame as <Picture 2>, not pinned");
         var h3b = FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "balanced"), null, "p");
         var h3rb = FillWorkflow(t, new("a fox", "", "r.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "balanced"), "r.png", "p", uploadedReference: "r.png");
         var h3q12 = FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality"), null, "p");
         Check((int)h3q12["h3:sigmas"]!["inputs"]!["steps"]! == 12 && (string)h3q12["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
-            && H3Steps("ultra", true) == (null, 20) && H3Steps("quality", true) == (H3Models[4].Name, 12) && ModeKnobs("ultra") == (QualityStrength, QualityCompression),
-            "fill: MiniMax H3, Quality: the 8-step LoRA at 12 steps; Ultra 20 without it, on both builds");
+            && H3Steps("ultra", true) == (null, 20) && H3Steps("quality", true) == (H3RefModels[1].Name, 12) && ModeKnobs("ultra") == (QualityStrength, QualityCompression),
+            "fill: MiniMax H3, Quality: the 8-step LoRA at 12 steps (the reference build its own 4-step one); Ultra 20 without it, on both builds");
         Check((int)h3b["h3:sigmas"]!["inputs"]!["steps"]! == 8 && (string)h3b["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
-            && (int)h3rb["h3:sigmas"]!["inputs"]!["steps"]! == 8 && (string)h3rb["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
+            && (int)h3rb["h3:sigmas"]!["inputs"]!["steps"]! == 8 && (string)h3rb["h3:lora"]!["inputs"]!["lora_name"]! == H3RefModels[1].Name
             && ModeKnobs("balanced") == (BalancedStrength, BalancedCompression) && ModeOf("nope") == "fast" && ModeKnobs("quality") == (QualityStrength, QualityCompression)
-            && H3StepsText("balanced") == "Turbo LoRA · 8 steps" && H3StepsText("ultra") == "20 steps" && H3StepsText("fast") == "Turbo LoRA · 4 steps", "fill: MiniMax H3, Balanced: the 8-step LoRA at 8 steps on both builds");
+            && H3StepsText("balanced") == "Turbo LoRA · 8 steps" && H3StepsText("ultra") == "20 steps" && H3StepsText("fast") == "Turbo LoRA · 4 steps", "fill: MiniMax H3, Balanced: 8 steps, the 8-step LoRA (the reference build its own 4-step one)");
         Check(ModelsFor(MiniMaxH3, "", shots: true).Count == 8 && ModelsFor(MiniMaxH3, "", shots: true).Skip(6).SequenceEqual(H3RefModels) && ModelsFor("", "", shots: true) == Models
             && MissingModels([], MiniMaxH3, "", shots: true).Count == 8, "MiniMax H3: split shots list its reference build; LTX's lists are unchanged");
         Check(ModelsFor(MiniMaxH3, Models[1].Name)[1] == H3Models[1] && EncoderLabels(MiniMaxH3).SequenceEqual(["Qwen3-VL 32B (MiniMax H3) (recommended)"])
