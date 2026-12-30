@@ -3228,6 +3228,11 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(len(asked), 2)
         self.assertIn("repeats", asked[1][-1]["content"])  # the second ask names the problem
 
+    def test_split_prompt_leaves_music_to_the_model(self):
+        # the owner likes the model's music: the planner neither rules it out nor asks for it, only keeps named music the same
+        self.assertNotIn("No music", orchestrator.SPLIT_PROMPT)
+        self.assertIn("never ask for it or rule it out", orchestrator.SPLIT_PROMPT)
+
     def test_split_video_prompt_longer_shots_for_h3(self):
         # MiniMax H3 can't fit a whip-pan into 4 s: its shots are 5 to 6 s, the planner told so and the plan clamped to it
         plan = json.dumps({"look": "A warrior.", "shots": [{"seconds": 4, "action": "He raises his sword."}, {"seconds": 4, "action": "He hurls the sphere."},

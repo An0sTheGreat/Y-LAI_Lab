@@ -4662,8 +4662,7 @@ SPLIT_PROMPT = (
     "projectile) still on screen. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
     "move can't reach (a close-up at the end of a zoom out). Split where the original moves on, not in the middle of a camera move.\n"
     "Each shot's \"sound\" is one sentence: the same ambient sound in every shot (rain, wind, a crowd) and that shot's own sound "
-    "events, so the cuts sound continuous. Music: if the original names none, the sentence ends \"No music.\"; if it names "
-    "some, the same music in the same words in every shot.\n"
+    "events, so the cuts sound continuous. Music: never ask for it or rule it out; if the original names some, the same music in the same words in every shot.\n"
     "Write everything out in full; never shorten anything with \"...\".\n"
     'Reply with JSON only, no other text: {"look": "...", "shots": [{"seconds": 5, "action": "...", "sound": "..."}, ...]}. '
     'For one shot: {"look": "", "shots": [{"seconds": <the duration>, "action": "<the prompt unchanged>", "sound": ""}]}.')

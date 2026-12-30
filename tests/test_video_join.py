@@ -63,6 +63,14 @@ class VideoJoinTests(unittest.TestCase):
         self.assertEqual(frames, 49)
         self.assertAlmostEqual(audio, 49 / 24, delta=0.05)
 
+    def test_join_overlapping_shots_drops_the_overlap_and_crossfades_across_it(self):
+        # H3's overlapping shots: each later shot opens by re-rendering the previous one's last 22 frames, which are dropped
+        out = self.dir / "out.mp4"
+        self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 50)), str(clip(self.dir / "b.mp4", 50))], overlap=22)
+        frames, audio = probe(out)
+        self.assertEqual(frames, 78)
+        self.assertAlmostEqual(audio, 78 / 24, delta=0.05)
+
     def test_join_handles_missing_audio(self):
         out = self.dir / "out.mp4"
         self.join(str(out), 24, [str(clip(self.dir / "a.mp4", 25, audio=False)), str(clip(self.dir / "b.mp4", 25))])

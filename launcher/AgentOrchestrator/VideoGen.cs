@@ -170,10 +170,12 @@ internal static class VideoGen
     private static readonly string[] Stage2Nodes = ["398:338", "398:340", "398:341", "398:348", "398:349", "398:368", "398:371", "398:391", "398:396"];
 
     // uploadedReference: H3's split shots, the first frame uploaded for the reference build (H3Workflow); null: none.
-    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix, bool lastFrame = false, string? uploadedReference = null)
+    // uploadedOverlap, overlapFrom: H3's overlapping shots, the previous shot's video uploaded and its frame count (H3Workflow).
+    public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix, bool lastFrame = false, string? uploadedReference = null,
+        string? uploadedOverlap = null, int overlapFrom = 0)
     {
         if (job.Model == MiniMaxH3)
-            return H3Workflow(job, uploadedImage, prefix, lastFrame, uploadedReference);
+            return H3Workflow(job, uploadedImage, prefix, lastFrame, uploadedReference, uploadedOverlap, overlapFrom);
         var w = (JsonObject)template.DeepClone();
         var (width, height) = AspectSize(job.Aspect);
         var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48);
@@ -219,6 +221,11 @@ internal static class VideoGen
     public const string ContinuePrompt = "<Picture 2> is the last frame of the previous shot: this shot continues from it, in the same place and light, "
         + "with everything where <Picture 2> shows it.\n\n";
 
+    // H3's overlapping shots: the previous shot's last 22 frames (0.9 s, a clip length H3 takes: 17k + 5) open the next, which renders 17
+    // frames longer to stay on the grid (so each later shot ends up 5 frames, 0.2 s, shorter than its seconds).
+    public const int H3OverlapFrames = 22, H3OverlapExtra = 17;
+    public static int H3ShotFrames(int seconds, bool overlap) => H3Frames(Math.Clamp(seconds, MinSeconds, MaxSeconds)) + (overlap ? H3OverlapExtra : 0);
+
     // H3's frame count for a length: 24 fps, snapped up to the model's 17k + 5 grid (its template's expression).
     public static int H3Frames(int seconds)
     {
@@ -233,22 +240,26 @@ internal static class VideoGen
     // With uploadedReference (a split shot), the reference build instead: MiniMaxH3ReferenceToVideo with the first frame as <Picture 1>
     // (the prompt opens by naming him), Fast its 4-step turbo LoRA. The first shot (its start frame the reference itself) is anchored at
     // frame 0 by MiniMaxH3AddGuide; a later one gets the last shot's end frame as <Picture 2>, the scene it continues, not pixels to copy,
-    // so a soft or broken end frame isn't carried into every shot after it.
+    // so a soft or broken end frame isn't carried into every shot after it. With uploadedOverlap (the previous shot's video, overlapFrom
+    // frames long) the later shot overlaps it instead: its last H3OverlapFrames frames and their sound anchored at frame 0, so the motion
+    // and the music carry on; the shot renders H3OverlapExtra frames longer and the joiner (video_join.py --overlap) drops the overlap.
     // ponytail: "first shot" is the two uploads having one name; pass it explicitly if a caller ever names them differently.
-    private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame, string? uploadedReference = null)
+    private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame, string? uploadedReference = null,
+        string? uploadedOverlap = null, int overlapFrom = 0)
     {
         static JsonObject Node(string type, JsonObject inputs) => new() { ["inputs"] = inputs, ["class_type"] = type };
         static JsonArray Out(string node, int slot = 0) => new(node, slot);
         var files = ModelsFor(MiniMaxH3, job.Encoder);
         var seconds = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds);
-        var frames = H3Frames(seconds);
         var refs = uploadedReference is not null && uploadedImage is not null;
         var pinned = refs && uploadedReference == uploadedImage;
+        var overlap = refs && !pinned && uploadedOverlap is not null && overlapFrom >= H3OverlapFrames;
+        var frames = H3ShotFrames(seconds, overlap);
         var unet = refs ? H3RefModels[0].Name : files[0].Name;
         var (lora, steps) = H3Steps(job.Mode, refs);
         var w = new JsonObject
         {
-            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + (pinned ? "" : ContinuePrompt) + job.Prompt : job.Prompt }),
+            ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = refs ? RefPrompt + (pinned || overlap ? "" : ContinuePrompt) + job.Prompt : job.Prompt }),
             ["398:362"] = Node("PrimitiveInt", new() { ["value"] = seconds }),
             ["398:361"] = Node("PrimitiveInt", new() { ["value"] = 24 }),
             ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = unet, ["weight_dtype"] = "default" }),
@@ -269,7 +280,7 @@ internal static class VideoGen
             model = "h3:lora";
         }
         w["h3:sigmas"] = Node("BasicScheduler", new() { ["model"] = Out(model), ["scheduler"] = "simple", ["steps"] = steps, ["denoise"] = 1.0 });
-        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(pinned ? "h3:guide" : "h3:i2v") });
+        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(pinned || overlap ? "h3:guide" : "h3:i2v") });
         w["398:344"] = Node("SamplerCustomAdvanced", new() { ["noise"] = Out("398:339"), ["guider"] = Out("h3:guider"), ["sampler"] = Out("h3:sampler"), ["sigmas"] = Out("h3:sigmas"), ["latent_image"] = Out("h3:i2v", 1) });
         var video = new JsonObject { ["clip"] = Out("398:387"), ["vae"] = Out("h3:vae"), ["prompt"] = Out("398:376"), ["length"] = frames };
         if (uploadedImage is null)
@@ -287,12 +298,22 @@ internal static class VideoGen
             var start = video["first_frame"]!.DeepClone();
             video.Remove("first_frame");
             (video["audio_vae"], video["ref_image_size"], video["ref_images.ref_image_0"]) = (Out("h3:audiovae"), "match", Out("h3:ref"));
-            if (!pinned)
+            if (!pinned && !overlap)
                 video["ref_images.ref_image_1"] = start;
             w["h3:i2v"] = Node("MiniMaxH3ReferenceToVideo", video);
             if (pinned)
                 w["h3:guide"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out("h3:i2v"), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"),
                     ["audio_vae"] = Out("h3:audiovae"), ["image"] = start, ["frame_idx"] = 0 });
+            if (overlap) // the previous shot's tail: its last frames at this shot's size, and their sound
+            {
+                w["h3:prev"] = Node("LoadVideo", new() { ["file"] = uploadedOverlap });
+                w["h3:prevparts"] = Node("GetVideoComponents", new() { ["video"] = Out("h3:prev") });
+                w["h3:tail"] = Node("ImageFromBatch", new() { ["image"] = Out("h3:prevparts"), ["batch_index"] = overlapFrom - H3OverlapFrames, ["length"] = H3OverlapFrames });
+                w["h3:tailsized"] = Node("ImageScale", new() { ["image"] = Out("h3:tail"), ["upscale_method"] = "lanczos", ["width"] = Out("h3:size"), ["height"] = Out("h3:size", 1), ["crop"] = "disabled" });
+                w["h3:tailaudio"] = Node("TrimAudioDuration", new() { ["audio"] = Out("h3:prevparts", 1), ["start_index"] = -H3OverlapFrames / 24.0, ["duration"] = H3OverlapFrames / 24.0 });
+                w["h3:guide"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out("h3:i2v"), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"),
+                    ["audio_vae"] = Out("h3:audiovae"), ["image"] = Out("h3:tailsized"), ["audio"] = Out("h3:tailaudio"), ["frame_idx"] = 0 });
+            }
         }
         else
             w["h3:i2v"] = Node("MiniMaxH3ImageToVideo", video);
@@ -548,6 +569,15 @@ internal static class VideoGen
             && (string)h3r["398:384"]!["inputs"]!["unet_name"]! == H3RefModels[0].Name && (string)h3r["h3:lora"]!["inputs"]!["lora_name"]! == H3RefModels[1].Name
             && (int)h3r["h3:sigmas"]!["inputs"]!["steps"]! == 4 && ((string)h3r["398:376"]!["inputs"]!["value"]!).StartsWith(RefPrompt) && ((string)h3r["398:376"]!["inputs"]!["value"]!).EndsWith("a fox")
             && !FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3), null, "p", uploadedReference: "r.png").ContainsKey("h3:ref"), "fill: MiniMax H3, a shot with the reference build");
+        var h3o = FillWorkflow(t, new("a fox", "", "last.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "last.png", "p", lastFrame: true, uploadedReference: "first.png",
+            uploadedOverlap: "shot1.mp4", overlapFrom: 124);
+        var h3og = h3o["h3:guide"]!["inputs"]!;
+        Check(Linked(h3o) && (string)h3o["h3:prev"]!["inputs"]!["file"]! == "shot1.mp4" && (int)h3o["h3:tail"]!["inputs"]!["batch_index"]! == 102
+            && (int)h3o["h3:tail"]!["inputs"]!["length"]! == 22 && h3og["image"]!.ToJsonString() == """["h3:tailsized",0]""" && h3og["audio"]!.ToJsonString() == """["h3:tailaudio",0]"""
+            && h3o["h3:tailaudio"]!["inputs"]!["audio"]!.ToJsonString() == """["h3:prevparts",1]""" && (int)h3o["h3:i2v"]!["inputs"]!["length"]! == 141
+            && (int)h3o["yl:last"]!["inputs"]!["batch_index"]! == 140 && h3o["h3:i2v"]!["inputs"]!["ref_images.ref_image_1"] is null
+            && h3o["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && (string)h3o["398:376"]!["inputs"]!["value"]! == RefPrompt + "a fox",
+            "fill: MiniMax H3, an overlapping shot: the last shot's last 22 frames and their sound at frame 0, 17 frames longer");
         var h3c = FillWorkflow(t, new("a fox", "", "last.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "last.png", "p", uploadedReference: "first.png");
         var h3ci = h3c["h3:i2v"]!["inputs"]!;
         Check(Linked(h3c) && !h3c.ContainsKey("h3:guide") && h3ci["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]""" && h3ci["first_frame"] is null

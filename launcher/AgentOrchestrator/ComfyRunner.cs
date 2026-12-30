@@ -147,21 +147,21 @@ internal sealed class ComfyRunner(HttpClient http)
     // the job. Returns the mp4. removeCopies (another PC's video): ComfyUI's own output file and the uploaded frame are deleted after,
     // whatever the outcome; a folder not known is logged (log) and the copy stays.
     public async Task<string> RenderAsync(ComfyServer srv, JsonObject workflow, string? firstFrame, string outFolder, IProgress<(double Fraction, string Step)> progress, CancellationToken ct,
-        bool removeCopies = false, Action<string>? log = null, string? lastFrameTo = null, string? reference = null)
+        bool removeCopies = false, Action<string>? log = null, string? lastFrameTo = null, string? reference = null, string? overlapVideo = null)
     {
         workflow = (JsonObject)workflow.DeepClone();
         var clientId = Guid.NewGuid().ToString("N");
         using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? watch = null;
-        JsonNode? uploaded = null, file = null, still = null, referenced = null;
-        async Task<JsonNode> Upload(string path, string node, string what) // into ComfyUI's input folder, its name into node's LoadImage
+        JsonNode? uploaded = null, file = null, still = null, referenced = null, overlapped = null;
+        async Task<JsonNode> Upload(string path, string node, string what, string input = "image") // into ComfyUI's input folder, its name into node's input
         {
             using var form = new MultipartFormDataContent();
             form.Add(new ByteArrayContent(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false)), "image", Path.GetFileName(path));
             using var up = await http.PostAsync(srv.BaseUrl + "/upload/image", form, ct).ConfigureAwait(false);
             var done = JsonNode.Parse(await Ok(up, "upload " + what, ct).ConfigureAwait(false))!;
             var name = (string)done["name"]!;
-            workflow[node]!["inputs"]!["image"] = done["subfolder"]?.GetValue<string>() is { Length: > 0 } sub ? sub + "/" + name : name;
+            workflow[node]!["inputs"]![input] = done["subfolder"]?.GetValue<string>() is { Length: > 0 } sub ? sub + "/" + name : name;
             return done;
         }
         try
@@ -170,6 +170,8 @@ internal sealed class ComfyRunner(HttpClient http)
                 uploaded = await Upload(firstFrame, "395", "the first frame").ConfigureAwait(false);
             if (reference is not null && workflow.ContainsKey("h3:ref")) // H3's split shots: the first frame again, as the character reference
                 referenced = await Upload(reference, "h3:ref", "the reference picture").ConfigureAwait(false);
+            if (overlapVideo is not null && workflow.ContainsKey("h3:prev")) // H3's overlapping shots: the previous shot, its tail opening this one
+                overlapped = await Upload(overlapVideo, "h3:prev", "the previous shot", "file").ConfigureAwait(false);
             watch = WatchAsync(srv.BaseUrl, clientId, workflow, progress, watching.Token);
 
             using var queued = await http.PostAsync(srv.BaseUrl + "/prompt",
@@ -224,6 +226,7 @@ internal sealed class ComfyRunner(HttpClient http)
             {
                 Remove(srv.InputDir, uploaded, "the first frame");
                 Remove(srv.InputDir, referenced, "the reference picture");
+                Remove(srv.InputDir, overlapped, "the previous shot");
                 Remove(srv.OutputDir, file, "the video");
                 Remove(srv.OutputDir, still, "the last frame");
             }
