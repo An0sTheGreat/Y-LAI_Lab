@@ -817,6 +817,27 @@ public partial class MainWindow
             if (comfyCopies.Where(File.Exists).ToList() is { Count: > 0 } kept)
                 return Fail("ComfyUI's copies kept: " + string.Join(", ", kept));
 
+            // another PC's 12 s video with its split on: planned here into two shots, each rendered, and joined
+            var (planned, splitWas) = (0, _settings.VideoGen.SplitShots);
+            _settings.VideoGen.SplitShots = false; // the asking PC's split counts, not this PC's
+            _videoSplitForSmoke = (prompt, seconds, fps) => { planned++; return Task.FromResult<IReadOnlyList<VideoShot>>([new(6, prompt + " a"), new(6, prompt + " b")]); };
+            _videoJoinForSmoke = (output, fps, shots, twos, ct) => File.WriteAllBytesAsync(output, [.. shots.SelectMany(File.ReadAllBytes)], ct);
+            try
+            {
+                var shotsBefore = fake.Prompts.Count;
+                var splitMade = await Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k", new("a split cat", "", 12, 24, 3, "16:9", 1.0, Split: true, Replan: true), default));
+                if (planned != 1 || fake.Prompts.Count != shotsBefore + 2 || splitMade.Video.Length == 0)
+                    return Fail($"another PC's split video: plans {planned}, shot prompts {fake.Prompts.Count - shotsBefore}");
+                for (var i = 0; i < 40 && VideoBusy; i++)
+                    await Task.Delay(50);
+                if (Files() != filesBefore || Temps() != tempsBefore)
+                    return Fail($"another PC's split video kept a copy: files {filesBefore} -> {Files()}, temp folders {tempsBefore} -> {Temps()}");
+            }
+            finally
+            {
+                (_videoSplitForSmoke, _videoJoinForSmoke, _settings.VideoGen.SplitShots) = (null, null, splitWas);
+            }
+
             int Prompts() { lock (fake.Calls) return fake.Calls.Count(c => c == "/prompt"); }
             async Task<bool> Until(Func<bool> done) { for (var i = 0; i < 100 && !done(); i++) await Task.Delay(50); return done(); }
             Task<ImageShare.VideoResult> Ask(string prompt, List<ImageShare.ProgressLine> seen, CancellationToken hangUp) => Task.Run(() => ImageShare.GenerateVideoAsync(http, at, "k",

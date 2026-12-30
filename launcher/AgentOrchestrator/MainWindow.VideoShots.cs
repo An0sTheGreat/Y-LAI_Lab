@@ -27,19 +27,22 @@ public partial class MainWindow
     // Cancel (CancelVideos) ends the jobs waiting to plan or planning too; they count as busy meanwhile.
     // MiniMax H3 (rendered here) is planned whatever the split: the planner rewrites the prompt into H3's own format (orchestrator.h3_shots),
     // a one-shot video as VideoJob.Sent; a saved rewrite of the same prompt and length is reused while "Plan the shots again" is off.
-    internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default)
+    // Another PC's video (outFolder: its temp folder, ct: it hanging up) is planned here too, with its own split and replan.
+    internal async Task<string> EnqueuePlannedVideoAsync(VideoJob job, bool forChat, CancellationToken ct = default, string? outFolder = null, bool? askedSplit = null, bool? askedReplan = null)
     {
         VideoError = null;
+        var replan = askedReplan ?? _settings.VideoGen.ReplanShots;
+        Task<string> EnqueueVideo(VideoJob j, bool chat) => this.EnqueueVideo(j, chat, outFolder, outFolder is null ? default : ct);
         var h3 = _settings.VideoGen.Model == VideoGen.MiniMaxH3 && !VideoOnPrimary;
-        var split = _settings.VideoGen.SplitShots && job.Seconds >= VideoGen.SplitNeverUnder && !VideoOnPrimary;
+        var split = (askedSplit ?? _settings.VideoGen.SplitShots) && job.Seconds >= VideoGen.SplitNeverUnder && !VideoOnPrimary;
         if (!split && !h3)
             return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
-        if (!split && !_settings.VideoGen.ReplanShots && VideoGen.SavedSent(VideoGen.VideosFolder, job.Prompt, Math.Min(job.Seconds, VideoGen.MaxSeconds)) is { } sent)
+        if (!split && !replan && VideoGen.SavedSent(VideoGen.VideosFolder, job.Prompt, Math.Min(job.Seconds, VideoGen.MaxSeconds)) is { } sent)
         {
             Log("Shots: H3's prompt reused from an earlier video with this prompt (Plan the shots again is off)");
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
         }
-        if (split && !_settings.VideoGen.ReplanShots && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
+        if (split && !replan && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
                 _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin) is { } saved)
         {
             Log($"Shots: {saved.Count} shots reused from an earlier video with this prompt (Plan the shots again is off)");
@@ -88,7 +91,8 @@ public partial class MainWindow
         {
             var failed = "The shot plan failed: " + why;
             Log("Shots: " + failed);
-            VideoError = failed;
+            if (outFolder is null)
+                VideoError = failed;
             SetVideoState(0, "Failed: " + failed);
             throw new ComfyException(failed);
         }
@@ -172,7 +176,8 @@ public partial class MainWindow
         var shots = job.Shots!;
         var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48); // one look for every shot
         var s = _settings.VideoGen;
-        var work = Path.Combine(VideoGen.VideosFolder, "shots-" + Guid.NewGuid().ToString("N")[..8]);
+        var home = next.OutFolder ?? VideoGen.VideosFolder; // another PC's video: its temp folder, never this PC's gallery
+        var work = Path.Combine(home, "shots-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(work);
         var files = new List<string>();
         var frame = job.FirstFrame is { Length: > 0 } f ? f : null;
@@ -206,7 +211,7 @@ public partial class MainWindow
         catch (Exception x) when (x is not OperationCanceledException and not ComfyException) { throw new ComfyException("Couldn't join the shots: " + x.Message); }
         Log($"Video time: shots joined in {VideoTook(joinStart)}");
         var whole = job with { Seed = seed, Shots = null };
-        var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, whole, null, "video/yl-video"), job.FirstFrame, VideoGen.VideosFolder,
+        var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, whole, null, "video/yl-video"), job.FirstFrame, home,
             async (target, c) => { await using var from = File.OpenRead(joined); await from.CopyToAsync(target, c); }, CancellationToken.None, // joined: a Cancel now keeps it whole
             new JsonObject { ["seconds"] = job.Seconds });
         var name = Path.GetFileNameWithoutExtension(mp4);
@@ -217,7 +222,7 @@ public partial class MainWindow
         File.Delete(joined);
         File.WriteAllText(Path.Combine(work, "shots.json"), new JsonArray([.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt })])
             .ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-        Directory.Move(work, Path.Combine(VideoGen.VideosFolder, name + "-shots"));
+        Directory.Move(work, Path.Combine(home, name + "-shots"));
         return mp4;
     }
 

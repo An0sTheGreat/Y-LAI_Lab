@@ -4846,8 +4846,9 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
     later shot that starts the last one's motion again (motion_restarted)."""
     if len(shots) < 2:
         return ""
+    unquoted = lambda text: re.sub(r'"[^"\n]*"|“[^”]*”|「[^」]*」', '""', text)  # a line of dialogue may trail off ("this far... but"): no cut
     for k, s in enumerate(shots, 1):
-        if re.search(r"(\.\.\.|…)\W*$", s["prompt"]) or re.search(r"\w(\.\.\.|…)", s["prompt"]):
+        if re.search(r"(\.\.\.|…)\W*$", unquoted(s["prompt"])) or re.search(r"\w(\.\.\.|…)", unquoted(s["prompt"])):
             return f"shot {k}'s prompt is cut off with \"...\"; write every prompt out in full"
     if look and (pose := LOOK_POSE.search(look)):
         return f"the look describes a pose (\"{pose.group(0)}\"); the look is only how things look, and the pose goes in the first shot's action"

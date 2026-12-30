@@ -252,7 +252,8 @@ public partial class MainWindow
                 SetVideoState(0, "Primary PC: Queued…");
                 var sentAt = Stopwatch.GetTimestamp(); // its time here: sent to the primary PC until saved on this one (GenTime)
                 var made = await ImageShare.GenerateVideoAsync(http, url, key, new(job.Prompt, job.Negative, job.Seconds, job.Fps, job.Seed, job.Aspect, job.Megapixels,
-                    frame is null ? null : Convert.ToBase64String(await Task.Run(() => FirstFrameJpeg(frame), ct)), frame is null ? null : "first-frame.jpg"), ct, shown);
+                    frame is null ? null : Convert.ToBase64String(await Task.Run(() => FirstFrameJpeg(frame), ct)), frame is null ? null : "first-frame.jpg",
+                    _settings.VideoGen.SplitShots, _settings.VideoGen.ReplanShots), ct, shown); // the primary plans the shots
                 var bytes = Convert.FromBase64String(made.Video);
                 var mp4 = await ComfyRunner.SaveAsync(VideoGen.FillWorkflow(template, job with { Seed = made.Seed }, null, "video/yl-video"), frame, VideoGen.VideosFolder,
                     (target, c) => target.WriteAsync(bytes, c).AsTask(), CancellationToken.None); // the video is here: a Cancel now keeps it whole
@@ -273,6 +274,7 @@ public partial class MainWindow
             SetVideoState(0, cancelled ? "Cancelled" : "Failed: " + error.Message);
             if (!cancelled)
             {
+                VideoError = error.Message; // the web app's red card
                 Log($"Video generation on the primary PC failed: {error.Message}");
                 (_primaryVideo, _primaryVideoAt) = ((host, null, error.Message), DateTime.UtcNow); // chats lose generate_video until it answers again
                 RefreshVideoSetup();
@@ -368,7 +370,7 @@ public partial class MainWindow
                 using (var one = CancellationTokenSource.CreateLinkedTokenSource(ct, next.Gone))
                     try
                     {
-                        var job = next.OutFolder is null ? next.Job : UnsplitForAnotherPc(next.Job); // another PC's job: never split here
+                        var job = next.Job; // another PC's job too: planned here (GenerateVideoForShareAsync)
                         if (job.Shots is { Count: > 1 })
                             mp4 = await RenderShotsAsync(runner, srv, template, next, one.Token);
                         else
@@ -418,7 +420,8 @@ public partial class MainWindow
             SetVideoState(0, cancelled ? "Cancelled" : "Failed: " + error.Message);
             if (!cancelled)
             {
-                VideoError = error.Message;
+                if (failed.Any(v => v.OutFolder is null)) // this PC's own: another PC's failure shows there
+                    VideoError = error.Message;
                 Log($"Video generation failed: {error.Message}");
             }
             if (cancelled && srv is not null)

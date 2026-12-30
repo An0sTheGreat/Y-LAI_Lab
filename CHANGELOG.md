@@ -7,7 +7,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 sections without the headings show as they are.
 
 ## Next publish
+### Engine
+- The shot planner no longer refuses a plan whose dialogue trails off ("this far... but"): an ellipsis inside quotes isn't a cut-off prompt. It failed the duel prompt's plan four times.
 ### Desktop App
+- A synced PC's video is planned on the primary PC, as the primary's own are: its split, its H3 prompt, and the shot-by-shot progress. Before, it was rendered as one unplanned shot.
 - The Video tab's gallery shows each video's picture (the same thumbnail Windows Explorer shows) in place of the video icon.
 - A video rendered on the primary PC from a synced PC shows its render time on its gallery tile there too.
 

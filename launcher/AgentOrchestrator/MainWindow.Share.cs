@@ -602,19 +602,21 @@ public partial class MainWindow
                 catch (Exception x) when (x is NotSupportedException or FileFormatException or ArgumentException or IOException) { } // ComfyUI says what it makes of it
             }
             var seed = asked.Seed >= 0 ? asked.Seed : Random.Shared.NextInt64(1L << 48); // chosen here, so the reply can carry it
-            var job = new VideoJob(asked.Prompt!.Trim(), asked.Negative ?? "", frame, Math.Clamp(asked.Seconds, VideoGen.MinSeconds, VideoGen.MaxSeconds),
+            var split = asked.Split ?? _settings.VideoGen.SplitShots;
+            var job = new VideoJob(asked.Prompt!.Trim(), asked.Negative ?? "", frame, Math.Clamp(asked.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(split)),
                 Math.Clamp(asked.Fps, 1, 60), seed, aspect, mp);
             Task<string>? mine = null;
-            void Tap() => progress.Value = _videoQueue.FindIndex(v => v.Done.Task == mine) is var at && at > 0
+            int Mine() => _videoQueue.FindIndex(v => v.OutFolder == folder); // its folder is its own; -1 while it is planned
+            void Tap() => progress.Value = Mine() is var at && at > 0
                 ? ImageShare.ProgressJson(0, "Waiting for the video ahead…") : ImageShare.ProgressJson(VideoState.Percent / 100, VideoState.Status);
             VideoChanged += Tap;
             try
             {
-                mine = EnqueueVideo(job, forChat: false, folder, ct);
+                mine = EnqueuePlannedVideoAsync(job, forChat: false, ct, folder, split, asked.Replan); // planned here as this PC's own are
                 Tap();
                 using var drop = ct.Register(() => Dispatcher.BeginInvoke(() => // a waiting job leaves the queue; the running one ends in the run (QueuedVideo.Gone)
                 {
-                    if (_videoQueue.FindIndex(v => v.Done.Task == mine) is > 0 and var i)
+                    if (Mine() is > 0 and var i)
                         UnqueueVideo(i);
                 }));
                 var mp4 = await mine;

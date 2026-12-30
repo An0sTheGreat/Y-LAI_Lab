@@ -3214,6 +3214,15 @@ class ChatTests(unittest.TestCase):
             {"seconds": 5, "action": "He raises his sword; a sphere of lightning swells above it. Then he hurls it.", "sound": "Rain."}]}), "orig", 10)
         self.assertIn("repeats", orchestrator.shot_problem(again, orchestrator.plan_look(again_text)))
 
+    def test_an_ellipsis_in_quoted_dialogue_is_no_cut_off(self):
+        # the owner's duel prompt: the lines trail off in the dialogue itself, which the planner rightly keeps; four refusals failed the video
+        head = "Anime style. Two men in rainy ruins. "
+        spoken = [{"seconds": 5, "prompt": head + 'He says in Japanese: "ここまで来られたのは運が良かったな…だが、すべてはここで終わる。" Subtitle: "You\'re lucky to have made it this far... but everything ends here."'},
+                  {"seconds": 5, "prompt": head + "The warrior lunges and the shield flares; both are blasted apart."}]
+        self.assertEqual(orchestrator.shot_problem(spoken), "")
+        cut = [spoken[0], {"seconds": 5, "prompt": head + "The warrior lunges and the shield fla..."}]
+        self.assertIn("shot 2's prompt is cut off", orchestrator.shot_problem(cut))
+
     def test_shot_problem_finds_a_dropped_beat(self):
         # the owner's warrior video: the planner left out the throw, so shot 2 made up a second orb to throw
         prompt = ("Anime style. A warrior in a red cloak in rainy ruins. He raises his sword and a sphere of lightning swells above it. "
