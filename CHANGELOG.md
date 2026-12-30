@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Multi-reply (test build): Settings > Basalt has "Replies at once". In Multi, up to 5 chats reply side by side on Basalt instead of one at a time; Single (the default) works as before. Tools answer the reply that asked, pictures and videos wait until their reply is the only one running, and Stop, closing the app, the sidebar and the phone know every running reply.
+- Closing the app keeps the text of a reply still running in a chat you switched away from, and saves it while it streams.
+
 ## 9343be1 — 2026-12-29
 ### Web App
 - The chat options sheet has a Video Gen section: the video model, Quality (megapixels), Duration (seconds) and Chats can make videos, the same settings as the desktop.
