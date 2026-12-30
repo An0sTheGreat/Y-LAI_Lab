@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 305ca1f — 2026-12-30
 ### Desktop App
 - Video: shot planning is asked again when its plan leaves out a beat of the prompt (a thrown orb went missing, so the next shot made up a second one) or puts a pose in the description every shot opens with.
 - When the camera turns away from the character, the shot now says he is behind the camera, and MiniMax H3's character reference holds only while he is in view.
