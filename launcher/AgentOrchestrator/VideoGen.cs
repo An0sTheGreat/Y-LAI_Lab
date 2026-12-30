@@ -29,7 +29,7 @@ public sealed class VideoGenSettings
     public double Megapixels { get; set; } = 1.0; // Quality: the video's size (node 413:409), 0.25-2.0
     public string RenderOn { get; set; } = "auto"; // a connected PC: "auto" (this PC when ready, else the primary PC), "this" or "primary"
     public string Model { get; set; } = ""; // "" = LTX 2.5, VideoGen.Uncensored = the community uncensored merge (this PC's renders use it)
-    // Mode: "fast", "balanced" or "quality", the toggle that last set the two below (this PC's renders use them). FrameStrength: how firmly the first
+    // Mode: "fast", "balanced", "quality" or "ultra", the toggle that last set the two below (this PC's renders use them). FrameStrength: how firmly the first
     // pass keeps the first frame (node 398:357), 0.5-1.0. Compression: the first frame's compression before it (node 398:350), 0-100 %.
     public string Mode { get; set; } = "fast";
     public double FrameStrength { get; set; } = VideoGen.FastStrength;
@@ -76,7 +76,7 @@ internal static class VideoGen
         .. Models.Skip(2),
     ];
     // MiniMax H3 (Comfy-Org's ComfyUI build, native nodes, ComfyUI 0.30+): a 33B text/first-frame to video model with sound, at 24 fps. Its
-    // template's default files: the int8 model, the smallest (NVFP4) Qwen3-VL encoder, its two VAEs and the 8-step turbo LoRA (Fast).
+    // template's default files: the int8 model, the smallest (NVFP4) Qwen3-VL encoder, its two VAEs, the 8-step turbo LoRA (Balanced, Quality) and the 4-step one (Fast).
     public const string MiniMaxH3 = "minimax-h3";
     private const string H3Repo = "Comfy-Org/MiniMax-H3";
     public static readonly IReadOnlyList<VideoModelFile> H3Models =
@@ -86,6 +86,7 @@ internal static class VideoGen
         new("minimax_h3_video_vae_int8_convrot.safetensors", "vae", 2811065184, H3Repo, "main"),
         new("minimax_h3_audio_vae_fp32.safetensors", "vae", 605254808, H3Repo, "main"),
         new("minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "loras", 1956193000, H3Repo, "main"),
+        new("minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "loras", 1956192992, H3Repo, "main"), // Fast's
     ];
     // H3's split shots with a first frame: the reference build (one model in the fl2va build's place, not beside it) and its 4-step turbo
     // LoRA. Every shot shows it the first frame as <Picture 1>, so the character keeps his face; without them shots chain on the fl2va build.
@@ -126,24 +127,22 @@ internal static class VideoGen
     // The Mode toggle's defaults: Fast is the owner's exported workflow as it was; Quality holds the first frame fully and compresses it less.
     public const double FastStrength = 0.7, BalancedStrength = 0.85, QualityStrength = 1.0, MinStrength = 0.5, MaxStrength = 1.0;
     public const int FastCompression = 18, BalancedCompression = 13, QualityCompression = 8;
-    public static readonly string[] Modes = ["fast", "balanced", "quality"];
+    public static readonly string[] Modes = ["fast", "balanced", "quality", "ultra"];
     public static string ModeOf(string? mode) => Modes.Contains(mode) ? mode! : "fast";
-    // A mode's LTX first-frame knobs (Balanced halfway between Fast and Quality)
+    // A mode's LTX first-frame knobs (Balanced halfway between Fast and Quality; Ultra, an H3 step count, is Quality's for LTX)
     public static (double Strength, int Compression) ModeKnobs(string mode) => ModeOf(mode) switch
     {
-        "quality" => (QualityStrength, QualityCompression), "balanced" => (BalancedStrength, BalancedCompression), _ => (FastStrength, FastCompression),
+        "quality" or "ultra" => (QualityStrength, QualityCompression), "balanced" => (BalancedStrength, BalancedCompression), _ => (FastStrength, FastCompression),
     };
-    // MiniMax H3's LoRA and steps for a mode; refs: a split shot on the reference build. Fast: the model's own turbo LoRA (the reference
-    // build's 4-step one, the usual build's 8-step one); Balanced: the 8-step turbo LoRA at 8 steps on the reference build, 12 on the
-    // usual; Quality: no LoRA, 20 steps. null: no LoRA.
+    // MiniMax H3's LoRA and steps for a mode, on both builds (refs: a split shot on the reference build): Fast a 4-step turbo LoRA at 4
+    // (the reference build's own, else the fl2v 768p one), Balanced and Quality the 8-step turbo LoRA at 8 and 12, Ultra no LoRA at 20.
     // ponytail: the 8-step LoRA is the fl2v build's; on the reference build it's untested, its 4-step LoRA at 8 steps is the fallback.
-    public static (string? Lora, int Steps) H3Steps(string mode, bool refs) => (ModeOf(mode), refs) switch
+    public static (string? Lora, int Steps) H3Steps(string mode, bool refs) => ModeOf(mode) switch
     {
-        ("quality", _) => (null, 20),
-        ("balanced", true) => (H3Models[4].Name, 8),
-        ("balanced", false) => (H3Models[4].Name, 12),
-        (_, true) => (H3RefModels[1].Name, 4),
-        _ => (H3Models[4].Name, 8),
+        "ultra" => (null, 20),
+        "quality" => (H3Models[4].Name, 12),
+        "balanced" => (H3Models[4].Name, 8),
+        _ => (refs ? H3RefModels[1].Name : H3Models[5].Name, 4),
     };
     public static string H3StepsText(string mode) => H3Steps(mode, false) is var (lora, steps) && lora is null ? $"{steps} steps" : $"Turbo LoRA · {steps} steps";
     // Shots (SplitShots on): a video up to MaxSplitSeconds as shots of ShotMin..ShotMax s; one under SplitNeverUnder s is never split.
@@ -229,7 +228,7 @@ internal static class VideoGen
 
     // MiniMax H3's graph, as ComfyUI's "Image to Video (MiniMax H3)" template (API form): the prompt, size and length into MiniMaxH3ImageToVideo
     // (a first frame scaled to Quality's megapixels, or none: text to video at the aspect's size), res_multistep on the simple scheduler,
-    // the video and audio VAEs decoded into one 24 fps video. Fast adds the turbo LoRA at 8 steps; Quality is the template's 20. No negative
+    // the video and audio VAEs decoded into one 24 fps video. the mode's turbo LoRA and steps (H3Steps); Ultra is the template's 20. No negative
     // prompt: its guider has none. Nodes the app reads (the sidecar, the last frame, progress) keep the LTX template's ids.
     // With uploadedReference (a split shot), the reference build instead: MiniMaxH3ReferenceToVideo with the first frame as <Picture 1>
     // (the prompt opens by naming him), Fast its 4-step turbo LoRA. The first shot (its start frame the reference itself) is anchored at
@@ -531,15 +530,15 @@ internal static class VideoGen
             (string)un["398:353"]!["inputs"]!["expression"]! == "a" && (string)un["398:355"]!["inputs"]!["expression"]! == "a" &&
             Stage2Nodes.All(n => !un.ContainsKey(n)) && Linked(un), "fill: the merge's schedule, one stage");
         Check(Linked(FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Uncensored), null, "p", lastFrame: true)), "fill: the merge with a last frame");
-        // MiniMax H3: its own graph (24 fps, frames on the 17k + 5 grid), Fast with the turbo LoRA at 8 steps, Quality 20 without; its only encoder Qwen3-VL
+        // MiniMax H3: its own graph (24 fps, frames on the 17k + 5 grid), Fast with a 4-step turbo LoRA, Ultra 20 steps without; its only encoder Qwen3-VL
         var h3 = FillWorkflow(t, new("a fox", "blur", null, 5, 30, 7, "16:9", 1.0, MiniMaxH3), null, "p", lastFrame: true);
         var h3i = h3["h3:i2v"]!["inputs"]!;
         Check(Linked(h3) && (string)h3["398:376"]!["inputs"]!["value"]! == "a fox" && (int)h3i["length"]! == 124 && (int)h3["398:361"]!["inputs"]!["value"]! == 24
-            && (int)h3i["width"]! == 1344 && (int)h3i["height"]! == 768 && h3i["first_frame"] is null && h3.ContainsKey("h3:lora") && (int)h3["h3:sigmas"]!["inputs"]!["steps"]! == 8
+            && (int)h3i["width"]! == 1344 && (int)h3i["height"]! == 768 && h3i["first_frame"] is null && (string)h3["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[5].Name && (int)h3["h3:sigmas"]!["inputs"]!["steps"]! == 4
             && (long)h3["398:339"]!["inputs"]!["noise_seed"]! == 7 && (int)h3["yl:last"]!["inputs"]!["batch_index"]! == 123 && !h3.ContainsKey("398:373"), "fill: MiniMax H3, text to video, Fast");
-        var h3q = FillWorkflow(t, new("a fox", "", "f.png", 10, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality"), "f.png", "p");
+        var h3q = FillWorkflow(t, new("a fox", "", "f.png", 10, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "ultra"), "f.png", "p");
         Check(Linked(h3q) && !h3q.ContainsKey("h3:lora") && (int)h3q["h3:sigmas"]!["inputs"]!["steps"]! == 20 && h3q["h3:i2v"]!["inputs"]!["first_frame"]!.ToJsonString() == """["413:409",0]"""
-            && (int)h3q["h3:i2v"]!["inputs"]!["length"]! == 243 && H3Frames(1) == 39 && H3Frames(15) == 362, "fill: MiniMax H3, image to video, Quality");
+            && (int)h3q["h3:i2v"]!["inputs"]!["length"]! == 243 && H3Frames(1) == 39 && H3Frames(15) == 362, "fill: MiniMax H3, image to video, Ultra");
         var h3r = FillWorkflow(t, new("a fox", "", "r.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "r.png", "p", lastFrame: true, uploadedReference: "r.png"); // the first shot: pinned
         var h3ri = h3r["h3:i2v"]!["inputs"]!;
         Check(Linked(h3r) && (string)h3r["h3:i2v"]!["class_type"]! == "MiniMaxH3ReferenceToVideo" && h3ri["first_frame"] is null
@@ -556,14 +555,18 @@ internal static class VideoGen
             "fill: MiniMax H3, a later shot: the last frame as <Picture 2>, not pinned");
         var h3b = FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "balanced"), null, "p");
         var h3rb = FillWorkflow(t, new("a fox", "", "r.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "balanced"), "r.png", "p", uploadedReference: "r.png");
-        Check((int)h3b["h3:sigmas"]!["inputs"]!["steps"]! == 12 && (string)h3b["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
+        var h3q12 = FillWorkflow(t, new("a fox", "", null, 5, 24, 7, "16:9", 1.0, MiniMaxH3, Mode: "quality"), null, "p");
+        Check((int)h3q12["h3:sigmas"]!["inputs"]!["steps"]! == 12 && (string)h3q12["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
+            && H3Steps("ultra", true) == (null, 20) && H3Steps("quality", true) == (H3Models[4].Name, 12) && ModeKnobs("ultra") == (QualityStrength, QualityCompression),
+            "fill: MiniMax H3, Quality: the 8-step LoRA at 12 steps; Ultra 20 without it, on both builds");
+        Check((int)h3b["h3:sigmas"]!["inputs"]!["steps"]! == 8 && (string)h3b["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
             && (int)h3rb["h3:sigmas"]!["inputs"]!["steps"]! == 8 && (string)h3rb["h3:lora"]!["inputs"]!["lora_name"]! == H3Models[4].Name
             && ModeKnobs("balanced") == (BalancedStrength, BalancedCompression) && ModeOf("nope") == "fast" && ModeKnobs("quality") == (QualityStrength, QualityCompression)
-            && H3StepsText("balanced") == "Turbo LoRA · 12 steps" && H3StepsText("quality") == "20 steps", "fill: MiniMax H3, Balanced: the 8-step LoRA at 12 steps, 8 on the reference build");
-        Check(ModelsFor(MiniMaxH3, "", shots: true).Count == 7 && ModelsFor(MiniMaxH3, "", shots: true).Skip(5).SequenceEqual(H3RefModels) && ModelsFor("", "", shots: true) == Models
-            && MissingModels([], MiniMaxH3, "", shots: true).Count == 7, "MiniMax H3: split shots list its reference build; LTX's lists are unchanged");
+            && H3StepsText("balanced") == "Turbo LoRA · 8 steps" && H3StepsText("ultra") == "20 steps" && H3StepsText("fast") == "Turbo LoRA · 4 steps", "fill: MiniMax H3, Balanced: the 8-step LoRA at 8 steps on both builds");
+        Check(ModelsFor(MiniMaxH3, "", shots: true).Count == 8 && ModelsFor(MiniMaxH3, "", shots: true).Skip(6).SequenceEqual(H3RefModels) && ModelsFor("", "", shots: true) == Models
+            && MissingModels([], MiniMaxH3, "", shots: true).Count == 8, "MiniMax H3: split shots list its reference build; LTX's lists are unchanged");
         Check(ModelsFor(MiniMaxH3, Models[1].Name)[1] == H3Models[1] && EncoderLabels(MiniMaxH3).SequenceEqual(["Qwen3-VL 32B (MiniMax H3) (recommended)"])
-            && ModelsFor(MiniMaxH3).Count == 5 && ModelIndex(MiniMaxH3) == 2 && ModelId(2) == MiniMaxH3 && ModelIndex("nope") == 0, "MiniMax H3: its files, its own encoder only, its picker index");
+            && ModelsFor(MiniMaxH3).Count == 6 && ModelIndex(MiniMaxH3) == 2 && ModelId(2) == MiniMaxH3 && ModelIndex("nope") == 0, "MiniMax H3: its files, its own encoder only, its picker index");
         // the text encoder: "" is the model's recommended one; another is used and checked for in its place
         var swapped = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Encoder: UncensoredModels[1].Name), null, "p");
         var swappedUn = FillWorkflow(t, new("p", "", null, 5, 24, 1, "16:9", 1.0, Uncensored, Encoder: Models[1].Name), null, "p");

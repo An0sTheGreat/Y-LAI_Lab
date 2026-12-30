@@ -316,7 +316,8 @@ public partial class MainWindow
         var fast = ModeSeg("FAST", "fast");
         var balanced = ModeSeg("BALANCED", "balanced");
         var qualityMode = ModeSeg("QUALITY", "quality");
-        foreach (var (seg, mode) in new[] { (fast, "fast"), (balanced, "balanced"), (qualityMode, "quality") })
+        var ultra = ModeSeg("ULTRA", "ultra");
+        foreach (var (seg, mode) in new[] { (fast, "fast"), (balanced, "balanced"), (qualityMode, "quality"), (ultra, "ultra") })
             seg.Checked += (_, _) =>
             {
                 if (vs.Mode == mode)
@@ -324,7 +325,7 @@ public partial class MainWindow
                 (vs.Mode, (vs.FrameStrength, vs.Compression)) = (mode, VideoGen.ModeKnobs(mode));
                 VideoSettingsEdited();
             };
-        var modes = new StackPanel { Orientation = Orientation.Horizontal, Children = { fast, balanced, qualityMode } };
+        var modes = new StackPanel { Orientation = Orientation.Horizontal, Children = { fast, balanced, qualityMode, ultra } };
         var fps = new Slider { Tag = "ChatVideoFps", Minimum = 1, Maximum = 60, TickFrequency = 1, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true,
             Value = vs.Fps, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(fps, "Frame rate");
@@ -359,7 +360,7 @@ public partial class MainWindow
             chats.IsChecked = vs.ChatsCanMakeVideos;
             twos.IsChecked = vs.OnTwos;
             (split.IsChecked, onTwos.IsChecked) = (vs.SplitShots, vs.OnTwos);
-            (fast.IsChecked, balanced.IsChecked, qualityMode.IsChecked) = (VideoGen.ModeOf(vs.Mode) == "fast", vs.Mode == "balanced", vs.Mode == "quality");
+            (fast.IsChecked, balanced.IsChecked, qualityMode.IsChecked, ultra.IsChecked) = (VideoGen.ModeOf(vs.Mode) == "fast", vs.Mode == "balanced", vs.Mode == "quality", vs.Mode == "ultra");
             model.SelectedIndex = VideoGen.ModelIndex(vs.Model);
             duration.Maximum = VideoGen.MaxSecondsFor(vs.SplitShots);
             duration.Value = vs.Seconds;

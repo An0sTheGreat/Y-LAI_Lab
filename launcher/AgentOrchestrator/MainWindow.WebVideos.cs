@@ -56,6 +56,7 @@ public partial class MainWindow
                 fast = new { strength = VideoGen.FastStrength, compression = VideoGen.FastCompression },
                 balanced = new { strength = VideoGen.BalancedStrength, compression = VideoGen.BalancedCompression },
                 quality = new { strength = VideoGen.QualityStrength, compression = VideoGen.QualityCompression },
+                ultra = new { strength = VideoGen.QualityStrength, compression = VideoGen.QualityCompression }, // LTX: as Quality
             },
             aspects = VideoGen.Aspects, minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(_settings.VideoGen.SplitShots), minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels,
             // the Quality line's estimate, computed on the page from these (VideoGen.EstimateVramGb's constants) and the card's total

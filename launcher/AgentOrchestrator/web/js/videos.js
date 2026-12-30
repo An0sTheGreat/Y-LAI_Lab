@@ -46,14 +46,14 @@ export const encoderChoices = (r, model) => (r?.encoders || []).filter(e => !e.m
 // The negative prompt's fold: how many comma-separated terms it holds.
 // The Look summary, as the desktop's: MiniMax H3's steps (its first frame has no strength or compression), else the two knobs.
 // A mode the server knows, else Fast (VideoGen.ModeOf).
-export const modeOf = m => ['fast', 'balanced', 'quality'].includes(m) ? m : 'fast';
-// H3's steps per mode (VideoGen.H3StepsText): Fast and Balanced the 8-step turbo LoRA at 8 and 12 steps, Quality 20 steps without it.
+export const modeOf = m => ['fast', 'balanced', 'quality', 'ultra'].includes(m) ? m : 'fast';
+// H3's steps per mode (VideoGen.H3StepsText): turbo LoRAs at 4, 8 and 12 steps, Ultra 20 steps without one.
 export const lookLine = (model, mode, strength, compression) => model === 'minimax-h3'
-  ? ({ quality: '20 steps', balanced: 'Turbo LoRA · 12 steps' }[mode] || 'Turbo LoRA · 8 steps') : `Strength ${(+strength).toFixed(2)} · Compression ${compression} %`;
+  ? ({ ultra: '20 steps', quality: 'Turbo LoRA · 12 steps', balanced: 'Turbo LoRA · 8 steps' }[mode] || 'Turbo LoRA · 4 steps') : `Strength ${(+strength).toFixed(2)} · Compression ${compression} %`;
 // The note under the model picker (H3: its licence's territories, and what it ignores); '' none.
 export const modelNote = (r, model) => {
   const note = r?.models?.find(x => x.id === model)?.note || '';
-  return model === 'minimax-h3' ? `${note} H3 renders at 24 fps with no negative prompt; Fast adds its 8-step turbo LoRA, Quality runs 20 steps.`.trim() : note;
+  return model === 'minimax-h3' ? `${note} H3 renders at 24 fps with no negative prompt; Fast, Balanced and Quality run turbo LoRAs at 4, 8 and 12 steps, Ultra 20 steps without one.`.trim() : note;
 };
 export const negLabel = s => { const n = (s || '').split(',').filter(t => t.trim()).length; return 'Negative prompt · ' + (n ? `${n} term${n > 1 ? 's' : ''}` : 'empty'); };
 

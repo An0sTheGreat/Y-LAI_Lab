@@ -10,7 +10,7 @@ sections without the headings show as they are.
 ### Desktop App
 - MiniMax H3 split shots with the reference build: shots after the first no longer copy the last shot's end frame pixel for pixel. That frame goes to H3 as a second reference picture, the scene to continue, next to your first frame as the character, so a soft or broken end frame isn't carried into every shot after it. The first shot still starts exactly on your first frame.
 - MiniMax H3 shots are planned at 5 to 6 seconds (LTX stays 3 to 6), so a 15 s video is three shots and each has time for its camera move.
-- A Balanced mode between Fast and Quality, in the Video tab, the chat menu and the web app. MiniMax H3: the 8-step turbo LoRA at 12 steps (8 on split shots' reference build, where Fast is its 4-step LoRA at 4); LTX: first frame strength 0.85, compression 13 %.
+- Four video modes: Fast, Balanced, Quality and Ultra, in the Video tab, the chat menu and the web app. MiniMax H3, on its usual model and on split shots' reference build: Fast a 4-step turbo LoRA at 4 steps, Balanced and Quality the 8-step turbo LoRA at 8 and 12 steps, Ultra 20 steps without a LoRA. H3 now needs the fl2v 4-step turbo LoRA too (2 GB; Download missing gets it). LTX: Balanced is first frame strength 0.85 and compression 13 %; Ultra is the same as Quality.
 
 ## 96a0af8 — 2026-12-29
 ### Desktop App

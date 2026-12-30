@@ -571,9 +571,10 @@ public partial class MainWindow
         }
         var modes = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = {
-                Mode("FAST", "fast", VideoGen.FastStrength, VideoGen.FastCompression, $"First frame strength {VideoGen.FastStrength:0.0}, compression {VideoGen.FastCompression} %: the original workflow"),
-                Mode("BALANCED", "balanced", VideoGen.BalancedStrength, VideoGen.BalancedCompression, $"First frame strength {VideoGen.BalancedStrength:0.00}, compression {VideoGen.BalancedCompression} %. MiniMax H3: the 8-step turbo LoRA at 12 steps (8 on split shots' reference build)"),
-                Mode("QUALITY", "quality", VideoGen.QualityStrength, VideoGen.QualityCompression, $"First frame strength {VideoGen.QualityStrength:0.0}, compression {VideoGen.QualityCompression} %: keeps the character's face and style") } } };
+                Mode("FAST", "fast", VideoGen.FastStrength, VideoGen.FastCompression, $"First frame strength {VideoGen.FastStrength:0.0}, compression {VideoGen.FastCompression} %: the original workflow. MiniMax H3: a 4-step turbo LoRA at 4 steps"),
+                Mode("BALANCED", "balanced", VideoGen.BalancedStrength, VideoGen.BalancedCompression, $"First frame strength {VideoGen.BalancedStrength:0.00}, compression {VideoGen.BalancedCompression} %. MiniMax H3: the 8-step turbo LoRA at 8 steps"),
+                Mode("QUALITY", "quality", VideoGen.QualityStrength, VideoGen.QualityCompression, $"First frame strength {VideoGen.QualityStrength:0.0}, compression {VideoGen.QualityCompression} %: keeps the character's face and style. MiniMax H3: the 8-step turbo LoRA at 12 steps"),
+                Mode("ULTRA", "ultra", VideoGen.QualityStrength, VideoGen.QualityCompression, "MiniMax H3: 20 steps without a turbo LoRA, the slowest and finest. LTX: as Quality") } } };
         modes.SetResourceReference(Border.BorderBrushProperty, "Border");
         modes.SetResourceReference(Border.BackgroundProperty, "Field");
         modes.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
@@ -973,7 +974,7 @@ public partial class MainWindow
         var encoderName = VideoGen.EncoderNamesFor(model)[Math.Max(0, VideoGen.EncodersFor(model).ToList().IndexOf(VideoGen.ModelsFor(model, encoder)[1]))];
         _vidSourceText.Text = VideoGen.ShortName(model) + "  ·  " + encoderName.Replace(" (LTX 2.5)", "").Replace(" (community merge)", "").Replace(" (MiniMax H3)", "");
         _vidSourceDot.Fill = new SolidColorBrush(ready ? Color.FromRgb(0x6B, 0xCB, 0x77) : Color.FromRgb(0xF7, 0xC8, 0x73));
-        _vidRtxNote.Text = model == VideoGen.MiniMaxH3 ? VideoGen.ModelNote(model) + " H3 renders at 24 fps with no negative prompt; Fast adds its 8-step turbo LoRA, Quality runs 20 steps."
+        _vidRtxNote.Text = model == VideoGen.MiniMaxH3 ? VideoGen.ModelNote(model) + " H3 renders at 24 fps with no negative prompt; Fast, Balanced and Quality run turbo LoRAs at 4, 8 and 12 steps, Ultra 20 steps without one."
             : "The LTX 2.5 model file is made for RTX 50-series cards.";
         _vidRtxNote.Visibility = model == VideoGen.Uncensored ? Visibility.Collapsed : Visibility.Visible;
         var needs = !ready && !VideoOnPrimary; // this PC's setup is missing something: the section opens once; on the primary PC it stays tucked away
