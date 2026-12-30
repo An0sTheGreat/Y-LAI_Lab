@@ -160,3 +160,22 @@ test('encoderChoices marks the model\'s recommended encoder; sourceLine; negLabe
   assert.equal(modelNote(page, ''), '');
   assert.equal(negLabel(''), 'Negative prompt · empty');
 });
+
+test('Video Generation: the Generation / Gallery switch, Shot in two rows, the planner under Split, and nothing scrolls sideways', async () => {
+  const fs = await import('node:fs');
+  const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const html = read('index.html'), css = read('styles.css'), js = read('js/videos.js');
+  const page = html.slice(html.indexOf('id="view-videos"'), html.indexOf('id="view-skills"'));
+  assert.match(page, /<header class="vhead">[\s\S]*id="vidswitch"[\s\S]*data-seg-on="gen"[^>]*>Generation<[\s\S]*data-seg-on="gallery"[^>]*>Gallery<[\s\S]*<\/header>/);
+  assert.match(page, /<span>Duration<\/span>[\s\S]*<span>Frame rate<\/span>[\s\S]*<label class="span"><span>Aspect<\/span>/);
+  assert.match(css, /\.fields\.vidshot \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(css, /\.vidpromptbox > textarea \{ min-height: 150px; \}/);
+  // the desktop's two columns only on a large screen with a mouse; phones and iPads get the switch
+  assert.match(js, /classList\.toggle\('vbig', pinned\.matches && fine\.matches\)/);
+  assert.match(css, /body\.vbig #view-videos \.vbody \{ display: grid;/);
+  assert.doesNotMatch(css, /body\.pinned #(view-videos|vidform|vidstage|vidmain)/);
+  assert.match(css, /body:not\(\.vbig\) #view-videos\[data-vview="gallery"\]:not\(\.vopen\) \.vidview \{ display: none; \}/);
+  assert.match(js, /\$\('#vidplannerrow'\)\.hidden = !isOn\('#vidsplit'\)/);
+  assert.match(css, /\.view \{[^}]*overflow-x: clip;/);
+  assert.match(css, /\.fields \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/);
+});

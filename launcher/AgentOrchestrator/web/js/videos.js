@@ -94,11 +94,19 @@ export const pollDelay = busy => busy ? 1000 : 5000;
 
 /* ---------- the screen ---------- */
 if (typeof document !== 'undefined') {
-  const { registerScreen, fail, toast, confirmSheet } = await import('./main.js');
+  const { registerScreen, fail, toast, confirmSheet, pinned } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
   let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
   const isOn = sel => $(sel).classList.contains('on');
+  // body.vbig: a large screen with a mouse (Remote mode on a PC, a desktop browser) shows the desktop's two columns; phones and iPads,
+  // in either orientation, the header's Generation / Gallery switch (styles.css).
+  const fine = matchMedia('(hover: hover) and (pointer: fine)');
+  const big = () => document.body.classList.toggle('vbig', pinned.matches && fine.matches);
+  pinned.addEventListener('change', big);
+  fine.addEventListener('change', big);
+  big();
+  view.dataset.vview = 'gen';
 
   // The Quality line and its meter, the Look summary and the negative prompt's fold, from the form as it stands.
   function drawForm() {
@@ -118,6 +126,7 @@ if (typeof document !== 'undefined') {
     $('#vidmodelnote').textContent = note;
     $('#vidmodelnote').hidden = !note;
     $('#vidnegsum').textContent = negLabel(field('negative').value);
+    $('#vidplannerrow').hidden = !isOn('#vidsplit'); // the Shot planner only while Split is on
   }
 
   function drawSource() {
@@ -206,7 +215,14 @@ if (typeof document !== 'undefined') {
         h('button', { class: 'iconbtn sm', 'aria-label': 'Delete video', onclick: () => askDelete(p.path) }, '✕')));
   }
 
-  function pickPath(path) { selPath = path; drawGallery(); }
+  // A thumbnail opens its video (above the gallery on a phone); the open one tapped again closes it.
+  function pickPath(path) {
+    const again = path === selPath && view.classList.contains('vopen');
+    selPath = path;
+    view.classList.toggle('vopen', !again);
+    drawGallery();
+    if (!again && view.dataset.vview === 'gallery') view.querySelector('.vbody').scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
   function drawGallery() {
     selPath = pickVideo(gallery, selPath);
@@ -360,6 +376,7 @@ if (typeof document !== 'undefined') {
         box.value = ''; // never kept here
         step('token', { token });
       });
+      $('#vidswitch').addEventListener('change', () => { view.dataset.vview = $('#vidswitch').dataset.value; view.classList.remove('vopen'); });
       $('#vidqueued').addEventListener('click', () => { $('#vidqueue').hidden = !$('#vidqueue').hidden; });
       $('#vidcancel').addEventListener('click', () => api.post('/api/videos/cancel').then(() => poll(gen), fail));
     },

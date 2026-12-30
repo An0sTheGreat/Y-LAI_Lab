@@ -201,6 +201,7 @@ body.landscape .drawer { padding-top: 0; }
 .view {
   position: absolute; inset: 0; display: none; flex-direction: column; min-height: 0;
   background: var(--bg);
+  overflow-x: clip; /* the slide-in never makes a phone scroll sideways */
 }
 .view.on { display: flex; animation: slidein .38s var(--ios); } /* a new screen slides in */
 @keyframes slidein { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
@@ -834,8 +835,8 @@ input.url { min-width: 0; color: var(--text); outline: none; }
 .slider { width: 100%; accent-color: var(--accent); margin: 10px 0 0; height: 20px; }
 .fields input.slider { background: none; border: 0; padding: 0; margin-top: 6px; }
 .muted.between { display: flex; justify-content: space-between; font-size: 10.5px; margin: 2px 0 10px; }
-.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-.fields.two { grid-template-columns: 1fr 1fr; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+.fields.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .fields label, .field { display: block; font-size: 11.5px; color: var(--muted); }
 .fields input, .field input, .field textarea, .keyrow input {
   width: 100%; margin-top: 4px; background: var(--field); border: 1px solid var(--border);
@@ -1193,7 +1194,7 @@ html { background-color: #1E1E1E; }
 .vidpromptbox { background: var(--field); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .vidpromptbox:focus-within { border-color: var(--accent); }
 .vidpromptbox textarea { display: block; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 10px 12px; resize: vertical; }
-.vidpromptbox > textarea { min-height: 110px; }
+.vidpromptbox > textarea { min-height: 150px; }
 .vidpromptbox textarea::placeholder { color: #7c7c7c; }
 .vidneg { border-top: 1px dashed var(--border); }
 .vidneg > summary { padding: 8px 12px; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
@@ -1213,7 +1214,7 @@ html { background-color: #1E1E1E; }
   color: var(--accent); font-size: 13px; font-weight: 600; pointer-events: none; }
 .viddrop.over .viddrop-over { display: grid; }
 /* Shot: Seconds, FPS and Aspect in a row; Quality, its VRAM meter (green, amber or red against the card) and line under it */
-.fields.vidshot { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 0; }
+.fields.vidshot { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 0; }
 .vidquality { margin: 12px 0 0; }
 .vidquality > span { display: flex; align-items: baseline; gap: 8px; }
 .vidquality small.muted { margin: 0; font-size: 11.5px; }
@@ -1305,24 +1306,52 @@ body.pinned #imggallery .imgthumb.on { border-color: var(--accent); }
   body.pinned #view-images .imgview, body.pinned .imggal { grid-column: 1; }
   body.pinned .imggal { grid-row: 2; }
 }
-/* Video Generation on a pinned screen (iPad, computer): the desktop's tab. The form on the left, its sections scrolling and Generate at the
+/* Video Generation on a large screen (a computer: body.vbig, videos.js): the desktop's tab. The form on the left, its sections scrolling and Generate at the
    foot; the selected video on the right, as large as the view in its own shape, the gallery's strip under it. Portrait stacks the video,
    the gallery and the form, as Images does. */
-body.pinned #view-videos .vbody { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px; overflow: hidden; }
-body.pinned #vidform { grid-column: 1; grid-row: 1 / -1; margin: 0; min-height: 0; display: flex; flex-direction: column; }
-body.pinned #vidform .vidsecs { flex: 1; min-height: 0; overflow-y: auto; }
-body.pinned #view-videos .vidview { grid-column: 2; grid-row: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px;
+body.vbig #view-videos .vbody { display: grid; grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px; padding: 14px; overflow: hidden; }
+body.vbig #vidform { grid-column: 1; grid-row: 1 / -1; margin: 0; min-height: 0; display: flex; flex-direction: column; }
+body.vbig #vidform .vidsecs { flex: 1; min-height: 0; overflow-y: auto; }
+body.vbig #view-videos .vidview { grid-column: 2; grid-row: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px;
   background: var(--deep); border: 1px solid var(--border); border-radius: var(--r-card); overflow: hidden; }
-body.pinned #view-videos .vidview:has(> #vidstage[hidden]):has(> #vidmain[hidden])::after { content: "Generated videos appear here"; margin: auto; color: var(--muted); font-size: 13px; } /* empty, as the desktop's stage */
-body.pinned #vidstage { flex: none; margin: 0; }
-body.pinned #vidmain { flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; }
-body.pinned #vidmain video { flex: 1; min-height: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; background: none; }
+body.vbig #view-videos .vidview:has(> #vidstage[hidden]):has(> #vidmain[hidden])::after { content: "Generated videos appear here"; margin: auto; color: var(--muted); font-size: 13px; } /* empty, as the desktop's stage */
+body.vbig #vidstage { flex: none; margin: 0; }
+body.vbig #vidmain { flex: 1; min-height: 0; margin: 0; display: flex; flex-direction: column; }
+body.vbig #vidmain video { flex: 1; min-height: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; background: none; }
 @media (orientation: portrait) {
-  body.pinned #view-videos .vbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto auto; overflow-y: auto; }
-  body.pinned #vidform { grid-row: 3; }
-  body.pinned #vidform .vidsecs { overflow: visible; }
-  body.pinned #view-videos .vidview { grid-column: 1; }
+  body.vbig #view-videos .vbody { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto auto; overflow-y: auto; }
+  body.vbig #vidform { grid-row: 3; }
+  body.vbig #vidform .vidsecs { overflow: visible; }
+  body.vbig #view-videos .vidview { grid-column: 1; }
 }
+/* Video Generation on phones and iPads, in portrait and landscape (not body.vbig): the header's Generation / Gallery switch, the header
+   staying put. Generation is the form with the viewer under it (beside it from 900 px), Generate stuck to the bottom in one column. Gallery
+   is the thumbnails; a tapped one opens above them, tapped again it closes (videos.js, .vopen). */
+.vidswitch { flex: none; }
+body.vbig .vidswitch { display: none; }
+body:not(.vbig) #view-videos[data-vview="gallery"] #vidform, body:not(.vbig) #view-videos:not([data-vview="gallery"]) .imggal { display: none; }
+body:not(.vbig) #view-videos[data-vview="gallery"]:not(.vopen) .vidview { display: none; }
+body:not(.vbig) #view-videos .vidview { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 14px 0 0; padding: 12px; background: var(--deep); border: 1px solid var(--border); border-radius: var(--r-card); }
+body:not(.vbig) #view-videos[data-vview="gallery"] .vidview { margin: 0 0 14px; }
+body:not(.vbig) #view-videos .vidview:has(> #vidstage[hidden]):has(> #vidmain[hidden]) { min-height: 140px; }
+body:not(.vbig) #view-videos .vidview:has(> #vidstage[hidden]):has(> #vidmain[hidden])::after { content: "Your video shows here"; margin: auto; color: var(--muted); font-size: 13px; }
+body:not(.vbig) #vidstage, body:not(.vbig) #vidmain { margin: 0; }
+body:not(.vbig) #vidmain video { max-width: none; }
+body:not(.vbig) #view-videos:not([data-vview="gallery"]) #vidform { overflow: visible; }
+body:not(.vbig) #view-videos:not([data-vview="gallery"]) .vidfoot { position: sticky; bottom: -14px; z-index: 2; border-radius: 0 0 var(--r-card) var(--r-card); }
+body:not(.vbig) #view-videos[data-vview="gallery"] .vidstrip { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); overflow: visible; }
+body:not(.vbig) #view-videos[data-vview="gallery"] .vidthumb { width: auto; height: auto; aspect-ratio: 1; }
+@media (min-width: 900px) {
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) .vbody { display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; overflow: hidden; }
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) #vidform { margin: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) #vidform .vidsecs { flex: 1; min-height: 0; overflow-y: auto; }
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) .vidfoot { position: static; }
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) .vidview { margin: 0; min-height: 0; }
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) #vidmain { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  body:not(.vbig) #view-videos:not([data-vview="gallery"]) #vidmain video { flex: 1; min-height: 0; height: 100%; object-fit: contain; }
+}
+#vidform, .imggal { min-width: 0; }
+:is(#vidmodelnote, #vidonprimary, #vidsetuptext, #vidreason, .vidprompt) { overflow-wrap: anywhere; }
 /* the picture viewer (viewer.js): three slides side by side, the middle one shown; the finger moves the track, pinch scales the picture */
 .viewer { position: fixed; inset: 0; z-index: 42; background: #000; display: flex; flex-direction: column; touch-action: none; padding-top: env(safe-area-inset-top); }
 .vframe { flex: 1; min-height: 0; overflow: hidden; position: relative; }

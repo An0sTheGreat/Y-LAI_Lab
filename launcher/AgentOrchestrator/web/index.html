@@ -315,6 +315,8 @@
               <button class="iconbtn navshow" data-nav aria-label="Show the sidebar"><svg class="ic"><use href="#i-sidebar"/></svg></button>
               <button class="iconbtn" data-drawer aria-label="Conversations"><svg class="ic"><use href="#i-menu"/></svg></button>
               <div class="vhead-main"><h2 class="vtitle">Video Generation</h2><p class="vsub" data-pc-subtitle></p></div>
+              <!-- phones and iPads: the form (and the viewer) or the gallery; a large screen shows both (videos.js, body.vbig) -->
+              <div class="seg small vidswitch" id="vidswitch" data-value="gen" aria-label="Show"><button type="button" data-seg-on="gen" class="on">Generation</button><button type="button" data-seg-on="gallery">Gallery</button></div>
             </header>
             <div class="vbody">
               <!-- the settings, as the desktop tab's left column: Source, Prompt, First frame, Shot, Look, Options, Advanced; Generate at the foot -->
@@ -357,9 +359,9 @@
                   <div class="vidsec">
                     <p class="secthead inline">Shot</p>
                     <div class="fields vidshot">
-                      <label><span>Seconds</span><input name="seconds" type="number" inputmode="numeric"></label>
-                      <label><span>FPS</span><input name="fps" type="number" inputmode="numeric" min="1" max="60"></label>
-                      <label><span>Aspect</span><select name="aspect"></select></label>
+                      <label><span>Duration</span><input name="seconds" type="number" inputmode="numeric"></label>
+                      <label><span>Frame rate</span><input name="fps" type="number" inputmode="numeric" min="1" max="60"></label>
+                      <label class="span"><span>Aspect</span><select name="aspect"></select></label>
                     </div>
                     <label class="field vidquality"><span>Quality <small class="muted" id="vidqsize"></small></span>
                       <input class="slider" type="range" name="megapixels" min="0.25" max="2" step="0.05" value="1" aria-label="Quality in megapixels"></label>
@@ -381,7 +383,7 @@
                     <p class="secthead inline">Options</p>
                     <div class="rowline"><div><b>Split long videos into shots</b><small>10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.</small></div>
                       <button type="button" class="switch" id="vidsplit" data-switch aria-label="Split long videos into shots"></button></div>
-                    <label class="field"><span>Shot planner</span><select name="planner" aria-label="Shot planner"></select></label>
+                    <label class="field" id="vidplannerrow"><span>Shot planner</span><select name="planner" aria-label="Shot planner"></select></label>
                     <div class="rowline"><div><b>Anime timing (on 2s)</b><small>Every other frame held for two: 12 drawings a second. Sound unchanged.</small></div>
                       <button type="button" class="switch" id="vidtwos" data-switch aria-label="Anime timing (on 2s)"></button></div>
                   </div>
