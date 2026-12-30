@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 801bb28 — 2026-12-30
 ### Desktop App
 - MiniMax H3 split videos: Balanced and Quality now run the reference build's own turbo LoRA on the shots after the first, instead of a LoRA made for the other build.
 - Shots after the first take only the character's look from the first frame, so they no longer cut back to its pose.
