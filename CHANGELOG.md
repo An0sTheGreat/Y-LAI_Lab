@@ -11,6 +11,7 @@ sections without the headings show as they are.
 - The Video Generation tab has a Shot planner picker under "Split long videos into shots": the model that splits a long video into shots, for the tab, the phone and chats. It's the Lead unless you pick another worker; before, it was whichever worker the chat used.
 - The chat's Img/Video Gen menu has the video options too: Split long videos into shots, Anime timing, Fast or Quality, and Frame rate. Its VRAM line counts one shot at a time when a video is split, as the tab does. The settings are the same ones the tab and the phone use.
 - A chat's video tool now names the model it uses (MiniMax H3 too), not always LTX 2.5.
+- Shot planning: the planner writes the look (style, the character's appearance, the setting) once, and the app opens every shot with it, so the character is described the same way each time. Each shot describes only its own beats from where the last one ended, so the sword isn't raised or the spell charged again. Shots end on a clear view of the character, for the next shot to continue from, and they keep the same background sound. A plan with a cut-off shot ("...") or a repeated action is sent back to the planner once; a second bad plan renders as one shot.
 ### Web App
 - The chat options sheet has the same video options and VRAM line, and the Video screen has the Shot planner picker.
 - Fixed: generating from the Video screen with MiniMax H3 picked rendered with LTX 2.5.

@@ -3202,6 +3202,36 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(orchestrator.parse_shots('[{"seconds":6,"prompt":"A"},{"seconds":6,"prompt":"B"}]', "orig", 30),
                          [{"seconds": 30, "prompt": "orig"}])
 
+    def test_shot_problem_finds_cut_off_and_repeated_shots(self):
+        head = "Anime style. A warrior in a red cloak in rainy ruins. "
+        good = [{"seconds": 5, "prompt": head + "He raises his sword; a sphere of lightning swells above it."},
+                {"seconds": 5, "prompt": head + "Sword held high under the sphere, he swings it down and hurls the sphere."}]
+        self.assertEqual(orchestrator.shot_problem(good), "")
+        cut = [good[0], {"seconds": 5, "prompt": head + "He raises his sword. Directly above the blade, a small spark of crack..."}]
+        self.assertIn("cut off", orchestrator.shot_problem(cut))
+        again = orchestrator.parse_shots(again_text := json.dumps({"look": head, "shots": [
+            {"seconds": 5, "action": "He raises his sword; a sphere of lightning swells above it.", "sound": "Rain."},
+            {"seconds": 5, "action": "He raises his sword; a sphere of lightning swells above it. Then he hurls it.", "sound": "Rain."}]}), "orig", 10)
+        self.assertIn("repeats", orchestrator.shot_problem(again, orchestrator.plan_look(again_text)))
+
+    def test_split_video_prompt_asks_again_after_a_bad_plan(self):
+        head = "Anime style. A warrior. "
+        bad = json.dumps({"look": head, "shots": [{"seconds": 5, "action": "He raises his sword high above him."}, {"seconds": 5, "action": "He raises his sword high above him."}]})
+        good = json.dumps({"look": head, "shots": [{"seconds": 5, "action": "He raises his sword high above him."}, {"seconds": 5, "action": "He hurls the sphere at the far mountains."}]})
+        replies, asked = [bad, good], []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling): asked.append(messages); return {"content": replies.pop(0)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            shots = orchestrator.split_video_prompt({}, "planner", "orig", 10, 24)
+        self.assertEqual([s["prompt"] for s in shots], [head + "He raises his sword high above him.", head + "He hurls the sphere at the far mountains."])
+        self.assertEqual(len(asked), 2)
+        self.assertIn("repeats", asked[1][-1]["content"])  # the second ask names the problem
+
+    def test_parse_shots_reads_the_look_and_the_shots(self):
+        text = '{"look": "Anime. A warrior.", "shots": [{"seconds": 5, "action": "He charges.", "sound": "Rain."}, {"seconds": 5, "action": "He throws.", "sound": ""}]}'
+        self.assertEqual(orchestrator.parse_shots(text, "orig", 10), [{"seconds": 5, "prompt": "Anime. A warrior. He charges. Rain."}, {"seconds": 5, "prompt": "Anime. A warrior. He throws."}])
+
     def test_parse_shots_one_item_keeps_the_original_prompt(self):
         self.assertEqual(orchestrator.parse_shots('[{"seconds":8,"prompt":"rewritten"}]', "orig", 8), [{"seconds": 8, "prompt": "orig"}])
 

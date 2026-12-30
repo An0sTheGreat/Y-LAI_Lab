@@ -4650,22 +4650,40 @@ SPLIT_PROMPT = (
     "If the duration is under 10 seconds and the prompt has 3 beats or fewer, return one shot: the whole duration, the prompt unchanged.\n"
     "Otherwise make 2 to 5 shots of 3 to 6 whole seconds each (4 to 6 preferred) whose seconds add up exactly to the duration. "
     "Keep the beats in their order; never add or drop one.\n"
-    "Each shot's prompt opens with the original prompt's style description and its description of the subject and the "
-    "scene, copied word for word. Then it describes only that shot's beats, starting where the previous shot ended: a shot "
-    "after the first describes the subject as it stands at that moment (its pose and place), not as the first frame showed it. "
-    "End each shot's prompt with one sentence on its sound.\n"
-    'Reply with a JSON array only, like [{"seconds": 5, "prompt": "..."}]: no other text.')
+    "\"look\" is the one description every shot opens with: the original's style, what the subject looks like (face, hair, "
+    "clothes, build) and the setting, in the original's words. Only how things look, never what they do: no action, pose, "
+    "effect or camera move goes in it.\n"
+    "Each shot's \"action\" describes only that shot's own beats. A shot after the first starts where the previous one ended: name the subject's "
+    "pose, place and facing at that moment and what is already on screen (an effect that has grown, a projectile in flight), "
+    "and never show an earlier beat again: nothing is raised, charged or launched twice.\n"
+    "Every shot but the last ends on a clear, steady view of the subject, face and body visible and not hidden by light, smoke or "
+    "an effect, because the next shot is drawn from that last frame and redraws the subject from it.\n"
+    "Each shot's \"sound\" is one sentence: the same ambient sound in every shot (rain, wind, a crowd) and that shot's own sound "
+    "events, so the cuts sound continuous.\n"
+    "Write everything out in full; never shorten anything with \"...\".\n"
+    'Reply with JSON only, no other text: {"look": "...", "shots": [{"seconds": 5, "action": "...", "sound": "..."}, ...]}. '
+    'For one shot: {"look": "", "shots": [{"seconds": <the duration>, "action": "<the prompt unchanged>", "sound": ""}]}.')
 
 
 def parse_shots(text: str, prompt: str, seconds: int) -> list[dict[str, Any]]:
     """The shots a split reply gives, their seconds clamped to SHOT_MIN..SHOT_MAX and corrected to add up to `seconds`.
     One shot with the original prompt when the reply holds one item, none usable, too many, or can't reach the total."""
     one = [{"seconds": seconds, "prompt": prompt}]
-    start, end = text.find("["), text.rfind("]")
-    try:
-        items = json.loads(text[start:end + 1]) if 0 <= start < end else []
+    start, end = text.find("{"), text.rfind("}")
+    try:  # {"look", "shots": [{seconds, action, sound}]}: each prompt is the look, the action and the sound
+        plan = json.loads(text[start:end + 1]) if 0 <= start < end else None
     except ValueError:
-        items = []
+        plan = None
+    if isinstance(plan, dict) and isinstance(plan.get("shots"), list):
+        look = str(plan.get("look") or "").strip()
+        items = [{"seconds": i.get("seconds"), "prompt": " ".join(p for p in (look, str(i.get("action") or "").strip(), str(i.get("sound") or "").strip()) if p)}
+                 for i in plan["shots"] if isinstance(i, dict) and str(i.get("action") or "").strip()]
+    else:  # an older reply: a JSON array of {seconds, prompt}
+        start, end = text.find("["), text.rfind("]")
+        try:
+            items = json.loads(text[start:end + 1]) if 0 <= start < end else []
+        except ValueError:
+            items = []
     shots = [{"seconds": i["seconds"], "prompt": i["prompt"].strip()} for i in items if isinstance(i, dict)
              and type(i.get("seconds")) is int and isinstance(i.get("prompt"), str) and i["prompt"].strip()] if isinstance(items, list) else []
     if len(shots) < 2 or len(shots) > SHOTS_MAX:
@@ -4678,6 +4696,34 @@ def parse_shots(text: str, prompt: str, seconds: int) -> list[dict[str, Any]]:
         s["seconds"] += step
         diff -= step
     return one if diff else shots
+
+
+def plan_look(text: str) -> str:
+    """A split reply's "look" (the description every shot opens with), "" without one."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        plan = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except ValueError:
+        return ""
+    return str(plan.get("look") or "").strip() if isinstance(plan, dict) else ""
+
+
+def shot_problem(shots: list[dict[str, Any]], look: str = "") -> str:
+    """Why a plan can't be rendered as it is ("" when it can): a shot cut off with "...", or a shot that repeats another's
+    action (a sentence of one shot's own part, after the look, or else the text every shot starts with, found in another's)."""
+    if len(shots) < 2:
+        return ""
+    for k, s in enumerate(shots, 1):
+        if re.search(r"(\.\.\.|…)\W*$", s["prompt"]) or re.search(r"\w(\.\.\.|…)", s["prompt"]):
+            return f"shot {k}'s prompt is cut off with \"...\"; write every prompt out in full"
+    shared = look if look and all(s["prompt"].startswith(look) for s in shots) else os.path.commonprefix([s["prompt"] for s in shots])
+    own = [s["prompt"][len(shared):] for s in shots]
+    sentences = [{x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text) if len(x.strip()) > 25} for text in own]
+    for k in range(len(shots)):
+        for j in range(k):
+            if sentences[k] & sentences[j]:
+                return f"shot {k + 1} repeats an action of shot {j + 1}; each shot shows only its own beats, starting where the previous one ended"
+    return ""
 
 
 def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int) -> list[dict[str, Any]]:
@@ -4694,12 +4740,22 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         model = client.ensure_model(role, False)
         sampling = {**sampling, "max_tokens": 4000, "temperature": 0.2, "enable_thinking": False}
         text = answer_text(client.complete(model, messages, sampling))
+        shots = parse_shots(text, prompt, seconds)
+        problem = shot_problem(shots, plan_look(text)) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
+                                                                if seconds >= 10 else "")
+        if problem:  # once more, told what was wrong; a second bad plan renders one shot
+            print(f"Shots: asking again: {problem}")
+            again = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
+            text = answer_text(client.complete(model, again, sampling))
+            shots = parse_shots(text, prompt, seconds)
+            if (problem := shot_problem(shots, plan_look(text))) or len(shots) < 2:
+                print(f"Shots: the second plan can't be used either ({problem or 'no shots'}), rendering one shot")
+                shots = one
     except (WorkflowError, OSError, ValueError) as error:
         print(f"Shots: planning failed, rendering one shot: {error}")
         return one
     finally:
         EVENTS = events
-    shots = parse_shots(text, prompt, seconds)
     if len(shots) == 1:
         print("Shots: one shot (the plan kept the prompt whole or was unusable)")
     return shots
