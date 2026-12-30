@@ -40,6 +40,8 @@ public sealed class VideoGenSettings
     public bool OnTwos { get; set; }
     // The text encoder's file name (VideoGen.TextEncoders), "" = the model's recommended one; picking a model sets it back to "".
     public string TextEncoder { get; set; } = "";
+    // The worker that plans shots (a role, as the chat's worker picker lists them), "" = the Lead ("planner").
+    public string ShotPlanner { get; set; } = "";
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",

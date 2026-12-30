@@ -289,11 +289,59 @@ public partial class MainWindow
             VideoSettingsEdited(); // the tab shows it, and its checklist
             RefreshExtras(); // ready or not with this model's files
         };
+        // the Video tab's Options as switches: Split long videos into shots, Anime timing
+        ToggleButton Switch(string tag, string name, bool on, Action<bool> set)
+        {
+            var s = new ToggleButton { Style = (Style)FindResource("ToggleSwitch"), Tag = tag, IsChecked = on, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(s, name);
+            DockPanel.SetDock(s, Dock.Right);
+            s.Click += (_, _) => set(s.IsChecked == true);
+            return s;
+        }
+        DockPanel SwitchRow(ToggleButton s, string name) =>
+            new() { Margin = new Thickness(0, 8, 0, 0), Children = { s, new TextBlock { Text = name, FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } };
+        var split = Switch("ChatVideoSplit", "Split long videos into shots", vs.SplitShots, on =>
+        {
+            vs.SplitShots = on;
+            vs.Seconds = Math.Min(vs.Seconds, VideoGen.MaxSecondsFor(on)); // off: Duration back to at most 20 s
+            VideoSettingsEdited();
+            RefreshExtras();
+        });
+        split.ToolTip = "Videos of 10 s or more, or with more than 3 beats, render as 3 to 6 s shots chained and joined. Up to 30 s.";
+        var onTwos = Switch("ChatVideoTwos", "Anime timing (on 2s)", vs.OnTwos, on => { vs.OnTwos = on; VideoSettingsEdited(); });
+        onTwos.ToolTip = "Every other frame held for two: 12 drawings a second. Sound unchanged.";
+        // Fast or Quality: as the tab's Look (its knobs set to the mode's defaults; H3's steps)
+        RadioButton ModeSeg(string text, string mode) => new() { Content = text, Tag = "ChatVideoMode" + text, GroupName = "ChatVideoMode", Style = (Style)FindResource("HeaderSeg"),
+            IsChecked = vs.Mode == mode, Padding = new Thickness(12, 4, 12, 4) };
+        var fast = ModeSeg("FAST", "fast");
+        var qualityMode = ModeSeg("QUALITY", "quality");
+        foreach (var (seg, mode, s, c) in new[] { (fast, "fast", VideoGen.FastStrength, VideoGen.FastCompression), (qualityMode, "quality", VideoGen.QualityStrength, VideoGen.QualityCompression) })
+            seg.Checked += (_, _) =>
+            {
+                if (vs.Mode == mode)
+                    return;
+                (vs.Mode, vs.FrameStrength, vs.Compression) = (mode, s, c);
+                VideoSettingsEdited();
+            };
+        var modes = new StackPanel { Orientation = Orientation.Horizontal, Children = { fast, qualityMode } };
+        var fps = new Slider { Tag = "ChatVideoFps", Minimum = 1, Maximum = 60, TickFrequency = 1, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true,
+            Value = vs.Fps, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(fps, "Frame rate");
+        var fpsText = Text("", size: 11.5);
+        fps.ValueChanged += (_, _) =>
+        {
+            if ((int)fps.Value == vs.Fps)
+                return;
+            vs.Fps = (int)fps.Value;
+            VideoSettingsEdited();
+            RefreshExtras();
+        };
         var twos = new CheckBox { Content = "Anime timing (on 2s)", Tag = "ChatVideoOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
         twos.SetResourceReference(ForegroundProperty, "TextPrimary");
         twos.Click += (_, _) => { vs.OnTwos = twos.IsChecked == true; VideoSettingsEdited(); };
-        var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
-        var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSeconds, TickFrequency = 1, IsSnapToTickEnabled = true,
+        // the estimate as the tab's: a split video of 10 s or more renders one shot (at most ShotMax s) at a time
+        var (quality, showQuality) = VideoQualityBlock("ChatVideoQuality", () => (vs.SplitShots && vs.Seconds >= 10 ? VideoGen.ShotMax : vs.Seconds, vs.Fps, VideoGen.AspectSize(vs.Aspect)));
+        var duration = new Slider { Tag = "ChatVideoSeconds", Minimum = VideoGen.MinSeconds, Maximum = VideoGen.MaxSecondsFor(vs.SplitShots), TickFrequency = 1, IsSnapToTickEnabled = true,
             IsMoveToPointEnabled = true, Value = vs.Seconds, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(duration, "Duration");
         var durationText = Text($"{vs.Seconds} s", size: 11.5);
@@ -309,24 +357,37 @@ public partial class MainWindow
         {
             chats.IsChecked = vs.ChatsCanMakeVideos;
             twos.IsChecked = vs.OnTwos;
+            (split.IsChecked, onTwos.IsChecked) = (vs.SplitShots, vs.OnTwos);
+            (fast.IsChecked, qualityMode.IsChecked) = (vs.Mode != "quality", vs.Mode == "quality");
             model.SelectedIndex = VideoGen.ModelIndex(vs.Model);
+            duration.Maximum = VideoGen.MaxSecondsFor(vs.SplitShots);
             duration.Value = vs.Seconds;
-            durationText.Text = $"{vs.Seconds} s";
+            durationText.Text = $"{vs.Seconds} s" + (vs.SplitShots && vs.Seconds >= VideoGen.SplitNeverUnder ? " · planned as shots" : "");
+            var h3 = vs.Model == VideoGen.MiniMaxH3; // it always renders at 24 fps
+            (fps.Value, fps.IsEnabled) = (vs.Fps, !h3);
+            fpsText.Text = h3 ? "24 fps (MiniMax H3's own)" : $"{vs.Fps} fps";
             showQuality();
         }
         VideoSettingsChanged += ShowVideo;
+        ShowVideo(); // the fps line, Duration's range and its shots note from the start
         var videoColumn = new StackPanel
         {
             Children =
             {
                 Head("Video", 0),
                 new DockPanel { Children = { chats, new TextBlock { Text = "Chats can make videos", FontSize = 12, VerticalAlignment = VerticalAlignment.Center } } },
+                SwitchRow(split, "Split long videos into shots"),
+                SwitchRow(onTwos, "Anime timing (on 2s)"),
                 new TextBlock { Text = "Model", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
                 model,
+                new TextBlock { Text = "Mode", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
+                modes,
                 new TextBlock { Text = "Quality", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
                 quality,
                 new TextBlock { Text = "Duration", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
                 duration, durationText,
+                new TextBlock { Text = "Frame rate", FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 12, 0, 2) },
+                fps, fpsText,
             },
         };
         var columnLine = new Border { Width = 1, Margin = new Thickness(12, 0, 12, 0) };

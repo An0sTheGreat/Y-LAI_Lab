@@ -41,7 +41,10 @@ public partial class MainWindow
                 prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels,
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
                 split = s.SplitShots, onTwos = s.OnTwos, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
+                planner = ShotPlannerRole(),
             },
+            // the Shot planner picker: the chat's worker picker's list, the Lead marked default
+            planners = ShotPlanners().Select(k => new { id = k.Role, name = ChatName(k, k.Role) + (k.Role == "planner" ? " (default)" : "") }).ToList(),
             // the Source pickers (the desktop's, ModelIds' order), each encoder with the models that can use it, each model's recommended
             // encoder and note, Fast and Quality's knobs
             models = VideoGen.ModelNames.Select((name, i) => new { id = VideoGen.ModelId(i), name, note = VideoGen.ModelNote(VideoGen.ModelId(i)) }).ToList(),
@@ -101,6 +104,9 @@ public partial class MainWindow
         var mode = WebField(s, "mode") is { Length: > 0 } md ? md : page.Mode;
         if (mode is not ("fast" or "quality"))
             return (400, new { error = "No such mode" });
+        var planner = WebField(s, "planner") is { Length: > 0 } pl ? pl : ShotPlannerRole();
+        if (planner != ShotPlannerRole() && ShotPlanners().All(k => k.Role != planner))
+            return (400, new { error = "No such shot planner" });
         if (!VideoSourceReady(out var reason))
             return (409, new { error = reason });
         if (_vidSetupCts is not null)
@@ -129,6 +135,7 @@ public partial class MainWindow
         (page.Prompt, page.Negative, page.Seconds, page.Fps, page.Aspect, page.Seed, page.Megapixels) = (prompt, negative, seconds, fps, aspect, seed, megapixels);
         (page.Model, page.TextEncoder, page.SplitShots, page.OnTwos) = (model, encoder, split, WebBool(s, "onTwos") ?? page.OnTwos);
         (page.Mode, page.FrameStrength, page.Compression) = (mode, strength, compression);
+        page.ShotPlanner = planner == "planner" ? "" : planner; // the Lead is stored as ''
         if (_vidPrompt is not null)
             ApplyVideoSettings(page);
         VideoSettingsEdited(); // saved; the tab and the chat chip's video column show it

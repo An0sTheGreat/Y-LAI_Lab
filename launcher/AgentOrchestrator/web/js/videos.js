@@ -20,7 +20,7 @@ export const formToJob = f => {
   return {
     prompt: (f.prompt || '').trim(), negative: (f.negative || '').trim(), seconds: clamp(f.seconds, 1, maxSecondsFor(split), 10), fps: clamp(f.fps, 1, 60, 24),
     aspect: f.aspect || '16:9', seed: /^\s*\d+\s*$/.test(f.seed || '') ? parseInt(f.seed, 10) : -1, megapixels: mpOf(f.megapixels),
-    model: f.model === 'uncensored' ? 'uncensored' : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos,
+    model: ['uncensored', 'minimax-h3'].includes(f.model) ? f.model : '', encoder: f.encoder || '', split, onTwos: !!f.onTwos, planner: f.planner || '',
     mode: f.mode === 'quality' ? 'quality' : 'fast', strength: strengthOf(f.strength), compression: clamp(f.compression, 0, 100, 18) };
 };
 
@@ -248,6 +248,8 @@ if (typeof document !== 'undefined') {
       field('prompt').value = s.prompt || ''; field('negative').value = s.negative || '';
       $('#vidsplit').classList.toggle('on', !!s.split);
       $('#vidtwos').classList.toggle('on', !!s.onTwos);
+      field('planner').replaceChildren(...(r.planners || []).map(p => h('option', { value: p.id }, p.name))); // the Shot planner: the Lead unless picked
+      field('planner').value = s.planner || 'planner';
       field('seconds').value = s.seconds ?? 10; field('fps').value = s.fps ?? 24;
       field('aspect').value = s.aspect || '16:9'; field('seed').value = s.seed >= 0 ? s.seed : '';
       field('seconds').min = r.minSeconds || 1; field('seconds').max = r.maxSeconds || maxSecondsFor(!!s.split);

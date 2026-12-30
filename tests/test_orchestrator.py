@@ -3093,6 +3093,12 @@ class ChatTests(unittest.TestCase):
     def test_video_gen_extras_absent_without_request(self):
         self.assertEqual(orchestrator.video_gen_extras({}), ([], {}, ""))
 
+    def test_shot_planner_is_the_requests_pick(self):
+        # The Video tab's Shot planner plans a chat's shots; an older launcher's request without one keeps the answering role
+        self.assertEqual(orchestrator.shot_planner({"video_gen": {"planner": "reviewer"}}, "implementer"), "reviewer")
+        self.assertEqual(orchestrator.shot_planner({"video_gen": {"seconds": 10}}, "implementer"), "implementer")
+        self.assertEqual(orchestrator.shot_planner({}, "implementer"), "implementer")
+
     def test_video_gen_extras_tool_and_note(self):
         tools, handlers, note = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})
         self.assertEqual([t["function"]["name"] for t in tools], ["generate_video"])

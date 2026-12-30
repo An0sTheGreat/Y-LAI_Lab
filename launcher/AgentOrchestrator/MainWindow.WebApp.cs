@@ -664,6 +664,23 @@ public partial class MainWindow
             models = VideoGen.ModelNames.Select((name, k) => new { id = VideoGen.ModelId(k), name }).ToList(),
             megapixels = mp, minMegapixels = VideoGen.MinMegapixels, maxMegapixels = VideoGen.MaxMegapixels, size = $"{w}×{h}",
             seconds = Math.Clamp(v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)), minSeconds = VideoGen.MinSeconds, maxSeconds = VideoGen.MaxSecondsFor(v.SplitShots),
+            split = v.SplitShots, onTwos = v.OnTwos, mode = v.Mode == "quality" ? "quality" : "fast",
+            fps = v.Model == VideoGen.MiniMaxH3 ? 24 : Math.Clamp(v.Fps, 1, 60), fpsLocked = v.Model == VideoGen.MiniMaxH3, // H3 always renders at 24 fps
+            vram = WebVideoVram(v, mp),
+        };
+    }
+
+    // The chat sheet's VRAM line, as the desktop chip's Quality block: a split video of 10 s or more renders one shot at a time.
+    private object WebVideoVram(VideoGenSettings v, double mp)
+    {
+        var seconds = v.SplitShots && v.Seconds >= 10 ? VideoGen.ShotMax : v.Seconds;
+        var estimate = VideoGen.EstimateVramGb(mp, seconds, v.Fps, v.Model);
+        var total = VideoTotalGb();
+        var band = VideoGen.VramBand(estimate, total);
+        return new
+        {
+            band, text = (total > 0 ? $"≈ {estimate:0.0} GB of {total:0} GB VRAM" : $"≈ {estimate:0.0} GB VRAM") + (seconds != v.Seconds ? " · per shot" : "")
+                + (band == "red" ? " · likely to run out of GPU memory: lower Quality or Duration" : ""),
         };
     }
 
@@ -742,6 +759,12 @@ public partial class MainWindow
         double? videoMp = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("megapixels", out var vp) && vp.ValueKind == JsonValueKind.Number ? vp.GetDouble() : null;
         int? videoSeconds = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("seconds", out var vs) && vs.ValueKind == JsonValueKind.Number && vs.TryGetInt32(out var sec) ? sec : null;
         var videoChats = video.ValueKind == JsonValueKind.Object ? WebBool(video, "chats") : null;
+        var videoSplit = video.ValueKind == JsonValueKind.Object ? WebBool(video, "split") : null;
+        var videoTwos = video.ValueKind == JsonValueKind.Object ? WebBool(video, "onTwos") : null;
+        int? videoFps = video.ValueKind == JsonValueKind.Object && video.TryGetProperty("fps", out var vf) && vf.ValueKind == JsonValueKind.Number && vf.TryGetInt32(out var fpsIn) ? fpsIn : null;
+        var videoMode = video.ValueKind == JsonValueKind.Object ? WebField(video, "mode") : "";
+        if (videoMode.Length > 0 && videoMode is not ("fast" or "quality"))
+            return (400, new { error = "No such mode" });
         if (body.TryGetProperty("tandemNext", out var next) && (next.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
             || next.GetBoolean() && ChatTandemPair() is null))
             return (400, new { error = "Next message needs the Tandem workflow" });
@@ -812,13 +835,20 @@ public partial class MainWindow
             WriteChatImageSize(aspect.Length > 0 ? aspect : c.Aspect == "Custom" || IsChatImageRatio(c.Aspect) ? c.Aspect : "1:1", unlocked ?? c.SizeUnlocked,
                 bodyWidth ?? c.CustomWidth, bodyHeight ?? c.CustomHeight, heightTyped);
         }
-        if (videoModel is not null || videoMp is not null || videoSeconds is not null || videoChats is not null)
+        if (videoModel is not null || videoMp is not null || videoSeconds is not null || videoChats is not null || videoSplit is not null || videoTwos is not null
+            || videoFps is not null || videoMode.Length > 0)
         {
             var v = _settings.VideoGen;
+            v.SplitShots = videoSplit ?? v.SplitShots; // before Duration's clamp: 30 s with shots, else 20
+            v.OnTwos = videoTwos ?? v.OnTwos;
+            v.Fps = videoFps is { } f2 ? Math.Clamp(f2, 1, 60) : v.Fps;
+            if (videoMode.Length > 0 && videoMode != v.Mode) // the mode's knobs, as the desktop's Fast and Quality
+                (v.Mode, v.FrameStrength, v.Compression) = videoMode == "quality"
+                    ? ("quality", VideoGen.QualityStrength, VideoGen.QualityCompression) : ("fast", VideoGen.FastStrength, VideoGen.FastCompression);
             if (videoModel is not null && videoModel != v.Model)
                 (v.Model, v.TextEncoder) = (videoModel, ""); // a model starts on its recommended encoder
             v.Megapixels = videoMp is { } mp ? VideoGen.ClampMegapixels(mp) : v.Megapixels;
-            v.Seconds = videoSeconds is { } s2 ? Math.Clamp(s2, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots)) : v.Seconds;
+            v.Seconds = Math.Clamp(videoSeconds ?? v.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(v.SplitShots));
             v.ChatsCanMakeVideos = videoChats ?? v.ChatsCanMakeVideos;
             VideoSettingsEdited(); // the Video tab and the desktop chip show it
         }

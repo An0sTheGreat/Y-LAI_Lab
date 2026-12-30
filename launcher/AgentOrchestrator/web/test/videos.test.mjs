@@ -7,12 +7,16 @@ test('formToJob clamps the seconds to 1..20, a blank or bad seed is random (-1),
   assert.equal(formToJob({ seconds: '0' }).seconds, 1);
   assert.equal(formToJob({ seconds: '99' }).seconds, 20);
   assert.equal(formToJob({ seconds: '' }).seconds, 10);
+  assert.equal(formToJob({ model: 'minimax-h3' }).model, 'minimax-h3'); // H3 renders as H3, not LTX
+  assert.equal(formToJob({ model: 'nope' }).model, '');
+  assert.equal(formToJob({ planner: 'reviewer' }).planner, 'reviewer');
+  assert.equal(formToJob({}).planner, '');
   assert.equal(formToJob({ seed: '' }).seed, -1);
   assert.equal(formToJob({ seed: 'x' }).seed, -1);
   assert.equal(formToJob({ seed: ' 42 ' }).seed, 42);
   assert.deepEqual(formToJob({ prompt: ' a fox ', negative: ' n ', seconds: '5', fps: '30', aspect: '9:16', seed: '7' }),
     { prompt: 'a fox', negative: 'n', seconds: 5, fps: 30, aspect: '9:16', seed: 7, megapixels: 1,
-      model: '', encoder: '', split: false, onTwos: false, mode: 'fast', strength: 0.7, compression: 18 });
+      model: '', encoder: '', split: false, onTwos: false, planner: '', mode: 'fast', strength: 0.7, compression: 18 });
   assert.equal(formToJob({}).aspect, '16:9');
   assert.equal(formToJob({}).fps, 24);
 });

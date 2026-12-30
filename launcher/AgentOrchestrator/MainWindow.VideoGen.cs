@@ -32,7 +32,7 @@ public partial class MainWindow
     private FrameworkElement _vidTokenRow = null!;
     private PasswordBox _vidToken = null!;
     private TextBox _vidPrompt = null!, _vidNegative = null!, _vidSeconds = null!, _vidFps = null!, _vidSeed = null!, _vidArgs = null!;
-    private ComboBox _vidAspect = null!, _vidModel = null!, _vidEncoder = null!;
+    private ComboBox _vidAspect = null!, _vidModel = null!, _vidEncoder = null!, _vidPlanner = null!;
 
     // The Text encoder picker: its labels for the model (its own marked recommended), the setting's choice selected.
     private void ShowVideoEncoder()
@@ -55,6 +55,16 @@ public partial class MainWindow
     private RadioButton _vidThisPc = null!, _vidPrimaryPc = null!; // the header pill's Render on: shown when both PCs can render
     private Action? _vidQualityShow; // the tab's Quality line, redrawn
     private event Action? VideoSettingsChanged; // Quality, Duration or Chats can make videos changed (the tab or the chat chip's video column)
+
+    // The Shot planner picker's items (ShotPlanners, the Lead marked default) with the current pick selected.
+    private void ShowVideoPlanner()
+    {
+        if (_vidPlanner is null)
+            return;
+        var role = ShotPlannerRole();
+        _vidPlanner.ItemsSource = ShotPlanners().Select(k => new ComboBoxItem { Tag = k.Role, Content = ChatName(k, k.Role) + (k.Role == "planner" ? " (default)" : "") }).ToList();
+        _vidPlanner.SelectedItem = ((List<ComboBoxItem>)_vidPlanner.ItemsSource).FirstOrDefault(i => (string)i.Tag == role);
+    }
 
     private void VideoSettingsEdited()
     {
@@ -621,8 +631,23 @@ public partial class MainWindow
         var twosRow = Option(_vidTwos, "Anime timing (on 2s)", "Every other frame held for two: 12 drawings a second. Sound unchanged.", 0);
         var twosLine = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 8, 0, 0), Margin = new Thickness(0, 8, 0, 0), Child = twosRow };
         twosLine.SetResourceReference(Border.BorderBrushProperty, "Border");
+        // Shot planner: the worker that writes the shots (the chat's worker picker's list), the Lead unless picked
+        _vidPlanner = new ComboBox { Tag = "VideosPlanner", HorizontalAlignment = HorizontalAlignment.Stretch,
+            ToolTip = "The model that splits a long video's prompt into shots, for this tab, the phone and chats. The Lead unless you pick another." };
+        System.Windows.Automation.AutomationProperties.SetName(_vidPlanner, "Shot planner");
+        ShowVideoPlanner();
+        _vidPlanner.DropDownOpened += (_, _) => ShowVideoPlanner(); // workers added or removed since
+        _vidPlanner.SelectionChanged += (_, _) =>
+        {
+            if (_vidPlanner.SelectedItem is not ComboBoxItem { Tag: string role } || role == ShotPlannerRole())
+                return;
+            vs.ShotPlanner = role == "planner" ? "" : role; // the Lead is stored as ""
+            VideoSettingsEdited();
+            RefreshExtras(); // chats plan with it from the next message
+        };
         var optionsSection = Section(new StackPanel { Children = { Head("Options", 8),
-            Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0), twosLine } });
+            Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0),
+            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) }, twosLine } });
 
         // 7. ADVANCED (folded): Seed, Startup arguments with Add Sage Attention, Chats can make videos
         _vidSeed = Field("VideosSeed", "Empty: a random seed (recorded with the video)");
@@ -841,6 +866,7 @@ public partial class MainWindow
             foreach (RadioButton m in ((StackPanel)modes.Child).Children)
                 m.IsChecked = (string)m.Tag == "VideosMode" + vs.Mode.ToUpperInvariant();
             ShowKnobs();
+            ShowVideoPlanner();
             _vidQualityShow?.Invoke();
         };
         VideoChanged += ShowVideoState;

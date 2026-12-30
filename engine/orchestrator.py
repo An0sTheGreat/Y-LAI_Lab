@@ -5169,7 +5169,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, role, p, s, f))
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f))
     extras = ([*extras[0], *video_tools], {**extras[1], **video_handlers}, extras[2] + ("" if "generate_video" in purpose_drops(purpose, "chat") else video_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
@@ -6381,6 +6381,13 @@ NO_VIDEO_NOTE = ("\n\nVIDEOS\nYou can't make videos here: video generation isn't
                  "a line and point them to the Video Generation tab. Don't install tools or build a video from pictures yourself unless they ask for that.")
 
 
+def shot_planner(request: dict[str, Any], role: str) -> str:
+    """The worker that plans a chat video's shots: the Video tab's Shot planner (the request's video_gen "planner", the Lead
+    when unset), the answering role only for an older launcher that sends none."""
+    gen = request.get("video_gen")
+    return str(gen.get("planner") or role) if isinstance(gen, dict) else role
+
+
 def video_gen_extras(request: dict[str, Any], splitter: Callable[[str, int, int], list[dict[str, Any]]] | None = None
                      ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """The "Chats can make videos" switch (the request's "video_gen"): the generate_video tool, its handler and the
@@ -7082,7 +7089,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
     tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, role, p, s, f))  # the lead's only
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f))  # the lead's only
     tools, note = tools + video_tools, note + ("" if purpose and "generate_video" in purpose_drops(purpose, "code") else video_note)
     handlers.update(video_handlers)
     if asked_to_start(request):

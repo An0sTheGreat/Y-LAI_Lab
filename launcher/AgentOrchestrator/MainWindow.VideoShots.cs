@@ -64,6 +64,12 @@ public partial class MainWindow
         return await EnqueueVideo(VideoGen.Unsplit(job), forChat);
     }
 
+    // The shot planner's role: the Video tab's pick while that worker is listed, else the Lead.
+    private string ShotPlannerRole() => ShotPlanners().Any(k => k.Role == _settings.VideoGen.ShotPlanner) ? _settings.VideoGen.ShotPlanner : "planner";
+
+    // The workers a Shot planner picker lists: the chat's worker picker's (the Lead first).
+    private List<RoleCard> ShotPlanners() => [.. _cards.Where(k => !k.Hidden && (k.IsCustom ? k.SetupProblem is null : true)).OrderBy(k => k.Role != "planner")];
+
     // engine --split-video {worker, prompt, seconds, fps} in the folder chat turns use; its last line is {"shots": [...]}.
     private async Task<IReadOnlyList<VideoShot>> PlanShotsAsync(string prompt, int seconds, int fps, CancellationToken ct)
     {
@@ -75,7 +81,7 @@ public partial class MainWindow
         var prepared = LauncherLogic.PrepareChatFolder(SelectedProjectPath(), _workflowRoot, RunWorkers(), out _);
         try
         {
-            File.WriteAllText(file, new JsonObject { ["worker"] = _settings.ChatWorker, ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps }.ToJsonString());
+            File.WriteAllText(file, new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps }.ToJsonString());
             var info = LauncherLogic.BuildSplitStartInfo(LauncherLogic.FindPython(), _workflowRoot, prepared.Path, file);
             ApplyRuntime(info);
             using var p = Process.Start(info) ?? throw new ComfyException("the engine didn't start");

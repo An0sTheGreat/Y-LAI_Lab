@@ -381,6 +381,7 @@
                     <p class="secthead inline">Options</p>
                     <div class="rowline"><div><b>Split long videos into shots</b><small>10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.</small></div>
                       <button type="button" class="switch" id="vidsplit" data-switch aria-label="Split long videos into shots"></button></div>
+                    <label class="field"><span>Shot planner</span><select name="planner" aria-label="Shot planner"></select></label>
                     <div class="rowline"><div><b>Anime timing (on 2s)</b><small>Every other frame held for two: 12 drawings a second. Sound unchanged.</small></div>
                       <button type="button" class="switch" id="vidtwos" data-switch aria-label="Anime timing (on 2s)"></button></div>
                   </div>
@@ -826,10 +827,15 @@
         <div class="chips" data-manual><button class="chip" id="cimglock"><svg class="ic sm"><use href="#i-lock"/></svg> Lock to the ratio</button><small class="muted" id="imgsize"></small></div>
         <div id="cvidrow" hidden><p class="secthead">VIDEO GEN</p>
           <div class="rowline"><div><b>Chats can make videos</b><small>generate_video</small></div><button class="switch" id="cvidchats" aria-label="Chats can make videos"></button></div>
+          <div class="rowline"><div><b>Split long videos into shots</b><small>3–6 s shots, chained and joined. Up to 30 s.</small></div><button class="switch" id="cvidsplit" aria-label="Split long videos into shots"></button></div>
+          <div class="rowline"><div><b>Anime timing (on 2s)</b><small>Every other frame held for two</small></div><button class="switch" id="cvidtwos" aria-label="Anime timing (on 2s)"></button></div>
           <div class="fields">
             <label class="span">Model<select id="cvidmodel"></select></label>
-            <label class="span">Quality <small class="muted" id="cvidqtext"></small><input type="range" id="cvidmp" step="0.05" aria-label="Quality in megapixels"></label>
+            <div class="span"><span>Mode</span><div class="seg small" id="cvidmode"><button type="button" data-mode="fast">FAST</button><button type="button" data-mode="quality">QUALITY</button></div></div>
+            <label class="span">Quality <small class="muted" id="cvidqtext"></small><input type="range" id="cvidmp" step="0.05" aria-label="Quality in megapixels">
+              <small class="muted vramline"><span class="vramdot" id="cviddot" hidden></span><span id="cvidvram"></span></small></label>
             <label class="span">Duration <small class="muted" id="cvidstext"></small><input type="range" id="cvidsec" step="1" aria-label="Duration in seconds"></label>
+            <label class="span">Frame rate <small class="muted" id="cvidftext"></small><input type="range" id="cvidfps" min="1" max="60" step="1" aria-label="Frame rate"></label>
           </div></div>
         <p class="secthead">EFFORT</p>
         <div class="seg wide" id="effortseg"></div>

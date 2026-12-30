@@ -203,6 +203,16 @@ if (typeof document !== 'undefined') {
     }
     $('#cvidqtext').textContent = `${Number(v.megapixels).toFixed(2)} MP · about ${v.size}`;
     $('#cvidstext').textContent = `${v.seconds} s`;
+    $('#cvidsplit').classList.toggle('on', !!v.split);
+    $('#cvidtwos').classList.toggle('on', !!v.onTwos);
+    $('#cvidmode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.mode === v.mode));
+    const fps = $('#cvidfps');
+    fps.disabled = !!v.fpsLocked; // MiniMax H3: always 24 fps
+    if (document.activeElement !== fps) fps.value = v.fps;
+    $('#cvidftext').textContent = v.fpsLocked ? '24 fps (MiniMax H3\'s own)' : `${v.fps} fps`;
+    $('#cvidvram').textContent = v.vram?.text || '';
+    $('#cviddot').className = 'vramdot ' + (v.vram?.band || '');
+    $('#cviddot').hidden = !v.vram?.band;
   }
 
   // The options sheet's Purpose: what the Chat worker is for (its tools, prompt and sampling, as Settings > Agents sets it).
@@ -450,6 +460,11 @@ if (typeof document !== 'undefined') {
   $('#cvidmp').addEventListener('change', e => set({ videoGen: { megapixels: Number(e.target.value) } }));
   $('#cvidsec').addEventListener('input', e => { $('#cvidstext').textContent = `${e.target.value} s`; });
   $('#cvidsec').addEventListener('change', e => set({ videoGen: { seconds: parseInt(e.target.value, 10) } }));
+  $('#cvidsplit').addEventListener('click', () => opts?.videoGen && set({ videoGen: { split: !opts.videoGen.split } }));
+  $('#cvidtwos').addEventListener('click', () => opts?.videoGen && set({ videoGen: { onTwos: !opts.videoGen.onTwos } }));
+  $('#cvidmode').addEventListener('click', e => { const m = e.target.closest('button')?.dataset.mode; if (m && m !== opts?.videoGen?.mode) set({ videoGen: { mode: m } }); });
+  $('#cvidfps').addEventListener('input', e => { $('#cvidftext').textContent = `${e.target.value} fps`; });
+  $('#cvidfps').addEventListener('change', e => set({ videoGen: { fps: parseInt(e.target.value, 10) } }));
   $('#imgwidth').addEventListener('change', e => set(sizeBody('width', e.target.value)));
   $('#imgheight').addEventListener('change', e => set(sizeBody('height', e.target.value)));
   $('#imgsteps').addEventListener('change', e => set({ imageGen: { steps: parseInt(e.target.value, 10) || 0 } }));
