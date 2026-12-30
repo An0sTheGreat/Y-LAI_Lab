@@ -4659,7 +4659,8 @@ SPLIT_PROMPT = (
     "and never show an earlier beat again: nothing is raised, charged or launched twice.\n"
     "The next shot is drawn from this shot's last frame and knows only what that frame shows, so a shot's action ends on what "
     "the next one needs: the subject large enough to keep his face, and anything the next shot continues (an effect, a "
-    "projectile) still on screen. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
+    "projectile) still on screen. When the camera turns away from the subject (a whip-pan after a projectile, a turn to the horizon), "
+    "the action says what fills the frame after the move and that the subject is now behind the camera, out of view. Give each shot one continuous camera move and no cut inside it; never ask for a framing the "
     "move can't reach (a close-up at the end of a zoom out). Split where the original moves on, not in the middle of a camera move.\n"
     "Each shot's \"sound\" is one sentence: the same ambient sound in every shot (rain, wind, a crowd) and that shot's own sound "
     "events, so the cuts sound continuous. Music: never ask for it or rule it out; if the original names some, the same music in the same words in every shot.\n"
@@ -4716,14 +4717,25 @@ def plan_look(text: str) -> str:
     return str(plan.get("look") or "").strip() if isinstance(plan, dict) else ""
 
 
-def shot_problem(shots: list[dict[str, Any]], look: str = "") -> str:
-    """Why a plan can't be rendered as it is ("" when it can): a shot cut off with "...", or a shot that repeats another's
-    action (a sentence of one shot's own part, after the look, or else the text every shot starts with, found in another's)."""
+# ponytail: a fixed list of pose words; a pose said another way gets past it
+LOOK_POSE = re.compile(r"\b(crouch(es|ed|ing)?|kneel(s|ed|ing)?|knelt|stand(s|ing)?|stood|sit(s|ting)?|sat|lying|lean(s|ed|ing)?|"
+                       r"run(s|ning)?|walk(s|ed|ing)?|jump(s|ed|ing)?|leap(s|t|ed|ing)?|hold(s|ing)?|held|grip(s|ped|ping)?|"
+                       r"rais(e|es|ed|ing)|lift(s|ed|ing)?|swing(s|ing)?|swung)\b", re.I)
+BEAT_KEPT = 0.6  # of a sentence's words (4 letters or more) the shots must hold; a left-out beat scored 0.33, kept ones 1.0
+
+
+def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "") -> str:
+    """Why a plan can't be rendered as it is ("" when it can): a shot cut off with "...", a pose in the look (it opens
+    every shot, so the pose would come back after the subject moved), a shot that repeats another's action (a sentence
+    of one shot's own part, after the look, or else the text every shot starts with, found in another's), or a sentence
+    of the original prompt that no shot holds (fewer than BEAT_KEPT of its words anywhere in the shots)."""
     if len(shots) < 2:
         return ""
     for k, s in enumerate(shots, 1):
         if re.search(r"(\.\.\.|…)\W*$", s["prompt"]) or re.search(r"\w(\.\.\.|…)", s["prompt"]):
             return f"shot {k}'s prompt is cut off with \"...\"; write every prompt out in full"
+    if look and (pose := LOOK_POSE.search(look)):
+        return f"the look describes a pose (\"{pose.group(0)}\"); the look is only how things look, and the pose goes in the first shot's action"
     shared = look if look and all(s["prompt"].startswith(look) for s in shots) else os.path.commonprefix([s["prompt"] for s in shots])
     own = [s["prompt"][len(shared):] for s in shots]
     sentences = [{x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text) if len(x.strip()) > 25} for text in own]
@@ -4731,6 +4743,11 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "") -> str:
         for j in range(k):
             if sentences[k] & sentences[j]:
                 return f"shot {k + 1} repeats an action of shot {j + 1}; each shot shows only its own beats, starting where the previous one ended"
+    words = lambda text: {w for w in re.findall(r"[a-z]+", text.lower()) if len(w) > 3}
+    held = set().union(*(words(s["prompt"]) for s in shots))
+    for sentence in re.split(r"(?<=[.!?])\s+", prompt.strip()):
+        if len(sentence) > 25 and (w := words(sentence)) and len(w & held) < BEAT_KEPT * len(w):
+            return f"the plan leaves out this beat of the original: \"{sentence}\"; put it in the shot where it happens, in the original's words"
     return ""
 
 
@@ -4750,14 +4767,14 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         sampling = {**sampling, "max_tokens": 4000, "temperature": 0.2, "enable_thinking": False}
         text = answer_text(client.complete(model, messages, sampling))
         shots = parse_shots(text, prompt, seconds, shot_min)
-        problem = shot_problem(shots, plan_look(text)) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
+        problem = shot_problem(shots, plan_look(text), prompt) if len(shots) > 1 else ("the plan wasn't a usable JSON array of 2 to 5 shots adding up to the duration"
                                                                 if seconds >= 10 else "")
         if problem:  # once more, told what was wrong; a second bad plan renders one shot
             print(f"Shots: asking again: {problem}")
             again = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
             text = answer_text(client.complete(model, again, sampling))
             shots = parse_shots(text, prompt, seconds, shot_min)
-            if (problem := shot_problem(shots, plan_look(text))) or len(shots) < 2:
+            if (problem := shot_problem(shots, plan_look(text), prompt)) or len(shots) < 2:
                 print(f"Shots: the second plan can't be used either ({problem or 'no shots'}), rendering one shot")
                 shots = one
     except (WorkflowError, OSError, ValueError) as error:

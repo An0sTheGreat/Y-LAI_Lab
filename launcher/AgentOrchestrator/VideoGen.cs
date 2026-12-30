@@ -216,7 +216,7 @@ internal static class VideoGen
     }
 
     // The reference build's prompt opening (as ComfyUI's H3 reference templates write it): who <Picture 1> shows.
-    public const string RefPrompt = "subject_definitions:\n<Subject 1> is the main character in <Picture 1>; keep the face, hair, build and clothes exactly as in <Picture 1>.\n\n";
+    public const string RefPrompt = "subject_definitions:\n<Subject 1> is the main character in <Picture 1>; keep the face, hair, build and clothes exactly as in <Picture 1> whenever <Subject 1> is in view.\n\n";
 
     public const string ContinuePrompt = "<Picture 2> is the last frame of the previous shot: this shot continues from it, in the same place and light, "
         + "with everything where <Picture 2> shows it.\n\n";

@@ -3214,6 +3214,32 @@ class ChatTests(unittest.TestCase):
             {"seconds": 5, "action": "He raises his sword; a sphere of lightning swells above it. Then he hurls it.", "sound": "Rain."}]}), "orig", 10)
         self.assertIn("repeats", orchestrator.shot_problem(again, orchestrator.plan_look(again_text)))
 
+    def test_shot_problem_finds_a_dropped_beat(self):
+        # the owner's warrior video: the planner left out the throw, so shot 2 made up a second orb to throw
+        prompt = ("Anime style. A warrior in a red cloak in rainy ruins. He raises his sword and a sphere of lightning swells above it. "
+                  "He swings the sword down, launching the sphere like a comet toward the jagged mountains. The sphere slams into the mountains and explodes.")
+        look = "Anime style. A warrior in a red cloak in rainy ruins."
+        first = {"seconds": 5, "prompt": look + " He raises his sword and a sphere of lightning swells above it."}
+        dropped = [first, {"seconds": 5, "prompt": look + " The sphere slams into the mountains and explodes."}]
+        problem = orchestrator.shot_problem(dropped, look, prompt)
+        self.assertIn("leaves out", problem)
+        self.assertIn("He swings the sword down", problem)  # named, so the second ask can put it back
+        kept = [first, {"seconds": 5, "prompt": look + " He swings the sword down, launching the sphere like a comet toward the jagged "
+                                                       "mountains. The sphere slams into the mountains and explodes."}]
+        self.assertEqual(orchestrator.shot_problem(kept, look, prompt), "")
+
+    def test_shot_problem_finds_a_pose_in_the_look(self):
+        # the look opens every shot: "crouching" in it kept the warrior crouching after he had stood up
+        look = "Anime style. A warrior in a red cloak, crouching in rainy ruins."
+        shots = [{"seconds": 5, "prompt": look + " He stands and raises his sword."}, {"seconds": 5, "prompt": look + " He hurls the sphere."}]
+        self.assertIn("crouching", orchestrator.shot_problem(shots, look))
+        still = "Anime style. A warrior in a red cloak in rainy ruins, dramatic lighting."
+        self.assertEqual(orchestrator.shot_problem([{"seconds": 5, "prompt": still + " He stands."}, {"seconds": 5, "prompt": still + " He hurls it."}], still), "")
+
+    def test_split_prompt_puts_the_subject_behind_a_camera_that_turns_away(self):
+        # the whip-pan after the orb kept the warrior in frame: a shot that turns away says he is now out of view
+        self.assertIn("behind the camera", orchestrator.SPLIT_PROMPT)
+
     def test_split_video_prompt_asks_again_after_a_bad_plan(self):
         head = "Anime style. A warrior. "
         bad = json.dumps({"look": head, "shots": [{"seconds": 5, "action": "He raises his sword high above him."}, {"seconds": 5, "action": "He raises his sword high above him."}]})
