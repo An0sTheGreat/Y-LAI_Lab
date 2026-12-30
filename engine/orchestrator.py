@@ -4688,7 +4688,11 @@ H3_CLIP_NOTE = ("\nThis video is one clip, rendered in one pass, and the video m
                 "above on how to split: make one shot for each camera setup the original asks for (a \"Clip\", a \"cut to\"), in its order, never "
                 "dropping or merging one, and one shot when it asks for none; the shots' seconds are whole and add up exactly to the duration, any "
                 "length each. A later shot is a cut, not a continuation: its \"action\" begins with \"The camera cuts to\" and its new framing, and "
-                "says again where each one in frame is; it does not open on the previous shot's last frame. Each shot's \"action\" is 60 to 200 words.")
+                "says again where each one in frame is; it does not open on the previous shot's last frame. Each shot's \"action\" is 60 to 200 words. "
+                "Time each shot by what it holds, never evenly: a spoken line needs about 1 second for every 3 English words or 6 Japanese or "
+                "Chinese characters, plus a beat after it; an action beat or a camera move 1 to 2 seconds. Seconds the original gives a clip "
+                "(\"Clip 1 (5 s)\") are a guide: keep them when its lines and beats fit, else lengthen that shot and take the time from the shots "
+                "with the least in them, so a line is never cut off by the next shot.")
 # split off on LTX 2.5: the prompt rewritten in the style Lightricks' LTX-2.5 prompt guide gives (ltx.io/blog/ltx-2-5-prompt-guide)
 LTX_PROMPT = ("You rewrite one video prompt for LTX 2.5, an image-to-video model that makes the sound too, into the form it follows best. "
               "Write one flowing paragraph in the present tense: the shot's scale and angle, the scene and its light, the action, the characters, "

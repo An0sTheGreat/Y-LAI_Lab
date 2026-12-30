@@ -3352,6 +3352,7 @@ class ChatTests(unittest.TestCase):
         with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
             shots = orchestrator.split_video_prompt({}, "planner", "orig", 20, 24, 5, h3="first frame", split=False)
         self.assertIn("one clip, rendered in one pass", asked[0][0]["content"])
+        self.assertIn("Time each shot by what it holds", asked[0][0]["content"])  # not evenly, not the original's labels when its lines don't fit
         self.assertEqual(len(shots), 1)
         self.assertEqual(shots[0]["seconds"], 20)
         prompt = shots[0]["prompt"]
