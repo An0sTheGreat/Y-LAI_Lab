@@ -9,7 +9,7 @@ sections without the headings show as they are.
 ## Next publish
 ### Desktop App
 - Video shots: each shot describes only what is in its frame. Characters and key objects get one description each, repeated word for word in every shot that shows them, and are left out of shots that don't. This stops the "behind the camera" wording that made a shot replay the throw.
-- Video renders log each phase's time (GPU freed, ComfyUI started, each shot, the join, the whole video), and the app's own ComfyUI server writes its output to engine/run/comfyui.log.
+- Video renders log each phase's time (GPU freed, ComfyUI started, each shot, the join, the whole video), and the app's own ComfyUI server writes its output to video-engine\run\comfyui.log in the app's data folder.
 
 ## 801bb28 — 2026-12-30
 ### Desktop App
