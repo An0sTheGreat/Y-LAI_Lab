@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 23242fc — 2026-12-29
 ### Desktop App
 - The official LTX 2.5 now renders in one full-size pass, like the Uncensored merge, instead of a half-size pass that was upscaled and refined. Hair and fine lines in motion should smear less. Neither model needs the latent upscaler file now.
 - The Video Generation tab's settings column is regrouped and calmer. The model, text encoder, engine and model files fold into one status line, which opens by itself when something is missing. The negative prompt folds into the prompt box. Duration and frame rate have − and + buttons, Aspect is three buttons, and the VRAM estimate is a coloured bar. Fast/Quality shows its two values on one line, with the sliders under Fine-tune. Split into shots and Anime timing are switches. Generate stays at the bottom while the column scrolls.
