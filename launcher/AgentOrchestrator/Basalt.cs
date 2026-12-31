@@ -389,8 +389,11 @@ internal static class Basalt
             args.AddRange(["--resident-budget-gib", residentGib.ToString()]);
         if (vramReserve > 0) // room for the desktop's VRAM to grow after the load, so the elastic KV still finds some
             args.AddRange(["--vram-reserve-mib", vramReserve.ToString()]);
-        if (refusalFile is not null) // Uncensored: the refusal direction projected out of every layer (Flash Next only)
-            args.AddRange(["--control-vector-scaled", refusalFile.Replace('\\', '/') + ":1.0", "--cvec-mode", "project", "--cvec-dir", "per-layer"]);
+        // Uncensored: the refusal direction projected out of every layer (Flash Next only). Basalt 0.12's --adapter, which
+        // replaced --control-vector-scaled / --cvec-mode / --cvec-dir; options follow commas, so a path with a comma would not parse.
+        // ponytail: no version check, an engine before 0.12 refuses the flag; gate on its version if old engines must keep the switch
+        if (refusalFile is not null)
+            args.AddRange(["--adapter", refusalFile.Replace('\\', '/') + ",scale=1.0,mode=project"]);
         // arch: the pack's (PackArch); an option its family doesn't take is left out
         var name = PackName(pack);
         if (pleIo == "ram" && TakesTableIo(arch, name))
@@ -511,8 +514,8 @@ internal static class Basalt
         Assert(string.Join(' ', ServeArgs("p", 1, 2, false, false, "int8", 0, 0, 0, 0, 1536)).EndsWith("--vram-reserve-mib 1536") && !string.Join(' ', ServeArgs("p", 1, 2, false, false)).Contains("vram"), "the vram reserve");
         Assert(ServeArgs(@"W:\m\a b.basalt", 8090, 131072, true, true)[2] == @"W:\m\a b.basalt", "the pack is one argument");
         var unc = ServeArgs("p", 1, 2, false, false, refusalFile: @"W:\m s\Flash-Next-refusal-direction.gguf");
-        Assert(string.Join('|', unc).EndsWith("|--ram-reserve-mib|4096|--control-vector-scaled|W:/m s/Flash-Next-refusal-direction.gguf:1.0|--cvec-mode|project|--cvec-dir|per-layer")
-            && unc.Length == ServeArgs("p", 1, 2, false, false).Length + 6 && !ServeArgs("p", 1, 2, false, false).Any(a => a.StartsWith("--cvec") || a.StartsWith("--control")),
+        Assert(string.Join('|', unc).EndsWith("|--ram-reserve-mib|4096|--adapter|W:/m s/Flash-Next-refusal-direction.gguf,scale=1.0,mode=project")
+            && unc.Length == ServeArgs("p", 1, 2, false, false).Length + 2 && !ServeArgs("p", 1, 2, false, false).Any(a => a.StartsWith("--adapter")),
             "the Uncensored flags: " + string.Join(' ', unc));
 
         Assert(Defaults("qwen4exp", "Qwen3.8-Flash-Next-IQ3") is { Kv: "int8", KvResident: 32768, RamReserve: 0, ResidentGib: 35, Spec: 4, OneAtATime: true }

@@ -1902,7 +1902,7 @@ public partial class MainWindow
             unc31.IsChecked = true;
             lock (spawns) spawns.Clear();
             SmokeClick(SmokeFind<Button>(_basaltPopover!.Child, b => b.Content as string == "Start")!);
-            if (!await Until(() => Spawns().Length > 0) || !Spawns().EndsWith($"--control-vector-scaled {rf.Replace('\\', '/')}:1.0 --cvec-mode project --cvec-dir per-layer")
+            if (!await Until(() => Spawns().Length > 0) || !Spawns().EndsWith($"--adapter {rf.Replace('\\', '/')},scale=1.0,mode=project")
                 || AppSettings.Load() is not { BasaltUncensored: true })
                 return Fail($"31: the Uncensored start: spawns [{Spawns()}]");
             await BasaltStopHereAsync();

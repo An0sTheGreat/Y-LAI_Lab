@@ -251,7 +251,7 @@ public partial class MainWindow
             if (Json(await api("GET", null)) is var listedUn && !listedUn.Contains("\"refusal\":true"))
                 return Fail("GET's refusal: " + listedUn);
             if (Json(await api("POST", new { action = "start", pack = un, uncensored = true })) is var unStarted && !unStarted.StartsWith("200")
-                || !Spawns().EndsWith($"--control-vector-scaled {rf.Replace('\\', '/')}:1.0 --cvec-mode project --cvec-dir per-layer") || AppSettings.Load() is not { BasaltUncensored: true })
+                || !Spawns().EndsWith($"--adapter {rf.Replace('\\', '/')},scale=1.0,mode=project") || AppSettings.Load() is not { BasaltUncensored: true })
                 return Fail($"POST start uncensored: {unStarted}, spawns [{Spawns()}]");
             await api("POST", new { action = "stop" });
             // Save as preset… and Delete
