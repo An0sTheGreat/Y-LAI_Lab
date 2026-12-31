@@ -537,6 +537,12 @@ public partial class MainWindow
             StrataModelsIn(list);
     }
 
+    private async Task RefillStrataModelsAsync(ComboBox box)
+    {
+        await StrataModelsAsync();
+        FillStrataModels(box, (string?)(box.SelectedItem as ComboBoxItem)?.Tag ?? "");
+    }
+
     private void StrataModelsIn(List<(string Value, string Name)> list)
     {
         if (list.SequenceEqual(_strataModels))
@@ -594,6 +600,8 @@ public partial class MainWindow
         var model = new ComboBox { Tag = "Model", MinWidth = 140, MaxWidth = 300, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         AutomationProperties.SetName(model, "Model");
         FillStrataModels(model, from.Model);
+        if (form)
+            Forget(RefillStrataModelsAsync(model)); // Model Settings: a model installed since the app started shows once the list is in
         PopoverRow(body, model, "Model", modelHint, form);
         var vision = PopoverToggle(body, "Vision", "On: pictures are read on the CPU", "Off: text only", from.Vision, form);
         var projection = PopoverToggle(body, "Projection", "On: experimental speed projection, layers 4-44", "Off", from.Projection, form);
