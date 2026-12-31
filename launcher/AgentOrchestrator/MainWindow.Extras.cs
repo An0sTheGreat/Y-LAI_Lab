@@ -200,6 +200,9 @@ public partial class MainWindow
                 levels.Insert(0, "off");
             return ([.. levels], LauncherLogic.EffortDefault(packTemplate));
         }
+        // a worker on Strata with a picked model: Strata reads that family's efforts itself (Strata.Efforts)
+        if (StrataWorker(card.Role) && Strata.Efforts((StartOf(card.Role)?.Strata ?? StrataChoices()).Model) is { } strata)
+            return strata;
         JsonObject? entry = null;
         try
         {

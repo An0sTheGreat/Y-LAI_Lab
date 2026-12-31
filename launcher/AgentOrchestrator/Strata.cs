@@ -320,6 +320,16 @@ internal static class Strata
         catch (Exception x) when (x is JsonException or InvalidOperationException) { return null; }
     }
 
+    // The chat box's effort levels for a picked model ("family/size"), and the one a request naming none gets: Strata reads each
+    // family's reasoning_effort itself (control's dsv41_family / glimmer_family REASONING_ALIASES), so no GGUF template is read.
+    // Null: another or no model (the launch preset's own).
+    public static (string[] Levels, string? Default)? Efforts(string? model) => model?.Split('/')[0] switch
+    {
+        "deepseek41" => (["off", "low", "medium", "high", "max"], "high"), // off is reasoning_effort "none"
+        "glimmer" => (["low", "medium", "high", "xhigh"], "xhigh"),       // it always thinks: off is low there
+        _ => null,
+    };
+
     // `launch --status --output json`: the profiles of what launch runs (a start from here, dist/Strata.bat or Strata's app);
     // null when the reply is not that (the call failed). Its first line only: Strata 0.1.99 also prints "<name>: ready at <url>"
     // after the JSON for each one running.
@@ -457,6 +467,9 @@ internal static class Strata
         Assert(glimmer is [("glimmer/gsq-rco-iq3_xxs", "Meta Muse-Glimmer 1.5 30B GSQ-RCO-IQ3_XXS")], "Muse-Glimmer starts with its family: " + string.Join("|", glimmer ?? []));
         var deepseek = Models("""{"ok": true, "models": [{"id": "deepseek-v4.1-flash-gsq-rco-iq2_xxs", "name": "deepseek-v4.1-flash-gsq-rco-iq2_xxs", "component_status": "present"}]}""");
         Assert(deepseek is [("deepseek41/gsq-rco-iq2_xxs", "DeepSeek-V4.1-Flash-1214 GSQ-RCO-IQ2_XXS")], "DeepSeek starts with its family: " + string.Join("|", deepseek ?? []));
+        Assert(Efforts("deepseek41/gsq-rco-iq2_xxs") is { Levels: ["off", "low", "medium", "high", "max"], Default: "high" }
+            && Efforts("glimmer/gsq-rco-iq3_xxs") is { Levels: ["low", "medium", "high", "xhigh"], Default: "xhigh" }
+            && Efforts("swift-iq3_xxs") is null && Efforts("") is null && Efforts(null) is null, "the efforts of a picked model");
         Assert(Models("""{"ok": false, "error": {"message": "x"}}""") is null && Models("") is null && Models("""{"ok": true, "models": []}""") is [], "a failed model list");
         // The chosen model: "" passes nothing, family/size as --model and --family, an id as --model; a value of another shape never.
         string Picked(string model) => string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, "", null, model));
