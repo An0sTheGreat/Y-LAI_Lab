@@ -4984,7 +4984,13 @@ def motion_restarted(actions: list[str], look: str = "") -> str:
     return ""
 
 
-def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", actions: list[str] | None = None) -> str:
+def plan_sounds(text: str) -> str:
+    """The background sound and music a plan names: they run under every shot, so their lines may come back in each."""
+    plan = plan_json(text)
+    return " ".join([str(plan.get("music") or ""), *(str(i.get("sound") or "") for i in plan.get("shots") or [] if isinstance(i, dict))])
+
+
+def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", actions: list[str] | None = None, sounds: str = "") -> str:
     """Why a plan can't be rendered as it is ("" when it can): a shot cut off with "...", a pose in the look (it opens
     every shot, so the pose would come back after the subject moved), a shot that repeats another's action (a sentence
     of one shot's own part, after the look, or else the text every shot starts with, found in another's), or a sentence
@@ -5010,7 +5016,7 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
     split = lambda text: {x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text)
                           if len(x.strip()) > 25 and not re.search(r"\b(music|score|soundtrack|orchestral|melody|theme|camera|subtitles?)\b|<d>", x, re.I)}
     # a cast's look comes back word for word in each shot that shows it, so the look's sentences are taken out of whole prompts
-    sentences = [split(text) - split(look) for text in ([s["prompt"] for s in shots] if look else own)]
+    sentences = [split(text) - split(look) - split(sounds) for text in ([s["prompt"] for s in shots] if look else own)]
     for k in range(len(shots)):
         for j in range(k):
             if sentences[k] & sentences[j]:
@@ -5060,7 +5066,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         shots = parse_shots(text, prompt, seconds, shot_min, single)
         if h3 and not single and len(shots) == 1 and len(plan_json(text).get("shots") or []) == 1:
             single, shots = True, parse_shots(text, prompt, seconds, shot_min, True)  # the planner kept it one shot: H3's format all the same
-        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text))
+        check = lambda: (shot_problem(shots, plan_look(text), prompt, plan_actions(text), plan_sounds(text))
                          or (camera_moves_twice(plan_actions(text)) if check_moves else "") if len(shots) > 1
                          else f"the plan wasn't a usable JSON array of 2 to {min(SHOTS_MAX, seconds // shot_min)} shots of {shot_min} to {SHOT_MAX} s adding up to "
                               f"{seconds} s" if seconds >= 10 and not single else "")

@@ -3188,6 +3188,20 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("--bare", command)  # it would ignore the sign-in
         self.assertNotIn("--effort", ran[1][0])
 
+    def test_the_same_background_sound_in_two_shots_is_no_repeated_action(self):
+        wind = "A soft steady wind blows across the open snow."
+        plan = {"look": "Winter.", "shots": [{"seconds": 5, "action": "The fox trots up to the frozen stream.", "sound": wind},
+                                             {"seconds": 5, "action": "The fox leaps across to the far bank.", "sound": wind}]}
+        asked = []
+        class Client:
+            def ensure_model(self, role, interactive): return "m"
+            def complete(self, model, messages, sampling):
+                asked.append(1)
+                return {"content": json.dumps(plan)}
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
+            orchestrator.split_video_prompt({}, "planner", "A fox trots up to a stream and leaps.", 10, 24, 5)
+        self.assertEqual(len(asked), 1)
+
     def test_generate_video_rejects_bad_image(self):
         make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
         with tempfile.TemporaryDirectory() as folder:

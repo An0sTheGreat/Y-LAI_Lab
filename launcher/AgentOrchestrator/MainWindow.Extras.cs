@@ -23,7 +23,7 @@ public partial class MainWindow
             Computer: _settings.ComputerUse ? _settings.ComputerApps.Select(ComputerLogic.AppName).ToList() : [],
             ImageGen: (_settings.ChatImage.SharedModel.Length == 0 || _settings.ShareHost.Length > 0) // the primary PC's: only while connected
                 ? AgentOrchestrator.ImageGen.ChatRequest(_settings.ChatImage, _settings.ImageKeepBoth) : null,
-            VideoGen: _settings.VideoGen.ChatsCanMakeVideos && VideoSourceReady(out _) ? new(_settings.VideoGen.Seconds, _settings.VideoGen.Fps, _settings.VideoGen.SplitShots && !VideoOnPrimary, ShotPlannerRole(), VideoGen.ShortName(_settings.VideoGen.Model)) : null);
+            VideoGen: _settings.VideoGen.ChatsCanMakeVideos && VideoSourceReady(out _) ? new(_settings.VideoGen.Seconds, _settings.VideoGen.Fps, _settings.VideoGen.SplitShots && !VideoOnPrimary, WriterWire(ShotPlannerRole()), VideoGen.ShortName(_settings.VideoGen.Model)) : null);
 
     // The user's skills (AppSettings.SkillsRoot) and the ones bundled with the app (<workflow root>\skills).
     private List<LauncherLogic.Skill> AllSkills() =>

@@ -9,6 +9,7 @@ sections without the headings show as they are.
 ## Next publish
 ### Desktop App
 - Claude can be the writer in Storyboard and the shot planner in Video Generation: pick a model, then its effort. It uses your own Claude Code sign-in and plan, so Claude Code must be installed and signed in.
+- Writing shots is quicker: the same background sound in two shots is no longer mistaken for a repeated action and sent back to the writer.
 ### Web App
 - The writer and shot planner lists include the Claude models; their effort follows the desktop's setting.
 
