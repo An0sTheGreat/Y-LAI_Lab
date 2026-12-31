@@ -246,7 +246,7 @@ public partial class MainWindow
             return WebNotFound;
         if (string.Equals(full, _vidShown, StringComparison.OrdinalIgnoreCase) && _vidPlayer is not null)
             ShowVideo(null);
-        var gone = MediaFiles.DeleteVideo(full, _settings.VideoGen.FirstFrame);
+        var gone = MediaFiles.DeleteVideo(full, MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue));
         RefreshVideoGallery();
         if (!gone)
             return (409, new { error = "Couldn't delete all of it (in use on the PC?)" });

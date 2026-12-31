@@ -1332,7 +1332,7 @@ public partial class MainWindow
                     return;
                 if (string.Equals(path, _vidShown, StringComparison.OrdinalIgnoreCase))
                     ShowVideo(null);
-                if (!MediaFiles.DeleteVideo(path, _settings.VideoGen.FirstFrame))
+                if (!MediaFiles.DeleteVideo(path, MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue)))
                     Toast("Couldn't delete all of it (in use?)", "#FF667A");
                 RefreshVideoGallery();
             });

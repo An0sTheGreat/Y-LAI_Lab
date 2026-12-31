@@ -682,7 +682,7 @@ public partial class MainWindow
         var media = MediaFiles.ChatMedia(_store, id, AppSettings.DataRoot); // its screenshots, pictures and videos no other chat shows go with it
         StoreChange(() => _store.Delete(id));
         if (_store.Get(id) is null)
-            MediaFiles.DeleteChatMedia(media, _settings.VideoGen.FirstFrame); // in use: left behind
+            MediaFiles.DeleteChatMedia(media, MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue)); // in use: left behind
         if (AppSettings.Unified && wasOpen) // the test build: a fresh chat, not the folder's PROJECT.md prompts
             NewSidebarChat();
     }

@@ -31,21 +31,24 @@ internal static class MediaFiles
     }
 
     // A gallery video (the desktop's and the phone's Delete, a deleted chat's): its mp4, sidecar and "<name>-shots" folder, and its
-    // first frame when that is the gallery's own copy (in <VideosFolder>\frames) that neither keepFrame (the saved first-frame
-    // setting) nor another video's sidecar still uses. False: something in use stayed.
-    public static bool DeleteVideo(string mp4, string? keepFrame)
+    // first frame when that is the gallery's own copy (in <VideosFolder>\frames) that neither keep (Kept: the saved first-frame
+    // setting, the queued and rendering jobs') nor another video's sidecar still uses. False: something in use stayed.
+    public static bool DeleteVideo(string mp4, IEnumerable<string?> keep)
     {
         var sidecar = Path.ChangeExtension(mp4, ".json");
         var frame = FirstFrame(sidecar);
         var ok = Delete(mp4) & Delete(sidecar) & Delete(Path.Combine(Path.GetDirectoryName(mp4)!, Path.GetFileNameWithoutExtension(mp4) + "-shots"));
-        if (frame is null || !File.Exists(frame) || !Same(Path.GetDirectoryName(frame), Path.Combine(VideoGen.VideosFolder, "frames")) || FrameInUse(frame, keepFrame))
+        if (frame is null || !File.Exists(frame) || !Same(Path.GetDirectoryName(frame), Path.Combine(VideoGen.VideosFolder, "frames")) || FrameInUse(frame, keep))
             return ok;
         return Delete(frame, picture: true) && ok;
     }
 
-    // A first frame keepFrame (the saved first-frame setting) or a gallery video's sidecar still uses.
-    private static bool FrameInUse(string frame, string? keepFrame) =>
-        Same(frame, keepFrame) || Directory.Exists(VideoGen.VideosFolder) && Directory.EnumerateFiles(VideoGen.VideosFolder, "*.json").Any(other => Same(FirstFrame(other), frame));
+    // The first frames a delete keeps: the saved first-frame setting and every job's in the video queue ([0]: the one rendering).
+    public static List<string?> Kept(string? saved, IEnumerable<QueuedVideo> queue) => [saved, .. queue.Select(v => v.Job.FirstFrame)];
+
+    // A first frame keep (Kept) or a gallery video's sidecar still uses.
+    private static bool FrameInUse(string frame, IEnumerable<string?> keep) =>
+        keep.Any(k => Same(frame, k)) || Directory.Exists(VideoGen.VideosFolder) && Directory.EnumerateFiles(VideoGen.VideosFolder, "*.json").Any(other => Same(FirstFrame(other), frame));
 
     private static string? FirstFrame(string sidecar)
     {
@@ -73,14 +76,14 @@ internal static class MediaFiles
         ChatPictures.OwnFolders.SelectMany(f => store.FilesOnlyIn(id, Path.Combine(dataRoot, f))).ToList();
 
     // A deleted chat's media: a video as the gallery's Delete (DeleteVideo), a picture with its .json sidecar, anything else as it is.
-    public static void DeleteChatMedia(IEnumerable<string> files, string? keepFrame)
+    public static void DeleteChatMedia(IEnumerable<string> files, IEnumerable<string?> keep)
     {
         foreach (var file in files)
             if (file.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
-                DeleteVideo(file, keepFrame);
+                DeleteVideo(file, keep);
             else if (IsPicture(file))
             {
-                if (FrameInUse(file, keepFrame)) // a video's first frame stays while a video uses it
+                if (FrameInUse(file, keep)) // a video's first frame stays while a video uses it
                     continue;
                 Delete(file, picture: true);
                 Delete(Path.ChangeExtension(file, ".json"));
@@ -90,9 +93,9 @@ internal static class MediaFiles
     }
 
     // Once per app start, in the background (MainWindow): the gallery's leftovers. A "<name>-shots" folder whose video is gone goes,
-    // the others keep only their plan, and a file in frames that no video's sidecar nor keepFrame (the saved first frame) uses goes;
+    // the others keep only their plan, and a file in frames that no video's sidecar nor keep (Kept) uses goes;
     // one written since the sweep began (a phone's first frame for a video just queued) stays.
-    public static void Sweep(string videosFolder, string? keepFrame)
+    public static void Sweep(string videosFolder, IEnumerable<string?> keep)
     {
         var began = DateTime.UtcNow;
         try
@@ -107,7 +110,7 @@ internal static class MediaFiles
             var frames = Path.Combine(videosFolder, "frames");
             if (!Directory.Exists(frames))
                 return;
-            var used = Directory.EnumerateFiles(videosFolder, "*.json").Select(FirstFrame).Append(keepFrame).ToList();
+            var used = Directory.EnumerateFiles(videosFolder, "*.json").Select(FirstFrame).Concat(keep).ToList();
             foreach (var frame in Directory.EnumerateFiles(frames).ToList())
                 if (!used.Any(u => Same(u, frame)) && File.GetLastWriteTimeUtc(frame) < began)
                     Delete(frame, IsPicture(frame));
@@ -159,25 +162,32 @@ internal static class MediaFiles
             string Frame(string name) => Make(Path.Combine("videos", "frames", name));
             var (own, shared, saved, outside) = (Frame("own.png"), Frame("shared.png"), Frame("saved.png"), Make("outside.png"));
             Video("keep", shared);
-            Check(DeleteVideo(Video("a", own), null) && Directory.GetFileSystemEntries(videos, "a*").Length == 0 && !File.Exists(own),
+            Check(DeleteVideo(Video("a", own), []) && Directory.GetFileSystemEntries(videos, "a*").Length == 0 && !File.Exists(own),
                 "a deleted video takes its sidecar, shots folder and unshared first frame");
-            Check(DeleteVideo(Video("b", shared), null) && !File.Exists(Path.Combine(videos, "b.mp4")) && !Directory.Exists(Path.Combine(videos, "b-shots")) && File.Exists(shared),
+            Check(DeleteVideo(Video("b", shared), []) && !File.Exists(Path.Combine(videos, "b.mp4")) && !Directory.Exists(Path.Combine(videos, "b-shots")) && File.Exists(shared),
                 "a deleted video keeps a first frame another video uses");
-            Check(DeleteVideo(Video("c", saved), saved) && File.Exists(saved), "a deleted video keeps the saved first frame");
-            Check(DeleteVideo(Video("d", outside), null) && File.Exists(outside), "a deleted video keeps a first frame outside the gallery's frames");
-            // a deleted chat takes the media only it shows (a picture with its sidecar, a video with its shots folder); another chat's stays
+            Check(DeleteVideo(Video("c", saved), [saved]) && File.Exists(saved), "a deleted video keeps the saved first frame");
+            Check(DeleteVideo(Video("d", outside), []) && File.Exists(outside), "a deleted video keeps a first frame outside the gallery's frames");
+            var queued = Frame("queued.png");
+            Check(DeleteVideo(Video("e", queued), Kept(null, [new(new VideoJob("p", "", queued, 5, 24, -1, "16:9", 1.0), false, new())])) && File.Exists(queued),
+                "a deleted video keeps a first frame a queued video uses");
+            // a deleted chat takes the media only it shows (a picture with its sidecar, a video its reply's line names with its shots
+            // folder); what another chat shows, in its pictures or named in its text, stays
             var store = new ConversationStore(Path.Combine(dir, "store"));
             store.Load();
             Directory.CreateDirectory(Path.Combine(dir, "images"));
-            var (pic, sharedPic, chatVideo, picSide) = (Make(@"images\pic.png"), Make(@"images\shared.png"), Video("chat", outside), Make(@"images\pic.json"));
+            var (pic, sharedPic, linkedPic, picSide) = (Make(@"images\pic.png"), Make(@"images\shared.png"), Make(@"images\linked.png"), Make(@"images\pic.json"));
+            var (chatVideo, sharedVideo) = (Video("chat", outside), Video("both", outside));
+            string Line(string mp4) => VideoGen.ChatResult(new("a fox", "", null, 5, 24, -1, "16:9", 1.0), 0, 0, mp4);
             var (mine, other) = (store.Create(dir, "chat")!, store.Create(dir, "chat")!);
-            mine.Messages.Add(new("assistant", "x", null, [pic, sharedPic, chatVideo, shared])); // shared: video "keep"'s first frame
-            other.Messages.Add(new("assistant", "y", null, [sharedPic]));
+            mine.Messages.Add(new("assistant", $"x\n\n{Line(chatVideo)}\n\n{Line(sharedVideo)}", null, [pic, sharedPic, linkedPic, shared])); // shared: video "keep"'s first frame
+            other.Messages.Add(new("assistant", $"y ![l]({linkedPic})\n\n{Line(sharedVideo)}", null, [sharedPic]));
             var media = ChatMedia(store, mine.Id, dir);
             store.Delete(mine.Id);
-            DeleteChatMedia(media, null);
-            Check(!File.Exists(pic) && !File.Exists(picSide) && !File.Exists(chatVideo) && !Directory.Exists(Path.Combine(videos, "chat-shots")) && File.Exists(sharedPic),
-                "a deleted chat takes only its own pictures and videos");
+            DeleteChatMedia(media, []);
+            Check(!File.Exists(pic) && !File.Exists(picSide) && File.Exists(sharedPic), "a deleted chat takes only its own pictures");
+            Check(!File.Exists(chatVideo) && !Directory.Exists(Path.Combine(videos, "chat-shots")) && File.Exists(sharedVideo), "a deleted chat takes only its own videos");
+            Check(File.Exists(linkedPic), "a deleted chat keeps a picture another chat's text shows");
             Check(File.Exists(shared), "a deleted chat keeps a picture that a gallery video uses as its first frame");
             // the startup sweep: an orphan shots folder goes, a kept one keeps only its plan, an unused frame goes, a used or saved one stays
             var sweep = Directory.CreateDirectory(Path.Combine(dir, "sweep", "frames")).Parent!.FullName;
@@ -189,7 +199,7 @@ internal static class MediaFiles
             File.WriteAllText(Path.Combine(sweep, "kept.json"), System.Text.Json.JsonSerializer.Serialize(new { firstFrame = usedFrame }));
             foreach (var f in new[] { @"kept-shots\shots.json", @"kept-shots\shot1.mp4", @"orphan-shots\shots.json" })
                 In(f);
-            Sweep(sweep, savedFrame);
+            Sweep(sweep, [savedFrame]);
             Check(!Directory.Exists(Path.Combine(sweep, "orphan-shots")), "the sweep removes a shots folder whose video is gone");
             Check(Directory.GetFileSystemEntries(Path.Combine(sweep, "kept-shots")).Select(Path.GetFileName).SequenceEqual(["shots.json"]), "the sweep keeps only a video's plan");
             Check(!File.Exists(unused) && File.Exists(usedFrame) && File.Exists(savedFrame), "the sweep removes only unused first frames");

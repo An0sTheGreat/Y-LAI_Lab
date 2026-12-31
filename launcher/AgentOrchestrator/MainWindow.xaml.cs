@@ -73,8 +73,8 @@ public partial class MainWindow : Window
         MediaFiles.Permanent = () => _settings.DeletePermanently;
         if (!NoMediaSweep) // once per start, off the UI thread: the gallery's leftover shots and unused first frames
         {
-            var keepFrame = _settings.VideoGen.FirstFrame;
-            _ = Task.Run(() => MediaFiles.Sweep(VideoGen.VideosFolder, keepFrame));
+            var keep = MediaFiles.Kept(_settings.VideoGen.FirstFrame, _videoQueue);
+            _ = Task.Run(() => MediaFiles.Sweep(VideoGen.VideosFolder, keep));
         }
         // Chatterbox voices ("cb:" + Name) resolve against the library; a read whose Chatterbox voice could not read says so once
         VoiceChoice.Library = () => _settings.ChatterboxVoices;
