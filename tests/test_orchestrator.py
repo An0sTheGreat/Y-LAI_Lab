@@ -3127,15 +3127,13 @@ class ChatTests(unittest.TestCase):
             return {"result": f"Image generated and shown to the user. Model: Krea. Size: 1280x720. Saved: C:\\pics\\b{n}.png. Prompt: x", "image": ""} if event == "image" else {"result": "saved"}
         h3 = {**self.VIDEO_GEN, "model": "MiniMax H3", "split": True}
         board = orchestrator.video_gen_extras({"video_gen": h3, "image_gen": {}}, split)[1]["storyboard"]
-        with tempfile.TemporaryDirectory() as folder:
-            first = Path(folder) / "first.png"
-            first.write_bytes(b"png")
-            with patch.object(orchestrator, "launcher_call", call), patch.object(orchestrator, "unload_models", lambda: None):
-                reply = board("the duel", str(first), duration=20)
+        with patch.object(orchestrator, "launcher_call", call), patch.object(orchestrator, "unload_models", lambda: None):
+            reply = board("the duel", duration=20)
         self.assertEqual(asked, [("the duel", 20, {"h3": "reference", "board": True})])
         images = [d for e, d in events if e == "image"]
         self.assertEqual([d["prompt"] for d in images], ["boot close-up", "face close-up"])
-        self.assertTrue(all(d["init_image"] == str(first) and d["strength"] == 0.65 for d in images))
+        self.assertFalse(any("init_image" in d for d in images))  # painted on the first frame, all three stills kept its layout
+        self.assertEqual([d["more"] for d in images], [True, False])  # after the last, the launcher brings the chat model back
         (event, saved), = [(e, d) for e, d in events if e == "storyboard"]
         self.assertEqual((saved["prompt"], saved["seconds"]), ("the duel", 20))
         self.assertEqual([s.get("picture") for s in saved["shots"]], [None, "C:\\pics\\b1.png", None, "C:\\pics\\b2.png"])

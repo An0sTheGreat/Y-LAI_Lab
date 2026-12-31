@@ -6077,7 +6077,7 @@ def code_loop(config: dict[str, Any], role: str, system: str, messages: list[dic
                 arguments = json.loads(function.get("arguments") or "{}")
                 if tool not in handlers or not isinstance(arguments, dict):
                     raise WorkflowError(f"tool {tool!r} is unavailable" if tool not in handlers else "arguments must be an object")
-                MORE_PICTURES[0] = any((c.get("function") or {}).get("name") == "generate_image" for c in calls[i + 1:])
+                MORE_PICTURES[0] = any((c.get("function") or {}).get("name") in ("generate_image", "storyboard") for c in calls[i + 1:])
                 if tool == "computer" and acted:  # each action changes the screen the next one was planned on
                     raise WorkflowError("not run: one computer call per reply, since the screen changes after each; look at the "
                                         "screenshot the first one returned, then decide. To chain actions you are sure of, put them in `steps`")
@@ -6778,29 +6778,26 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
     if not (split and "h3" in str(model).lower() and isinstance(request.get("image_gen"), dict)):
         return [tool], {"generate_video": generate_video}, note
     board_tool = function_tool("storyboard", "Plan a video prompt's shots exactly as the Video tab will, and paint a still of each shot that "
-                               "opens on a camera cut, from the first frame; the Video tab then renders that prompt with these shots and stills.",
+                               "opens on a camera cut (its framing; the video takes the characters' look from its first frame); the Video tab then renders "
+                               "that prompt with these shots and stills.",
                                {"prompt": {"type": "string", "description": "The video prompt, word for word as the user gave it."},
-                                "image": {"type": "string", "description": "The video's first frame: its full path."},
                                 "duration": {"type": "integer", "description": f"Seconds, 1 to {top} (default {default}): the length the video will have."}},
-                               ["prompt", "image"])
+                               ["prompt"])
 
-    def storyboard(prompt: str, image: str, duration: Any = None) -> str:
-        path = Path(str(image or "").strip())
+    def storyboard(prompt: str, duration: Any = None) -> str:
         if not str(prompt or "").strip():
             raise WorkflowError("prompt is empty: give the video prompt")
-        if not path.is_absolute() or not path.is_file():
-            raise WorkflowError(f"image must be the full path of the video's first frame, such as an attachment's path: {image}")
         seconds = min(max(int(default if duration is None else duration), 1), top)
         shots = splitter(str(prompt), seconds, int(gen.get("fps") or 24), h3="reference", board=True)
         if len(shots) < 2:
             return "The planner kept this prompt as one shot, so it has no camera cuts to make stills for."
-        lines = []
-        for k, shot in enumerate(shots):
-            if not shot.get("cut"):
-                continue
+        lines, cuts = [], [k for k, s in enumerate(shots) if s.get("cut")]
+        for k in cuts:
+            shot = shots[k]
             if (request.get("image_gen") or {}).get("unload_chat") is True:
                 unload_models()
-            answer = launcher_call("image", prompt=str(shot.get("picture") or ""), negative="", seed=None, more=True, init_image=str(path), strength=0.65)
+            # from text, not the first frame: painted on it every still kept its layout. The last one lets the launcher bring the chat model back
+            answer = launcher_call("image", prompt=str(shot.get("picture") or ""), negative="", seed=None, more=k != cuts[-1] or MORE_PICTURES[0])
             if answer is None:
                 return "ERROR: storyboards are only there when the app runs this turn"
             result = str(answer.get("result") or "")

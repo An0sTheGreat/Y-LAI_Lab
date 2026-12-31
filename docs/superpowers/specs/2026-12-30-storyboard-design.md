@@ -15,12 +15,12 @@ pictures. The Video tab then renders that prompt with the same shots and picture
 1. Skill only: the chat model copies the planner's rules. It drifts from the code and isn't the chosen planner. Rejected.
 2. Tool returns the beats; the chat writes and paints each picture with generate_image. That needs a link from each picture to its shot. Rejected.
 3. **Chosen:** a `storyboard` tool plans and paints in one call. Each cut shot's picture is its framing sentence plus the look and cast,
-   painted from the first frame. The plan and pictures are saved together.
+   painted from those words (painting on the first frame kept its layout, so every still looked alike). The plan and pictures are saved together.
 
 ## Design
 - Engine `storyboard(prompt, image, duration)`. It is offered when chats can make videos with MiniMax H3, Split shots is on, and Image Gen
   is on. It plans with h3="reference" and board=True: a cut shot's prompt names <Picture 2> as the shot's opening framing, and the shot
-  carries a "picture" prompt. Each cut shot is painted through the launcher's "image" event, from the first frame at strength 0.65. A
+  carries a "picture" prompt. Each cut shot is painted from text through the launcher's "image" event; the last lets the launcher reload the chat model. A
   "storyboard" event then saves {prompt, seconds, shots[seconds, prompt, cut, picture path]}.
 - Launcher: the save goes to Videos\storyboards (a sidecar and a shots file, the same shape as a video's). When a split H3 video is
   queued, a storyboard for the same prompt and length is used first, even with Plan the shots again on. A cut shot with a picture
