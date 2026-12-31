@@ -4788,15 +4788,18 @@ H3_CUT_NOTE = ("\nA later shot may be a cut instead: give it \"cut\": true when 
                "\"cut to\", a close-up or a side view after a wide shot). A cut shot is drawn fresh from the cast's looks and the last shot's end "
                "frame as a reference, so its \"action\" begins with \"The camera cuts to\" and its new framing, and goes on from where the "
                "action stands at the cut, not from the last shot's framing. Every other shot has \"cut\": false and carries on as above.")
+H3_CUT_BOARD = ("The camera cuts to a new framing: the shot opens on the framing and composition of <Picture 2>, and <Picture 1> shows how "
+                "<Subject 1> looks.")
 H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
                "and the pose, place and framing carry on.")
 
 
-def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = False) -> list[dict[str, Any]]:
     """shots (parse_shots of text) as MiniMax H3's own prompts, from the plan's fields (MiniMax's H3 prompt-writing guides): mode
     "reference" (a split video on the reference build: <Picture 1> the first frame and <Subject 1>'s look, the first shot starting on
     it, a later one carrying on), else the first-frame build's three fields, "first frame" or a later shot starting on <Picture 1>
-    (the last shot's end frame), "text" a first shot from text alone. The non_diegetic_music field only when the plan names music."""
+    (the last shot's end frame), "text" a first shot from text alone. The non_diegetic_music field only when the plan names music.
+    A cut shot carries "picture", a prompt for a still of its opening framing; with board (a storyboard) <Picture 2> is that still."""
     plan = plan_json(text)
     items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
     if len(items) != len(shots):
@@ -4819,10 +4822,11 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
             label = lambda s: re.sub(re.escape(main), "<Subject 1>", re.sub(longer, "<Subject 1>", s, flags=re.I), flags=re.I)
             here = main.lower() in seen(i)
             others = [cast[n] for n in seen(i) if n != main.lower()]
-            body = " ".join(p for p in ([] if k == 0 else [H3_CUT if cut else H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
+            body = " ".join(p for p in ([] if k == 0 else [(H3_CUT_BOARD if board else H3_CUT) if cut else H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
             prompt = (f"subject_definitions:\n<Subject 1> is {main} in <Picture 1>: {str(first.get('look') or '').strip().rstrip('.')}."
                       + "\n<Picture 1> is the first frame of [Shot 1]." * (k == 0)
-                      + "\n<Picture 2> is the last moment of the previous shot: where things stand, not the framing." * cut
+                      + ("\n<Picture 2> is how this shot opens: its framing and composition." if board else
+                         "\n<Picture 2> is the last moment of the previous shot: where things stand, not the framing.") * cut
                       + f"\n\nsummary:\n[{'keyframe completion + ' if k == 0 else ''}reference generation] {label(summary)}"
                       + "\n\nretention_analysis:\n" + ("<Subject 1> (appears in [Shot 1]): fully_preserved - the face, hair, build and clothes of <Subject 1> are retained."
                                                        if here else "<Subject 1> (out of frame): weak_reference - only the style and setting of <Picture 1> carry over.")
@@ -4832,7 +4836,8 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str) -> list[dict[str
             start = mode == "first frame" or k > 0
             body = " ".join(p for p in [look] + [H3_FROM_PICTURE] * start + [cast[n] for n in seen(i)] + [action] if p)
             prompt = H3_FIRST_FRAME * start + f"integrated_multimodal_description: [Shot 1] {body}" + tail
-        out.append({**shot, "prompt": prompt} | ({"cut": True} if cut else {}))
+        framing = re.split(r"(?<=[.!?])\s+", action, maxsplit=1)[0]
+        out.append({**shot, "prompt": prompt} | ({"cut": True, "picture": " ".join(p for p in [framing, *(cast[n] for n in seen(i)), look] if p)} if cut else {}))
     return out
 
 
@@ -4983,7 +4988,7 @@ class ShotPlanError(WorkflowError):
 
 
 def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: int, fps: int, shot_min: int = SHOT_MIN,
-                       h3: str = "", split: bool = True) -> list[dict[str, Any]]:
+                       h3: str = "", split: bool = True, board: bool = False) -> list[dict[str, Any]]:
     """A video prompt as shots (parse_shots), written by the role's model. Quiet. One shot under SPLIT_NEVER_UNDER
     seconds, and when the model fails (the reason is printed). h3 (h3_shots' mode): the shots in MiniMax H3's own format, and with
     split off (or a plan of one shot) the prompt rewritten into it as one shot."""
@@ -5033,7 +5038,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
     finally:
         EVENTS = events
     if h3 and shots is not one:
-        return h3_shots(text, shots, "first frame" if single and h3 == "reference" else h3)
+        return h3_shots(text, shots, "first frame" if single and h3 == "reference" else h3, board)
     if len(shots) == 1:
         print("Shots: one shot (the plan kept the prompt whole or was unusable)")
     return shots
@@ -5503,7 +5508,7 @@ def chat_turn(config: dict[str, Any], request_path: Path) -> int:
     image_tools, image_handlers, image_note = image_gen_extras(request, not vision_off(turn, role))  # the answering model's only
     dropped = "generate_image" in purpose_drops(purpose, "chat")  # no note for a tool the purpose drops (its grant tells it)
     extras = ([*extras[0], *image_tools], {**extras[1], **image_handlers}, extras[2] + ("" if dropped else image_note))
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {})))
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f, **kw: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {}), **kw))
     extras = ([*extras[0], *video_tools], {**extras[1], **video_handlers}, extras[2] + ("" if "generate_video" in purpose_drops(purpose, "chat") else video_note))
     query = message_text(messages[-1]["content"])
     remembered: list[str] = []  # what the remember tool saved this turn
@@ -6722,7 +6727,7 @@ def shot_planner(request: dict[str, Any], role: str) -> str:
     return str(gen.get("planner") or role) if isinstance(gen, dict) else role
 
 
-def video_gen_extras(request: dict[str, Any], splitter: Callable[[str, int, int], list[dict[str, Any]]] | None = None
+def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[str, Any]]] | None = None
                      ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """The "Chats can make videos" switch (the request's "video_gen"): the generate_video tool, its handler and the
     system prompt note, the answering model's only; nothing when it is off. The launcher renders the video (a "video"
@@ -6769,7 +6774,45 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[[str, int, int]
             "for a video or clip. Write the prompt yourself: the subject, the action over time, the setting, the camera and the light. "
             "To animate a picture, set image to its full path. Set duration in seconds (1 to " + str(top) + f", default {default}) only when the user asks for a length. "
             "The video is saved at the path its result gives.")
-    return [tool], {"generate_video": generate_video}, note
+    if not (split and "h3" in str(model).lower() and isinstance(request.get("image_gen"), dict)):
+        return [tool], {"generate_video": generate_video}, note
+    board_tool = function_tool("storyboard", "Plan a video prompt's shots exactly as the Video tab will, and paint a still of each shot that "
+                               "opens on a camera cut, from the first frame; the Video tab then renders that prompt with these shots and stills.",
+                               {"prompt": {"type": "string", "description": "The video prompt, word for word as the user gave it."},
+                                "image": {"type": "string", "description": "The video's first frame: its full path."},
+                                "duration": {"type": "integer", "description": f"Seconds, 1 to {top} (default {default}): the length the video will have."}},
+                               ["prompt", "image"])
+
+    def storyboard(prompt: str, image: str, duration: Any = None) -> str:
+        path = Path(str(image or "").strip())
+        if not str(prompt or "").strip():
+            raise WorkflowError("prompt is empty: give the video prompt")
+        if not path.is_absolute() or not path.is_file():
+            raise WorkflowError(f"image must be the full path of the video's first frame, such as an attachment's path: {image}")
+        seconds = min(max(int(default if duration is None else duration), 1), top)
+        shots = splitter(str(prompt), seconds, int(gen.get("fps") or 24), h3="reference", board=True)
+        if len(shots) < 2:
+            return "The planner kept this prompt as one shot, so it has no camera cuts to make stills for."
+        lines = []
+        for k, shot in enumerate(shots):
+            if not shot.get("cut"):
+                continue
+            if (request.get("image_gen") or {}).get("unload_chat") is True:
+                unload_models()
+            answer = launcher_call("image", prompt=str(shot.get("picture") or ""), negative="", seed=None, more=True, init_image=str(path), strength=0.65)
+            if answer is None:
+                return "ERROR: storyboards are only there when the app runs this turn"
+            result = str(answer.get("result") or "")
+            saved = re.search(r" Saved: (.+?)\. Prompt: ", result)
+            shot.pop("picture", None)
+            if saved:
+                shot["picture"] = saved.group(1)
+            lines.append(f"Shot {k + 1} ({shot['seconds']} s, a cut): " + (saved.group(1) if saved else f"no still: {result}"))
+        launcher_call("storyboard", prompt=str(prompt), seconds=seconds, shots=shots)
+        return (f"Storyboard saved: {len(shots)} shots ({', '.join(str(s['seconds']) for s in shots)} s). The Video tab uses these shots and stills when it "
+                "renders this prompt at this length (stills only for the shots that open on a cut; the others carry on from the shot before).\n" + "\n".join(lines))
+
+    return [tool, board_tool], {"generate_video": generate_video, "storyboard": storyboard}, note
 
 
 COMPUTER_ACTIONS =("apps", "open", "screenshot", "zoom", *BROWSER_INPUT)
@@ -7423,7 +7466,7 @@ def lead_setup(config: dict[str, Any], folders: list[dict[str, str]], request: d
     dropped = purpose and "generate_image" in purpose_drops(purpose, "code")  # no note for a tool the purpose drops (its grant tells it)
     tools, note = tools + image_tools, note + ("" if dropped else image_note)
     handlers.update(image_handlers)
-    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {})))  # the lead's only
+    video_tools, video_handlers, video_note = video_gen_extras(request, lambda p, s, f, **kw: split_video_prompt(config, shot_planner(request, role), p, s, f, shot_min_for(request.get("video_gen") or {}), **kw))  # the lead's only
     tools, note = tools + video_tools, note + ("" if purpose and "generate_video" in purpose_drops(purpose, "code") else video_note)
     handlers.update(video_handlers)
     if asked_to_start(request):

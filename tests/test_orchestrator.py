@@ -3106,6 +3106,42 @@ class ChatTests(unittest.TestCase):
         self.assertIn("generate_video", handlers)
         self.assertIn("LTX 2.5", note)
 
+    def test_storyboard_tool_only_with_h3_split_and_image_gen(self):
+        h3 = {**self.VIDEO_GEN, "model": "MiniMax H3", "split": True}
+        split = lambda p, s, f, **kw: []
+        names = lambda r: [x["function"]["name"] for x in orchestrator.video_gen_extras(r, split)[0]]
+        self.assertEqual(names({"video_gen": h3, "image_gen": {}}), ["generate_video", "storyboard"])
+        for off in ({"video_gen": h3}, {"video_gen": {**h3, "split": False}, "image_gen": {}}, {"video_gen": {**h3, "model": "LTX 2.5"}, "image_gen": {}}):
+            self.assertEqual(names(off), ["generate_video"])
+
+    def test_storyboard_paints_the_cut_shots_and_saves_the_plan(self):
+        asked, events = [], []
+        shots = [{"seconds": 5, "prompt": "p1"}, {"seconds": 5, "prompt": "p2", "cut": True, "picture": "boot close-up"},
+                 {"seconds": 5, "prompt": "p3"}, {"seconds": 5, "prompt": "p4", "cut": True, "picture": "face close-up"}]
+        def split(p, s, f, **kw):
+            asked.append((p, s, kw))
+            return [dict(x) for x in shots]
+        def call(event, **d):
+            events.append((event, d))
+            n = sum(e == "image" for e, _ in events)
+            return {"result": f"Image generated and shown to the user. Model: Krea. Size: 1280x720. Saved: C:\\pics\\b{n}.png. Prompt: x", "image": ""} if event == "image" else {"result": "saved"}
+        h3 = {**self.VIDEO_GEN, "model": "MiniMax H3", "split": True}
+        board = orchestrator.video_gen_extras({"video_gen": h3, "image_gen": {}}, split)[1]["storyboard"]
+        with tempfile.TemporaryDirectory() as folder:
+            first = Path(folder) / "first.png"
+            first.write_bytes(b"png")
+            with patch.object(orchestrator, "launcher_call", call), patch.object(orchestrator, "unload_models", lambda: None):
+                reply = board("the duel", str(first), duration=20)
+        self.assertEqual(asked, [("the duel", 20, {"h3": "reference", "board": True})])
+        images = [d for e, d in events if e == "image"]
+        self.assertEqual([d["prompt"] for d in images], ["boot close-up", "face close-up"])
+        self.assertTrue(all(d["init_image"] == str(first) and d["strength"] == 0.65 for d in images))
+        (event, saved), = [(e, d) for e, d in events if e == "storyboard"]
+        self.assertEqual((saved["prompt"], saved["seconds"]), ("the duel", 20))
+        self.assertEqual([s.get("picture") for s in saved["shots"]], [None, "C:\\pics\\b1.png", None, "C:\\pics\\b2.png"])
+        self.assertIn("4 shots", reply)
+        self.assertIn("C:\\pics\\b2.png", reply)
+
     def test_generate_video_rejects_bad_image(self):
         make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
         with tempfile.TemporaryDirectory() as folder:
@@ -3348,6 +3384,18 @@ class ChatTests(unittest.TestCase):
         with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})):
             orchestrator.split_video_prompt({}, "planner", "orig", 20, 24, 5, h3="reference")
         self.assertIn('"cut": true', asked[0])
+
+    def test_h3_storyboard_cut_shot_opens_on_its_picture(self):
+        # a storyboard (the chat's storyboard tool): each cut shot gets a picture of its opening framing, which <Picture 2> then is
+        plan = json.loads(self.H3_PLAN)
+        plan["shots"][1] |= {"cut": True, "in_view": ["the warrior"], "action": "The camera cuts to a low close shot on the warrior's boot. It digs in."}
+        cut = self._plan(json.dumps(plan), 10, 24, 5, h3="reference", board=True)[1]
+        self.assertIn("<Picture 2> is how this shot opens", cut["prompt"])
+        self.assertNotIn("never its framing", cut["prompt"])
+        self.assertTrue(cut["picture"].startswith("The camera cuts to a low close shot on the warrior's boot."))
+        self.assertIn("a rugged warrior in a tattered red cloak", cut["picture"])
+        self.assertIn("rainy stone ruins", cut["picture"])
+        self.assertNotIn("It digs in", cut["picture"])  # the framing only, not the motion
 
     def test_h3_one_shot_uses_the_first_frame_format(self):
         # a single shot is planned too: the first-frame build's instruction line and three fields

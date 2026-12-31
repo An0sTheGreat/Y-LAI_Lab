@@ -49,6 +49,12 @@ public partial class MainWindow
             Log("Shots: the rewritten prompt reused from an earlier video with this prompt (Plan the shots again is off)");
             return await EnqueueVideo(VideoGen.Unsplit(job) with { Sent = sent }, forChat);
         }
+        if (split && h3 && H3ReferenceReady(job.FirstFrame is { Length: > 0 } ff ? ff : null)
+            && VideoGen.SavedPlan(VideoGen.StoryboardsFolder, job.Prompt, job.Seconds, VideoGen.H3ShotMin) is { } board) // the chat's storyboard of this prompt, even when planning again
+        {
+            Log($"Shots: {board.Count} shots and {board.Count(x => x.Picture is not null)} stills from the chat's storyboard of this prompt");
+            return await EnqueueVideo(job with { Shots = board }, forChat);
+        }
         if (split && !replan && VideoGen.SavedPlan(VideoGen.VideosFolder, job.Prompt, job.Seconds,
                 _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin) is { } saved)
         {
@@ -192,6 +198,8 @@ public partial class MainWindow
         for (var k = 0; k < shots.Count; k++)
         {
             var (shot, n, last) = (shots[k], k, k == shots.Count - 1);
+            if (k > 0)
+                frame = VideoGen.ShotStart(shot, reference is not null, frame); // a storyboard's still in place of the last frame
             var one = job with { Prompt = shot.Prompt, Seconds = shot.Seconds, Seed = seed, FirstFrame = frame, Shots = null,
                 Model = s.Model, Encoder = s.TextEncoder, Mode = s.Mode, FrameStrength = s.FrameStrength, Compression = s.Compression };
             var still = last ? null : Path.Combine(work, $"shot{k + 1}-last.png");
@@ -228,8 +236,7 @@ public partial class MainWindow
         side["shots"] = name + "-shots/shots.json";
         File.WriteAllText(sidecar, side.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         File.Delete(joined);
-        File.WriteAllText(Path.Combine(work, "shots.json"), new JsonArray([.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut })])
-            .ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(Path.Combine(work, "shots.json"), VideoGen.ShotsJson(shots).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         Directory.Move(work, Path.Combine(home, name + "-shots"));
         if (next.OutFolder is null) // another PC's temp folder: the share code deletes it whole
             MediaFiles.KeepOnlyPlan(Path.Combine(home, name + "-shots")); // the clips and stills go; the plan stays for a regenerate

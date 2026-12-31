@@ -58,8 +58,9 @@ internal sealed record VideoJob(string Prompt, string Negative, string? FirstFra
     string Encoder = "", string Mode = "", string Sent = ""); // Encoder: a text encoder's file name, "" = the model's recommended one; Mode: MiniMax H3's LoRA and steps
 // (H3Steps); Sent: a one-shot H3 video's prompt as the planner rewrote it into H3's own format (sent in Prompt's place; the sidecar keeps both)
 // One shot of a split video (MainWindow.VideoShots.cs): its length and its own prompt.
-// Cut: H3's reference build draws the shot fresh, the last shot's end frame only a reference (<Picture 2>), instead of overlapping it
-internal sealed record VideoShot(int Seconds, string Prompt, bool Cut = false);
+// Cut: H3's reference build draws the shot fresh, the last shot's end frame only a reference (<Picture 2>), instead of overlapping it.
+// Picture: a storyboard's still of the cut shot's opening framing (the chat's storyboard tool), <Picture 2> in place of that frame.
+internal sealed record VideoShot(int Seconds, string Prompt, bool Cut = false, string? Picture = null);
 // RepoDir: the folder in the repo that holds <Folder>/<Name> ("" = the repo's top).
 internal sealed record VideoModelFile(string Name, string Folder, long Size, string Repo = VideoGen.ModelRepo, string Revision = VideoGen.ModelRevision, string RepoDir = "");
 // Source: "desktop" (the owner's Comfy Desktop install), "folder" (a ComfyUI folder the owner picked) or "installed" (the portable package this app installed).
@@ -171,6 +172,26 @@ internal static class VideoGen
     public static readonly string[] Aspects = ["16:9", "9:16", "1:1"];
     internal static string? VideosFolderOverride; // --video-smoke: a temp folder of its own
     public static string VideosFolder => VideosFolderOverride ?? Path.Combine(AppSettings.DataRoot, "videos");
+    public static string StoryboardsFolder => Path.Combine(VideosFolder, "storyboards"); // the chat's storyboards (SaveStoryboard)
+
+    // A shot list as saved beside a video (shots.json): seconds, prompt, cut, and a storyboard still's path when it has one.
+    public static JsonArray ShotsJson(IEnumerable<VideoShot> shots) =>
+        [.. shots.Select(x => new JsonObject { ["seconds"] = x.Seconds, ["prompt"] = x.Prompt, ["cut"] = x.Cut, ["picture"] = x.Picture })];
+
+    // The chat's storyboard tool: its shots and stills in `folder` as a video's sidecar and shots file, so SavedPlan finds them by prompt.
+    public static string SaveStoryboard(string folder, string prompt, int seconds, IReadOnlyList<VideoShot> shots)
+    {
+        Directory.CreateDirectory(folder);
+        var name = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..6];
+        var indented = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+        File.WriteAllText(Path.Combine(folder, name + "-shots.json"), ShotsJson(shots).ToJsonString(indented));
+        File.WriteAllText(Path.Combine(folder, name + ".json"), new JsonObject { ["prompt"] = prompt, ["seconds"] = seconds, ["shots"] = name + "-shots.json" }.ToJsonString(indented));
+        return Path.Combine(folder, name + ".json");
+    }
+
+    // The picture a shot starts from: a cut shot's storyboard still on H3's reference build (as <Picture 2>), else the last shot's end frame.
+    public static string? ShotStart(VideoShot shot, bool reference, string? lastFrame) =>
+        reference && shot.Cut && shot.Picture is { } p && Path.IsPathRooted(p) && File.Exists(p) ? p : lastFrame;
     public static string EngineRoot => Path.Combine(AppSettings.DataRoot, "video-engine");
     public static readonly (int Height, string Name)[] UpscaleSizes = [(1080, "1080p"), (1440, "2K"), (2160, "4K")];
     public static int UpscaleSize(int height) => UpscaleSizes.Any(s => s.Height == height) ? height : 1080;
@@ -520,7 +541,7 @@ internal static class VideoGen
                 if (JsonNode.Parse(File.ReadAllText(side.FullName)) is not JsonObject o || (string?)o["prompt"] != prompt || (string?)o["shots"] is not { } rel)
                     continue;
                 var shots = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, rel)))!.AsArray()
-                    .Select(s => new VideoShot((int)s!["seconds"]!, (string)s["prompt"]!, s["cut"]?.GetValue<bool>() == true)).ToList();
+                    .Select(s => new VideoShot((int)s!["seconds"]!, (string)s["prompt"]!, s["cut"]?.GetValue<bool>() == true, (string?)s["picture"])).ToList();
                 if (shots.Count > 1 && shots.Sum(s => s.Seconds) == seconds && shots.All(s => s.Seconds >= shotMin))
                     return shots;
             }
@@ -564,6 +585,15 @@ internal static class VideoGen
             File.WriteAllText(Path.Combine(plans, "c.json"), """{"prompt":"a hen","seconds":8,"sent":"integrated_multimodal_description: [Shot 1] a hen"}""");
             Check(SavedSent(plans, "a hen", 8) == "integrated_multimodal_description: [Shot 1] a hen" && SavedSent(plans, "a hen", 9) is null && SavedSent(plans, "a fox", 10) is null,
                 "saved H3 prompt: a one-shot video of this prompt and length reuses its rewrite");
+            // the chat's storyboard: its shots and stills, used first for that prompt and length; a cut shot's still feeds <Picture 2>
+            var still = Path.Combine(plans, "boot.png");
+            File.WriteAllBytes(still, [1]);
+            SaveStoryboard(Path.Combine(plans, "storyboards"), "a duel", 10, [new(5, "one"), new(5, "two", Cut: true, Picture: still)]);
+            Check(SavedPlan(Path.Combine(plans, "storyboards"), "a duel", 10, H3ShotMin) is [{ Cut: false, Picture: null }, { Prompt: "two", Cut: true } two] && two.Picture == still,
+                "storyboard: saved and read back with its cut and still");
+            Check(ShotStart(new(5, "two", true, still), true, "last.png") == still && ShotStart(new(5, "two", true, still), false, "last.png") == "last.png"
+                && ShotStart(new(5, "two", false, still), true, "last.png") == "last.png" && ShotStart(new(5, "two", true, still + ".gone"), true, "last.png") == "last.png",
+                "storyboard: a cut shot's still replaces the last frame only on H3's reference build, and only while it exists");
         }
         finally { Directory.Delete(plans, true); }
         Check(GenTime.Text(42.4) == "42s" && GenTime.Text(185) == "3m 05s" && GenTime.Text(3720) == "1h 02m", "took: 42s, 3m 05s, 1h 02m");

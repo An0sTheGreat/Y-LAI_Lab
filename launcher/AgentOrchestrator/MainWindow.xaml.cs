@@ -580,6 +580,9 @@ public partial class MainWindow : Window
             case "image": // the model's generate_image tool (Image Gen): painted with the Images page's generation
                 Forget(AnswerImageAsync(ev, _process));
                 break;
+            case "storyboard": // the model's storyboard tool: its shots and stills, kept for the Video tab (MainWindow.VideoQueue.cs)
+                AnswerStoryboard(ev, _process);
+                break;
             case "video": // the model's generate_video tool: rendered by the video queue (MainWindow.VideoQueue.cs)
                 Forget(AnswerVideoAsync(ev, _process));
                 break;
