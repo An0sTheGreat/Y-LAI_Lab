@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## a45155c — 2026-12-31
 ### Desktop App
 - A storyboard picture can now happen partway into its shot: the video runs into it instead of opening frozen on it. The writer picks the time for each shot, and each shot card has a "Picture at" list to change it.
 
