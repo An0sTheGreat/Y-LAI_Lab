@@ -3168,6 +3168,26 @@ class ChatTests(unittest.TestCase):
         self.assertIn("that is 6 shots; write at most 3", asked[2][1])
         self.assertEqual((len(asked), planned), (3, [(15, True)]))  # one shot more than 10 s holds, so 5 s more
 
+    def test_a_claude_writer_runs_claude_code_with_its_model_and_effort(self):
+        ran = []
+        def run(command, **options):
+            ran.append((command, options))
+            return orchestrator.subprocess.CompletedProcess(command, 0, stderr="", stdout=json.dumps({"is_error": len(ran) > 1, "result": "Shot 1, wide: go." if len(ran) == 1 else "Not logged in"}))
+        messages = [{"role": "system", "content": "write shots"}, {"role": "user", "content": "a duel"}]
+        with patch.object(orchestrator, "claude_exe", lambda: "claude.exe"), patch.object(orchestrator.subprocess, "run", run):
+            writer, sampling = orchestrator.role_settings({}, "claude:opus:high")
+            model = writer.ensure_model("claude:opus:high", False)
+            self.assertEqual(orchestrator.answer_text(writer.complete(model, messages, sampling)), "Shot 1, wide: go.")
+            with self.assertRaisesRegex(orchestrator.WorkflowError, "Not logged in"):
+                orchestrator.role_settings({}, "claude:sonnet")[0].complete("sonnet", messages, {})
+        command, options = ran[0]
+        after = lambda flag: command[command.index(flag) + 1]
+        self.assertEqual((command[0], after("--model"), after("--effort"), after("--system-prompt"), after("--tools"), options["input"]),
+                         ("claude.exe", "opus", "high", "write shots", "", "a duel"))
+        self.assertIn("--safe-mode", command)  # none of the user's own instructions, hooks or servers
+        self.assertNotIn("--bare", command)  # it would ignore the sign-in
+        self.assertNotIn("--effort", ran[1][0])
+
     def test_generate_video_rejects_bad_image(self):
         make = orchestrator.video_gen_extras({"video_gen": self.VIDEO_GEN})[1]["generate_video"]
         with tempfile.TemporaryDirectory() as folder:

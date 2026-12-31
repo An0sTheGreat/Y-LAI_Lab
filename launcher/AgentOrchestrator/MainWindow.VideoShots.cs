@@ -114,7 +114,7 @@ public partial class MainWindow
     }
 
     // The shot planner's role: the Video tab's pick while that worker is listed, else the Lead.
-    private string ShotPlannerRole() => ShotPlanners().Any(k => k.Role == _settings.VideoGen.ShotPlanner) ? _settings.VideoGen.ShotPlanner : "planner";
+    private string ShotPlannerRole() => WriterChoices().Any(c => c.Id == _settings.VideoGen.ShotPlanner) ? _settings.VideoGen.ShotPlanner : "planner";
 
     // The workers a Shot planner picker lists: the chat's worker picker's (the Lead first).
     private List<RoleCard> ShotPlanners() => [.. _cards.Where(k => !k.Hidden && (k.IsCustom ? k.SetupProblem is null : true)).OrderBy(k => k.Role != "planner")];
@@ -129,7 +129,7 @@ public partial class MainWindow
     {
         if (_videoSplitForSmoke is { } fake)
             return await fake(prompt, seconds, fps);
-        var root = await RunEngineJsonAsync(new JsonObject { ["worker"] = ShotPlannerRole(), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps,
+        var root = await RunEngineJsonAsync(new JsonObject { ["worker"] = WriterWire(ShotPlannerRole()), ["prompt"] = prompt, ["seconds"] = seconds, ["fps"] = fps,
             ["shotMin"] = _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? VideoGen.H3ShotMin : VideoGen.ShotMin, ["h3"] = h3, ["split"] = split }, // H3: 5 s or more
             "--split-video", Log, ct); // the engine's "Shots: …" lines
         return ReadShots(root, h3.Length > 0 ? 1 : 2) ?? [];

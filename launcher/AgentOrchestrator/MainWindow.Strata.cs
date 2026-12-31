@@ -1085,6 +1085,8 @@ public partial class MainWindow
     // Whether role runs on a local model: a remote API worker (Flash Next Fast, which is Strata itself) never makes Strata leave.
     private bool LocalWorker(string role)
     {
+        if (IsClaude(role))
+            return false; // a Claude writer: nothing of it is on this GPU
         if (StartOf(role) is not null)
             return false; // Start with Basalt/Strata: that server, not its own local model
         if (CardFor(role) is { IsCustom: true } card)

@@ -48,7 +48,7 @@ public partial class MainWindow
                 firstFrame = File.Exists(s.FirstFrame) ? new { name = Path.GetFileName(s.FirstFrame), url = "/api/videos/frame?v=" + File.GetLastWriteTimeUtc(s.FirstFrame).Ticks } : null,
             },
             // the Shot planner picker: the chat's worker picker's list, the Lead marked default
-            planners = ShotPlanners().Select(k => new { id = k.Role, name = ChatName(k, k.Role) + (k.Role == "planner" ? " (default)" : "") }).ToList(),
+            planners = WriterChoices().Select(c => new { id = c.Id, name = c.Name + (c.Id == "planner" ? " (default)" : "") }).ToList(),
             // the Source pickers (the desktop's, ModelIds' order), each encoder with the models that can use it, each model's recommended
             // encoder and note, Fast and Quality's knobs
             models = VideoGen.ModelNames.Select((name, i) => new { id = VideoGen.ModelId(i), name, note = VideoGen.ModelNote(VideoGen.ModelId(i)) }).ToList(),
@@ -112,7 +112,7 @@ public partial class MainWindow
         if (!VideoGen.Modes.Contains(mode))
             return (400, new { error = "No such mode" });
         var planner = WebField(s, "planner") is { Length: > 0 } pl ? pl : ShotPlannerRole();
-        if (planner != ShotPlannerRole() && ShotPlanners().All(k => k.Role != planner))
+        if (planner != ShotPlannerRole() && WriterChoices().All(c => c.Id != planner))
             return (400, new { error = "No such shot planner" });
         if (!VideoSourceReady(out var reason))
             return (409, new { error = reason });

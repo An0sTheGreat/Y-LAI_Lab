@@ -51,6 +51,8 @@ public sealed class VideoGenSettings
     public string TextEncoder { get; set; } = "";
     // The worker that plans shots (a role, as the chat's worker picker lists them), "" = the Lead ("planner").
     public string ShotPlanner { get; set; } = "";
+    // A Claude writer's effort (ClaudeCode.Efforts), for the Video tab's Shot planner and the Storyboard's Writer.
+    public string ClaudeEffort { get; set; } = "medium";
 }
 
 internal sealed record VideoJob(string Prompt, string Negative, string? FirstFrame, int Seconds, int Fps, long Seed, string Aspect, double Megapixels, string Model = "",
@@ -704,6 +706,9 @@ internal static class VideoGen
             && h3still["h3:guide"]?["inputs"]!["image"]!.ToJsonString() == """["413:409",0]""" && (int)h3still["h3:guide"]!["inputs"]!["frame_idx"]! == 0
             && h3still["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && (string)h3still["398:376"]!["inputs"]!["value"]! == RefPrompt + "a fox",
             "fill: MiniMax H3, a storyboard cut opens on its still");
+        var claude = ClaudeCode.ReadModels("""{"type":"control_response","response":{"response":{"models":[{"value":"default","description":"Use the default"},{"value":"opus","displayName":"Opus","description":"Opus 5.5 · Best","supportedEffortLevels":["low","max"]},{"value":"haiku","displayName":"Haiku","description":""}]}}}""");
+        Check(claude.Select(m => $"{m.Id}|{m.Name}|{string.Join(",", m.Efforts)}").SequenceEqual(["opus|Opus 5.5|low,max", "haiku|Haiku|"])
+            && ClaudeCode.ReadModels("""{"type":"system"}""").Count == 0, "claude: the writer lists' models come from Claude Code's initialize answer");
         Check(JoinOverlaps([new(5, "a"), new(5, "b", Cut: true), new(5, "c")], true).SequenceEqual([0, H3OverlapFrames]) && JoinOverlaps([new(5, "a"), new(5, "b", Cut: true)], false).SequenceEqual([1]),
             "join: a cut drops nothing, an overlapping shot its overlap, a chained shot its first frame");
         var h3f = FillWorkflow(t, new("subject_definitions:\n<Subject 1> is a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "f.png", "p", uploadedReference: "r.png");

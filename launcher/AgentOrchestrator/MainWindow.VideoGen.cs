@@ -66,8 +66,9 @@ public partial class MainWindow
         if (_vidPlanner is null)
             return;
         var role = ShotPlannerRole();
-        _vidPlanner.ItemsSource = ShotPlanners().Select(k => new ComboBoxItem { Tag = k.Role, Content = ChatName(k, k.Role) + (k.Role == "planner" ? " (default)" : "") }).ToList();
+        _vidPlanner.ItemsSource = WriterChoices().Select(c => new ComboBoxItem { Tag = c.Id, Content = c.Name + (c.Id == "planner" ? " (default)" : "") }).ToList();
         _vidPlanner.SelectedItem = ((List<ComboBoxItem>)_vidPlanner.ItemsSource).FirstOrDefault(i => (string)i.Tag == role);
+        ShowEfforts(); // a pick made on the phone
     }
 
     private void VideoSettingsEdited()
@@ -718,12 +719,17 @@ public partial class MainWindow
                 return;
             vs.ShotPlanner = role == "planner" ? "" : role; // the Lead is stored as ""
             VideoSettingsEdited();
+            ShowEfforts();
             RefreshExtras(); // chats plan with it from the next message
         };
+        _vidEffort = EffortBox(new ComboBox { Tag = "VideosEffort", HorizontalAlignment = HorizontalAlignment.Stretch });
+        _vidEffortRow = Row("Effort", _vidEffort); // shown for a Claude planner
+        ShowEfforts();
         var optionsSection = Section(new StackPanel { Children = { Head("Options", 8),
             Option(_vidPlan, "Use the shot planner", "Off: the prompt goes to the model as typed, as one clip, with no shots.", 0),
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0) },
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) },
+            _vidEffortRow,
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidReplan, "Plan the shots again", "Off: the same prompt and duration reuse the last video's shots; only the seed changes.", 0) }, upscaleRow, twosLine } });
 
         // 7. ADVANCED (folded): Seed, Startup arguments with Add Sage Attention, Chats can make videos

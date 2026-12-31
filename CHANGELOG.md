@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Claude can be the writer in Storyboard and the shot planner in Video Generation: pick a model, then its effort. It uses your own Claude Code sign-in and plan, so Claude Code must be installed and signed in.
+### Web App
+- The writer and shot planner lists include the Claude models; their effort follows the desktop's setting.
+
 ## d67201b — 2026-12-31
 ### Desktop App
 - Storyboard videos: each shot now starts on its own still, instead of flashing the first picture before jumping to it.

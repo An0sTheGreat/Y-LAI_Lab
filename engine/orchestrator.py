@@ -2067,9 +2067,53 @@ def request_defaults(client: ApiClient, sampling: dict[str, Any]) -> dict[str, A
     return body
 
 
+def claude_exe() -> str:
+    """Claude Code's program on this PC, "" when it isn't installed. The .exe only: an npm .cmd shim would mangle a long prompt."""
+    installed = Path.home() / ".local" / "bin" / "claude.exe"
+    return shutil.which("claude.exe") or (str(installed) if installed.is_file() else "")
+
+
+class ClaudeWriter:
+    """Claude as a writer, through Claude Code on this PC, signed in with the user's own account: one `claude -p` run per reply,
+    with no tools, no customizations and no saved session. It stands in for an ApiClient where a role only writes text (the
+    Storyboard's writer and the shot planner). Not --bare: that ignores the sign-in and wants an API key."""
+
+    def __init__(self, model: str, effort: str = ""):
+        self.model, self.effort = model, effort
+
+    def ensure_model(self, role: str, interactive: bool) -> str:
+        return self.model
+
+    def complete(self, model: str, messages: list[dict[str, Any]], sampling: dict[str, Any], tools: Any = None) -> dict[str, Any]:
+        exe = claude_exe()
+        if not exe:
+            raise WorkflowError("Claude Code isn't installed on this PC")
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        said = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
+        command = [exe, "-p", "--model", model, *(["--effort", self.effort] if self.effort else []), "--system-prompt", system,
+                   "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json"]
+        try:
+            run = subprocess.run(command, input=said, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+                                 cwd=tempfile.gettempdir(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired) as failed:
+            raise WorkflowError(f"Claude didn't answer: {failed}") from failed
+        try:
+            reply = json.loads(run.stdout)
+        except ValueError:
+            reply = {}
+        if run.returncode or reply.get("is_error") or not reply.get("result"):
+            why = str(reply.get("result") or run.stderr or run.stdout).strip()[-300:]
+            raise WorkflowError(f"Claude didn't answer: {why or f'exit code {run.returncode}'}")
+        return {"content": str(reply["result"])}
+
+
 def role_settings(config: dict[str, Any], role: str) -> tuple[ApiClient, dict[str, Any]]:
     """Client + sampling for a built-in role (with the Planner fallback), or for a custom worker when `role` is its id.
-    A role the request's role_agents gives to another agent runs on that agent's settings (the chat box picker's role columns)."""
+    A role the request's role_agents gives to another agent runs on that agent's settings (the chat box picker's role columns).
+    "claude:<model>[:<effort>]", the launcher's Claude writers, is Claude Code."""
+    if role.startswith("claude:"):
+        model, effort = (role.split(":", 2) + [""])[1:3]
+        return ClaudeWriter(model, effort), {}
     if (agent := ROLE_AGENTS.get(role)) and agent != role and agent not in ROLE_AGENTS:
         client, sampling = role_settings(config, agent)
         client.role = role

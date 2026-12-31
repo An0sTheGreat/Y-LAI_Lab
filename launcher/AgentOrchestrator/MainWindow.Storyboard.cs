@@ -114,7 +114,7 @@ public partial class MainWindow
     private void FillBoardWriters()
     {
         var writer = (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? ShotPlannerRole();
-        _sbWriter.ItemsSource = ShotPlanners().Select(k => new ComboBoxItem { Tag = k.Role, Content = ChatName(k, k.Role) }).ToList();
+        _sbWriter.ItemsSource = WriterChoices().Select(c => new ComboBoxItem { Tag = c.Id, Content = c.Name }).ToList();
         _sbWriter.SelectedItem = _sbWriter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == writer) ?? _sbWriter.Items.Cast<ComboBoxItem>().FirstOrDefault();
     }
 
@@ -124,6 +124,10 @@ public partial class MainWindow
         _sbOriginal = BoardBox("StoryboardOriginal");
         _sbLook = BoardBox("StoryboardLook");
         _sbWriter = BoardCombo("StoryboardWriter", null, 170);
+        _sbEffort = EffortBox(BoardCombo("StoryboardEffort", null, 100));
+        _sbEffortLabel = BoardLabel("Effort");
+        _sbWriter.SelectionChanged += (_, _) => ShowEfforts();
+        _sbWriter.DropDownOpened += (_, _) => FillBoardWriters(); // workers added or removed since, Claude's models named
         _sbLength = BoardCombo("StoryboardLength", BoardLengths, 80);
         (_sbLength.ItemStringFormat, _sbLength.SelectedItem) = ("{0} s", 20);
         _sbAspect = BoardCombo("StoryboardAspect", BoardAspects, 80);
@@ -163,7 +167,7 @@ public partial class MainWindow
             (star, BoardField(_sbIdea)),
             (GridLength.Auto, BoardMuted("Original prompt (optional): the one that made your picture. Left empty, the writer writes the look.")),
             (star, BoardField(_sbOriginal)),
-            (GridLength.Auto, Row(BoardLabel("Writer"), _sbWriter, BoardLabel("Length"), _sbLength)),
+            (GridLength.Auto, Row(BoardLabel("Writer"), _sbWriter, _sbEffortLabel, _sbEffort, BoardLabel("Length"), _sbLength)),
             (GridLength.Auto, Row(pick, _sbThumb, _sbClearPicture, new Border { Width = 14 }, BoardLabel("Aspect"), _sbAspect, BoardLabel("Resolution"), _sbRes)),
             (GridLength.Auto, _sbShape),
             (GridLength.Auto, buttons),
@@ -414,7 +418,7 @@ public partial class MainWindow
     private async Task<JsonElement> AskBoardAsync(JsonObject request, CancellationToken ct)
     {
         var writer = (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? "planner";
-        request["worker"] = writer;
+        request["worker"] = WriterWire(writer);
         var gated = false;
         _plans++;
         try
@@ -840,7 +844,7 @@ public partial class MainWindow
         EnsureBoard();
         static StoryboardJob Job(BoardJob j) => new(j.Shot.Index, j.Change is null ? "paint" : j.Change.StartsWith(BoardShootAs, StringComparison.Ordinal) ? "camera" : "rewrite");
         return new(_sbIdea.Text, _sbOriginal.Text, (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? ShotPlannerRole(),
-            [.. ShotPlanners().Select(k => new StoryboardWriter(k.Role, ChatName(k, k.Role)))], (int)_sbLength.SelectedItem, BoardLengths,
+            [.. WriterChoices().Select(c => new StoryboardWriter(c.Id, c.Name))], (int)_sbLength.SelectedItem, BoardLengths,
             BoardAspect, BoardAspects, BoardResolution, [.. _sbRes.Items.Cast<string>()], _sbPicture, _sbLook.Text, _sbWho.Text, _sbStatus.Text, _sbShape.Text,
             _sbWriting, _sbWrite.IsEnabled, _sbPaint.IsEnabled, _sbSend.IsEnabled,
             [.. _board.Select(s => new StoryboardShot(s.Index, s.Seconds, s.CameraBox?.SelectedItem as string ?? s.Camera, s.CameraBox is null ? [] : [.. s.CameraBox.Items.Cast<string>()],
