@@ -7741,6 +7741,14 @@ class RemoteRoleTests(unittest.TestCase):
         self.assertEqual(orchestrator.ApiClient({"base_url": "http://127.0.0.1:8080/v1", "api_key": "x", "stall_seconds": 45,
                                                  "auto_load": {"model_path": "m"}}).stall, 45)
 
+    def test_a_server_on_this_pc_gets_the_whole_timeout_before_it_counts_as_stalled(self):
+        # Strata and Basalt workers: a model id, no auto_load, but on this PC, where nothing is queued. DeepSeek on Strata read a
+        # 6,676-token agent prompt from the SSD for over 120 s and was cut off. A server elsewhere keeps 120 s.
+        def stall(url):
+            return orchestrator.ApiClient({"base_url": url, "api_key": "x", "timeout_seconds": 600, "model": "m"}).stall
+        self.assertEqual([stall(u) for u in ("http://127.0.0.1:8080/v1", "http://localhost:8090/v1", "http://[::1]:8080/v1")], [600] * 3)
+        self.assertEqual([stall(u) for u in ("http://100.80.1.2:8080/v1", "https://api.example/v1")], [120] * 2)
+
     def test_remote_body_omits_local_only_fields_unless_send_extra_body(self):
         sent = []
 
