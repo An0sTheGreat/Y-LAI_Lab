@@ -3,6 +3,7 @@
 // part loads only in a page.
 import { api, apiUrl } from './api.js';
 import { h, icon } from './h.js';
+import { openViewer } from './viewer.js';
 import { videoSrc, tookText, deleteText } from './util.js';
 
 export { videoSrc };
@@ -111,6 +112,7 @@ if (typeof document !== 'undefined') {
   const { registerScreen, fail, toast, confirmSheet, deletesForGood, pinned, openSheet, closeOverlays } = await import('./main.js');
   const $ = s => document.querySelector(s);
   const view = $('#view-videos'), form = $('#vidform'), card = $('#vidstage'), field = name => form.elements[name];
+  let board = null; // a sent storyboard (GET /api/videos' settings.storyboard): its stills, and the settings it locks
   let gen = 0, timer = 0, sawBusy = false, pollSeq = 0, frame = null, kept = false, thumb = '', wasRunning = false, gallery = [], vram = null, selPath = '', watcher = null, page = {};
   const isOn = sel => $(sel).classList.contains('on');
   // body.vbig: a large screen with a mouse (Remote mode on a PC, a desktop browser) shows the desktop's two columns; phones and iPads,
@@ -329,8 +331,30 @@ if (typeof document !== 'undefined') {
       vram = r.vram || null;
       drawForm();
     }
+    drawBoard(r.settings?.storyboard || null);
     drawSetup(r);
     drawGallery();
+  }
+
+  // A storyboard sent from Storyboard: its stills by shot, and what would drop it locked until Reset (as the desktop's).
+  function drawBoard(b) {
+    board = b;
+    $('#vidboard').hidden = !b;
+    const lock = b?.locked || {};
+    field('prompt').readOnly = 'prompt' in lock;
+    field('seconds').readOnly = 'seconds' in lock;
+    field('model').disabled = 'model' in lock;
+    field('planner').disabled = 'planner' in lock;
+    for (const [id, key] of [['#vidplan', 'plan'], ['#vidsplit', 'split'], ['#vidreplan', 'replan']]) $(id).disabled = key in lock;
+    $('#viddrop').classList.toggle('locked', !!b);
+    $('#viddropacts').hidden = !!b || !$('#viddrop').classList.contains('has');
+    if (!b) return;
+    const stills = b.shots.filter(s => s.still).map(s => ({ src: apiUrl(s.still) }));
+    $('#vidboardstills').replaceChildren(...b.shots.map(s => h('figure', { class: 'vidboardshot' },
+      s.still ? h('img', { src: apiUrl(s.still), alt: `Shot ${s.index + 1}`, loading: 'lazy',
+        onclick: () => openViewer(stills, stills.findIndex(x => x.src === apiUrl(s.still))) }) : h('span', { class: 'pic-missing' }, 'picture missing'),
+      h('figcaption', {}, `Shot ${s.index + 1} · ${s.seconds} s`))));
+    $('#vidboardnote').textContent = b.note || '';
   }
 
   function drawStage(st) {
@@ -389,8 +413,9 @@ if (typeof document !== 'undefined') {
     mount() {
       form.addEventListener('submit', async e => {
         e.preventDefault();
-        const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
+        const job0 = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
           mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan'), plan: isOn('#vidplan'), upscale: isOn('#vidupscale'), upscaleTo: Number($('#vidupscaleto').value) });
+        const job = { ...job0, ...(board?.locked || {}) }; // a storyboard's locked values, as the PC holds them
         let r;
         try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : kept ? { keepFrame: true } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');
@@ -417,12 +442,12 @@ if (typeof document !== 'undefined') {
       });
       // the first frame: a picture dropped on the box, or the box clicked (or Enter) for the file picker
       const drop = $('#viddrop');
-      drop.addEventListener('click', e => { if (!drop.classList.contains('has') || e.target.closest('#viddropreplace')) field('frame').click(); });
+      drop.addEventListener('click', e => { if (board) return; if (!drop.classList.contains('has') || e.target.closest('#viddropreplace')) field('frame').click(); });
       drop.addEventListener('keydown', e => { if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); field('frame').click(); } });
       $('#viddropclear').addEventListener('click', e => { e.stopPropagation(); clearFrame(); });
       drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
       drop.addEventListener('dragleave', e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
-      drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); setFrame(e.dataTransfer.files[0]); });
+      drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (board) return; setFrame(e.dataTransfer.files[0]); });
       field('frame').addEventListener('change', e => setFrame(e.target.files[0]));
       $('#vidtokenbox').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#vidtokensave').click(); } }); // not the form's Generate
       // the setup sheet: its rows' own steps, Download all (Sage when ticked) and Cancel; a step's progress is the stage card's
@@ -456,6 +481,7 @@ if (typeof document !== 'undefined') {
         step('token', { token });
       });
       $('#vidswitch').addEventListener('change', () => { view.dataset.vview = $('#vidswitch').dataset.value; view.classList.remove('vopen'); });
+      $('#vidboardreset').addEventListener('click', () => api.post('/api/videos/boardreset').then(() => { clearFrame(); load(gen); toast('Storyboard cleared'); }, fail));
       $('#vidqueued').addEventListener('click', () => { $('#vidqueue').hidden = !$('#vidqueue').hidden; });
       $('#vidcancel').addEventListener('click', () => api.post('/api/videos/cancel').then(() => poll(gen), fail));
       $('#viddismiss').addEventListener('click', () => { sawBusy = false; card.hidden = true; api.post('/api/videos/dismiss').then(() => poll(gen), fail); });

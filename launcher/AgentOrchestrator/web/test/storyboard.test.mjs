@@ -47,4 +47,7 @@ test('the screen is in the page: its section, its drawer row, its script, and th
   const js = read('js/storyboard.js');
   assert.match(js, /sendPicture\('still', e\.dataTransfer\.files\[0\], \{ index: c\.index \}\)/); // a drop on a shot's still
   assert.match(js, /'Use my picture'/); // or a pick, on every shot
+  // Video Generation: a sent storyboard's stills and Reset, its locked values sent as the PC holds them
+  assert.match(read('index.html'), /id="vidboard"[^>]*hidden[\s\S]*id="vidboardreset"/);
+  assert.match(read('js/videos.js'), /\{ \.\.\.job0, \.\.\.\(board\?\.locked \|\| \{\}\) \}/);
 });

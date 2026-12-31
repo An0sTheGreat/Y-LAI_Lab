@@ -22,6 +22,7 @@ sections without the headings show as they are.
 - On an iPad on its side or a computer it shows the two halves with four shots a page; on a phone, one column with every shot.
 - Start from your own picture straight from the phone; the shape follows the picture.
 - Use your own picture for any shot: tap Use my picture under its still, or drop one on it.
+- Video Generation shows a storyboard sent from Storyboard: its stills by shot, with the prompt, length, first frame and the settings it needs locked until you tap Reset, as on the PC.
 - Model Settings for a worker that runs on the primary PC's shared model now reads and saves its load settings (reasoning budget, context length and the rest) on the primary PC. Before, a change made on the phone never reached it.
 
 ## f6ab94e — 2026-12-31

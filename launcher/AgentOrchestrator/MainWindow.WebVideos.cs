@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -44,6 +44,7 @@ public partial class MainWindow
                 split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, plan = s.UsePlanner, upscale = s.Upscale, upscaleTo = VideoGen.UpscaleSize(s.UpscaleHeight), mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
                 planner = ShotPlannerRole(),
                 // the saved first frame (the tab's, or the last one the phone sent): the page shows it and keeps using it until replaced or cleared
+                storyboard = WebVideoBoard(), // a sent storyboard: its stills, and the settings it locks
                 firstFrame = File.Exists(s.FirstFrame) ? new { name = Path.GetFileName(s.FirstFrame), url = "/api/videos/frame?v=" + File.GetLastWriteTimeUtc(s.FirstFrame).Ticks } : null,
             },
             // the Shot planner picker: the chat's worker picker's list, the Lead marked default
@@ -117,6 +118,8 @@ public partial class MainWindow
             return (409, new { error = reason });
         if (_vidSetupCts is not null)
             return (409, new { error = "A setup step is running" });
+        if (WebVideoBoardRefusal(s, WebField(body, "firstFrame").Length > 0 || WebBool(body, "keepFrame") != true) is { } locked)
+            return (409, new { error = locked });
         page.UsePlanner = WebBool(s, "plan") ?? page.UsePlanner;
         page.Upscale = WebBool(s, "upscale") ?? page.Upscale;
         if (s.ValueKind == JsonValueKind.Object && s.TryGetProperty("upscaleTo", out var to) && to.TryGetInt32(out var height))
@@ -196,6 +199,8 @@ public partial class MainWindow
             var model = WebField(body, "model");
             if (!VideoGen.ModelIds.Contains(model))
                 return (400, new { error = "No such model" });
+            if (model != _settings.VideoGen.Model && _settings.VideoGen.Model == VideoGen.MiniMaxH3 && SentStoryboard() is not null)
+                return (409, new { error = "A storyboard is set: Reset it to change the model" });
             if (model != _settings.VideoGen.Model)
             {
                 (_settings.VideoGen.Model, _settings.VideoGen.TextEncoder) = (model, ""); // a model starts on its recommended encoder
@@ -349,6 +354,23 @@ public partial class MainWindow
                 page["recommended"]?[VideoGen.Uncensored]?.ToString() != VideoGen.RecommendedEncoder(VideoGen.Uncensored).Name || page["settings"]?["encoder"]?.ToString() != VideoGen.Models[1].Name ||
                 page["modes"]?["quality"]?["compression"]?.GetValue<int>() != VideoGen.QualityCompression || page["settings"]?["split"]?.GetValue<bool>() != false)
                 return Fail("the page: " + (await Call("/api/videos")).Body?.ToJsonString());
+            // a sent storyboard: its stills by shot, a generate that would drop it refused, Reset clears it
+            var (planWas, splitWas) = (_settings.VideoGen.UsePlanner, _settings.VideoGen.SplitShots);
+            var still = Path.Combine(smokeVideos, "smoke-still.png");
+            File.WriteAllBytes(still, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAcAAAADCAIAAADQoYKSAAAAEUlEQVR4nGNocFDARAwkiAIAZqASYVoVAr8AAAAASUVORK5CYII="));
+            VideoGen.SaveStoryboard(VideoGen.StoryboardsFolder, "a smoke board", 10, [new VideoShot(5, "one"), new VideoShot(5, "two", true, still)]);
+            (_settings.VideoGen.Prompt, _settings.VideoGen.Seconds, _settings.VideoGen.FirstFrame, _settings.VideoGen.UsePlanner, _settings.VideoGen.SplitShots) = ("a smoke board", 10, still, true, true);
+            var board = (await Call("/api/videos")).Body?["settings"]?["storyboard"];
+            if (board?["shots"]?.AsArray().Count != 2 || board["locked"]?["split"]?.GetValue<bool>() != true || board["locked"]?["model"] is not null ||
+                board["shots"]![1]!["still"]?.ToString() is not { } stillUrl || (int)(await http.GetAsync($"http://127.0.0.1:{port}{stillUrl}")).StatusCode != 200 || (int)(await http.GetAsync($"http://127.0.0.1:{port}/api/videos/boardstill?i=2")).StatusCode != 404)
+                return Fail($"the sent storyboard: {board}");
+            if (await Call("/api/videos/generate", new { settings = new { prompt = "something else" }, keepFrame = true }) is not (409, _) ||
+                await Call("/api/videos/generate", new { settings = new { prompt = "a smoke board", split = false }, keepFrame = true }) is not (409, _) ||
+                await Call("/api/videos/generate", new { settings = new { prompt = "a smoke board" } }) is not (409, _)) // the first frame dropped
+                return Fail("a generate that drops the storyboard was not refused");
+            if ((await Call("/api/videos/boardreset", new { })).Status != 200 || (await Call("/api/videos")).Body?["settings"]?["storyboard"] is not null || _settings.VideoGen.FirstFrame != "")
+                return Fail("Reset left the storyboard");
+            (_settings.VideoGen.UsePlanner, _settings.VideoGen.SplitShots) = (planWas, splitWas);
 
             if (await Bytes(mp4, null) is not (200, null, "bytes", "video/mp4", 1000))
                 return Fail("the whole file: " + await Bytes(mp4, null));

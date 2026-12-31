@@ -1875,3 +1875,10 @@ body.pinned .sbframe:not(:has(img)) { background: var(--bg); }
 body.pinned .sbframe img { width: min(100cqw, 100cqh * var(--sbar)); height: min(100cqh, 100cqw / var(--sbar)); border-radius: 9px; }
 body.pinned .sbedit { flex: 1; }
 body.pinned .sbedit textarea { flex: 1; min-height: 36px; resize: none; margin: 6px 0; }
+/* Video Generation: a sent storyboard's stills, and its locked first frame */
+.vidboardstills { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.vidboardshot { margin: 0; width: 116px; }
+.vidboardshot img, .vidboardshot .pic-missing { display: grid; place-items: center; width: 116px; height: 66px; object-fit: contain; background: var(--field, rgba(255,255,255,.05)); border-radius: 8px; cursor: zoom-in; }
+.vidboardshot figcaption { font-size: 11.5px; opacity: .7; margin-top: 3px; }
+.viddrop.locked { opacity: .5; pointer-events: none; }
+#vidform textarea[readonly], #vidform input[readonly] { opacity: .5; }

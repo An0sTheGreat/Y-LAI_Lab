@@ -105,6 +105,54 @@ public partial class MainWindow
         }
     }
 
+    // Video Generation's sent storyboard (SentStoryboard), for the phone's Videos screen: its stills by shot, the note, and the
+    // settings it locks with their values (the phone sends these; WebVideoBoardRefusal refuses others). null without one.
+    private object? WebVideoBoard()
+    {
+        if (SentStoryboard() is not { } shots)
+            return null;
+        var v = _settings.VideoGen;
+        var locked = new Dictionary<string, object> { ["prompt"] = v.Prompt, ["seconds"] = v.Seconds, ["replan"] = v.ReplanShots, ["planner"] = ShotPlannerRole() };
+        if (v.Model == VideoGen.MiniMaxH3)
+            locked["model"] = v.Model;
+        if (v.UsePlanner)
+            locked["plan"] = true;
+        if (v.UsePlanner && v.SplitShots)
+            locked["split"] = true;
+        return new
+        {
+            shots = shots.Select((s, i) => new
+            {
+                index = i, seconds = s.Seconds,
+                still = (i == 0 ? v.FirstFrame : s.Picture) is { } p && File.Exists(p) ? $"/api/videos/boardstill?i={i}&v={File.GetLastWriteTimeUtc(p).Ticks}" : null,
+            }),
+            locked,
+            note = v.Model != VideoGen.MiniMaxH3 ? "Choose MiniMax H3 to use these stills."
+                : !v.UsePlanner || !v.SplitShots ? "Turn on the shot planner and Split long videos into shots to use these stills."
+                : "Generate uses these. Reset to change the prompt, length or first frame.",
+        };
+    }
+
+    private (int, object) WebVideoBoardStill(string? index) => SentStoryboard() is { } shots && int.TryParse(index, out var i) && i >= 0 && i < shots.Count
+        ? WebBoardImage(i == 0 ? _settings.VideoGen.FirstFrame : shots[i].Picture ?? "") : WebNotFound;
+
+    // What a generate from the phone would change that the sent storyboard locks, or null: a new first frame, or a locked value sent
+    // different (a value left out keeps the page's own).
+    private string? WebVideoBoardRefusal(JsonElement settings, bool newFrame)
+    {
+        if (WebVideoBoard() is null)
+            return null;
+        var v = _settings.VideoGen;
+        bool Differs(string name, Func<JsonElement, bool> same) => settings.TryGetProperty(name, out var x) && !same(x);
+        if (newFrame || Differs("prompt", x => x.ValueKind == JsonValueKind.String && x.GetString()!.Trim() == v.Prompt.Trim())
+            || Differs("seconds", x => x.ValueKind == JsonValueKind.Number && (int)x.GetDouble() == v.Seconds)
+            || v.Model == VideoGen.MiniMaxH3 && Differs("model", x => x.ValueKind == JsonValueKind.String && x.GetString() == v.Model)
+            || v.UsePlanner && Differs("plan", x => x.ValueKind == JsonValueKind.True)
+            || v.UsePlanner && v.SplitShots && Differs("split", x => x.ValueKind == JsonValueKind.True))
+            return "A storyboard is set: Reset it to change the prompt, length, first frame or model";
+        return null;
+    }
+
     // --webapp-smoke: the routes on a board shown from a plan (no writer, no GPU): the snapshot, the inputs, a picture picking its
     // Aspect, a shot's prompt going stale, the refusals (empty idea, Send unpainted, unknown shot), Cancel, and a still's bytes.
     private async Task<bool> WebStoryboardSmoke(int port)
