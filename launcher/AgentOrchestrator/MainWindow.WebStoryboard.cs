@@ -52,6 +52,30 @@ public partial class MainWindow
 
     private static string? WebOptional(JsonElement body, string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+    // A picture the phone sent as a data: URL, saved under <data>\storyboard\ and handed to use; the file goes again when use refuses it.
+    private (int, object) WebBoardFromPhone(JsonElement body, Func<string, string?> use, Func<string?>? note = null)
+    {
+        string path;
+        try
+        {
+            var data = WebField(body, "data");
+            var bytes = Convert.FromBase64String(data.Contains(',') ? data[(data.IndexOf(',') + 1)..] : data);
+            if (bytes.Length == 0)
+                return (400, new { error = "That isn't a picture" });
+            var ext = bytes is [0xFF, 0xD8, ..] ? ".jpg" : bytes is [(byte)'R', (byte)'I', (byte)'F', (byte)'F', ..] ? ".webp" : ".png";
+            path = Path.Combine(AppSettings.DataRoot, "storyboard", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24] + ext);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, bytes);
+        }
+        catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "That isn't a picture" }); }
+        if (use(path) is { } problem)
+        {
+            try { File.Delete(path); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            return WebBoardDid(problem);
+        }
+        return WebBoardDid(null, note?.Invoke());
+    }
+
     // POST /api/storyboard/{action}.
     private (int, object) WebBoardPost(string action, JsonElement body)
     {
@@ -72,25 +96,10 @@ public partial class MainWindow
                 var sent = BoardSend();
                 return WebBoardDid(sent, sent is null ? _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? "Storyboard sent: press Generate"
                     : "Sent. The stills need MiniMax H3: choose it on Video Generation before Generate" : null);
-            case "picture": // the picture the video starts on, sent as a data: URL ("" clears it); Aspect follows its shape
-                if (WebField(body, "data") is not { Length: > 0 } data)
-                    return WebBoardDid(BoardSetPicture(""));
-                string path;
-                try
-                {
-                    var bytes = Convert.FromBase64String(data.Contains(',') ? data[(data.IndexOf(',') + 1)..] : data);
-                    var ext = bytes is [0xFF, 0xD8, ..] ? ".jpg" : bytes is [(byte)'R', (byte)'I', (byte)'F', (byte)'F', ..] ? ".webp" : ".png";
-                    path = Path.Combine(AppSettings.DataRoot, "storyboard", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24] + ext);
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.WriteAllBytes(path, bytes);
-                }
-                catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "That isn't a picture" }); }
-                if (BoardSetPicture(path) is { } problem)
-                {
-                    File.Delete(path);
-                    return (400, new { error = problem });
-                }
-                return WebBoardDid(null, BoardState().Status);
+            case "picture": // the picture the video starts on ("" clears it); Aspect follows its shape
+                return WebField(body, "data").Length == 0 ? WebBoardDid(BoardSetPicture("")) : WebBoardFromPhone(body, BoardSetPicture, () => BoardState().Status);
+            case "still": // the user's own picture as a shot's still
+                return WebBoardFromPhone(body, path => BoardSetStill(index, path));
             default:
                 return WebNotFound;
         }
@@ -147,6 +156,10 @@ public partial class MainWindow
             (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"nope"}""")).Status != 400 ||
             (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"camera","text":"Underwater"}""")).Status != 400 || (await Send("/api/storyboard/still?i=1")).Status != 404)
             return Fail("send unpainted, an unknown shot or change, an unpainted still");
+        var own = await Send("/api/storyboard/still", $$"""{"index":1,"data":"data:image/png;base64,{{wide}}"}""");
+        if (own.Status != 200 || own.Body?["board"]?["shots"]?[1]?["still"] is null || (await Send("/api/storyboard/still", """{"index":1,"data":"bad!"}""")).Status != 400 ||
+            (await Send("/api/storyboard/still", $$"""{"index":9,"data":"data:image/png;base64,{{wide}}"}""")).Status != 404)
+            return Fail($"own still: {own.Status} {own.Body}");
         if ((await Send("/api/storyboard/cancel", "{}")).Status != 200 || (await Send("/api/storyboard/look", """{"text":"dusk"}""")).Body?["board"]?["look"]?.ToString() != "dusk")
             return Fail("cancel or look");
         _board.Clear();
