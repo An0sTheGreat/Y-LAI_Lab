@@ -69,6 +69,7 @@ public partial class MainWindow : Window
             _settings.Save();
         };
         InitializeComponent();
+        MediaFiles.Permanent = () => _settings.DeletePermanently;
         // Chatterbox voices ("cb:" + Name) resolve against the library; a read whose Chatterbox voice could not read says so once
         VoiceChoice.Library = () => _settings.ChatterboxVoices;
         SpeechPlayer.FellBack += note => Dispatcher.BeginInvoke(() => Toast(note, "#F7C873"));

@@ -393,7 +393,7 @@ public partial class MainWindow
                 return Fail($"one join of three shots into the videos folder: joins {joins.Count}, {joined}");
             if ((string?)side["shots"] != name + "-shots/shots.json" || (int?)side["seconds"] != 12 || (string?)side["prompt"] != "chain")
                 return Fail("the joined video's sidecar: " + side.ToJsonString());
-            if (Directory.GetFiles(shotsDir, "*.mp4").Length != 3 || JsonNode.Parse(File.ReadAllText(Path.Combine(shotsDir, "shots.json")))!.AsArray().Count != 3)
+            if (Directory.GetFileSystemEntries(shotsDir).Length != 1 || JsonNode.Parse(File.ReadAllText(Path.Combine(shotsDir, "shots.json")))!.AsArray().Count != 3)
                 return Fail("the shots folder: " + string.Join(", ", Directory.Exists(shotsDir) ? Directory.GetFiles(shotsDir).Select(Path.GetFileName) : ["missing"]));
             if (!statuses.Any(s => s.StartsWith("Shot 2 of 3")))
                 return Fail("progress names the shot: " + string.Join(" | ", statuses.Distinct().Take(12)));

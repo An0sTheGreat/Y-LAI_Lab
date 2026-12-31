@@ -363,6 +363,7 @@ internal sealed class AppSettings
     public List<CustomVoice> CustomVoices { get; set; } = new();
     // Text to Speech › Voices › Chatterbox voices (MainWindow.ChatterboxVoices.cs); chosen anywhere a voice name is stored as "cb:" + Name.
     public List<ChatterboxVoice> ChatterboxVoices { get; set; } = [];
+    public bool DeletePermanently { get; set; } // General's "Deleted files go to": false = Recycle Bin, true = Delete permanently (MediaFiles.cs)
     public bool NotifyWhenDone { get; set; } // a desktop notification when a reply or project run finishes (MainWindow.Notify.cs)
     public string CommandPermissions { get; set; } = "safe"; // run_command: "ask", "safe" or "all" (the Code composer's permissions dropup)
     // Window position and size in device-independent pixels; null until the window has been closed once.
