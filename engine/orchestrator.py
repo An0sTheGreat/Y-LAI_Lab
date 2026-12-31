@@ -6797,7 +6797,8 @@ def video_gen_extras(request: dict[str, Any], splitter: Callable[..., list[dict[
             if (request.get("image_gen") or {}).get("unload_chat") is True:
                 unload_models()
             # from text, not the first frame: painted on it every still kept its layout. The last one lets the launcher bring the chat model back
-            answer = launcher_call("image", prompt=str(shot.get("picture") or ""), negative="", seed=None, more=k != cuts[-1] or MORE_PICTURES[0])
+            answer = launcher_call("image", prompt=str(shot.get("picture") or ""), negative="", seed=None, aspect="16:9",  # the video's shape
+                                   more=k != cuts[-1] or MORE_PICTURES[0])
             if answer is None:
                 return "ERROR: storyboards are only there when the app runs this turn"
             result = str(answer.get("result") or "")

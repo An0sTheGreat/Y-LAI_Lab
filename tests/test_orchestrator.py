@@ -3134,6 +3134,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual([d["prompt"] for d in images], ["boot close-up", "face close-up"])
         self.assertFalse(any("init_image" in d for d in images))  # painted on the first frame, all three stills kept its layout
         self.assertEqual([d["more"] for d in images], [True, False])  # after the last, the launcher brings the chat model back
+        self.assertEqual([d["aspect"] for d in images], ["16:9", "16:9"])
         (event, saved), = [(e, d) for e, d in events if e == "storyboard"]
         self.assertEqual((saved["prompt"], saved["seconds"]), ("the duel", 20))
         self.assertEqual([s.get("picture") for s in saved["shots"]], [None, "C:\\pics\\b1.png", None, "C:\\pics\\b2.png"])

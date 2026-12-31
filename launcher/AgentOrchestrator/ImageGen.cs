@@ -287,6 +287,8 @@ internal static class ImageGen
         };
         if (c.AutoAspect && start is null)
             (run.Width, run.Height) = AutoSize(c.AutoShortSide, AutoAspects.Contains(aspect) ? aspect! : AutoAspects.Contains(c.Aspect) ? c.Aspect : "1:1", multiple);
+        else if (start is null && AutoAspects.Contains(aspect)) // Auto Aspect off, but the call needs a shape (a storyboard's 16:9): within the chat's long side
+            (run.Width, run.Height) = Size(aspect!, Math.Max(run.Width, run.Height), multiple);
         if (start is var (image, strength, width, height))
         {
             // A big start picture (a phone photo) paints at about the chat's own size (at least 1 MP), keeping its shape and
@@ -842,6 +844,7 @@ internal static class ImageGen
             && ChatRun(autoChat, Recipes.First(r => r.Id == "sdxl"), "p", null, 1, false) is var savedShape && savedShape.Width > savedShape.Height
             && ChatRequest(autoChat, false) is { AutoResolution: "1080p", AutoShort: 1080 } && ChatRequest(new() { RecipeId = "sdxl" }, false) is { AutoShort: 0 },
             "Auto Aspect: the model's shape, else the saved one; the request carries the resolution");
+        Check(ChatRun(new() { RecipeId = "sdxl" }, sdxl, "p", null, 1, false, aspect: "16:9") is { Width: 1024, Height: 576 }, "Image Gen: a storyboard's 16:9 with Auto Aspect off");
         Check(ChatResult("SDXL 1.0", wide, 1024, 576) is var line && line.StartsWith("Image generated and shown to the user. Model: SDXL 1.0. Size: 1024x576. Seed: ") &&
             line.EndsWith(" Prompt: p Negative: blurry") && ChatResult("m", chatRun, 1, 1) == "Image generated and shown to the user. Model: m. Size: 1x1. Seed: 42. Prompt: a cat" &&
             !ChatResult("m", new() { Seed = -1, Prompt = "two\nlines" }, 1, 1).Contains("Seed") && ChatResult("m", new() { Seed = -1, Prompt = "two\nlines" }, 1, 1).EndsWith("Prompt: two lines") &&
