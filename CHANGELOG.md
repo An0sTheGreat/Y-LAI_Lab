@@ -6,6 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 34bf3ad — 2026-12-31
+### Desktop App
+- Model Settings: DeepSeek-V4.1 is listed by name and starts with its own family's settings in Strata.
+
 ## f15e3d2 — 2026-12-31
 ### Desktop App
 - Storyboard: stills are now painted 16:9, the video's shape, even with Auto Aspect off. On a tall 9:16 canvas the image model stacked three frames into one picture.
