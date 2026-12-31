@@ -6,6 +6,14 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## 34b223f — 2026-12-31
+### Desktop App
+- Model Settings' Strata Model list now shows models installed since the app started, and Muse-Glimmer and DeepSeek-V4.1 start in Strata with their own family.
+- Video gallery: right-click a finished video for **Upscale to 1080p**, which saves a "-1080p" copy and keeps the original (it offers to download the upscaler first if it's missing). The upscaler's download is now checked against its checksum.
+- Split videos: the shot planner no longer rejects plans for hyphenated names, spoken lines or camera moves, and after its retries a usable plan is rendered instead of failing the video.
+### Web App
+- The video view has an Upscale button (⤢) next to Download and Delete.
+
 ## 7c7bdc8 — 2026-12-31
 ### Desktop App
 - New **Deleted files go to** setting in General: Recycle Bin (the default) or Delete permanently, which overwrites pictures first so they can't be recovered. Every delete below follows it.
