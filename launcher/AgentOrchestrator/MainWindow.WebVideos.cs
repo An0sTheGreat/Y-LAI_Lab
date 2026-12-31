@@ -41,7 +41,7 @@ public partial class MainWindow
             {
                 prompt = s.Prompt, negative = s.Negative, seconds = s.Seconds, fps = s.Fps, aspect = s.Aspect, seed = s.Seed, chatsCanMakeVideos = s.ChatsCanMakeVideos, megapixels = s.Megapixels,
                 model = s.Model, encoder = VideoGen.ModelsFor(s.Model, s.TextEncoder)[1].Name, // the encoder's file, the recommended one when TextEncoder is ""
-                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, plan = s.UsePlanner, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
+                split = s.SplitShots, onTwos = s.OnTwos, replan = s.ReplanShots, plan = s.UsePlanner, upscale = s.Upscale, mode = s.Mode, strength = s.FrameStrength, compression = s.Compression,
                 planner = ShotPlannerRole(),
                 // the saved first frame (the tab's, or the last one the phone sent): the page shows it and keeps using it until replaced or cleared
                 firstFrame = File.Exists(s.FirstFrame) ? new { name = Path.GetFileName(s.FirstFrame), url = "/api/videos/frame?v=" + File.GetLastWriteTimeUtc(s.FirstFrame).Ticks } : null,
@@ -118,6 +118,7 @@ public partial class MainWindow
         if (_vidSetupCts is not null)
             return (409, new { error = "A setup step is running" });
         page.UsePlanner = WebBool(s, "plan") ?? page.UsePlanner;
+        page.Upscale = WebBool(s, "upscale") ?? page.Upscale;
         var split = (WebBool(s, "split") ?? page.SplitShots) && page.UsePlanner; // no planner, no shots // before Duration's clamp: 30 s with shots, else 20
         var seconds = (int)Math.Clamp(Number("seconds") ?? page.Seconds, VideoGen.MinSeconds, VideoGen.MaxSecondsFor(split));
         var fps = (int)Math.Clamp(Number("fps") ?? _settings.VideoGen.Fps, 1, 60);
@@ -181,7 +182,7 @@ public partial class MainWindow
     private (int, object) WebVideosSetup(JsonElement body)
     {
         var action = WebField(body, "action");
-        if (action is not ("install" or "models" or "sage" or "token" or "model" or "file" or "all" or "cancel"))
+        if (action is not ("install" or "models" or "sage" or "token" or "model" or "file" or "all" or "cancel" or "upscaler"))
             return (400, new { error = "No such setup step" });
         if (action == "cancel")
         {
@@ -223,7 +224,7 @@ public partial class MainWindow
         var step = action switch
         {
             "install" => InstallVideoEngineAsync(), "models" => DownloadVideoModelsAsync(), "file" => DownloadVideoModelsAsync(file),
-            "all" => VideoSetupAllAsync(WebBool(body, "sage") == true), _ => AddVideoSageAsync(),
+            "all" => VideoSetupAllAsync(WebBool(body, "sage") == true), "upscaler" => InstallVideoUpscalerAsync(), _ => AddVideoSageAsync(),
         };
         _ = step.ContinueWith(t => Log($"Video setup from the web app failed: {t.Exception!.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
         return (200, new { ok = true });

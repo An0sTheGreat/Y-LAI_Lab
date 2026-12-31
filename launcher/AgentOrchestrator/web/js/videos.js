@@ -304,6 +304,7 @@ if (typeof document !== 'undefined') {
       keepSavedFrame(s.firstFrame); // the last first frame, so an app update's reload doesn't drop it
       $('#vidsplit').classList.toggle('on', !!s.split);
       $('#vidtwos').classList.toggle('on', !!s.onTwos);
+      $('#vidupscale').classList.toggle('on', !!s.upscale);
       $('#vidreplan').classList.toggle('on', !!s.replan);
       $('#vidplan').classList.toggle('on', s.plan !== false);
       field('planner').replaceChildren(...(r.planners || []).map(p => h('option', { value: p.id }, p.name))); // the Shot planner: the Lead unless picked
@@ -380,7 +381,7 @@ if (typeof document !== 'undefined') {
       form.addEventListener('submit', async e => {
         e.preventDefault();
         const job = formToJob({ ...Object.fromEntries(new FormData(form)), aspect: field('aspect').value, // the aspect even while a first frame greys it
-          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan'), plan: isOn('#vidplan') });
+          mode: $('#vidmode').dataset.value, split: isOn('#vidsplit'), onTwos: isOn('#vidtwos'), replan: isOn('#vidreplan'), plan: isOn('#vidplan'), upscale: isOn('#vidupscale') });
         let r;
         try { r = await api.post('/api/videos/generate', { settings: job, ...(frame ? { firstFrame: frame } : kept ? { keepFrame: true } : {}) }); } catch (err) { fail(err); return; }
         toast('Video queued');

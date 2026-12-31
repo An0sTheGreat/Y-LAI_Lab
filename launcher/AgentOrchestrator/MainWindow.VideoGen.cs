@@ -47,7 +47,7 @@ public partial class MainWindow
     private CheckBox _vidChats = null!;
     private Border _vidSetupCard = null!;
     private ComboBox _vidSetupModel = null!;
-    private CheckBox _vidSplit = null!, _vidTwos = null!, _vidReplan = null!, _vidPlan = null!;
+    private CheckBox _vidSplit = null!, _vidTwos = null!, _vidReplan = null!, _vidPlan = null!, _vidUpscale = null!;
     private ProgressBar _vidProgress = null!;
     private MediaElement _vidPlayer = null!;
     private Slider _vidScrub = null!;
@@ -663,11 +663,22 @@ public partial class MainWindow
             VideoSettingsEdited();
         };
         _vidSplit.IsEnabled = vs.UsePlanner;
+        _vidUpscale = new CheckBox { Tag = "VideosUpscale", IsChecked = vs.Upscale,
+            ToolTip = "Each finished video is upscaled to 1080p with Real-ESRGAN's anime video model (about 45 MB, installed from the setup window). Adds a minute or two per video." };
+        _vidUpscale.Click += (_, _) =>
+        {
+            vs.Upscale = _vidUpscale.IsChecked == true;
+            VideoSettingsEdited();
+            RefreshVideoSetup(); // the setup card and window list the upscaler while it's missing
+            if (vs.Upscale && VideoSetup.UpscalerExe() is null)
+                ShowVideoSetupWindow();
+        };
         _vidTwos = new CheckBox { Tag = "VideosOnTwos", IsChecked = vs.OnTwos, ToolTip = "Holds every other frame for two, like hand-drawn anime on 2s: 12 drawings a second in a 24 fps video. Applied to the finished video; the sound is unchanged." };
         _vidTwos.Click += (_, _) => { vs.OnTwos = _vidTwos.IsChecked == true; VideoSettingsEdited(); };
         _vidReplan = new CheckBox { Tag = "VideosReplanShots", IsChecked = vs.ReplanShots,
             ToolTip = "Off: a split video with the same prompt and duration as an earlier one reuses its shots, so a regenerate changes only the seed. On: the shots are planned again." };
         _vidReplan.Click += (_, _) => { vs.ReplanShots = _vidReplan.IsChecked == true; VideoSettingsEdited(); };
+        var upscaleRow = new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidUpscale, "Upscale to 1080p", "Real-ESRGAN's anime model sharpens each finished video to 1080p.", 0) };
         var twosRow = Option(_vidTwos, "Anime timing (on 2s)", "Every other frame held for two: 12 drawings a second. Sound unchanged.", 0);
         var twosLine = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 8, 0, 0), Margin = new Thickness(0, 8, 0, 0), Child = twosRow };
         twosLine.SetResourceReference(Border.BorderBrushProperty, "Border");
@@ -689,7 +700,7 @@ public partial class MainWindow
             Option(_vidPlan, "Use the shot planner", "Off: the prompt goes to the model as typed, as one clip, with no shots.", 0),
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidSplit, "Split long videos into shots", "10 s or more, or more than 3 beats: 3–6 s shots, chained and joined. Up to 30 s.", 0) },
             new Border { Margin = new Thickness(0, 8, 0, 0), Child = Row("Shot planner", _vidPlanner) },
-            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidReplan, "Plan the shots again", "Off: the same prompt and duration reuse the last video's shots; only the seed changes.", 0) }, twosLine } });
+            new Border { Margin = new Thickness(0, 8, 0, 0), Child = Option(_vidReplan, "Plan the shots again", "Off: the same prompt and duration reuse the last video's shots; only the seed changes.", 0) }, upscaleRow, twosLine } });
 
         // 7. ADVANCED (folded): Seed, Startup arguments with Add Sage Attention, Chats can make videos
         _vidSeed = Field("VideosSeed", "Empty: a random seed (recorded with the video)");
@@ -903,7 +914,7 @@ public partial class MainWindow
             if (_vidSeconds.Text != _settings.VideoGen.Seconds.ToString())
                 _vidSeconds.Text = _settings.VideoGen.Seconds.ToString();
             // the web app's page: split, on 2s, the mode and its sliders
-            (_vidSplit.IsChecked, _vidTwos.IsChecked, _vidReplan.IsChecked, _vidPlan.IsChecked, _vidSplit.IsEnabled) = (vs.SplitShots, vs.OnTwos, vs.ReplanShots, vs.UsePlanner, vs.UsePlanner);
+            (_vidSplit.IsChecked, _vidTwos.IsChecked, _vidReplan.IsChecked, _vidPlan.IsChecked, _vidSplit.IsEnabled, _vidUpscale.IsChecked) = (vs.SplitShots, vs.OnTwos, vs.ReplanShots, vs.UsePlanner, vs.UsePlanner, vs.Upscale);
             (strength.Value, compression.Value) = (vs.FrameStrength, vs.Compression);
             foreach (RadioButton m in ((StackPanel)modes.Child).Children)
                 m.IsChecked = (string)m.Tag == "VideosMode" + vs.Mode.ToUpperInvariant();
@@ -960,7 +971,7 @@ public partial class MainWindow
         _vidSplit.IsChecked = s.SplitShots;
         _vidTwos.IsChecked = s.OnTwos;
         _vidReplan.IsChecked = s.ReplanShots;
-        (_vidPlan.IsChecked, _vidSplit.IsEnabled) = (s.UsePlanner, s.UsePlanner);
+        (_vidPlan.IsChecked, _vidSplit.IsEnabled, _vidUpscale.IsChecked) = (s.UsePlanner, s.UsePlanner, s.Upscale);
         SetFirstFrame(s.FirstFrame); // redraws the Quality line
     }
 
@@ -1008,7 +1019,7 @@ public partial class MainWindow
         _vidMissingText.Text = $"{missing.Count} missing · {missing.Sum(m => m.Size) / (double)(1L << 30):0.0} GB";
         _vidFilesFoot.Visibility = missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _vidDownload.Visibility = engine is not null && missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _vidSetupCard.Visibility = !VideoOnPrimary && (engine is null || missing.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        _vidSetupCard.Visibility = !VideoOnPrimary && (engine is null || missing.Count > 0 || _settings.VideoGen.Upscale && VideoSetup.UpscalerExe() is null) ? Visibility.Visible : Visibility.Collapsed;
         _vidSetupRedraw?.Invoke();
         _vidSage.IsEnabled = engine is not null && _vidSetupCts is null;
         _vidBand.Text = VideoOnPrimary ? $"Primary PC ({_settings.ShareHost}) · " + (ready ? "ready" : reason) : engine is null ? "Install video engine (ComfyUI) to make videos"
@@ -1148,6 +1159,16 @@ public partial class MainWindow
             _vidStatus.Text = $"Downloading {p.File}: {VideoGb(p.DoneBytes)} of {VideoGb(p.TotalBytes)}";
         }), ct, _settings.VideoGen.Model, _settings.VideoGen.TextEncoder, _settings.VideoGen.SplitShots, only);
         _vidTokenRow.Visibility = Visibility.Collapsed;
+    });
+
+    private Task<bool> InstallVideoUpscalerAsync() => RunVideoSetupAsync("Installing the upscaler", async ct =>
+    {
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan }; // follows GitHub's redirect to its CDN
+        await VideoSetup.InstallUpscalerAsync(http, new Progress<(long Done, long Total)>(p =>
+        {
+            (_vidProgress.IsIndeterminate, _vidProgress.Value) = (false, 100.0 * p.Done / Math.Max(1, p.Total));
+            _vidStatus.Text = $"Downloading the upscaler: {VideoGb(p.Done)} of {VideoGb(p.Total)}";
+        }), ct);
     });
 
     private Task<bool> AddVideoSageAsync() => RunVideoSetupAsync("Adding Sage Attention", async ct =>

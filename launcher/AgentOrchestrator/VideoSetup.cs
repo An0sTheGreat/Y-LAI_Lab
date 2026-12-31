@@ -76,6 +76,8 @@ internal static class VideoSetup
     {
         if (!File.Exists(path) || new FileInfo(path).Length != size)
             return false;
+        if (sha256.Length == 0)
+            return true; // no published checksum: the size alone
         using var f = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(f)).Equals(sha256, StringComparison.OrdinalIgnoreCase);
     }
@@ -110,14 +112,46 @@ internal static class VideoSetup
         public void Report(HubProgress value) => report(value);
     }
 
-    // A step of the setup window: Kind "engine" (ComfyUI), "file" (a model file, Id its name) or "sage" (optional).
+    // Real-ESRGAN's portable Vulkan build with its anime video models (the Upscale to 1080p option), pinned.
+    public const string UpscalerUrl = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
+    public const long UpscalerSize = 45474481;
+    public const string UpscalerSha256 = ""; // ponytail: GitHub publishes no digest for this 2022 asset; size + pinned HTTPS URL only, pin the hash once it's been downloaded
+
+    public static string? UpscalerExe(string? root = null) =>
+        Directory.Exists(root ??= VideoGen.UpscalerRoot) ? Directory.EnumerateFiles(root, "realesrgan-ncnn-vulkan.exe", SearchOption.AllDirectories).FirstOrDefault() : null;
+
+    // The zip (resumed and checked as ComfyUI's package is), unpacked into UpscalerRoot.
+    public static async Task<string> InstallUpscalerAsync(HttpClient http, IProgress<(long Done, long Total)> progress, CancellationToken ct,
+        string? url = null, long size = UpscalerSize, string sha256 = UpscalerSha256, string? root = null)
+    {
+        root ??= VideoGen.UpscalerRoot;
+        var part = root + ".zip.part";
+        Directory.CreateDirectory(Path.GetDirectoryName(part)!);
+        var have = File.Exists(part) ? new FileInfo(part).Length : 0;
+        if (have > size)
+            File.Delete(part);
+        if (have != size)
+            await DownloadAsync(http, url ?? UpscalerUrl, part, size, progress, ct).ConfigureAwait(false);
+        if (!VerifyPackage(part, size, sha256))
+        {
+            File.Delete(part);
+            throw new VideoSetupException("The upscaler download didn't match the expected file (wrong size or checksum). Try again.");
+        }
+        ZipFile.ExtractToDirectory(part, root, overwriteFiles: true);
+        File.Delete(part);
+        return UpscalerExe(root) ?? throw new VideoSetupException("The upscaler unpacked but holds no realesrgan-ncnn-vulkan.exe.");
+    }
+
+    // A step of the setup window: Kind "engine" (ComfyUI), "file" (a model file, Id its name), "upscaler" (Upscale to 1080p's) or "sage" (optional).
     internal sealed record SetupItem(string Kind, string Id, string Name, long Size, bool Optional = false);
 
     // What the setup window lists: only what is still needed. ComfyUI while none is installed, the missing model files, Sage Attention
     // while ComfyUI lacks it (unknown before ComfyUI is there: listed). Sage's size is its wheels' (about 0.3 GB).
-    internal static IReadOnlyList<SetupItem> Needed(bool engine, bool sage, IEnumerable<VideoModelFile> missing) =>
+    // upscaler: Upscale to 1080p is on and its upscaler isn't installed.
+    internal static IReadOnlyList<SetupItem> Needed(bool engine, bool sage, IEnumerable<VideoModelFile> missing, bool upscaler = false) =>
         [.. engine ? [] : new[] { new SetupItem("engine", "engine", "ComfyUI (portable, NVIDIA)", PackageSize) },
          .. missing.Select(m => new SetupItem("file", m.Name, m.Name, m.Size)),
+         .. upscaler ? new[] { new SetupItem("upscaler", "upscaler", "Real-ESRGAN upscaler (Upscale to 1080p)", UpscalerSize) } : [],
          .. sage ? [] : new[] { new SetupItem("sage", "sage", "Sage Attention (faster renders)", 300_000_000, Optional: true) }];
 
     public static bool HasSageAttention(VideoEngine e) =>
@@ -200,7 +234,8 @@ internal static class VideoSetup
             Check(!VerifyPackage(file, 5, sha) && !VerifyPackage(file, 4, new string('0', 64)) && !VerifyPackage(Path.Combine(dir, "none"), 4, sha), "VerifyPackage size or hash differs");
             var some = VideoGen.Models.Take(2).ToList();
             Check(Needed(false, false, some).Select(i => i.Kind).SequenceEqual(["engine", "file", "file", "sage"]) && Needed(false, false, some)[^1].Optional
-                && Needed(true, true, some).Select(i => i.Id).SequenceEqual(some.Select(m => m.Name)) && Needed(true, true, []).Count == 0,
+                && Needed(true, true, some).Select(i => i.Id).SequenceEqual(some.Select(m => m.Name)) && Needed(true, true, []).Count == 0
+                && Needed(true, true, [], upscaler: true).Single().Kind == "upscaler",
                 "setup window: ComfyUI, the files, then optional Sage; what is installed isn't listed");
             File.WriteAllBytes(file, [1, 2, 3, 5]);
             Check(!VerifyPackage(file, 4, sha), "VerifyPackage one byte changed");
