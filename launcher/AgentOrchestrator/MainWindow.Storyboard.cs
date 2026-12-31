@@ -329,6 +329,8 @@ public partial class MainWindow
     // (its own settings text, or the .json this app saves beside its pictures) fills Original prompt.
     private void SetBoardPicture(string path)
     {
+        if (path.Length > 0)
+            path = KeepOwnPicture(path);
         ShowBoardPicture(path);
         if (_sbPictureShape.Length > 0)
             _sbAspect.SelectedItem = _sbPictureShape;
@@ -901,7 +903,7 @@ public partial class MainWindow
             return "That picture couldn't be opened";
         var s = _board[index];
         _sbQueue.RemoveAll(j => j.Shot == s && j.Change is null); // a waiting paint would cover it
-        (s.Still, s.Dropped, s.Failed) = (path, true, "");
+        (s.Still, s.Dropped, s.Failed) = (KeepOwnPicture(path), true, "");
         if (index == 0)
             _sbPictureShape = BoardShape(picture); // the video takes its shape
         LoadStill(s);

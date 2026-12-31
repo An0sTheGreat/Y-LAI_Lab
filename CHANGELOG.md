@@ -6,6 +6,12 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- A picture you drop or pick for a storyboard shot or a video's first frame is now copied into the app's own pictures folder, so deleting or moving your file no longer drops it from the video.
+### Web App
+- Storyboard pictures sent from the phone are kept in the same pictures folder.
+
 ## 30a245c — 2026-12-31
 ### Desktop App
 - Claude can be the writer in Storyboard and the shot planner in Video Generation: pick a model, then its effort. It uses your own Claude Code sign-in and plan, so Claude Code must be installed and signed in.

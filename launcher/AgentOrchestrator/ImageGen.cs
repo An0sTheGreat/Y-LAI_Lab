@@ -84,6 +84,27 @@ internal static class ImageGen
     // The folders image models load from: AppSettings.ImageModelsFolder joined by ';' (one path from before is one folder); none = the cache.
     public static string[] ModelFolders(string setting, string cache) => LauncherLogic.ModelFolders(setting) is { Length: > 0 } folders ? folders : [cache];
     public static string ImagesFolder => Path.Combine(AppSettings.DataRoot, "images");
+
+    // The user's own picture, copied beside the generated stills (with its .json), so the app still has it when the original is
+    // deleted or moved. One already in the folder, or already copied there, is used as it is.
+    public static string KeepCopy(string path, string folder)
+    {
+        var source = Path.GetFullPath(path);
+        if (string.Equals(Path.GetDirectoryName(source), Path.GetFullPath(folder), StringComparison.OrdinalIgnoreCase))
+            return path;
+        Directory.CreateDirectory(folder);
+        var (name, ext, bytes) = (Path.GetFileNameWithoutExtension(source), Path.GetExtension(source), File.ReadAllBytes(source));
+        var kept = Path.Combine(folder, name + ext);
+        for (var n = 2; File.Exists(kept) && !File.ReadAllBytes(kept).AsSpan().SequenceEqual(bytes); n++)
+            kept = Path.Combine(folder, $"{name}-{n}{ext}"); // another picture has that name
+        if (!File.Exists(kept))
+        {
+            File.WriteAllBytes(kept, bytes);
+            if (File.Exists(Path.ChangeExtension(source, ".json")))
+                File.Copy(Path.ChangeExtension(source, ".json"), Path.ChangeExtension(kept, ".json"), overwrite: true);
+        }
+        return kept;
+    }
     public const string ReleaseUrl = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest";
 
     // sd-cli --help's --sampling-method list
@@ -778,6 +799,21 @@ internal static class ImageGen
             if (!ok)
                 throw new InvalidOperationException($"Image generation self-test: {what}");
         }
+        var keepDir = Directory.CreateTempSubdirectory("ao-keep-").FullName;
+        try
+        {
+            var (dropped, stills) = (Path.Combine(keepDir, "mine.png"), Path.Combine(keepDir, "images"));
+            File.WriteAllText(dropped, "one");
+            File.WriteAllText(Path.ChangeExtension(dropped, ".json"), "{}");
+            var kept = KeepCopy(dropped, stills);
+            Check(kept == Path.Combine(stills, "mine.png") && File.Exists(Path.ChangeExtension(kept, ".json")) && KeepCopy(dropped, stills) == kept && KeepCopy(kept, stills) == kept,
+                "a dropped picture is copied beside the stills once, with its .json");
+            File.WriteAllText(dropped, "two");
+            Check(KeepCopy(dropped, stills) == Path.Combine(stills, "mine-2.png") && File.ReadAllText(kept) == "one", "another picture of that name leaves the first");
+            File.Delete(dropped);
+            Check(File.ReadAllText(kept) == "one", "the copy outlives the original");
+        }
+        finally { Directory.Delete(keepDir, true); }
         var shredDir = Directory.CreateTempSubdirectory("ao-shred-").FullName;
         try
         {

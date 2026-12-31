@@ -63,7 +63,7 @@ public partial class MainWindow
             if (bytes.Length == 0)
                 return (400, new { error = "That isn't a picture" });
             var ext = bytes is [0xFF, 0xD8, ..] ? ".jpg" : bytes is [(byte)'R', (byte)'I', (byte)'F', (byte)'F', ..] ? ".webp" : ".png";
-            path = Path.Combine(AppSettings.DataRoot, "storyboard", $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24] + ext);
+            path = Path.Combine(ImageGen.ImagesFolder, $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}"[..24] + ext);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, bytes);
         }

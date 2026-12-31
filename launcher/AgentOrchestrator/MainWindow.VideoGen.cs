@@ -420,7 +420,7 @@ public partial class MainWindow
         {
             var dialog = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
             if (dialog.ShowDialog(this) == true)
-                SetFirstFrame(dialog.FileName);
+                SetFirstFrame(KeepOwnPicture(dialog.FileName));
         }
         _vidFirstText = new TextBlock { FontSize = 13, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis };
         _vidFirstHint = Muted("", 11.5);
@@ -934,7 +934,7 @@ public partial class MainWindow
             if (!_vidFirstZone.IsEnabled)
                 Toast("Press Reset on the storyboard to change the first frame", "#F7C873");
             else
-                SetFirstFrame(path);
+                SetFirstFrame(KeepOwnPicture(path));
         };
 
         ApplyVideoSettings(_settings.VideoGen);

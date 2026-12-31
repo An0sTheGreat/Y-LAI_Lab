@@ -18,6 +18,17 @@ public partial class MainWindow
     private static string? DroppedImage(DragEventArgs e) =>
         e.Data.GetData(DataFormats.FileDrop) is string[] paths ? paths.FirstOrDefault(p => DropImageTypes.Contains(Path.GetExtension(p).ToLowerInvariant())) : null;
 
+    // A picture the user picked or dropped for a video: the app's own copy of it (ImageGen.KeepCopy), else where it is.
+    private string KeepOwnPicture(string path)
+    {
+        try { return ImageGen.KeepCopy(path, ImageGen.ImagesFolder); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Log($"Couldn't copy {Path.GetFileName(path)} into the app, using it where it is: {x.Message}");
+            return path;
+        }
+    }
+
     // Preview events, so the prompt boxes do not take the drop; other files go on to whatever is under the cursor.
     private void HookImageDrop()
     {
