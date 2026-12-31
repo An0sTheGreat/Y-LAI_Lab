@@ -242,6 +242,9 @@ internal static class Strata
         IReadOnlyDictionary<string, string>? engine = null, string model = "")
     {
         var args = new List<string> { "launch", "--preset", preset, "--vision", vision ? "cpu" : "off" };
+        // the speed projection is a Qwen3.8-Flash-Next vector: never on Muse-Glimmer or DeepSeek
+        if (IsModel(model) && model.Split('/') is ["glimmer" or "deepseek41", _])
+            projection = false;
         var file = projectionFile.Trim() is { Length: > 0 } own && File.Exists(own) ? own
             : Install(command) is { } install ? Path.Combine(install.Dir, "data", "experimental-speed-projection", "Qwen3.8-Flash-Next-experimental-speed-projection.gguf") : null;
         string[] sets = !projection ? ["control-vector-scaled=off", "control-vector-layer-range=off", "cvec-mode=off", "cvec-dir=off"]
@@ -253,7 +256,11 @@ internal static class Strata
         if (context > 0)
             args.AddRange(["--context", context.ToString()]);
         if (IsModel(model))
+        {
             args.AddRange(model.Split('/') is [var family, var size] ? ["--model", size, "--family", family] : ["--model", model]);
+            // its saved launch under its own name: under the preset's, Strata refuses a model other than the one saved there
+            args.AddRange(["--save-preset", model.Replace('/', '-')]);
+        }
         foreach (var o in EngineOptions)
             if (engine?.GetValueOrDefault(o.Key) is { } v && o.Values.Contains(v))
                 args.AddRange(o.Direct ? ["--" + o.Key, v] : ["--set", $"{o.Key}={v}"]);
@@ -451,10 +458,14 @@ internal static class Strata
         // The chosen model: "" passes nothing, family/size as --model and --family, an id as --model; a value of another shape never.
         string Picked(string model) => string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, "", null, model));
         Assert(Picked("") == "launch --preset Best Speed --vision off" + off + tail, "no model chosen");
-        Assert(Picked("swift/iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs --family swift"
-            && Picked("iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs"
-            && string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 65536, "", new Dictionary<string, string> { ["kv"] = "int8" }, "mine")).EndsWith(" --context 65536 --model mine --kv int8"),
+        Assert(Picked("swift/iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs --family swift --save-preset swift-iq3_xxs"
+            && Picked("iq3_xxs") == "launch --preset Best Speed --vision off" + off + tail + " --model iq3_xxs --save-preset iq3_xxs"
+            && string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 65536, "", new Dictionary<string, string> { ["kv"] = "int8" }, "mine")).EndsWith(" --context 65536 --model mine --save-preset mine --kv int8"),
             "the chosen model: " + Picked("swift/iq3_xxs"));
+        // Muse-Glimmer: never the Qwen speed projection, even with Projection on; a Qwen size keeps it
+        var glimmerArgs = string.Join(' ', LaunchArgs(cmd, "Best Speed", false, true, 0, "", null, "glimmer/gsq-rco-iq3_xxs"));
+        Assert(glimmerArgs.Contains("cvec-mode=off") && !glimmerArgs.Contains("cvec-mode=project") && glimmerArgs.Contains("--save-preset glimmer-gsq-rco-iq3_xxs"), "Muse-Glimmer's launch: " + glimmerArgs);
+        Assert(!string.Join(' ', LaunchArgs(cmd, "Best Speed", false, true, 0, "", null, "iq3_xxs")).Contains("cvec-mode=off"), "a Qwen size keeps the projection");
         foreach (var bad in new[] { "a b", "x&y", "a/b/c", "/x", "x/", "q\"x", "-/", "iq3_xxs\n" })
             Assert(!Picked(bad).Contains("--model"), "a model value of another shape is not passed: " + bad);
         // A preset keeps its model; one saved before the Model row has none (the launch preset's own).
