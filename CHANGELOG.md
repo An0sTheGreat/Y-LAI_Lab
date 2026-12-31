@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## b04b7c8 — 2026-12-31
 ### Desktop App
 - A picture you drop or pick for a storyboard shot or a video's first frame is now copied into the app's own pictures folder, so deleting or moving your file no longer drops it from the video.
 ### Web App
