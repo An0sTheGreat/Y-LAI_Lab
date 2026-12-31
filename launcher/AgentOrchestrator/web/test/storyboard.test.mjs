@@ -44,4 +44,7 @@ test('the screen is in the page: its section, its drawer row, its script, and th
     assert.match(html, new RegExp(`id="${id}"`), id);
   assert.match(css, /body\.pinned \.sbboard \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)[^}]*width: min\(100%, calc\(100cqh \* 16 \/ 9\)\)/);
   assert.match(css, /body\.pinned \.sbshots \{[^}]*repeat\(4,/);
+  const js = read('js/storyboard.js');
+  assert.match(js, /sendPicture\('still', e\.dataTransfer\.files\[0\], \{ index: c\.index \}\)/); // a drop on a shot's still
+  assert.match(js, /'Use my picture'/); // or a pick, on every shot
 });

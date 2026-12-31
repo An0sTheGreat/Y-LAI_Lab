@@ -15,6 +15,7 @@ sections without the headings show as they are.
 - New **Storyboard** screen in the menu, just above Video Generation: the same board as the PC's Storyboard tab, so you can start it on one and carry on on the other. Write the shots, paint the stills, queue repaints, camera changes and rewrites, tap a still to see it full screen, then send it to Video Generation.
 - On an iPad on its side or a computer it shows the two halves with four shots a page; on a phone, one column with every shot.
 - Start from your own picture straight from the phone; the shape follows the picture.
+- Use your own picture for any shot: tap Use my picture under its still, or drop one on it.
 - Model Settings for a worker that runs on the primary PC's shared model now reads and saves its load settings (reasoning budget, context length and the rest) on the primary PC. Before, a change made on the phone never reached it.
 
 ## f6ab94e — 2026-12-31

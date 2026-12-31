@@ -113,9 +113,22 @@ if (typeof document !== 'undefined') {
   }
 
   // A shot's card: its still (tap: full screen), state and action; Shot n, Camera, its picture prompt, Ask for a change, Rewrite, Repaint.
+  // A picture file sent as a data: URL to a route (picture: the one the video starts on; still: a shot's own).
+  const sendPicture = (action, file, extra = {}) => {
+    if (!file || !/^image\//.test(file.type)) { if (file) toast('That isn\'t a picture'); return; }
+    const rd = new FileReader();
+    rd.onload = () => post(action, { ...extra, name: file.name, data: rd.result }).then(r => r?.note && toast(r.note), report);
+    rd.readAsDataURL(file);
+  };
+
   function card(s) {
     const c = { index: s.index };
-    c.frame = h('div', { class: 'sbframe' });
+    c.frame = h('div', { class: 'sbframe', title: 'Drop your own picture here to use it for this shot',
+      ondragover: e => { e.preventDefault(); c.frame.classList.add('drop'); }, ondragleave: () => c.frame.classList.remove('drop'),
+      ondrop: e => { e.preventDefault(); c.frame.classList.remove('drop'); sendPicture('still', e.dataTransfer.files[0], { index: c.index }); } });
+    c.file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true,
+      onchange: e => { const f = e.target.files[0]; e.target.value = ''; sendPicture('still', f, { index: c.index }); } });
+    c.mine = h('button', { type: 'button', class: 'chip sbmine', onclick: () => c.file.click() }, 'Use my picture');
     c.state = h('div', { class: 'sbstate' });
     c.act = h('div', { class: 'sbact' });
     c.head = h('b', {});
@@ -134,7 +147,7 @@ if (typeof document !== 'undefined') {
     c.own = h('p', { class: 'muted', hidden: true }, 'Your picture: the video starts on it.');
     c.edit = h('div', { class: 'sbedit' }, c.text, h('div', { class: 'sbask' }, c.ask, h('button', { type: 'button', class: 'chip', onclick: change }, 'Rewrite'), c.repaint));
     c.el = h('div', { class: 'card sbshot' },
-      h('div', { class: 'sbleft' }, c.frame, c.state, c.act),
+      h('div', { class: 'sbleft' }, c.frame, c.state, c.act, h('div', { class: 'sbminerow' }, c.mine, c.file)),
       h('div', { class: 'sbright' }, h('div', { class: 'sbhead' }, c.head, h('span', { class: 'muted' }, 'Camera'), c.cam), c.own, c.edit));
     return c;
   }
@@ -204,10 +217,7 @@ if (typeof document !== 'undefined') {
       $('#sbpicfile').addEventListener('change', e => {
         const file = e.target.files[0];
         e.target.value = '';
-        if (!file) return;
-        const rd = new FileReader();
-        rd.onload = () => post('picture', { name: file.name, data: rd.result }).then(r => r?.note && toast(r.note), report); // the PC picks its Aspect
-        rd.readAsDataURL(file);
+        sendPicture('picture', file); // the PC picks its Aspect
       });
       $('#sbpicclear').addEventListener('click', () => post('picture', { data: '' }).catch(report));
       $('#sbpic').addEventListener('click', () => board?.picture && openViewer([{ src: apiUrl(board.picture.url) }], 0));
