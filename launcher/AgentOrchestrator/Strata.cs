@@ -278,7 +278,7 @@ internal static class Strata
         ("gyro-", "gyro", "Qwen3.8-Flash-Next (Gyro)"), ("nvfp4-", "nvfp4", "Qwen3.8-Flash-Next (NVFP4)"), ("qwen36-", "qwen36", "Qwen3.6-35B-A3B"),
         ("ornith-1.5-35b-a3b-", "ornith", "Ornith-1.5-35B-A3B"), ("hy4-flash-", "hy4-flash", "Tencent Hy4-Flash"), ("inkling-2-mini-", "inkling-2-mini", "Inkling-2-Mini"),
         ("ling-3.2-air-", "ling-3.2-air", "inclusionAI Ling-3.2-Air"), ("qwen4-35b-a3b-", "qwen4-35b-a3b", "Qwen Qwen4-35B-A3B"),
-        ("glimmer-", "glimmer", "Meta Muse-Glimmer 1.5 30B"), ("deepseek41-", "deepseek41", "DeepSeek-V4.1-Flash-1214"),
+        ("glimmer-", "glimmer", "Meta Muse-Glimmer 1.5 30B"), ("deepseek-v4.1-flash-", "deepseek41", "DeepSeek-V4.1-Flash-1214"),
     ];
 
     // `models list --output json`: the installed models (component_status "present") as the Model row's value (LaunchArgs) and
@@ -455,6 +455,8 @@ internal static class Strata
             + "|inkling-2-mini/sq-20=Inkling-2-Mini SQ-20|mine=My Build|feed-q4=Feed Model Q4", "the model list: " + (models is null ? "null" : string.Join("|", models)));
         var glimmer = Models("""{"ok": true, "models": [{"id": "glimmer-gsq-rco-iq3_xxs", "name": "glimmer-gsq-rco-iq3_xxs", "component_status": "present"}]}""");
         Assert(glimmer is [("glimmer/gsq-rco-iq3_xxs", "Meta Muse-Glimmer 1.5 30B GSQ-RCO-IQ3_XXS")], "Muse-Glimmer starts with its family: " + string.Join("|", glimmer ?? []));
+        var deepseek = Models("""{"ok": true, "models": [{"id": "deepseek-v4.1-flash-gsq-rco-iq2_xxs", "name": "deepseek-v4.1-flash-gsq-rco-iq2_xxs", "component_status": "present"}]}""");
+        Assert(deepseek is [("deepseek41/gsq-rco-iq2_xxs", "DeepSeek-V4.1-Flash-1214 GSQ-RCO-IQ2_XXS")], "DeepSeek starts with its family: " + string.Join("|", deepseek ?? []));
         Assert(Models("""{"ok": false, "error": {"message": "x"}}""") is null && Models("") is null && Models("""{"ok": true, "models": []}""") is [], "a failed model list");
         // The chosen model: "" passes nothing, family/size as --model and --family, an id as --model; a value of another shape never.
         string Picked(string model) => string.Join(' ', LaunchArgs(cmd, "Best Speed", false, false, 0, "", null, model));
