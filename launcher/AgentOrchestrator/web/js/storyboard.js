@@ -9,11 +9,6 @@ export const ASPECTS = ['16:9', '4:3', '3:2', '21:9', '1:1', '3:4', '2:3', '9:16
 export const RESOLUTIONS = ['480p', '720p', '1080p', '1440p', '4K'];
 export const LENGTHS = [30, 25, 20, 15, 10];
 
-// The video starts on shot 1's still and takes its shape, so every Aspect works. A picture of the user's own is that still: the
-// Aspect nearest its size is picked with it, and another Aspect gets a note (the later stills won't match the video).
-export const nearestAspect = (w, h) => !(w > 0 && h > 0) ? '16:9'
-  : ASPECTS.reduce((best, a) => Math.abs(Math.log(ratio(a) * h / w)) < Math.abs(Math.log(ratio(best) * h / w)) ? a : best);
-export const pictureNote = (aspect, picture) => picture && picture !== aspect ? `The video takes your picture's shape (${picture}), so these stills won't match it.` : '';
 export const ratio = aspect => { const [w, h] = String(aspect || '16:9').split(':').map(Number); return w > 0 && h > 0 ? w / h : 16 / 9; };
 
 // The page of cards: four a page (per: Infinity shows them all); at kept inside the pages.
@@ -21,17 +16,6 @@ export function pageOf(count, at, per = 4) {
   if (!Number.isFinite(per) || count <= per) return { at: 0, pages: count ? 1 : 0, from: 0, to: count, label: '' };
   const pages = Math.ceil(count / per), page = Math.max(0, Math.min(at, pages - 1)), from = page * per, to = Math.min(count, from + per);
   return { at: page, pages, from, to, label: `Shots ${from + 1}-${to} of ${count}` };
-}
-
-const VERB = { paint: 'paint', rewrite: 'rewrite', camera: 'rewrite' }; // as the desktop's cards say it
-// What each card says about the queue: "Painting…" / "Rewriting…" for the running job, then its waiting jobs by place in the queue.
-export function shotStates(queue, count) {
-  const run = queue?.running, waiting = queue?.waiting || [];
-  return Array.from({ length: count }, (_, i) => {
-    const now = run?.shot === i ? (run.kind === 'paint' ? 'Painting…' : 'Rewriting…') : '';
-    const next = waiting.flatMap((j, n) => j.shot === i ? [`${VERB[j.kind] || j.kind} #${n + 1}`] : []);
-    return [now, next.length ? 'Queued: ' + next.join(', ') : ''].filter(Boolean).join(' · ');
-  });
 }
 
 // The status line while the queue runs; '' leaves the PC's own status.
@@ -86,7 +70,6 @@ if (typeof document !== 'undefined') {
 
   function draw(b) {
     board = b;
-    const st = shotStates(b.queue, b.shots?.length || 0);
     setText($('#sbidea'), b.idea, 'inputs');
     setText($('#sborig'), b.original, 'inputs');
     setText($('#sblook'), b.look, 'look');
@@ -96,10 +79,9 @@ if (typeof document !== 'undefined') {
       options($('#sbaspect'), (b.aspects || ASPECTS).map(a => [a, a]), b.aspect);
       options($('#sbres'), (b.resolutions || RESOLUTIONS).map(r => [r, r]), b.resolution);
     }
-    $('#sbwho').textContent = b.writerName || 'the writer';
-    const note = pictureNote($('#sbaspect').value, b.pictureShape);
-    $('#sbshape').textContent = note;
-    $('#sbshape').hidden = !note;
+    $('#sbwho').textContent = (b.writers || []).find(w => w.id === b.writer)?.name || 'the writer';
+    $('#sbshape').textContent = b.note || ''; // the video takes your picture's shape (the PC's note)
+    $('#sbshape').hidden = !b.note;
     $('#sbpic').hidden = !b.picture;
     if (b.picture && $('#sbpic').dataset.url !== b.picture.url) { $('#sbpic').src = apiUrl(b.picture.url); $('#sbpic').dataset.url = b.picture.url; }
     if (!b.picture) delete $('#sbpic').dataset.url;
@@ -111,10 +93,10 @@ if (typeof document !== 'undefined') {
     $('#sbpaint').disabled = !on.paint;
     $('#sbsend').disabled = !on.send;
     $('#sbcancel').hidden = !on.cancel;
-    drawShots(b, st);
+    drawShots(b);
   }
 
-  function drawShots(b, st) {
+  function drawShots(b) {
     const shots = b.shots || [], wide = pinned.matches;
     $('#sbnoshots').hidden = shots.length > 0;
     view.style.setProperty('--sbar', ratio(b.aspect));
@@ -126,7 +108,7 @@ if (typeof document !== 'undefined') {
     $('#sbrange').textContent = p.label;
     $('#sbprev').disabled = p.at === 0;
     $('#sbnext').disabled = p.at >= p.pages - 1;
-    cards.forEach((c, i) => fill(c, shots[i], st[i]));
+    cards.forEach((c, i) => fill(c, shots[i]));
     $('#sbshots').replaceChildren(...cards.slice(p.from, p.to).map(c => c.el));
   }
 
@@ -157,12 +139,12 @@ if (typeof document !== 'undefined') {
     return c;
   }
 
-  function fill(c, s, state) {
+  function fill(c, s) {
     c.head.textContent = `Shot ${s.index + 1} · ${s.seconds} s`;
     c.act.textContent = s.summary || s.action || '';
     c.act.title = s.action || '';
-    c.state.textContent = state;
-    const cams = [...new Set([s.camera, ...(board.cameras || [])].filter(Boolean))];
+    c.state.textContent = s.state || ''; // the PC card's: Painting…, Queued: paint #1, a failure
+    const cams = s.cameras?.length ? s.cameras : [s.camera].filter(Boolean);
     if (c.cam.dataset.list !== cams.join('|')) { options(c.cam, cams.map(x => [x, x]), s.camera); c.cam.dataset.list = cams.join('|'); }
     if (document.activeElement !== c.cam) c.cam.value = s.camera || '';
     setText(c.text, s.picture, 'shot' + c.index);
@@ -196,7 +178,7 @@ if (typeof document !== 'undefined') {
 
   function show() { const mine = ++gen; poll(mine); }
   document.addEventListener('ao:pc', () => { gen++; clearTimeout(timer); board = null; cards = []; });
-  pinned.addEventListener('change', () => { if (board) drawShots(board, shotStates(board.queue, board.shots?.length || 0)); });
+  pinned.addEventListener('change', () => { if (board) drawShots(board); });
 
   registerScreen('storyboard', {
     mount() {
@@ -216,8 +198,8 @@ if (typeof document !== 'undefined') {
         toast(r?.note || 'Sent to Video Generation');
         go('videos');
       });
-      $('#sbprev').addEventListener('click', () => { pageAt--; drawShots(board, shotStates(board.queue, board.shots.length)); });
-      $('#sbnext').addEventListener('click', () => { pageAt++; drawShots(board, shotStates(board.queue, board.shots.length)); });
+      $('#sbprev').addEventListener('click', () => { pageAt--; drawShots(board); });
+      $('#sbnext').addEventListener('click', () => { pageAt++; drawShots(board); });
       $('#sbpicbtn').addEventListener('click', () => $('#sbpicfile').click());
       $('#sbpicfile').addEventListener('change', e => {
         const file = e.target.files[0];

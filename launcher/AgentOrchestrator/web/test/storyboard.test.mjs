@@ -1,19 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { nearestAspect, pictureNote, ratio, pageOf, shotStates, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
+import { ratio, pageOf, queueLine, buttons, ASPECTS, RESOLUTIONS, LENGTHS } from '../js/storyboard.js';
 
-test('every Aspect works; a picture picks its nearest, and another Aspect gets a note', () => {
-  assert.equal(nearestAspect(1920, 1080), '16:9');
-  assert.equal(nearestAspect(1080, 1920), '9:16');
-  assert.equal(nearestAspect(1024, 1024), '1:1');
-  assert.equal(nearestAspect(1600, 1200), '4:3');
-  assert.equal(nearestAspect(2560, 1080), '21:9');
-  assert.equal(nearestAspect(832, 1216), '2:3');
-  assert.equal(nearestAspect(0, 0), '16:9');
-  assert.equal(pictureNote('16:9', ''), '');
-  assert.equal(pictureNote('16:9', '16:9'), '');
-  assert.match(pictureNote('21:9', '16:9'), /takes your picture's shape/);
+test('the lists the page starts with, before the PC answers; a shape as a ratio', () => {
   assert.equal(ratio('4:3'), 4 / 3);
   assert.equal(ratio('nope'), 16 / 9);
   assert.deepEqual([ASPECTS, RESOLUTIONS, LENGTHS], [['16:9', '4:3', '3:2', '21:9', '1:1', '3:4', '2:3', '9:16'], ['480p', '720p', '1080p', '1440p', '4K'], [30, 25, 20, 15, 10]]);
@@ -28,13 +18,9 @@ test('four cards a page, arrows only with more than four; a phone shows them all
   assert.equal(pageOf(0, 0).pages, 0);
 });
 
-test('each card says what the queue does to it', () => {
-  const queue = { running: { shot: 1, kind: 'paint' }, waiting: [{ shot: 2, kind: 'rewrite' }, { shot: 1, kind: 'camera' }, { shot: 2, kind: 'paint' }] };
-  assert.deepEqual(shotStates(queue, 4), ['', 'Painting… · Queued: rewrite #2', 'Queued: rewrite #1, paint #3', '']);
-  assert.deepEqual(shotStates({ running: { shot: 0, kind: 'camera' }, waiting: [] }, 1), ['Rewriting…']);
-  assert.deepEqual(shotStates(null, 2), ['', '']);
-  assert.equal(queueLine(queue), 'Painting shot 2 · 3 waiting');
-  assert.equal(queueLine({ running: { shot: 0, kind: 'rewrite' }, waiting: [] }), 'Rewriting shot 1');
+test('the status line while the queue runs', () => {
+  assert.equal(queueLine({ running: { shot: 1, kind: 'paint' }, waiting: [{}, {}, {}] }), 'Painting shot 2 · 3 waiting');
+  assert.equal(queueLine({ running: { shot: 0, kind: 'camera' }, waiting: [] }), 'Rewriting shot 1');
   assert.equal(queueLine({ waiting: [] }), '');
 });
 

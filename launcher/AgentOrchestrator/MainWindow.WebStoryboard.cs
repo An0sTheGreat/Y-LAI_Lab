@@ -1,111 +1,80 @@
 ﻿using System.IO;
 using System.Net.Http;
 using System.Text.Json;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 
 namespace AgentOrchestrator;
 
-// The phone app's Storyboard page: the desktop's board itself (MainWindow.Storyboard.cs), so the phone and the PC show one board.
-// The routes set the page's own boxes and lists and press its own buttons or queue its own jobs; the snapshot is read from them.
-// Everything runs on the UI thread. The page is built here when the phone opens it first (never shown on the PC by that).
+// The phone app's Storyboard page: the desktop's board itself, through its web methods (MainWindow.Storyboard.cs BoardState,
+// BoardSetInputs, BoardEnqueue...), so the phone and the PC show one board. A method's problem is the route's error (409 while
+// something runs, 404 for no such shot, else 400). Stills and the picture are served by index, never by a path the phone sends.
+// Everything runs on the UI thread.
 public partial class MainWindow
 {
-    // The page built and its Writer list filled, as OpenStoryboard does, without showing it.
-    private void WebBoardReady()
-    {
-        if (StoryboardView.Children.Count == 0)
-            BuildStoryboardPage();
-        if (_sbWriter.Items.Count > 0)
-            return;
-        _sbWriter.ItemsSource = ShotPlanners().Select(k => new ComboBoxItem { Tag = k.Role, Content = ChatName(k, k.Role) }).ToList();
-        _sbWriter.SelectedItem = _sbWriter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == ShotPlannerRole()) ?? _sbWriter.Items.Cast<ComboBoxItem>().FirstOrDefault();
-    }
+    private static string WebBoardFileUrl(string route, string path) => $"/api/storyboard/{route}v={File.GetLastWriteTimeUtc(path).Ticks}";
 
-    private static string WebBoardKind(BoardJob job) => job.Change is null ? "paint" : job.Change.StartsWith(BoardShootAs, StringComparison.Ordinal) ? "camera" : "rewrite";
-
-    private static string WebBoardFileUrl(string route, string path) => $"/api/storyboard/{route}&v={File.GetLastWriteTimeUtc(path).Ticks}";
-
-    // GET /api/storyboard: the board as the desktop page shows it. canWrite/canPaint/canSend/cancel: its buttons.
+    // GET /api/storyboard.
     private (int, object) WebBoard()
     {
-        WebBoardReady();
-        var writer = (_sbWriter.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+        var b = BoardState();
         return (200, new
         {
-            idea = _sbIdea.Text, original = _sbOriginal.Text, look = _sbLook.Text, status = _sbStatus.Text,
-            writer, writerName = BoardWriterName, writers = _sbWriter.Items.Cast<ComboBoxItem>().Select(i => new { id = (string)i.Tag, name = i.Content as string ?? "" }).ToList(),
-            seconds = _sbLength.SelectedItem as int? ?? 20, lengths = BoardLengths, aspect = BoardAspect, aspects = BoardAspects,
-            resolution = BoardResolution, resolutions = _sbRes.Items.Cast<string>().ToList(), cameras = BoardCameras,
-            picture = File.Exists(_sbPicture) ? new { url = WebBoardFileUrl("picture?n=0", _sbPicture), name = Path.GetFileName(_sbPicture) } : null,
-            pictureShape = _sbPictureShape,
-            writing = _sbWriting, busy = _sbWriting || _sbJob is not null || _sbQueue.Count > 0,
-            canWrite = _sbWrite.IsEnabled, canPaint = _sbPaint.IsEnabled, canSend = _sbSend.IsEnabled, cancel = _sbCancel.Visibility == System.Windows.Visibility.Visible,
-            queue = new
+            idea = b.Idea, original = b.Original, look = b.Look, status = b.Status, note = b.Note,
+            writer = b.Writer, writers = b.Writers.Select(w => new { id = w.Role, name = w.Name }), seconds = b.Seconds, lengths = b.Lengths,
+            aspect = b.Aspect, aspects = b.Aspects, resolution = b.Resolution, resolutions = b.Resolutions,
+            picture = File.Exists(b.Picture) ? new { url = WebBoardFileUrl("picture?", b.Picture), name = Path.GetFileName(b.Picture) } : null,
+            writing = b.Writing, busy = b.Writing || b.Running is not null || b.Waiting.Length > 0,
+            canWrite = b.CanWrite, canPaint = b.CanPaint, canSend = b.CanSend, cancel = b.Writing || b.Running is not null || b.Waiting.Length > 0,
+            queue = new { running = b.Running is { } r ? new { shot = r.Shot, kind = r.Kind } : null, waiting = b.Waiting.Select(j => new { shot = j.Shot, kind = j.Kind }) },
+            shots = b.Shots.Select(x => new
             {
-                running = _sbJob is { } j ? new { shot = j.Shot.Index, kind = WebBoardKind(j) } : null,
-                waiting = _sbQueue.Select(q => new { shot = q.Shot.Index, kind = WebBoardKind(q) }).ToList(),
-            },
-            shots = _board.Select(s => new
-            {
-                index = s.Index, seconds = s.Seconds, camera = s.Camera, picture = s.Picture, action = s.Action, summary = s.Summary, own = s.Own,
-                stale = BoardStale(s), failed = s.Failed, still = File.Exists(s.Still) ? WebBoardFileUrl($"still?i={s.Index}", s.Still) : null,
-            }).ToList(),
+                index = x.Index, seconds = x.Seconds, camera = x.Camera, cameras = x.Cameras, picture = x.Prompt, action = x.Action, summary = x.Summary,
+                own = x.Own, stale = x.Stale, state = x.State, still = File.Exists(x.Still) ? WebBoardFileUrl($"still?i={x.Index}&", x.Still) : null,
+            }),
         });
     }
 
-    private (int, object) WebBoardAnswer(string? note = null) => WebBoard() is (_, var board) ? (200, new { ok = true, note, board }) : WebNotFound;
+    // A board method's answer: the board read again, or its problem as the route's error.
+    private (int, object) WebBoardDid(string? problem, string? note = null) => problem switch
+    {
+        null => (200, new { ok = true, note, board = WebBoard().Item2 }),
+        "No such shot" => (404, new { error = problem }),
+        _ when problem.Contains("locked") || problem.Contains("being written") || problem.StartsWith("Paint every still") => (409, new { error = problem }),
+        _ => (400, new { error = problem }),
+    };
 
     private static (int, object) WebBoardImage(string path) => File.Exists(path)
         ? (200, new WebServer.FileBody(path, Path.GetExtension(path).ToLowerInvariant() switch { ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".bmp" => "image/bmp", _ => "image/png" }, null))
         : WebNotFound;
 
-    private (int, object) WebBoardStill(string? index)
-    {
-        WebBoardReady();
-        return int.TryParse(index, out var i) && i >= 0 && i < _board.Count ? WebBoardImage(_board[i].Still) : WebNotFound;
-    }
+    private (int, object) WebBoardStill(string? index) => BoardState().Shots is var shots && int.TryParse(index, out var i) && i >= 0 && i < shots.Length ? WebBoardImage(shots[i].Still) : WebNotFound;
 
-    private (int, object) WebBoardPicture() { WebBoardReady(); return WebBoardImage(_sbPicture); }
+    private (int, object) WebBoardPicture() => WebBoardImage(BoardState().Picture);
+
+    private static string? WebOptional(JsonElement body, string name) => body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     // POST /api/storyboard/{action}.
     private (int, object) WebBoardPost(string action, JsonElement body)
     {
-        WebBoardReady();
-        BoardShot? Shot() => body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var i) && i.TryGetInt32(out var n) && n >= 0 && n < _board.Count ? _board[n] : null;
+        var index = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("index", out var i) && i.TryGetInt32(out var n) ? n : -1;
         switch (action)
         {
-            case "inputs": // the idea's boxes and lists, each only when sent
-                if (body.ValueKind != JsonValueKind.Object)
-                    return (400, new { error = "Not a board" });
-                if (body.TryGetProperty("idea", out _))
-                    _sbIdea.Text = WebField(body, "idea");
-                if (body.TryGetProperty("original", out _))
-                    _sbOriginal.Text = WebField(body, "original");
-                if (_sbWriter.Items.Cast<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == WebField(body, "writer")) is { } writer)
-                    _sbWriter.SelectedItem = writer;
-                if (body.TryGetProperty("seconds", out var sec) && sec.TryGetInt32(out var seconds) && BoardLengths.Contains(seconds))
-                    _sbLength.SelectedItem = seconds;
-                if (BoardAspects.Contains(WebField(body, "aspect")))
-                    _sbAspect.SelectedItem = WebField(body, "aspect");
-                if (_sbRes.Items.Cast<string>().Contains(WebField(body, "resolution")))
-                    _sbRes.SelectedItem = WebField(body, "resolution");
-                MarkBoard();
-                return WebBoardAnswer();
-            case "look":
-                _sbLook.Text = WebField(body, "text");
-                return WebBoardAnswer();
-            case "edit": // a shot's picture prompt typed: the still goes stale (its TextChanged)
-                if (Shot() is not { Text: { } text })
-                    return WebNotFound;
-                text.Text = WebField(body, "prompt");
-                return WebBoardAnswer();
+            case "inputs": // each only when sent
+                int? seconds = body.ValueKind == JsonValueKind.Object && body.TryGetProperty("seconds", out var sec) && sec.TryGetInt32(out var sv) ? sv : null;
+                return WebBoardDid(BoardSetInputs(WebOptional(body, "idea"), WebOptional(body, "original"), WebOptional(body, "writer"), seconds,
+                    WebOptional(body, "aspect"), WebOptional(body, "resolution")));
+            case "look": return WebBoardDid(BoardSetLook(WebField(body, "text")));
+            case "edit": return WebBoardDid(BoardEditShot(index, WebField(body, "prompt")));
+            case "enqueue": return WebBoardDid(BoardEnqueue(index, WebField(body, "kind"), WebField(body, "text")));
+            case "write": return WebBoardDid(BoardWrite());
+            case "paint": return WebBoardDid(BoardPaintAll());
+            case "cancel": return WebBoardDid(BoardCancel());
+            case "send":
+                var sent = BoardSend();
+                return WebBoardDid(sent, sent is null ? _settings.VideoGen.Model == VideoGen.MiniMaxH3 ? "Storyboard sent: press Generate"
+                    : "Sent. The stills need MiniMax H3: choose it on Video Generation before Generate" : null);
             case "picture": // the picture the video starts on, sent as a data: URL ("" clears it); Aspect follows its shape
                 if (WebField(body, "data") is not { Length: > 0 } data)
-                {
-                    SetBoardPicture("");
-                    return WebBoardAnswer();
-                }
+                    return WebBoardDid(BoardSetPicture(""));
                 string path;
                 try
                 {
@@ -116,52 +85,12 @@ public partial class MainWindow
                     File.WriteAllBytes(path, bytes);
                 }
                 catch (Exception x) when (x is FormatException or IOException or UnauthorizedAccessException) { return (400, new { error = "That isn't a picture" }); }
-                SetBoardPicture(path);
-                if (_sbPictureShape.Length == 0)
+                if (BoardSetPicture(path) is { } problem)
                 {
-                    SetBoardPicture("");
-                    return (400, new { error = "That isn't a picture" });
+                    File.Delete(path);
+                    return (400, new { error = problem });
                 }
-                return WebBoardAnswer(_sbStatus.Text);
-            case "write":
-                if (_sbIdea.Text.Trim().Length == 0)
-                    return (400, new { error = "Say what should happen first" });
-                if (!_sbWrite.IsEnabled)
-                    return (409, new { error = "Writing again replaces every shot: wait for the queue or cancel it" });
-                Forget(WriteBoardAsync());
-                return WebBoardAnswer();
-            case "paint":
-                if (!_sbPaint.IsEnabled)
-                    return (409, new { error = "Write the shots first" });
-                _sbPaint.RaiseEvent(new System.Windows.RoutedEventArgs(ButtonBase.ClickEvent)); // the page's own Paint the stills
-                return WebBoardAnswer();
-            case "enqueue": // a shot's Repaint (a new seed, as the desktop's), a picked camera or a typed change
-                if (Shot() is not { } s || s.Own)
-                    return WebNotFound;
-                if (_sbWriting)
-                    return (409, new { error = "Wait for the writer to finish" });
-                var change = WebField(body, "text").Trim();
-                switch (WebField(body, "kind"))
-                {
-                    case "paint": QueueBoard(new BoardJob(s, null, Random.Shared.Next())); break;
-                    case "camera" when s.CameraBox!.Items.Cast<string>().Contains(change):
-                        s.CameraBox.SelectedItem = change; // its SelectionChanged queues the rewrite
-                        if (!_sbQueue.Any(j => j.Shot == s && j.Change == BoardShootAs + change) && _sbJob?.Change != BoardShootAs + change)
-                            QueueBoard(new BoardJob(s, BoardShootAs + change, _sbSeed)); // the list already showed it
-                        break;
-                    case "rewrite" when change.Length > 0: QueueBoard(new BoardJob(s, change, _sbSeed)); break;
-                    default: return (400, new { error = "Unknown change" });
-                }
-                return WebBoardAnswer();
-            case "cancel":
-                CancelBoard();
-                return WebBoardAnswer();
-            case "send":
-                if (!_sbSend.IsEnabled)
-                    return (409, new { error = "Paint every still first" });
-                SendBoard();
-                return WebBoardAnswer(_settings.VideoGen.Model == VideoGen.MiniMaxH3 ? "Storyboard sent: press Generate"
-                    : "Sent. The stills need MiniMax H3: choose it on Video Generation before Generate");
+                return WebBoardDid(null, BoardState().Status);
             default:
                 return WebNotFound;
         }
@@ -188,12 +117,13 @@ public partial class MainWindow
         if ((await Send("/api/storyboard/write", "{}")).Status != 400)
             return Fail("write with no idea was not refused");
         var i = await Send("/api/storyboard/inputs", """{"idea":"a duel in the rain","seconds":10,"aspect":"4:3","resolution":"720p"}""");
-        if (i.Status != 200 || _sbIdea.Text != "a duel in the rain" || BoardAspect != "4:3" || BoardResolution != "720p" || i.Body?["board"]?["seconds"]?.GetValue<int>() != 10)
+        if (i.Status != 200 || _sbIdea.Text != "a duel in the rain" || BoardAspect != "4:3" || BoardResolution != "720p" || i.Body?["board"]?["seconds"]?.GetValue<int>() != 10 ||
+            (await Send("/api/storyboard/inputs", """{"aspect":"5:4"}""")).Status != 400)
             return Fail($"inputs: {i.Status} {i.Body}");
         // a 7x3 PNG: the picture picks 21:9, and is served back
         const string wide = "iVBORw0KGgoAAAANSUhEUgAAAAcAAAADCAIAAADQoYKSAAAAEUlEQVR4nGNocFDARAwkiAIAZqASYVoVAr8AAAAASUVORK5CYII=";
         var p = await Send("/api/storyboard/picture", $$"""{"name":"mine.png","data":"data:image/png;base64,{{wide}}"}""");
-        if (p.Status != 200 || p.Body?["board"]?["pictureShape"]?.ToString() != "21:9" || p.Body["board"]?["picture"]?["url"]?.ToString() is not { } picUrl ||
+        if (p.Status != 200 || p.Body?["board"]?["aspect"]?.ToString() != "21:9" || p.Body["board"]?["picture"]?["url"]?.ToString() is not { } picUrl ||
             (await Send(picUrl)).Status != 200)
             return Fail($"picture: {p.Status} {p.Body}");
         if ((await Send("/api/storyboard/picture", """{"data":"not base64!"}""")).Status != 400 || (await Send("/api/storyboard/picture", "{}")).Body?["board"]?["picture"] is not null)
@@ -214,7 +144,8 @@ public partial class MainWindow
         if (e.Body?["board"]?["shots"]?[0]?["stale"]?.GetValue<bool>() != true || _board[0].Picture != "a, wider")
             return Fail($"edit: {e.Body}");
         if ((await Send("/api/storyboard/send", "{}")).Status != 409 || (await Send("/api/storyboard/enqueue", """{"index":7,"kind":"paint"}""")).Status != 404 ||
-            (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"nope"}""")).Status != 400 || (await Send("/api/storyboard/still?i=1")).Status != 404)
+            (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"nope"}""")).Status != 400 ||
+            (await Send("/api/storyboard/enqueue", """{"index":1,"kind":"camera","text":"Underwater"}""")).Status != 400 || (await Send("/api/storyboard/still?i=1")).Status != 404)
             return Fail("send unpainted, an unknown shot or change, an unpainted still");
         if ((await Send("/api/storyboard/cancel", "{}")).Status != 200 || (await Send("/api/storyboard/look", """{"text":"dusk"}""")).Body?["board"]?["look"]?.ToString() != "dusk")
             return Fail("cancel or look");
