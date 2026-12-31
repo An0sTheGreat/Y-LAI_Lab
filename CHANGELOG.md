@@ -6,6 +6,11 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Desktop App
+- Storyboard videos: each shot now starts on its own still, instead of flashing the first picture before jumping to it.
+- Storyboard stills are now written as the moment each shot opens, before its action happens. Write and paint the shots again to get them.
+
 ## 1a72b1d — 2026-12-31
 ### Desktop App
 - Video Generation shows a sent storyboard's stills, labelled by shot, and locks the settings that would drop it (prompt, duration, first frame, model and shots).

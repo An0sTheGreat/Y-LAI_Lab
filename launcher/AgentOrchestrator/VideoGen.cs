@@ -209,10 +209,10 @@ internal static class VideoGen
     // uploadedReference: H3's split shots, the first frame uploaded for the reference build (H3Workflow); null: none.
     // uploadedOverlap, overlapFrom: H3's overlapping shots, the previous shot's video uploaded and its frame count (H3Workflow).
     public static JsonObject FillWorkflow(JsonObject template, VideoJob job, string? uploadedImage, string prefix, bool lastFrame = false, string? uploadedReference = null,
-        string? uploadedOverlap = null, int overlapFrom = 0)
+        string? uploadedOverlap = null, int overlapFrom = 0, bool openOnImage = false)
     {
         if (job.Model == MiniMaxH3)
-            return H3Workflow(job, uploadedImage, prefix, lastFrame, uploadedReference, uploadedOverlap, overlapFrom);
+            return H3Workflow(job, uploadedImage, prefix, lastFrame, uploadedReference, uploadedOverlap, overlapFrom, openOnImage);
         var w = (JsonObject)template.DeepClone();
         var (width, height) = AspectSize(job.Aspect);
         var seed = job.Seed >= 0 ? job.Seed : Random.Shared.NextInt64(1L << 48);
@@ -287,7 +287,7 @@ internal static class VideoGen
     // and the music carry on; the shot renders H3OverlapExtra frames longer and the joiner (video_join.py --overlap) drops the overlap.
     // ponytail: "first shot" is the two uploads having one name; pass it explicitly if a caller ever names them differently.
     private static JsonObject H3Workflow(VideoJob job, string? uploadedImage, string prefix, bool lastFrame, string? uploadedReference = null,
-        string? uploadedOverlap = null, int overlapFrom = 0)
+        string? uploadedOverlap = null, int overlapFrom = 0, bool openOnImage = false)
     {
         static JsonObject Node(string type, JsonObject inputs) => new() { ["inputs"] = inputs, ["class_type"] = type };
         static JsonArray Out(string node, int slot = 0) => new(node, slot);
@@ -295,6 +295,7 @@ internal static class VideoGen
         var seconds = Math.Clamp(job.Seconds, MinSeconds, MaxSeconds);
         var refs = uploadedReference is not null && uploadedImage is not null;
         var pinned = refs && uploadedReference == uploadedImage;
+        var opens = pinned || (refs && openOnImage); // the start picture is frame 0: the first shot, or a storyboard cut's own still
         var overlap = refs && !pinned && uploadedOverlap is not null && overlapFrom >= H3OverlapFrames;
         var frames = H3ShotFrames(seconds, overlap);
         var unet = refs ? H3RefModels[0].Name : files[0].Name;
@@ -302,7 +303,7 @@ internal static class VideoGen
         var w = new JsonObject
         {
             ["398:376"] = Node("PrimitiveStringMultiline", new() { ["value"] = job.Sent is { Length: > 0 } sent ? sent
-                : refs && !job.Prompt.StartsWith("subject_definitions:") ? RefPrompt + (pinned ? "" : PoseLine + (overlap ? "" : ContinuePrompt)) + job.Prompt : job.Prompt }), // a planned shot is in H3's format already
+                : refs && !job.Prompt.StartsWith("subject_definitions:") ? RefPrompt + (opens ? "" : PoseLine + (overlap ? "" : ContinuePrompt)) + job.Prompt : job.Prompt }), // a planned shot is in H3's format already
             ["398:362"] = Node("PrimitiveInt", new() { ["value"] = seconds }),
             ["398:361"] = Node("PrimitiveInt", new() { ["value"] = 24 }),
             ["398:384"] = Node("UNETLoader", new() { ["unet_name"] = unet, ["weight_dtype"] = "default" }),
@@ -323,7 +324,7 @@ internal static class VideoGen
             model = "h3:lora";
         }
         w["h3:sigmas"] = Node("BasicScheduler", new() { ["model"] = Out(model), ["scheduler"] = "simple", ["steps"] = steps, ["denoise"] = 1.0 });
-        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(pinned || overlap ? "h3:guide" : "h3:i2v") });
+        w["h3:guider"] = Node("BasicGuider", new() { ["model"] = Out(model), ["conditioning"] = Out(opens || overlap ? "h3:guide" : "h3:i2v") });
         w["398:344"] = Node("SamplerCustomAdvanced", new() { ["noise"] = Out("398:339"), ["guider"] = Out("h3:guider"), ["sampler"] = Out("h3:sampler"), ["sigmas"] = Out("h3:sigmas"), ["latent_image"] = Out("h3:i2v", 1) });
         var video = new JsonObject { ["clip"] = Out("398:387"), ["vae"] = Out("h3:vae"), ["prompt"] = Out("398:376"), ["length"] = frames };
         if (uploadedImage is null)
@@ -344,9 +345,9 @@ internal static class VideoGen
             if (!pinned && !overlap)
                 video["ref_images.ref_image_1"] = start;
             w["h3:i2v"] = Node("MiniMaxH3ReferenceToVideo", video);
-            if (pinned)
+            if (opens)
                 w["h3:guide"] = Node("MiniMaxH3AddGuide", new() { ["positive"] = Out("h3:i2v"), ["latent"] = Out("h3:i2v", 1), ["vae"] = Out("h3:vae"),
-                    ["audio_vae"] = Out("h3:audiovae"), ["image"] = start, ["frame_idx"] = 0 });
+                    ["audio_vae"] = Out("h3:audiovae"), ["image"] = start.DeepClone(), ["frame_idx"] = 0 }); // a cut's still is <Picture 2> too
             if (overlap) // the previous shot's tail: its last frames at this shot's size, and their sound
             {
                 w["h3:prev"] = Node("LoadVideo", new() { ["file"] = uploadedOverlap });
@@ -698,6 +699,11 @@ internal static class VideoGen
         Check(Linked(h3c) && !h3c.ContainsKey("h3:guide") && h3ci["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]""" && h3ci["first_frame"] is null
             && h3c["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:i2v",0]""" && (string)h3c["398:376"]!["inputs"]!["value"]! == RefPrompt + PoseLine + ContinuePrompt + "a fox",
             "fill: MiniMax H3, a later shot: the last frame as <Picture 2>, not pinned");
+        var h3still = FillWorkflow(t, new("a fox", "", "still.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "still.png", "p", uploadedReference: "first.png", openOnImage: true);
+        Check(Linked(h3still) && h3still["h3:i2v"]!["inputs"]!["ref_images.ref_image_1"]!.ToJsonString() == """["413:409",0]"""
+            && h3still["h3:guide"]?["inputs"]!["image"]!.ToJsonString() == """["413:409",0]""" && (int)h3still["h3:guide"]!["inputs"]!["frame_idx"]! == 0
+            && h3still["h3:guider"]!["inputs"]!["conditioning"]!.ToJsonString() == """["h3:guide",0]""" && (string)h3still["398:376"]!["inputs"]!["value"]! == RefPrompt + "a fox",
+            "fill: MiniMax H3, a storyboard cut opens on its still");
         Check(JoinOverlaps([new(5, "a"), new(5, "b", Cut: true), new(5, "c")], true).SequenceEqual([0, H3OverlapFrames]) && JoinOverlaps([new(5, "a"), new(5, "b", Cut: true)], false).SequenceEqual([1]),
             "join: a cut drops nothing, an overlapping shot its overlap, a chained shot its first frame");
         var h3f = FillWorkflow(t, new("subject_definitions:\n<Subject 1> is a fox", "", "f.png", 5, 24, 7, "16:9", 1.0, MiniMaxH3), "f.png", "p", uploadedReference: "r.png");

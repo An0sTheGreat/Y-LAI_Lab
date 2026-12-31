@@ -3119,7 +3119,7 @@ class ChatTests(unittest.TestCase):
                 if system.startswith("Write the video prompt"):
                     return {"content": "Shot 1, wide: he stands."}
                 if system.startswith("You rewrite an image prompt"):
-                    return {"content": json.dumps({"camera": "side view", "prompt": "side view of the warrior", "action": "He kneels."})}
+                    return {"content": json.dumps({"camera": "side view", "prompt": "side view of the warrior", "action": "The camera cuts to a close-up. He kneels."})}
                 return {"content": json.dumps(plan)}
         with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch.object(orchestrator, "shot_problem", lambda *a: ""):
             made = orchestrator.storyboard_write({}, "planner", {"idea": "a duel", "seconds": 10})
@@ -3129,7 +3129,10 @@ class ChatTests(unittest.TestCase):
                                                                                 "action": made["shots"][1]["action"], "change": "he kneels"}})
         self.assertEqual([s["picture"] for s in made["shots"]], ["side view of the warrior <lora:style:1.0>"] * 2)
         self.assertEqual([s["cut"] for s in made["shots"]], [False, True])
-        self.assertIn("<Picture 2> is how this shot opens", made["shots"][1]["prompt"])
+        # the still is the shot's first frame, and nothing in the prompt asks for a cut inside the clip
+        self.assertIn("<Picture 2> is the first frame of [Shot 1].", made["shots"][1]["prompt"])
+        self.assertNotIn("camera cuts", (made["shots"][1]["prompt"] + changed["prompt"]).lower())
+        self.assertIn("The shot opens on a close-up.", changed["prompt"])
         self.assertNotIn("<lora", stills[0])  # the tag goes to the image model only, never through the writer
         self.assertEqual((own["look"], [s["picture"] for s in own["shots"]]), ("mine", ["", "side view of the warrior"]))
         self.assertIn("He kneels.", changed["prompt"])

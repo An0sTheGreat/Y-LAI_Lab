@@ -4788,8 +4788,7 @@ H3_CUT_NOTE = ("\nA later shot may be a cut instead: give it \"cut\": true when 
                "\"cut to\", a close-up or a side view after a wide shot). A cut shot is drawn fresh from the cast's looks and the last shot's end "
                "frame as a reference, so its \"action\" begins with \"The camera cuts to\" and its new framing, and goes on from where the "
                "action stands at the cut, not from the last shot's framing. Every other shot has \"cut\": false and carries on as above.")
-H3_CUT_BOARD = ("The camera cuts to a new framing: the shot opens on the framing and composition of <Picture 2>, and <Picture 1> shows how "
-                "<Subject 1> looks.")
+H3_CUT_BOARD = "The shot begins from <Picture 2>; <Picture 1> only shows how <Subject 1> looks."  # no "cuts to": it cuts inside the clip
 H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
                "and the pose, place and framing carry on.")
 
@@ -4799,7 +4798,7 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
     "reference" (a split video on the reference build: <Picture 1> the first frame and <Subject 1>'s look, the first shot starting on
     it, a later one carrying on), else the first-frame build's three fields, "first frame" or a later shot starting on <Picture 1>
     (the last shot's end frame), "text" a first shot from text alone. The non_diegetic_music field only when the plan names music.
-    With board (a storyboard) a cut shot's <Picture 2> is its own still."""
+    With board (a storyboard) a cut shot's <Picture 2> is its own still, pinned as its first frame by the launcher."""
     plan = plan_json(text)
     items = [i for i in plan.get("shots") or [] if isinstance(i, dict) and str(i.get("action") or "").strip()]
     if len(items) != len(shots):
@@ -4818,6 +4817,9 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
         action, sound, summary = (str(i.get(key) or "").strip() for key in ("action", "sound", "summary"))
         tail = f"\n\noverall_soundscape: {sound}" * bool(sound) + f"\n\nnon_diegetic_music: {music}" * bool(music)
         cut = mode == "reference" and k > 0 and (i.get("cut") is True or action.lower().startswith("the camera cuts to"))
+        opens = cut and board
+        if opens:  # the clip starts after the cut: its action names the framing, never a cut
+            action = re.sub(r"^the camera cuts to\s+", "The shot opens on ", action, flags=re.I)
         if mode == "reference" and main:
             label = lambda s: re.sub(re.escape(main), "<Subject 1>", re.sub(longer, "<Subject 1>", s, flags=re.I), flags=re.I)
             here = main.lower() in seen(i)
@@ -4825,12 +4827,13 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
             body = " ".join(p for p in ([] if k == 0 else [(H3_CUT_BOARD if board else H3_CUT) if cut else H3_CARRY_ON]) + ([label(cast[main.lower()])] if here else []) + others + [label(action)] if p)
             prompt = (f"subject_definitions:\n<Subject 1> is {main} in <Picture 1>: {str(first.get('look') or '').strip().rstrip('.')}."
                       + "\n<Picture 1> is the first frame of [Shot 1]." * (k == 0)
-                      + ("\n<Picture 2> is how this shot opens: its framing and composition." if board else
+                      + ("\n<Picture 2> is the first frame of [Shot 1]." if board else
                          "\n<Picture 2> is the last moment of the previous shot: where things stand, not the framing.") * cut
-                      + f"\n\nsummary:\n[{'keyframe completion + ' if k == 0 else ''}reference generation] {label(summary)}"
+                      + f"\n\nsummary:\n[{'keyframe completion + ' if k == 0 or opens else ''}reference generation] {label(summary)}"
                       + "\n\nretention_analysis:\n" + ("<Subject 1> (appears in [Shot 1]): fully_preserved - the face, hair, build and clothes of <Subject 1> are retained."
                                                        if here else "<Subject 1> (out of frame): weak_reference - only the style and setting of <Picture 1> carry over.")
                       + "\n<Picture 1> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 1>." * (k == 0)
+                      + "\n<Picture 2> ([Shot 1] first frame): fully_preserved - the shot begins from <Picture 2>." * opens
                       + f"\n\ndetailed_description:\nStyle and setting: {look.rstrip('.')}.\n[Shot 1] {body}" + tail.replace(": ", ":\n", 2))
         else:
             start = mode == "first frame" or k > 0
@@ -5053,9 +5056,12 @@ STORYBOARD_SCRIPT = ("Write the video prompt for the user's idea as {count} shot
                      "<camera setup>: <what happens>\". Every shot after the first cuts to a clearly different camera setup (side view, low "
                      "close shot, close-up, wide shot, from above) that suits its action. Keep the user's beats, camera wishes and spoken "
                      "lines word for word; call the characters what the look calls them. Reply with the shots only.")
-STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video. Order it like this: the opening "
-                    "trigger and style words as they are, then the framing and the action (where each person is, what each is doing, and "
-                    "exactly what touches what), then their looks, the setting and the rest of the style. Keep the art style, lighting, "
+STORYBOARD_STILL = ("You rewrite an image prompt so it paints the first frame of one shot of a video: the instant the shot opens, "
+                    "before anything in the SHOT has happened. The video starts on this picture and plays the SHOT from it, so whoever is "
+                    "about to move is poised to, not already moving through it, and nothing has yet struck, collided, burst, broken or "
+                    "fallen. Order it like this: the opening trigger and style words as they are, then the framing and that opening moment "
+                    "(where each person is, what each is doing at that instant, and exactly what touches what), then their looks, the "
+                    "setting and the rest of the style. Keep the art style, lighting, "
                     "setting and the looks of every person in frame word for word, except a weapon they are not using in this shot: leave "
                     "that out. Leave out whoever and whatever is outside the frame: a close-up of a face, hand or foot has nothing else in "
                     "it. Describe only what is there, never what is not. One frozen picture, no motion, sounds or camera moves. Reply with "
