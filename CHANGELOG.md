@@ -6,7 +6,10 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## 14f95b1 — 2026-12-31
+### Desktop App
+- A Strata agent running DeepSeek-V4.1 or Muse Glimmer now offers its effort levels in the chat box: DeepSeek Off to Max, Muse Glimmer Low to Extra high.
+- A big model on this PC (Strata or Basalt) no longer fails with "no reply from the model in 120s" while it reads a long first prompt: it gets the whole timeout, as the app's own llama-server does.
 ### Web App
 - The phone app's shot cards have the "Picture at" list too, so you can see and change when each shot's picture happens.
 
