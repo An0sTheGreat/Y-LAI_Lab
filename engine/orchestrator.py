@@ -4909,8 +4909,9 @@ def motion_restarted(actions: list[str], look: str = "") -> str:
         for p in phrases:
             text = re.sub(re.escape(p), " ", text, flags=re.I)
         return text
-    lines = lambda text: [(x, set() if re.search(r"\bcamera\b|^the sound\b", x, re.I)
-                           else {stem(w) for w in re.findall(r"[a-z]+", plain(x).lower()) if len(w) > 3} - {"subject"})
+    # hyphenated words ("white-haired sorcerer-warlord", "one-handed") name who it is, not what moves; a spoken line and its subtitle are no motion
+    lines = lambda text: [(x, set() if re.search(r"\bcamera\b|^the sound\b|<d>|\bsubtitle\b", x, re.I)
+                           else {stem(w) for w in re.findall(r"[a-z]+", re.sub(r"[a-z]+(?:-[a-z]+)+", " ", plain(x).lower())) if len(w) > 3} - {"subject"})
                           for x in (y.strip() for y in re.split(r"(?<=[.!?])\s+", text.strip())) if x]
     for k in range(1, len(actions)):
         before = lines(actions[k - 1])
@@ -4944,8 +4945,9 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
     shared = look if look and all(s["prompt"].startswith(look) for s in shots) else os.path.commonprefix([s["prompt"] for s in shots])
     own = [s["prompt"][len(shared):] for s in shots]
     # the music runs under every shot, so its line may come back in each: no action repeated
+    # nor the camera's moves, nor a spoken line's subtitle: the same words in two shots are no repeated action
     split = lambda text: {x.strip().lower() for x in re.split(r"(?<=[.!?;])\s+", text)
-                          if len(x.strip()) > 25 and not re.search(r"\b(music|score|soundtrack|orchestral|melody|theme)\b", x, re.I)}
+                          if len(x.strip()) > 25 and not re.search(r"\b(music|score|soundtrack|orchestral|melody|theme|camera|subtitles?)\b|<d>", x, re.I)}
     # a cast's look comes back word for word in each shot that shows it, so the look's sentences are taken out of whole prompts
     sentences = [split(text) - split(look) for text in ([s["prompt"] for s in shots] if look else own)]
     for k in range(len(shots)):
@@ -4963,7 +4965,7 @@ def shot_problem(shots: list[dict[str, Any]], look: str = "", prompt: str = "", 
     return ""
 
 
-PLAN_TRIES = 3  # asks again after a plan that can't be used; then the video fails (one long shot crashed H3)
+PLAN_TRIES = 3  # asks again after a plan that can't be used; then its shots are rendered all the same (never one long shot: it crashed H3)
 
 
 class ShotPlanError(WorkflowError):
@@ -5002,11 +5004,14 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         tries = 0
         while (problem := check()) and tries < PLAN_TRIES:  # asked again, told what was wrong (the sentences, so it knows what to change)
             tries += 1
+            sampling = {**sampling, "temperature": 0.7}  # at 0.2 a retry wrote much the same plan again
             print(f"Shots: asking again ({tries} of {PLAN_TRIES}): {problem}")
             messages = [*messages, {"role": "assistant", "content": text}, {"role": "user", "content": f"That plan can't be used: {problem}. Reply again with the JSON array only."}]
             text = answer_text(client.complete(model, messages, sampling))
             shots = parse_shots(text, prompt, seconds, shot_min, single)
-        if problem:
+        if problem and len(shots) > 1:  # the checks are a planner's guide: a plan still off after the tries beats no video
+            print(f"Shots: using the last plan anyway: {problem}")
+        elif problem:
             raise ShotPlanError(f"the shot planner's plan couldn't be used after {PLAN_TRIES + 1} tries: {problem}")
     except ShotPlanError:
         raise

@@ -3407,13 +3407,16 @@ class ChatTests(unittest.TestCase):
         asks = []
         class Client:
             def ensure_model(self, role, interactive): return "m"
-            def complete(self, model, messages, sampling): asks.append(messages); return {"content": ChatTests.SPHERE_AGAIN}
-        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch("sys.stdout", new_callable=io.StringIO) as out, \
-                self.assertRaises(orchestrator.ShotPlanError) as failed:
-            orchestrator.split_video_prompt({}, "planner", "orig", 15, 24, 5)  # never one 15 s shot: H3 crashed on it
+            def complete(self, model, messages, sampling): asks.append(messages); temps.append(sampling["temperature"]); return {"content": ChatTests.SPHERE_AGAIN}
+        temps = []
+        with patch.object(orchestrator, "role_settings", lambda c, r: (Client(), {})), patch("sys.stdout", new_callable=io.StringIO) as out:
+            shots = orchestrator.split_video_prompt({}, "planner", "orig", 15, 24, 5)
+        self.assertEqual(temps, [0.2, 0.7, 0.7, 0.7])  # a retry is sampled looser: at 0.2 it wrote the same plan again
         self.assertIn("asking again (1 of 3): shot 3 starts the motion shot 2 ended on again", out.getvalue())
         self.assertEqual(len(asks), 4)  # the plan and three tries more
-        self.assertIn("shot 3 starts the motion shot 2 ended on again", str(failed.exception))
+        # still not right after the tries: its shots are rendered all the same (a video beats none), never as one 15 s shot (H3 crashed on it)
+        self.assertEqual(len(shots), 3)
+        self.assertIn("Shots: using the last plan anyway: shot 3 starts the motion shot 2 ended on again", out.getvalue())
         # the planner is shown the two sentences, so it knows what to change
         self.assertIn('"The sphere crosses the whole valley in under a second', asks[1][-1]["content"])
         self.assertIn('"The sphere is now a blazing streak crossing the valley toward the mountains."', asks[1][-1]["content"])
@@ -3444,6 +3447,20 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(orchestrator.motion_restarted(actions, f"Anime ruins. {warlord}. {warrior}."), "")
         self.assertIn("shot 3 starts the motion shot 2 ended on again", orchestrator.motion_restarted(orchestrator.plan_actions(self.SPHERE_AGAIN),
                                                                                                         orchestrator.plan_look(self.SPHERE_AGAIN)))
+
+    def test_two_characters_moving_alike_and_a_shared_subtitle_are_no_restart(self):
+        # the 19:52 duel plans: the sorcerer raises his hand in shot 1 and the warrior his sword in shot 2; each spoken line carries the same
+        # subtitle sentence; and both shots hold the same camera move. None of it is a repeat or a restart
+        sub = "An anime-style English subtitle, white text with a thin black outline, appears at the bottom center of the screen only while it is spoken."
+        actions = ["Over the shoulder. The white-haired sorcerer-warlord slowly turns his body toward the warrior, his long black cape shifting, and raises his right hand to waist level, palm up. "
+                   f'He (S1) says: <d>[Japanese] ここまで来られたのは運が良かったな</d> {sub}',
+                   "The camera pushes in with small amplitude at slow speed. The black-haired warrior raises his one-handed longsword to chest level, pointing it straight at the white-haired sorcerer-warlord. "
+                   f'The black-haired warrior with a fierce, shouting voice (S2) says: <d>[Japanese] させるか！</d> {sub}']
+        self.assertEqual(orchestrator.motion_restarted(actions), "")
+        head = "Anime ruins at dusk. "
+        cam = "The camera pushes in with small amplitude at slow speed."
+        shots = [{"seconds": 5, "prompt": head + cam + " " + actions[0]}, {"seconds": 5, "prompt": head + cam + " " + actions[1]}]
+        self.assertEqual(orchestrator.shot_problem(shots, head.strip()), "")
 
     def test_a_shot_that_picks_the_motion_up_where_it_is_passes(self):
         plan = json.loads(self.SPHERE_AGAIN)
