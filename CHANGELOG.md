@@ -6,6 +6,13 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
+## Next publish
+### Web App
+- New **Storyboard** screen in the menu, just above Video Generation: the same board as the PC's Storyboard tab, so you can start it on one and carry on on the other. Write the shots, paint the stills, queue repaints, camera changes and rewrites, tap a still to see it full screen, then send it to Video Generation.
+- On an iPad on its side or a computer it shows the two halves with four shots a page; on a phone, one column with every shot.
+- Start from your own picture straight from the phone; the shape follows the picture.
+- Model Settings for a worker that runs on the primary PC's shared model now reads and saves its load settings (reasoning budget, context length and the rest) on the primary PC. Before, a change made on the phone never reached it.
+
 ## f6ab94e — 2026-12-31
 ### Desktop App
 - Storyboard is laid out in two halves: your idea and what the writer wrote on the left, four shots a page on the right, with arrows for more.
