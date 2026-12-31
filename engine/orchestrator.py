@@ -4788,6 +4788,13 @@ H3_CUT_NOTE = ("\nA later shot may be a cut instead: give it \"cut\": true when 
                "\"cut to\", a close-up or a side view after a wide shot). A cut shot is drawn fresh from the cast's looks and the last shot's end "
                "frame as a reference, so its \"action\" begins with \"The camera cuts to\" and its new framing, and goes on from where the "
                "action stands at the cut, not from the last shot's framing. Every other shot has \"cut\": false and carries on as above.")
+# a storyboard: the planner writes each still's own prompt. One stitched from the plan (framing, whole-body looks, the long setting)
+# painted the character twice on a close-up
+H3_STILL_NOTE = ("\nAlso give every cut shot a \"still\": the prompt for an image model to paint that shot's first frame. The image model reads "
+                 "nothing else, so write one single frozen picture in under 60 words: the art style in a few words, the framing (such as "
+                 "\"extreme close-up filling the frame\"), then only what is inside that frame, the light, and the background in a few words. "
+                 "Describe each person by the looks visible in this framing, never by a name or a cast name; on a close-up of a face, hand "
+                 "or foot, say nothing about the rest of the body. No motion over time, camera moves, cuts, sounds or other shots.")
 H3_CUT_BOARD = ("The camera cuts to a new framing: the shot opens on the framing and composition of <Picture 2>, and <Picture 1> shows how "
                 "<Subject 1> looks.")
 H3_CARRY_ON = ("The shot continues seamlessly from where the previous shot ended: only how <Subject 1> looks comes from <Picture 1>, "
@@ -4839,7 +4846,8 @@ def h3_shots(text: str, shots: list[dict[str, Any]], mode: str, board: bool = Fa
         framing = re.split(r"(?<=[.!?])\s+", action, maxsplit=1)[0]
         # the still describes who its framing names (all in view when it names none, "both men"): a boot close-up given both looks paints both men
         named = [n for n in seen(i) if re.search(rf"\b{re.escape(n)}\b", framing, re.I) or (n == main.lower() and re.search(longer, framing, re.I))]
-        out.append({**shot, "prompt": prompt} | ({"cut": True, "picture": " ".join(p for p in [framing, *(cast[n] for n in named or seen(i)), look] if p)} if cut else {}))
+        still = str(i.get("still") or "").strip() or " ".join(p for p in [framing, *(cast[n] for n in named or seen(i)), look] if p)
+        out.append({**shot, "prompt": prompt} | ({"cut": True, "picture": still} if cut else {}))
     return out
 
 
@@ -5001,6 +5009,7 @@ def split_video_prompt(config: dict[str, Any], role: str, prompt: str, seconds: 
         return one
     system = SPLIT_PROMPT if shot_min == SHOT_MIN else SPLIT_PROMPT.replace("3 to 6 whole seconds each (4 to 6 preferred)", f"{shot_min} to {SHOT_MAX} whole seconds each")
     system = LTX_PROMPT if h3 == "ltx" else system + H3_CLIP_NOTE * single + H3_CUT_NOTE * (h3 == "reference" and not single)
+    system += H3_STILL_NOTE * (board and h3 == "reference" and not single)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": f"DURATION: {seconds} s at {fps} fps\n\nPROMPT:\n{prompt}"}]
     events, EVENTS = EVENTS, False
     try:

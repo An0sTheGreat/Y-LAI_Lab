@@ -3411,6 +3411,8 @@ class ChatTests(unittest.TestCase):
         self.assertIn("a rugged warrior in a tattered red cloak", cut["picture"])
         self.assertIn("rainy stone ruins", cut["picture"])
         self.assertNotIn("It digs in", cut["picture"])  # the framing only, not the motion
+        plan["shots"][1]["still"] = "Close-up of one boot on cracked stone."  # the planner's own still prompt is used as written
+        self.assertEqual(self._plan(json.dumps(plan), 10, 24, 5, h3="reference", board=True)[1]["picture"], "Close-up of one boot on cracked stone.")
 
     def test_h3_one_shot_uses_the_first_frame_format(self):
         # a single shot is planned too: the first-frame build's instruction line and three fields
