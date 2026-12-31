@@ -6,7 +6,7 @@ with the first 7 characters of the commit the publish was built from (the commit
 `### Web App` (the phone app), leaving out a heading with nothing under it. The updates window shows the two parts; older
 sections without the headings show as they are.
 
-## Next publish
+## f6ab94e — 2026-12-31
 ### Desktop App
 - Storyboard is laid out in two halves: your idea and what the writer wrote on the left, four shots a page on the right, with arrows for more.
 - Paint, repaint, camera changes and rewrites now queue up, so you can keep working while pictures paint.
